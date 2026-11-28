@@ -73,7 +73,7 @@ struct SaveBar: View {
             Text(p.failures.map { "\($0.id): \($0.reason)" }.joined(separator: "\n"))
                 .font(.caption).foregroundStyle(.secondary).lineLimit(2)
         case .blocked:
-            Text("Fuji Drop needs permission to add photos.").font(.caption).foregroundStyle(.secondary)
+            Text("Keepers needs permission to add photos.").font(.caption).foregroundStyle(.secondary)
         case .done, .stopped:
             EmptyView()
         }

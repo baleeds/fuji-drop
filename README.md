@@ -1,6 +1,6 @@
-# Fuji Drop
+# Keepers
 
-An iPhone app that pulls a day's shots off a Fujifilm X-T1 over USB-C, groups them into
+Keepers (code name Fuji Drop: the targets, module and bundle ID keep that name) is an iPhone app that pulls a day's shots off a Fujifilm X-T1 over USB-C, groups them into
 moments, suggests the best frame in each, lets you compare and pick, and saves the picks to
 Apple Photos as RAW+JPEG. Background and API research: [docs/leverage-research.md](docs/leverage-research.md).
 
@@ -13,6 +13,7 @@ Apple Photos as RAW+JPEG. Background and API research: [docs/leverage-research.m
 | `Apps/FujiDrop` | Main app: connect, read RAF previews, group shots into moments (compare/save next) |
 | `Packages/FujiDropKit` | Shared code: ImageCaptureCore session, PTP helpers, RAF/JPEG pairing, moment grouping, Photos saving, HDR bracket merge (LibRaw, vendored in `Sources/CLibRaw`) |
 | `Config/Signing.xcconfig` | Team / bundle ID; override in `Config/Local.xcconfig` |
+| `tools/icon` | The app icon (light, dark, tinted) as generated SVG; `tools/icon/render.sh` rewrites the asset catalog PNGs |
 
 ## Setup
 

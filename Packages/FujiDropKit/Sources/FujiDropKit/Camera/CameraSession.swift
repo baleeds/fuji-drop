@@ -28,6 +28,11 @@ public final class CameraSession: NSObject, ObservableObject {
 
     @Published public private(set) var phase: Phase = .idle
     @Published public private(set) var contentsAuthorization = "unknown"
+    /// The person said no to reading the camera; only Settings can change that.
+    public var contentsDenied: Bool {
+        contentsAuthorization == ICAuthorizationStatus.denied.rawValue
+            || contentsAuthorization == ICAuthorizationStatus.restricted.rawValue
+    }
     @Published public private(set) var controlAuthorization = "unknown"
     @Published public private(set) var camera: ICCameraDevice?
     @Published public private(set) var files: [ICCameraFile] = []
@@ -70,7 +75,7 @@ public final class CameraSession: NSObject, ObservableObject {
         record("Control authorization: \(control)")
 
         guard contents == ICAuthorizationStatus.authorized.rawValue else {
-            phase = .failed("Camera access not authorized (\(contents)). Check Settings › Privacy.")
+            phase = .failed("To read your photos, the app needs access to the camera. Turn it on in Settings, then try again.")
             return
         }
         phase = .searching
@@ -303,7 +308,7 @@ public final class CameraSession: NSObject, ObservableObject {
 
     fileprivate func handleSessionOpened(_ device: ICDevice, error: Error?) {
         if let error {
-            phase = .failed("Open session failed: \(Self.describe(error))")
+            phase = .failed("The camera didn't open. Unplug it, switch it off and on, and try again.")
             record("Open session failed: \(Self.describe(error))")
             return
         }

@@ -159,7 +159,7 @@ public enum DNGWriter {
         ifd0.long(278, [ph])
         ifd0.long(279, [UInt32(preview?.rgb.count ?? 0)])
         ifd0.short(284, [1])
-        ifd0.ascii(305, "Fuji Drop")
+        ifd0.ascii(305, "Keepers")
         if let dateTime { ifd0.ascii(306, dateTime) }
         ifd0.add(50706, type: 1, count: 4, Data([1, 4, 0, 0])) // DNGVersion
         // DNGBackwardVersion: float data needs a 1.4 reader; 16-bit LinearRaw is fine at 1.1.
