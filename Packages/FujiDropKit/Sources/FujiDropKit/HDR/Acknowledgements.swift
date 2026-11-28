@@ -16,7 +16,7 @@ public enum Acknowledgements {
     public static var notices: [Notice] {
         [
             Notice(title: "LibRaw", text: """
-                Fuji Drop uses LibRaw \(XTransDecoder.libRawVersion) to decode RAW files for HDR \
+                Keepers uses LibRaw \(XTransDecoder.libRawVersion) to decode RAW files for HDR \
                 merges, under the Common Development and Distribution License (CDDL) version 1.0. \
                 LibRaw is unmodified. Its source code is available from https://www.libraw.org and \
                 https://github.com/LibRaw/LibRaw.

@@ -1,5 +1,7 @@
 import FujiDropKit
 import SwiftUI
+import TipKit
+import UIKit
 
 struct ImportView: View {
     @StateObject private var model = ImportModel()
@@ -38,7 +40,7 @@ private struct ImportContent: View {
                 ConnectView(camera: camera) { Task { await camera.start() } }
             }
         }
-        .navigationTitle(inSession ? "Fuji Drop" : "")
+        .navigationTitle(inSession ? "Keepers" : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if inSession {
@@ -147,6 +149,10 @@ struct SelectionCircle: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // A tick when you keep or un-keep a photo; saving finishing in the background is silent.
+        .sensoryFeedback(trigger: state) { old, new in
+            old == .unselected || new == .unselected ? .selection : nil
+        }
         .accessibilityLabel(label)
         .accessibilityAddTraits(state == .unselected ? [] : .isSelected)
     }
@@ -188,6 +194,15 @@ struct SuggestedBadge: View {
     }
 }
 
+/// First-run help for the one control that matters: the circle saves to Photos.
+struct SaveTip: Tip {
+    var title: Text { Text("Tap the circle to keep a photo") }
+    var message: Text? {
+        Text("It's saved to Photos as RAW+JPEG. Tap a moment to see every frame; the star marks the one that looks best.")
+    }
+    var image: Image? { Image(systemName: "checkmark.circle") }
+}
+
 // MARK: - Days
 
 private struct DaysFeed: View {
@@ -219,7 +234,7 @@ private struct DaysFeed: View {
         let skipped = model.skippedNonRAW
         let other = skipped == 0 ? "The card has no photos." :
             "The card has \(skipped) other \(skipped == 1 ? "photo" : "photos")."
-        return "Fuji Drop reads RAF files from Fujifilm cameras. \(other)"
+        return "Keepers works with the RAW (RAF) files Fujifilm cameras make. \(other) Set the camera's image quality to include RAW, and shoot a few."
     }
 }
 
@@ -288,6 +303,9 @@ private struct MomentsFeed: View {
         let savedCount = model.selected(in: model.moments.flatMap { $0 }).count
         let moments = savedOnly ? model.moments.filter { !model.selected(in: $0).isEmpty } : model.moments
         return ScrollView {
+            TipView(SaveTip())
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
             LazyVStack(spacing: 3) {
                 ForEach(moments, id: \.first) { ids in
                     NavigationLink(value: MomentRef(ids: ids)) {
@@ -324,7 +342,9 @@ private struct MomentsFeed: View {
             SettingsButton(showSettings: $showSettings)
         }
         // Nothing left to show: back to every moment.
-        .onChange(of: savedCount) { if savedCount == 0 { savedOnly = false } }
+        .onChange(of: savedCount) {
+            if savedCount == 0 { savedOnly = false } else { SaveTip().invalidate(reason: .actionPerformed) }
+        }
         .onAppear { if model.selectedDayID != dayID { model.select(dayID: dayID) } }
     }
 
@@ -367,20 +387,93 @@ private struct MomentTile: View {
 
 // MARK: - Connect
 
+/// The first screen: what the app does, how to plug the camera in, and the connect button.
+/// While connecting it shows where things are up to; on failure, what to do next.
 private struct ConnectView: View {
     @ObservedObject var camera: CameraSession
     let connect: () -> Void
+    @Environment(\.openURL) private var openURL
+    @State private var catalogStart: Date?
 
     var body: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "camera.on.rectangle").font(.system(size: 48)).foregroundStyle(.secondary)
-            Text(status).font(.headline).multilineTextAlignment(.center)
-            if camera.phase == .idle {
-                Button("Connect camera", action: connect).buttonStyle(.borderedProminent)
-            } else if case .failed = camera.phase {
-                Button("Try again", action: connect).buttonStyle(.bordered)
-            } else {
+        VStack(spacing: 0) {
+            Spacer(minLength: 24)
+            Image("KeepersMark")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 168, height: 168)
+                .accessibilityHidden(true)
+            Text("Keepers")
+                .font(.largeTitle.weight(.bold))
+                .padding(.top, 8)
+            Text("Bring a day's shots over from your Fujifilm, keep the best of each moment, and save them to Photos.")
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.top, 8)
+            Spacer(minLength: 24)
+            if showsSteps { steps }
+            Spacer(minLength: 24)
+            status
+                .frame(minHeight: 110, alignment: .top)
+        }
+        .padding(.horizontal, 24)
+        .padding(.bottom, 8)
+        .animation(.default, value: camera.phase)
+        .onChange(of: camera.phase) {
+            if case .loadingCatalog = camera.phase, catalogStart == nil { catalogStart = Date() }
+            if camera.phase == .idle { catalogStart = nil }
+        }
+    }
+
+    /// Plugging-in help, until the camera turns up.
+    private var showsSteps: Bool {
+        switch camera.phase {
+        case .idle, .waitingForAuthorization, .searching, .failed: return true
+        default: return false
+        }
+    }
+
+    private var steps: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ConnectStep(number: 1, title: "Set the camera's USB mode to USB CARD READER",
+                        detail: "It's called MTP(PTP) on older bodies like the X-T1.")
+            ConnectStep(number: 2, title: "Plug it into your iPhone",
+                        detail: "Use a cable that carries data, not just charge.")
+            ConnectStep(number: 3, title: "Turn the camera on", detail: nil)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.fill.quinary, in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    @ViewBuilder private var status: some View {
+        switch camera.phase {
+        case .idle:
+            Button(action: connect) {
+                Text("Connect camera").font(.headline).frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+        case .failed(let reason):
+            VStack(spacing: 12) {
+                Label(reason, systemImage: "exclamationmark.triangle.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                HStack {
+                    if camera.contentsDenied {
+                        Button("Open Settings") { openURL(URL(string: UIApplication.openSettingsURLString)!) }
+                            .buttonStyle(.bordered)
+                    }
+                    Button("Try again", action: connect).buttonStyle(.borderedProminent)
+                }
+                .controlSize(.large)
+            }
+        default:
+            VStack(spacing: 10) {
                 ProgressView()
+                Text(waitingText).font(.headline).multilineTextAlignment(.center)
                 if case .loadingCatalog = camera.phase {
                     TimelineView(.periodic(from: .now, by: 1)) { _ in
                         Text(catalogProgress)
@@ -389,17 +482,16 @@ private struct ConnectView: View {
                     }
                 }
             }
-            Text("Fujifilm X cameras: set the USB connection mode to USB CARD READER (MTP(PTP) on older bodies such as the X-T1), plug in with a data cable, and turn the camera on.")
-                .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-        }
-        .padding(32)
-        .onChange(of: camera.phase) {
-            if case .loadingCatalog = camera.phase, catalogStart == nil { catalogStart = Date() }
-            if camera.phase == .idle { catalogStart = nil }
         }
     }
 
-    @State private var catalogStart: Date?
+    private var waitingText: String {
+        switch camera.phase {
+        case .waitingForAuthorization: return "Waiting for your OK…"
+        case .searching: return "Looking for your camera…"
+        default: return camera.phase.statusText
+        }
+    }
 
     /// "412 files · 6 s": a running count, since iOS can't tell us the total up front.
     private var catalogProgress: String {
@@ -407,7 +499,29 @@ private struct ConnectView: View {
         let files = camera.files.count == 1 ? "1 file" : "\(camera.files.count) files"
         return "\(files) found · \(elapsed) s"
     }
-
-    private var status: String { camera.phase.statusText }
 }
 
+private struct ConnectStep: View {
+    let number: Int
+    let title: String
+    let detail: String?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text("\(number)")
+                .font(.subheadline.weight(.bold).monospacedDigit())
+                .foregroundStyle(.white)
+                .frame(width: 24, height: 24)
+                .background(Color.accentColor, in: Circle())
+                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.subheadline.weight(.semibold))
+                if let detail {
+                    Text(detail).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}

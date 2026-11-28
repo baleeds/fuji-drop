@@ -3,6 +3,16 @@
 Written Nov 27, 2026 when development moved from a cloud session (no Mac, builds via GitHub
 Actions) to Claude Code running on the owner's Mac.
 
+## Name and look (Nov 27, 2026)
+
+The app is called **Keepers** on the home screen and in the UI. Targets, the `FujiDropKit`
+module, the log subsystem and the bundle ID (`$(BUNDLE_ID_PREFIX).fujidrop`) stay "Fuji Drop" on
+purpose: a new bundle ID would install as a separate app and lose picks/saved state. The icon
+(stacked prints, the top one lifted out with a green check) is drawn in `tools/icon/icon.py`;
+run `tools/icon/render.sh` after changing it. Accent colour is the icon's green (`AccentColor`).
+The connect screen walks through the three plug-in steps; a TipKit tip on the moments feed
+explains the save circle until the first save.
+
 ## What this is
 
 An iPhone app (iPhone 16, iOS 27.2) that pulls a day's shots off a Fujifilm X-T1 over USB-C,

@@ -1,6 +1,6 @@
 import Foundation
 
-/// What Fuji Drop knows about a Fujifilm body from its model name (as iOS or the RAF reports
+/// What the app knows about a Fujifilm body from its model name (as iOS or the RAF reports
 /// it, e.g. "X-T1" or "FUJIFILM X-T5"): which sensor it has, and whether it's one of the 40 MP
 /// bodies whose decodes are 2.5× the X-T1's size.
 ///

@@ -86,7 +86,7 @@ struct TuningView: View {
         } footer: {
             Text(saveFormat == .raf
                  ? "Saves the camera's RAF with a JPEG, as Photos imports from a camera."
-                 : "Converts each photo on the phone (a few seconds): sharper fine detail and less false colour than Apple's RAW engine, with a JPEG from the same conversion. Photos keeps one RAW per photo, so the RAF isn't in Photos; turn on Also keep RAF files to copy originals to Fuji Drop's folder in the Files app. Fujifilm camera profiles in Lightroom may not apply to the DNG.")
+                 : "Converts each photo on the phone (a few seconds): sharper fine detail and less false colour than Apple's RAW engine, with a JPEG from the same conversion. Photos keeps one RAW per photo, so the RAF isn't in Photos; turn on Also keep RAF files to copy originals to Keepers' folder in the Files app. Fujifilm camera profiles in Lightroom may not apply to the DNG.")
         }
     }
 
