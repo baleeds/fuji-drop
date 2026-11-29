@@ -79,6 +79,26 @@ final class ToneCurveTests: XCTestCase {
         XCTAssertEqual(c.value(at: 0.25), 0.25, accuracy: 0.02)
     }
 
+    func testExposureShoulderKeepsHeadroomUnderWhite() {
+        var s = EditSettings()
+        XCTAssertTrue(ToneCurve(s).isIdentity, "no shoulder at 0 EV")
+        s.exposure = 1.5
+        let c = ToneCurve(s)
+        XCTAssertLessThanOrEqual(c.value(at: ToneCurve.maxValue), 1.0001)
+        // Still rising above white: the brightest tones keep some separation.
+        XCTAssertGreaterThan(c.value(at: ToneCurve.maxValue) - c.value(at: 1.2), 0.01)
+        XCTAssertEqual(c.value(at: 0.5), 0.5, accuracy: 1e-9)
+        for k in [0.0, 0.5, 1.0] { for h in [-1.0, 0, 1] { for w in [-1.0, 0, 1] {
+            let curve = ToneCurve(highlights: h, shadows: 0, whites: w, blacks: 0, shoulder: k)
+            var last = -1.0
+            for i in 0...1000 {
+                let v = curve.value(at: Double(i) / 1000 * ToneCurve.maxValue)
+                XCTAssertGreaterThanOrEqual(v, last - 1e-9)
+                last = v
+            }
+        } } }
+    }
+
     func testBlacksAndWhites() {
         XCTAssertEqual(ToneCurve(highlights: 0, shadows: 0, whites: 0, blacks: 1).value(at: 0), 0.1, accuracy: 1e-9)
         XCTAssertEqual(ToneCurve(highlights: 0, shadows: 0, whites: 0, blacks: -1).value(at: 0.1), 0, accuracy: 1e-9)
