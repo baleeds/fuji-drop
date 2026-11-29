@@ -80,6 +80,12 @@ final class FilmLookTests: XCTestCase {
         XCTAssertLessThan(out.x - out.z, red.x - red.z, "Chrome mutes colour")
         let vivid = FilmLook.slide.map(SIMD3(0.3, 0.6, 0.3))
         XCTAssertGreaterThan(vivid.y - vivid.x, 0.3, "Vivid Slide saturates")
+        // Golden warms neutral grey; Pastel Neg is softer than Retro Slide.
+        let grey = FilmLook.golden.map(SIMD3(repeating: 0.7))
+        XCTAssertGreaterThan(grey.x - grey.z, 0.03, "Golden has a warm cast")
+        let dark = SIMD3<Double>(repeating: 0.2), light = SIMD3<Double>(repeating: 0.8)
+        func range(_ look: FilmLook) -> Double { look.map(light).y - look.map(dark).y }
+        XCTAssertLessThan(range(.pastelNeg), range(.retroSlide))
     }
 
     func testHSVRoundTrips() {

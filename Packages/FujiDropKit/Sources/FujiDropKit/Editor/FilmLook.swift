@@ -15,7 +15,7 @@ import Foundation
 /// To add a look: add a case, give it a `name`, `summary` and `recipe`. Saved edits store the
 /// raw value, so never rename a case.
 public enum FilmLook: String, Codable, CaseIterable, Identifiable, Sendable {
-    case chrome, slide, softSlide, portrait, negative, cine, bleach, mono, monoRed, sepia
+    case chrome, slide, softSlide, portrait, negative, pastelNeg, retroSlide, golden, cine, bleach, mono, monoRed, sepia
 
     public var id: String { rawValue }
 
@@ -26,6 +26,9 @@ public enum FilmLook: String, Codable, CaseIterable, Identifiable, Sendable {
         case .softSlide: return "Soft Slide"
         case .portrait: return "Portrait"
         case .negative: return "Negative"
+        case .pastelNeg: return "Pastel Neg"
+        case .retroSlide: return "Retro Slide"
+        case .golden: return "Golden"
         case .cine: return "Cine"
         case .bleach: return "Bleach"
         case .mono: return "Mono"
@@ -41,6 +44,9 @@ public enum FilmLook: String, Codable, CaseIterable, Identifiable, Sendable {
         case .softSlide: return "Gentle contrast, flattering skin, clean blues."
         case .portrait: return "Low contrast and saturation, smooth skin."
         case .negative: return "A print from negative film: teal shadows, warm highlights, hard edges."
+        case .pastelNeg: return "Soft, warm portrait negative: peachy skin, pastel greens and blues, gentle highlights."
+        case .retroSlide: return "Vintage slide film: deep contrast, crimson reds, dense blue skies."
+        case .golden: return "Warm consumer film: golden cast, rich yellows and oranges, sunny skin."
         case .cine: return "Flat and muted, with lifted blacks, like a graded film."
         case .bleach: return "Hard contrast with almost no colour."
         case .mono: return "Black and white with rich tones."
@@ -109,6 +115,31 @@ public enum FilmLook: String, Codable, CaseIterable, Identifiable, Sendable {
                           saturation: 0.8, contrast: 0.12,
                           curve: [(0, 0), (0.25, 0.22), (0.6, 0.62), (0.85, 0.92), (1, 1)],
                           shadowTint: [-0.03, 0, 0.015], highlightTint: [0.03, 0, -0.02], black: 0.03, white: 0.97)
+        case .pastelNeg:
+            return Recipe(bands: [Band(hue: 25, width: 30, shift: 3, saturation: 0.9, value: 1.06),
+                                  Band(hue: 5, width: 25, shift: 6, saturation: 0.9),
+                                  Band(hue: 110, width: 55, shift: -10, saturation: 0.8, value: 1.02),
+                                  Band(hue: 205, width: 45, shift: -8, saturation: 0.8, value: 1.04),
+                                  Band(hue: 50, width: 25, shift: -3, saturation: 0.9)],
+                          saturation: 0.88, contrast: -0.1, curve: [(0, 0), (0.7, 0.72), (1, 0.98)],
+                          shadowTint: [-0.004, 0.004, 0.006], highlightTint: [0.024, 0.012, -0.012],
+                          black: 0.025, white: 0.985)
+        case .retroSlide:
+            return Recipe(bands: [Band(hue: 0, width: 28, shift: -4, saturation: 1.2, value: 0.88),
+                                  Band(hue: 30, width: 25, shift: -4, saturation: 1.05),
+                                  Band(hue: 55, width: 25, shift: -6, saturation: 1.1, value: 0.98),
+                                  Band(hue: 110, width: 55, shift: -14, saturation: 0.85, value: 0.85),
+                                  Band(hue: 215, width: 50, shift: -6, saturation: 1.12, value: 0.88)],
+                          saturation: 1.15, contrast: 0.42,
+                          shadowTint: [0.006, 0, -0.006], highlightTint: [0.012, 0.006, -0.012])
+        case .golden:
+            return Recipe(bands: [Band(hue: 40, width: 30, shift: -2, saturation: 1.2, value: 1.04),
+                                  Band(hue: 60, width: 25, shift: -4, saturation: 1.15, value: 1.02),
+                                  Band(hue: 110, width: 55, shift: -18, saturation: 0.88, value: 0.98),
+                                  Band(hue: 210, width: 45, shift: -10, saturation: 0.85),
+                                  Band(hue: 10, width: 25, shift: 2, saturation: 1.08)],
+                          saturation: 1.1, contrast: 0.18,
+                          shadowTint: [0.014, 0.004, -0.022], highlightTint: [0.045, 0.024, -0.045], black: 0.015)
         case .cine:
             return Recipe(bands: [Band(hue: 120, width: 55, shift: -6, saturation: 0.85),
                                   Band(hue: 210, width: 45, shift: -8, saturation: 0.9)],
