@@ -5,9 +5,43 @@ import Foundation
 /// data) so it can be reopened and changed. Every value's default is "no change".
 ///
 /// Versioned: a later app that changes what a value means bumps `currentVersion`; older
-/// versions decode with missing keys at their defaults.
+/// versions decode with missing keys at their defaults. 2: noise reduction and burst stacks
+/// (an app that knew only version 1 would drop them silently, so it doesn't open these).
 public struct EditSettings: Codable, Equatable, Sendable {
-    public static let currentVersion = 1
+    public static let currentVersion = 2
+
+    /// Apple's noise reduction and sharpening for a RAF (`CIRAWFilter`), each 0…1.
+    public struct Noise: Codable, Equatable, Sendable {
+        public var luminance: Double
+        public var color: Double
+        public var sharpness: Double
+
+        public init(luminance: Double, color: Double, sharpness: Double) {
+            self.luminance = luminance
+            self.color = color
+            self.sharpness = sharpness
+        }
+    }
+
+    /// A burst averaged into the picture (`StackPipeline`): the frames' camera keys
+    /// (camera/name-size, which name the stack's cached DNG) and file names, in time order, and
+    /// which of them is the edited photo (the others are aligned to it).
+    public struct Stack: Codable, Equatable, Sendable {
+        public var keys: [String]
+        public var names: [String]
+        public var reference: Int
+
+        public init(keys: [String], names: [String], reference: Int) {
+            self.keys = keys
+            self.names = names
+            self.reference = reference
+        }
+
+        /// Names the stack's cached files (`MergeCache` folder).
+        public var cacheKey: String { MergeCache.key(for: keys + ["reference \(reference)"]) }
+        /// File name of the stack's DNG and JPEG, without extension.
+        public var fileName: String { "\(names.indices.contains(reference) ? names[reference] : "burst")-stack" }
+    }
 
     /// Normalized crop rectangle in the straightened image, origin top-left, 0…1.
     public struct Crop: Codable, Equatable, Sendable {
@@ -57,6 +91,12 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var straighten: Double = 0
     public var crop: Crop = .full
 
+    /// Nil: Apple's defaults (edits from version 1; DNGs and stacks, which Core Image renders
+    /// without noise reduction or sharpening).
+    public var noise: Noise?
+    /// Nil: the photo's own RAW, one frame.
+    public var stack: Stack?
+
     public init() {}
 
     /// True when nothing would change the picture (except the base exposure match).
@@ -66,12 +106,13 @@ public struct EditSettings: Codable, Equatable, Sendable {
         return self == plain
     }
 
-    /// True when only the RAW decode would change (exposure, white balance): the rest of the
+    /// True when only the RAW decode would change (exposure, white balance, noise reduction,
+    /// the stack): the rest of the
     /// pipeline can stay as it is.
     public func differsOnlyInDecode(from other: EditSettings) -> Bool {
         var a = self, b = other
-        (a.exposure, a.temperature, a.tint, a.baseExposure) = (0, nil, nil, 0)
-        (b.exposure, b.temperature, b.tint, b.baseExposure) = (0, nil, nil, 0)
+        (a.exposure, a.temperature, a.tint, a.baseExposure, a.noise, a.stack) = (0, nil, nil, 0, nil, nil)
+        (b.exposure, b.temperature, b.tint, b.baseExposure, b.noise, b.stack) = (0, nil, nil, 0, nil, nil)
         return a == b
     }
 
@@ -79,7 +120,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case version, baseExposure, exposure, temperature, tint, highlights, shadows, whites, blacks
-        case saturation, vibrance, straighten, crop
+        case saturation, vibrance, straighten, crop, noise, stack
     }
 
     public init(from decoder: Decoder) throws {
@@ -97,6 +138,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
         vibrance = try c.decodeIfPresent(Double.self, forKey: .vibrance) ?? 0
         straighten = try c.decodeIfPresent(Double.self, forKey: .straighten) ?? 0
         crop = try c.decodeIfPresent(Crop.self, forKey: .crop) ?? .full
+        noise = try c.decodeIfPresent(Noise.self, forKey: .noise)
+        stack = try c.decodeIfPresent(Stack.self, forKey: .stack)
     }
 
     /// JSON for the Photos adjustment data.

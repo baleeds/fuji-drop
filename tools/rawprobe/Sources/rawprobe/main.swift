@@ -18,7 +18,7 @@ for path in args.dropFirst(2) {
     let probe = RAWProbe(raw: url, basename: base)
     let steps: [(String, () throws -> Void)] = [
         ("Metadata", probe.metadata), ("Look", probe.lookAndBrightness), ("Highlights", probe.highlights),
-        ("Lens correction", probe.lensCorrection), ("Detail", probe.detail), ("Preview speed", probe.previewSpeed),
+        ("Lens correction", probe.lensCorrection), ("Detail", probe.detail), ("Noise", probe.noise), ("Preview speed", probe.previewSpeed),
     ]
     for (label, step) in steps {
         do { try step() } catch { probe.note("\(label) failed: \(error.localizedDescription)") }

@@ -350,6 +350,7 @@ final class SpikeModel: ObservableObject {
             ("Measuring highlight headroom", { try probe.highlights() }),
             ("Checking lens correction", { try probe.lensCorrection() }),
             ("Rendering 100% crops", { try probe.detail() }),
+            ("Comparing noise reduction", { try probe.noise() }),
             ("Timing live preview", { try probe.previewSpeed() }),
         ]
         for (label, step) in steps {

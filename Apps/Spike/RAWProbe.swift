@@ -268,6 +268,72 @@ final class RAWProbe: @unchecked Sendable {
         }
     }
 
+    /// Noise reduction tuned for the ISO (`NoiseTuning`, what the editor starts with) against
+    /// Apple's default, at 100 % on the flattest mid-tone area and the busiest: the first shows
+    /// noise, the second what the reduction costs in detail. Also measures the noise left in
+    /// the flat crop (standard deviation of green minus its 3×3 mean, in 8-bit levels), to
+    /// calibrate the table's rows on real files.
+    func noise() throws {
+        let crop = 480
+        let flat = try busiestRegion(cropSize: crop, flattest: true)
+        let busy = try busiestRegion(cropSize: crop)
+        let isoValue = Double(iso ?? 0)
+        let tuned = NoiseTuning.start(iso: isoValue > 0 ? isoValue : nil)
+        var stronger = tuned
+        stronger.luminance = min(1, tuned.luminance + 0.25)
+        stronger.color = min(1, tuned.color + 0.15)
+        let settings: [(String, EditSettings.Noise?)] = [
+            ("Apple default", nil),
+            (String(format: "Tuned %.2f/%.2f/%.2f", tuned.luminance, tuned.color, tuned.sharpness), tuned),
+            (String(format: "Stronger %.2f/%.2f/%.2f", stronger.luminance, stronger.color, stronger.sharpness), stronger),
+        ]
+        var images: [CIImage] = []
+        for (_, n) in settings {
+            guard let f = CIRAWFilter(imageURL: raw) else { throw ProbeError.cannotDecode }
+            if let n {
+                if f.isLuminanceNoiseReductionSupported { f.luminanceNoiseReductionAmount = Float(n.luminance) }
+                if f.isColorNoiseReductionSupported { f.colorNoiseReductionAmount = Float(n.color) }
+                if f.isSharpnessSupported { f.sharpnessAmount = Float(n.sharpness) }
+            }
+            guard let image = f.outputImage else { throw ProbeError.cannotDecode }
+            images.append(image)
+        }
+        for (title, rect) in [("flattest area", flat), ("busiest area", busy)] {
+            var variants: [Variant] = []
+            var measured: [String] = []
+            for (i, image) in images.enumerated() {
+                let cg = try Self.crop(image, topLeftRect: rect)
+                variants.append(Variant(label: settings[i].0, image: UIImage(cgImage: cg)))
+                measured.append(String(format: "%@ %.2f", settings[i].0, Self.highPassNoise(cg)))
+            }
+            note("Noise (\(title)): " + measured.joined(separator: ", "))
+            comparisons.append(Comparison(
+                title: "Noise at 100%: \(title)",
+                note: "Apple's default, the editor's starting noise reduction for this ISO, and a stronger setting (luminance NR / colour NR / sharpening). Flat areas show noise; busy areas show what it costs in texture.\(iso.map { " ISO \($0)." } ?? "")",
+                variants: variants, actualPixels: true))
+        }
+    }
+
+    /// Standard deviation of green minus its 3×3 mean (8-bit levels): fine-grained noise plus
+    /// the finest texture, so compare it between settings on the same crop.
+    static func highPassNoise(_ cg: CGImage) -> Double {
+        let (px, w, h) = rgba(cg, maxEdge: max(cg.width, cg.height))
+        var sum = 0.0, sum2 = 0.0, n = 0.0
+        for y in 1..<(h - 1) {
+            for x in 1..<(w - 1) {
+                var mean = 0.0
+                for dy in -1...1 { for dx in -1...1 { mean += Double(px[((y + dy) * w + x + dx) * 4 + 1]) } }
+                let d = Double(px[(y * w + x) * 4 + 1]) - mean / 9
+                sum += d
+                sum2 += d * d
+                n += 1
+            }
+        }
+        guard n > 1 else { return 0 }
+        let m = sum / n
+        return max(0, sum2 / n - m * m).squareRoot()
+    }
+
     /// Renders `r` (top-left coordinates) from a LibRaw decode with `LinearRenderer`, its
     /// exposure and colour balance matched to `reference` (Apple's crop of the same area).
     private static func libRawCrop(_ lib: (width: Int, height: Int, pixels: [UInt16], wb: [Float], camXYZ: [Float]),
@@ -402,8 +468,9 @@ final class RAWProbe: @unchecked Sendable {
         return FloatStats(overOne: Double(over) / Double(max(w * h, 1)), max: peak, p999: p999)
     }
 
-    /// Finds the crop with the most fine detail, measured on a small preview.
-    private func busiestRegion(cropSize: Int) throws -> CGRect {
+    /// Finds the crop with the most fine detail, measured on a small preview; with `flattest`,
+    /// the one with the least among mid-tone areas (where noise shows most).
+    private func busiestRegion(cropSize: Int, flattest: Bool = false) throws -> CGRect {
         let preview = try render(scaleToLongEdge: 612)
         let (px, w, h) = Self.rgba(preview, maxEdge: 612)
         let scale = outputSize.width / Double(w)
@@ -411,13 +478,19 @@ final class RAWProbe: @unchecked Sendable {
         var best = (score: -1.0, x: 0, y: 0)
         for ty in stride(from: 0, through: h - tile - 1, by: max(1, tile / 2)) {
             for tx in stride(from: 0, through: w - tile - 1, by: max(1, tile / 2)) {
-                var score = 0.0
+                var score = 0.0, level = 0.0
                 for y in ty..<(ty + tile) {
                     for x in tx..<(tx + tile) {
                         let i = (y * w + x) * 4
                         let c = Int(px[i + 1]), right = Int(px[i + 5]), down = Int(px[i + w * 4 + 1])
                         score += Double(abs(c - right) + abs(c - down))
+                        level += Double(c)
                     }
+                }
+                if flattest {
+                    level /= Double(tile * tile)
+                    guard level > 50, level < 200 else { continue }
+                    score = 1e12 - score
                 }
                 if score > best.score { best = (score, tx, ty) }
             }

@@ -138,38 +138,15 @@ public enum HDRMerger {
         var warps = [simd_float3x3?](repeating: nil, count: frames.count)
         var report: [String] = []
         if options.align {
-            let refGray = halfGray(ref, gain: 1, exposureLevel: typical)
-            for k in frames.indices where k != reference {
-                let gray = halfGray(frames[k], gain: gain[k], exposureLevel: typical)
-                if let refGray, let gray, let m = homography(floating: gray, reference: refGray) {
-                    let shift = maxShift(m, width: w, height: h)
-                    // A handheld bracket moves tens of pixels; a shift of a tenth of the frame
-                    // (or a non-finite one) is Vision failing on a low-texture or moving scene.
-                    let plausible = shift.isFinite && shift <= Float(max(w, h)) / 10
-                    if plausible, shift >= options.minShift { warps[k] = m }
-                    report.append(String(format: "frame %d: shift %.1f px%@", k, shift,
-                                         plausible ? (warps[k] == nil ? " (ignored)" : "") : " (implausible, merged unaligned)"))
-                } else {
-                    report.append("frame \(k): alignment failed, merged unaligned")
-                }
-            }
+            (warps, report) = align(frames, reference: reference, gain: gain, typical: typical, minShift: options.minShift)
         }
 
         // Refine each frame's gain with the median ratio over mid-tones, both unclipped.
         let warpedGrids = frames.indices.map { k in grids[k].warped(by: warps[k], into: grids[reference]) }
         for k in frames.indices where k != reference {
-            var ratios: [Float] = []
-            let a = warpedGrids[k], r = grids[reference]
-            for i in r.lum.indices where !a.clipped[i] && !r.clipped[i] && a.valid[i] {
-                let x = a.lum[i], y = r.lum[i]
-                if x > 0.02, x < 0.6, y > 0.02, y < 0.6 { ratios.append(x / y) }
-            }
-            if ratios.count > 200 {
-                ratios.sort()
-                let measured = ratios[ratios.count / 2]
-                // Trust EXIF if the measurement is wildly off (e.g. a scene that changed).
-                if abs(log2(measured / gain[k])) < 1 { gain[k] = measured }
-            }
+            // Trust EXIF if the measurement is wildly off (e.g. a scene that changed).
+            if let measured = measuredGain(warpedGrids[k], against: grids[reference]),
+               abs(log2(measured / gain[k])) < 1 { gain[k] = measured }
             report.append(String(format: "frame %d: %.2f stops vs reference", k, log2(gain[k])))
         }
 
@@ -223,6 +200,48 @@ public enum HDRMerger {
         let image = LinearImage(width: w, height: h, samples: .half(merged), crop: crop, wb: ref.wb, camXYZ: ref.camXYZ,
                                 make: ref.make, model: ref.model, properties: ref.properties)
         return MergedImage(image: image, scale: peak, report: report)
+    }
+
+    // MARK: Shared with BurstStacker
+
+    /// Sampling transforms (reference pixel → frame pixel) from Vision homographies on half-size
+    /// luminance, nil for the reference, for shifts under `minShift` (tripod) and for failed or
+    /// implausible alignments. Plus one log line per frame.
+    static func align(_ frames: [XTransImage], reference: Int, gain: [Float], typical: Float,
+                      minShift: Float) -> (warps: [simd_float3x3?], report: [String]) {
+        let w = frames[reference].width, h = frames[reference].height
+        var warps = [simd_float3x3?](repeating: nil, count: frames.count)
+        var report: [String] = []
+        let refGray = halfGray(frames[reference], gain: 1, exposureLevel: typical)
+        for k in frames.indices where k != reference {
+            let gray = halfGray(frames[k], gain: gain[k], exposureLevel: typical)
+            if let refGray, let gray, let m = homography(floating: gray, reference: refGray) {
+                let shift = maxShift(m, width: w, height: h)
+                // A handheld bracket moves tens of pixels; a shift of a tenth of the frame
+                // (or a non-finite one) is Vision failing on a low-texture or moving scene.
+                let plausible = shift.isFinite && shift <= Float(max(w, h)) / 10
+                if plausible, shift >= minShift { warps[k] = m }
+                report.append(String(format: "frame %d: shift %.1f px%@", k, shift,
+                                     plausible ? (warps[k] == nil ? " (ignored)" : "") : " (implausible, merged unaligned)"))
+            } else {
+                report.append("frame \(k): alignment failed, merged unaligned")
+            }
+        }
+        return (warps, report)
+    }
+
+    /// A frame's brightness relative to the reference: the median ratio of block luminances
+    /// over mid-tones unclipped in both (`frame` already warped into the reference's
+    /// geometry). Nil with too few such blocks.
+    static func measuredGain(_ frame: LowRes, against r: LowRes) -> Float? {
+        var ratios: [Float] = []
+        for i in r.lum.indices where !frame.clipped[i] && !r.clipped[i] && frame.valid[i] {
+            let x = frame.lum[i], y = r.lum[i]
+            if x > 0.02, x < 0.6, y > 0.02, y < 0.6 { ratios.append(x / y) }
+        }
+        guard ratios.count > 200 else { return nil }
+        ratios.sort()
+        return ratios[ratios.count / 2]
     }
 
     // MARK: Strips
@@ -317,7 +336,7 @@ public enum HDRMerger {
     }
 
     @inline(__always)
-    private static func bilinear(_ px: UnsafeBufferPointer<UInt16>, _ w: Int, _ h: Int,
+    static func bilinear(_ px: UnsafeBufferPointer<UInt16>, _ w: Int, _ h: Int,
                                  _ x: Float, _ y: Float) -> (Float, Float, Float) {
         let x0 = min(Int(x), w - 2), y0 = min(Int(y), h - 2)
         let fx = x - Float(x0), fy = y - Float(y0)
