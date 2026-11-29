@@ -1,4 +1,4 @@
-"""Converts SegFormer-B0 (ADE20K) into SceneSegmenter.mlpackage for FujiDropKit.
+"""Converts SegFormer-B0 (ADE20K) into SceneMasksModel.mlpackage for FujiDropKit.
 
     python3 -m venv .venv && .venv/bin/pip install torch transformers coremltools pillow
     .venv/bin/python convert.py
@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from scene_model import GROUPS, MODEL_ID, load
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
-OUT = os.path.join(ROOT, "Packages/FujiDropKit/Sources/FujiDropKit/Resources/SceneSegmenter.mlpackage")
+OUT = os.path.join(ROOT, "Packages/FujiDropKit/Sources/FujiDropKit/Resources/SceneMasksModel.mlpackage")
 FIXTURES = os.path.join(ROOT, "Packages/FujiDropKit/Tests/FujiDropKitTests/Fixtures")
 
 # (height, width): landscape 3:2, portrait 2:3, square. Short side 512, as the model was trained.

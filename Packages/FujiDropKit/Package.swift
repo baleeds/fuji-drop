@@ -12,7 +12,7 @@ let package = Package(
             name: "FujiDropKit",
             // Copied as-is and compiled on first use (MLModel.compileModel), so it works the
             // same under `swift test` and in the app.
-            resources: [.copy("Resources/SceneSegmenter.mlpackage")]
+            resources: [.copy("Resources/SceneMasksModel.mlpackage")]
         ),
         .testTarget(
             name: "FujiDropKitTests",

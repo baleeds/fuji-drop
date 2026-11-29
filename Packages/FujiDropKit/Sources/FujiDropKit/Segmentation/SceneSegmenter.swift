@@ -85,13 +85,19 @@ public final class SceneSegmenter: @unchecked Sendable {
         }
     }
 
-    /// Compiles the bundled .mlpackage once (cached in Caches) and loads it.
+    /// Loads the bundled model. Xcode compiles the package to `SceneMasksModel.mlmodelc` at build
+    /// time; command-line SwiftPM copies the raw `.mlpackage`, which is compiled once on first use
+    /// and cached in Caches.
     public static func load(computeUnits: MLComputeUnits = .all) async throws -> SceneSegmenter {
         let t0 = Date()
-        guard let source = Bundle.module.url(forResource: "SceneSegmenter", withExtension: "mlpackage") else {
+        let compiled: URL
+        if let prebuilt = Bundle.module.url(forResource: "SceneMasksModel", withExtension: "mlmodelc") {
+            compiled = prebuilt
+        } else if let source = Bundle.module.url(forResource: "SceneMasksModel", withExtension: "mlpackage") {
+            compiled = try await compiledModel(source)
+        } else {
             throw SegmenterError.modelMissing
         }
-        let compiled = try await compiledModel(source)
         let config = MLModelConfiguration()
         config.computeUnits = computeUnits
         let model = try await MLModel.load(contentsOf: compiled, configuration: config)
@@ -103,7 +109,7 @@ public final class SceneSegmenter: @unchecked Sendable {
         let weights = source.appendingPathComponent("Data/com.apple.CoreML/weights/weight.bin")
         let size = (try? fm.attributesOfItem(atPath: weights.path)[.size] as? Int) ?? 0
         let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        let cached = caches.appendingPathComponent("SceneSegmenter-\(size).mlmodelc")
+        let cached = caches.appendingPathComponent("SceneMasksModel-\(size).mlmodelc")
         if fm.fileExists(atPath: cached.path) { return cached }
         let temp = try await MLModel.compileModel(at: source)
         try? fm.removeItem(at: cached)
