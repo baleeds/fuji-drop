@@ -180,7 +180,10 @@ public enum EditRenderer {
             var px = [Float](repeating: 0, count: 25 * 4)
             context.render(image, toBitmap: &px, rowBytes: 5 * 16, bounds: rect, format: .RGBAf, colorSpace: linearSRGB)
             var rgb = SIMD3<Double>(repeating: 0)
-            for i in 0..<25 { rgb += SIMD3(Double(px[i * 4]), Double(px[i * 4 + 1]), Double(px[i * 4 + 2])) / 25 }
+            for i in 0..<25 {
+                let r = Double(px[i * 4]), g = Double(px[i * 4 + 1]), b = Double(px[i * 4 + 2])
+                rgb += SIMD3<Double>(r, g, b) / 25
+            }
             guard rgb.min() > 0.002, rgb.max() < 0.98 else { return nil }
             return SIMD2(log(rgb.x / rgb.y), log(rgb.z / rgb.y))
         }
