@@ -379,6 +379,16 @@ private struct FilmControls: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 2)
         }
+        SectionHeader("Grain")
+        EditSlider("Amount", value: $model.settings.grain, range: 0...1, model: model)
+        EditSlider("Size", value: $model.settings.grainSize, range: 0...1, defaultValue: 0.4, model: model,
+                   display: { $0 < 0.34 ? "Fine" : $0 < 0.67 ? "Medium" : "Coarse" })
+            .disabled(model.settings.grain <= 0.001)
+        Text("Zoom in to judge grain: like film, it mostly disappears when the whole picture is small.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 2)
     }
 
     private func chip(_ look: FilmLook?) -> some View {
