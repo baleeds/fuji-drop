@@ -86,11 +86,23 @@ extension EditRenderer {
         return px
     }
 
+    /// An RGBA8 picture's bytes (row stride `cg.bytesPerRow`), e.g. from `createCGImage(format: .RGBA8)`.
+    static func rgba8Bytes(_ cg: CGImage) -> UnsafeBufferPointer<UInt8>? {
+        guard cg.bitsPerPixel == 32, let data = cg.dataProvider?.data, let ptr = CFDataGetBytePtr(data) else { return nil }
+        return UnsafeBufferPointer(start: ptr, count: cg.bytesPerRow * cg.height)
+    }
+
     /// A one-channel (luminance) float image in memory, row 0 at the top: for masks and maps.
     static func lumaImage(_ values: [Float], width w: Int, height h: Int) -> CIImage {
         let data = values.withUnsafeBufferPointer { Data(buffer: $0) }
         return CIImage(bitmapData: data, bytesPerRow: w * 4, size: CGSize(width: w, height: h), format: .Lf, colorSpace: nil)
     }
+}
+
+/// A region's mid-tone for its Contrast pivot: the median of its sRGB-encoded lumas, kept
+/// within 0.1…0.9 (0.45 when empty).
+func midtone(_ lumas: [Float]) -> Double {
+    lumas.isEmpty ? 0.45 : min(max(Double(percentile(lumas, 0.5)), 0.1), 0.9)
 }
 
 /// The value at `fraction` (0…1) of `values` in ascending order, without sorting them all

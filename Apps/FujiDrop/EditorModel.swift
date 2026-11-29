@@ -37,26 +37,17 @@ final class EditorModel: ObservableObject {
         }
     }
 
-    /// Vision's people and skin masks, found the first time the People tool is used.
-    enum PeopleState {
-        case unknown, finding, none
-        case found(PeopleMask)
-
-        var mask: PeopleMask? { if case .found(let m) = self { return m } else { return nil } }
-    }
-
-    @Published private(set) var people = PeopleState.unknown
-
-    /// The scene model's sky, greenery and water masks, found the first time the Masks tool is used.
-    enum SceneState {
+    /// The Masks tool's people and scene masks, found the first time the tool is used.
+    enum MasksState {
         case unknown, finding
+        case found(EditMasks)
         case failed(String)
-        case found(SceneMask)
 
-        var mask: SceneMask? { if case .found(let m) = self { return m } else { return nil } }
+        var masks: EditMasks? { if case .found(let m) = self { return m } else { return nil } }
+        var isFinding: Bool { switch self { case .unknown, .finding: return true; default: return false } }
     }
 
-    @Published private(set) var scene = SceneState.unknown
+    @Published private(set) var masks = MasksState.unknown
     /// Which mask the Masks tool is adjusting.
     @Published var maskTarget = MaskTarget.people {
         didSet { if maskTarget != oldValue, showMask { pictureChanged() } }
@@ -148,8 +139,7 @@ final class EditorModel: ObservableObject {
             aspect = Self.aspect(of: start.crop, imageSize: source.size, portrait: &cropPortrait)
             phase = .ready
             settings = start
-            if start.needsPeopleMask { findPeople() }
-            if start.usesScene { findScene() }
+            if start.usesMasks { findMasks() }
             requestRender()
         } catch {
             phase = .failed(error.localizedDescription)
@@ -254,56 +244,34 @@ final class EditorModel: ObservableObject {
 
     // MARK: Masks
 
-    /// Finds the people and scene masks (each once per photo).
+    /// Measures people (Vision) and the scene (Core ML) once per photo, in the background.
     func findMasks() {
-        findPeople()
-        findScene()
-    }
-
-    /// Runs Vision once per photo, in the background (~0.5 s; longer the first time).
-    func findPeople() {
-        guard case .unknown = people, let source else { return }
-        people = .finding
-        let base = settings.baseExposure
-        Task {
-            let mask = await Background.raw { try? PeopleMask.measure(source, baseExposure: base) }
-            people = mask.map { .found($0) } ?? .none
-            pictureChanged()
-        }
-    }
-
-    /// Runs the scene model once per photo, in the background.
-    func findScene() {
-        guard case .unknown = scene, let source else { return }
-        scene = .finding
+        guard case .unknown = masks, let source else { return }
+        masks = .finding
         let base = settings.baseExposure, name = self.name
         Task {
             let t0 = Date()
-            let result = await Background.raw { () -> Result<SceneMask?, Error> in
-                Result { try SceneMask.measure(source, baseExposure: base) }
+            let measured = await Background.raw { Result { try EditMasks.measure(source, baseExposure: base) } }
+            guard case .success(let result) = measured else {
+                if case .failure(let error) = measured {
+                    masks = .failed(error.localizedDescription)
+                    log("Edit \(name): masks failed: \(error.localizedDescription)")
+                }
+                return
             }
-            switch result {
-            case .success(let mask?):
-                scene = .found(mask)
-                let cover = SceneGroup.allCases
-                    .map { String(format: "%@ %.0f%%", $0.rawValue, (mask.coverage[$0] ?? 0) * 100) }
-                    .joined(separator: ", ")
-                log(String(format: "Edit %@: scene masks in %.2f s (model %.0f ms): %@",
-                           name, Date().timeIntervalSince(t0), mask.inferenceSeconds * 1000, cover))
-            case .success(nil):
-                scene = .failed("Couldn't read the photo")
-            case .failure(let error):
-                scene = .failed(error.localizedDescription)
-                log("Edit \(name): scene masks failed: \(error.localizedDescription)")
-            }
+            masks = .found(result)
+            let cover = MaskRegion.allCases
+                .map { String(format: "%@ %.0f%%", $0.rawValue, (result.coverage($0) ?? 0) * 100) }
+                .joined(separator: ", ")
+            log(String(format: "Edit %@: masks in %.2f s: %@%@", name, Date().timeIntervalSince(t0), cover,
+                       result.sceneError.map { " (scene masks failed: \($0))" } ?? ""))
             pictureChanged()
         }
     }
 
-    /// Whether the selected mask target was found in this photo.
+    /// Whether any of the target's regions was found in this photo.
     func isAvailable(_ target: MaskTarget) -> Bool {
-        if let group = target.group { return scene.mask?.has(group) ?? false }
-        return people.mask != nil
+        target.regions.contains { masks.masks?.has($0) ?? false }
     }
 
     // MARK: Zoom
@@ -346,15 +314,15 @@ final class EditorModel: ObservableObject {
         detailTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
             guard let self, !Task.isCancelled, !self.dragging, generation == self.detailGeneration else { return }
-            let analysis = self.analysis, people = self.people.mask, scene = self.scene.mask, zoom = self.scopeZoom
+            let analysis = self.analysis, masks = self.masks.masks, zoom = self.scopeZoom
             let latest = self.latestDetail
             latest.set(generation)
             // One full-resolution decode at a time (they're large), skipping any that went stale
             // while waiting their turn.
             let rendered = await Background.raw { () -> (image: CGImage, rect: CGRect, traces: (CGImage?, CGImage?)?)? in
                 guard latest.get() == generation else { return nil }
-                return Self.renderDetail(source, settings: s, region: region, analysis: analysis, people: people,
-                                         scene: scene, scopeZoom: zoom)
+                return Self.renderDetail(source, settings: s, region: region, analysis: analysis, masks: masks,
+                                         scopeZoom: zoom)
             }
             guard !Task.isCancelled, generation == self.detailGeneration, let rendered else { return }
             self.detail = (UIImage(cgImage: rendered.image), rendered.rect)
@@ -368,15 +336,14 @@ final class EditorModel: ObservableObject {
     /// The `region` (normalized in the finished picture) at about 1600 px on its long side, or
     /// full resolution if that's less. Returns the rect actually rendered (pixel-rounded).
     nonisolated private static func renderDetail(_ source: EditRenderer.Source, settings s: EditSettings,
-                                                 region: CGRect, analysis: EditAnalysis?, people: PeopleMask?,
-                                                 scene: SceneMask?, scopeZoom: Double)
+                                                 region: CGRect, analysis: EditAnalysis?, masks: EditMasks?,
+                                                 scopeZoom: Double)
         -> (image: CGImage, rect: CGRect, traces: (CGImage?, CGImage?)?)? {
         let c = s.crop.clamped
         let full = CGSize(width: source.size.width * c.width, height: source.size.height * c.height)
         let regionLong = max(region.width * full.width, region.height * full.height)
         let scale = min(1, 1600 / max(regionLong, 1))
-        guard let finished = try? EditRenderer.render(source, settings: s, scale: scale, analysis: analysis,
-                                                      people: people, scene: scene)
+        guard let finished = try? EditRenderer.render(source, settings: s, scale: scale, analysis: analysis, masks: masks)
         else { return nil }
         let e = finished.extent
         let px = region.denormalized(in: e).integral.intersection(e)
@@ -405,10 +372,10 @@ final class EditorModel: ObservableObject {
             let zoom = scopeZoom
             let cache = self.cache
             let region = tool == .crop ? Self.wholePicture : visible
-            let peopleMask = people.mask, sceneMask = scene.mask, overlay = self.overlay
+            let masks = self.masks.masks, overlay = self.overlay
             let result = await Background.decode {
                 cache.render(source, settings: s, allowDecode: allowDecode, scopeZoom: zoom,
-                             scopeRegion: region, people: peopleMask, scene: sceneMask, overlay: overlay)
+                             scopeRegion: region, masks: masks, overlay: overlay)
             }
             if let result {
                 analysis = result.analysis
@@ -527,12 +494,17 @@ private final class DecodeCache: @unchecked Sendable {
     /// Measured from `decoded` when first needed.
     private var analysis: EditAnalysis?
     /// The last picture, reused when only the scope region or zoom changed (panning, zooming).
-    private var last: (settings: EditSettings, overlay: MaskTarget?, hasPeople: Bool, hasScene: Bool,
-                       image: CGImage, measured: CIImage)?
+    /// What a picture depends on besides the decode.
+    private struct Key: Equatable {
+        let settings: EditSettings
+        let overlay: MaskTarget?
+        let hasMasks: Bool
+    }
+    private var last: (key: Key, image: CGImage, measured: CIImage)?
     private let lock = NSLock()
 
     func render(_ source: EditRenderer.Source, settings s: EditSettings, allowDecode: Bool, scopeZoom: Double,
-                scopeRegion r: CGRect, people: PeopleMask?, scene: SceneMask?, overlay: MaskTarget?) -> Result? {
+                scopeRegion r: CGRect, masks: EditMasks?, overlay: MaskTarget?) -> Result? {
         lock.lock()
         defer { lock.unlock() }
         let needsDecode = decodedWith.map { !$0.sameDecode(as: s) } ?? true
@@ -550,8 +522,8 @@ private final class DecodeCache: @unchecked Sendable {
         guard let decoded, let decodedWith else { return nil }
 
         let picture: (image: CGImage, measured: CIImage)
-        if let last, last.settings == s, last.overlay == overlay, last.hasPeople == (people != nil),
-           last.hasScene == (scene != nil) {
+        let key = Key(settings: s, overlay: overlay, hasMasks: masks != nil)
+        if let last, last.key == key {
             picture = (last.image, last.measured)
         } else {
             if analysis == nil, EditAnalysis.isNeeded(for: s) {
@@ -559,9 +531,9 @@ private final class DecodeCache: @unchecked Sendable {
             }
             let base = decodedWith.sameDecode(as: s)
                 ? decoded : EditRenderer.approximate(decoded, decodedWith: decodedWith, as: s, source: source)
-            let finished = EditRenderer.finish(base, settings: s, analysis: analysis, people: people, scene: scene)
+            let finished = EditRenderer.finish(base, settings: s, analysis: analysis, masks: masks)
             var shown = finished
-            if let overlay, let tint = Self.overlay(overlay, people: people, scene: scene, guide: base) {
+            if let overlay, let masks, let tint = overlay.tint(masks, guide: base) {
                 // Straightened and cropped like the picture so it lines up.
                 shown = EditRenderer.geometry(tint, settings: s).composited(over: finished)
             }
@@ -569,7 +541,7 @@ private final class DecodeCache: @unchecked Sendable {
             // Scopes read the rendered picture, not a second pass through the chain, unless it
             // carries the mask tint.
             picture = (image, overlay != nil ? finished : CIImage(cgImage: image))
-            last = (s, overlay, people != nil, scene != nil, picture.image, picture.measured)
+            last = (key, picture.image, picture.measured)
         }
 
         // Scopes of what's on screen only, drawn here rather than on the main actor.
@@ -580,40 +552,19 @@ private final class DecodeCache: @unchecked Sendable {
         return Result(image: picture.image, vectorTrace: scopes?.vectorImage(), waveformTrace: scopes?.waveformImage(),
                       analysis: analysis)
     }
-
-    /// The tint for Show Mask: the people and skin, or one scene mask (minus the people).
-    private static func overlay(_ target: MaskTarget, people: PeopleMask?, scene: SceneMask?, guide: CIImage) -> CIImage? {
-        guard let group = target.group else {
-            return people.map { EditRenderer.maskOverlay($0, guide: guide) }
-        }
-        guard let scene, let mask = EditRenderer.sceneMask(group, scene: scene, people: people, guide: guide) else { return nil }
-        let c = target.tint
-        return EditRenderer.maskOverlay(mask, red: c.red, green: c.green, blue: c.blue)
-    }
 }
 
-/// What the Masks tool adjusts: people (Vision) or a scene-model region.
+/// What the Masks tool adjusts: People (person and skin) or one scene region.
 enum MaskTarget: String, CaseIterable, Identifiable {
     case people = "People", sky = "Sky", greenery = "Greenery", water = "Water"
     var id: String { rawValue }
 
-    /// The scene model's group; nil for people.
-    var group: SceneGroup? {
+    var regions: [MaskRegion] {
         switch self {
-        case .people: return nil
-        case .sky: return .sky
-        case .greenery: return .vegetation
-        case .water: return .water
-        }
-    }
-
-    /// The settings it edits (scene targets only).
-    var adjustments: WritableKeyPath<EditSettings, EditSettings.MaskAdjustments>? {
-        switch self {
-        case .people: return nil
-        case .sky: return \.sky
-        case .greenery: return \.greenery
-        case .water: return \.water
+        case .people: return [.person, .skin]
+        case .sky: return [.sky]
+        case .greenery: return [.greenery]
+        case .water: return [.water]
         }
     }
 
@@ -626,13 +577,26 @@ enum MaskTarget: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Show Mask colour.
-    var tint: (red: Double, green: Double, blue: Double) {
+    /// Show Mask: each region's mask tinted, straight over the picture before geometry.
+    func tint(_ masks: EditMasks, guide: CIImage) -> CIImage? {
+        regions.compactMap { region -> CIImage? in
+            guard let mask = EditRenderer.maskImage(region, masks: masks, guide: guide) else { return nil }
+            let c = region.tint
+            return EditRenderer.maskOverlay(mask, red: c.red, green: c.green, blue: c.blue, alpha: c.alpha)
+        }
+        .reduce(CIImage?.none) { below, tint in below.map { tint.composited(over: $0) } ?? tint }
+    }
+}
+
+extension MaskRegion {
+    /// Show Mask colour: people white, skin warm, sky blue, greenery green, water cyan.
+    var tint: (red: Double, green: Double, blue: Double, alpha: Double) {
         switch self {
-        case .people: return (1, 1, 1)
-        case .sky: return (0.3, 0.6, 1)
-        case .greenery: return (0.3, 1, 0.3)
-        case .water: return (0.1, 0.9, 0.9)
+        case .person: return (1, 1, 1, 0.45)
+        case .skin: return (1, 0.45, 0.1, 0.55)
+        case .sky: return (0.3, 0.6, 1, 0.6)
+        case .greenery: return (0.3, 1, 0.3, 0.6)
+        case .water: return (0.1, 0.9, 0.9, 0.6)
         }
     }
 }
