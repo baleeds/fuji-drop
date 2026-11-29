@@ -8,8 +8,17 @@ let package = Package(
         .library(name: "FujiDropKit", targets: ["FujiDropKit"]),
     ],
     targets: [
-        .target(name: "FujiDropKit"),
-        .testTarget(name: "FujiDropKitTests", dependencies: ["FujiDropKit"]),
+        .target(
+            name: "FujiDropKit",
+            // Copied as-is and compiled on first use (MLModel.compileModel), so it works the
+            // same under `swift test` and in the app.
+            resources: [.copy("Resources/SceneSegmenter.mlpackage")]
+        ),
+        .testTarget(
+            name: "FujiDropKitTests",
+            dependencies: ["FujiDropKit"],
+            resources: [.copy("Fixtures")]
+        ),
     ],
     swiftLanguageModes: [.v5]
 )
