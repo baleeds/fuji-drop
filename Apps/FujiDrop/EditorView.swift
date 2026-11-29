@@ -29,6 +29,7 @@ struct EditorView: View {
         }
         .preferredColorScheme(.dark)
         .task { await model.load() }
+        .onDisappear { model.cancelStack() }
         .interactiveDismissDisabled(model.hasChanges || model.phase == .saving || model.isStacking)
         .confirmationDialog("Discard your changes?", isPresented: $confirmDiscard, titleVisibility: .visible) {
             Button("Discard Changes", role: .destructive) { dismiss() }
@@ -494,6 +495,10 @@ private struct NoiseControls: View {
                 ProgressView()
                 Text(step).font(.subheadline)
                 Spacer()
+                Button("Cancel") { model.cancelStack() }
+                    .font(.subheadline)
+                    .buttonStyle(.bordered)
+                    .tint(.gray)
             }
         case .failed(let reason):
             VStack(alignment: .leading, spacing: 6) {

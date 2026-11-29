@@ -257,3 +257,20 @@ public struct EditSettings: Codable, Equatable, Sendable {
         return s
     }
 }
+
+extension EditSettings.Crop {
+    /// This crop moved to a picture of another size that shares its centre (a burst stack's
+    /// DNG against the RAF: the stack is trimmed to what every frame covers, LibRaw keeps a
+    /// few more border pixels), on the same pixels and at the same aspect, shrunk evenly if it
+    /// no longer fits. A full crop stays full.
+    public func moved(from a: CGSize, to b: CGSize) -> EditSettings.Crop {
+        guard !isFull, a != b, b.width > 0, b.height > 0 else { return self }
+        var w = width * a.width / b.width, h = height * a.height / b.height
+        let fit = min(1, 1 / w, 1 / h)
+        w *= fit
+        h *= fit
+        let cx = ((x + width / 2) * a.width + (b.width - a.width) / 2) / b.width
+        let cy = ((y + height / 2) * a.height + (b.height - a.height) / 2) / b.height
+        return EditSettings.Crop(x: min(max(cx - w / 2, 0), 1 - w), y: min(max(cy - h / 2, 0), 1 - h), width: w, height: h)
+    }
+}
