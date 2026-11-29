@@ -47,20 +47,25 @@ struct EditorView: View {
         case .failed(let reason):
             ContentUnavailableView("Can't edit this photo", systemImage: "exclamationmark.triangle", description: Text(reason))
         case .ready, .saving:
-            VStack(spacing: 0) {
-                EditorCanvas(model: model)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if showScopes, model.tool != .crop {
-                    ScopesPanel(model: model).frame(height: 150).padding(.horizontal, 8).padding(.top, 6)
+            GeometryReader { geo in
+                let scopes = showScopes && model.tool != .crop
+                VStack(spacing: 0) {
+                    EditorCanvas(model: model)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: canvasHeight(in: geo.size, scopes: scopes))
+                    if scopes {
+                        ScopesPanel(model: model).frame(height: Self.scopesHeight).padding(.horizontal, 8).padding(.top, 6)
+                    }
+                    Picker("Tool", selection: $model.tool) {
+                        ForEach(EditorModel.Tool.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    // Whatever the picture doesn't need goes to the sliders.
+                    ToolPanel(model: model)
+                        .frame(maxHeight: .infinity)
                 }
-                Picker("Tool", selection: $model.tool) {
-                    ForEach(EditorModel.Tool.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                ToolPanel(model: model)
-                    .frame(height: 200)
             }
             .overlay(alignment: .top) {
                 if let message = model.message {
@@ -92,6 +97,22 @@ struct EditorView: View {
                 }
             }
         }
+    }
+
+    private static let scopesHeight: CGFloat = 156
+    private static let pickerHeight: CGFloat = 48
+    private static let minToolHeight: CGFloat = 200
+    /// EditorCanvas's padding on each side.
+    private static let canvasPadding: CGFloat = 8
+
+    /// The picture's height at full width, capped so the tools keep at least `minToolHeight`.
+    /// A landscape photo leaves the rest of the screen to the sliders instead of letterboxing.
+    private func canvasHeight(in size: CGSize, scopes: Bool) -> CGFloat {
+        let fixed = (scopes ? Self.scopesHeight : 0) + Self.pickerHeight
+        let available = max(120, size.height - fixed - Self.minToolHeight)
+        guard let image = model.preview, image.size.width > 0 else { return available }
+        let fitted = (size.width - 2 * Self.canvasPadding) * image.size.height / image.size.width + 2 * Self.canvasPadding
+        return min(available, fitted)
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
