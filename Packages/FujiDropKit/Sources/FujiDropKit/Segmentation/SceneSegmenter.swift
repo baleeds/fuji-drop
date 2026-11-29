@@ -63,19 +63,48 @@ public struct SceneMasks: Sendable {
 
 /// Runs the bundled SegFormer-B0 (ADE20K) scene model: sky, vegetation, water, terrain,
 /// buildings, ground and people. See tools/scene-segmentation for how the model is made.
-/// Predictions are synchronous: call from a background queue, not the cooperative pool.
+///
+/// The model is a Core ML multifunction package: one fixed-size function per aspect
+/// (landscape 768×512, portrait 512×768, square 512×512) sharing one set of weights.
+/// (A single model with enumerated input sizes crashed Core ML on load.)
+/// Predictions are synchronous: call from a background queue.
 public final class SceneSegmenter: @unchecked Sendable {
-    public enum SegmenterError: Error { case modelMissing, badOutput, inputFailed }
+    public enum SegmenterError: Error { case modelMissing, badOutput }
 
-    public let model: MLModel
+    public struct Function: Equatable, Sendable {
+        public let name: String
+        public let width: Int
+        public let height: Int
+    }
+
+    public static let functions = [
+        Function(name: "landscape", width: 768, height: 512),
+        Function(name: "portrait", width: 512, height: 768),
+        Function(name: "square", width: 512, height: 512),
+    ]
+
     public let groups: [SceneGroup]
-    /// Load (and first-time compile) time.
+    /// Compile (first run only) plus loading the landscape function.
     public let loadSeconds: Double
 
-    private init(model: MLModel, loadSeconds: Double) throws {
-        self.model = model
-        self.loadSeconds = loadSeconds
-        let meta = model.modelDescription.metadata[.creatorDefinedKey] as? [String: String]
+    private let compiledURL: URL
+    private let computeUnits: MLComputeUnits
+    private let lock = NSLock()
+    private var models: [String: MLModel] = [:]
+
+    /// The landscape function's model.
+    public var model: MLModel { models["landscape"]! }
+
+    /// Optional step log (tests set it to see where a load fails).
+    nonisolated(unsafe) public static var trace: ((String) -> Void)?
+
+    private init(compiledURL: URL, computeUnits: MLComputeUnits, t0: Date) throws {
+        self.compiledURL = compiledURL
+        self.computeUnits = computeUnits
+        let landscape = try Self.loadFunction("landscape", at: compiledURL, computeUnits: computeUnits)
+        models["landscape"] = landscape
+        loadSeconds = Date().timeIntervalSince(t0)
+        let meta = landscape.modelDescription.metadata[.creatorDefinedKey] as? [String: String]
         if let json = meta?["groups"]?.data(using: .utf8),
            let names = try? JSONDecoder().decode([String].self, from: json) {
             groups = names.compactMap(SceneGroup.init(rawValue:))
@@ -85,49 +114,57 @@ public final class SceneSegmenter: @unchecked Sendable {
         }
     }
 
-    /// Optional step log (tests set it to see where a load fails).
-    nonisolated(unsafe) public static var trace: ((String) -> Void)?
-
     /// Loads the bundled model. Xcode compiles the package to `SceneMasksModel.mlmodelc` at build
     /// time; command-line SwiftPM copies the raw `.mlpackage`, which is compiled once on first use
-    /// and cached in Caches. Compiling and loading run on a thread with a large stack: on a
-    /// Swift-concurrency thread (512 KB) Core ML crashed with SIGBUS, a stack overflow.
+    /// and cached in Caches. Runs on a thread with a large stack, off the cooperative pool.
     public static func load(computeUnits: MLComputeUnits = .all) async throws -> SceneSegmenter {
-        try await onLargeStack { try loadSync(computeUnits: computeUnits) }
+        try await onLargeStack {
+            let t0 = Date()
+            let compiled: URL
+            if let prebuilt = Bundle.module.url(forResource: "SceneMasksModel", withExtension: "mlmodelc") {
+                trace?("using prebuilt \(prebuilt.lastPathComponent)")
+                compiled = prebuilt
+            } else if let source = Bundle.module.url(forResource: "SceneMasksModel", withExtension: "mlpackage") {
+                compiled = try compiledModel(source)
+            } else {
+                throw SegmenterError.modelMissing
+            }
+            return try SceneSegmenter(compiledURL: compiled, computeUnits: computeUnits, t0: t0)
+        }
     }
 
-    private static func loadSync(computeUnits: MLComputeUnits) throws -> SceneSegmenter {
-        let t0 = Date()
-        let compiled: URL
-        if let prebuilt = Bundle.module.url(forResource: "SceneMasksModel", withExtension: "mlmodelc") {
-            trace?("using prebuilt \(prebuilt.lastPathComponent)")
-            compiled = prebuilt
-        } else if let source = Bundle.module.url(forResource: "SceneMasksModel", withExtension: "mlpackage") {
-            compiled = try compiledModel(source)
-        } else {
-            throw SegmenterError.modelMissing
-        }
+    private static func loadFunction(_ name: String, at url: URL, computeUnits: MLComputeUnits) throws -> MLModel {
         let config = MLModelConfiguration()
         config.computeUnits = computeUnits
-        trace?("loading \(compiled.lastPathComponent)")
-        let model = try MLModel(contentsOf: compiled, configuration: config)
-        trace?("loaded")
-        return try SceneSegmenter(model: model, loadSeconds: Date().timeIntervalSince(t0))
+        config.functionName = name
+        trace?("loading function \(name)")
+        let model = try MLModel(contentsOf: url, configuration: config)
+        trace?("loaded function \(name)")
+        return model
+    }
+
+    private func model(for function: Function) throws -> MLModel {
+        lock.lock()
+        defer { lock.unlock() }
+        if let m = models[function.name] { return m }
+        let m = try Self.loadFunction(function.name, at: compiledURL, computeUnits: computeUnits)
+        models[function.name] = m
+        return m
     }
 
     private static func compiledModel(_ source: URL) throws -> URL {
         let fm = FileManager.default
-        let weights = source.appendingPathComponent("Data/com.apple.CoreML/weights/weight.bin")
-        let size = (try? fm.attributesOfItem(atPath: weights.path)[.size] as? Int) ?? 0
+        // Key the cache on the manifest, which gets new item IDs on every conversion.
+        let manifest = (try? Data(contentsOf: source.appendingPathComponent("Manifest.json"))) ?? Data()
+        let key = manifest.reduce(UInt64(5381)) { ($0 &* 33) ^ UInt64($1) }
         let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        let cached = caches.appendingPathComponent("SceneMasksModel-\(size).mlmodelc")
+        let cached = caches.appendingPathComponent("SceneMasksModel-\(String(key, radix: 16)).mlmodelc")
         if fm.fileExists(atPath: cached.path) {
             trace?("using cached \(cached.lastPathComponent)")
             return cached
         }
-        trace?("compiling \(source.path) (weights \(size) bytes)")
+        trace?("compiling \(source.lastPathComponent)")
         let temp = try MLModel.compileModel(at: source)
-        trace?("compiled to \(temp.path)")
         try? fm.removeItem(at: cached)
         try fm.createDirectory(at: caches, withIntermediateDirectories: true)
         try fm.moveItem(at: temp, to: cached)
@@ -143,17 +180,24 @@ public final class SceneSegmenter: @unchecked Sendable {
         }
     }
 
+    /// The function closest in aspect to an image.
+    public static func function(for width: Int, _ height: Int) -> Function {
+        let aspect = Double(width) / Double(max(height, 1))
+        if aspect >= 1.25 { return functions[0] }
+        if aspect <= 0.8 { return functions[1] }
+        return functions[2]
+    }
+
     /// Model input size for an image: 768×512, 512×768 or 512×512, closest in aspect.
     public static func inputSize(for width: Int, _ height: Int) -> (width: Int, height: Int) {
-        let aspect = Double(width) / Double(max(height, 1))
-        if aspect >= 1.25 { return (768, 512) }
-        if aspect <= 0.8 { return (512, 768) }
-        return (512, 512)
+        let f = function(for: width, height)
+        return (f.width, f.height)
     }
 
     public func segment(_ image: CGImage) throws -> SceneMasks {
-        let size = Self.inputSize(for: image.width, image.height)
-        let input = try MLFeatureValue(cgImage: image, pixelsWide: size.width, pixelsHigh: size.height,
+        let function = Self.function(for: image.width, image.height)
+        let model = try model(for: function)
+        let input = try MLFeatureValue(cgImage: image, pixelsWide: function.width, pixelsHigh: function.height,
                                        pixelFormatType: kCVPixelFormatType_32BGRA,
                                        options: [.cropAndScale: VNImageCropAndScaleOptionScaleFill])
         let t0 = Date()
