@@ -59,7 +59,9 @@ public struct EditMasks: @unchecked Sendable {
                 do { results.scene = try SceneMask.measure(cg) } catch { results.sceneError = error.localizedDescription }
             }
         }
-        return EditMasks(people: results.people, scene: results.scene, sceneError: results.sceneError,
+        var people = results.people
+        if let faces = results.faces { people = people?.refiningSkin(with: faces, picture: cg) }
+        return EditMasks(people: people, scene: results.scene, sceneError: results.sceneError,
                          baseExposure: baseExposure, faces: results.faces)
     }
 

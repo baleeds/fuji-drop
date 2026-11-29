@@ -38,6 +38,8 @@ public struct FaceParts: @unchecked Sendable {
     /// One-channel 0…1 masks over the whole picture (Core Image coordinates, the picture's
     /// extent). Parts no face has are absent.
     public let masks: [Part: CIImage]
+    /// Every face's outline (forehead to chin, ear to ear), the same way.
+    public let outline: CIImage
 
     public func mask(_ part: Part) -> CIImage? { masks[part] }
 
@@ -118,12 +120,10 @@ public struct FaceParts: @unchecked Sendable {
         // Flatten: one 8-bit mask per part at the picture's size, so rendering stays cheap.
         var masks = [Part: CIImage]()
         for (part, layer) in layers {
-            var bytes = [UInt8](repeating: 0, count: w * h)
-            EditRenderer.context.render(layer, toBitmap: &bytes, rowBytes: w, bounds: extent, format: .L8, colorSpace: nil)
-            guard bytes.contains(where: { $0 > 12 }) else { continue }
-            masks[part] = CIImage(bitmapData: Data(bytes), bytesPerRow: w, size: extent.size, format: .L8, colorSpace: nil)
+            guard let flat = flatten(layer, extent) else { continue }
+            masks[part] = flat
         }
-        return FaceParts(faces: faces, masks: masks)
+        return FaceParts(faces: faces, masks: masks, outline: flatten(ovals, extent) ?? black)
     }
 
     // MARK: One face
@@ -306,6 +306,23 @@ public struct FaceParts: @unchecked Sendable {
     static let faceScoreThreshold: Float = 0
 
     // MARK: Helpers
+
+    /// A mask rendered to 8 bits at `extent`'s size; nil if it's empty.
+    static func flatten(_ mask: CIImage, _ extent: CGRect) -> CIImage? {
+        let w = Int(extent.width), h = Int(extent.height)
+        var bytes = [UInt8](repeating: 0, count: w * h)
+        EditRenderer.context.render(mask, toBitmap: &bytes, rowBytes: w, bounds: extent, format: .L8, colorSpace: nil)
+        guard bytes.contains(where: { $0 > 12 }) else { return nil }
+        return CIImage(bitmapData: Data(bytes), bytesPerRow: w, size: extent.size, format: .L8, colorSpace: nil)
+    }
+
+    /// Share of the picture a flattened mask covers.
+    static func coverage(_ mask: CIImage) -> Double {
+        let e = mask.extent, w = Int(e.width), h = Int(e.height)
+        var bytes = [UInt8](repeating: 0, count: w * h)
+        EditRenderer.context.render(mask, toBitmap: &bytes, rowBytes: w, bounds: e, format: .L8, colorSpace: nil)
+        return Double(bytes.reduce(0) { $0 + Int($1) }) / 255 / Double(max(w * h, 1))
+    }
 
     private static func ramp(_ x: Double, _ a: Double, _ b: Double) -> Double { min(max((x - a) / (b - a), 0), 1) }
 

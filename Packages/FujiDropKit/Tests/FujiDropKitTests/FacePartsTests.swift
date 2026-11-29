@@ -60,6 +60,39 @@ final class FacePartsTests: XCTestCase {
         XCTAssertEqual(b.eyesOpen, a.eyesOpen, accuracy: 0.06, "landmarks as good once turned upright")
     }
 
+    /// Skin on faces comes from the face models: the colour rule took in lips and light hair.
+    func testSkinIsExactOnFaces() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let list = env["FUJIDROP_TEST_FACES"] else { throw XCTSkip("Set FUJIDROP_TEST_FACES to image paths.") }
+        for path in list.split(separator: ",").map(String.init) {
+            let cg = try decode(path)
+            let people = try XCTUnwrap(PeopleMask.measure(cg)), faces = try XCTUnwrap(FaceParts.measure(cg))
+            let refined = people.refiningSkin(with: faces, picture: cg)
+            /// Share of `b`'s solid middle (above 0.8, away from the soft edges) that `a` mostly covers.
+            func share(_ a: CIImage, over b: CIImage) -> Double {
+                let e = b.extent, w = Int(e.width), h = Int(e.height)
+                let pa = EditRenderer.rgbaFloats(a, bounds: e, colorSpace: nil), pb = EditRenderer.rgbaFloats(b, bounds: e, colorSpace: nil)
+                var num = 0.0, den = 0.0
+                for i in 0..<(w * h) where pb[i * 4] > 0.8 { den += 1; if pa[i * 4] > 0.5 { num += 1 } }
+                return den > 0 ? num / den : 0
+            }
+            let name = (path as NSString).lastPathComponent
+            for (label, part) in [("lips", FaceParts.Part.lips), ("hair", .hair), ("face skin", .skin)] {
+                guard let m = faces.mask(part) else { continue }
+                let before = share(people.skin, over: m), after = share(refined.skin, over: m)
+                print(String(format: "%@ skin over %@: %.2f → %.2f", name, label, before, after))
+                if part == .skin { XCTAssertGreaterThan(after, 0.9) } else { XCTAssertLessThan(after, 0.05) }
+            }
+            if let out = env["FUJIDROP_TEST_OUT"] {
+                for (tag, skin) in [("before", people.skin), ("after", refined.skin)] {
+                    let picture = CIImage(cgImage: cg)
+                    let tinted = EditRenderer.maskOverlay(skin, red: 1, green: 0.45, blue: 0.1, alpha: 0.6).composited(over: picture)
+                    try write(tinted.cropped(to: picture.extent), to: "\(out)/\(name)-skin-\(tag).jpg")
+                }
+            }
+        }
+    }
+
     // MARK: Helpers
 
     /// At the editor's fixed-decode size.

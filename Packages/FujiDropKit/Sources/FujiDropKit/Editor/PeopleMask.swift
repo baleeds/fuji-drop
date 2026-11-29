@@ -5,7 +5,9 @@ import Vision
 /// Where the people and their skin are, for the People tool.
 ///
 /// People come from Vision's person segmentation, run again on a crop around anyone a
-/// whole-frame pass misses (`segmentEveryone`); skin is that mask narrowed to skin colours
+/// whole-frame pass misses (`segmentEveryone`). With faces, skin comes from the face models and
+/// is matched to their colour elsewhere (`refiningSkin`); without, skin is that mask narrowed to
+/// skin colours
 /// (hue near the vectorscope's skin-tone line, moderate chroma, not too dark), so clothes and
 /// hair are left alone. Measured from `EditMasks`' fixed decode, so it doesn't move while
 /// exposure or white balance are dragged, and the saved photo gets the same mask as the preview. Masks are
@@ -138,6 +140,113 @@ public struct PeopleMask: @unchecked Sendable {
                                                             y: Double(h) / vision.extent.height))
         let rgba = EditRenderer.rgbaFloats(mask, bounds: CGRect(x: 0, y: 0, width: w, height: h), colorSpace: nil)
         return (0..<(w * h)).map { rgba[$0 * 4] }
+    }
+
+    /// Skin made exact on faces, and matched to them elsewhere. Inside each face outline, the
+    /// face models' skin (the outline minus eyes, brows, lips and hair). Elsewhere in the people,
+    /// pixels whose colour matches one of those faces' skin: each face's skin chromaticity (r, g
+    /// share of r + g + b, so shading doesn't matter) as a mean and spread, a pixel matching
+    /// within ~2 spreads, fading out by 3.5. Near a face (neck, ears) a match is enough; further
+    /// away the fixed skin-tone rule must agree, since flat light's pale skin matches beige, grey
+    /// and white clothes. That follows the light and each person's skin tone, where the fixed
+    /// rule alone (still used without faces) took in lips and blond or grey hair and found no skin
+    /// at dusk. `picture` is the RGBA8 sRGB decode both were measured from.
+    func refiningSkin(with faces: FaceParts, picture: CGImage) -> PeopleMask {
+        guard let faceSkin = faces.mask(.skin), let bytes = EditRenderer.rgba8Bytes(picture) else { return self }
+        let w = picture.width, h = picture.height, row = picture.bytesPerRow, n = w * h
+        let extent = CGRect(x: 0, y: 0, width: w, height: h)
+        func plane(_ image: CIImage?) -> [Float] {
+            guard let image else { return [Float](repeating: 0, count: n) }
+            var b = [UInt8](repeating: 0, count: n)
+            EditRenderer.context.render(image, toBitmap: &b, rowBytes: w, bounds: extent, format: .L8, colorSpace: nil)
+            return b.map { Float($0) / 255 }
+        }
+        let fs = plane(faceSkin), outline = plane(faces.outline), hair = plane(faces.mask(.hair)), people = plane(person)
+        // Lips, teeth, eyes and brows are never skin, even where a turned face's lips pass its outline.
+        var features = [Float](repeating: 0, count: n)
+        for part in [FaceParts.Part.lips, .teeth, .eyeWhites, .iris, .brows] {
+            guard let m = faces.mask(part) else { continue }
+            for (i, v) in plane(m).enumerated() where v > features[i] { features[i] = v }
+        }
+        func chroma(_ i: Int) -> (Float, Float, Float) {
+            let o = (i / w) * row + (i % w) * 4
+            let r = Float(bytes[o]), g = Float(bytes[o + 1]), b = Float(bytes[o + 2]), sum = max(r + g + b, 1)
+            return (r / sum, g / sum, sum / 765)
+        }
+
+        // Each face's skin colour: mean and inverse covariance of (r, g) chromaticity, and its
+        // brightness range.
+        struct Model { var mr: Float, mg: Float, irr: Float, irg: Float, igg: Float, low: Float, high: Float
+                       var cx: Float, cy: Float, width: Float }
+        var models: [Model] = []
+        for face in faces.faces {
+            let b = face.bounds.intersection(CGRect(x: 0, y: 0, width: w, height: h)).integral
+            guard b.width >= 4, b.height >= 4 else { continue }
+            var rs: [Float] = [], gs: [Float] = [], ls: [Float] = []
+            for y in Int(b.minY)..<Int(b.maxY) {
+                for x in Int(b.minX)..<Int(b.maxX) where fs[y * w + x] > 0.9 {
+                    let c = chroma(y * w + x); rs.append(c.0); gs.append(c.1); ls.append(c.2)
+                }
+            }
+            guard rs.count >= 30 else { continue }
+            let k = Float(rs.count)
+            let mr = rs.reduce(0, +) / k, mg = gs.reduce(0, +) / k
+            var crr: Float = 0, crg: Float = 0, cgg: Float = 0
+            for (r, g) in zip(rs, gs) { crr += (r - mr) * (r - mr); crg += (r - mr) * (g - mg); cgg += (g - mg) * (g - mg) }
+            // A floor on the spread: small, evenly lit faces would otherwise match almost nothing.
+            crr = crr / k + 1.5e-5; cgg = cgg / k + 1.5e-5; crg /= k
+            let det = crr * cgg - crg * crg
+            guard det > 0 else { continue }
+            // The neck zone hangs from the chin (the outline's lowest point).
+            let chin = face.points[152]
+            models.append(Model(mr: mr, mg: mg, irr: cgg / det, irg: -crg / det, igg: crr / det,
+                                low: percentile(ls, 0.05) * 0.5, high: min(percentile(ls, 0.95) * 1.5, 1),
+                                cx: Float(chin.x), cy: Float(chin.y), width: Float(face.width)))
+        }
+        guard !models.isEmpty else { return self }
+
+        // Matching a face's colour is enough near it (neck, throat, ears: an ellipse hanging from
+        // the chin, 1.3 face widths down, 0.9 to each side, fading out). Further away (arms,
+        // hands, legs), where beige, grey and white clothes can match flat light's pale skin, the
+        // fixed skin-tone rule has to agree too: a missed arm is better than a tinted shirt.
+        var skinOut = [Float](repeating: 0, count: n)
+        for i in 0..<n {
+            let p = people[i] * (1 - outline[i]) * (1 - hair[i]) * (1 - features[i])
+            var elsewhere: Float = 0
+            if p > 0.05 {
+                let c = chroma(i), x = Float(i % w), y = Float(i / w)
+                var tone: Float?
+                for m in models where c.2 >= m.low && c.2 <= m.high {
+                    let dr = c.0 - m.mr, dg = c.1 - m.mg
+                    let d = (dr * dr * m.irr + 2 * dr * dg * m.irg + dg * dg * m.igg).squareRoot()
+                    let match = 1 - min(max((d - 2) / 1.5, 0), 1)
+                    guard match > 0 else { continue }
+                    let ex = (x - m.cx) / (0.9 * m.width), ey = (y - m.cy) / (1.3 * m.width)
+                    let r = (ex * ex + (y < m.cy ? ey * ey * 4 : ey * ey)).squareRoot()
+                    var near = 1 - min(max((r - 0.7) / 0.3, 0), 1)
+                    if near < 1 {
+                        if tone == nil {
+                            let o = (i / w) * row + (i % w) * 4
+                            tone = Float(Self.skinLikelihood(Double(bytes[o]) / 255, Double(bytes[o + 1]) / 255, Double(bytes[o + 2]) / 255))
+                        }
+                        near = max(near, tone!)
+                    }
+                    elsewhere = max(elsewhere, match * near)
+                    if elsewhere >= 1 { break }
+                }
+                elsewhere *= p
+            }
+            // Added, not maxed, at the outline: both fade there, and a max would leave a gap.
+            skinOut[i] = min(fs[i] + elsewhere * (1 - outline[i]), 1)
+        }
+        // Soften speckle (as the colour rule's skin is).
+        skinOut = EditAnalysis.blur(skinOut, width: w, height: h, sigma: 1.5)
+        for i in 0..<n {
+            skinOut[i] = max(skinOut[i], fs[i]) * (1 - features[i])
+        }
+        return PeopleMask(person: person, skin: EditRenderer.lumaImage(skinOut, width: w, height: h),
+                          personCoverage: personCoverage, skinCoverage: Double(skinOut.reduce(0, +)) / Double(n),
+                          personTones: personTones)
     }
 
     /// How skin-like an sRGB-encoded colour is, 0…1: hue within about ±25° of the skin-tone
