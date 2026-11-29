@@ -43,7 +43,10 @@ class SceneMasks(nn.Module):
         return torch.einsum("gc,bchw->bghw", self.group_matrix, probs)
 
 
-def load():
+def load(attn_implementation="eager"):
+    """Eager attention: with SDPA, coremltools (iOS 18 target) emits Core ML's
+    scaled_dot_product_attention op, and that model crashed Core ML on load."""
     from transformers import SegformerForSemanticSegmentation
-    seg = SegformerForSemanticSegmentation.from_pretrained(MODEL_ID).eval()
+    seg = SegformerForSemanticSegmentation.from_pretrained(
+        MODEL_ID, attn_implementation=attn_implementation).eval()
     return SceneMasks(seg).eval()
