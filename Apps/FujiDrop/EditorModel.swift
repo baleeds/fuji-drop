@@ -24,7 +24,7 @@ final class EditorModel: ObservableObject {
     }
 
     enum Tool: String, CaseIterable, Identifiable {
-        case light = "Light", color = "Color", masks = "Masks", noise = "Noise", crop = "Crop"
+        case light = "Light", color = "Color", film = "Film", masks = "Masks", noise = "Noise", crop = "Crop"
         var id: String { rawValue }
     }
 

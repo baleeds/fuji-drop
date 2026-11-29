@@ -16,8 +16,10 @@ import Foundation
 ///   version-4 edits carry a `stack` key from editor burst stacking, since removed: ignored.)
 /// - 5: a mask's Contrast, raised, is Smart Contrast on the region's own tones (was an S-curve
 ///   around its mid-tone, which lowering it still is).
+/// - 6: film looks (`look`, `lookAmount`). Bumped so version-5 apps, which would drop the look,
+///   leave these edits alone; a version-5 edit renders the same and opens as version 6.
 public struct EditSettings: Codable, Equatable, Sendable {
-    public static let currentVersion = 5
+    public static let currentVersion = 6
 
     /// Adjustments inside one mask region (`MaskRegion`). Exposure in stops (−2…2), the rest
     /// −1…1. Hue: − toward red, + toward yellow. A region uses only the fields it has
@@ -108,6 +110,10 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var saturation: Double = 0
     public var vibrance: Double = 0
 
+    /// Film look (`FilmLook`), nil for none, and how strongly it's applied, 0…1.
+    public var look: FilmLook?
+    public var lookAmount: Double = 1
+
     /// 0…1: spreads apart tones crowded together in the histogram.
     public var smartContrast: Double = 0
     /// −1…1: removes haze (positive) or adds it.
@@ -195,7 +201,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case version, baseExposure, exposure, temperature, tint, highlights, shadows, whites, blacks
-        case saturation, vibrance, straighten, crop, smartContrast, dehaze
+        case saturation, vibrance, look, lookAmount, straighten, crop, smartContrast, dehaze
         case peopleExposure, peopleContrast, skinWarmth, skinSaturation, skinHue
         case sky, greenery, water
         case noise
@@ -218,6 +224,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
         blacks = try c.decodeIfPresent(Double.self, forKey: .blacks) ?? 0
         saturation = try c.decodeIfPresent(Double.self, forKey: .saturation) ?? 0
         vibrance = try c.decodeIfPresent(Double.self, forKey: .vibrance) ?? 0
+        look = try c.decodeIfPresent(FilmLook.self, forKey: .look)
+        lookAmount = try c.decodeIfPresent(Double.self, forKey: .lookAmount) ?? 1
         straighten = try c.decodeIfPresent(Double.self, forKey: .straighten) ?? 0
         crop = try c.decodeIfPresent(Crop.self, forKey: .crop) ?? .full
         smartContrast = try c.decodeIfPresent(Double.self, forKey: .smartContrast) ?? 0
@@ -249,6 +257,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
         // Version 5 changed only raised mask contrast: a version-4 edit without any renders the
         // same as version 5, so it opens as one (and a later raise is the smart kind).
         if s.version == 4, !MaskRegion.allCases.contains(where: { s[$0].contrast > 0.001 }) { s.version = 5 }
+        // Version 6 only added film looks: a version-5 edit renders the same.
+        if s.version == 5 { s.version = 6 }
         return s
     }
 }

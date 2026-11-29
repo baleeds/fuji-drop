@@ -2,7 +2,7 @@ import FujiDropKit
 import SwiftUI
 
 /// Full-screen editor for a saved photo: the picture, a vectorscope and luma waveform, and the
-/// Light / Color / Noise / Crop tools. Saving renders the full-size photo and stores it as a Photos
+/// Light / Color / Film / Masks / Noise / Crop tools. Saving renders the full-size photo and stores it as a Photos
 /// edit (the RAW stays the original; Photos' Revert undoes it).
 struct EditorView: View {
     @StateObject private var model: EditorModel
@@ -222,6 +222,8 @@ private struct ToolPanel: View {
                     WhiteBalanceControls(model: model)
                     EditSlider("Vibrance", value: $model.settings.vibrance, model: model)
                     EditSlider("Saturation", value: $model.settings.saturation, model: model)
+                case .film:
+                    FilmControls(model: model)
                 case .masks:
                     MaskControls(model: model)
                 case .noise:
@@ -345,6 +347,49 @@ private struct SectionHeader: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 16)
             .padding(.bottom, 2)
+    }
+}
+
+/// Film looks: pick one, then fade it in or out with Intensity. Switching looks keeps the
+/// intensity, so looks compare at the same strength.
+private struct FilmControls: View {
+    @ObservedObject var model: EditorModel
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                chip(nil)
+                ForEach(FilmLook.allCases) { chip($0) }
+            }
+            .padding(.vertical, 4)
+        }
+        .scrollIndicators(.hidden)
+        if let look = model.settings.look {
+            EditSlider("Intensity", value: $model.settings.lookAmount, range: 0...1, defaultValue: 1, model: model,
+                       display: { "\(Int(($0 * 100).rounded()))%" })
+            Text(look.summary)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 2)
+        } else {
+            Text("Pick a film look, then fade it in or out with Intensity. Light and Color adjustments still apply.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 2)
+        }
+    }
+
+    private func chip(_ look: FilmLook?) -> some View {
+        Button {
+            if look == nil { model.settings.lookAmount = 1 }
+            model.settings.look = look
+        } label: {
+            Text(look?.name ?? "None").font(.subheadline)
+        }
+        .buttonStyle(.bordered)
+        .tint(model.settings.look == look ? .accentColor : .gray)
     }
 }
 

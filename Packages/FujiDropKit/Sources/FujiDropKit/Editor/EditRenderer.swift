@@ -11,7 +11,7 @@ import UniformTypeIdentifiers
 ///    sharpening, highlight headroom kept (`extendedDynamicRangeAmount = 1`; below white it
 ///    matches Apple's default render).
 /// 2. `finish`: dehaze, tone curve, local highlights/shadows, scene masks (sky, greenery,
-///    water, people, skin), smart contrast, colour, straighten, crop. Global, or driven by maps
+///    water, people, skin), smart contrast, film look, colour, straighten, crop. Global, or driven by maps
 ///    measured at a fixed size (`EditAnalysis`, `EditMasks`), so the 1500 px preview and the
 ///    16 MP output match.
 ///
@@ -142,6 +142,11 @@ extension EditRenderer {
         }
         if let analysis, s.smartContrast > 0.001 {
             image = applyCurve(analysis.smartContrastSamples(amount: s.smartContrast, tone: curve), to: image)
+        }
+        // After tone and masks (the look styles the finished tones), before Vibrance and
+        // Saturation (so those still adjust the look's colour).
+        if let look = s.look {
+            image = look.apply(to: image, amount: s.lookAmount)
         }
         if abs(s.vibrance) > 0.001 {
             image = image.applyingFilter("CIVibrance", parameters: [kCIInputAmountKey: s.vibrance])
