@@ -55,6 +55,16 @@ final class EditSettingsTests: XCTestCase {
 }
 
 final class ToneCurveTests: XCTestCase {
+    /// The measured peak meets white, whatever Highlights and Whites do to it on the way.
+    func testShoulderPeakLandsOnWhiteWithHighlightsAndWhites() {
+        let peak = 4.0
+        for (h, w) in [(-0.5, 0.0), (0.0, 1.0), (0.5, -1.0), (0.0, 0.0)] {
+            let c = ToneCurve(highlights: h, shadows: 0, whites: w, blacks: 0, exposure: 1.5, peak: peak)
+            XCTAssertEqual(c.value(at: SRGB.encode(peak)), 1, accuracy: 1e-6, "h \(h) w \(w)")
+            XCTAssertLessThan(c.value(at: SRGB.encode(peak * 0.8)), 0.999, "h \(h) w \(w)")
+        }
+    }
+
     func testDefaultIsIdentity() {
         let c = ToneCurve(EditSettings())
         XCTAssertTrue(c.isIdentity)

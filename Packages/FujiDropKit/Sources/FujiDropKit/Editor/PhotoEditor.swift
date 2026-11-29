@@ -32,6 +32,9 @@ public enum PhotoEditor {
         public let settings: EditSettings?
         /// Edited in Photos (or another app) since: saving replaces that edit.
         public let hasOtherEdit: Bool
+        /// The edit is Keepers' own, but from a newer version this one can't read: saving
+        /// replaces it.
+        public let hasNewerEdit: Bool
     }
 
     /// Copies the asset's RAW into `directory` and reads its Keepers edit.
@@ -51,10 +54,12 @@ public enum PhotoEditor {
         async let copied: Void = PHAssetResourceManager.default().writeData(for: rawResource, toFile: raw, options: options)
         async let editing = editingInput(for: asset)
         try await copied
-        let (input, ours) = try await editing
+        let (input, ours, keepers) = try await editing
         let settings = ours ? input.adjustmentData.flatMap { EditSettings.decode($0.data) } : nil
         let edited = resources.contains { $0.type == .adjustmentData }
-        return Session(asset: asset, input: input, raw: raw, settings: settings, hasOtherEdit: edited && settings == nil)
+        let unreadable = edited && settings == nil
+        return Session(asset: asset, input: input, raw: raw, settings: settings,
+                       hasOtherEdit: unreadable && !keepers, hasNewerEdit: unreadable && keepers)
     }
 
     /// The asset's RAW (the alternate photo saved by Keepers, else any RAW resource).
@@ -63,13 +68,16 @@ public enum PhotoEditor {
         return resources.first { $0.type == .alternatePhoto && isRAW($0) } ?? resources.first(where: isRAW)
     }
 
-    private static func editingInput(for asset: PHAsset) async throws -> (PHContentEditingInput, Bool) {
-        final class Flag: @unchecked Sendable { var ours = false }
+    /// The editing input, whether its edit is ours in this format, and whether it's Keepers'
+    /// in any format.
+    private static func editingInput(for asset: PHAsset) async throws -> (PHContentEditingInput, Bool, Bool) {
+        final class Flag: @unchecked Sendable { var ours = false, keepers = false }
         let flag = Flag()
         let options = PHContentEditingInputRequestOptions()
         options.isNetworkAccessAllowed = true
         options.canHandleAdjustmentData = { data in
-            let ours = data.formatIdentifier == formatIdentifier && data.formatVersion == formatVersion
+            flag.keepers = data.formatIdentifier == formatIdentifier
+            let ours = flag.keepers && data.formatVersion == formatVersion
             flag.ours = ours
             return ours
         }
@@ -78,7 +86,7 @@ public enum PhotoEditor {
                 if let input { cont.resume(returning: input) } else { cont.resume(throwing: EditError.noEditingInput) }
             }
         }
-        return (input, flag.ours)
+        return (input, flag.ours, flag.keepers)
     }
 
     /// An edit ready to render: write the image to `url` (HEIC if `heic`, else JPEG), then

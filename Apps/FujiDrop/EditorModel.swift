@@ -31,6 +31,8 @@ final class EditorModel: ObservableObject {
         didSet {
             guard tool != oldValue else { return }
             if tool == .people { findPeople() }
+            // A slider torn down mid-drag may never report the drag's end.
+            dragging = false
             pictureChanged()
         }
     }
@@ -122,8 +124,10 @@ final class EditorModel: ObservableObject {
             var start = session.settings ?? EditSettings()
             if let base { start.baseExposure = base }
             opened = start
-            wasEdited = session.settings != nil || session.hasOtherEdit
+            wasEdited = session.settings != nil || session.hasOtherEdit || session.hasNewerEdit
             if session.hasOtherEdit { message = "Edited in Photos: saving replaces that edit." }
+            if session.hasNewerEdit { message = "Edited in a newer Keepers: saving here replaces that edit." }
+            aspect = Self.aspect(of: start.crop, imageSize: source.size, portrait: &cropPortrait)
             phase = .ready
             settings = start
             if start.usesPeople { findPeople() }
@@ -201,6 +205,21 @@ final class EditorModel: ObservableObject {
         settings.crop = EditSettings.Crop(x: (1 - w) / 2, y: (1 - h) / 2, width: w, height: h)
     }
 
+    /// The aspect a saved crop was made at (within rounding), setting `portrait` to match;
+    /// free if none fits.
+    private static func aspect(of crop: EditSettings.Crop, imageSize: CGSize, portrait: inout Bool) -> CropAspect {
+        guard !crop.isFull, imageSize.width > 0, imageSize.height > 0, crop.width > 0, crop.height > 0 else { return .free }
+        let ratio = crop.width * imageSize.width / (crop.height * imageSize.height)
+        func near(_ a: Double, _ b: Double) -> Bool { abs(a / b - 1) < 0.01 }
+        if near(ratio, imageSize.width / imageSize.height) { return .original }
+        for a in CropAspect.allCases {
+            guard let r = a.ratio else { continue }
+            if near(ratio, r) { portrait = false; return a }
+            if near(ratio, 1 / r) { portrait = true; return a }
+        }
+        return .free
+    }
+
     /// Pixel width / height for an aspect, nil for free.
     private func cropRatio(_ a: CropAspect, imageSize: CGSize) -> Double? {
         if a == .original { return Double(imageSize.width / imageSize.height) }
@@ -235,6 +254,8 @@ final class EditorModel: ObservableObject {
     private var visible = EditorModel.wholePicture
     private var detailTask: Task<Void, Never>?
     private var detailGeneration = 0
+    /// The detail render wanted now, readable from the render queue.
+    private let latestDetail = LatestGeneration()
 
     func setVisibleRect(_ rect: CGRect) {
         guard rect != visible else { return }
@@ -246,6 +267,7 @@ final class EditorModel: ObservableObject {
     /// The picture's content changed: the sharp zoomed area is stale.
     private func pictureChanged() {
         detailGeneration += 1
+        latestDetail.set(detailGeneration)
         detailTask?.cancel()
         detail = nil
         requestRender()
@@ -257,16 +279,22 @@ final class EditorModel: ObservableObject {
     private func scheduleDetail() {
         detailTask?.cancel()
         let zoomed = visible.width < 0.85 || visible.height < 0.85
-        guard zoomed, tool != .crop, !showingOriginal, !showMask, let source else { return }
+        guard zoomed, tool != .crop, !showingOriginal, !(showMask && tool == .people), let source else { return }
         detailGeneration += 1
+        latestDetail.set(detailGeneration)
         let generation = detailGeneration
         let region = visible, s = settings
         detailTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
             guard let self, !Task.isCancelled, !self.dragging, generation == self.detailGeneration else { return }
             let analysis = self.analysis, people = self.people.mask, zoom = self.scopeZoom
-            let rendered = await Background.decode {
-                Self.renderDetail(source, settings: s, region: region, analysis: analysis, people: people, scopeZoom: zoom)
+            let latest = self.latestDetail
+            latest.set(generation)
+            // One full-resolution decode at a time (they're large), skipping any that went stale
+            // while waiting their turn.
+            let rendered = await Background.raw { () -> (image: CGImage, rect: CGRect, traces: (CGImage?, CGImage?)?)? in
+                guard latest.get() == generation else { return nil }
+                return Self.renderDetail(source, settings: s, region: region, analysis: analysis, people: people, scopeZoom: zoom)
             }
             guard !Task.isCancelled, generation == self.detailGeneration, let rendered else { return }
             self.detail = (UIImage(cgImage: rendered.image), rendered.rect)
@@ -387,6 +415,14 @@ final class EditorModel: ObservableObject {
             return false
         }
     }
+}
+
+/// A generation number shared with a background queue.
+final class LatestGeneration: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    func set(_ v: Int) { lock.withLock { value = v } }
+    func get() -> Int { lock.withLock { value } }
 }
 
 enum CropAspect: String, CaseIterable, Identifiable {
