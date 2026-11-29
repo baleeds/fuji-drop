@@ -43,6 +43,36 @@ final class EditSettingsTests: XCTestCase {
         XCTAssertFalse(a.differsOnlyInDecode(from: b))
     }
 
+    func testNoiseAndStackRoundTrip() throws {
+        var s = EditSettings()
+        s.noise = .init(luminance: 0.4, color: 0.7, sharpness: 0.6)
+        s.stack = .init(keys: ["X-T1/DSCF1-1", "X-T1/DSCF2-2"], names: ["DSCF1", "DSCF2"], reference: 1)
+        let decoded = EditSettings.decode(try s.encoded())
+        XCTAssertEqual(decoded, s)
+        XCTAssertEqual(decoded?.stack?.fileName, "DSCF2-stack")
+    }
+
+    /// Version 1 edits had no noise settings: they keep Apple's defaults.
+    func testVersionOneHasNoNoiseOrStack() {
+        let s = EditSettings.decode(Data(#"{"version":1,"exposure":0.5}"#.utf8))
+        XCTAssertNil(s?.noise)
+        XCTAssertNil(s?.stack)
+    }
+
+    func testStackCacheKeyDependsOnReference() {
+        let a = EditSettings.Stack(keys: ["a", "b", "c"], names: ["A", "B", "C"], reference: 0)
+        var b = a
+        b.reference = 1
+        XCTAssertNotEqual(a.cacheKey, b.cacheKey)
+    }
+
+    func testNoiseIsADecodeChange() {
+        let a = EditSettings()
+        var b = a
+        b.noise = .init(luminance: 0.3, color: 0.6, sharpness: 0.8)
+        XCTAssertTrue(a.differsOnlyInDecode(from: b))
+    }
+
     func testCropClamps() {
         let c = EditSettings.Crop(x: 0.9, y: -0.2, width: 0.5, height: 0.01).clamped
         XCTAssertEqual(c.x, 0.5, accuracy: 1e-9)
