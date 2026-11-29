@@ -130,31 +130,40 @@ struct SelectionCircle: View {
     let toggle: () -> Void
 
     var body: some View {
-        Button(action: toggle) {
-            ZStack {
-                Circle().fill(state.color)
-                Circle().strokeBorder(.white, lineWidth: 2)
-                if state != .unselected {
-                    if count > 1 {
-                        Text("\(count)").font(.caption.weight(.bold).monospacedDigit())
-                    } else {
-                        Image(systemName: "checkmark").font(.caption.weight(.bold))
-                    }
-                }
-            }
-            .foregroundStyle(.white)
-            .frame(width: 28, height: 28)
-            .shadow(color: .black.opacity(0.3), radius: 2)
-            .padding(10)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        // A tick when you keep or un-keep a photo; saving finishing in the background is silent.
-        .sensoryFeedback(trigger: state) { old, new in
-            old == .unselected || new == .unselected ? .selection : nil
-        }
+        // Split up so the type checker (Xcode 26.6 on CI) finishes in time.
+        Button(action: toggle) { circle }
+            .buttonStyle(.plain)
+            // A tick when you keep or un-keep a photo; saving finishing in the background is silent.
+            .sensoryFeedback(trigger: state, Self.feedback)
         .accessibilityLabel(label)
         .accessibilityAddTraits(state == .unselected ? [] : .isSelected)
+    }
+
+    private var circle: some View {
+        ZStack {
+            Circle().fill(state.color)
+            Circle().strokeBorder(.white, lineWidth: 2)
+            mark
+        }
+        .foregroundStyle(.white)
+        .frame(width: 28, height: 28)
+        .shadow(color: .black.opacity(0.3), radius: 2)
+        .padding(10)
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder private var mark: some View {
+        if state != .unselected {
+            if count > 1 {
+                Text("\(count)").font(.caption.weight(.bold).monospacedDigit())
+            } else {
+                Image(systemName: "checkmark").font(.caption.weight(.bold))
+            }
+        }
+    }
+
+    private static func feedback(_ old: Kind, _ new: Kind) -> SensoryFeedback? {
+        old == .unselected || new == .unselected ? .selection : nil
     }
 
     private var label: String {

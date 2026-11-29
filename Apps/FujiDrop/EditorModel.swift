@@ -25,7 +25,7 @@ final class EditorModel: ObservableObject {
     }
 
     enum Tool: String, CaseIterable, Identifiable {
-        case light = "Light", color = "Color", noise = "Noise", crop = "Crop"
+        case light = "Light", color = "Color", people = "People", noise = "Noise", crop = "Crop"
         var id: String { rawValue }
     }
 
@@ -34,12 +34,32 @@ final class EditorModel: ObservableObject {
         didSet {
             guard settings != oldValue else { return }
             // A stack renders from its DNG, a single frame from the photo's RAW.
-            if let wanted = source(for: settings), wanted.url != source?.url { source = wanted }
+            if let wanted = source(for: settings), wanted.url != source?.url { sourceChanged(to: wanted) }
             stackSummary = settings.stack.flatMap { stackSummaries[$0.cacheKey] }
             pictureChanged()
         }
     }
-    @Published var tool = Tool.light { didSet { if tool != oldValue { pictureChanged() } } }
+    @Published var tool = Tool.light {
+        didSet {
+            guard tool != oldValue else { return }
+            if tool == .people { findPeople() }
+            // A slider torn down mid-drag may never report the drag's end.
+            dragging = false
+            pictureChanged()
+        }
+    }
+
+    /// Vision's people and skin masks, found the first time the People tool is used.
+    enum PeopleState {
+        case unknown, finding, none
+        case found(PeopleMask)
+
+        var mask: PeopleMask? { if case .found(let m) = self { return m } else { return nil } }
+    }
+
+    @Published private(set) var people = PeopleState.unknown
+    /// Tints what the People tool will change: people white, skin warm.
+    @Published var showMask = false { didSet { if showMask != oldValue { pictureChanged() } } }
     /// Shows the photo before this edit (press and hold the picture).
     @Published var showingOriginal = false { didSet { if showingOriginal != oldValue { pictureChanged() } } }
     /// A full-resolution rendering of the zoomed-in area, drawn over the preview.
@@ -47,7 +67,9 @@ final class EditorModel: ObservableObject {
     @Published private(set) var preview: UIImage?
     @Published private(set) var vectorTrace: CGImage?
     @Published private(set) var waveformTrace: CGImage?
-    @Published var scopeZoom: Double = 1 { didSet { if scopeZoom != oldValue { requestRender() } } }
+    @Published var scopeZoom: Double = 1 {
+        didSet { if scopeZoom != oldValue { requestRender(); scheduleDetail() } }
+    }
     /// White-balance dropper armed: the next tap on the picture sets white balance.
     @Published var pickingNeutral = false
     @Published private(set) var message: String?
@@ -104,6 +126,8 @@ final class EditorModel: ObservableObject {
     private var pending = false
     private var rendering = false
     private let cache = DecodeCache()
+    /// The latest measurements, reused for the sharp zoomed-in area.
+    private var analysis: EditAnalysis?
 
     /// - Parameter reference: the camera's JPEG (cached preview), to match brightness on a
     ///   first edit; falls back to the JPEG saved in Photos.
@@ -170,8 +194,10 @@ final class EditorModel: ObservableObject {
                 stackSummary = loaded.summary
             }
             opened = start
-            wasEdited = session.settings != nil || session.hasOtherEdit
+            wasEdited = session.settings != nil || session.hasOtherEdit || session.hasNewerEdit
             if session.hasOtherEdit { message = "Edited in Photos: saving replaces that edit." }
+            if session.hasNewerEdit { message = "Edited in a newer Keepers: saving here replaces that edit." }
+            aspect = Self.aspect(of: start.crop, imageSize: loaded.source.size, portrait: &cropPortrait)
             if let stack, loaded.stack == nil {
                 // The stack's DNG was cleared from this phone: carry on from the single frame.
                 rawNoise = loaded.source.hasNoiseControls ? NoiseTuning.start(iso: loaded.source.iso) : nil
@@ -184,6 +210,7 @@ final class EditorModel: ObservableObject {
             }
             phase = .ready
             settings = start
+            if start.usesPeople { findPeople() }
             requestRender()
         } catch {
             phase = .failed(error.localizedDescription)
@@ -228,8 +255,7 @@ final class EditorModel: ObservableObject {
     /// Every slider back to its start for the current source (brightness match, tuned noise
     /// reduction); a stack stays stacked.
     func reset() {
-        var s = EditSettings()
-        s.baseExposure = settings.baseExposure
+        var s = settings.cleared
         s.stack = settings.stack
         if let source, source.hasNoiseControls { s.noise = NoiseTuning.start(iso: source.iso) }
         settings = s
@@ -247,6 +273,15 @@ final class EditorModel: ObservableObject {
         return rawSource
     }
 
+    /// A stack's DNG and the RAF differ in size (LibRaw keeps a few more border pixels; a stack
+    /// is cropped to what every frame covers), so the people masks are measured again.
+    private func sourceChanged(to new: EditRenderer.Source) {
+        source = new
+        if case .unknown = people { return }
+        people = .unknown
+        if tool == .people || settings.usesPeople { findPeople() }
+    }
+
     func undoChanges() { settings = opened }
 
     /// A tap on the picture with the dropper armed. `point` is normalized in the shown image.
@@ -255,7 +290,7 @@ final class EditorModel: ObservableObject {
         guard let source else { return }
         // The shown image is straightened (and cropped unless the crop tool is open); map back
         // to the decoded image.
-        let decodedPoint = Self.decodedPoint(point, settings: settings, cropShown: tool != .crop, size: source.size)
+        let decodedPoint = EditRenderer.decodedPoint(point, settings: settings, size: source.size, cropShown: tool != .crop)
         let current = settings
         message = "Setting white balance…"
         Task {
@@ -268,24 +303,6 @@ final class EditorModel: ObservableObject {
                 message = "Too dark or too bright there. Tap something light grey or white."
             }
         }
-    }
-
-    /// Inverse of straighten + crop for one point (normalized, top-left origin).
-    static func decodedPoint(_ p: CGPoint, settings s: EditSettings, cropShown: Bool, size: CGSize) -> CGPoint {
-        var x = Double(p.x), y = Double(p.y)
-        if cropShown {
-            let c = s.crop.clamped
-            x = c.x + x * c.width
-            y = c.y + y * c.height
-        }
-        guard abs(s.straighten) > 0.001 else { return CGPoint(x: x, y: y) }
-        // CIStraightenFilter rotates about the centre and scales up to fill the frame.
-        let w = Double(size.width), h = Double(size.height)
-        let a = s.straighten * .pi / 180
-        let fill = abs(cos(a)) + abs(sin(a)) * max(w / h, h / w)
-        let px = (x - 0.5) * w / fill, py = (0.5 - y) * h / fill
-        let rx = px * cos(-a) - py * sin(-a), ry = px * sin(-a) + py * cos(-a)
-        return CGPoint(x: min(max(rx / w + 0.5, 0), 1), y: min(max(0.5 - ry / h, 0), 1))
     }
 
     // MARK: Crop
@@ -304,6 +321,21 @@ final class EditorModel: ObservableObject {
         settings.crop = EditSettings.Crop(x: (1 - w) / 2, y: (1 - h) / 2, width: w, height: h)
     }
 
+    /// The aspect a saved crop was made at (within rounding), setting `portrait` to match;
+    /// free if none fits.
+    private static func aspect(of crop: EditSettings.Crop, imageSize: CGSize, portrait: inout Bool) -> CropAspect {
+        guard !crop.isFull, imageSize.width > 0, imageSize.height > 0, crop.width > 0, crop.height > 0 else { return .free }
+        let ratio = crop.width * imageSize.width / (crop.height * imageSize.height)
+        func near(_ a: Double, _ b: Double) -> Bool { abs(a / b - 1) < 0.01 }
+        if near(ratio, imageSize.width / imageSize.height) { return .original }
+        for a in CropAspect.allCases {
+            guard let r = a.ratio else { continue }
+            if near(ratio, r) { portrait = false; return a }
+            if near(ratio, 1 / r) { portrait = true; return a }
+        }
+        return .free
+    }
+
     /// Pixel width / height for an aspect, nil for free.
     private func cropRatio(_ a: CropAspect, imageSize: CGSize) -> Double? {
         if a == .original { return Double(imageSize.width / imageSize.height) }
@@ -317,6 +349,23 @@ final class EditorModel: ObservableObject {
         return r * Double(imageSize.height / imageSize.width)
     }
 
+    // MARK: People
+
+    /// Runs Vision once per photo, in the background (~0.5 s; longer the first time).
+    func findPeople() {
+        guard case .unknown = people, let source else { return }
+        people = .finding
+        let base = settings.baseExposure
+        Task {
+            let mask = await Background.raw { try? PeopleMask.measure(source, baseExposure: base) }
+            // Measured for a source since swapped (stacked or back to one frame): that one's
+            // measurement is under way.
+            guard self.source?.url == source.url else { return }
+            people = mask.map { .found($0) } ?? .none
+            pictureChanged()
+        }
+    }
+
     // MARK: Zoom
 
     private static let wholePicture = CGRect(x: 0, y: 0, width: 1, height: 1)
@@ -324,6 +373,8 @@ final class EditorModel: ObservableObject {
     private var visible = EditorModel.wholePicture
     private var detailTask: Task<Void, Never>?
     private var detailGeneration = 0
+    /// The detail render wanted now, readable from the render queue.
+    private let latestDetail = LatestGeneration()
 
     func setVisibleRect(_ rect: CGRect) {
         guard rect != visible else { return }
@@ -335,6 +386,7 @@ final class EditorModel: ObservableObject {
     /// The picture's content changed: the sharp zoomed area is stale.
     private func pictureChanged() {
         detailGeneration += 1
+        latestDetail.set(detailGeneration)
         detailTask?.cancel()
         detail = nil
         requestRender()
@@ -346,35 +398,50 @@ final class EditorModel: ObservableObject {
     private func scheduleDetail() {
         detailTask?.cancel()
         let zoomed = visible.width < 0.85 || visible.height < 0.85
-        guard zoomed, tool != .crop, !showingOriginal, let source else { return }
+        guard zoomed, tool != .crop, !showingOriginal, !(showMask && tool == .people), let source else { return }
         detailGeneration += 1
+        latestDetail.set(detailGeneration)
         let generation = detailGeneration
         let region = visible, s = settings
         detailTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
             guard let self, !Task.isCancelled, !self.dragging, generation == self.detailGeneration else { return }
-            let rendered = await Background.decode { Self.renderDetail(source, settings: s, region: region) }
+            let analysis = self.analysis, people = self.people.mask, zoom = self.scopeZoom
+            let latest = self.latestDetail
+            latest.set(generation)
+            // One full-resolution decode at a time (they're large), skipping any that went stale
+            // while waiting their turn.
+            let rendered = await Background.raw { () -> (image: CGImage, rect: CGRect, traces: (CGImage?, CGImage?)?)? in
+                guard latest.get() == generation else { return nil }
+                return Self.renderDetail(source, settings: s, region: region, analysis: analysis, people: people, scopeZoom: zoom)
+            }
             guard !Task.isCancelled, generation == self.detailGeneration, let rendered else { return }
             self.detail = (UIImage(cgImage: rendered.image), rendered.rect)
+            // Scopes from the full-resolution pixels on screen, while the view stays put.
+            if region == self.visible, zoom == self.scopeZoom, let traces = rendered.traces {
+                (self.vectorTrace, self.waveformTrace) = traces
+            }
         }
     }
 
     /// The `region` (normalized in the finished picture) at about 1600 px on its long side, or
     /// full resolution if that's less. Returns the rect actually rendered (pixel-rounded).
     nonisolated private static func renderDetail(_ source: EditRenderer.Source, settings s: EditSettings,
-                                                 region: CGRect) -> (image: CGImage, rect: CGRect)? {
+                                                 region: CGRect, analysis: EditAnalysis?, people: PeopleMask?,
+                                                 scopeZoom: Double)
+        -> (image: CGImage, rect: CGRect, traces: (CGImage?, CGImage?)?)? {
         let c = s.crop.clamped
         let full = CGSize(width: source.size.width * c.width, height: source.size.height * c.height)
         let regionLong = max(region.width * full.width, region.height * full.height)
         let scale = min(1, 1600 / max(regionLong, 1))
-        guard let finished = try? EditRenderer.render(source, settings: s, scale: scale) else { return nil }
+        guard let finished = try? EditRenderer.render(source, settings: s, scale: scale, analysis: analysis, people: people)
+        else { return nil }
         let e = finished.extent
-        let px = CGRect(x: e.minX + region.minX * e.width, y: e.minY + (1 - region.maxY) * e.height,
-                        width: region.width * e.width, height: region.height * e.height).integral.intersection(e)
+        let px = region.denormalized(in: e).integral.intersection(e)
         guard px.width >= 1, px.height >= 1, let cg = EditRenderer.cgImage(finished.cropped(to: px)) else { return nil }
-        let rect = CGRect(x: (px.minX - e.minX) / e.width, y: 1 - (px.maxY - e.minY) / e.height,
-                          width: px.width / e.width, height: px.height / e.height)
-        return (cg, rect)
+        // Scopes read the rendered pixels rather than running the chain again.
+        let scopes = Scopes.measure(CIImage(cgImage: cg), zoom: scopeZoom)
+        return (cg, px.normalized(in: e), scopes.map { ($0.vectorImage(), $0.waveformImage()) })
     }
 
     // MARK: Rendering
@@ -391,28 +458,26 @@ final class EditorModel: ObservableObject {
         while pending, self.source != nil {
             pending = false
             var s = showingOriginal ? original : settings
-            if tool == .crop { s.crop = .full }
             guard let source = showingOriginal ? (self.rawSource ?? self.source) : self.source else { break }
+            if tool == .crop { s.crop = .full }
             let allowDecode = !dragging
             let zoom = scopeZoom
             let cache = self.cache
-            let longEdge = Self.previewLongEdge
             let region = tool == .crop ? Self.wholePicture : visible
+            let peopleMask = people.mask, mask = showMask && tool == .people
             let result = await Background.decode {
-                cache.render(source, settings: s, allowDecode: allowDecode, longEdge: longEdge, scopeZoom: zoom,
-                             scopeRegion: region)
+                cache.render(source, settings: s, allowDecode: allowDecode, scopeZoom: zoom,
+                             scopeRegion: region, people: peopleMask, showMask: mask)
             }
             if let result {
-                preview = UIImage(cgImage: result.image)
-                vectorTrace = result.scopes?.vectorImage()
-                waveformTrace = result.scopes?.waveformImage()
+                analysis = result.analysis
+                // Same picture (only the scopes moved, e.g. panning): keep the image view as is.
+                if preview?.cgImage !== result.image { preview = UIImage(cgImage: result.image) }
+                (vectorTrace, waveformTrace) = (result.vectorTrace, result.waveformTrace)
             }
         }
         rendering = false
     }
-
-    /// Long edge of the preview decode, in pixels: about the screen's.
-    static let previewLongEdge: Double = 1500
 
     // MARK: Noise and stacking
 
@@ -609,6 +674,14 @@ final class EditorModel: ObservableObject {
     }
 }
 
+/// A generation number shared with a background queue.
+final class LatestGeneration: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    func set(_ v: Int) { lock.withLock { value = v } }
+    func get() -> Int { lock.withLock { value } }
+}
+
 enum CropAspect: String, CaseIterable, Identifiable {
     case free, original, square, fourFive, threeTwo, sixteenNine
     var id: String { rawValue }
@@ -634,49 +707,71 @@ enum CropAspect: String, CaseIterable, Identifiable {
     }
 }
 
-/// The cached screen-size decode, used only on the render queue (one render at a time).
+/// The cached preview decode (at `EditAnalysis.decodeLongEdge`, so the analysis can be measured
+/// from it) and the last rendered picture. The model's render loop runs one render at a time;
+/// the lock keeps that true if anything else ever calls in.
 private final class DecodeCache: @unchecked Sendable {
     struct Result {
         let image: CGImage
-        let scopes: Scopes?
+        let vectorTrace: CGImage?
+        let waveformTrace: CGImage?
+        let analysis: EditAnalysis?
     }
 
     private var decoded: CIImage?
     private var decodedWith: EditSettings?
-    private var url: URL?
+    /// Measured from `decoded` when first needed.
+    private var analysis: EditAnalysis?
+    /// The last picture, reused when only the scope region or zoom changed (panning, zooming).
+    private var last: (settings: EditSettings, showMask: Bool, hasPeople: Bool, image: CGImage, measured: CIImage)?
     private let lock = NSLock()
 
-    func render(_ source: EditRenderer.Source, settings s: EditSettings, allowDecode: Bool,
-                longEdge: Double, scopeZoom: Double, scopeRegion r: CGRect) -> Result? {
+    func render(_ source: EditRenderer.Source, settings s: EditSettings, allowDecode: Bool, scopeZoom: Double,
+                scopeRegion r: CGRect, people: PeopleMask?, showMask: Bool) -> Result? {
         lock.lock()
         defer { lock.unlock() }
-        let needsDecode = decoded == nil || url != source.url || decodedWith.map { !Self.sameDecode($0, s) } ?? true
-        if needsDecode, allowDecode || decoded == nil || url != source.url {
-            let scale = longEdge / max(source.size.width, source.size.height)
-            guard let image = try? EditRenderer.decode(source, settings: s, scale: scale),
+        let needsDecode = decodedWith.map { !$0.sameDecode(as: s) } ?? true
+        if needsDecode, allowDecode || decoded == nil {
+            guard let image = try? EditRenderer.decode(source, settings: s, scale: source.scale(forLongEdge: EditAnalysis.decodeLongEdge)),
                   // Rendered into memory once, so later passes don't re-decode the RAW.
                   let cg = EditRenderer.context.createCGImage(image, from: image.extent, format: .RGBAh,
                                                               colorSpace: EditRenderer.linearSRGB)
             else { return nil }
             decoded = CIImage(cgImage: cg)
             decodedWith = s
-            url = source.url
+            analysis = nil
+            last = nil
         }
         guard let decoded, let decodedWith else { return nil }
-        let base = Self.sameDecode(decodedWith, s)
-            ? decoded : EditRenderer.approximate(decoded, decodedWith: decodedWith, as: s, source: source)
-        let finished = EditRenderer.finish(base, settings: s)
-        guard let image = EditRenderer.cgImage(finished) else { return nil }
-        // Scopes of what's on screen only.
-        let e = finished.extent
-        let visible = CGRect(x: e.minX + r.minX * e.width, y: e.minY + (1 - r.maxY) * e.height,
-                             width: r.width * e.width, height: r.height * e.height).integral.intersection(e)
-        let measured = visible.width >= 2 && visible.height >= 2 ? finished.cropped(to: visible) : finished
-        return Result(image: image, scopes: Scopes.measure(measured, zoom: scopeZoom))
-    }
 
-    private static func sameDecode(_ a: EditSettings, _ b: EditSettings) -> Bool {
-        a.exposure == b.exposure && a.baseExposure == b.baseExposure && a.temperature == b.temperature && a.tint == b.tint
-            && a.noise == b.noise
+        let picture: (image: CGImage, measured: CIImage)
+        if let last, last.settings == s, last.showMask == showMask, last.hasPeople == (people != nil) {
+            picture = (last.image, last.measured)
+        } else {
+            if analysis == nil, EditAnalysis.isNeeded(for: s) {
+                analysis = EditAnalysis.analyze(decoded: decoded, settings: decodedWith)
+            }
+            let base = decodedWith.sameDecode(as: s)
+                ? decoded : EditRenderer.approximate(decoded, decodedWith: decodedWith, as: s, source: source)
+            let finished = EditRenderer.finish(base, settings: s, analysis: analysis, people: people)
+            var shown = finished
+            if showMask, let people {
+                // Straightened and cropped like the picture so it lines up.
+                shown = EditRenderer.geometry(EditRenderer.maskOverlay(people, guide: base), settings: s).composited(over: finished)
+            }
+            guard let image = EditRenderer.cgImage(shown) else { return nil }
+            // Scopes read the rendered picture, not a second pass through the chain, unless it
+            // carries the mask tint.
+            picture = (image, showMask ? finished : CIImage(cgImage: image))
+            last = (s, showMask, people != nil, picture.image, picture.measured)
+        }
+
+        // Scopes of what's on screen only, drawn here rather than on the main actor.
+        let e = picture.measured.extent
+        let visible = r.denormalized(in: e).integral.intersection(e)
+        let region = visible.width >= 2 && visible.height >= 2 ? picture.measured.cropped(to: visible) : picture.measured
+        let scopes = Scopes.measure(region, zoom: scopeZoom)
+        return Result(image: picture.image, vectorTrace: scopes?.vectorImage(), waveformTrace: scopes?.waveformImage(),
+                      analysis: analysis)
     }
 }

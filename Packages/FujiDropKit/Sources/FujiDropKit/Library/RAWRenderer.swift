@@ -86,9 +86,9 @@ public enum RAWRenderer {
         return out
     }
 
-    /// Writes an upright image as a JPEG with `source`'s EXIF, TIFF and GPS metadata (capture
-    /// date, camera, lens), orientation reset to 1.
-    public static func writeJPEG(_ cg: CGImage, metadataFrom source: URL, to out: URL, quality: Double = 0.92) throws {
+    /// `source`'s EXIF, TIFF, GPS and ExifAux metadata (capture date, camera, lens) for an
+    /// upright rendering of it: orientation reset to 1.
+    public static func outputProperties(from source: URL) -> [CFString: Any] {
         var props: [CFString: Any] = [:]
         if let src = CGImageSourceCreateWithURL(source as CFURL, nil),
            let p = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] {
@@ -102,6 +102,13 @@ public enum RAWRenderer {
             tiff[kCGImagePropertyTIFFOrientation] = 1
             props[kCGImagePropertyTIFFDictionary] = tiff
         }
+        return props
+    }
+
+    /// Writes an upright image as a JPEG with `source`'s EXIF, TIFF and GPS metadata (capture
+    /// date, camera, lens), orientation reset to 1.
+    public static func writeJPEG(_ cg: CGImage, metadataFrom source: URL, to out: URL, quality: Double = 0.92) throws {
+        var props = outputProperties(from: source)
         props[kCGImageDestinationLossyCompressionQuality] = quality
         try? FileManager.default.removeItem(at: out)
         guard let dest = CGImageDestinationCreateWithURL(out as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else {

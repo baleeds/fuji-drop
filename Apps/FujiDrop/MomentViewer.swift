@@ -494,6 +494,9 @@ private struct FrameStrip<Cell: View>: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 10)
             }
+            // A lazy stack fills whatever height it's offered; keep the strip as tall as its
+            // frames so the photo above gets the rest of the screen and stays centred.
+            .fixedSize(horizontal: false, vertical: true)
             .onAppear { proxy.scrollTo(current, anchor: .center) }
             .onChange(of: current) { withAnimation { proxy.scrollTo(current, anchor: .center) } }
         }
@@ -501,19 +504,20 @@ private struct FrameStrip<Cell: View>: View {
     }
 
     private func frame(_ id: String) -> some View {
-        VStack(spacing: 5) {
+        // The outline hugs the frame itself; the marker row sits outside it, underneath.
+        VStack(spacing: 1) {
             cell(id)
+                .padding(4)
+                .overlay {
+                    if id == current {
+                        RoundedRectangle(cornerRadius: 9).strokeBorder(.white, lineWidth: 2.5)
+                    } else if id == challenger {
+                        RoundedRectangle(cornerRadius: 9)
+                            .strokeBorder(.white, style: StrokeStyle(lineWidth: 2.5, dash: [6, 4]))
+                    }
+                }
             FrameMarker(id: id, current: current, challenger: challenger, suggested: suggested,
                         selection: model.selectionState(id))
-        }
-        .padding(4)
-        .overlay {
-            if id == current {
-                RoundedRectangle(cornerRadius: 9).strokeBorder(.white, lineWidth: 2.5)
-            } else if id == challenger {
-                RoundedRectangle(cornerRadius: 9)
-                    .strokeBorder(.white, style: StrokeStyle(lineWidth: 2.5, dash: [6, 4]))
-            }
         }
         .contentShape(Rectangle())
         .onTapGesture { select(id) }
@@ -577,23 +581,41 @@ private struct FacesPanel: View {
     var body: some View {
         let rows = model.faceRows(ids)
         let column = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, $0) })
-        let size: CGFloat = rows.count > 2 ? 74 : 100
+        // The strip is as tall as its rows (FrameStrip is fixed-size), so keep the panel to about
+        // `Self.maxHeight`: smaller tiles for more people, and past `Self.maxRows`, scroll.
+        let size = min(100, max(36, (Self.maxHeight - 60) / CGFloat(max(rows.count, 1)) - 4))
         if rows.isEmpty {
             let pending = ids.filter { if case .pending = model.faceStatus($0) { true } else { false } }.count
             Text(pending > 0 ? "Finding faces… \(ids.count - pending) of \(ids.count) frames" : "No faces in this moment")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, minHeight: 90)
+                // The filmstrip's height, so switching to Faces doesn't resize the photo.
+                .frame(maxWidth: .infinity)
+                .frame(height: Self.filmstripHeight)
                 .background(.black)
         } else {
-            FrameStrip(model: model, ids: ids, current: current, challenger: challenger,
-                       suggested: suggested, select: select,
-                       detail: { id in detail(rows.map { $0[column[id] ?? 0] }, id: id) }) { id in
+            let strip = FrameStrip(model: model, ids: ids, current: current, challenger: challenger,
+                                   suggested: suggested, select: select,
+                                   detail: { id in detail(rows.map { $0[column[id] ?? 0] }, id: id) }) { id in
                 FacesColumn(url: model.shots[id]?.previewURL, faces: rows.map { $0[column[id] ?? 0] },
                             status: model.faceStatus(id), size: size)
             }
+            if rows.count > Self.maxRows {
+                ScrollView(.vertical) { strip }
+                    .frame(height: Self.maxHeight)
+                    .background(.black)
+            } else {
+                strip
+            }
         }
     }
+
+    /// The faces panel's height budget, so a group shot leaves the photo most of the screen.
+    private static let maxHeight: CGFloat = 300
+    /// Rows that fit in `maxHeight` at the smallest tile size; more scroll.
+    private static let maxRows = 6
+    /// Filmstrip cell (64 + 2×4 padding) + 1 spacing + 16 marker + 2×10 strip padding.
+    private static let filmstripHeight: CGFloat = 109
 
     private func detail(_ faces: [FaceBox?], id: String) -> [String] {
         switch model.faceStatus(id) {
