@@ -52,6 +52,12 @@ cd Packages/FujiDropKit && swift test
    - **4. Clock over PTP:** sends GetDeviceInfo, then reads DateTime (0x5011). If iOS refuses
      pass-through, that answers the question. "Set" writes the phone's time to the camera, after
      asking first.
+   - **5. RAW rendering (editor):** select a RAW shot in section 2, then analyze it (about 15 s).
+     Checks whether Apple's RAW pipeline is good enough for an in-app editor: DR mode (from the
+     Fuji MakerNote) vs brightness against the camera's JPEG, highlight headroom (0 vs −2 EV),
+     lens correction on/off, 100% crops with and without noise reduction (X-Trans artifacts), and
+     live preview speed. Tap a comparison to flip between versions. Run it on several shots:
+     foliage or fine texture, ISO 3200+, a DR400 shot, bright skies, and the widest lens.
 5. Tap **Copy report** and paste it back into the Claude Code session.
 
 If check 1 fails outright, the fallback is an SD card reader through the Files picker; the rest
