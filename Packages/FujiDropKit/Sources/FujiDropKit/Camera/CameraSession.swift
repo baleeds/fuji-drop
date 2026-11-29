@@ -28,10 +28,20 @@ public final class CameraSession: NSObject, ObservableObject {
 
     @Published public private(set) var phase: Phase = .idle
     @Published public private(set) var contentsAuthorization = "unknown"
+    /// The person said no to reading the camera; only Settings can change that.
+    public var contentsDenied: Bool {
+        contentsAuthorization == ICAuthorizationStatus.denied.rawValue
+            || contentsAuthorization == ICAuthorizationStatus.restricted.rawValue
+    }
     @Published public private(set) var controlAuthorization = "unknown"
     @Published public private(set) var camera: ICCameraDevice?
     @Published public private(set) var files: [ICCameraFile] = []
     @Published public private(set) var catalogComplete = false
+    /// Identifies the connected body across reconnects. iOS doesn't expose the serial number
+    /// (`serialNumberString` is macOS-only), so this is the model name: two bodies of the same
+    /// model count as one camera, which is harmless because files are still told apart by
+    /// name and size. Set when the catalog completes; nil while disconnected.
+    @Published public private(set) var cameraID: String?
     @Published public private(set) var log: [LogLine] = []
 
     private let browser = ICDeviceBrowser()
@@ -65,12 +75,12 @@ public final class CameraSession: NSObject, ObservableObject {
         record("Control authorization: \(control)")
 
         guard contents == ICAuthorizationStatus.authorized.rawValue else {
-            phase = .failed("Camera access not authorized (\(contents)). Check Settings › Privacy.")
+            phase = .failed("To read your photos, the app needs access to the camera. Turn it on in Settings, then try again.")
             return
         }
         phase = .searching
         browser.start()
-        record("Browsing for cameras. Connect the X-T1 (USB mode: MTP(PTP)) and turn it on.")
+        record("Browsing for cameras. Connect a Fujifilm camera (USB mode: USB CARD READER, or MTP(PTP) on older bodies) and turn it on.")
     }
 
     public func stop() {
@@ -79,6 +89,7 @@ public final class CameraSession: NSObject, ObservableObject {
         camera = nil
         files = []
         catalogComplete = false
+        cameraID = nil
         phase = .idle
         record("Stopped.")
     }
@@ -172,17 +183,23 @@ public final class CameraSession: NSObject, ObservableObject {
     public struct EmbeddedPreview: Sendable {
         public var header: RAFHeader
         public var jpeg: Data
+        /// How long each of the two reads took, for diagnosing slow previews.
+        public var headerSeconds: TimeInterval = 0
+        public var jpegSeconds: TimeInterval = 0
     }
 
     /// Fetches the JPEG preview embedded in a RAF with two partial reads:
     /// the header, then exactly the preview's byte range.
     public func embeddedPreview(of raf: ICCameraFile) async throws -> EmbeddedPreview {
+        let t0 = Date()
         let head = try await readData(raf, offset: 0, length: RAFHeader.readLength)
         guard let header = RAFHeader(head) else {
             throw CameraError.notRAF(PTP.hex(head, limit: 16))
         }
+        let t1 = Date()
         let jpeg = try await readData(raf, offset: header.jpegOffset, length: header.jpegLength)
-        return EmbeddedPreview(header: header, jpeg: jpeg)
+        return EmbeddedPreview(header: header, jpeg: jpeg, headerSeconds: t1.timeIntervalSince(t0),
+                               jpegSeconds: Date().timeIntervalSince(t1))
     }
 
     // MARK: PTP pass-through
@@ -285,12 +302,13 @@ public final class CameraSession: NSObject, ObservableObject {
         camera = nil
         files = []
         catalogComplete = false
+        cameraID = nil
         phase = .searching
     }
 
     fileprivate func handleSessionOpened(_ device: ICDevice, error: Error?) {
         if let error {
-            phase = .failed("Open session failed: \(Self.describe(error))")
+            phase = .failed("The camera didn't open. Unplug it, switch it off and on, and try again.")
             record("Open session failed: \(Self.describe(error))")
             return
         }
@@ -311,6 +329,7 @@ public final class CameraSession: NSObject, ObservableObject {
 
     fileprivate func handleCatalogComplete(_ device: ICCameraDevice) {
         handleItemsAdded(device.mediaFiles ?? [])
+        cameraID = device.name ?? "camera"
         catalogComplete = true
         phase = .ready(device.name ?? "camera")
         record("Catalog complete: \(files.count) files, \(shots.count) shots, \(shots.filter(\.isComplete).count) RAF+JPEG pairs.")
@@ -318,12 +337,6 @@ public final class CameraSession: NSObject, ObservableObject {
             record("Empty file list. Known iOS issue with some bodies; check camera USB mode and card.")
         }
     }
-}
-
-/// Carries a non-Sendable value (e.g. a metadata dictionary) across the callback boundary.
-struct SendableBox<T>: @unchecked Sendable {
-    let value: T
-    init(_ value: T) { self.value = value }
 }
 
 /// Resumes a continuation exactly once, from whichever thread gets there first.
