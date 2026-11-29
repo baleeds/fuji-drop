@@ -1,0 +1,22 @@
+name: Scene model probe
+
+on:
+  push:
+    paths:
+      - "tools/scene-segmentation/**"
+      - ".github/workflows/scene-model.yml"
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install -r tools/scene-segmentation/requirements.txt
+      - name: Probe Core ML variants
+        run: python tools/scene-segmentation/probe.py 2>&1 | grep -E "PROBE|Error|Traceback" || true
