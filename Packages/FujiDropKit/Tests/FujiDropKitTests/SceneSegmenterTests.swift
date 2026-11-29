@@ -99,6 +99,22 @@ final class SceneSegmenterTests: XCTestCase {
         XCTAssertLessThan(value(atRow: rendered.height - 20), 50, "bottom row should not be sky")
     }
 
+    /// The portrait and square functions load and produce grids of the right size.
+    func testOtherAspects() async throws {
+        let segmenter = try await SceneSegmenter.load(computeUnits: .cpuOnly)
+        let image = try photo()
+        for (w, h, gw, gh) in [(512, 768, 128, 192), (600, 600, 128, 128)] {
+            let context = try XCTUnwrap(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                                  space: CGColorSpaceCreateDeviceRGB(),
+                                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            let masks = try segmenter.segment(try XCTUnwrap(context.makeImage()))
+            XCTAssertEqual(masks.width, gw)
+            XCTAssertEqual(masks.height, gh)
+            note(String(format: "SceneSegmenter %d×%d: sky %.3f", w, h, masks.coverage[.sky] ?? -1))
+        }
+    }
+
     /// Prints timings for each compute unit option; on a CI VM only CPU is meaningful.
     func testTiming() async throws {
         let image = try photo()

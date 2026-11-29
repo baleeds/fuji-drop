@@ -19,10 +19,6 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 OUT = os.path.join(ROOT, "Packages/FujiDropKit/Sources/FujiDropKit/Resources/SceneMasksModel.mlpackage")
 FIXTURES = os.path.join(ROOT, "Packages/FujiDropKit/Tests/FujiDropKitTests/Fixtures")
 
-# (height, width): landscape 3:2, portrait 2:3, square. Short side 512, as the model was trained.
-SHAPES = [(512, 768), (768, 512), (512, 512)]
-
-
 def _interpolate_by_scale():
     """SegFormer's decode head resizes each stage to the size of stage 1, which traces as a
     shape-dependent resize that Core ML can't map with enumerated input shapes. The stages are
@@ -39,38 +35,52 @@ def _interpolate_by_scale():
     torch.nn.functional.interpolate = patched
 
 
+# Function name -> (height, width). One fixed-size function per aspect, sharing weights.
+# Enumerated input shapes converted fine but crashed Core ML on load (SIGBUS) on macOS 26.
+FUNCTIONS = {"landscape": (512, 768), "portrait": (768, 512), "square": (512, 512)}
+
+
 def main():
+    import shutil, tempfile
     _interpolate_by_scale()
     model = load()
-    example = torch.rand(1, 3, *SHAPES[0]) * 255
-    traced = torch.jit.trace(model, example, check_trace=False)
+    tmp = tempfile.mkdtemp()
+    desc = ct.utils.MultiFunctionDescriptor()
+    for name, (h, w) in FUNCTIONS.items():
+        traced = torch.jit.trace(model, torch.rand(1, 3, h, w) * 255, check_trace=False)
+        ml = ct.convert(
+            traced,
+            inputs=[ct.ImageType(name="image", shape=(1, 3, h, w), color_layout=ct.colorlayout.RGB)],
+            outputs=[ct.TensorType(name="masks", dtype=np.float32)],
+            minimum_deployment_target=ct.target.iOS18,
+            compute_precision=ct.precision.FLOAT16,
+            skip_model_load=True,
+        )
+        path = os.path.join(tmp, f"{name}.mlpackage")
+        ml.save(path)
+        desc.add_function(path, src_function_name="main", target_function_name=name)
+    desc.default_function_name = "landscape"
+    combined = os.path.join(tmp, "combined.mlpackage")
+    ct.utils.save_multifunction(desc, combined)
 
-    image = ct.ImageType(
-        name="image",
-        shape=ct.EnumeratedShapes(shapes=[(1, 3, h, w) for h, w in SHAPES], default=(1, 3, *SHAPES[0])),
-        color_layout=ct.colorlayout.RGB,
-    )
-    mlmodel = ct.convert(
-        traced,
-        inputs=[image],
-        outputs=[ct.TensorType(name="masks", dtype=np.float32)],
-        minimum_deployment_target=ct.target.iOS18,
-        compute_precision=ct.precision.FLOAT16,
-    )
+    mlmodel = ct.models.MLModel(combined, skip_model_load=True)
     mlmodel.short_description = (
         "Scene masks (sky, vegetation, water, terrain, building, ground, person) from SegFormer-B0 "
-        "trained on ADE20K. Output: soft masks at 1/4 input resolution.")
+        "trained on ADE20K. Output: soft masks at 1/4 input resolution. Functions: "
+        + ", ".join(f"{n} {w}x{h}" for n, (h, w) in FUNCTIONS.items()))
     mlmodel.author = f"{MODEL_ID}, converted by tools/scene-segmentation/convert.py"
     mlmodel.license = "NVIDIA Source Code License for SegFormer (non-commercial use only)"
     mlmodel.user_defined_metadata["groups"] = json.dumps(list(GROUPS))
-    mlmodel.user_defined_metadata["shapes"] = json.dumps(SHAPES)
+    mlmodel.user_defined_metadata["functions"] = json.dumps(FUNCTIONS)
+    shutil.rmtree(OUT, ignore_errors=True)
     mlmodel.save(OUT)
     print("wrote", OUT)
 
     # Parity fixture: PyTorch output on the test photo, for the Swift test to compare against.
     src = os.path.join(FIXTURES, "scene-landscape.jpg")
     if os.path.exists(src):
-        img = Image.open(src).convert("RGB").resize((SHAPES[0][1], SHAPES[0][0]), Image.BILINEAR)
+        h, w = FUNCTIONS["landscape"]
+        img = Image.open(src).convert("RGB").resize((w, h), Image.BILINEAR)
         x = torch.from_numpy(np.asarray(img).copy()).permute(2, 0, 1)[None].float()
         with torch.no_grad():
             y = model(x)[0].numpy()
