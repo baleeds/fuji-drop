@@ -32,6 +32,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
             return Crop(x: min(max(x, 0), 1 - w), y: min(max(y, 0), 1 - h), width: w, height: h)
         }
 
+        public var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+
         public var isFull: Bool { x <= 0.0001 && y <= 0.0001 && width >= 0.9999 && height >= 0.9999 }
     }
 
@@ -84,20 +86,18 @@ public struct EditSettings: Codable, Equatable, Sendable {
 
     public init() {}
 
-    /// True when nothing would change the picture (except the base exposure match).
-    public var isIdentity: Bool {
-        var plain = EditSettings()
-        plain.baseExposure = baseExposure
-        return self == plain
+    /// No edits, keeping this edit's base exposure match (Reset, and Before).
+    public var cleared: EditSettings {
+        var s = EditSettings()
+        s.baseExposure = baseExposure
+        return s
     }
 
-    /// True when only the RAW decode would change (exposure, white balance): the rest of the
-    /// pipeline can stay as it is.
-    public func differsOnlyInDecode(from other: EditSettings) -> Bool {
-        var a = self, b = other
-        (a.exposure, a.temperature, a.tint, a.baseExposure) = (0, nil, nil, 0)
-        (b.exposure, b.temperature, b.tint, b.baseExposure) = (0, nil, nil, 0)
-        return a == b
+    /// Whether the RAW decode (exposure and white balance) is the same: a decode or an
+    /// analysis made for one can be reused for the other.
+    public func sameDecode(as other: EditSettings) -> Bool {
+        baseExposure + exposure == other.baseExposure + other.exposure
+            && temperature == other.temperature && tint == other.tint
     }
 
     // MARK: Coding

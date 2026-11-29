@@ -26,21 +26,24 @@ final class EditSettingsTests: XCTestCase {
         XCTAssertNil(EditSettings.decode(Data("not json".utf8)))
     }
 
-    func testIdentityIgnoresBaseExposure() {
+    func testClearedKeepsBaseExposure() {
         var s = EditSettings()
         s.baseExposure = 1.3
-        XCTAssertTrue(s.isIdentity)
         s.vibrance = 0.2
-        XCTAssertFalse(s.isIdentity)
+        XCTAssertEqual(s.cleared.baseExposure, 1.3)
+        XCTAssertEqual(s.cleared.vibrance, 0)
     }
 
-    func testDecodeOnlyChanges() {
+    func testSameDecode() {
         var a = EditSettings(), b = EditSettings()
+        b.shadows = 0.3
+        XCTAssertTrue(a.sameDecode(as: b))
         b.exposure = 1
+        XCTAssertFalse(a.sameDecode(as: b))
+        a.baseExposure = 1
+        XCTAssertTrue(a.sameDecode(as: b), "only the total exposure matters")
         b.temperature = 3000
-        XCTAssertTrue(a.differsOnlyInDecode(from: b))
-        a.shadows = 0.3
-        XCTAssertFalse(a.differsOnlyInDecode(from: b))
+        XCTAssertFalse(a.sameDecode(as: b))
     }
 
     func testCropClamps() {
@@ -239,6 +242,25 @@ final class EditRendererTests: XCTestCase {
         XCTAssertEqual(out.extent.origin, .zero)
         XCTAssertEqual(out.extent.width, src.size.width / 2, accuracy: 1)
         XCTAssertEqual(out.extent.height, src.size.height / 2, accuracy: 1)
+    }
+
+    func testDecodedPointUndoesStraightenAndCrop() {
+        var s = EditSettings()
+        s.straighten = 7
+        s.crop = .init(x: 0.2, y: 0.1, width: 0.5, height: 0.6)
+        let size = CGSize(width: 600, height: 400)
+        // Forward, the way geometry() moves pixels: straighten, then crop.
+        let decoded = CGPoint(x: 0.4, y: 0.55)
+        let moved = CGPoint(x: decoded.x * 600, y: (1 - decoded.y) * 400)
+            .applying(EditRenderer.straightenTransform(extent: CGRect(origin: .zero, size: size), degrees: 7))
+        let straight = CGPoint(x: moved.x / 600, y: 1 - moved.y / 400)
+        let shown = CGPoint(x: (straight.x - 0.2) / 0.5, y: (straight.y - 0.1) / 0.6)
+        let back = EditRenderer.decodedPoint(shown, settings: s, size: size, cropShown: true)
+        XCTAssertEqual(back.x, decoded.x, accuracy: 1e-9)
+        XCTAssertEqual(back.y, decoded.y, accuracy: 1e-9)
+        // The straightened picture still covers the whole frame.
+        let t = EditRenderer.straightenTransform(extent: CGRect(origin: .zero, size: size), degrees: 7)
+        XCTAssertTrue(CGRect(origin: .zero, size: size).applying(t).contains(CGRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5)))
     }
 
     func testHEICIsTenBitP3WithMetadata() throws {

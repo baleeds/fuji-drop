@@ -40,23 +40,27 @@ public enum PhotoEditor {
             throw EditError.assetMissing
         }
         let resources = PHAssetResource.assetResources(for: asset)
-        func isRAW(_ r: PHAssetResource) -> Bool {
-            UTType(r.uniformTypeIdentifier)?.conforms(to: .rawImage) ?? false
-        }
-        guard let rawResource = resources.first(where: { $0.type == .alternatePhoto && isRAW($0) })
-            ?? resources.first(where: isRAW) else { throw EditError.noRAW }
+        guard let rawResource = rawResource(in: resources) else { throw EditError.noRAW }
 
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let raw = directory.appendingPathComponent(rawResource.originalFilename)
         try? FileManager.default.removeItem(at: raw)
         let options = PHAssetResourceRequestOptions()
         options.isNetworkAccessAllowed = true
-        try await PHAssetResourceManager.default().writeData(for: rawResource, toFile: raw, options: options)
-
-        let (input, ours) = try await editingInput(for: asset)
+        // Independent: copy the RAW and fetch the editing input at the same time.
+        async let copied: Void = PHAssetResourceManager.default().writeData(for: rawResource, toFile: raw, options: options)
+        async let editing = editingInput(for: asset)
+        try await copied
+        let (input, ours) = try await editing
         let settings = ours ? input.adjustmentData.flatMap { EditSettings.decode($0.data) } : nil
         let edited = resources.contains { $0.type == .adjustmentData }
         return Session(asset: asset, input: input, raw: raw, settings: settings, hasOtherEdit: edited && settings == nil)
+    }
+
+    /// The asset's RAW (the alternate photo saved by Keepers, else any RAW resource).
+    public static func rawResource(in resources: [PHAssetResource]) -> PHAssetResource? {
+        func isRAW(_ r: PHAssetResource) -> Bool { UTType(r.uniformTypeIdentifier)?.conforms(to: .rawImage) ?? false }
+        return resources.first { $0.type == .alternatePhoto && isRAW($0) } ?? resources.first(where: isRAW)
     }
 
     private static func editingInput(for asset: PHAsset) async throws -> (PHContentEditingInput, Bool) {

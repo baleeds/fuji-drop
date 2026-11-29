@@ -12,7 +12,7 @@ import Vision
 /// kept at the decode's size (1500 px; Vision's accurate mask is finer still) and laid over the
 /// image along its edges, so adjustments don't spill past a person's outline.
 public struct PeopleMask: @unchecked Sendable {
-    /// 0…1 per pixel, grey, small.
+    /// 0…1 per pixel, one-channel, at the decode's size.
     public let person: CIImage
     public let skin: CIImage
     /// Share of the picture that's people / skin.
@@ -27,10 +27,10 @@ public struct PeopleMask: @unchecked Sendable {
     public static func measure(_ source: EditRenderer.Source, baseExposure: Double) throws -> PeopleMask? {
         var fixed = EditSettings()
         fixed.baseExposure = baseExposure
-        let scale = EditAnalysis.decodeLongEdge / max(source.size.width, source.size.height)
-        let decoded = try EditRenderer.decode(source, settings: fixed, scale: scale)
-        guard let cg = EditRenderer.context.createCGImage(decoded, from: decoded.extent, format: .RGBA8,
-                                                          colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
+        let decoded = try EditRenderer.decode(source, settings: fixed, scale: source.scale(forLongEdge: EditAnalysis.decodeLongEdge))
+        // Rendered once: Vision reads it, and so does the skin-colour pass.
+        guard let cg = EditRenderer.context.createCGImage(decoded, from: decoded.extent, format: .RGBA8, colorSpace: SRGB.space),
+              let bytes = cg.dataProvider?.data.flatMap({ CFDataGetBytePtr($0) }).map({ UnsafeBufferPointer(start: $0, count: cg.bytesPerRow * cg.height) })
         else { return nil }
 
         let request = VNGeneratePersonSegmentationRequest()
@@ -39,47 +39,37 @@ public struct PeopleMask: @unchecked Sendable {
         try VNImageRequestHandler(cgImage: cg, options: [:]).perform([request])
         guard let buffer = request.results?.first?.pixelBuffer else { return nil }
 
-        // Mask and colours at the decode's size.
-        let w = Int(decoded.extent.width.rounded()), h = Int(decoded.extent.height.rounded())
+        // Mask at the decode's size.
+        let w = cg.width, h = cg.height, row = cg.bytesPerRow
         guard w > 0, h > 0 else { return nil }
-        let maskImage = CIImage(cvPixelBuffer: buffer)
-        let mask = maskImage.transformed(by: CGAffineTransform(scaleX: Double(w) / maskImage.extent.width,
-                                                               y: Double(h) / maskImage.extent.height))
-        var maskPixels = [Float](repeating: 0, count: w * h * 4)
-        EditRenderer.context.render(mask, toBitmap: &maskPixels, rowBytes: w * 16, bounds: CGRect(x: 0, y: 0, width: w, height: h),
-                                    format: .RGBAf, colorSpace: nil)
-        let colour = decoded.transformed(by: CGAffineTransform(translationX: -decoded.extent.minX, y: -decoded.extent.minY))
-        var rgb = [Float](repeating: 0, count: w * h * 4)
-        EditRenderer.context.render(colour, toBitmap: &rgb, rowBytes: w * 16, bounds: CGRect(x: 0, y: 0, width: w, height: h),
-                                    format: .RGBAf, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
+        let vision = CIImage(cvPixelBuffer: buffer)
+        let mask = vision.transformed(by: CGAffineTransform(scaleX: Double(w) / vision.extent.width,
+                                                            y: Double(h) / vision.extent.height))
+        let maskPixels = EditRenderer.rgbaFloats(mask, bounds: CGRect(x: 0, y: 0, width: w, height: h), colorSpace: nil)
 
         let n = w * h
-        var person = [Float](repeating: 0, count: n), skin = [Float](repeating: 0, count: n)
-        var lumas: [Double] = []
-        for i in 0..<n {
-            let p = min(max(maskPixels[i * 4], 0), 1)
-            person[i] = p
-            let r = Double(rgb[i * 4]), g = Double(rgb[i * 4 + 1]), b = Double(rgb[i * 4 + 2])
-            skin[i] = p * Float(skinLikelihood(r, g, b))
-            if p > 0.5 { lumas.append(0.2126 * r + 0.7152 * g + 0.0722 * b) }
+        var person = [Float](repeating: 0, count: n), skin = person
+        var lumas: [Float] = []
+        for y in 0..<h {
+            for x in 0..<w {
+                let i = y * w + x, o = y * row + x * 4
+                let p = min(max(maskPixels[i * 4], 0), 1)
+                person[i] = p
+                let r = Double(bytes[o]) / 255, g = Double(bytes[o + 1]) / 255, b = Double(bytes[o + 2]) / 255
+                skin[i] = p * Float(skinLikelihood(r, g, b))
+                if p > 0.5 { lumas.append(Float(SRGB.luma(r, g, b))) }
+            }
         }
         let personCoverage = Double(person.reduce(0, +)) / Double(n)
         guard personCoverage > 0.002 else { return nil }
         // Soften speckle in the skin mask.
         skin = EditAnalysis.blur(skin, width: w, height: h, sigma: 2.5)
-        lumas.sort()
-        return PeopleMask(person: Self.lumaImage(person, width: w, height: h),
-                          skin: Self.lumaImage(skin, width: w, height: h),
+        return PeopleMask(person: EditRenderer.lumaImage(person, width: w, height: h),
+                          skin: EditRenderer.lumaImage(skin, width: w, height: h),
                           personCoverage: personCoverage,
                           skinCoverage: Double(skin.reduce(0, +)) / Double(n),
-                          personMidtone: lumas.isEmpty ? 0.45 : min(max(lumas[lumas.count / 2], 0.1), 0.9),
+                          personMidtone: lumas.isEmpty ? 0.45 : min(max(Double(percentile(lumas, 0.5)), 0.1), 0.9),
                           baseExposure: baseExposure)
-    }
-
-    /// A one-channel (luminance) float image, row 0 at the top: a quarter of the memory of RGBA.
-    static func lumaImage(_ values: [Float], width w: Int, height h: Int) -> CIImage {
-        let data = values.withUnsafeBufferPointer { Data(buffer: $0) }
-        return CIImage(bitmapData: data, bytesPerRow: w * 4, size: CGSize(width: w, height: h), format: .Lf, colorSpace: nil)
     }
 
     /// How skin-like an sRGB-encoded colour is, 0…1: hue within about ±25° of the skin-tone
@@ -101,11 +91,11 @@ public struct PeopleMask: @unchecked Sendable {
     public static func contrastSamples(amount c: Double, pivot p: Double, count: Int = 1024) -> [Float] {
         let e = 1 + 0.6 * min(max(c, -1), 1)
         let p = min(max(p, 0.05), 0.95)
-        return (0..<count).flatMap { i -> [Float] in
-            let v = Double(i) / Double(count - 1) * ToneCurve.maxValue
-            let y: Double
-            if v <= 0 { y = 0 } else if v < p { y = p * pow(v / p, e) } else if v < 1 { y = 1 - (1 - p) * pow((1 - v) / (1 - p), e) } else { y = v }
-            return [Float(y), Float(y), Float(y)]
+        return EditRenderer.curveSamples(count: count) { v in
+            if v <= 0 { return 0 }
+            if v < p { return p * pow(v / p, e) }
+            if v < 1 { return 1 - (1 - p) * pow((1 - v) / (1 - p), e) }
+            return v
         }
     }
 }
