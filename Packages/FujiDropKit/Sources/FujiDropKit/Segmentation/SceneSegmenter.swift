@@ -116,21 +116,36 @@ public final class SceneSegmenter: @unchecked Sendable {
 
     /// Loads the bundled model. Xcode compiles the package to `SceneMasksModel.mlmodelc` at build
     /// time; command-line SwiftPM copies the raw `.mlpackage`, which is compiled once on first use
-    /// and cached in Caches. Runs on a thread with a large stack, off the cooperative pool.
+    /// and cached in Caches. Runs on its own thread, off the cooperative pool.
     public static func load(computeUnits: MLComputeUnits = .all) async throws -> SceneSegmenter {
-        try await onLargeStack {
-            let t0 = Date()
-            let compiled: URL
-            if let prebuilt = Bundle.module.url(forResource: "SceneMasksModel", withExtension: "mlmodelc") {
-                trace?("using prebuilt \(prebuilt.lastPathComponent)")
-                compiled = prebuilt
-            } else if let source = Bundle.module.url(forResource: "SceneMasksModel", withExtension: "mlpackage") {
-                compiled = try compiledModel(source)
-            } else {
-                throw SegmenterError.modelMissing
-            }
-            return try SceneSegmenter(compiledURL: compiled, computeUnits: computeUnits, t0: t0)
+        try await onLargeStack { try loadSync(computeUnits: computeUnits) }
+    }
+
+    /// One segmenter for the app, loaded on first use. Blocking: call from a background queue.
+    public static func shared() throws -> SceneSegmenter {
+        sharedLock.lock()
+        defer { sharedLock.unlock() }
+        if let sharedInstance { return sharedInstance }
+        let s = try loadSync(computeUnits: .all)
+        sharedInstance = s
+        return s
+    }
+
+    private static let sharedLock = NSLock()
+    nonisolated(unsafe) private static var sharedInstance: SceneSegmenter?
+
+    private static func loadSync(computeUnits: MLComputeUnits) throws -> SceneSegmenter {
+        let t0 = Date()
+        let compiled: URL
+        if let prebuilt = Bundle.module.url(forResource: "SceneMasksModel", withExtension: "mlmodelc") {
+            trace?("using prebuilt \(prebuilt.lastPathComponent)")
+            compiled = prebuilt
+        } else if let source = Bundle.module.url(forResource: "SceneMasksModel", withExtension: "mlpackage") {
+            compiled = try compiledModel(source)
+        } else {
+            throw SegmenterError.modelMissing
         }
+        return try SceneSegmenter(compiledURL: compiled, computeUnits: computeUnits, t0: t0)
     }
 
     private static func loadFunction(_ name: String, at url: URL, computeUnits: MLComputeUnits) throws -> MLModel {
