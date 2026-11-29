@@ -39,9 +39,13 @@ Vision has no public sky segmentation, so this spike uses a Core ML model.
   fixture photo (coverage within 2 points, ≥ 97% of cells with the same dominant group), a check
   that the refined mask is sky at the top and not at the bottom, portrait/square grid sizes, and
   timings.
-- App: the full-size preview sheet (tap a frame in a moment) has a **Masks** menu. Pick a group to
-  tint it magenta, and pick **Refined edges** or **Raw (bilinear)** to compare. The caption shows
-  coverage, model time and mask time. Every run also goes to Settings › Log as "Scene masks …".
+- Editor: the **Masks** tab (was People) has targets **People, Sky, Greenery, Water**. Scene
+  targets get Exposure, Contrast, Warmth, Saturation and Hue (`EditSettings.sky/greenery/water`,
+  settings version 3). `SceneMask` measures the maps from the fixed decode, like `PeopleMask`, and
+  `EditRenderer.sceneMask` lays them over the picture with `CIEdgePreserveUpsampleFilter` and
+  **subtracts Vision's person mask**, so sky edits don't touch someone standing against the sky.
+  Show Mask tints the selected target. Each photo's measurement goes to Settings › Log as
+  "Edit …: scene masks in … s".
 
 ## Quality (desktop run on 300 Unsplash photos, PyTorch)
 
@@ -83,9 +87,8 @@ The CI VM says nothing about the iPhone's Neural Engine, which should be much fa
 
 ## Still to measure on the phone
 
-1. **Speed** on the iPhone 16: model ms for 768×512 (Neural Engine), first-launch load, and
-   `CIEdgePreserveUpsampleFilter` ms at 1920×1280. Open a moment, tap a frame, Masks › Sky; the
-   caption and Settings › Log show the numbers.
+1. **Speed** on the iPhone 16: model ms for 768×512 (Neural Engine), first-launch load, and the
+   render cost of a sky edit. Open the editor's Masks tab; Settings › Log shows the timings.
 2. **Edge quality of `CIEdgePreserveUpsampleFilter`** vs the guided filter above, on X-T1
    previews. Tune `spatialSigma` / `lumaSigma`.
 3. Whether a **768-short-side input** (more detail, ~2.25× cost) is worth adding as a function.

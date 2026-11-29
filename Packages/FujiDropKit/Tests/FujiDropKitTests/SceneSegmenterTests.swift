@@ -128,4 +128,80 @@ final class SceneSegmenterTests: XCTestCase {
         }
     }
 }
+
+/// The Masks tool's scene masks: measuring, rendering inside a mask, and settings.
+final class SceneMaskTests: XCTestCase {
+    private func photo() throws -> CGImage {
+        let url = try XCTUnwrap(Bundle.module.url(forResource: "scene-landscape", withExtension: "jpg", subdirectory: "Fixtures"))
+        let source = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
+        return try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+    }
+
+    /// Mean linear luminance of a horizontal band (0 = top, 1 = bottom), middle half of the width.
+    private func band(_ image: CIImage, from top: Double, to bottom: Double) -> Float {
+        let e = image.extent
+        let rect = CGRect(x: e.minX + e.width * 0.25, y: e.maxY - e.height * bottom,
+                          width: e.width * 0.5, height: e.height * (bottom - top)).integral
+        let px = EditRenderer.rgbaFloats(image, bounds: rect, colorSpace: EditRenderer.linearSRGB)
+        var sum: Float = 0
+        for i in stride(from: 0, to: px.count, by: 4) { sum += 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2] }
+        return sum / Float(px.count / 4)
+    }
+
+    func testMeasuresSkyAndItsMidtone() throws {
+        let mask = try XCTUnwrap(try SceneMask.measure(photo()))
+        XCTAssertTrue(mask.has(.sky))
+        XCTAssertEqual(mask.coverage[.sky] ?? 0, 0.40, accuracy: 0.05)
+        XCTAssertFalse(mask.has(.person))
+        // The fixture's sky is a light blue.
+        XCTAssertGreaterThan(mask.midtone[.sky] ?? 0, 0.5)
+        XCTAssertEqual(mask.maps[.sky]?.extent.size, CGSize(width: 192, height: 128))
+    }
+
+    func testSkyExposureBrightensOnlyTheSky() throws {
+        let cg = try photo()
+        let mask = try XCTUnwrap(try SceneMask.measure(cg))
+        let picture = CIImage(cgImage: cg)
+        var s = EditSettings()
+        s.sky.exposure = 1
+        XCTAssertTrue(s.usesScene)
+        let plain = EditRenderer.finish(picture, settings: EditSettings())
+        let edited = EditRenderer.finish(picture, settings: s, scene: mask)
+        // Top of the fixture is sky, bottom is a pebble beach.
+        let skyGain = band(edited, from: 0.05, to: 0.25) / band(plain, from: 0.05, to: 0.25)
+        let beachGain = band(edited, from: 0.8, to: 0.95) / band(plain, from: 0.8, to: 0.95)
+        XCTAssertGreaterThan(skyGain, 1.6, "sky about one stop brighter")
+        XCTAssertEqual(beachGain, 1, accuracy: 0.05, "beach unchanged")
+        // Without the measured masks, scene sliders change nothing.
+        XCTAssertEqual(band(EditRenderer.finish(picture, settings: s), from: 0.05, to: 0.25),
+                       band(plain, from: 0.05, to: 0.25), accuracy: 1e-4)
+    }
+
+    func testSceneSettingsRoundTripAndVersion() throws {
+        var s = EditSettings()
+        s.sky.exposure = -0.5
+        s.greenery.saturation = 0.3
+        s.water.hue = -0.2
+        XCTAssertEqual(EditSettings.decode(try s.encoded()), s)
+        XCTAssertEqual(s.sceneAdjustments.map(\.group), [.sky, .vegetation, .water])
+        XCTAssertTrue(s.needsPeopleMask, "people are kept out of scene masks")
+        XCTAssertFalse(s.usesPeople)
+        // Older edits have no scene keys.
+        let old = try XCTUnwrap(EditSettings.decode(Data(#"{"version":2,"dehaze":0.5}"#.utf8)))
+        XCTAssertFalse(old.usesScene)
+        XCTAssertNil(EditSettings.decode(Data(#"{"version":4}"#.utf8)))
+    }
+
+    /// The full RAW path (decode, measure, finish) runs with scene settings on the grey DNG.
+    func testRenderFromRAWWithSceneSettings() throws {
+        let src = try EditRendererTests().fixture()
+        var s = EditSettings()
+        s.sky.exposure = 1
+        s.greenery.warmth = 0.5
+        let plain = try EditRenderer.render(src, settings: EditSettings())
+        let edited = try EditRenderer.render(src, settings: s)
+        XCTAssertEqual(edited.extent, plain.extent)
+    }
+}
+
 #endif
