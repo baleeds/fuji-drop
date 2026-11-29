@@ -2,7 +2,7 @@ import FujiDropKit
 import SwiftUI
 
 /// Full-screen editor for a saved photo: the picture, a vectorscope and luma waveform, and the
-/// Light / Color / Crop tools. Saving renders the full-size photo and stores it as a Photos
+/// Light / Color / Noise / Crop tools. Saving renders the full-size photo and stores it as a Photos
 /// edit (the RAW stays the original; Photos' Revert undoes it).
 struct EditorView: View {
     @StateObject private var model: EditorModel
@@ -11,8 +11,10 @@ struct EditorView: View {
     @State private var confirmDiscard = false
     @State private var confirmRevert = false
 
-    init(assetID: String, name: String, reference: URL?, log: @escaping (String) -> Void) {
-        _model = StateObject(wrappedValue: EditorModel(assetID: assetID, name: name, reference: reference, log: log))
+    /// - Parameter burst: frames from the camera that Noise › Stack can average with this photo.
+    init(assetID: String, name: String, reference: URL?, burst: EditorModel.BurstSource? = nil,
+         log: @escaping (String) -> Void) {
+        _model = StateObject(wrappedValue: EditorModel(assetID: assetID, name: name, reference: reference, burst: burst, log: log))
     }
 
     var body: some View {
@@ -27,7 +29,7 @@ struct EditorView: View {
         }
         .preferredColorScheme(.dark)
         .task { await model.load() }
-        .interactiveDismissDisabled(model.hasChanges || model.phase == .saving)
+        .interactiveDismissDisabled(model.hasChanges || model.phase == .saving || model.isStacking)
         .confirmationDialog("Discard your changes?", isPresented: $confirmDiscard, titleVisibility: .visible) {
             Button("Discard Changes", role: .destructive) { dismiss() }
         }
@@ -145,7 +147,7 @@ struct EditorView: View {
                     Task { if await model.save() { dismiss() } }
                 }
                 .bold()
-                .disabled(!model.hasChanges && !model.wasEdited)
+                .disabled((!model.hasChanges && !model.wasEdited) || model.isStacking)
             }
         }
     }
@@ -224,6 +226,8 @@ private struct ToolPanel: View {
                     EditSlider("Saturation", value: $model.settings.saturation, model: model)
                 case .masks:
                     MaskControls(model: model)
+                case .noise:
+                    NoiseControls(model: model)
                 case .crop:
                     CropControls(model: model)
                 }
@@ -438,6 +442,100 @@ private struct MaskSliders: View {
     private func binding(_ field: WritableKeyPath<EditSettings.MaskAdjustments, Double>) -> Binding<Double> {
         Binding(get: { model.settings[region][keyPath: field] },
                 set: { model.settings[region][keyPath: field] = $0 })
+    }
+}
+
+/// Apple's noise reduction and sharpening (RAFs, starting from values tuned for the ISO), and
+/// stacking the burst the photo belongs to.
+private struct NoiseControls: View {
+    @ObservedObject var model: EditorModel
+
+    var body: some View {
+        VStack(spacing: 2) {
+            if let tuned = model.tunedNoise {
+                slider("Noise Reduction", \.luminance, tuned)
+                slider("Color Noise", \.color, tuned)
+                slider("Sharpening", \.sharpness, tuned)
+                Text(caption)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 2)
+            } else if model.settings.stack == nil {
+                Text("This RAW is a DNG: Core Image has no noise reduction for it.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            stackRow.padding(.top, 8)
+        }
+        .padding(.top, 4)
+    }
+
+    private var caption: String {
+        let iso = model.source?.iso.map { "ISO \(Int($0))" } ?? "this ISO"
+        return "Starts tuned for \(iso). Zoom in to judge: the full picture is too small to show noise."
+    }
+
+    private func slider(_ title: String, _ path: WritableKeyPath<EditSettings.Noise, Double>,
+                        _ tuned: EditSettings.Noise) -> some View {
+        EditSlider(title, value: Binding(
+            get: { (model.settings.noise ?? tuned)[keyPath: path] },
+            set: {
+                var n = model.settings.noise ?? tuned
+                n[keyPath: path] = $0
+                model.settings.noise = n
+            }), range: 0...1, defaultValue: tuned[keyPath: path], model: model)
+    }
+
+    @ViewBuilder private var stackRow: some View {
+        switch model.stackState {
+        case .running(let step):
+            HStack(spacing: 8) {
+                ProgressView()
+                Text(step).font(.subheadline)
+                Spacer()
+            }
+        case .failed(let reason):
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Couldn't stack: \(reason)").font(.caption).foregroundStyle(.red)
+                stackButton
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        case .idle:
+            if model.settings.stack != nil {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Stacked").font(.subheadline.bold())
+                        Text(model.stackSummary ?? "\(model.settings.stack?.names.count ?? 0) frames")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Use Single Frame") { model.useSingleFrame() }
+                        .font(.subheadline)
+                        .buttonStyle(.bordered)
+                        .tint(.gray)
+                }
+            } else if model.burst != nil {
+                VStack(alignment: .leading, spacing: 6) {
+                    stackButton
+                    Text("Averages the burst where nothing moved, for less noise without smearing. "
+                         + "Downloads the frames' RAWs and takes about half a minute.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private var stackButton: some View {
+        Button {
+            model.stackBurst()
+        } label: {
+            Label("Stack Burst (\(model.burst?.names.count ?? 0) frames)", systemImage: "square.stack.3d.down.right")
+                .font(.subheadline)
+        }
+        .buttonStyle(.bordered)
     }
 }
 

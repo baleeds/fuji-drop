@@ -172,3 +172,8 @@ cooperative thread pool. Commit `10780b0` moved it to GCD queues (`Apps/FujiDrop
      merged frame whose files are gone shows dimmed with Merge again; a selected one waits
      to save until it's merged again (`SaveError.needsMerge`).
    - Settings › Acknowledgements has LibRaw's notice.
+6. Noise in the editor (built Nov 29, 2026, **not yet checked on device**), see
+   `docs/NOISE-PLAN.md`: a Noise tab with Apple's noise reduction tuned per ISO for RAFs
+   (`NoiseTuning`, first-guess table: calibrate with the rawprobe Noise step), and **Stack
+   Burst**, which averages up to 5 frames of the edited photo's burst into a DNG that becomes
+   the edit's source (`BurstStacker`, `StackPipeline`, `EditSettings` v2).

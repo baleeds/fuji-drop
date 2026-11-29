@@ -11,6 +11,10 @@ import UIKit
 /// other change re-runs the rest of the pipeline on that cache (2–4 ms). While exposure or white
 /// balance are being dragged, the cache is adjusted approximately; letting go decodes again with
 /// the exact values. The saved photo is rendered by the same code at full size.
+///
+/// Noise: a RAF starts with noise reduction tuned for its ISO (`NoiseTuning`). With a burst
+/// from the camera, Stack averages its frames (`StackPipeline`) into a DNG that then stands in
+/// for the RAF as the picture's source (`EditSettings.stack`); the Photos original stays the RAF.
 @MainActor
 final class EditorModel: ObservableObject {
     enum Phase: Equatable {
@@ -21,12 +25,20 @@ final class EditorModel: ObservableObject {
     }
 
     enum Tool: String, CaseIterable, Identifiable {
-        case light = "Light", color = "Color", masks = "Masks", crop = "Crop"
+        case light = "Light", color = "Color", masks = "Masks", noise = "Noise", crop = "Crop"
         var id: String { rawValue }
     }
 
     @Published private(set) var phase = Phase.loading
-    @Published var settings = EditSettings() { didSet { if settings != oldValue { pictureChanged() } } }
+    @Published var settings = EditSettings() {
+        didSet {
+            guard settings != oldValue else { return }
+            // A stack renders from its DNG, a single frame from the photo's RAW.
+            if let wanted = source(for: settings), wanted.url != source?.url { sourceChanged(to: wanted) }
+            stackSummary = settings.stack.flatMap { stackSummaries[$0.cacheKey] }
+            pictureChanged()
+        }
+    }
     @Published var tool = Tool.light {
         didSet {
             guard tool != oldValue else { return }
@@ -73,9 +85,45 @@ final class EditorModel: ObservableObject {
     /// What saving is doing now, and since when, for the saving overlay.
     @Published private(set) var saveStage: (text: String, since: Date)?
 
+    /// Frames from the camera that can be averaged with this photo, in time order.
+    struct BurstSource {
+        let names: [String]
+        /// Camera keys (camera/name-size), same order.
+        let keys: [String]
+        /// The edited photo's index.
+        let reference: Int
+        /// The edited photo's camera JPEG (brightness of the stack's DNG).
+        let preview: URL?
+        /// The frame's RAF, downloaded or cached; nil if it can't be had (camera gone).
+        let rawURL: @MainActor (String) async -> URL?
+    }
+
+    enum StackState: Equatable {
+        case idle
+        case running(String)
+        case failed(String)
+    }
+
+    @Published private(set) var stackState = StackState.idle
+    /// "5 frames, noise ÷ 2.1" for the stack in use.
+    @Published private(set) var stackSummary: String?
+
     let assetID: String
     let name: String
+    let burst: BurstSource?
+    /// What the picture renders from: the photo's RAW, or a stack's DNG (`settings.stack`).
     private(set) var source: EditRenderer.Source?
+    /// The photo's own RAW, copied out of Photos.
+    private(set) var rawSource: EditRenderer.Source?
+    /// Stack DNGs opened in this session, by `EditSettings.Stack.cacheKey`.
+    private var stackSources: [String: EditRenderer.Source] = [:]
+    private var stackSummaries: [String: String] = [:]
+    /// The camera's (or Photos') JPEG, small: brightness is matched to it when the source changes.
+    private var referenceImage: CGImage?
+    /// The RAW's brightness match, for Before.
+    private var rawBaseExposure: Double = 0
+    /// Noise sliders as they were before stacking, restored by Use Single Frame.
+    private var rawNoise: EditSettings.Noise?
     private var session: PhotoEditor.Session?
     /// Settings when opened, for Cancel's "discard changes?" and Reset.
     private(set) var opened = EditSettings()
@@ -95,9 +143,10 @@ final class EditorModel: ObservableObject {
     /// Writes to the app's log (Settings › Log, and the console under "FujiDrop").
     private let log: (String) -> Void
 
-    init(assetID: String, name: String, reference: URL?, log: @escaping (String) -> Void) {
+    init(assetID: String, name: String, reference: URL?, burst: BurstSource? = nil, log: @escaping (String) -> Void) {
         self.assetID = assetID
         self.name = name
+        self.burst = burst
         self.reference = reference
         self.log = log
         folder = FileManager.default.temporaryDirectory
@@ -118,25 +167,56 @@ final class EditorModel: ObservableObject {
             let session = try await PhotoEditor.open(assetID: assetID, into: folder)
             self.session = session
             let raw = session.raw, referenceURL = reference
-            let ready = await Background.raw { () -> Result<(EditRenderer.Source, Double?), Error> in
+            let stack = session.settings?.stack
+            let cache = Self.stackCache
+            let ready = await Background.raw { () -> Result<Loaded, Error> in
                 Result {
                     let source = try EditRenderer.Source(url: raw)
-                    guard session.settings == nil else { return (source, nil) }
                     let cg = referenceURL.flatMap { ImageLoading.thumbnail(at: $0, maxPixelSize: 256) }
                         ?? Self.photosJPEG(session.asset)
-                    return (source, cg.map { EditRenderer.baseExposure(source, matching: $0) })
+                    // The RAW's brightness match: stored with a single-frame edit, else measured.
+                    let base = session.settings.flatMap { $0.stack == nil ? $0.baseExposure : nil }
+                        ?? cg.map { EditRenderer.baseExposure(source, matching: $0) }
+                    let stacked = stack.flatMap { s in
+                        cache.entry(key: s.cacheKey, name: s.fileName).flatMap { e in
+                            (try? EditRenderer.Source(url: e.dng)).map { ($0, Self.readSummary(e.dng)) }
+                        }
+                    }
+                    return Loaded(source: source, reference: cg, base: base, stack: stacked?.0, summary: stacked?.1)
                 }
             }
-            let (source, base) = try ready.get()
-            self.source = source
-            cropPortrait = source.size.height > source.size.width
+            let loaded = try ready.get()
+            rawSource = loaded.source
+            source = loaded.source
+            referenceImage = loaded.reference
+            rawBaseExposure = loaded.base ?? 0
+            cropPortrait = loaded.source.size.height > loaded.source.size.width
             var start = session.settings ?? EditSettings()
-            if let base { start.baseExposure = base }
+            if session.settings == nil {
+                start.baseExposure = rawBaseExposure
+                if loaded.source.hasNoiseControls { start.noise = NoiseTuning.start(iso: loaded.source.iso) }
+            }
+            if let stack, let stacked = loaded.stack {
+                stackSources[stack.cacheKey] = stacked
+                stackSummaries[stack.cacheKey] = loaded.summary
+                source = stacked
+                stackSummary = loaded.summary
+            }
             opened = start
             wasEdited = session.settings != nil || session.hasOtherEdit || session.hasNewerEdit
             if session.hasOtherEdit { message = "Edited in Photos: saving replaces that edit." }
             if session.hasNewerEdit { message = "Edited in a newer Keepers: saving here replaces that edit." }
-            aspect = Self.aspect(of: start.crop, imageSize: source.size, portrait: &cropPortrait)
+            aspect = Self.aspect(of: start.crop, imageSize: loaded.source.size, portrait: &cropPortrait)
+            if let stack, loaded.stack == nil {
+                // The stack's DNG was cleared from this phone: carry on from the single frame.
+                rawNoise = loaded.source.hasNoiseControls ? NoiseTuning.start(iso: loaded.source.iso) : nil
+                var single = await converted(start, from: nil, to: loaded.source)
+                single.stack = nil
+                start = single
+                opened = single // Undo Changes comes back here, not to a stack that can't render
+                message = "The stack of \(stack.names.count) frames is no longer on this phone: "
+                    + (burst == nil ? "showing the single photo." : "stack again under Noise.")
+            }
             phase = .ready
             settings = start
             if start.usesMasks { findMasks() }
@@ -144,6 +224,14 @@ final class EditorModel: ObservableObject {
         } catch {
             phase = .failed(error.localizedDescription)
         }
+    }
+
+    private struct Loaded: @unchecked Sendable {
+        let source: EditRenderer.Source
+        let reference: CGImage?
+        let base: Double?
+        let stack: EditRenderer.Source?
+        let summary: String?
     }
 
     /// The JPEG saved alongside the RAW, small, for brightness matching. Blocking.
@@ -173,7 +261,35 @@ final class EditorModel: ObservableObject {
         }
     }
 
-    func reset() { settings = opened.cleared }
+    /// Every slider back to its start for the current source (brightness match, tuned noise
+    /// reduction); a stack stays stacked.
+    func reset() {
+        var s = settings.cleared
+        s.stack = settings.stack
+        if let source, source.hasNoiseControls { s.noise = NoiseTuning.start(iso: source.iso) }
+        settings = s
+    }
+
+    /// The photo before this edit: its RAW at Apple's defaults, matched in brightness.
+    private var original: EditSettings {
+        var s = EditSettings()
+        s.baseExposure = rawBaseExposure
+        return s
+    }
+
+    private func source(for s: EditSettings) -> EditRenderer.Source? {
+        if let stack = s.stack, let stacked = stackSources[stack.cacheKey] { return stacked }
+        return rawSource
+    }
+
+    /// A stack's DNG and the RAF differ in size (LibRaw keeps a few more border pixels; a stack
+    /// is cropped to what every frame covers), so the masks are measured again.
+    private func sourceChanged(to new: EditRenderer.Source) {
+        source = new
+        if case .unknown = masks { return }
+        masks = .unknown
+        if tool == .masks || settings.usesMasks { findMasks() }
+    }
 
     func undoChanges() { settings = opened }
 
@@ -252,6 +368,9 @@ final class EditorModel: ObservableObject {
         Task {
             let t0 = Date()
             let measured = await Background.raw { Result { try EditMasks.measure(source, baseExposure: base) } }
+            // Measured for a source since swapped (stacked or back to one frame): that one's
+            // measurement is under way.
+            guard self.source?.url == source.url else { return }
             guard case .success(let result) = measured else {
                 if case .failure(let error) = measured {
                     masks = .failed(error.localizedDescription)
@@ -364,9 +483,10 @@ final class EditorModel: ObservableObject {
     }
 
     private func renderLoop() async {
-        while pending, let source {
+        while pending, self.source != nil {
             pending = false
-            var s = showingOriginal ? opened.cleared : settings
+            var s = showingOriginal ? original : settings
+            guard let source = showingOriginal ? (self.rawSource ?? self.source) : self.source else { break }
             if tool == .crop { s.crop = .full }
             let allowDecode = !dragging
             let zoom = scopeZoom
@@ -387,11 +507,148 @@ final class EditorModel: ObservableObject {
         rendering = false
     }
 
+    // MARK: Noise and stacking
+
+    /// Stack DNGs, kept across sessions like HDR merges (a stack takes tens of seconds).
+    nonisolated static let stackCache = MergeCache(directory: FileManager.default
+        .urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Stacks", isDirectory: true))
+
+    /// Starting noise reduction for the source in use (nil: no controls, e.g. a stack's DNG).
+    var tunedNoise: EditSettings.Noise? {
+        guard let source, source.hasNoiseControls else { return nil }
+        return NoiseTuning.start(iso: source.iso)
+    }
+
+    var isStacking: Bool { if case .running = stackState { return true } else { return false } }
+
+    /// Downloads the burst's RAFs, stacks them (or reuses a stack made earlier) and switches
+    /// the picture to the stack.
+    func stackBurst() {
+        guard let burst, !isStacking, rawSource != nil else { return }
+        let stack = EditSettings.Stack(keys: burst.keys, names: burst.names, reference: burst.reference)
+        Task { await runStack(stack, burst: burst) }
+    }
+
+    /// Back to the photo's own RAW, with the noise sliders as they were.
+    func useSingleFrame() {
+        guard settings.stack != nil, let raw = rawSource else { return }
+        let current = settings, from = source
+        Task {
+            var s = await converted(current, from: from, to: raw)
+            s.stack = nil
+            settings = s
+            stackSummary = nil
+        }
+    }
+
+    private func runStack(_ stack: EditSettings.Stack, burst: BurstSource) async {
+        let key = stack.cacheKey, name = stack.fileName, cache = Self.stackCache
+        let started = Date()
+        func fail(_ reason: String) {
+            stackState = .failed(reason)
+            log("Stack \(name) failed: \(reason)")
+        }
+        stackState = .running("Looking for an earlier stack")
+        var found = await Background.decode { cache.entry(key: key, name: name) }
+        if found == nil {
+            // Hard links in our own folder: the RAF cache keeps only a few files.
+            let work = folder.appendingPathComponent("Stack-\(key)", isDirectory: true)
+            try? FileManager.default.removeItem(at: work)
+            try? FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: work) }
+            var raws: [URL] = []
+            for (i, frame) in burst.names.enumerated() {
+                stackState = .running("Downloading \(i + 1) of \(burst.names.count)")
+                guard let url = await burst.rawURL(frame) else { return fail("Couldn't download \(frame)") }
+                let link = work.appendingPathComponent(url.lastPathComponent)
+                guard (try? FileManager.default.linkOrCopy(url, to: link)) != nil else { return fail("Couldn't copy \(frame)") }
+                raws.append(link)
+            }
+            stackState = .running("Stacking \(raws.count) frames")
+            let out = cache.folder(key: key), sources = raws, preview = burst.preview, reference = burst.reference
+            let progress: @Sendable (String) -> Void = { [weak self] step in
+                Task { @MainActor in
+                    if case .running = self?.stackState { self?.stackState = .running(step) }
+                }
+            }
+            let result = await Background.raw { () -> Result<StackPipeline.Output, Error> in
+                Result {
+                    let o = try StackPipeline.run(raws: sources, reference: reference, preview: preview, name: name,
+                                                  into: out, progress: progress)
+                    Self.writeSummary(Self.summary(o), for: o.dng)
+                    return o
+                }
+            }
+            switch result {
+            case .failure(let error):
+                try? FileManager.default.removeItem(at: out)
+                return fail(error.localizedDescription)
+            case .success(let output):
+                output.report.forEach { log("Stack \(name): \($0)") }
+                log(String(format: "Stack %@: done in %.1f s", name, Date().timeIntervalSince(started)))
+                found = MergeCache.Entry(dng: output.dng, jpeg: output.jpeg)
+                Task { await Background.decode { cache.prune() } }
+            }
+        }
+        guard let entry = found else { return fail("The stack wasn't written") }
+        let opened = await Background.raw { (try? EditRenderer.Source(url: entry.dng)).map { ($0, Self.readSummary(entry.dng)) } }
+        guard let opened else { return fail("Couldn't open the stacked DNG") }
+        let (stacked, summary) = opened
+        stackSources[key] = stacked
+        stackSummaries[key] = summary
+        if settings.stack == nil { rawNoise = settings.noise }
+        let current = settings, from = source
+        var s = await converted(current, from: from, to: stacked)
+        s.stack = stack
+        stackSummary = summary
+        stackState = .idle
+        settings = s
+    }
+
+    /// `s` carried over to another source (RAF ↔ stack DNG): brightness matched to the camera's
+    /// JPEG again, white balance kept as an offset from each file's as-shot (they read
+    /// differently), noise sliders only where Core Image has them.
+    private func converted(_ s: EditSettings, from old: EditRenderer.Source?, to new: EditRenderer.Source) async -> EditSettings {
+        var out = s
+        if new.url == rawSource?.url {
+            out.baseExposure = rawBaseExposure
+        } else if let reference = referenceImage {
+            out.baseExposure = await Background.raw { EditRenderer.baseExposure(new, matching: reference) }
+        }
+        if let old {
+            if let t = s.temperature {
+                let mired = 1e6 / new.asShotTemperature + (1e6 / t - 1e6 / old.asShotTemperature)
+                out.temperature = min(max(1e6 / max(mired, 20), 2000), 50000)
+            }
+            if let tint = s.tint { out.tint = new.asShotTint + (tint - old.asShotTint) }
+        }
+        out.noise = new.hasNoiseControls ? (rawNoise ?? NoiseTuning.start(iso: new.iso)) : nil
+        return out
+    }
+
+    nonisolated private static func summary(_ o: StackPipeline.Output) -> String {
+        String(format: "%d frames, noise ÷ %.1f", o.framesUsed, Double(o.averageFrames).squareRoot())
+    }
+
+    /// The summary line lives next to the stack's DNG, so a reused stack can show it too.
+    nonisolated private static func summaryURL(_ dng: URL) -> URL {
+        dng.deletingPathExtension().appendingPathExtension("txt")
+    }
+
+    nonisolated private static func writeSummary(_ text: String, for dng: URL) {
+        try? text.write(to: summaryURL(dng), atomically: true, encoding: .utf8)
+    }
+
+    nonisolated private static func readSummary(_ dng: URL) -> String? {
+        try? String(contentsOf: summaryURL(dng), encoding: .utf8)
+    }
+
     // MARK: Saving
 
     /// Renders the full-size photo and saves it as a Photos edit. Returns true when saved.
     func save() async -> Bool {
-        guard let session, let source else { return false }
+        guard let session, let source, !isStacking else { return false }
         phase = .saving
         let s = settings
         let started = Date()

@@ -90,7 +90,8 @@ struct MomentViewer: View {
             .presentationDetents([.height(330)])
         }
         .fullScreenCover(item: $editing) { ref in
-            EditorView(assetID: ref.assetID, name: ref.name, reference: ref.reference) { model.camera.record($0) }
+            EditorView(assetID: ref.assetID, name: ref.name, reference: ref.reference,
+                       burst: burstSource(for: ref.name)) { model.camera.record($0) }
         }
         .background(.black)
         .navigationTitle(title(ids, shown: shown, other: other))
@@ -205,6 +206,16 @@ struct MomentViewer: View {
         current = frames[i + delta]
     }
 
+
+    /// The burst around the edited frame, for Noise › Stack. Only X-Trans bodies: the stack
+    /// decodes with LibRaw like HDR merges.
+    private func burstSource(for id: String) -> EditorModel.BurstSource? {
+        guard model.fujiCamera.supportsXTransProcessing, let ids = model.burst(around: id),
+              let reference = ids.firstIndex(of: id) else { return nil }
+        let model = self.model
+        return EditorModel.BurstSource(names: ids, keys: ids.map { model.shots[$0]?.key ?? $0 }, reference: reference,
+                                       preview: model.shots[id]?.previewURL, rawURL: { await model.rawURL($0) })
+    }
     private func title(_ ids: [String], shown: String, other: String?) -> String {
         let time = model.timeLabel(of: ids)
         guard ids.count > 1 else { return time }

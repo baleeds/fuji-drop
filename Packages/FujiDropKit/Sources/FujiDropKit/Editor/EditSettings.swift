@@ -10,10 +10,11 @@ import Foundation
 /// - 1: Highlights and Shadows bend the global tone curve.
 /// - 2: Highlights and Shadows act locally (dark and bright regions each adjusted, local
 ///   contrast kept), with a little global curve; adds Smart Contrast and Dehaze.
-/// - 3: adds scene masks (Sky, Greenery, Water). Bumped so an older app, which would drop
-///   them, leaves these edits alone instead of rendering them wrong.
+/// - 3: scene masks (Sky, Greenery, Water) on one branch, noise reduction and burst stacks on
+///   another; each app drops the other's fields, so neither should open the other's edits.
+/// - 4: both together. Bumped so either version-3 app leaves these edits alone.
 public struct EditSettings: Codable, Equatable, Sendable {
-    public static let currentVersion = 3
+    public static let currentVersion = 4
 
     /// Adjustments inside one mask region (`MaskRegion`). Exposure in stops (−2…2), the rest
     /// −1…1. Hue: − toward red, + toward yellow. A region uses only the fields it has
@@ -43,6 +44,39 @@ public struct EditSettings: Codable, Equatable, Sendable {
             saturation = try c.decodeIfPresent(Double.self, forKey: .saturation) ?? 0
             hue = try c.decodeIfPresent(Double.self, forKey: .hue) ?? 0
         }
+    }
+
+    /// Apple's noise reduction and sharpening for a RAF (`CIRAWFilter`), each 0…1.
+    public struct Noise: Codable, Equatable, Sendable {
+        public var luminance: Double
+        public var color: Double
+        public var sharpness: Double
+
+        public init(luminance: Double, color: Double, sharpness: Double) {
+            self.luminance = luminance
+            self.color = color
+            self.sharpness = sharpness
+        }
+    }
+
+    /// A burst averaged into the picture (`StackPipeline`): the frames' camera keys
+    /// (camera/name-size, which name the stack's cached DNG) and file names, in time order, and
+    /// which of them is the edited photo (the others are aligned to it).
+    public struct Stack: Codable, Equatable, Sendable {
+        public var keys: [String]
+        public var names: [String]
+        public var reference: Int
+
+        public init(keys: [String], names: [String], reference: Int) {
+            self.keys = keys
+            self.names = names
+            self.reference = reference
+        }
+
+        /// Names the stack's cached files (`MergeCache` folder).
+        public var cacheKey: String { MergeCache.key(for: keys + ["reference \(reference)"]) }
+        /// File name of the stack's DNG and JPEG, without extension.
+        public var fileName: String { "\(names.indices.contains(reference) ? names[reference] : "burst")-stack" }
     }
 
     /// Normalized crop rectangle in the straightened image, origin top-left, 0…1.
@@ -146,6 +180,12 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var straighten: Double = 0
     public var crop: Crop = .full
 
+    /// Nil: Apple's defaults (edits from version 1; DNGs and stacks, which Core Image renders
+    /// without noise reduction or sharpening).
+    public var noise: Noise?
+    /// Nil: the photo's own RAW, one frame.
+    public var stack: Stack?
+
     public init() {}
 
     /// No edits, keeping this edit's base exposure match (Reset, and Before).
@@ -155,11 +195,12 @@ public struct EditSettings: Codable, Equatable, Sendable {
         return s
     }
 
-    /// Whether the RAW decode (exposure and white balance) is the same: a decode or an
-    /// analysis made for one can be reused for the other.
+    /// Whether the RAW decode (exposure, white balance, noise reduction, the stack's DNG) is
+    /// the same: a decode or an analysis made for one can be reused for the other.
     public func sameDecode(as other: EditSettings) -> Bool {
         baseExposure + exposure == other.baseExposure + other.exposure
             && temperature == other.temperature && tint == other.tint
+            && noise == other.noise && stack == other.stack
     }
 
     // MARK: Coding
@@ -169,6 +210,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         case saturation, vibrance, straighten, crop, smartContrast, dehaze
         case peopleExposure, peopleContrast, skinWarmth, skinSaturation, skinHue
         case sky, greenery, water
+        case noise, stack
     }
 
     public init(from decoder: Decoder) throws {
@@ -196,6 +238,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
         sky = try c.decodeIfPresent(MaskAdjustments.self, forKey: .sky) ?? MaskAdjustments()
         greenery = try c.decodeIfPresent(MaskAdjustments.self, forKey: .greenery) ?? MaskAdjustments()
         water = try c.decodeIfPresent(MaskAdjustments.self, forKey: .water) ?? MaskAdjustments()
+        noise = try c.decodeIfPresent(Noise.self, forKey: .noise)
+        stack = try c.decodeIfPresent(Stack.self, forKey: .stack)
     }
 
     /// JSON for the Photos adjustment data.

@@ -7,8 +7,9 @@ import UniformTypeIdentifiers
 /// Renders an `EditSettings` from a RAW file (RAF, or one of our DNGs) with Apple's RAW
 /// pipeline, the same way for the live preview and the saved photo:
 ///
-/// 1. RAW decode (`CIRAWFilter`): exposure and white balance, highlight headroom kept
-///    (`extendedDynamicRangeAmount = 1`; below white it matches Apple's default render).
+/// 1. RAW decode (`CIRAWFilter`): exposure, white balance and (RAFs) noise reduction and
+///    sharpening, highlight headroom kept (`extendedDynamicRangeAmount = 1`; below white it
+///    matches Apple's default render). A burst stack is decoded from its DNG instead of the RAF.
 /// 2. `finish`: dehaze, tone curve, local highlights/shadows, scene masks (sky, greenery,
 ///    water, people, skin), smart contrast, colour, straighten, crop. Global, or driven by maps
 ///    measured at a fixed size (`EditAnalysis`, `EditMasks`), so the 1500 px preview and the
@@ -45,6 +46,11 @@ public enum EditRenderer {
         public let size: CGSize
         public let asShotTemperature: Double
         public let asShotTint: Double
+        /// Core Image offers noise reduction and sharpening for this file: RAFs yes, our linear
+        /// DNGs (single saves, merges, stacks) no.
+        public let hasNoiseControls: Bool
+        /// From EXIF, for the starting noise reduction (`NoiseTuning`).
+        public let iso: Double?
 
         public init(url: URL) throws {
             guard let f = CIRAWFilter(imageURL: url), let image = f.outputImage else {
@@ -54,6 +60,9 @@ public enum EditRenderer {
             size = image.extent.size
             asShotTemperature = Double(f.neutralTemperature)
             asShotTint = Double(f.neutralTint)
+            hasNoiseControls = f.isLuminanceNoiseReductionSupported || f.isColorNoiseReductionSupported
+                || f.isSharpnessSupported
+            iso = Exposure(contentsOf: url)?.iso
         }
     }
 
@@ -67,6 +76,11 @@ public enum EditRenderer {
         f.exposure = Float(settings.baseExposure + settings.exposure)
         f.neutralTemperature = Float(settings.temperature ?? source.asShotTemperature)
         f.neutralTint = Float(settings.tint ?? source.asShotTint)
+        if let n = settings.noise {
+            if f.isLuminanceNoiseReductionSupported { f.luminanceNoiseReductionAmount = Float(n.luminance) }
+            if f.isColorNoiseReductionSupported { f.colorNoiseReductionAmount = Float(n.color) }
+            if f.isSharpnessSupported { f.sharpnessAmount = Float(n.sharpness) }
+        }
         guard let image = f.outputImage else { throw RenderError.cannotDecode(source.url.lastPathComponent) }
         return image
     }

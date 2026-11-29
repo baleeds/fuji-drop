@@ -150,7 +150,7 @@ final class MaskRegionTests: XCTestCase {
         let old = try XCTUnwrap(EditSettings.decode(Data(#"{"version":2,"peopleContrast":0.4}"#.utf8)))
         XCTAssertEqual(old[.person].contrast, 0.4)
         XCTAssertFalse(old.usesScene)
-        XCTAssertNil(EditSettings.decode(Data(#"{"version":4}"#.utf8)))
+        XCTAssertNil(EditSettings.decode(Data(#"{"version":5}"#.utf8)))
     }
 
     /// The full RAW path (decode, measure, finish) runs with mask settings on the grey DNG.
