@@ -146,7 +146,7 @@ struct SettingsButton: View {
 struct PhotoLabel: View {
     let title: String
     var count: Int = 1
-    /// e.g. "Bracket" or "HDR".
+    /// e.g. "Bracket", "Burst" or "Merged".
     var badge: String?
 
     var body: some View {
@@ -400,7 +400,7 @@ private struct MomentsFeed: View {
     }
 
     private var feed: some View {
-        // Merged HDR frames are in the moments but not in the day's order.
+        // Merged frames are in the moments but not in the day's order.
         let savedCount = model.selected(in: model.moments.flatMap { $0 }).count
         let moments = savedOnly ? model.moments.filter { !model.selected(in: $0).isEmpty } : model.moments
         return ScrollView {
@@ -474,7 +474,7 @@ private struct MomentsFeed: View {
 }
 
 /// A moment as one full-width photo (both sides): its photo, cropped to at most 4:5 tall, with
-/// its time, frame count and bracket/HDR label, and an icon when edited. The Camera feed lays
+/// its time, frame count and bracket, burst or merged label, and an icon when edited. The Camera feed lays
 /// the save circle over it.
 struct MomentTile<Photo: View>: View {
     /// The photo's width / height, if known.
@@ -518,7 +518,6 @@ private struct ConnectView: View {
     @ObservedObject var camera: CameraSession
     let connect: () -> Void
     @Environment(\.openURL) private var openURL
-    @State private var catalogStart: Date?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -533,10 +532,6 @@ private struct ConnectView: View {
         .padding(.horizontal, 24)
         .padding(.bottom, 8)
         .animation(.default, value: camera.phase)
-        .onChange(of: camera.phase) {
-            if case .loadingCatalog = camera.phase, catalogStart == nil { catalogStart = Date() }
-            if camera.phase == .idle { catalogStart = nil }
-        }
     }
 
     /// Plugging-in help, until the camera turns up.
@@ -588,11 +583,9 @@ private struct ConnectView: View {
                 ProgressView()
                 Text(waitingText).font(.headline).multilineTextAlignment(.center)
                 if case .loadingCatalog = camera.phase {
-                    TimelineView(.periodic(from: .now, by: 1)) { _ in
-                        Text(catalogProgress)
-                            .font(.subheadline.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
+                    Text(catalogProgress)
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(.secondary)
                 }
             }
         }
@@ -606,11 +599,9 @@ private struct ConnectView: View {
         }
     }
 
-    /// "412 files · 6 s": a running count, since iOS can't tell us the total up front.
+    /// "412 files found": a running count, since iOS can't tell us the total up front.
     private var catalogProgress: String {
-        let elapsed = catalogStart.map { Int(Date().timeIntervalSince($0)) } ?? 0
-        let files = camera.files.count == 1 ? "1 file" : "\(camera.files.count) files"
-        return "\(files) found · \(elapsed) s"
+        (camera.files.count == 1 ? "1 file" : "\(camera.files.count) files") + " found"
     }
 }
 
