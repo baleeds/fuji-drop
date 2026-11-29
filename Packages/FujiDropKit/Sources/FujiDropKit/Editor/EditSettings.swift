@@ -62,6 +62,19 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// −1…1: removes haze (positive) or adds it.
     public var dehaze: Double = 0
 
+    /// People tool (Vision's person mask): exposure in stops (−2…2) and contrast (−1…1).
+    public var peopleExposure: Double = 0
+    public var peopleContrast: Double = 0
+    /// Skin (the person mask narrowed to skin colours), −1…1 each. Hue: − toward red, + toward
+    /// yellow.
+    public var skinWarmth: Double = 0
+    public var skinSaturation: Double = 0
+    public var skinHue: Double = 0
+
+    public var usesPeople: Bool { usesPeopleTone || usesSkin }
+    var usesPeopleTone: Bool { abs(peopleExposure) > 0.001 || abs(peopleContrast) > 0.001 }
+    var usesSkin: Bool { abs(skinWarmth) > 0.001 || abs(skinSaturation) > 0.001 || abs(skinHue) > 0.001 }
+
     /// Version 2 and later: Highlights and Shadows act locally.
     public var usesLocalTone: Bool { version >= 2 }
 
@@ -92,6 +105,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case version, baseExposure, exposure, temperature, tint, highlights, shadows, whites, blacks
         case saturation, vibrance, straighten, crop, smartContrast, dehaze
+        case peopleExposure, peopleContrast, skinWarmth, skinSaturation, skinHue
     }
 
     public init(from decoder: Decoder) throws {
@@ -111,6 +125,11 @@ public struct EditSettings: Codable, Equatable, Sendable {
         crop = try c.decodeIfPresent(Crop.self, forKey: .crop) ?? .full
         smartContrast = try c.decodeIfPresent(Double.self, forKey: .smartContrast) ?? 0
         dehaze = try c.decodeIfPresent(Double.self, forKey: .dehaze) ?? 0
+        peopleExposure = try c.decodeIfPresent(Double.self, forKey: .peopleExposure) ?? 0
+        peopleContrast = try c.decodeIfPresent(Double.self, forKey: .peopleContrast) ?? 0
+        skinWarmth = try c.decodeIfPresent(Double.self, forKey: .skinWarmth) ?? 0
+        skinSaturation = try c.decodeIfPresent(Double.self, forKey: .skinSaturation) ?? 0
+        skinHue = try c.decodeIfPresent(Double.self, forKey: .skinHue) ?? 0
     }
 
     /// JSON for the Photos adjustment data.

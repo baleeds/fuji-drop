@@ -201,6 +201,8 @@ private struct ToolPanel: View {
                     WhiteBalanceControls(model: model)
                     EditSlider("Vibrance", value: $model.settings.vibrance, model: model)
                     EditSlider("Saturation", value: $model.settings.saturation, model: model)
+                case .people:
+                    PeopleControls(model: model)
                 case .crop:
                     CropControls(model: model)
                 }
@@ -305,6 +307,46 @@ private struct WhiteBalanceControls: View {
     }
 
     static func kelvinLabel(_ k: Double) -> String { "\(Int((k / 50).rounded()) * 50) K" }
+}
+
+/// People and skin, from Vision's person mask (skin: the mask narrowed to skin colours).
+private struct PeopleControls: View {
+    @ObservedObject var model: EditorModel
+
+    var body: some View {
+        HStack {
+            switch model.people {
+            case .unknown, .finding:
+                ProgressView().controlSize(.small)
+                Text("Finding people…").font(.subheadline).foregroundStyle(.secondary)
+            case .none:
+                Image(systemName: "person.slash").foregroundStyle(.secondary)
+                Text("No people found in this photo").font(.subheadline).foregroundStyle(.secondary)
+            case .found(let mask):
+                Text("People: \(percent(mask.personCoverage)) of the photo, skin \(percent(mask.skinCoverage))")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Toggle("Show Mask", isOn: $model.showMask)
+                .toggleStyle(.button)
+                .font(.subheadline)
+                .disabled(model.people.mask == nil)
+        }
+        .padding(.vertical, 4)
+        Group {
+            Text("People").font(.subheadline.bold()).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
+            EditSlider("Exposure", value: $model.settings.peopleExposure, range: -2...2, format: "%+.2f EV", model: model)
+            EditSlider("Contrast", value: $model.settings.peopleContrast, model: model)
+            Text("Skin").font(.subheadline.bold()).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
+            EditSlider("Warmth", value: $model.settings.skinWarmth, model: model)
+            EditSlider("Saturation", value: $model.settings.skinSaturation, model: model)
+            EditSlider("Hue", value: $model.settings.skinHue, model: model,
+                       display: { v in v == 0 ? "0" : String(format: "%+.0f %@", v * 100, v < 0 ? "red" : "yellow") })
+        }
+        .disabled(model.people.mask == nil)
+    }
+
+    private func percent(_ v: Double) -> String { v < 0.01 ? "<1%" : "\(Int((v * 100).rounded()))%" }
 }
 
 private struct CropControls: View {

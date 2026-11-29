@@ -370,3 +370,43 @@ final class EditorStage23Tests: XCTestCase {
         for k in 0..<3 { XCTAssertEqual(half[k], full[k], accuracy: full[k] * 0.06, "third \(k)") }
     }
 }
+
+final class PeopleTests: XCTestCase {
+    func testSkinLikelihood() {
+        XCTAssertGreaterThan(PeopleMask.skinLikelihood(0.8, 0.6, 0.5), 0.8, "light skin")
+        XCTAssertGreaterThan(PeopleMask.skinLikelihood(0.55, 0.38, 0.28), 0.5, "darker skin")
+        XCTAssertLessThan(PeopleMask.skinLikelihood(0.2, 0.3, 0.8), 0.01, "blue shirt")
+        XCTAssertLessThan(PeopleMask.skinLikelihood(0.5, 0.5, 0.5), 0.01, "grey")
+        XCTAssertLessThan(PeopleMask.skinLikelihood(0.2, 0.7, 0.2), 0.01, "green")
+        XCTAssertLessThan(PeopleMask.skinLikelihood(0.05, 0.03, 0.02), 0.01, "near black")
+    }
+
+    func testContrastCurve() {
+        let pivot = 0.4
+        let up = PeopleMask.contrastSamples(amount: 1, pivot: pivot)
+        let flat = PeopleMask.contrastSamples(amount: 0, pivot: pivot)
+        func value(_ s: [Float], at v: Double) -> Double { Double(s[Int(v / ToneCurve.maxValue * 1023) * 3]) }
+        XCTAssertEqual(value(flat, at: 0.3), 0.3, accuracy: 0.005)
+        XCTAssertLessThan(value(up, at: 0.25), 0.25, "darker below the pivot")
+        XCTAssertGreaterThan(value(up, at: 0.6), 0.6, "brighter above it")
+        XCTAssertEqual(value(up, at: 1.5), 1.5, accuracy: 0.01, "identity above white")
+        var last: Float = -1
+        for i in stride(from: 0, to: up.count, by: 3) {
+            XCTAssertGreaterThanOrEqual(up[i], last - 1e-6)
+            last = up[i]
+        }
+    }
+
+    func testPeopleSettingsRoundTripAndNoPeopleIsHarmless() throws {
+        var s = EditSettings()
+        s.peopleExposure = 0.5
+        s.skinHue = -0.3
+        XCTAssertEqual(EditSettings.decode(try s.encoded()), s)
+        XCTAssertTrue(s.usesPeople)
+        // A grey DNG has no people: the People sliders change nothing.
+        let src = try EditRendererTests().fixture()
+        let plain = EditRendererTests().leftMean(try EditRenderer.render(src, settings: EditSettings()))
+        let edited = EditRendererTests().leftMean(try EditRenderer.render(src, settings: s))
+        XCTAssertEqual(edited.y, plain.y, accuracy: plain.y * 0.01)
+    }
+}

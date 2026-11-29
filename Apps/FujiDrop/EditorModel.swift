@@ -21,13 +21,31 @@ final class EditorModel: ObservableObject {
     }
 
     enum Tool: String, CaseIterable, Identifiable {
-        case light = "Light", color = "Color", crop = "Crop"
+        case light = "Light", color = "Color", people = "People", crop = "Crop"
         var id: String { rawValue }
     }
 
     @Published private(set) var phase = Phase.loading
     @Published var settings = EditSettings() { didSet { if settings != oldValue { pictureChanged() } } }
-    @Published var tool = Tool.light { didSet { if tool != oldValue { pictureChanged() } } }
+    @Published var tool = Tool.light {
+        didSet {
+            guard tool != oldValue else { return }
+            if tool == .people { findPeople() }
+            pictureChanged()
+        }
+    }
+
+    /// Vision's people and skin masks, found the first time the People tool is used.
+    enum PeopleState {
+        case unknown, finding, none
+        case found(PeopleMask)
+
+        var mask: PeopleMask? { if case .found(let m) = self { return m } else { return nil } }
+    }
+
+    @Published private(set) var people = PeopleState.unknown
+    /// Tints what the People tool will change: people white, skin warm.
+    @Published var showMask = false { didSet { if showMask != oldValue { pictureChanged() } } }
     /// Shows the photo before this edit (press and hold the picture).
     @Published var showingOriginal = false { didSet { if showingOriginal != oldValue { pictureChanged() } } }
     /// A full-resolution rendering of the zoomed-in area, drawn over the preview.
@@ -108,6 +126,7 @@ final class EditorModel: ObservableObject {
             if session.hasOtherEdit { message = "Edited in Photos: saving replaces that edit." }
             phase = .ready
             settings = start
+            if start.usesPeople { findPeople() }
             requestRender()
         } catch {
             phase = .failed(error.localizedDescription)
@@ -213,6 +232,20 @@ final class EditorModel: ObservableObject {
         return r * Double(imageSize.height / imageSize.width)
     }
 
+    // MARK: People
+
+    /// Runs Vision once per photo, in the background (~0.5 s; longer the first time).
+    func findPeople() {
+        guard case .unknown = people, let source else { return }
+        people = .finding
+        let base = settings.baseExposure
+        Task {
+            let mask = await Background.raw { try? PeopleMask.measure(source, baseExposure: base) }
+            people = mask.map { .found($0) } ?? .none
+            pictureChanged()
+        }
+    }
+
     // MARK: Zoom
 
     private static let wholePicture = CGRect(x: 0, y: 0, width: 1, height: 1)
@@ -242,14 +275,15 @@ final class EditorModel: ObservableObject {
     private func scheduleDetail() {
         detailTask?.cancel()
         let zoomed = visible.width < 0.85 || visible.height < 0.85
-        guard zoomed, tool != .crop, !showingOriginal, let source else { return }
+        guard zoomed, tool != .crop, !showingOriginal, !showMask, let source else { return }
         detailGeneration += 1
         let generation = detailGeneration
         let region = visible, s = settings
         detailTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
             guard let self, !Task.isCancelled, !self.dragging, generation == self.detailGeneration else { return }
-            let analysis = self.analysis, zoom = self.scopeZoom
+            var analysis = self.analysis, zoom = self.scopeZoom
+            analysis?.people = self.people.mask
             let rendered = await Background.decode {
                 Self.renderDetail(source, settings: s, region: region, analysis: analysis, scopeZoom: zoom)
             }
@@ -303,9 +337,10 @@ final class EditorModel: ObservableObject {
             let cache = self.cache
             let longEdge = Self.previewLongEdge
             let region = tool == .crop ? Self.wholePicture : visible
+            let peopleMask = people.mask, mask = showMask && tool == .people
             let result = await Background.decode {
                 cache.render(source, settings: s, allowDecode: allowDecode, longEdge: longEdge, scopeZoom: zoom,
-                             scopeRegion: region)
+                             scopeRegion: region, people: peopleMask, showMask: mask)
             }
             if let result {
                 analysis = result.analysis
@@ -428,7 +463,8 @@ private final class DecodeCache: @unchecked Sendable {
     private let lock = NSLock()
 
     func render(_ source: EditRenderer.Source, settings s: EditSettings, allowDecode: Bool,
-                longEdge: Double, scopeZoom: Double, scopeRegion r: CGRect) -> Result? {
+                longEdge: Double, scopeZoom: Double, scopeRegion r: CGRect, people: PeopleMask?,
+                showMask: Bool) -> Result? {
         lock.lock()
         defer { lock.unlock() }
         let needsDecode = decoded == nil || url != source.url || decodedWith.map { !Self.sameDecode($0, s) } ?? true
@@ -448,10 +484,17 @@ private final class DecodeCache: @unchecked Sendable {
         if analysis == nil, EditAnalysis.isNeeded(for: s) {
             analysis = EditAnalysis.analyze(decoded: decoded, settings: decodedWith)
         }
+        analysis?.people = people
         let base = Self.sameDecode(decodedWith, s)
             ? decoded : EditRenderer.approximate(decoded, decodedWith: decodedWith, as: s, source: source)
         let finished = EditRenderer.finish(base, settings: s, analysis: analysis)
-        guard let image = EditRenderer.cgImage(finished) else { return nil }
+        var shown = finished
+        if showMask, let people {
+            // Straightened and cropped like the picture so it lines up.
+            let overlay = EditRenderer.geometry(EditRenderer.maskOverlay(people, guide: base), settings: s)
+            shown = overlay.composited(over: finished)
+        }
+        guard let image = EditRenderer.cgImage(shown) else { return nil }
         // Scopes of what's on screen only.
         let e = finished.extent
         let visible = CGRect(x: e.minX + r.minX * e.width, y: e.minY + (1 - r.maxY) * e.height,

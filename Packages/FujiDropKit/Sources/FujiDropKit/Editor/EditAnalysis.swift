@@ -30,6 +30,9 @@ public struct EditAnalysis: @unchecked Sendable {
     public let base: CIImage
     /// The decode settings it was measured with.
     let exposure: Double, temperature: Double?, tint: Double?
+    /// People and skin, attached when the People tool is used (measured separately: it doesn't
+    /// depend on exposure or white balance).
+    public var people: PeopleMask?
 
     func matches(_ s: EditSettings) -> Bool {
         exposure == s.baseExposure + s.exposure && temperature == s.temperature && tint == s.tint
@@ -37,7 +40,7 @@ public struct EditAnalysis: @unchecked Sendable {
 
     /// Whether `settings` uses anything that needs an analysis.
     public static func isNeeded(for s: EditSettings) -> Bool {
-        s.smartContrast > 0.001 || abs(s.dehaze) > 0.001 || s.exposure > 0.001
+        s.smartContrast > 0.001 || abs(s.dehaze) > 0.001 || s.exposure > 0.001 || s.usesPeople
             || (s.usesLocalTone && (abs(s.highlights) > 0.001 || abs(s.shadows) > 0.001))
     }
 
