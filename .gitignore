@@ -14,3 +14,7 @@ Config/Local.xcconfig
 
 .DS_Store
 build/
+
+# Python
+__pycache__/
+.venv/

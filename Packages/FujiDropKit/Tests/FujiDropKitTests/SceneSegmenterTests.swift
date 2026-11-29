@@ -15,6 +15,11 @@ final class SceneSegmenterTests: XCTestCase {
         let argmax: [[Int]]
     }
 
+    /// Unbuffered, so the line survives if the process crashes right after.
+    private func note(_ text: String) {
+        FileHandle.standardError.write(Data((text + "\n").utf8))
+    }
+
     private func fixture(_ name: String) throws -> URL {
         try XCTUnwrap(Bundle.module.url(forResource: name, withExtension: nil, subdirectory: "Fixtures"))
     }
@@ -33,13 +38,21 @@ final class SceneSegmenterTests: XCTestCase {
     func testMatchesPyTorchReference() async throws {
         let reference = try JSONDecoder().decode(
             Reference.self, from: Data(contentsOf: try fixture("scene-landscape.reference.json")))
+        note("SceneSegmenter: loading")
         let segmenter = try await SceneSegmenter.load(computeUnits: .cpuOnly)
+        note(String(format: "SceneSegmenter: loaded in %.2f s; inputs %@", segmenter.loadSeconds,
+                    segmenter.model.modelDescription.inputDescriptionsByName.description))
         XCTAssertEqual(segmenter.groups.map(\.rawValue), reference.groups)
 
         let image = try photo()
         let masks = try segmenter.segment(image)
-        XCTAssertEqual(masks.height, reference.argmax.count)
-        XCTAssertEqual(masks.width, reference.argmax.first?.count)
+        note("SceneSegmenter output grid \(masks.width)×\(masks.height), groups \(segmenter.groups.map(\.rawValue))")
+        guard masks.height == reference.argmax.count, masks.width == reference.argmax.first?.count,
+              segmenter.groups.allSatisfy({ masks.probabilities[$0]?.count == masks.width * masks.height })
+        else {
+            return XCTFail("grid \(masks.width)×\(masks.height) doesn't match reference "
+                + "\(reference.argmax.first?.count ?? 0)×\(reference.argmax.count)")
+        }
 
         let coverage = masks.coverage
         for (name, expected) in reference.coverage {
@@ -59,7 +72,7 @@ final class SceneSegmenterTests: XCTestCase {
             }
         }
         let agreement = Double(agree) / Double(masks.width * masks.height)
-        print(String(format: "SceneSegmenter parity: %.1f%% cells agree; sky %.3f (ref %.3f); load %.2f s",
+        note(String(format: "SceneSegmenter parity: %.1f%% cells agree; sky %.3f (ref %.3f); load %.2f s",
                      agreement * 100, coverage[.sky] ?? -1, reference.coverage["sky"] ?? -1,
                      segmenter.loadSeconds))
         XCTAssertGreaterThan(agreement, 0.97)
@@ -92,7 +105,7 @@ final class SceneSegmenterTests: XCTestCase {
             _ = try segmenter.segment(image) // warm-up
             var times: [Double] = []
             for _ in 0..<5 { times.append(try segmenter.segment(image).inferenceSeconds) }
-            print(String(format: "SceneSegmenter %@: load %.2f s, median %.0f ms",
+            note(String(format: "SceneSegmenter %@: load %.2f s, median %.0f ms",
                          name, segmenter.loadSeconds, times.sorted()[2] * 1000))
         }
     }
