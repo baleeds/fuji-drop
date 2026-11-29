@@ -130,6 +130,14 @@ own dark channel caps the map; gain ≤ 2.9×); preview vs full mean difference 
 of it is Apple's decode at different sizes). Known: Highlights −1 turns sky that's clipped in
 the RAW flat grey.
 
+**Exposure shoulder and People tool (Nov 28–29, 2026).** Raising Exposure rolls the top off
+filmically (extended Reinhard from a knee, 78 % at +1.5 EV, meeting white at the decode's
+measured peak). People tab: Vision person segmentation (accurate, from a fixed decode so it
+doesn't move with exposure/WB), skin = person mask × skin-colour likelihood around the
+vectorscope's skin line. Sliders: People Exposure/Contrast, Skin Warmth/Saturation/Hue; Show
+Mask tints people white and skin warm. Masks kept at 1500 px so adjustments don't spill past
+outlines. Known: hair close to skin colour (reddish) counts as skin.
+
 **Stage 4 (owner, later): split import from editing.** Editing only needs a saved Photos asset,
 so it shouldn't need the camera plugged in. Keep the editor modular (it takes only an asset ID)
 so it can move to its own place in the app.

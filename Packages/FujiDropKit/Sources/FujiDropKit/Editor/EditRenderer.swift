@@ -108,6 +108,10 @@ public enum EditRenderer {
             image = localTone(image, guide: guide, global: curve, highlights: s.highlights, shadows: s.shadows,
                               analysis: analysis)
         }
+        if let people = analysis?.people {
+            if s.usesPeopleTone { image = peopleTone(image, guide: guide, settings: s, curve: curve, people: people) }
+            if s.usesSkin { image = skinColour(image, guide: guide, settings: s, people: people) }
+        }
         if let analysis, s.smartContrast > 0.001 {
             image = applyCurve(analysis.smartContrastSamples(amount: s.smartContrast, tone: curve), to: image)
         }
@@ -191,6 +195,64 @@ public enum EditRenderer {
             .cropped(to: e).settingAlphaOne(in: e)
     }
 
+    /// People Exposure and Contrast inside the person mask. The contrast pivots on the people's
+    /// own mid-tone, carried through this edit's exposure and tone curve.
+    static func peopleTone(_ image: CIImage, guide: CIImage, settings s: EditSettings, curve: ToneCurve,
+                           people: PeopleMask) -> CIImage {
+        var adjusted = image
+        if abs(s.peopleExposure) > 0.001 {
+            adjusted = adjusted.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: s.peopleExposure])
+        }
+        if abs(s.peopleContrast) > 0.001 {
+            let mid = EditAnalysis.decode(people.personMidtone) * pow(2, s.exposure + s.peopleExposure)
+            let pivot = curve.value(at: EditAnalysis.encode(mid))
+            adjusted = applyCurve(PeopleMask.contrastSamples(amount: s.peopleContrast, pivot: pivot), to: adjusted)
+        }
+        return blend(adjusted, over: image, mask: upsample(people.person, guide: guide))
+    }
+
+    /// Skin Warmth, Saturation and Hue inside the skin mask.
+    static func skinColour(_ image: CIImage, guide: CIImage, settings s: EditSettings, people: PeopleMask) -> CIImage {
+        var adjusted = image
+        if abs(s.skinWarmth) > 0.001 {
+            // A target below the neutral warms.
+            adjusted = adjusted.applyingFilter("CITemperatureAndTint", parameters: [
+                "inputNeutral": CIVector(x: 6500, y: 0),
+                "inputTargetNeutral": CIVector(x: 6500 - 1500 * s.skinWarmth, y: 0),
+            ])
+        }
+        if abs(s.skinSaturation) > 0.001 {
+            adjusted = adjusted.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1 + 0.6 * s.skinSaturation])
+        }
+        if abs(s.skinHue) > 0.001 {
+            // Positive turns toward yellow on the vectorscope; ±20° at the ends.
+            adjusted = adjusted.applyingFilter("CIHueAdjust", parameters: [kCIInputAngleKey: 0.35 * s.skinHue])
+        }
+        return blend(adjusted, over: image, mask: upsample(people.skin, guide: guide))
+    }
+
+    static func blend(_ adjusted: CIImage, over base: CIImage, mask: CIImage) -> CIImage {
+        adjusted.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: base, kCIInputMaskImageKey: mask])
+            .cropped(to: base.extent)
+    }
+
+    /// The person and skin masks over a picture rendered from `settings` at `size` (for the
+    /// editor's Show Mask): people in white, skin in a warm tint.
+    public static func maskOverlay(_ people: PeopleMask, guide: CIImage) -> CIImage {
+        let person = upsample(people.person, guide: guide)
+        let skin = upsample(people.skin, guide: guide)
+        let personTint = person.applyingFilter("CIColorMatrix", parameters: [
+            "inputAVector": CIVector(x: 0.45, y: 0, z: 0, w: 0),
+        ])
+        let skinTint = skin.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: 1, y: 0, z: 0, w: 0),
+            "inputGVector": CIVector(x: 0.45, y: 0, z: 0, w: 0),
+            "inputBVector": CIVector(x: 0.1, y: 0, z: 0, w: 0),
+            "inputAVector": CIVector(x: 0.55, y: 0, z: 0, w: 0),
+        ])
+        return skinTint.premultiplyingAlpha().composited(over: personTint.premultiplyingAlpha())
+    }
+
     /// Local highlights/shadows: each region's brightness (the analysis base layer, after the
     /// global curve) sets a gain (`ToneCurve.localStops`), and all its pixels are scaled by it,
     /// so detail within a region keeps its contrast.
@@ -238,9 +300,14 @@ public enum EditRenderer {
     /// given (or it was measured with other decode settings).
     public static func render(_ source: Source, settings: EditSettings, scale: Double = 1,
                               analysis: EditAnalysis? = nil) throws -> CIImage {
+        let people = analysis?.people
         var analysis = analysis.flatMap { $0.matches(settings) ? $0 : nil }
         if analysis == nil, EditAnalysis.isNeeded(for: settings) {
             analysis = try EditAnalysis.analyze(source, settings: settings)
+        }
+        if settings.usesPeople, analysis?.people == nil {
+            analysis?.people = people?.baseExposure == settings.baseExposure
+                ? people : try PeopleMask.measure(source, baseExposure: settings.baseExposure)
         }
         return finish(try decode(source, settings: settings, scale: scale), settings: settings, analysis: analysis)
     }
