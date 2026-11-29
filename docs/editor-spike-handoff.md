@@ -116,6 +116,10 @@ data `fujidrop.keepers.edit` v1). Zoom/pan with scopes of the visible area and a
 re-render of the zoomed region. Launch with `-editLatestRAW` (devicectl) to open the editor on
 the newest RAW in Photos without the camera.
 
+**Noise (Nov 29, 2026):** Noise tab with ISO-tuned RAF noise reduction and burst stacking;
+see `docs/NOISE-PLAN.md`. Stacking needs the camera session (it downloads the burst's RAFs),
+so it's offered only when the editor opens from the moment viewer.
+
 **Stage 4 (owner, later): split import from editing.** Editing only needs a saved Photos asset,
 so it shouldn't need the camera plugged in. Keep the editor modular (it takes only an asset ID)
 so it can move to its own place in the app.
