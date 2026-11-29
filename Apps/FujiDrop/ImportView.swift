@@ -204,33 +204,40 @@ struct SelectionCircle: View {
     var count = 0
     let toggle: () -> Void
 
+    // Split into pieces: as one expression it times out Xcode 26.6's type checker.
     var body: some View {
-        Button(action: toggle) {
-            ZStack {
-                Circle().fill(state.color)
-                Circle().strokeBorder(.white, lineWidth: 2)
-                if state != .unselected {
-                    if count > 1 {
-                        Text("\(count)").font(.caption.weight(.bold).monospacedDigit())
-                    } else {
-                        Image(systemName: "checkmark").font(.caption.weight(.bold))
-                    }
+        Button(action: toggle) { badge }
+            .buttonStyle(.plain)
+            // A tick when you keep or un-keep a photo; saving finishing in the background is silent.
+            .sensoryFeedback(trigger: state, Self.feedback)
+            .accessibilityLabel(label)
+            .accessibilityAddTraits(traits)
+    }
+
+    private var badge: some View {
+        ZStack {
+            Circle().fill(state.color)
+            Circle().strokeBorder(.white, lineWidth: 2)
+            if state != .unselected {
+                if count > 1 {
+                    Text("\(count)").font(.caption.weight(.bold).monospacedDigit())
+                } else {
+                    Image(systemName: "checkmark").font(.caption.weight(.bold))
                 }
             }
-            .foregroundStyle(.white)
-            .frame(width: 28, height: 28)
-            .shadow(color: .black.opacity(0.3), radius: 2)
-            .padding(10)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        // A tick when you keep or un-keep a photo; saving finishing in the background is silent.
-        .sensoryFeedback(trigger: state) { old, new in
-            old == .unselected || new == .unselected ? .selection : nil
-        }
-        .accessibilityLabel(label)
-        .accessibilityAddTraits(state == .unselected ? [] : .isSelected)
+        .foregroundStyle(.white)
+        .frame(width: 28, height: 28)
+        .shadow(color: .black.opacity(0.3), radius: 2)
+        .padding(10)
+        .contentShape(Rectangle())
     }
+
+    private static func feedback(_ old: Kind, _ new: Kind) -> SensoryFeedback? {
+        old == .unselected || new == .unselected ? .selection : nil
+    }
+
+    private var traits: AccessibilityTraits { state == .unselected ? [] : .isSelected }
 
     private var label: String {
         switch state {
