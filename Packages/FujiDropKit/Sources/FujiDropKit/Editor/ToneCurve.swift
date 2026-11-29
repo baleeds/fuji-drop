@@ -18,8 +18,12 @@ public struct ToneCurve: Equatable, Sendable {
         a.points.count == b.points.count && zip(a.points, b.points).allSatisfy { $0 == $1 }
     }
 
-    public init(highlights h: Double, shadows s: Double, whites w: Double, blacks b: Double) {
+    /// - Parameter shoulder: 0…1, how far the headroom above white is folded in under white
+    ///   (a filmic shoulder). The Exposure slider sets it (`shoulder(forExposure:)`), so raising
+    ///   exposure keeps texture in the brightest areas instead of clipping them.
+    public init(highlights h: Double, shadows s: Double, whites w: Double, blacks b: Double, shoulder: Double = 0) {
         let h = min(max(h, -1), 1), s = min(max(s, -1), 1), w = min(max(w, -1), 1), b = min(max(b, -1), 1)
+        let k = min(max(shoulder, 0), 1)
         var p: [(Double, Double)] = []
         // Blacks: lift the floor, or crush the darkest values to black.
         if b < 0 {
@@ -31,14 +35,16 @@ public struct ToneCurve: Equatable, Sendable {
         p.append((0.5, 0.5))
         p.append((0.75, 0.75 + 0.12 * h))
         // Whites: which input lands on white. Positive clips sooner; negative pulls headroom in.
-        // Lowering highlights also brings white down a little, so recovered detail fits under it.
+        // Lowering highlights (or the shoulder) also brings white down a little, so the
+        // recovered detail fits under it.
         let whiteIn = 1 - 0.15 * w
-        let whiteOut = 1 + 0.10 * min(h, 0)
+        let whiteOut = 1 + 0.10 * min(h, 0) - 0.05 * k
         p.append((whiteIn, whiteOut))
-        // Headroom above white: untouched (clipped at output) unless highlights come down, which
-        // folds it in under white.
+        // Headroom above white: untouched (clipped at output) unless highlights come down or the
+        // shoulder is on, which fold it in under white.
         let top = Self.maxValue
-        let topOut = h < 0 ? top + (1 - top) * -h : top
+        let fold = max(k, -min(h, 0))
+        let topOut = top + (1 - top) * fold
         p.append((top, max(topOut, whiteOut)))
         points = p
     }
@@ -47,7 +53,13 @@ public struct ToneCurve: Equatable, Sendable {
     /// (`local`), and only `globalShare` of it here.
     public init(_ s: EditSettings) {
         let k = s.usesLocalTone ? Self.globalShare : 1
-        self.init(highlights: s.highlights * k, shadows: s.shadows * k, whites: s.whites, blacks: s.blacks)
+        self.init(highlights: s.highlights * k, shadows: s.shadows * k, whites: s.whites, blacks: s.blacks,
+                  shoulder: Self.shoulder(forExposure: s.exposure))
+    }
+
+    /// No shoulder at or below 0 EV (Apple's look), fully folded by +1.5 EV.
+    public static func shoulder(forExposure ev: Double) -> Double {
+        min(max(ev / 1.5, 0), 1)
     }
 
     public static let globalShare = 0.3
