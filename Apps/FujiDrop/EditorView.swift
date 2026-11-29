@@ -49,20 +49,25 @@ struct EditorView: View {
         case .failed(let reason):
             ContentUnavailableView("Can't edit this photo", systemImage: "exclamationmark.triangle", description: Text(reason))
         case .ready, .saving:
-            VStack(spacing: 0) {
-                EditorCanvas(model: model)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if showScopes, model.tool != .crop {
-                    ScopesPanel(model: model).frame(height: 150).padding(.horizontal, 8).padding(.top, 6)
+            GeometryReader { geo in
+                let scopes = showScopes && model.tool != .crop
+                VStack(spacing: 0) {
+                    EditorCanvas(model: model)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: canvasHeight(in: geo.size, scopes: scopes))
+                    if scopes {
+                        ScopesPanel(model: model).frame(height: Self.scopesHeight).padding(.horizontal, 8).padding(.top, 6)
+                    }
+                    Picker("Tool", selection: $model.tool) {
+                        ForEach(EditorModel.Tool.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    // Whatever the picture doesn't need goes to the sliders.
+                    ToolPanel(model: model)
+                        .frame(maxHeight: .infinity)
                 }
-                Picker("Tool", selection: $model.tool) {
-                    ForEach(EditorModel.Tool.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                ToolPanel(model: model)
-                    .frame(height: 200)
             }
             .overlay(alignment: .top) {
                 if let message = model.message {
@@ -94,6 +99,22 @@ struct EditorView: View {
                 }
             }
         }
+    }
+
+    private static let scopesHeight: CGFloat = 156
+    private static let pickerHeight: CGFloat = 48
+    private static let minToolHeight: CGFloat = 200
+    /// EditorCanvas's padding on each side.
+    private static let canvasPadding: CGFloat = 8
+
+    /// The picture's height at full width, capped so the tools keep at least `minToolHeight`.
+    /// A landscape photo leaves the rest of the screen to the sliders instead of letterboxing.
+    private func canvasHeight(in size: CGSize, scopes: Bool) -> CGFloat {
+        let fixed = (scopes ? Self.scopesHeight : 0) + Self.pickerHeight
+        let available = max(120, size.height - fixed - Self.minToolHeight)
+        guard let image = model.preview, image.size.width > 0 else { return available }
+        let fitted = (size.width - 2 * Self.canvasPadding) * image.size.height / image.size.width + 2 * Self.canvasPadding
+        return min(available, fitted)
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
@@ -153,8 +174,8 @@ private struct EditorCanvas: View {
                     }
                     .frame(width: geo.size.width, height: geo.size.height)
                 } else {
-                    // Pinch or double-tap to zoom, drag to pan; tap with the dropper; hold for Before.
-                    ZoomableImage(image: image, maxZoom: 8,
+                    // Pinch or double-tap to zoom (to about 8 screen pixels per image pixel), drag to pan; tap with the dropper; hold for Before.
+                    ZoomableImage(image: image, maxZoom: 40,
                                   onVisibleRect: { model.setVisibleRect($0) },
                                   onTap: { point in if model.pickingNeutral { model.pickNeutral(at: point) } },
                                   onHold: { model.showingOriginal = $0 },
@@ -193,14 +214,18 @@ private struct ToolPanel: View {
                 switch model.tool {
                 case .light:
                     EditSlider("Exposure", value: $model.settings.exposure, range: -3...3, format: "%+.2f EV", model: model)
+                    EditSlider("Smart Contrast", value: $model.settings.smartContrast, range: 0...1, model: model)
                     EditSlider("Highlights", value: $model.settings.highlights, model: model)
                     EditSlider("Shadows", value: $model.settings.shadows, model: model)
                     EditSlider("Whites", value: $model.settings.whites, model: model)
                     EditSlider("Blacks", value: $model.settings.blacks, model: model)
+                    EditSlider("Dehaze", value: $model.settings.dehaze, model: model)
                 case .color:
                     WhiteBalanceControls(model: model)
                     EditSlider("Vibrance", value: $model.settings.vibrance, model: model)
                     EditSlider("Saturation", value: $model.settings.saturation, model: model)
+                case .people:
+                    PeopleControls(model: model)
                 case .noise:
                     NoiseControls(model: model)
                 case .crop:
@@ -265,8 +290,8 @@ private struct WhiteBalanceControls: View {
     var body: some View {
         if let source = model.source {
             let asShot = source.asShotTemperature
-            HStack {
-                Text("White Balance").font(.subheadline.bold())
+            HStack(alignment: .lastTextBaseline) {
+                SectionHeader("White Balance")
                 Spacer()
                 Button {
                     model.pickingNeutral.toggle()
@@ -307,6 +332,63 @@ private struct WhiteBalanceControls: View {
     }
 
     static func kelvinLabel(_ k: Double) -> String { "\(Int((k / 50).rounded()) * 50) K" }
+}
+
+/// A group title in a tool panel: small caps-style, dimmer and spaced well above the sliders so
+/// it doesn't read as another slider's label.
+private struct SectionHeader: View {
+    let title: String
+    init(_ title: String) { self.title = title }
+
+    var body: some View {
+        Text(title.uppercased())
+            .font(.caption.weight(.semibold))
+            .tracking(0.8)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 16)
+            .padding(.bottom, 2)
+    }
+}
+
+/// People and skin, from Vision's person mask (skin: the mask narrowed to skin colours).
+private struct PeopleControls: View {
+    @ObservedObject var model: EditorModel
+
+    var body: some View {
+        HStack {
+            switch model.people {
+            case .unknown, .finding:
+                ProgressView().controlSize(.small)
+                Text("Finding people…").font(.subheadline).foregroundStyle(.secondary)
+            case .none:
+                Image(systemName: "person.slash").foregroundStyle(.secondary)
+                Text("No people found in this photo").font(.subheadline).foregroundStyle(.secondary)
+            case .found(let mask):
+                Text("People: \(percent(mask.personCoverage)) of the photo, skin \(percent(mask.skinCoverage))")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Toggle("Show Mask", isOn: $model.showMask)
+                .toggleStyle(.button)
+                .font(.subheadline)
+                .disabled(model.people.mask == nil)
+        }
+        .padding(.vertical, 4)
+        Group {
+            SectionHeader("People")
+            EditSlider("Exposure", value: $model.settings.peopleExposure, range: -2...2, format: "%+.2f EV", model: model)
+            EditSlider("Contrast", value: $model.settings.peopleContrast, model: model)
+            SectionHeader("Skin")
+            EditSlider("Warmth", value: $model.settings.skinWarmth, model: model)
+            EditSlider("Saturation", value: $model.settings.skinSaturation, model: model)
+            EditSlider("Hue", value: $model.settings.skinHue, model: model,
+                       display: { v in v == 0 ? "0" : String(format: "%+.0f %@", v * 100, v < 0 ? "red" : "yellow") })
+        }
+        .disabled(model.people.mask == nil)
+    }
+
+    private func percent(_ v: Double) -> String { v < 0.01 ? "<1%" : "\(Int((v * 100).rounded()))%" }
 }
 
 /// Apple's noise reduction and sharpening (RAFs, starting from values tuned for the ISO), and

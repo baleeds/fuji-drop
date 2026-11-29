@@ -1,0 +1,118 @@
+import CoreImage
+import CoreImage.CIFilterBuiltins
+import Foundation
+
+/// The sRGB transfer function (with its linear toe), for the editor's encoded-domain curves.
+public enum SRGB {
+    public static func encode(_ x: Double) -> Double {
+        x <= 0.0031308 ? 12.92 * x : 1.055 * pow(x, 1 / 2.4) - 0.055
+    }
+
+    public static func decode(_ v: Double) -> Double {
+        v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+    }
+
+    /// Rec.709 luma (also the luminance of linear sRGB).
+    public static func luma(_ r: Double, _ g: Double, _ b: Double) -> Double {
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+
+    public static let space = CGColorSpace(name: CGColorSpace.sRGB)!
+    public static let extended = CGColorSpace(name: CGColorSpace.extendedSRGB)!
+}
+
+extension CGRect {
+    /// This rect, normalized (0…1, top-left origin), in pixels of `extent` (Core Image's
+    /// bottom-left origin).
+    public func denormalized(in extent: CGRect) -> CGRect {
+        CGRect(x: extent.minX + minX * extent.width, y: extent.minY + (1 - maxY) * extent.height,
+               width: width * extent.width, height: height * extent.height)
+    }
+
+    /// The inverse of `denormalized(in:)`.
+    public func normalized(in extent: CGRect) -> CGRect {
+        CGRect(x: (minX - extent.minX) / extent.width, y: 1 - (maxY - extent.minY) / extent.height,
+               width: width / extent.width, height: height / extent.height)
+    }
+}
+
+extension EditRenderer.Source {
+    /// The decode scale that gives a long edge of `pixels`.
+    public func scale(forLongEdge pixels: Double) -> Double {
+        pixels / max(size.width, size.height)
+    }
+}
+
+extension EditRenderer {
+    /// `f` sampled `count` times over 0…`domain`, as grey RGB triplets for `CIColorCurves`.
+    static func curveSamples(count: Int = 1024, domain: Double = ToneCurve.maxValue, _ f: (Double) -> Double) -> [Float] {
+        [Float](unsafeUninitializedCapacity: count * 3) { buffer, initialized in
+            for i in 0..<count {
+                let v = Float(f(Double(i) / Double(count - 1) * domain))
+                buffer[i * 3] = v
+                buffer[i * 3 + 1] = v
+                buffer[i * 3 + 2] = v
+            }
+            initialized = count * 3
+        }
+    }
+
+    /// Per-channel curve; by default over sRGB-encoded 0…`ToneCurve.maxValue` (extended range).
+    static func applyCurve(_ samples: [Float], to image: CIImage, domain: Double = ToneCurve.maxValue,
+                           colorSpace: CGColorSpace = SRGB.extended) -> CIImage {
+        let f = CIFilter.colorCurves()
+        f.inputImage = image
+        f.curvesData = samples.withUnsafeBufferPointer { Data(buffer: $0) }
+        f.curvesDomain = CIVector(x: 0, y: CGFloat(domain))
+        f.colorSpace = colorSpace
+        return f.outputImage ?? image
+    }
+
+    /// out = in · scale + bias, per channel (alpha kept).
+    static func channelMatrix(_ image: CIImage, scale s: SIMD3<Double>, bias b: SIMD3<Double> = .zero) -> CIImage {
+        image.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: s.x, y: 0, z: 0, w: 0),
+            "inputGVector": CIVector(x: 0, y: s.y, z: 0, w: 0),
+            "inputBVector": CIVector(x: 0, y: 0, z: s.z, w: 0),
+            "inputBiasVector": CIVector(x: b.x, y: b.y, z: b.z, w: 0),
+        ])
+    }
+
+    /// `image` rendered over `bounds` as interleaved RGBA floats (row 0 at the top).
+    static func rgbaFloats(_ image: CIImage, bounds: CGRect, colorSpace: CGColorSpace?) -> [Float] {
+        let w = Int(bounds.width), h = Int(bounds.height)
+        var px = [Float](repeating: 0, count: w * h * 4)
+        context.render(image, toBitmap: &px, rowBytes: w * 16, bounds: bounds, format: .RGBAf, colorSpace: colorSpace)
+        return px
+    }
+
+    /// A one-channel (luminance) float image in memory, row 0 at the top: for masks and maps.
+    static func lumaImage(_ values: [Float], width w: Int, height h: Int) -> CIImage {
+        let data = values.withUnsafeBufferPointer { Data(buffer: $0) }
+        return CIImage(bitmapData: data, bytesPerRow: w * 4, size: CGSize(width: w, height: h), format: .Lf, colorSpace: nil)
+    }
+}
+
+/// The value at `fraction` (0…1) of `values` in ascending order, without sorting them all
+/// (quickselect, average O(n)).
+func percentile(_ values: [Float], _ fraction: Double) -> Float {
+    guard !values.isEmpty else { return 0 }
+    var a = values
+    let k = min(a.count - 1, max(0, Int(Double(a.count) * fraction)))
+    var lo = 0, hi = a.count - 1
+    while lo < hi {
+        let pivot = a[(lo + hi) / 2]
+        var i = lo, j = hi
+        while i <= j {
+            while a[i] < pivot { i += 1 }
+            while a[j] > pivot { j -= 1 }
+            if i <= j {
+                a.swapAt(i, j)
+                i += 1
+                j -= 1
+            }
+        }
+        if k <= j { hi = j } else if k >= i { lo = i } else { break }
+    }
+    return a[k]
+}

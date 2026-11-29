@@ -116,6 +116,28 @@ data `fujidrop.keepers.edit` v1). Zoom/pan with scopes of the visible area and a
 re-render of the zoomed region. Launch with `-editLatestRAW` (devicectl) to open the editor on
 the newest RAW in Photos without the camera.
 
+**Stages 2 and 3 built Nov 28, 2026 (not yet checked on the phone).** `EditAnalysis` measures
+a 512 px copy of a 1500 px decode (the preview's own decode, so no extra RAW decode; the save
+decodes at 1500 px to measure identically): luminance histogram, airlight, haze map (eroded dark
+channel) and a base layer (self-guided filter on log luminance). Small maps are laid over the
+image with `CIEdgePreserveUpsampleFilter`. Pipeline in `EditRenderer.finish`: dehaze → global
+curve → local highlights/shadows (gain in stops by region brightness, `ToneCurve.localStops`) →
+smart contrast (clip-limited histogram equalisation after the global curve, blended) → colour →
+geometry. Settings version 2: Highlights/Shadows mostly local (30 % global); version-1 edits
+render as before. Checked on the Mac with the owner's RAFs: no halos at tree/sky edges after
+switching the base layer to a guided filter; dehaze no longer blotches thin twigs (each pixel's
+own dark channel caps the map; gain ≤ 2.9×); preview vs full mean difference 1.3–4.6/255 (1.3–3.4
+of it is Apple's decode at different sizes). Known: Highlights −1 turns sky that's clipped in
+the RAW flat grey.
+
+**Exposure shoulder and People tool (Nov 28–29, 2026).** Raising Exposure rolls the top off
+filmically (extended Reinhard from a knee, 78 % at +1.5 EV, meeting white at the decode's
+measured peak). People tab: Vision person segmentation (accurate, from a fixed decode so it
+doesn't move with exposure/WB), skin = person mask × skin-colour likelihood around the
+vectorscope's skin line. Sliders: People Exposure/Contrast, Skin Warmth/Saturation/Hue; Show
+Mask tints people white and skin warm. Masks kept at 1500 px so adjustments don't spill past
+outlines. Known: hair close to skin colour (reddish) counts as skin.
+
 **Noise (Nov 29, 2026):** Noise tab with ISO-tuned RAF noise reduction and burst stacking;
 see `docs/NOISE-PLAN.md`. Stacking needs the camera session (it downloads the burst's RAFs),
 so it's offered only when the editor opens from the moment viewer.

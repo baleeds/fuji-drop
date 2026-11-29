@@ -32,6 +32,9 @@ public enum PhotoEditor {
         public let settings: EditSettings?
         /// Edited in Photos (or another app) since: saving replaces that edit.
         public let hasOtherEdit: Bool
+        /// The edit is Keepers' own, but from a newer version this one can't read: saving
+        /// replaces it.
+        public let hasNewerEdit: Bool
     }
 
     /// Copies the asset's RAW into `directory` and reads its Keepers edit.
@@ -40,32 +43,41 @@ public enum PhotoEditor {
             throw EditError.assetMissing
         }
         let resources = PHAssetResource.assetResources(for: asset)
-        func isRAW(_ r: PHAssetResource) -> Bool {
-            UTType(r.uniformTypeIdentifier)?.conforms(to: .rawImage) ?? false
-        }
-        guard let rawResource = resources.first(where: { $0.type == .alternatePhoto && isRAW($0) })
-            ?? resources.first(where: isRAW) else { throw EditError.noRAW }
+        guard let rawResource = rawResource(in: resources) else { throw EditError.noRAW }
 
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let raw = directory.appendingPathComponent(rawResource.originalFilename)
         try? FileManager.default.removeItem(at: raw)
         let options = PHAssetResourceRequestOptions()
         options.isNetworkAccessAllowed = true
-        try await PHAssetResourceManager.default().writeData(for: rawResource, toFile: raw, options: options)
-
-        let (input, ours) = try await editingInput(for: asset)
+        // Independent: copy the RAW and fetch the editing input at the same time.
+        async let copied: Void = PHAssetResourceManager.default().writeData(for: rawResource, toFile: raw, options: options)
+        async let editing = editingInput(for: asset)
+        try await copied
+        let (input, ours, keepers) = try await editing
         let settings = ours ? input.adjustmentData.flatMap { EditSettings.decode($0.data) } : nil
         let edited = resources.contains { $0.type == .adjustmentData }
-        return Session(asset: asset, input: input, raw: raw, settings: settings, hasOtherEdit: edited && settings == nil)
+        let unreadable = edited && settings == nil
+        return Session(asset: asset, input: input, raw: raw, settings: settings,
+                       hasOtherEdit: unreadable && !keepers, hasNewerEdit: unreadable && keepers)
     }
 
-    private static func editingInput(for asset: PHAsset) async throws -> (PHContentEditingInput, Bool) {
-        final class Flag: @unchecked Sendable { var ours = false }
+    /// The asset's RAW (the alternate photo saved by Keepers, else any RAW resource).
+    public static func rawResource(in resources: [PHAssetResource]) -> PHAssetResource? {
+        func isRAW(_ r: PHAssetResource) -> Bool { UTType(r.uniformTypeIdentifier)?.conforms(to: .rawImage) ?? false }
+        return resources.first { $0.type == .alternatePhoto && isRAW($0) } ?? resources.first(where: isRAW)
+    }
+
+    /// The editing input, whether its edit is ours in this format, and whether it's Keepers'
+    /// in any format.
+    private static func editingInput(for asset: PHAsset) async throws -> (PHContentEditingInput, Bool, Bool) {
+        final class Flag: @unchecked Sendable { var ours = false, keepers = false }
         let flag = Flag()
         let options = PHContentEditingInputRequestOptions()
         options.isNetworkAccessAllowed = true
         options.canHandleAdjustmentData = { data in
-            let ours = data.formatIdentifier == formatIdentifier && data.formatVersion == formatVersion
+            flag.keepers = data.formatIdentifier == formatIdentifier
+            let ours = flag.keepers && data.formatVersion == formatVersion
             flag.ours = ours
             return ours
         }
@@ -74,7 +86,7 @@ public enum PhotoEditor {
                 if let input { cont.resume(returning: input) } else { cont.resume(throwing: EditError.noEditingInput) }
             }
         }
-        return (input, flag.ours)
+        return (input, flag.ours, flag.keepers)
     }
 
     /// An edit ready to render: write the image to `url` (HEIC if `heic`, else JPEG), then

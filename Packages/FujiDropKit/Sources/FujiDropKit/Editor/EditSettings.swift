@@ -5,10 +5,15 @@ import Foundation
 /// data) so it can be reopened and changed. Every value's default is "no change".
 ///
 /// Versioned: a later app that changes what a value means bumps `currentVersion`; older
-/// versions decode with missing keys at their defaults. 2: noise reduction and burst stacks
-/// (an app that knew only version 1 would drop them silently, so it doesn't open these).
+/// versions decode with missing keys at their defaults and render as they did.
+///
+/// - 1: Highlights and Shadows bend the global tone curve.
+/// - 2: Highlights and Shadows act locally (dark and bright regions each adjusted, local
+///   contrast kept), with a little global curve; adds Smart Contrast and Dehaze.
+/// - 3: noise reduction and burst stacks (an app that knew only version 2 would drop them
+///   silently, so it doesn't open these).
 public struct EditSettings: Codable, Equatable, Sendable {
-    public static let currentVersion = 2
+    public static let currentVersion = 3
 
     /// Apple's noise reduction and sharpening for a RAF (`CIRAWFilter`), each 0…1.
     public struct Noise: Codable, Equatable, Sendable {
@@ -62,6 +67,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
             return Crop(x: min(max(x, 0), 1 - w), y: min(max(y, 0), 1 - h), width: w, height: h)
         }
 
+        public var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+
         public var isFull: Bool { x <= 0.0001 && y <= 0.0001 && width >= 0.9999 && height >= 0.9999 }
     }
 
@@ -87,6 +94,27 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var saturation: Double = 0
     public var vibrance: Double = 0
 
+    /// 0…1: spreads apart tones crowded together in the histogram.
+    public var smartContrast: Double = 0
+    /// −1…1: removes haze (positive) or adds it.
+    public var dehaze: Double = 0
+
+    /// People tool (Vision's person mask): exposure in stops (−2…2) and contrast (−1…1).
+    public var peopleExposure: Double = 0
+    public var peopleContrast: Double = 0
+    /// Skin (the person mask narrowed to skin colours), −1…1 each. Hue: − toward red, + toward
+    /// yellow.
+    public var skinWarmth: Double = 0
+    public var skinSaturation: Double = 0
+    public var skinHue: Double = 0
+
+    public var usesPeople: Bool { usesPeopleTone || usesSkin }
+    var usesPeopleTone: Bool { abs(peopleExposure) > 0.001 || abs(peopleContrast) > 0.001 }
+    var usesSkin: Bool { abs(skinWarmth) > 0.001 || abs(skinSaturation) > 0.001 || abs(skinHue) > 0.001 }
+
+    /// Version 2 and later: Highlights and Shadows act locally.
+    public var usesLocalTone: Bool { version >= 2 }
+
     /// Degrees, −45…45; positive turns the picture counter-clockwise.
     public var straighten: Double = 0
     public var crop: Crop = .full
@@ -99,28 +127,28 @@ public struct EditSettings: Codable, Equatable, Sendable {
 
     public init() {}
 
-    /// True when nothing would change the picture (except the base exposure match).
-    public var isIdentity: Bool {
-        var plain = EditSettings()
-        plain.baseExposure = baseExposure
-        return self == plain
+    /// No edits, keeping this edit's base exposure match (Reset, and Before).
+    public var cleared: EditSettings {
+        var s = EditSettings()
+        s.baseExposure = baseExposure
+        return s
     }
 
-    /// True when only the RAW decode would change (exposure, white balance, noise reduction,
-    /// the stack): the rest of the
-    /// pipeline can stay as it is.
-    public func differsOnlyInDecode(from other: EditSettings) -> Bool {
-        var a = self, b = other
-        (a.exposure, a.temperature, a.tint, a.baseExposure, a.noise, a.stack) = (0, nil, nil, 0, nil, nil)
-        (b.exposure, b.temperature, b.tint, b.baseExposure, b.noise, b.stack) = (0, nil, nil, 0, nil, nil)
-        return a == b
+    /// Whether the RAW decode (exposure, white balance, noise reduction, the stack's DNG) is
+    /// the same: a decode or an analysis made for one can be reused for the other.
+    public func sameDecode(as other: EditSettings) -> Bool {
+        baseExposure + exposure == other.baseExposure + other.exposure
+            && temperature == other.temperature && tint == other.tint
+            && noise == other.noise && stack == other.stack
     }
 
     // MARK: Coding
 
     private enum CodingKeys: String, CodingKey {
         case version, baseExposure, exposure, temperature, tint, highlights, shadows, whites, blacks
-        case saturation, vibrance, straighten, crop, noise, stack
+        case saturation, vibrance, straighten, crop, smartContrast, dehaze
+        case peopleExposure, peopleContrast, skinWarmth, skinSaturation, skinHue
+        case noise, stack
     }
 
     public init(from decoder: Decoder) throws {
@@ -138,6 +166,13 @@ public struct EditSettings: Codable, Equatable, Sendable {
         vibrance = try c.decodeIfPresent(Double.self, forKey: .vibrance) ?? 0
         straighten = try c.decodeIfPresent(Double.self, forKey: .straighten) ?? 0
         crop = try c.decodeIfPresent(Crop.self, forKey: .crop) ?? .full
+        smartContrast = try c.decodeIfPresent(Double.self, forKey: .smartContrast) ?? 0
+        dehaze = try c.decodeIfPresent(Double.self, forKey: .dehaze) ?? 0
+        peopleExposure = try c.decodeIfPresent(Double.self, forKey: .peopleExposure) ?? 0
+        peopleContrast = try c.decodeIfPresent(Double.self, forKey: .peopleContrast) ?? 0
+        skinWarmth = try c.decodeIfPresent(Double.self, forKey: .skinWarmth) ?? 0
+        skinSaturation = try c.decodeIfPresent(Double.self, forKey: .skinSaturation) ?? 0
+        skinHue = try c.decodeIfPresent(Double.self, forKey: .skinHue) ?? 0
         noise = try c.decodeIfPresent(Noise.self, forKey: .noise)
         stack = try c.decodeIfPresent(Stack.self, forKey: .stack)
     }
