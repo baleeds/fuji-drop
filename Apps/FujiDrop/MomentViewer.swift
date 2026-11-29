@@ -30,6 +30,8 @@ struct MomentViewer: View {
     @State private var awaitedMerge: String?
     /// The bracket shown in the Merge sheet before merging.
     @State private var confirming: BracketRef?
+    /// The saved photo open in the editor.
+    @State private var editing: EditRef?
 
     var body: some View {
         // Only the frames still on the card (after reconnecting, some may be gone), as the
@@ -87,12 +89,23 @@ struct MomentViewer: View {
             }
             .presentationDetents([.height(330)])
         }
+        .fullScreenCover(item: $editing) { ref in
+            EditorView(assetID: ref.assetID, name: ref.name, reference: ref.reference) { model.camera.record($0) }
+        }
         .background(.black)
         .navigationTitle(title(ids, shown: shown, other: other))
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.black, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbar {
+            if other == nil, let asset = model.assetID(shown) {
+                Button {
+                    editing = EditRef(assetID: asset, name: shown, reference: model.shots[shown]?.previewURL)
+                } label: {
+                    Label("Edit", systemImage: "slider.horizontal.3")
+                }
+                .accessibilityHint("Edits the saved photo, with scopes")
+            }
             if model.fujiCamera.supportsXTransProcessing,
                let bracket = bracket(ids, shown: shown), !model.isMerged(bracket),
                model.merging[model.mergeKey(bracket)] == nil {
@@ -643,6 +656,14 @@ private struct FacesColumn: View {
             }
         }
     }
+}
+
+private struct EditRef: Identifiable {
+    let assetID: String
+    let name: String
+    /// The camera's JPEG, for matching brightness on a first edit.
+    let reference: URL?
+    var id: String { assetID }
 }
 
 private struct BracketRef: Identifiable {

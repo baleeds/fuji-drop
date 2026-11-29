@@ -41,13 +41,25 @@ struct ZoomableImage: UIViewRepresentable {
     var maxZoom: CGFloat = 4
     /// Horizontal swipe while not zoomed in: +1 for next (swipe left), -1 for previous.
     var onSwipe: ((Int) -> Void)?
+    /// The part of the image on screen (normalized, top-left origin), whenever it changes.
+    var onVisibleRect: ((CGRect) -> Void)?
+    /// A single tap, at a normalized point in the image.
+    var onTap: ((CGPoint) -> Void)?
+    /// Press and hold (true) and release (false).
+    var onHold: ((Bool) -> Void)?
+    /// A sharper rendering of part of the image, drawn over it (normalized rect).
+    var detail: (image: UIImage, rect: CGRect)?
 
     func makeUIView(context: Context) -> ZoomingScrollView {
         ZoomingScrollView(image: image, group: group, maxZoom: maxZoom)
     }
 
     func updateUIView(_ view: ZoomingScrollView, context: Context) {
+        view.onVisibleRect = onVisibleRect
+        view.onTap = onTap
+        view.onHold = onHold
         view.setImage(image)
+        view.setDetail(detail)
         view.maximumZoomScale = maxZoom
         view.onSwipe = onSwipe
     }
@@ -60,6 +72,13 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
     /// Set while applying a viewport from the group, so the change isn't echoed back.
     private var applying = false
     var onSwipe: ((Int) -> Void)?
+    var onVisibleRect: ((CGRect) -> Void)?
+    var onTap: ((CGPoint) -> Void)? { didSet { singleTap.isEnabled = onTap != nil } }
+    var onHold: ((Bool) -> Void)? { didSet { hold.isEnabled = onHold != nil } }
+    private let singleTap = UITapGestureRecognizer()
+    private let hold = UILongPressGestureRecognizer()
+    private let detailView = UIImageView()
+    private var lastVisible: CGRect?
     private let swipeLeft = UISwipeGestureRecognizer()
     private let swipeRight = UISwipeGestureRecognizer()
     private let swipeDelegate = SwipeDelegate()
@@ -81,6 +100,18 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(doubleTapped(_:)))
         doubleTap.numberOfTapsRequired = 2
         addGestureRecognizer(doubleTap)
+
+        singleTap.addTarget(self, action: #selector(tapped(_:)))
+        singleTap.require(toFail: doubleTap)
+        singleTap.isEnabled = false
+        addGestureRecognizer(singleTap)
+        hold.addTarget(self, action: #selector(held(_:)))
+        hold.minimumPressDuration = 0.3
+        hold.allowableMovement = 8
+        hold.isEnabled = false
+        addGestureRecognizer(hold)
+        detailView.isHidden = true
+        imageView.addSubview(detailView)
 
         // Swipes step between frames, only at fit zoom (when zoomed, a drag pans instead).
         swipeDelegate.shouldBegin = { [weak self] in
@@ -106,6 +137,12 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
     /// replacing the preview, or another frame of the same scene, must not reset the zoom.
     func setImage(_ image: UIImage) {
         guard imageView.image !== image else { return }
+        // Same shape (the editor re-rendering): swap in place, so a pinch in progress carries on.
+        if let old = imageView.image, laidOutSize != .zero, old.size.width > 0, image.size.width > 0,
+           abs(old.size.height / old.size.width - image.size.height / image.size.width) < 0.002 {
+            imageView.image = image
+            return
+        }
         if laidOutSize != .zero, contentSize.width > 0 { keptViewport = viewport }
         imageView.image = image
         laidOutSize = .zero
@@ -129,6 +166,64 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
             contentOffset = CGPoint(x: -contentInset.left, y: -contentInset.top)
             applying = false
             if let restore { apply(restore, animated: false) }
+            layoutDetail()
+            reportVisible()
+        }
+    }
+
+    // MARK: Editor additions
+
+    private var detailRect: CGRect = .zero
+
+    /// Draws `detail` over the image at its normalized rect (nil hides it).
+    func setDetail(_ detail: (image: UIImage, rect: CGRect)?) {
+        guard let detail else {
+            detailView.isHidden = true
+            detailView.image = nil
+            return
+        }
+        guard detailView.image !== detail.image || detailRect != detail.rect else { return }
+        detailView.image = detail.image
+        detailRect = detail.rect
+        detailView.isHidden = false
+        layoutDetail()
+    }
+
+    private func layoutDetail() {
+        // In the image view's own (unzoomed) coordinates; its transform does the zoom.
+        let size = imageView.bounds.size
+        detailView.frame = CGRect(x: detailRect.minX * size.width, y: detailRect.minY * size.height,
+                                  width: detailRect.width * size.width, height: detailRect.height * size.height)
+    }
+
+    /// The visible part of the image, normalized.
+    var visibleRect: CGRect {
+        guard contentSize.width > 0, contentSize.height > 0 else { return CGRect(x: 0, y: 0, width: 1, height: 1) }
+        let r = CGRect(x: contentOffset.x / contentSize.width, y: contentOffset.y / contentSize.height,
+                       width: bounds.width / contentSize.width, height: bounds.height / contentSize.height)
+        return r.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+    }
+
+    private func reportVisible() {
+        guard let onVisibleRect else { return }
+        let r = visibleRect
+        if let last = lastVisible, abs(last.minX - r.minX) < 0.001, abs(last.minY - r.minY) < 0.001,
+           abs(last.width - r.width) < 0.001, abs(last.height - r.height) < 0.001 { return }
+        lastVisible = r
+        onVisibleRect(r)
+    }
+
+    @objc private func tapped(_ tap: UITapGestureRecognizer) {
+        let p = tap.location(in: imageView), size = imageView.bounds.size
+        guard size.width > 0, size.height > 0, imageView.bounds.contains(p) else { return }
+        onTap?(CGPoint(x: p.x / size.width, y: p.y / size.height))
+    }
+
+    @objc private func held(_ press: UILongPressGestureRecognizer) {
+        switch press.state {
+        case .began: onHold?(true)
+        case .ended, .cancelled, .failed: onHold?(false)
+        default: break
         }
     }
 
@@ -191,9 +286,13 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
         centerContent()
         report()
+        reportVisible()
     }
 
-    func scrollViewDidScroll(_ scrollView: UIScrollView) { report() }
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        report()
+        reportVisible()
+    }
 
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
         report(force: true)

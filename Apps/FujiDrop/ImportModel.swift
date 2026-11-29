@@ -1036,6 +1036,11 @@ final class ImportModel: ObservableObject {
         shots[id].map { saved[$0.key] != nil } ?? false
     }
 
+    /// The Photos asset a saved frame was saved as.
+    func assetID(_ id: String) -> String? {
+        shots[id].flatMap { saved[$0.key] }
+    }
+
     func selectionState(_ id: String) -> SelectionCircle.Kind {
         isSaved(id) ? .saved : isSelected(id) ? .selected : .unselected
     }
