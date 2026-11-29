@@ -191,10 +191,12 @@ private struct ToolPanel: View {
                 switch model.tool {
                 case .light:
                     EditSlider("Exposure", value: $model.settings.exposure, range: -3...3, format: "%+.2f EV", model: model)
+                    EditSlider("Smart Contrast", value: $model.settings.smartContrast, range: 0...1, model: model)
                     EditSlider("Highlights", value: $model.settings.highlights, model: model)
                     EditSlider("Shadows", value: $model.settings.shadows, model: model)
                     EditSlider("Whites", value: $model.settings.whites, model: model)
                     EditSlider("Blacks", value: $model.settings.blacks, model: model)
+                    EditSlider("Dehaze", value: $model.settings.dehaze, model: model)
                 case .color:
                     WhiteBalanceControls(model: model)
                     EditSlider("Vibrance", value: $model.settings.vibrance, model: model)

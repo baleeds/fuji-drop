@@ -5,9 +5,13 @@ import Foundation
 /// data) so it can be reopened and changed. Every value's default is "no change".
 ///
 /// Versioned: a later app that changes what a value means bumps `currentVersion`; older
-/// versions decode with missing keys at their defaults.
+/// versions decode with missing keys at their defaults and render as they did.
+///
+/// - 1: Highlights and Shadows bend the global tone curve.
+/// - 2: Highlights and Shadows act locally (dark and bright regions each adjusted, local
+///   contrast kept), with a little global curve; adds Smart Contrast and Dehaze.
 public struct EditSettings: Codable, Equatable, Sendable {
-    public static let currentVersion = 1
+    public static let currentVersion = 2
 
     /// Normalized crop rectangle in the straightened image, origin top-left, 0…1.
     public struct Crop: Codable, Equatable, Sendable {
@@ -53,6 +57,14 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var saturation: Double = 0
     public var vibrance: Double = 0
 
+    /// 0…1: spreads apart tones crowded together in the histogram.
+    public var smartContrast: Double = 0
+    /// −1…1: removes haze (positive) or adds it.
+    public var dehaze: Double = 0
+
+    /// Version 2 and later: Highlights and Shadows act locally.
+    public var usesLocalTone: Bool { version >= 2 }
+
     /// Degrees, −45…45; positive turns the picture counter-clockwise.
     public var straighten: Double = 0
     public var crop: Crop = .full
@@ -79,7 +91,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case version, baseExposure, exposure, temperature, tint, highlights, shadows, whites, blacks
-        case saturation, vibrance, straighten, crop
+        case saturation, vibrance, straighten, crop, smartContrast, dehaze
     }
 
     public init(from decoder: Decoder) throws {
@@ -97,6 +109,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
         vibrance = try c.decodeIfPresent(Double.self, forKey: .vibrance) ?? 0
         straighten = try c.decodeIfPresent(Double.self, forKey: .straighten) ?? 0
         crop = try c.decodeIfPresent(Crop.self, forKey: .crop) ?? .full
+        smartContrast = try c.decodeIfPresent(Double.self, forKey: .smartContrast) ?? 0
+        dehaze = try c.decodeIfPresent(Double.self, forKey: .dehaze) ?? 0
     }
 
     /// JSON for the Photos adjustment data.
