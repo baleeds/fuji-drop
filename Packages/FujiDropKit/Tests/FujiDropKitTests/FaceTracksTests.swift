@@ -41,7 +41,7 @@ final class FaceTracksTests: XCTestCase {
     }
 
     func testSmallFacesDontCountForEyes() {
-        let small = FaceBox(rect: face(0.5, 0.5, 0.05), eyeOpenness: 0.05)
+        let small = FaceBox(rect: face(0.5, 0.5, 0.03), eyeOpenness: 0.05)
         let big = FaceBox(rect: face(0.5, 0.5, 0.1), eyeOpenness: 0.05)
         XCTAssertFalse(small.eyesClosed())
         XCTAssertTrue(big.eyesClosed())

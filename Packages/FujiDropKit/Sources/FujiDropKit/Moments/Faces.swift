@@ -5,8 +5,9 @@ public struct FaceBox: Equatable, Sendable, Codable {
     /// Normalized to the oriented image, top-left origin. Not clipped to the frame: a face cut
     /// off at an edge reaches past 0…1, so its width is the whole face's (for `countedEyeOpenness`).
     public var rect: CGRect
-    /// Eye outline height / width averaged over both eyes (open ≈ 0.3+, closed ≈ 0.1); nil if
-    /// Vision found no eye landmarks.
+    /// How open the eyes are, 0…1: one minus the face models' blink score, averaged over both
+    /// eyes (open, squinting smiles too, ≈ 0.6–0.95; closed or looking down, below 0.5). Nil if
+    /// the face models found no face there.
     public var eyeOpenness: Float?
 
     public init(rect: CGRect, eyeOpenness: Float? = nil) {
@@ -15,8 +16,9 @@ public struct FaceBox: Equatable, Sendable, Codable {
     }
 
     /// Faces narrower than this fraction of the frame (people in the background) don't count
-    /// for closed eyes: their landmarks are too coarse to trust.
-    public static let minEyeWidth: CGFloat = 0.06
+    /// for closed eyes. The face models read each face from its own enlarged crop, so faces down
+    /// to ~75 px in the 1920 px preview count (Vision's eye outlines needed twice that).
+    public static let minEyeWidth: CGFloat = 0.04
 
     /// Eye openness, if the face is big enough for it to count.
     public var countedEyeOpenness: Float? { rect.width >= Self.minEyeWidth ? eyeOpenness : nil }

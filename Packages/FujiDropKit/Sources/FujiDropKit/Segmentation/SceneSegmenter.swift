@@ -67,17 +67,9 @@ public final class SceneSegmenter: @unchecked Sendable {
     private static let sharedLock = NSLock()
     nonisolated(unsafe) private static var sharedInstance: SceneSegmenter?
 
-    /// Loads the bundled model. Xcode compiles the package to `SceneMasksModel.mlmodelc` at build
-    /// time; command-line SwiftPM copies the raw `.mlpackage`, which is compiled once on first use
-    /// and cached in Caches.
+    /// Loads the bundled model (`BundledModel`).
     init(computeUnits: MLComputeUnits) throws {
-        if let prebuilt = Bundle.module.url(forResource: "SceneMasksModel", withExtension: "mlmodelc") {
-            compiledURL = prebuilt
-        } else if let source = Bundle.module.url(forResource: "SceneMasksModel", withExtension: "mlpackage") {
-            compiledURL = try Self.compiledModel(source)
-        } else {
-            throw SegmenterError.modelMissing
-        }
+        do { compiledURL = try BundledModel.compiled("SceneMasksModel") } catch { throw SegmenterError.modelMissing }
         self.computeUnits = computeUnits
         let landscape = try Self.loadFunction("landscape", at: compiledURL, computeUnits: computeUnits)
         models["landscape"] = landscape
@@ -105,21 +97,6 @@ public final class SceneSegmenter: @unchecked Sendable {
         let m = try Self.loadFunction(function.name, at: compiledURL, computeUnits: computeUnits)
         models[function.name] = m
         return m
-    }
-
-    private static func compiledModel(_ source: URL) throws -> URL {
-        let fm = FileManager.default
-        // Key the cache on the manifest, which gets new item IDs on every conversion.
-        let manifest = (try? Data(contentsOf: source.appendingPathComponent("Manifest.json"))) ?? Data()
-        let key = manifest.reduce(UInt64(5381)) { ($0 &* 33) ^ UInt64($1) }
-        let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        let cached = caches.appendingPathComponent("SceneMasksModel-\(String(key, radix: 16)).mlmodelc")
-        if fm.fileExists(atPath: cached.path) { return cached }
-        let temp = try MLModel.compileModel(at: source)
-        try? fm.removeItem(at: cached)
-        try fm.createDirectory(at: caches, withIntermediateDirectories: true)
-        try fm.moveItem(at: temp, to: cached)
-        return cached
     }
 
     /// The function closest in aspect to an image.

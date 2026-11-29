@@ -1,5 +1,6 @@
 #if canImport(Vision)
 import CoreGraphics
+import CoreImage
 import Vision
 
 /// Measures one frame for best-shot ranking. Pass the oriented 1920 px preview: sharpness needs
@@ -12,8 +13,7 @@ public enum ShotScorer {
     public static func measure(_ image: CGImage) throws -> ShotScore {
         let faces = VNDetectFaceCaptureQualityRequest()
         let saliency = VNGenerateAttentionBasedSaliencyImageRequest()
-        let landmarks = VNDetectFaceLandmarksRequest()
-        try VNImageRequestHandler(cgImage: image, options: [:]).perform([faces, saliency, landmarks])
+        try VNImageRequestHandler(cgImage: image, options: [:]).perform([faces, saliency])
 
         let faceObservations = faces.results ?? []
         let quality = faceObservations.compactMap(\.faceCaptureQuality).max()
@@ -30,10 +30,15 @@ public enum ShotScorer {
         }
         let focus = topLeft(region).intersection(unit)
 
-        let size = CGSize(width: image.width, height: image.height)
-        let faceBoxes: [FaceBox] = (landmarks.results ?? [])
+        // Eyes from the face models' blink scores (FaceParts.eyeOpenness); nil if they can't load.
+        let models = try? FaceModels.shared()
+        let picture = CIImage(cgImage: image)
+        let faceBoxes: [FaceBox] = faceObservations
             .filter { $0.boundingBox.width >= minCloseUpWidth }
-            .map { FaceBox(rect: topLeft($0.boundingBox), eyeOpenness: eyeOpenness($0, imageSize: size)) } // unclipped
+            .map { face in
+                let eyes = models.flatMap { try? FaceParts.eyeOpenness(face, in: picture, models: $0) }
+                return FaceBox(rect: topLeft(face.boundingBox), eyeOpenness: eyes) // unclipped
+            }
 
         guard let gray = GrayImage(image) else { throw ScoreError.noBitmap }
         return ShotScore(sharpness: Sharpness.score(gray, region: focus.isNull ? unit : focus),
@@ -49,20 +54,6 @@ public enum ShotScorer {
     /// A Vision rect (bottom-left origin) in the bitmap's top-left coordinates.
     static func topLeft(_ r: CGRect) -> CGRect {
         CGRect(x: r.minX, y: 1 - r.maxY, width: r.width, height: r.height)
-    }
-
-    /// Mean of both eyes' outline height / width, in image pixels.
-    static func eyeOpenness(_ face: VNFaceObservation, imageSize: CGSize) -> Float? {
-        func ratio(_ region: VNFaceLandmarkRegion2D?) -> CGFloat? {
-            guard let points = region?.pointsInImage(imageSize: imageSize), points.count >= 4,
-                  let minX = points.map(\.x).min(), let maxX = points.map(\.x).max(),
-                  let minY = points.map(\.y).min(), let maxY = points.map(\.y).max(),
-                  maxX - minX > 1 else { return nil }
-            return (maxY - minY) / (maxX - minX)
-        }
-        let ratios = [ratio(face.landmarks?.leftEye), ratio(face.landmarks?.rightEye)].compactMap { $0 }
-        guard !ratios.isEmpty else { return nil }
-        return Float(ratios.reduce(0, +) / CGFloat(ratios.count))
     }
 
     /// Vision's overall aesthetics score (-1…1), or nil where it isn't supported.

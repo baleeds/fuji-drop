@@ -302,7 +302,8 @@ final class EditorModel: ObservableObject {
 
     /// Whether any of the target's regions was found in this photo.
     func isAvailable(_ target: MaskTarget) -> Bool {
-        target.regions.contains { masks.masks?.has($0) ?? false }
+        if target == .faces { return !(masks.masks?.faces?.faces.isEmpty ?? true) }
+        return target.regions.contains { masks.masks?.has($0) ?? false }
     }
 
     // MARK: Zoom
@@ -593,6 +594,8 @@ private final class DecodeCache: @unchecked Sendable {
 /// What the Masks tool adjusts: People (person and skin) or one scene region.
 enum MaskTarget: String, CaseIterable, Identifiable {
     case people = "People", sky = "Sky", greenery = "Greenery", water = "Water"
+    /// Face parts (eyes, lips, teeth, hair…): Show Mask only for now, no sliders.
+    case faces = "Faces"
     var id: String { rawValue }
 
     var regions: [MaskRegion] {
@@ -601,6 +604,7 @@ enum MaskTarget: String, CaseIterable, Identifiable {
         case .sky: return [.sky]
         case .greenery: return [.greenery]
         case .water: return [.water]
+        case .faces: return []
         }
     }
 
@@ -610,12 +614,14 @@ enum MaskTarget: String, CaseIterable, Identifiable {
         case .sky: return "cloud.sun"
         case .greenery: return "leaf"
         case .water: return "drop"
+        case .faces: return "face.smiling"
         }
     }
 
     /// Show Mask: each region's mask tinted, straight over the picture before geometry.
     func tint(_ masks: EditMasks, guide: CIImage) -> CIImage? {
-        regions.compactMap { region -> CIImage? in
+        if self == .faces { return masks.faces?.overlay(over: guide.extent) }
+        return regions.compactMap { region -> CIImage? in
             guard let mask = EditRenderer.maskImage(region, masks: masks, guide: guide) else { return nil }
             let c = region.tint
             return EditRenderer.maskOverlay(mask, red: c.red, green: c.green, blue: c.blue, alpha: c.alpha)

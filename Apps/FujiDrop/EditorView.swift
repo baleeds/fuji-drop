@@ -402,6 +402,10 @@ private struct MaskControls: View {
         case .found(let masks):
             if target.regions.first?.sceneGroup != nil, masks.scene == nil { return "Couldn't find scene masks" }
             guard model.isAvailable(target) else { return "No \(name) found in this photo" }
+            if target == .faces, let parts = masks.faces {
+                let found = FaceParts.Part.allCases.filter { parts.mask($0) != nil }
+                return "\(parts.faces.count) face\(parts.faces.count == 1 ? "" : "s"): " + found.map(\.label).joined(separator: ", ")
+            }
             if target == .people {
                 return "People: \(percent(masks.coverage(.person))) of the photo, skin \(percent(masks.coverage(.skin)))"
             }
@@ -520,5 +524,19 @@ private struct CropControls: View {
             .disabled(model.settings.crop.isFull && model.settings.straighten == 0)
         }
         .padding(.top, 4)
+    }
+}
+
+extension FaceParts.Part {
+    var label: String {
+        switch self {
+        case .skin: return "skin"
+        case .eyeWhites: return "eye whites"
+        case .iris: return "iris"
+        case .lips: return "lips"
+        case .teeth: return "teeth"
+        case .hair: return "hair"
+        case .brows: return "brows"
+        }
     }
 }

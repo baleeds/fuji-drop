@@ -56,8 +56,9 @@ public enum BestShot {
     public struct FlawThresholds: Equatable, Sendable {
         /// Relative sharpness (0…1, 1 = sharpest frame of the moment) below this is soft.
         public var softFocus: Float = 0.7
-        /// Eye openness below this counts as closed.
-        public var eyesClosed: Float = 0.15
+        /// Eye openness below this counts as closed (`FaceBox.eyeOpenness`: closed and downcast
+        /// eyes measured 0.25–0.5 on the owner's photos, open ones 0.6 and up).
+        public var eyesClosed: Float = 0.5
         /// Face quality below this is unclear, if another frame's face reaches `goodFace`.
         public var unclearFace: Float = 0.3
         public var goodFace: Float = 0.5

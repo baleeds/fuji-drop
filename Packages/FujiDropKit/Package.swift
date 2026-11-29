@@ -26,9 +26,15 @@ let package = Package(
         .target(
             name: "FujiDropKit",
             dependencies: ["CLibRaw"],
-            // Scene masks model (tools/scene-segmentation). Xcode compiles it at build time;
-            // `swift test` copies it and SceneSegmenter compiles it on first use.
-            resources: [.copy("Resources/SceneMasksModel.mlpackage")]
+            // Core ML models: scene masks (tools/scene-segmentation), face landmarks, blendshapes
+            // and hair (tools/face-models). Xcode compiles them at build time; `swift test`
+            // copies them and BundledModel compiles them on first use.
+            resources: [
+                .copy("Resources/SceneMasksModel.mlpackage"),
+                .copy("Resources/FaceLandmarks.mlpackage"),
+                .copy("Resources/FaceBlendshapes.mlpackage"),
+                .copy("Resources/HairSegmenter.mlpackage"),
+            ]
         ),
         .testTarget(
             name: "FujiDropKitTests",

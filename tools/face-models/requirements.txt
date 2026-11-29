@@ -1,0 +1,12 @@
+coremltools==9.0
+mediapipe==1.2.3
+numpy==2.5.5
+onnx==1.23.2
+onnx2torch==1.5.15
+onnxruntime==1.32.0
+opencv-python-headless==5.1.0.95
+pillow==13.0.0
+tensorflow==2.21.0
+tf2onnx==1.17.0
+tflite==2.18.0
+torch==2.15.0

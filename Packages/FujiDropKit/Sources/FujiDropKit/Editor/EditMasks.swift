@@ -36,30 +36,37 @@ public struct EditMasks: @unchecked Sendable {
     public let scene: SceneMask?
     public let sceneError: String?
     let baseExposure: Double
+    /// Each face's parts (eyes, lips, teeth, hair…). Nil when there are no faces or the face
+    /// models failed.
+    public var faces: FaceParts? = nil
 
-    /// Measures people (and the scene, when `scene` is set) from one decode; Vision and the
-    /// scene model run side by side.
-    public static func measure(_ source: EditRenderer.Source, baseExposure: Double, scene wantsScene: Bool = true) throws -> EditMasks {
+    /// Measures people (the scene when `scene` is set, face parts when `faces` is) from one
+    /// decode; Vision, the face models and the scene model run side by side.
+    public static func measure(_ source: EditRenderer.Source, baseExposure: Double, scene wantsScene: Bool = true,
+                               faces wantsFaces: Bool = true) throws -> EditMasks {
         var fixed = EditSettings()
         fixed.baseExposure = baseExposure
         let decoded = try EditRenderer.decode(source, settings: fixed, scale: source.scale(forLongEdge: EditAnalysis.decodeLongEdge))
         guard let cg = EditRenderer.context.createCGImage(decoded, from: decoded.extent, format: .RGBA8, colorSpace: SRGB.space)
         else { throw EditRenderer.RenderError.cannotDecode(source.url.lastPathComponent) }
         let results = Results()
-        DispatchQueue.concurrentPerform(iterations: wantsScene ? 2 : 1) { i in
+        DispatchQueue.concurrentPerform(iterations: wantsScene ? 3 : 2) { i in
             if i == 0 {
                 results.people = try? PeopleMask.measure(cg)
+            } else if i == 1 {
+                if wantsFaces { results.faces = try? FaceParts.measure(cg) }
             } else {
                 do { results.scene = try SceneMask.measure(cg) } catch { results.sceneError = error.localizedDescription }
             }
         }
         return EditMasks(people: results.people, scene: results.scene, sceneError: results.sceneError,
-                         baseExposure: baseExposure)
+                         baseExposure: baseExposure, faces: results.faces)
     }
 
     /// Each worker writes its own field.
     private final class Results: @unchecked Sendable {
         var people: PeopleMask?
+        var faces: FaceParts?
         var scene: SceneMask?
         var sceneError: String?
     }

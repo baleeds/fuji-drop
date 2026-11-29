@@ -11,7 +11,8 @@ import Foundation
 ///   from different revisions can't be compared.
 public enum SavedAnalysis {
     /// 2: face boxes are no longer clipped to the frame.
-    public static let scoreVersion = 2
+    /// 3: eye openness from the face models' blink scores (0…1), not Vision's eye outlines.
+    public static let scoreVersion = 3
     public static let printVersion = 1
 
     /// The running system, e.g. "Version 27.2.1 (Build 25C61)".

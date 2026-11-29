@@ -378,7 +378,8 @@ extension EditRenderer {
         // Given masks measured without the scene don't do for scene edits.
         if settings.usesScene, masks?.scene == nil, masks?.sceneError == nil { masks = nil }
         if masks == nil, settings.usesMasks {
-            masks = try EditMasks.measure(source, baseExposure: settings.baseExposure, scene: settings.usesScene)
+            // Nothing renders from face parts yet.
+            masks = try EditMasks.measure(source, baseExposure: settings.baseExposure, scene: settings.usesScene, faces: false)
         }
         return finish(try decode(source, settings: settings, scale: scale), settings: settings,
                       analysis: analysis, masks: masks)
