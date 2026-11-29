@@ -79,21 +79,26 @@ final class ToneCurveTests: XCTestCase {
         XCTAssertEqual(c.value(at: 0.25), 0.25, accuracy: 0.02)
     }
 
-    func testExposureShoulderKeepsHeadroomUnderWhite() {
+    func testExposureShoulderRollsOffWithoutALedge() {
         var s = EditSettings()
         XCTAssertTrue(ToneCurve(s).isIdentity, "no shoulder at 0 EV")
         s.exposure = 1.5
         let c = ToneCurve(s)
-        XCTAssertLessThanOrEqual(c.value(at: ToneCurve.maxValue), 1.0001)
-        // Still rising above white: the brightest tones keep some separation.
-        XCTAssertGreaterThan(c.value(at: ToneCurve.maxValue) - c.value(at: 1.2), 0.01)
+        let end = 1.055 * pow(1.6 * pow(2, 1.5), 1 / 2.4) - 0.055
+        XCTAssertEqual(c.value(at: end), 1, accuracy: 1e-6, "reaches white at the brightest data")
         XCTAssertEqual(c.value(at: 0.5), 0.5, accuracy: 1e-9)
-        for k in [0.0, 0.5, 1.0] { for h in [-1.0, 0, 1] { for w in [-1.0, 0, 1] {
-            let curve = ToneCurve(highlights: h, shadows: 0, whites: w, blacks: 0, shoulder: k)
+        XCTAssertEqual(c.value(at: 0.7), 0.7, accuracy: 1e-9, "below the knee nothing changes")
+        // Old white (1.0) lands well below white, and the range above it keeps a usable slope:
+        // the top 10 % of output carries the headroom, not a 5 % ledge.
+        XCTAssertLessThan(c.value(at: 1.0), 0.92)
+        let mid = (1.0 + end) / 2
+        XCTAssertLessThan(c.value(at: mid), 0.985)
+        for ev in [0.0, 0.3, 1.0, 1.5, 3.0] { for h in [-1.0, 0, 1] { for w in [-1.0, 0, 1] {
+            let curve = ToneCurve(highlights: h, shadows: 0, whites: w, blacks: 0, exposure: ev)
             var last = -1.0
-            for i in 0...1000 {
-                let v = curve.value(at: Double(i) / 1000 * ToneCurve.maxValue)
-                XCTAssertGreaterThanOrEqual(v, last - 1e-9)
+            for i in 0...2000 {
+                let v = curve.value(at: Double(i) / 2000 * ToneCurve.maxValue)
+                XCTAssertGreaterThanOrEqual(v, last - 1e-9, "ev \(ev) h \(h) w \(w)")
                 last = v
             }
         } } }

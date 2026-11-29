@@ -100,7 +100,7 @@ public enum EditRenderer {
         }
         // The guide for laying the small maps over the image: before the tone changes.
         let guide = image
-        let curve = ToneCurve(s)
+        let curve = ToneCurve(s, peak: analysis?.peak)
         if !curve.isIdentity {
             image = applyCurve(curve.samples(), to: image)
         }
