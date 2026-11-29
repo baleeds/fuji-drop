@@ -11,7 +11,7 @@ import UniformTypeIdentifiers
 ///    sharpening, highlight headroom kept (`extendedDynamicRangeAmount = 1`; below white it
 ///    matches Apple's default render).
 /// 2. `finish`: dehaze, tone curve, local highlights/shadows, scene masks (sky, greenery,
-///    water, people, skin), smart contrast, colour, straighten, crop. Global, or driven by maps
+///    water, people, skin), smart contrast, film look, colour, halation, grain, straighten, crop, vignette. Global, or driven by maps
 ///    measured at a fixed size (`EditAnalysis`, `EditMasks`), so the 1500 px preview and the
 ///    16 MP output match.
 ///
@@ -146,13 +146,37 @@ extension EditRenderer {
         if let analysis, s.smartContrast > 0.001 {
             image = applyCurve(analysis.smartContrastSamples(amount: s.smartContrast, tone: curve), to: image)
         }
+        // After tone and masks (the look styles the finished tones), before Vibrance and
+        // Saturation (so those still adjust the look's colour).
+        if s.customLook != nil || s.look != nil {
+            // Where the brightest value present lands after the tone curve, for the look's shoulder.
+            let white = curve.value(at: SRGB.encode(min(analysis?.peak ?? 1.6 * pow(2, s.exposure), 16)))
+            if let ref = s.customLook {
+                if let lut = CustomLooks.shared.lut(ref.id) {
+                    image = lut.apply(to: image, amount: s.lookAmount, white: white)
+                }
+            } else if let look = s.look {
+                image = look.apply(to: image, amount: s.lookAmount, white: white)
+            }
+        }
         if abs(s.vibrance) > 0.001 {
             image = image.applyingFilter("CIVibrance", parameters: [kCIInputAmountKey: s.vibrance])
         }
         if abs(s.saturation) > 0.001 {
             image = image.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1 + s.saturation])
         }
-        return geometry(image, settings: s)
+        // Last, on the finished tones, and before straighten and crop so its size is a fraction
+        // of the whole frame at every render scale.
+        if s.halation > 0.001 {
+            image = FilmOptics.halation(image, amount: s.halation)
+        }
+        if s.grain > 0.001 {
+            // A little colour in the grain, unless the picture is black and white.
+            let mono = s.customLook == nil && s.look?.isMonochrome == true
+            image = FilmGrain.apply(to: image, amount: s.grain, size: s.grainSize, colour: mono ? 0 : 0.3)
+        }
+        // After the crop, so the corners are the picture's corners.
+        return FilmOptics.vignette(geometry(image, settings: s), amount: s.vignette)
     }
 
     /// A small grey map from the analysis, upsampled to `guide`'s size following its edges.

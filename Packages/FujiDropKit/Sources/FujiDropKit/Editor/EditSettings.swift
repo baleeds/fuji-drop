@@ -16,11 +16,14 @@ import Foundation
 ///   version-4 edits carry a `stack` key from editor burst stacking, since removed: ignored.)
 /// - 5: a mask's Contrast, raised, is Smart Contrast on the region's own tones (was an S-curve
 ///   around its mid-tone, which lowering it still is).
-/// - 6: Face Enhance (`faceSkin`, `faceEyes`, `faceMouth`). Bumped so older apps, which would
-///   drop them, leave these edits alone. (Early version-6 edits have one `faceEnhance` amount:
-///   read into all three.)
+/// - 6: on one branch Face Enhance (`faceSkin`, `faceEyes`, `faceMouth`; early edits have one
+///   `faceEnhance` amount, read into all three); on another film looks (`look`, `lookAmount`, or
+///   an imported `customLook`), grain (`grain`, `grainSize`), `halation` and `vignette`. Each
+///   app drops the other's fields.
+/// - 7: both together. Bumped so either version-6 app leaves these edits alone; version-5 and
+///   version-6 edits render the same and open as version 7.
 public struct EditSettings: Codable, Equatable, Sendable {
-    public static let currentVersion = 6
+    public static let currentVersion = 7
 
     /// Adjustments inside one mask region (`MaskRegion`). Exposure in stops (−2…2), the rest
     /// −1…1. Hue: − toward red, + toward yellow. A region uses only the fields it has
@@ -110,6 +113,20 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// Colour, −1…1 each.
     public var saturation: Double = 0
     public var vibrance: Double = 0
+
+    /// Film look (`FilmLook`), nil for none, and how strongly it's applied, 0…1.
+    public var look: FilmLook?
+    public var lookAmount: Double = 1
+    /// Film grain (`FilmGrain`): amount and size, 0…1 each.
+    public var grain: Double = 0
+    public var grainSize: Double = 0.4
+    /// Imported colour table (`CustomLooks`), used instead of `look` when set; `lookAmount`
+    /// fades it the same way.
+    public var customLook: CustomLookRef?
+    /// Red glow around highlights (`FilmOptics.halation`), 0…1.
+    public var halation: Double = 0
+    /// Darker (negative) or lighter corners (`FilmOptics.vignette`), −1…1.
+    public var vignette: Double = 0
 
     /// 0…1: spreads apart tones crowded together in the histogram.
     public var smartContrast: Double = 0
@@ -209,7 +226,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case version, baseExposure, exposure, temperature, tint, highlights, shadows, whites, blacks
-        case saturation, vibrance, straighten, crop, smartContrast, dehaze
+        case saturation, vibrance, look, lookAmount, grain, grainSize, customLook, halation, vignette, straighten, crop, smartContrast, dehaze
         case peopleExposure, peopleContrast, skinWarmth, skinSaturation, skinHue
         case sky, greenery, water
         case noise, faceSkin, faceEyes, faceMouth
@@ -232,6 +249,13 @@ public struct EditSettings: Codable, Equatable, Sendable {
         blacks = try c.decodeIfPresent(Double.self, forKey: .blacks) ?? 0
         saturation = try c.decodeIfPresent(Double.self, forKey: .saturation) ?? 0
         vibrance = try c.decodeIfPresent(Double.self, forKey: .vibrance) ?? 0
+        look = try c.decodeIfPresent(FilmLook.self, forKey: .look)
+        lookAmount = try c.decodeIfPresent(Double.self, forKey: .lookAmount) ?? 1
+        grain = try c.decodeIfPresent(Double.self, forKey: .grain) ?? 0
+        grainSize = try c.decodeIfPresent(Double.self, forKey: .grainSize) ?? 0.4
+        customLook = try c.decodeIfPresent(CustomLookRef.self, forKey: .customLook)
+        halation = try c.decodeIfPresent(Double.self, forKey: .halation) ?? 0
+        vignette = try c.decodeIfPresent(Double.self, forKey: .vignette) ?? 0
         straighten = try c.decodeIfPresent(Double.self, forKey: .straighten) ?? 0
         crop = try c.decodeIfPresent(Crop.self, forKey: .crop) ?? .full
         smartContrast = try c.decodeIfPresent(Double.self, forKey: .smartContrast) ?? 0
@@ -271,8 +295,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
         // Version 5 changed only raised mask contrast: a version-4 edit without any renders the
         // same as version 5, so it opens as one (and a later raise is the smart kind).
         if s.version == 4, !MaskRegion.allCases.contains(where: { s[$0].contrast > 0.001 }) { s.version = 5 }
-        // Version 6 only added a field: a version-5 edit renders the same.
-        if s.version == 5 { s.version = 6 }
+        // Versions 6 and 7 only added fields (face enhance, film): earlier edits render the same.
+        if s.version == 5 || s.version == 6 { s.version = 7 }
         return s
     }
 }
