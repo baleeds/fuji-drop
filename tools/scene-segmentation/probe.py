@@ -65,7 +65,9 @@ def build(variant, out):
 def main():
     if len(sys.argv) > 1 and sys.argv[1] == "--run":
         return run(sys.argv[2], sys.argv[3])
+    print("PROBE start", flush=True)
     import coremltools as ct
+    print("PROBE coremltools", ct.__version__, flush=True)
     variants = {
         "enum-image-fp16 (shipped settings)": {"enumerated": True},
         "fixed-image-fp16": {},
@@ -79,6 +81,7 @@ def main():
     for name, v in variants.items():
         p = os.path.join(tmp, name.split(" ")[0] + ".mlpackage")
         try:
+            print(f"PROBE building {name}", flush=True)
             build(v, p); paths[name] = p
         except Exception as e:
             print(f"PROBE {name}: convert failed: {e!r}"[:400], flush=True)
