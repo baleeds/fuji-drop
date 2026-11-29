@@ -1,57 +1,52 @@
 import Foundation
 
-/// Finds the burst around a frame: neighbours of one scene, shot within seconds of each other
-/// at the same exposure, that `BurstStacker` can average to lower the noise.
+/// Finds bursts: runs of frames of one scene, shot within seconds of each other at the same
+/// exposure, that the merge (`FrameMerger`) can average to lower the noise.
 ///
 /// The opposite of `BracketFinder`: a bracket changes exposure on purpose, a burst keeps it.
-/// Auto ISO and shutter may drift a little mid-burst; the stacker measures and corrects that,
+/// Auto ISO and shutter may drift a little mid-burst; the merge measures and corrects that,
 /// and drops a frame that drifted too far.
 public struct BurstFinder: Equatable, Sendable {
     /// Consecutive frames at most this far apart (the grouping's burst gap).
     public var maxGap: TimeInterval = MomentGrouper().burstGap
-    /// Captured exposure within this many stops of the target frame's.
+    /// Captured exposure within this many stops of the run's first frame.
     public var maxStops: Double = 0.4
-    /// Exposure compensation within this of the target's (a different value means a bracket).
+    /// Exposure compensation within this of the first frame's (a different value means a bracket).
     public var maxBiasDifference: Double = 0.3
     /// Consecutive frames must look like one scene (feature-print distance, the grouping's
     /// split distance), when known.
     public var maxDistance: Float = MomentGrouper().splitDistance
-    /// The most frames returned, the target included: the nearest ones in time.
-    public var maxFrames = StackPipeline.maxFrames
-
     public init() {}
 
-    /// - Parameters:
-    ///   - target: index in `items` of the frame being edited.
-    ///   - items: frames in time order.
-    /// - Returns: indices into `items` in time order, `target` included, or nil if no other
-    ///   frame qualifies.
-    public func frames<T>(
-        around target: Int,
-        in items: [T],
+    /// Every burst in `items` (frames in time order): runs of at least two frames, each joined
+    /// to the next and at the exposure of the run's first frame.
+    public func find<T>(
+        _ items: [T],
         date: (T) -> Date?,
         exposure: (T) -> Exposure?,
         distance: ((T, T) -> Float?)? = nil
-    ) -> [Int]? {
-        guard items.indices.contains(target), let e = exposure(items[target]), let when = date(items[target]) else { return nil }
-        func matches(_ i: Int) -> Bool {
-            guard let o = exposure(items[i]) else { return false }
-            return abs(o.ev - e.ev) <= maxStops && abs(o.bias - e.bias) <= maxBiasDifference
+    ) -> [Range<Int>] {
+        var found: [Range<Int>] = []
+        var start = 0
+        while start < items.count {
+            var end = start + 1
+            if let e = exposure(items[start]) {
+                while end < items.count, joined(items[end - 1], items[end], date: date, distance: distance),
+                      let o = exposure(items[end]), matches(o, e) { end += 1 }
+            }
+            if end - start >= 2 { found.append(start..<end) }
+            start = end
         }
-        func joined(_ a: Int, _ b: Int) -> Bool {
-            guard let da = date(items[a]), let db = date(items[b]), abs(db.timeIntervalSince(da)) <= maxGap else { return false }
-            return distance?(items[a], items[b]).map { $0 <= maxDistance } ?? true
-        }
-        var lo = target, hi = target
-        while lo > 0, joined(lo - 1, lo), matches(lo - 1) { lo -= 1 }
-        while hi < items.count - 1, joined(hi, hi + 1), matches(hi + 1) { hi += 1 }
-        guard hi > lo else { return nil }
+        return found
+    }
 
-        // The nearest frames in time, the target first.
-        let chosen = (lo...hi).sorted { a, b in
-            let da = abs(date(items[a])!.timeIntervalSince(when)), db = abs(date(items[b])!.timeIntervalSince(when))
-            return da == db ? abs(a - target) < abs(b - target) : da < db
-        }
-        return Array(chosen.prefix(max(2, maxFrames))).sorted()
+    private func matches(_ o: Exposure, _ e: Exposure) -> Bool {
+        abs(o.ev - e.ev) <= maxStops && abs(o.bias - e.bias) <= maxBiasDifference
+    }
+
+    /// Consecutive frames close enough in time and alike enough to be one scene.
+    func joined<T>(_ a: T, _ b: T, date: (T) -> Date?, distance: ((T, T) -> Float?)?) -> Bool {
+        guard let da = date(a), let db = date(b), abs(db.timeIntervalSince(da)) <= maxGap else { return false }
+        return distance?(a, b).map { $0 <= maxDistance } ?? true
     }
 }

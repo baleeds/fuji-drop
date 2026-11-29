@@ -8,6 +8,9 @@ iPhone, Xcode and a desktop editor. Read `docs/HANDOFF.md` first for how the app
 
 ## Status (Nov 27, 2026): all six steps built; nothing checked on the phone yet
 
+**Nov 29, 2026: the merge's weighting (step 3's reference-anchored weights) was replaced by
+`FrameMerger`, which also averages for noise; see [STACK-PLAN.md](STACK-PLAN.md).**
+
 Steps 1–6 are implemented. Verified on the Mac with the owner's own files: brackets
 DSCF2729–2731 (handheld AE BKT ±1) and DSCF2527–2529 (AE BKT with auto ISO, people walking)
 merge aligned and ghost-free at 100 % in about 8 s; a single DNG save (DSCF3218) takes 3.0 s
@@ -16,7 +19,7 @@ independent decoder (tifffile + imagecodecs). Not yet run on the iPhone: check s
 merge times, memory, and that Photos accepts the DNG as the RAW of a RAW+JPEG pair.
 
 Code: `HDR/` in FujiDropKit (`XTransDecoder`, `ColorCleanup`, `DNGWriter`, `LosslessJPEG`,
-`LinearRenderer`, `DNGConverter`, `HDRMerger`, `HDRPipeline`, `MergeCache`,
+`LinearRenderer`, `DNGConverter`, `HDRMerger`, `FrameMerger`, `MergePipeline`, `MergeCache`,
 `Acknowledgements`), `Moments/Brackets.swift`, and in the app `SaveQueue` (`SaveFormat`, DNG
 saves, kept RAFs), `TuningView` (Settings › Saving), `ImportModel` (brackets, merged frames,
 `savedFormats.v1`) and `MomentViewer` (Merge button).

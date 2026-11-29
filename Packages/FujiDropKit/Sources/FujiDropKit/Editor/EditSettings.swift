@@ -12,7 +12,8 @@ import Foundation
 ///   contrast kept), with a little global curve; adds Smart Contrast and Dehaze.
 /// - 3: scene masks (Sky, Greenery, Water) on one branch, noise reduction and burst stacks on
 ///   another; each app drops the other's fields, so neither should open the other's edits.
-/// - 4: both together. Bumped so either version-3 app leaves these edits alone.
+/// - 4: both together. Bumped so either version-3 app leaves these edits alone. (Some early
+///   version-4 edits carry a `stack` key from editor burst stacking, since removed: ignored.)
 public struct EditSettings: Codable, Equatable, Sendable {
     public static let currentVersion = 4
 
@@ -57,26 +58,6 @@ public struct EditSettings: Codable, Equatable, Sendable {
             self.color = color
             self.sharpness = sharpness
         }
-    }
-
-    /// A burst averaged into the picture (`StackPipeline`): the frames' camera keys
-    /// (camera/name-size, which name the stack's cached DNG) and file names, in time order, and
-    /// which of them is the edited photo (the others are aligned to it).
-    public struct Stack: Codable, Equatable, Sendable {
-        public var keys: [String]
-        public var names: [String]
-        public var reference: Int
-
-        public init(keys: [String], names: [String], reference: Int) {
-            self.keys = keys
-            self.names = names
-            self.reference = reference
-        }
-
-        /// Names the stack's cached files (`MergeCache` folder).
-        public var cacheKey: String { MergeCache.key(for: keys + ["reference \(reference)"]) }
-        /// File name of the stack's DNG and JPEG, without extension.
-        public var fileName: String { "\(names.indices.contains(reference) ? names[reference] : "burst")-stack" }
     }
 
     /// Normalized crop rectangle in the straightened image, origin top-left, 0…1.
@@ -180,11 +161,9 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var straighten: Double = 0
     public var crop: Crop = .full
 
-    /// Nil: Apple's defaults (edits from version 1; DNGs and stacks, which Core Image renders
-    /// without noise reduction or sharpening).
+    /// Nil: Apple's defaults (edits from version 1; DNGs, which Core Image renders without
+    /// noise reduction or sharpening).
     public var noise: Noise?
-    /// Nil: the photo's own RAW, one frame.
-    public var stack: Stack?
 
     public init() {}
 
@@ -195,12 +174,17 @@ public struct EditSettings: Codable, Equatable, Sendable {
         return s
     }
 
-    /// Whether the RAW decode (exposure, white balance, noise reduction, the stack's DNG) is
+    /// Decoded from an early version-4 edit made on a burst stack's DNG (editor stacking, since
+    /// removed): its brightness, white balance and noise were set for that DNG, not the RAF.
+    /// Never saved.
+    public var madeOnStack = false
+
+    /// Whether the RAW decode (exposure, white balance, noise reduction) is
     /// the same: a decode or an analysis made for one can be reused for the other.
     public func sameDecode(as other: EditSettings) -> Bool {
         baseExposure + exposure == other.baseExposure + other.exposure
             && temperature == other.temperature && tint == other.tint
-            && noise == other.noise && stack == other.stack
+            && noise == other.noise
     }
 
     // MARK: Coding
@@ -210,7 +194,11 @@ public struct EditSettings: Codable, Equatable, Sendable {
         case saturation, vibrance, straighten, crop, smartContrast, dehaze
         case peopleExposure, peopleContrast, skinWarmth, skinSaturation, skinHue
         case sky, greenery, water
-        case noise, stack
+        case noise
+    }
+
+    private enum RemovedKeys: String, CodingKey {
+        case stack
     }
 
     public init(from decoder: Decoder) throws {
@@ -239,7 +227,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         greenery = try c.decodeIfPresent(MaskAdjustments.self, forKey: .greenery) ?? MaskAdjustments()
         water = try c.decodeIfPresent(MaskAdjustments.self, forKey: .water) ?? MaskAdjustments()
         noise = try c.decodeIfPresent(Noise.self, forKey: .noise)
-        stack = try c.decodeIfPresent(Stack.self, forKey: .stack)
+        madeOnStack = try decoder.container(keyedBy: RemovedKeys.self).contains(.stack)
     }
 
     /// JSON for the Photos adjustment data.
@@ -255,22 +243,5 @@ public struct EditSettings: Codable, Equatable, Sendable {
             return nil
         }
         return s
-    }
-}
-
-extension EditSettings.Crop {
-    /// This crop moved to a picture of another size that shares its centre (a burst stack's
-    /// DNG against the RAF: the stack is trimmed to what every frame covers, LibRaw keeps a
-    /// few more border pixels), on the same pixels and at the same aspect, shrunk evenly if it
-    /// no longer fits. A full crop stays full.
-    public func moved(from a: CGSize, to b: CGSize) -> EditSettings.Crop {
-        guard !isFull, a != b, b.width > 0, b.height > 0 else { return self }
-        var w = width * a.width / b.width, h = height * a.height / b.height
-        let fit = min(1, 1 / w, 1 / h)
-        w *= fit
-        h *= fit
-        let cx = ((x + width / 2) * a.width + (b.width - a.width) / 2) / b.width
-        let cy = ((y + height / 2) * a.height + (b.height - a.height) / 2) / b.height
-        return EditSettings.Crop(x: min(max(cx - w / 2, 0), 1 - w), y: min(max(cy - h / 2, 0), 1 - h), width: w, height: h)
     }
 }

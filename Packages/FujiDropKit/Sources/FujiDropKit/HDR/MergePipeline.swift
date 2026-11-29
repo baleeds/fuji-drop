@@ -1,35 +1,67 @@
 import Foundation
 
-/// The whole HDR merge for a bracket: decode each RAF (LibRaw, one at a time), merge, write
-/// a linear DNG and a JPEG rendered from the merged data. Blocking and heavy (several
-/// seconds, several hundred MB): run it on a background queue.
-public enum HDRPipeline {
+/// The whole merge for a group of frames (bracket, burst, or both): decode each RAF (LibRaw,
+/// one at a time), merge (`FrameMerger`), write a linear DNG and a JPEG rendered from the merged
+/// data. Blocking and heavy (several seconds, about 100 MB per frame): run it on a background
+/// queue.
+public enum MergePipeline {
+    /// Frames beyond this aren't merged: each decoded X-T1 frame holds ~96 MB until the merge
+    /// is done. Six covers a burst of two three-frame brackets.
+    public static let maxFrames = 6
+
+    public enum MergeError: LocalizedError {
+        case tooManyFrames(Int)
+
+        public var errorDescription: String? {
+            if case .tooManyFrames(let n) = self { return "\(n) frames is more than the \(maxFrames) a merge can hold" }
+            return nil
+        }
+    }
+
     public struct Output: Sendable {
         public var dng: URL
         public var jpeg: URL
-        /// Log lines: timings and per-frame alignment and exposure.
+        public var framesUsed: Int
+        /// Light behind each pixel, in reference frames: √ of it is the noise reduction.
+        public var averageLight: Float
+        /// Range gained over one frame, in stops.
+        public var rangeStops: Float
+        /// Log lines: timings and per-frame alignment, exposure and agreement.
         public var report: [String]
+
+        /// "3 frames · noise ÷ 1.9 · +2 stops", for the merged frame's label.
+        public var summary: String {
+            var parts = ["\(framesUsed) frames", String(format: "noise ÷ %.1f", Double(averageLight).squareRoot())]
+            if rangeStops >= 0.5 { parts.append(String(format: "+%.0f stops", rangeStops.rounded())) }
+            return parts.joined(separator: " · ")
+        }
     }
 
     /// - Parameters:
-    ///   - raws: the bracket's RAFs, any order.
+    ///   - raws: the group's RAFs, any order, at most `maxFrames`.
+    ///   - reference: index of the frame the others are aligned to and checked against: it
+    ///     decides what moving things look like (`BracketFinder.referenceIndex` for the middle
+    ///     exposure).
     ///   - previews: each RAF's embedded camera JPEG (same order), if available. The reference
     ///     frame's sets the JPEG's brightness and the DNG's BaselineExposure, so the merge opens
-    ///     as bright as the camera showed the middle exposure (this also covers DR200/DR400).
-    ///   - name: file name without extension, e.g. `DSCF2729-HDR`.
-    public static func run(raws: [URL], previews: [URL?], name: String, into directory: URL,
+    ///     as bright as the camera showed that frame (this also covers DR200/DR400).
+    ///   - name: file name without extension, e.g. `DSCF2729-merged`.
+    public static func run(raws: [URL], reference: Int, previews: [URL?], name: String, into directory: URL,
                            progress: (String) -> Void = { _ in }) throws -> Output {
+        guard raws.count >= 2, raws.indices.contains(reference) else { throw FrameMerger.MergeError.notEnoughFrames }
+        guard raws.count <= maxFrames else { throw MergeError.tooManyFrames(raws.count) }
         var laps = Laps()
-
-        var frames = try XTransDecoder.decode(raws, progress: progress, laps: &laps)
-        let exposures = frames.compactMap(\.exposure)
-        guard exposures.count == frames.count else { throw HDRMerger.MergeError.missingExposure }
-        let reference = BracketFinder.referenceIndex(exposures)
+        // Decode one after another: each needs a few hundred MB while running.
+        var frames: [XTransImage] = []
+        for (i, raw) in raws.enumerated() {
+            progress("Decoding \(i + 1) of \(raws.count)")
+            frames.append(try XTransDecoder.decode(raw))
+            laps.lap("Decoded \(raw.lastPathComponent)")
+        }
 
         progress("Merging")
-        let merged = try HDRMerger.merge(frames, reference: reference)
-        frames = [] // free the decoded frames before writing
-        laps.lap("Merged \(raws.count) frames (reference \(raws[reference].lastPathComponent))")
+        let merged = try FrameMerger.merge(&frames, reference: reference) // empties `frames`
+        laps.lap("Merged \(merged.framesUsed) of \(raws.count) frames (reference \(raws[reference].lastPathComponent))")
 
         progress("Writing DNG and JPEG")
         let camera = previews.indices.contains(reference)
@@ -40,20 +72,7 @@ public enum HDRPipeline {
                                            fallbackBaseline: Double(log2(merged.scale)), metadataFrom: raws[reference],
                                            name: name, into: directory, compression: .none)
         laps.lap("Wrote JPEG and DNG (\(files.report))")
-        return Output(dng: files.dng, jpeg: files.jpeg, report: merged.report + laps.lines)
-    }
-}
-
-extension XTransDecoder {
-    /// Decodes RAFs one after another (each needs a few hundred MB while running), for merges
-    /// and stacks.
-    static func decode(_ raws: [URL], progress: (String) -> Void, laps: inout Laps) throws -> [XTransImage] {
-        var frames: [XTransImage] = []
-        for (i, raw) in raws.enumerated() {
-            progress("Decoding \(i + 1) of \(raws.count)")
-            frames.append(try decode(raw))
-            laps.lap("Decoded \(raw.lastPathComponent)")
-        }
-        return frames
+        return Output(dng: files.dng, jpeg: files.jpeg, framesUsed: merged.framesUsed, averageLight: merged.averageLight,
+                      rangeStops: merged.rangeStops, report: merged.report + laps.lines)
     }
 }

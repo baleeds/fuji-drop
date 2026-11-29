@@ -39,7 +39,7 @@ final class ImportModel: ObservableObject {
         var error: String?
         /// Exposure settings from the preview's EXIF, for finding brackets.
         var exposure: Exposure?
-        /// A merged HDR frame: the bracket's frame ids, in time order. Nil for camera frames.
+        /// A merged frame: the group's frame ids, in time order. Nil for camera frames.
         /// Its `raw` is the first frame's file (only for its size); it's never read from the
         /// camera, and its "RAW" is the merged DNG (`rawURL`).
         var mergedFrom: [String]?
@@ -51,13 +51,13 @@ final class ImportModel: ObservableObject {
 
         /// `Shot.key` for a camera file: `X-T1/DSCF1234-33554432`.
         static func key(camera: String, name: String, size: Int64) -> String { "\(camera)/\(name)-\(size)" }
-        /// `Shot.key` for a merged HDR frame.
+        /// `Shot.key` for a merged frame.
         static func mergeKey(camera: String, merge: String) -> String { "\(camera)/merge-\(merge)" }
-        /// The file name back from a key ("HDR" for a merge), for saves made before
+        /// The file name back from a key ("Merged" for a merge), for saves made before
         /// `KeeperRecord` kept it.
         static func name(fromKey key: String) -> String {
             let file = key.split(separator: "/").last.map(String.init) ?? key
-            if file.hasPrefix("merge-") { return "HDR" }
+            if file.hasPrefix("merge-") { return "Merged" }
             guard let dash = file.lastIndex(of: "-") else { return file }
             return String(file[..<dash])
         }
@@ -111,7 +111,7 @@ final class ImportModel: ObservableObject {
     /// The session's camera. Kept while unplugged; changes when the session ends (nil) or a
     /// different camera replaces it, which is when views return to the root.
     @Published private(set) var cameraID: String?
-    /// The session's body: decides whether DNG saves and HDR merges are offered.
+    /// The session's body: decides whether DNG saves and Merge are offered.
     var fujiCamera: FujiCamera { FujiCamera(name: cameraID) }
     private var cameraObservation: AnyCancellable?
 
@@ -163,11 +163,14 @@ final class ImportModel: ObservableObject {
             .flatMap { try? JSONDecoder().decode(MomentGrouper.self, from: $0) } ?? MomentGrouper()
     }
     /// Exposure brackets of the selected day (frame ids in time order), and each frame's.
-    @Published private(set) var brackets: [[String]] = []
+    private(set) var brackets: [[String]] = []
     private var bracketOf: [String: Int] = [:]
-    let bracketFinder = BracketFinder()
-    let burstFinder = BurstFinder()
-    /// HDR merges running or failed, by merge key (see `mergeKey`).
+    /// What Merge works on: brackets, bursts and runs of them (at most six frames), and each
+    /// frame's.
+    private(set) var groups: [[String]] = []
+    private var groupOf: [String: Int] = [:]
+    let mergeGroups = MergeGroups()
+    /// Merges running or failed, by merge key (see `mergeKey`).
     @Published private(set) var merging: [String: MergeState] = [:]
     private var mergeTasks: [String: Task<MergeCache.Entry?, Never>] = [:]
     private let mergeCache = MergeCache()
@@ -176,7 +179,7 @@ final class ImportModel: ObservableObject {
     /// bracket (`mergeLookups`); cleared after pruning so the lookups run again.
     private var mergeEntries: [String: MergeCache.Entry] = [:]
     private var mergeLookups: Set<String> = []
-    /// Brackets merged at some point, by merge key, so their HDR frame shows (and is rebuilt
+    /// Groups merged at some point, by merge key, so their merged frame shows (and is rebuilt
     /// if the cache was pruned) whenever the day is open.
     private var knownMerges = Set(UserDefaults.standard.stringArray(forKey: ImportModel.mergesKey) ?? [])
     private static let mergesKey = "merges.v1"
@@ -204,6 +207,12 @@ final class ImportModel: ObservableObject {
     init() {
         pruneCache()
         clearRawCache() // left over from a previous session
+        // Editor burst stacks (removed: Merge does both now) kept their DNGs here.
+        Task.detached(priority: .utility) {
+            let stacks = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("Stacks", isDirectory: true)
+            try? FileManager.default.removeItem(at: stacks)
+        }
         // The model drives its own connection state from the camera session.
         cameraObservation = camera.$catalogComplete
             .removeDuplicates()
@@ -302,7 +311,7 @@ final class ImportModel: ObservableObject {
         days = []; selectedDayID = nil; shots = [:]; order = []; moments = []
         previewStart = nil; distanceCache = [:]
         scoreQueue = []; urgentScores = []
-        brackets = []; bracketOf = [:]
+        brackets = []; bracketOf = [:]; groups = []; groupOf = [:]
         mergeTasks.values.forEach { $0.cancel() }
         mergeTasks = [:]; merging = [:]
         mergeEntries = [:]; mergeLookups = []
@@ -560,7 +569,7 @@ final class ImportModel: ObservableObject {
         if urgentScores == Set(ids) { urgentScores = [] }
     }
 
-    /// Whether a frame is still waiting to be scored (merged HDR frames never are).
+    /// Whether a frame is still waiting to be scored (merged frames never are).
     private func isScoring(_ id: String) -> Bool {
         guard let shot = shots[id] else { return false }
         return shot.score == nil && shot.isRankable && !shot.isMerged
@@ -570,7 +579,7 @@ final class ImportModel: ObservableObject {
     enum FaceStatus {
         case pending
         case measured([FaceBox])
-        /// Never measured: a merged HDR frame, or scoring failed.
+        /// Never measured: a merged frame, or scoring failed.
         case unavailable
     }
 
@@ -770,15 +779,22 @@ final class ImportModel: ObservableObject {
             .group(items, date: { $0.1 }, distance: { [self] a, b in distance(a.0, b.0) })
             .map { $0.map { $0.0.id } }
 
-        // Brackets, kept within one moment, each followed by its HDR frame once merged.
-        let ranges = bracketFinder.find(items, date: { $0.0.date }, exposure: { $0.0.exposure },
-                                        distance: { [self] a, b in distance(a.0, b.0) })
-        let found = ranges.map { r in items[r].map { $0.0.id } }
-        if found != brackets { brackets = found }
+        // Brackets (for ranking) and merge groups (brackets, bursts and runs of them), groups
+        // kept within one moment, each followed by its merged frame once merged.
+        let date = { (item: (Shot, Date)) in item.0.date }, exposure = { (item: (Shot, Date)) in item.0.exposure }
+        let similarity = { [self] (a: (Shot, Date), b: (Shot, Date)) in self.distance(a.0, b.0) }
+        let found = mergeGroups.find(items, date: date, exposure: exposure, distance: similarity)
+        brackets = found.brackets.map { r in items[r].map { $0.0.id } }
         bracketOf = [:]
-        for (i, ids) in found.enumerated() { for id in ids { bracketOf[id] = i } }
-        grouped = BracketFinder.keepTogether(grouped, brackets: found)
-        for ids in found where knownMerges.contains(mergeKey(ids)) {
+        for (i, ids) in brackets.enumerated() { for id in ids { bracketOf[id] = i } }
+        groups = found.groups.map { r in items[r].map { $0.0.id } }
+        groupOf = [:]
+        for (i, ids) in groups.enumerated() { for id in ids { groupOf[id] = i } }
+        grouped = BracketFinder.keepTogether(grouped, brackets: groups)
+        // Merged groups, and brackets merged before groups existed whose bracket is now part of
+        // a bigger group (their merged frame and any pending save keep the bracket's key).
+        let earlier = brackets.filter { !groups.contains($0) && knownMerges.contains(mergeKey($0)) }
+        for ids in groups.filter({ knownMerges.contains(mergeKey($0)) }) + earlier {
             let merged = addMergedShot(ids)
             if let m = grouped.firstIndex(where: { $0.contains(ids.last!) }),
                let i = grouped[m].firstIndex(of: ids.last!) {
@@ -788,17 +804,7 @@ final class ImportModel: ObservableObject {
         moments = grouped
     }
 
-    // MARK: Brackets and HDR merges
-
-    /// The burst around a frame, for stacking in the editor: frame ids in time order (the frame
-    /// among them), from its moment, leaving out brackets and merged frames. Nil if none.
-    func burst(around id: String) -> [String]? {
-        guard let moment = moments.first(where: { $0.contains(id) }) else { return nil }
-        let items = moment.compactMap { shots[$0] }.filter { !$0.isMerged && bracketOf[$0.id] == nil }
-        guard let target = items.firstIndex(where: { $0.id == id }) else { return nil }
-        return burstFinder.frames(around: target, in: items, date: { $0.date }, exposure: { $0.exposure },
-                                  distance: { [self] a, b in distance(a, b) })?.map { items[$0].id }
-    }
+    // MARK: Brackets, groups and merges
 
     /// The bracket a frame belongs to (frame ids in time order), if any.
     func bracket(of id: String) -> [String]? {
@@ -806,24 +812,39 @@ final class ImportModel: ObservableObject {
         return bracketOf[id].map { brackets[$0] }
     }
 
-    /// Stable key of a bracket's merge: its frames' exact files.
+    /// The merge group a frame belongs to (frame ids in time order), if any; a merged frame's
+    /// is its sources.
+    func group(of id: String) -> [String]? {
+        if let sources = shots[id]?.mergedFrom { return sources }
+        return groupOf[id].map { groups[$0] }
+    }
+
+    /// Stable key of a group's merge: its frames' exact files.
     func mergeKey(_ ids: [String]) -> String {
         MergeCache.key(for: ids.map { shots[$0]?.key ?? $0 })
     }
 
-    /// The merged frame's id for a bracket, e.g. `DSCF2729-HDR`.
-    func mergedID(_ ids: [String]) -> String { "\(ids.first ?? "")-HDR" }
+    /// The merged frame's id for a group, e.g. `DSCF2729-merged`; `-HDR` for a bracket merged
+    /// before groups existed that's now inside a bigger group (as it was named then).
+    func mergedID(_ ids: [String]) -> String { "\(ids.first ?? "")-\(groups.contains(ids) ? "merged" : "HDR")" }
 
     func isMerged(_ ids: [String]) -> Bool { knownMerges.contains(mergeKey(ids)) }
 
-    /// The reference (middle exposure) frame of a bracket.
+    /// The reference frame of a bracket or group: the middle exposure of its bracket (the one
+    /// around the group's middle frame, for a burst of brackets), else the middle frame in time
+    /// (a burst). The others are aligned to it, and it shows wherever something moved.
     func referenceFrame(_ ids: [String]) -> String? {
-        let exposures = ids.compactMap { shots[$0]?.exposure }
-        guard exposures.count == ids.count, !ids.isEmpty else { return ids.first }
-        return ids[BracketFinder.referenceIndex(exposures)]
+        guard !ids.isEmpty else { return nil }
+        let middle = ids[ids.count / 2]
+        let inside = brackets.filter { b in b.allSatisfy(ids.contains) }
+        if let bracket = inside.first(where: { $0.contains(middle) }) ?? inside.first {
+            let exposures = bracket.compactMap { shots[$0]?.exposure }
+            if exposures.count == bracket.count { return bracket[BracketFinder.referenceIndex(exposures)] }
+        }
+        return middle
     }
 
-    /// Adds (or refreshes) the synthetic HDR frame for a merged bracket and returns its id.
+    /// Adds (or refreshes) the synthetic merged frame for a merged group and returns its id.
     @discardableResult
     private func addMergedShot(_ ids: [String]) -> String {
         let id = mergedID(ids)
@@ -860,7 +881,7 @@ final class ImportModel: ObservableObject {
 
     /// Finds a finished merge on disk off the main actor (once per bracket), then shows it.
     /// If it's gone (pruned, iOS cleared the cache, or made by an older version of the merge),
-    /// the HDR frame is shown dimmed with Merge again: merges are never started automatically.
+    /// the merged frame is shown dimmed with Merge again: merges are never started automatically.
     private func lookUpMerge(_ ids: [String]) {
         let key = mergeKey(ids), name = mergedID(ids), cache = mergeCache
         guard mergeLookups.insert(key).inserted else { return }
@@ -870,7 +891,7 @@ final class ImportModel: ObservableObject {
                 if order.contains(ids[0]) { regroup() }
             } else if mergeTasks[key] == nil, let shot = shots[name], shot.mergedFrom != nil {
                 update(name, key: shot.key) { $0.mergeMissing = true }
-                camera.record("HDR \(name): merged files were cleared from storage; tap Merge again to rebuild.")
+                camera.record("Merge \(name): merged files were cleared from storage; tap Merge again to rebuild.")
             }
         }
     }
@@ -884,9 +905,9 @@ final class ImportModel: ObservableObject {
 
     /// Merges a bracket: the Merge and Merge again buttons, and nothing else (a merge is a
     /// minute or more of full CPU on the phone). Progress and failures are in `merging`;
-    /// when done the HDR frame appears in its moment.
+    /// when done the merged frame appears in its moment.
     func merge(_ ids: [String]) {
-        camera.record("HDR \(mergedID(ids)): merge requested.")
+        camera.record("Merge \(mergedID(ids)): requested.")
         Task { _ = await mergedEntry(ids, mergingIfMissing: true) }
     }
 
@@ -917,7 +938,7 @@ final class ImportModel: ObservableObject {
         let started = Date()
         func fail(_ reason: String) -> MergeCache.Entry? {
             merging[key] = .failed(reason)
-            camera.record("HDR \(name) failed: \(reason)")
+            camera.record("Merge \(name) failed: \(reason)")
             return nil
         }
         // Work from hard links in our own folder: the RAF cache keeps only a few files and
@@ -946,8 +967,12 @@ final class ImportModel: ObservableObject {
                 if case .running = self?.merging[key] { self?.merging[key] = .running(step) }
             }
         }
-        let result = await Background.raw { () -> Result<HDRPipeline.Output, Error> in
-            Result { try HDRPipeline.run(raws: sources, previews: previews, name: name, into: folder, progress: report) }
+        let reference = referenceFrame(ids).flatMap { ids.firstIndex(of: $0) } ?? 0
+        let result = await Background.raw { () -> Result<MergePipeline.Output, Error> in
+            Result {
+                try MergePipeline.run(raws: sources, reference: reference, previews: previews, name: name, into: folder,
+                                      progress: report)
+            }
         }
         switch result {
         case .failure(let error):
@@ -955,8 +980,9 @@ final class ImportModel: ObservableObject {
             return fail(error.localizedDescription)
         case .success(let output):
             merging[key] = nil
-            output.report.forEach { camera.record("HDR \(name): \($0)") }
-            camera.record(String(format: "HDR %@: done in %.1f s", name, Date().timeIntervalSince(started)))
+            output.report.forEach { camera.record("Merge \(name): \($0)") }
+            camera.record(String(format: "Merge %@: %@, done in %.1f s", name, output.summary,
+                                 Date().timeIntervalSince(started)))
             knownMerges.insert(key)
             UserDefaults.standard.set(Array(knownMerges), forKey: Self.mergesKey)
             let entry = MergeCache.Entry(dng: output.dng, jpeg: output.jpeg)
@@ -983,16 +1009,18 @@ final class ImportModel: ObservableObject {
     }
 
     /// The moment as it is now: a viewer keeps the ids it was opened with, but merging adds
-    /// an HDR frame (and regrouping may change it). Falls back to `ids`.
+    /// a merged frame (and regrouping may change it). Falls back to `ids`.
     func liveMoment(_ ids: [String]) -> [String] {
         guard let first = ids.first else { return ids }
         return moments.first { $0.contains(first) } ?? ids
     }
 
-    /// "HDR" for a moment with a merged frame, "Bracket" for one with an unmerged bracket.
+    /// "Merged" for a moment with a merged frame, "Bracket" or "Burst" for one with a group to
+    /// merge.
     func bracketLabel(of ids: [String]) -> String? {
-        if ids.contains(where: { shots[$0]?.isMerged == true }) { return "HDR" }
-        return ids.contains { bracketOf[$0] != nil } ? "Bracket" : nil
+        if ids.contains(where: { shots[$0]?.isMerged == true }) { return "Merged" }
+        if ids.contains(where: { bracketOf[$0] != nil }) { return "Bracket" }
+        return ids.contains { groupOf[$0] != nil } ? "Burst" : nil
     }
 
     /// A moment's label: its time, or the first file name for undated shots.
@@ -1168,7 +1196,7 @@ final class ImportModel: ObservableObject {
 
 /// What the Library knows about a kept photo besides its Photos asset (`keepers.v1`).
 struct KeeperRecord: Codable, Equatable {
-    /// The camera's file name, e.g. DSCF3650 (or DSCF2729-HDR for a merge).
+    /// The camera's file name, e.g. DSCF3650 (or DSCF2729-merged for a merge).
     var name: String
     /// When it was taken (the camera's clock).
     var date: Date?

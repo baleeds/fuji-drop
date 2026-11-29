@@ -43,7 +43,7 @@ struct TuningView: View {
                     } header: {
                         Text("Saving")
                     } footer: {
-                        Text("Saves the camera's RAF with a JPEG. DNG saving and HDR merges need an X-Trans sensor, which the \(camera.model) doesn't have.")
+                        Text("Saves the camera's RAF with a JPEG. DNG saving and Merge need an X-Trans sensor, which the \(camera.model) doesn't have.")
                     }
                 }
                 Section {

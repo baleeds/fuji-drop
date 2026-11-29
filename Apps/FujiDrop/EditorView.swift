@@ -11,10 +11,8 @@ struct EditorView: View {
     @State private var confirmDiscard = false
     @State private var confirmRevert = false
 
-    /// - Parameter burst: frames from the camera that Noise › Stack can average with this photo.
-    init(assetID: String, name: String, reference: URL?, burst: EditorModel.BurstSource? = nil,
-         log: @escaping (String) -> Void) {
-        _model = StateObject(wrappedValue: EditorModel(assetID: assetID, name: name, reference: reference, burst: burst, log: log))
+    init(assetID: String, name: String, reference: URL?, log: @escaping (String) -> Void) {
+        _model = StateObject(wrappedValue: EditorModel(assetID: assetID, name: name, reference: reference, log: log))
     }
 
     var body: some View {
@@ -29,8 +27,7 @@ struct EditorView: View {
         }
         .preferredColorScheme(.dark)
         .task { await model.load() }
-        .onDisappear { model.cancelStack() }
-        .interactiveDismissDisabled(model.hasChanges || model.phase == .saving || model.isStacking)
+        .interactiveDismissDisabled(model.hasChanges || model.phase == .saving)
         .confirmationDialog("Discard your changes?", isPresented: $confirmDiscard, titleVisibility: .visible) {
             Button("Discard Changes", role: .destructive) { dismiss() }
         }
@@ -148,7 +145,7 @@ struct EditorView: View {
                     Task { if await model.save() { dismiss() } }
                 }
                 .bold()
-                .disabled((!model.hasChanges && !model.wasEdited) || model.isStacking)
+                .disabled(!model.hasChanges && !model.wasEdited)
             }
         }
     }
@@ -445,8 +442,7 @@ private struct MaskSliders: View {
     }
 }
 
-/// Apple's noise reduction and sharpening (RAFs, starting from values tuned for the ISO), and
-/// stacking the burst the photo belongs to.
+/// Apple's noise reduction and sharpening (RAFs, starting from values tuned for the ISO).
 private struct NoiseControls: View {
     @ObservedObject var model: EditorModel
 
@@ -461,13 +457,12 @@ private struct NoiseControls: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 2)
-            } else if model.settings.stack == nil {
-                Text("This RAW is a DNG: Core Image has no noise reduction for it.")
+            } else {
+                Text("This RAW is a DNG: Core Image has no noise reduction for it. A merged photo's noise was already averaged out by Merge.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            stackRow.padding(.top, 8)
         }
         .padding(.top, 4)
     }
@@ -486,60 +481,6 @@ private struct NoiseControls: View {
                 n[keyPath: path] = $0
                 model.settings.noise = n
             }), range: 0...1, defaultValue: tuned[keyPath: path], model: model)
-    }
-
-    @ViewBuilder private var stackRow: some View {
-        switch model.stackState {
-        case .running(let step):
-            HStack(spacing: 8) {
-                ProgressView()
-                Text(step).font(.subheadline)
-                Spacer()
-                Button("Cancel") { model.cancelStack() }
-                    .font(.subheadline)
-                    .buttonStyle(.bordered)
-                    .tint(.gray)
-            }
-        case .failed(let reason):
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Couldn't stack: \(reason)").font(.caption).foregroundStyle(.red)
-                stackButton
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        case .idle:
-            if model.settings.stack != nil {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Stacked").font(.subheadline.bold())
-                        Text(model.stackSummary ?? "\(model.settings.stack?.names.count ?? 0) frames")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button("Use Single Frame") { model.useSingleFrame() }
-                        .font(.subheadline)
-                        .buttonStyle(.bordered)
-                        .tint(.gray)
-                }
-            } else if model.burst != nil {
-                VStack(alignment: .leading, spacing: 6) {
-                    stackButton
-                    Text("Averages the burst where nothing moved, for less noise without smearing. "
-                         + "Downloads the frames' RAWs and takes about half a minute.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-    }
-
-    private var stackButton: some View {
-        Button {
-            model.stackBurst()
-        } label: {
-            Label("Stack Burst (\(model.burst?.stack.names.count ?? 0) frames)", systemImage: "square.stack.3d.down.right")
-                .font(.subheadline)
-        }
-        .buttonStyle(.bordered)
     }
 }
 

@@ -46,27 +46,26 @@ final class EditSettingsTests: XCTestCase {
         XCTAssertFalse(a.sameDecode(as: b))
     }
 
-    func testNoiseAndStackRoundTrip() throws {
+    func testNoiseRoundTrips() throws {
         var s = EditSettings()
         s.noise = .init(luminance: 0.4, color: 0.7, sharpness: 0.6)
-        s.stack = .init(keys: ["X-T1/DSCF1-1", "X-T1/DSCF2-2"], names: ["DSCF1", "DSCF2"], reference: 1)
-        let decoded = EditSettings.decode(try s.encoded())
-        XCTAssertEqual(decoded, s)
-        XCTAssertEqual(decoded?.stack?.fileName, "DSCF2-stack")
+        XCTAssertEqual(EditSettings.decode(try s.encoded()), s)
     }
 
     /// Version 1 edits had no noise settings: they keep Apple's defaults.
-    func testVersionOneHasNoNoiseOrStack() {
-        let s = EditSettings.decode(Data(#"{"version":1,"exposure":0.5}"#.utf8))
-        XCTAssertNil(s?.noise)
-        XCTAssertNil(s?.stack)
+    func testVersionOneHasNoNoise() {
+        XCTAssertNil(EditSettings.decode(Data(#"{"version":1,"exposure":0.5}"#.utf8))?.noise)
     }
 
-    func testStackCacheKeyDependsOnReference() {
-        let a = EditSettings.Stack(keys: ["a", "b", "c"], names: ["A", "B", "C"], reference: 0)
-        var b = a
-        b.reference = 1
-        XCTAssertNotEqual(a.cacheKey, b.cacheKey)
+    /// Early version-4 edits from editor burst stacking (removed) still open, flagged so the
+    /// editor can reset what was set for the stack's DNG; the flag is never saved.
+    func testOldStackKeyIsFlagged() throws {
+        let json = #"{"version":4,"exposure":0.5,"stack":{"keys":["a","b"],"names":["A","B"],"reference":0}}"#
+        let s = try XCTUnwrap(EditSettings.decode(Data(json.utf8)))
+        XCTAssertEqual(s.exposure, 0.5)
+        XCTAssertTrue(s.madeOnStack)
+        XCTAssertFalse(try XCTUnwrap(EditSettings.decode(try s.encoded())).madeOnStack)
+        XCTAssertFalse(EditSettings().madeOnStack)
     }
 
     func testNoiseIsADecodeChange() {
@@ -325,7 +324,7 @@ final class EditorStage23Tests: XCTestCase {
         XCTAssertEqual(ToneCurve(old).value(at: 0.25), 0.35, accuracy: 1e-9)
         old.version = 2
         XCTAssertEqual(ToneCurve(old).value(at: 0.25), 0.25 + 0.10 * ToneCurve.globalShare, accuracy: 1e-9)
-        XCTAssertEqual(EditSettings().version, 4) // 4: scene masks with noise and stacks; still local tone
+        XCTAssertEqual(EditSettings().version, 4) // 4: scene masks with noise; still local tone
         XCTAssertTrue(EditSettings().usesLocalTone)
         XCTAssertEqual(EditSettings.decode(Data(#"{"version":2,"dehaze":0.5}"#.utf8))?.dehaze, 0.5)
     }
@@ -471,31 +470,5 @@ final class PeopleTests: XCTestCase {
         let plain = EditRendererTests().leftMean(try EditRenderer.render(src, settings: EditSettings()))
         let edited = EditRendererTests().leftMean(try EditRenderer.render(src, settings: s))
         XCTAssertEqual(edited.y, plain.y, accuracy: plain.y * 0.01)
-    }
-}
-
-final class CropMoveTests: XCTestCase {
-    /// RAF 6000×4000 against a stack trimmed by 40 px a side: the crop keeps its pixels.
-    func testKeepsPixelsAndAspect() {
-        let raf = CGSize(width: 6000, height: 4000), stack = CGSize(width: 5920, height: 3920)
-        let c = EditSettings.Crop(x: 0.25, y: 0.25, width: 0.5, height: 0.5) // 3000×2000 px, centred
-        let m = c.moved(from: raf, to: stack)
-        XCTAssertEqual(m.width * stack.width, 3000, accuracy: 0.01)
-        XCTAssertEqual(m.height * stack.height, 2000, accuracy: 0.01)
-        XCTAssertEqual(m.x + m.width / 2, 0.5, accuracy: 1e-9)
-        // And back again.
-        let back = m.moved(from: stack, to: raf)
-        XCTAssertEqual(back.x, c.x, accuracy: 1e-9)
-        XCTAssertEqual(back.width, c.width, accuracy: 1e-9)
-    }
-
-    func testShrinksEvenlyWhenTooBigAndKeepsFull() {
-        let raf = CGSize(width: 6000, height: 4000), stack = CGSize(width: 5920, height: 3920)
-        let c = EditSettings.Crop(x: 0, y: 0.1, width: 1, height: 0.75) // 6000×3000, 2:1
-        let m = c.moved(from: raf, to: stack)
-        XCTAssertLessThanOrEqual(m.x + m.width, 1 + 1e-9)
-        XCTAssertEqual(m.width * stack.width / (m.height * stack.height), 2, accuracy: 1e-6)
-        let full = EditSettings.Crop(x: 0, y: 0, width: 1, height: 1)
-        XCTAssertEqual(full.moved(from: raf, to: stack), full)
     }
 }

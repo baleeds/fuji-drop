@@ -9,8 +9,9 @@ enum SaveFormat: String {
     case raf
     /// A linear DNG from LibRaw (sharper detail, less false colour), with a JPEG from the same decode.
     case dng
-    /// A merged HDR frame (always DNG); recorded, never chosen in Settings.
-    case hdr
+    /// A merged frame (always DNG); recorded, never chosen in Settings. Stored as "hdr", its
+    /// name before merges also averaged bursts.
+    case merged = "hdr"
 
     static let key = "saveFormat"
     static let keepRAFKey = "keepRAF"
@@ -29,7 +30,7 @@ enum SaveFormat: String {
 
 /// Saves selections to Photos one at a time in the background: get the RAF (shared with
 /// compare's cache), render a full-size JPEG on the phone, then save both as one RAW+JPEG
-/// asset with the RAF as the editing base. A merged HDR frame saves its DNG and the JPEG the
+/// asset with the RAF as the editing base. A merged frame saves its DNG and the JPEG the
 /// merge rendered the same way (the DNG is the editing base). About 3 s per pick; less if compare already
 /// downloaded and decoded the RAF. The next pick's RAF downloads while this one renders.
 ///
@@ -284,9 +285,9 @@ final class SaveQueue: ObservableObject {
         // The pair to save: a JPEG and its RAW (RAF or DNG).
         let jpeg: URL, raw: URL, format: SaveFormat
         if let sources = shot.mergedFrom {
-            // A merged HDR frame: its DNG and the JPEG the merge rendered.
+            // A merged frame: its DNG and the JPEG the merge rendered.
             guard let entry = await model.mergedEntry(sources) else { throw SaveError.needsMerge }
-            (jpeg, raw, format) = (try local(entry.jpeg), try local(entry.dng), .hdr)
+            (jpeg, raw, format) = (try local(entry.jpeg), try local(entry.dng), .merged)
         } else if SaveFormat.current == .dng, model.fujiCamera.supportsXTransProcessing {
             // LibRaw decode → linear DNG + a JPEG from the same pixels.
             let rafLink = try local(cached)

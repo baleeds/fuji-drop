@@ -12,8 +12,9 @@ import UIKit
 /// them. Single-frame moments have no
 /// filmstrip or compare.
 ///
-/// A moment with an exposure bracket offers Merge: the bracket's RAFs are merged into an HDR
-/// frame (a linear DNG), which then joins the moment and is shown.
+/// A moment with a group (an exposure bracket, a burst, or both) offers Merge: the group's RAFs
+/// are merged into one frame with less noise and more range (a linear DNG), which then joins the
+/// moment and is shown.
 struct MomentViewer: View {
     @ObservedObject var model: ImportModel
     let ids: [String]
@@ -26,16 +27,16 @@ struct MomentViewer: View {
     /// The second pane while comparing; nil when not comparing.
     @State private var challenger: String?
     @State private var group = ZoomGroup()
-    /// The HDR frame to show once the merge started here finishes.
+    /// The merged frame to show once the merge started here finishes.
     @State private var awaitedMerge: String?
-    /// The bracket shown in the Merge sheet before merging.
-    @State private var confirming: BracketRef?
+    /// The group shown in the Merge sheet before merging.
+    @State private var confirming: GroupRef?
     /// The saved photo open in the editor.
     @State private var editing: EditRef?
 
     var body: some View {
         // Only the frames still on the card (after reconnecting, some may be gone), as the
-        // moment is now (a merge adds its HDR frame).
+        // moment is now (a merge adds its merged frame).
         let frames = model.onCard(model.liveMoment(ids))
         Group {
             if frames.isEmpty { NotOnCardView() } else { viewer(frames) }
@@ -74,7 +75,7 @@ struct MomentViewer: View {
                 }
             }
         }
-        .overlay(alignment: .top) { mergeStatus(bracket(ids, shown: shown)) }
+        .overlay(alignment: .top) { mergeStatus(group(ids, shown: shown)) }
         .onChange(of: ids) {
             if let awaitedMerge, ids.contains(awaitedMerge) {
                 current = awaitedMerge
@@ -90,8 +91,7 @@ struct MomentViewer: View {
             .presentationDetents([.height(330)])
         }
         .fullScreenCover(item: $editing) { ref in
-            EditorView(assetID: ref.assetID, name: ref.name, reference: ref.reference,
-                       burst: burstSource(for: ref.name)) { model.camera.record($0) }
+            EditorView(assetID: ref.assetID, name: ref.name, reference: ref.reference) { model.camera.record($0) }
         }
         .background(.black)
         .navigationTitle(title(ids, shown: shown, other: other))
@@ -108,15 +108,15 @@ struct MomentViewer: View {
                 .accessibilityHint("Edits the saved photo, with scopes")
             }
             if model.fujiCamera.supportsXTransProcessing,
-               let bracket = bracket(ids, shown: shown), !model.isMerged(bracket),
-               model.merging[model.mergeKey(bracket)] == nil {
+               let group = group(ids, shown: shown), !model.isMerged(group),
+               model.merging[model.mergeKey(group)] == nil {
                 Button {
-                    confirming = BracketRef(ids: bracket)
+                    confirming = GroupRef(ids: group)
                 } label: {
                     Label("Merge", systemImage: "square.3.layers.3d")
                         .labelStyle(.titleAndIcon)
                 }
-                .accessibilityHint("Shows the exposure bracket to merge into one HDR photo")
+                .accessibilityHint("Shows the frames to merge into one photo with less noise and more range")
             }
             if ids.count > 1 {
                 Button {
@@ -146,33 +146,33 @@ struct MomentViewer: View {
         }
     }
 
-    /// The bracket Merge acts on: the shown frame's, else the moment's first one not merged.
-    private func bracket(_ ids: [String], shown: String) -> [String]? {
-        if let b = model.bracket(of: shown) { return b }
-        return ids.lazy.compactMap { model.bracket(of: $0) }.first { !model.isMerged($0) }
+    /// The group Merge acts on: the shown frame's, else the moment's first one not merged.
+    private func group(_ ids: [String], shown: String) -> [String]? {
+        if let g = model.group(of: shown) { return g }
+        return ids.lazy.compactMap { model.group(of: $0) }.first { !model.isMerged($0) }
     }
 
-    /// Merges the bracket and shows its HDR frame once it's done.
-    private func startMerge(_ bracket: [String]) {
-        awaitedMerge = model.mergedID(bracket)
-        model.merge(bracket)
+    /// Merges the group and shows its merged frame once it's done.
+    private func startMerge(_ group: [String]) {
+        awaitedMerge = model.mergedID(group)
+        model.merge(group)
     }
 
     /// Merge progress or failure (with Retry) over the top of the viewer.
-    @ViewBuilder private func mergeStatus(_ bracket: [String]?) -> some View {
-        if let bracket {
-            switch model.merging[model.mergeKey(bracket)] {
+    @ViewBuilder private func mergeStatus(_ group: [String]?) -> some View {
+        if let group {
+            switch model.merging[model.mergeKey(group)] {
             case .running(let step):
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small).tint(.white)
-                    Text("HDR · \(step)")
+                    Text("Merge · \(step)")
                 }
                 .font(.caption.weight(.semibold))
                 .photoCapsule()
             case .failed(let reason):
                 HStack(spacing: 8) {
                     Label("Merge failed: \(reason)", systemImage: "exclamationmark.triangle.fill")
-                    Button("Retry") { startMerge(bracket) }
+                    Button("Retry") { startMerge(group) }
                     .bold()
                 }
                 .font(.caption.weight(.semibold))
@@ -207,15 +207,6 @@ struct MomentViewer: View {
     }
 
 
-    /// The burst around the edited frame, for Noise › Stack. Only X-Trans bodies: the stack
-    /// decodes with LibRaw like HDR merges.
-    private func burstSource(for id: String) -> EditorModel.BurstSource? {
-        guard model.fujiCamera.supportsXTransProcessing, let ids = model.burst(around: id),
-              let reference = ids.firstIndex(of: id) else { return nil }
-        let model = self.model
-        let stack = EditSettings.Stack(keys: ids.map { model.shots[$0]?.key ?? $0 }, names: ids, reference: reference)
-        return EditorModel.BurstSource(stack: stack, preview: model.shots[id]?.previewURL, rawURL: { await model.rawURL($0) })
-    }
     private func title(_ ids: [String], shown: String, other: String?) -> String {
         let time = model.timeLabel(of: ids)
         guard ids.count > 1 else { return time }
@@ -335,8 +326,8 @@ private struct ViewerPane: View {
                         VStack(alignment: .leading, spacing: -14) {
                             FlawTip(flaws: flaws)
                             if shot?.isMerged == true {
-                                Text("HDR").font(.caption2.weight(.bold)).photoCapsule()
-                                    .accessibilityLabel("Merged HDR frame")
+                                Text("Merged").font(.caption2.weight(.bold)).photoCapsule()
+                                    .accessibilityLabel("Merged frame")
                             }
                             if let details { PhotoLabel(title: details) }
                             if loadsRAW { rawBadge }
@@ -481,7 +472,7 @@ struct FrameStrip<Cell: View>: View {
     /// Saving/saved state shown under each frame.
     var selection: (String) -> SelectionCircle.Kind = { _ in .unselected }
     let select: (String) -> Void
-    /// Extra spoken detail for a frame (e.g. "HDR", "saved", its faces).
+    /// Extra spoken detail for a frame (e.g. "merged", "saved", its faces).
     var detail: (String) -> [String] = { _ in [] }
     @ViewBuilder let cell: (String) -> Cell
 
@@ -555,7 +546,7 @@ private struct Filmstrip: View {
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .overlay(alignment: .bottom) {
                     if model.shots[id]?.isMerged == true {
-                        Text("HDR")
+                        Text("MRG")
                             .font(.system(size: 9, weight: .heavy))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 4)
@@ -699,13 +690,14 @@ private struct EditRef: Identifiable {
     var id: String { assetID }
 }
 
-private struct BracketRef: Identifiable {
+private struct GroupRef: Identifiable {
     let ids: [String]
     var id: String { ids.joined(separator: ",") }
 }
 
-/// What Merge will combine, before it starts: the bracket's frames from darkest to brightest,
-/// each with its exposure relative to the reference (middle) frame and its shutter speed.
+/// What Merge will combine, before it starts: the group's frames from brightest to darkest
+/// (time order within one exposure), each with its exposure relative to the reference frame and
+/// its shutter speed.
 private struct MergeSheet: View {
     @ObservedObject var model: ImportModel
     let ids: [String]
@@ -715,11 +707,15 @@ private struct MergeSheet: View {
     var body: some View {
         let reference = model.referenceFrame(ids)
         let refExposure = reference.flatMap { model.shots[$0]?.exposure }
-        let frames = ids.sorted { (model.shots[$0]?.exposure?.ev ?? 0) > (model.shots[$1]?.exposure?.ev ?? 0) }
+        let ev = { (id: String) in self.model.shots[id]?.exposure?.ev ?? 0 }
+        let frames = ids.enumerated().sorted { a, b in
+            ev(a.element) == ev(b.element) ? a.offset < b.offset : ev(a.element) > ev(b.element)
+        }.map(\.element)
+        let small = frames.count > 3
         VStack(spacing: 16) {
             VStack(spacing: 4) {
-                Text("Merge into one HDR photo").font(.headline)
-                Text("The middle exposure is the reference: it gives the midtones, the others fill shadows and highlights.")
+                Text("Merge into one photo").font(.headline)
+                Text("Every frame counts where it matches the reference: less noise, and more range from other exposures. Anything that moved comes from the reference.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -731,9 +727,9 @@ private struct MergeSheet: View {
                         .multilineTextAlignment(.center)
                 }
             }
-            HStack(alignment: .top, spacing: 10) {
+            HStack(alignment: .top, spacing: small ? 6 : 10) {
                 ForEach(frames, id: \.self) { id in
-                    frame(id, isReference: id == reference, refExposure: refExposure)
+                    frame(id, isReference: id == reference, refExposure: refExposure, width: small ? 52 : 96)
                 }
             }
             Button(action: merge) {
@@ -746,19 +742,21 @@ private struct MergeSheet: View {
         .padding(20)
     }
 
-    private func frame(_ id: String, isReference: Bool, refExposure: Exposure?) -> some View {
+    private func frame(_ id: String, isReference: Bool, refExposure: Exposure?, width: CGFloat) -> some View {
         let exposure = model.shots[id]?.exposure
         return VStack(spacing: 4) {
             PreviewImage(shot: model.shots[id])
-                .frame(width: 96, height: 72)
+                .frame(width: width, height: width * 0.75)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .overlay {
                     if isReference { RoundedRectangle(cornerRadius: 6).strokeBorder(.yellow, lineWidth: 2) }
                 }
             Text(stops(exposure, refExposure, isReference: isReference))
                 .font(.caption.weight(.semibold).monospacedDigit())
+                .lineLimit(1).minimumScaleFactor(0.6)
             Text(exposure.map { shutter($0.time) } ?? id)
                 .font(.caption2.monospacedDigit())
+                .lineLimit(1).minimumScaleFactor(0.6)
                 .foregroundStyle(.secondary)
         }
         .accessibilityElement(children: .combine)
@@ -782,10 +780,10 @@ private struct MergeSheet: View {
 }
 
 extension ImportModel {
-    /// What a frame strip says about a frame besides its position: "HDR", "saving" or "saved".
+    /// What a frame strip says about a frame besides its position: "merged", "saving" or "saved".
     func spokenState(_ id: String) -> [String] {
         var parts: [String] = []
-        if shots[id]?.isMerged == true { parts.append("HDR") }
+        if shots[id]?.isMerged == true { parts.append("merged") }
         if isSelected(id) { parts.append(isSaved(id) ? "saved" : "saving") }
         return parts
     }

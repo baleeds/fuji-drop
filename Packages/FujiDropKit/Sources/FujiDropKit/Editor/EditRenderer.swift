@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 ///
 /// 1. RAW decode (`CIRAWFilter`): exposure, white balance and (RAFs) noise reduction and
 ///    sharpening, highlight headroom kept (`extendedDynamicRangeAmount = 1`; below white it
-///    matches Apple's default render). A burst stack is decoded from its DNG instead of the RAF.
+///    matches Apple's default render).
 /// 2. `finish`: dehaze, tone curve, local highlights/shadows, scene masks (sky, greenery,
 ///    water, people, skin), smart contrast, colour, straighten, crop. Global, or driven by maps
 ///    measured at a fixed size (`EditAnalysis`, `EditMasks`), so the 1500 px preview and the
@@ -47,7 +47,7 @@ public enum EditRenderer {
         public let asShotTemperature: Double
         public let asShotTint: Double
         /// Core Image offers noise reduction and sharpening for this file: RAFs yes, our linear
-        /// DNGs (single saves, merges, stacks) no.
+        /// DNGs (single saves, merges) no.
         public let hasNoiseControls: Bool
         /// From EXIF, for the starting noise reduction (`NoiseTuning`).
         public let iso: Double?

@@ -42,7 +42,7 @@ public struct LinearImage: @unchecked Sendable {
     }
 }
 
-/// A merged bracket: half floats, 1.0 = the brightest value, ready for a linear DNG.
+/// A merged group of frames: half floats, 1.0 = the brightest value, ready for a linear DNG.
 public struct MergedImage: Sendable {
     /// The merged pixels, with the reference frame's white balance, colour matrix and
     /// metadata, and the default crop set to the area every frame covers.
@@ -53,6 +53,13 @@ public struct MergedImage: Sendable {
     public var scale: Float
     /// One line per frame (scale, shift), for the log.
     public var report: [String]
+    /// Frames that took part, the reference included.
+    public var framesUsed: Int
+    /// Light behind each pixel the reference shows, in reference frames (inside the crop):
+    /// its square root is how much less noise the merge has than the reference alone.
+    public var averageLight: Float
+    /// Stops between the brightest and darkest frame used: range gained over one frame.
+    public var rangeStops: Float
 
     public var pixels: [Float16] {
         if case .half(let px) = image.samples { return px }
@@ -60,149 +67,18 @@ public struct MergedImage: Sendable {
     }
 }
 
-/// Merges an exposure bracket into one linear image (see docs/HDR-PLAN.md, step 3).
-///
-/// All in camera-native linear light, normalized to the reference (middle) exposure, in
-/// horizontal strips spread over the cores, so memory stays at the frames plus the output:
-/// 1. Normalize each frame by its exposure (EXIF), refined by the median ratio to the
-///    reference over mid-tones, since shutter speeds aren't exact.
-/// 2. Align with a Vision homography on half-size luminance; tripod shots (< 0.5 px) skip it.
-///    Warping is bilinear, done while merging, so no warped copies are kept.
-/// 3. Weight, anchored to the reference: midtones come from the reference alone (a moving
-///    subject is never blended from frames taken up to a second apart, which left skin
-///    blotchy). Brighter frames join only in the reference's deep shadows (6 → 8 stops below
-///    clip, by the light they gathered), darker frames only where the reference nears clip
-///    (its weight falls from 80 % to 95 % of clip, max channel, dilated 2 px). The shadow
-///    ramp follows the reference's 8× smaller luminance grid, so the zones have soft edges.
-/// 4. Deghost on an 8× smaller luminance grid (noise-robust, and its bilinear upsampling
-///    smooths the masks): a frame more than ½ stop from the reference drops out; where the
-///    reference is clipped, the shortest frame is the anchor instead.
-/// 5. Weighted average, then the false-colour cleanup (`ColorCleanup`).
+/// Parts shared by the merge (`FrameMerger`): alignment, the 8× smaller block grid, warped
+/// sampling, coverage and the image types a merge writes.
 public enum HDRMerger {
-    public struct Options: Sendable {
-        /// Saturation weight is 1 below this fraction of clip, 0 at `saturationEnd`.
-        public var saturationStart: Float = 0.80
-        public var saturationEnd: Float = 0.95
-        /// A frame differing from the anchor by more than this (stops) is a ghost there.
-        public var ghostStops: Float = 0.5
-        /// Brighter frames start to contribute this many stops below the reference's clip, and
-        /// carry their full weight from `shadowFull` down.
-        public var shadowStart: Float = 6
-        public var shadowFull: Float = 8
-        /// Alignment shifts below this (full-resolution pixels) are ignored (tripod).
-        public var minShift: Float = 0.5
-        public var align = true
-        public var cleanup = true
-        public init() {}
-    }
-
-    public enum MergeError: LocalizedError {
-        case notEnoughFrames
-        case sizeMismatch
-        case missingExposure
-
-        public var errorDescription: String? {
-            switch self {
-            case .notEnoughFrames: return "A bracket needs at least two frames"
-            case .sizeMismatch: return "The bracket's frames have different sizes"
-            case .missingExposure: return "A frame has no exposure information"
-            }
-        }
-    }
-
     /// Lowres grid block size (pixels).
     static let block = 8
-    /// Rows per strip.
-    static let strip = 64
 
-    public static func merge(_ frames: [XTransImage], reference: Int, options: Options = Options()) throws -> MergedImage {
-        guard frames.count >= 2, frames.indices.contains(reference) else { throw MergeError.notEnoughFrames }
-        let w = frames[0].width, h = frames[0].height
-        guard frames.allSatisfy({ $0.width == w && $0.height == h }) else { throw MergeError.sizeMismatch }
-        let exposures = try frames.map { f -> Exposure in
-            guard let e = f.exposure else { throw MergeError.missingExposure }
-            return e
-        }
-        let ref = frames[reference]
+    /// Luminance of white-balanced RGB, the one the block grid, alignment and the merge's
+    /// agreement tests all measure.
+    @inline(__always)
+    static func lum(_ r: Float, _ g: Float, _ b: Float) -> Float { (r + 2 * g + b) / 4 }
 
-        // 1. Exposure relative to the reference, from EXIF (refined after alignment).
-        var gain = exposures.map { Float(pow(2, $0.stops(relativeTo: exposures[reference]))) }
-        // Light gathered (shot noise): brighter frames are cleaner.
-        let photons = exposures.map { Float($0.time / ($0.fNumber * $0.fNumber)) }
-        let photonWeight = photons.map { $0 / (photons.max() ?? 1) }
-
-        let grids = frames.map { LowRes($0) }
-        let typical = grids[reference].typical
-
-        // 2. Alignment: a sampling transform per frame, reference pixel → frame pixel.
-        var warps = [simd_float3x3?](repeating: nil, count: frames.count)
-        var report: [String] = []
-        if options.align {
-            (warps, report) = align(frames, reference: reference, gain: gain, typical: typical, minShift: options.minShift)
-        }
-
-        // Refine each frame's gain with the median ratio over mid-tones, both unclipped.
-        let warpedGrids = frames.indices.map { k in grids[k].warped(by: warps[k], into: grids[reference]) }
-        for k in frames.indices where k != reference {
-            // Trust EXIF if the measurement is wildly off (e.g. a scene that changed).
-            if let measured = measuredGain(warpedGrids[k], against: grids[reference]),
-               abs(log2(measured / gain[k])) < 1 { gain[k] = measured }
-            report.append(String(format: "frame %d: %.2f stops vs reference", k, log2(gain[k])))
-        }
-
-        // 4. Ghost masks on the grid.
-        let darkest = exposures.indices.min { gain[$0] < gain[$1] }!
-        let ghosts = ghostMasks(warpedGrids, reference: reference, darkest: darkest, gain: gain, options: options)
-        let shadows = shadowWeights(grids[reference], options: options)
-
-        // Pixels every frame covers.
-        let crop = coverage(warps, width: w, height: h)
-
-        // 3 + 5. Weight and combine, strip by strip, straight into half floats (in units of the
-        // reference's saturation: well within half-float range).
-        var merged = [Float16](repeating: 0, count: w * h * 3)
-        let strips = (h + strip - 1) / strip
-        merged.withUnsafeMutableBufferPointer { out in
-            let out = SendableBox(out)
-            DispatchQueue.concurrentPerform(iterations: strips) { s in
-                mergeStrip(rows: s * strip..<min(h, (s + 1) * strip), frames: frames, warps: warps,
-                           gain: gain, photonWeight: photonWeight, ghosts: ghosts, shadows: shadows,
-                           reference: reference, darkest: darkest,
-                           options: options, out: out.value)
-            }
-        }
-        if options.cleanup {
-            merged = ColorCleanup.clean(merged, width: w, height: h, whiteBalance: ref.wb)
-        }
-
-        // Brightest value → 1.0, measured after the cleanup: it keeps luminance but can raise a
-        // single channel, which would otherwise clip at the DNG's WhiteLevel.
-        let rowsPerStrip = strip * w * 3
-        var peaks = [Float](repeating: 0, count: strips)
-        merged.withUnsafeMutableBufferPointer { px in
-            peaks.withUnsafeMutableBufferPointer { peaks in
-                let px = SendableBox(px), peaks = SendableBox(peaks)
-                DispatchQueue.concurrentPerform(iterations: strips) { s in
-                    var m: Float = 0
-                    for i in s * rowsPerStrip..<min(px.value.count, (s + 1) * rowsPerStrip) { m = max(m, Float(px.value[i])) }
-                    peaks.value[s] = m
-                }
-            }
-        }
-        let peak = max(peaks.max() ?? 0, 1e-6)
-        let scale = Float16(1 / peak)
-        merged.withUnsafeMutableBufferPointer { px in
-            let px = SendableBox(px)
-            DispatchQueue.concurrentPerform(iterations: strips) { s in
-                for i in s * rowsPerStrip..<min(px.value.count, (s + 1) * rowsPerStrip) { px.value[i] *= scale }
-            }
-        }
-        let image = LinearImage(width: w, height: h, samples: .half(merged), crop: crop, wb: ref.wb, camXYZ: ref.camXYZ,
-                                make: ref.make, model: ref.model, properties: ref.properties)
-        return MergedImage(image: image, scale: peak, report: report)
-    }
-
-    // MARK: Shared with BurstStacker
+    // MARK: Brightness and alignment
 
     /// Sampling transforms (reference pixel → frame pixel) from Vision homographies on half-size
     /// luminance, nil for the reference, for shifts under `minShift` (tripod) and for failed or
@@ -242,88 +118,6 @@ public enum HDRMerger {
         guard ratios.count > 200 else { return nil }
         ratios.sort()
         return ratios[ratios.count / 2]
-    }
-
-    // MARK: Strips
-
-    /// Merges `rows` into `out`.
-    private static func mergeStrip(rows: Range<Int>, frames: [XTransImage], warps: [simd_float3x3?],
-                                   gain: [Float], photonWeight: [Float], ghosts: [GridWeights?], shadows: GridWeights,
-                                   reference: Int, darkest: Int,
-                                   options: Options, out: UnsafeMutableBufferPointer<Float16>) {
-        let w = frames[0].width, h = frames[0].height
-        let margin = 2
-        let top = max(0, rows.lowerBound - margin), bottom = min(h, rows.upperBound + margin)
-        let n = (bottom - top) * w
-        // Per frame, flat (frame k at k·n): sampled RGB (camera-native, normalized to the
-        // reference exposure), the saturation measure (max white-balanced channel, 0…1,
-        // dilated) and whether the pixel is inside the frame.
-        var values = [Float](repeating: 0, count: frames.count * n * 3)
-        var sat = [Float](repeating: 1, count: frames.count * n)
-        var inside = [Bool](repeating: false, count: frames.count * n)
-        for k in frames.indices {
-            var m = [Float](repeating: 1, count: n)
-            let f = frames[k]
-            let norm = SIMD3(f.wb[0], f.wb[1], f.wb[2]) * (65535 * gain[k])
-            f.pixels.withUnsafeBufferPointer { px in
-                for y in top..<bottom {
-                    for x in 0..<w {
-                        let o = (y - top) * w + x
-                        guard let s = sample(px, w, h, warps[k], x, y) else { continue }
-                        inside[k * n + o] = true
-                        m[o] = s.max() / 65535
-                        let v = s / norm
-                        let i = (k * n + o) * 3
-                        values[i] = v.x; values[i + 1] = v.y; values[i + 2] = v.z
-                    }
-                }
-            }
-            sat.replaceSubrange(k * n..<(k + 1) * n, with: dilate(m, width: w, height: bottom - top, radius: margin))
-        }
-
-        let span = options.saturationEnd - options.saturationStart
-        /// 1 below `saturationStart` of clip, falling to 0 at `saturationEnd`.
-        func unclipped(_ m: Float) -> Float { min(max((options.saturationEnd - m) / span, 0), 1) }
-        values.withUnsafeBufferPointer { values in
-            sat.withUnsafeBufferPointer { sat in
-                inside.withUnsafeBufferPointer { inside in
-                    func value(_ k: Int, _ o: Int) -> SIMD3<Float> {
-                        let i = (k * n + o) * 3
-                        return SIMD3(values[i], values[i + 1], values[i + 2])
-                    }
-                    for y in rows {
-                        for x in 0..<w {
-                            let o = (y - top) * w + x
-                            var sum = SIMD3<Float>(repeating: 0), total: Float = 0
-                            let refWeight = unclipped(sat[reference * n + o])
-                            for k in frames.indices where inside[k * n + o] {
-                                var weight = unclipped(sat[k * n + o])
-                                if k != reference {
-                                    weight *= gain[k] > gain[reference]
-                                        ? photonWeight[k] / photonWeight[reference] * shadows.value(x: x, y: y)
-                                        : 1 - refWeight
-                                }
-                                if weight > 0, let ghost = ghosts[k] { weight *= ghost.value(x: x, y: y) }
-                                guard weight > 0 else { continue }
-                                sum += weight * value(k, o)
-                                total += weight
-                            }
-                            let result: SIMD3<Float>
-                            if total > 1e-6 {
-                                result = sum / total
-                            } else if let k = inside[darkest * n + o] ? darkest : frames.indices.first(where: { inside[$0 * n + o] }) {
-                                // Clipped everywhere: the shortest exposure.
-                                result = value(k, o)
-                            } else {
-                                result = .zero // covered by no frame (outside the crop)
-                            }
-                            let i = (y * w + x) * 3
-                            out[i] = Float16(result.x); out[i + 1] = Float16(result.y); out[i + 2] = Float16(result.z)
-                        }
-                    }
-                }
-            }
-        }
     }
 
     /// Level treated as clipped (0…65535).
@@ -424,7 +218,7 @@ public enum HDRMerger {
                 }
             }
             self.rgb = rgb
-            self.lum = (0..<gw * gh).map { (rgb[$0 * 3] + 2 * rgb[$0 * 3 + 1] + rgb[$0 * 3 + 2]) / 4 }
+            self.lum = (0..<gw * gh).map { HDRMerger.lum(rgb[$0 * 3], rgb[$0 * 3 + 1], rgb[$0 * 3 + 2]) }
             self.clipped = clipped
             valid = [Bool](repeating: true, count: gw * gh)
         }
@@ -475,59 +269,6 @@ public enum HDRMerger {
             let top = weights[y0 * gw + x0] * (1 - fx) + weights[y0 * gw + x1] * fx
             let bottom = weights[y1 * gw + x0] * (1 - fx) + weights[y1 * gw + x1] * fx
             return top * (1 - fy) + bottom * fy
-        }
-    }
-
-    /// Where brighter frames may contribute: 1 in the reference's deep shadows (`shadowFull`
-    /// stops or more below clip), 0 from `shadowStart` stops up, a log ramp between.
-    static func shadowWeights(_ r: LowRes, options: Options) -> GridWeights {
-        let weights = r.lum.map { l -> Float in
-            let below = -log2(max(l, 1e-6)) // stops below clip
-            return min(max((below - options.shadowStart) / (options.shadowFull - options.shadowStart), 0), 1)
-        }
-        return GridWeights(gw: r.gw, gh: r.gh, weights: weights)
-    }
-
-    static func ghostMasks(_ grids: [LowRes], reference: Int, darkest: Int, gain: [Float],
-                           options: Options) -> [GridWeights?] {
-        let r = grids[reference]
-        let floor: Float = 0.003
-        return grids.indices.map { k -> GridWeights? in
-            guard k != reference else { return nil }
-            let g = grids[k]
-            var keep = [Float](repeating: 1, count: r.lum.count)
-            var any = false
-            for i in keep.indices where g.valid[i] && !g.clipped[i] {
-                // Compare with the reference, or where that's clipped, with the shortest frame.
-                let anchor = r.clipped[i] ? darkest : reference
-                guard anchor != k, grids[anchor].valid[i], !grids[anchor].clipped[i] else { continue }
-                // Per channel, not just luminance: a leg moving over ferns can keep the
-                // brightness and change only the colour.
-                var differs = false
-                for c in 0..<3 {
-                    let a = grids[anchor].rgb[i * 3 + c] / gain[anchor], v = g.rgb[i * 3 + c] / gain[k]
-                    guard max(a, v) > floor else { continue }
-                    if abs(log2(max(v, 1e-6) / max(a, 1e-6))) > options.ghostStops { differs = true }
-                }
-                if differs {
-                    keep[i] = 0
-                    any = true
-                }
-            }
-            guard any else { return nil }
-            // Grow ghosts by one block, so the edges of moving things go too.
-            var grown = keep
-            for by in 0..<r.gh {
-                for bx in 0..<r.gw where keep[by * r.gw + bx] == 0 {
-                    for dy in -1...1 {
-                        for dx in -1...1 {
-                            let y = by + dy, x = bx + dx
-                            if x >= 0, y >= 0, x < r.gw, y < r.gh { grown[y * r.gw + x] = 0 }
-                        }
-                    }
-                }
-            }
-            return GridWeights(gw: r.gw, gh: r.gh, weights: grown)
         }
     }
 

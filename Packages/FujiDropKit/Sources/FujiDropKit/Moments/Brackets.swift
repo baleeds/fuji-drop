@@ -137,7 +137,8 @@ public struct BracketFinder: Equatable, Sendable {
 
     /// The frame the others are aligned to and normalized against: the middle exposure.
     public static func referenceIndex(_ exposures: [Exposure]) -> Int {
-        let byEV = exposures.indices.sorted { exposures[$0].ev < exposures[$1].ev }
+        // Ties (equal exposures) in frame order, so the choice is stable.
+        let byEV = exposures.indices.sorted { exposures[$0].ev == exposures[$1].ev ? $0 < $1 : exposures[$0].ev < exposures[$1].ev }
         return byEV[byEV.count / 2]
     }
 

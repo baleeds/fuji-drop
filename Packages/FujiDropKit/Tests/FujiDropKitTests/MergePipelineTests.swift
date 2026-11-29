@@ -2,9 +2,9 @@ import CoreImage
 import FujiDropKit
 import XCTest
 
-/// Merges a real bracket end to end. Set `FUJIDROP_TEST_BRACKET` to its RAF paths separated
-/// by commas (and optionally `FUJIDROP_TEST_OUT` to keep the results); skipped otherwise.
-final class HDRPipelineTests: XCTestCase {
+/// Merges a real bracket or burst end to end. Set `FUJIDROP_TEST_BRACKET` to its RAF paths
+/// separated by commas (and optionally `FUJIDROP_TEST_OUT` to keep the results); skipped otherwise.
+final class MergePipelineTests: XCTestCase {
     func testMergesRealBracket() throws {
         guard let list = ProcessInfo.processInfo.environment["FUJIDROP_TEST_BRACKET"] else {
             throw XCTSkip("Set FUJIDROP_TEST_BRACKET to comma-separated RAF paths to run this test.")
@@ -23,11 +23,14 @@ final class HDRPipelineTests: XCTestCase {
             return url
         }
 
+        let exposures = raws.compactMap { Exposure(contentsOf: $0) }
+        let reference = exposures.count == raws.count ? BracketFinder.referenceIndex(exposures) : 0
         let started = Date()
-        let result = try HDRPipeline.run(raws: raws, previews: previews, name: "MERGE-HDR", into: out) { print("HDR:", $0) }
-        print(String(format: "HDR total %.1f s", Date().timeIntervalSince(started)))
-        result.report.forEach { print("HDR report:", $0) }
+        let result = try MergePipeline.run(raws: raws, reference: reference, previews: previews, name: "MERGED", into: out) { print("Merge:", $0) }
+        print(String(format: "Merge total %.1f s", Date().timeIntervalSince(started)))
+        result.report.forEach { print("Merge report:", $0) }
 
+        print("Merge summary:", result.summary)
         let size = try FileManager.default.attributesOfItem(atPath: result.dng.path)[.size] as? Int ?? 0
         print("DNG \(size / 1_000_000) MB at \(result.dng.path)")
         XCTAssertGreaterThan(size, 1_000_000)

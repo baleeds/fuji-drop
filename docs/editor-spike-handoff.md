@@ -143,9 +143,9 @@ and Water. Scene targets come from a bundled Core ML scene model (SegFormer-B0, 
 Exposure/Contrast/Warmth/Saturation/Hue; the person mask is subtracted from each so the targets
 work together. Settings version 4 (with Noise). Details: [scene-masks-spike.md](scene-masks-spike.md).
 
-**Noise (Nov 29, 2026):** Noise tab with ISO-tuned RAF noise reduction and burst stacking;
-see `docs/NOISE-PLAN.md`. Stacking needs the camera session (it downloads the burst's RAFs),
-so it's offered only when the editor opens from the moment viewer.
+**Noise (Nov 29, 2026):** Noise tab with ISO-tuned RAF noise reduction; see
+`docs/NOISE-PLAN.md`. Averaging frames moved out of the editor into Merge
+(`docs/STACK-PLAN.md`).
 
 **Stage 4 (owner, later): split import from editing.** Editing only needs a saved Photos asset,
 so it shouldn't need the camera plugged in. Keep the editor modular (it takes only an asset ID)

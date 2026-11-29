@@ -1,6 +1,6 @@
 import Foundation
 
-/// Merged HDR outputs (DNG + JPEG), one folder per bracket, keyed by the bracket's source
+/// Merged outputs (DNG + JPEG), one folder per group of frames, keyed by the group's source
 /// files. Unlike `RawCache` it survives sessions (a merge takes tens of seconds and a merged
 /// frame may be selected but not yet saved), but it's bounded: the least recently used
 /// folders beyond `keep` are removed, and a missing merge is rebuilt from the RAFs.
@@ -9,7 +9,8 @@ public struct MergeCache: Sendable {
     /// Bumped when the merge itself changes, so older outputs aren't reused (they're pruned
     /// like any other). 2: reference-anchored weights (no blending of moving subjects).
     /// 3: the JPEG's colour matched to the camera's JPEG (it read bluer).
-    public static let version = 3
+    /// 4: one merge for noise and range (`FrameMerger`): every frame weighted by its light.
+    public static let version = 4
 
     public struct Entry: Sendable, Equatable {
         public var dng: URL

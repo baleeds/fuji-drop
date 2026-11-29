@@ -42,7 +42,7 @@ public enum NoiseTuning {
 
 extension EditRenderer.Source {
     /// Starting noise reduction for this file: tuned for its ISO, or nil where Core Image has
-    /// no controls (a stack's DNG).
+    /// no controls (a DNG).
     public var tunedNoise: EditSettings.Noise? { hasNoiseControls ? NoiseTuning.start(iso: iso) : nil }
 }
 

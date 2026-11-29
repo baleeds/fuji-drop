@@ -4,7 +4,7 @@ import XCTest
 
 /// Synthetic brackets: one linear scene, captured at several exposures with clipping, should
 /// merge back into the scene.
-final class HDRMergerTests: XCTestCase {
+final class FrameMergerTests: XCTestCase {
     let w = 192, h = 128
     let wb: [Float] = [2.0, 1.0, 1.5]
 
@@ -36,8 +36,8 @@ final class HDRMergerTests: XCTestCase {
                            make: "FUJIFILM", model: "X-T1", exposure: e)
     }
 
-    func options() -> HDRMerger.Options {
-        var o = HDRMerger.Options()
+    func options() -> FrameMerger.Options {
+        var o = FrameMerger.Options()
         o.align = false
         o.cleanup = false
         return o
@@ -60,20 +60,20 @@ final class HDRMergerTests: XCTestCase {
     }
 
     func testOneStopBracketReconstructsTheScene() throws {
-        let m = try HDRMerger.merge([frame(stops: 0), frame(stops: 1), frame(stops: -1)], reference: 0, options: options())
+        let m = try FrameMerger.merge([frame(stops: 0), frame(stops: 1), frame(stops: -1)], reference: 0, options: options())
         check(m, darkest: -1)
         XCTAssertEqual(m.image.crop.width, w)
     }
 
     func testTwoStopBracketReconstructsTheScene() throws {
-        let m = try HDRMerger.merge([frame(stops: -2), frame(stops: 0), frame(stops: 2)], reference: 1, options: options())
+        let m = try FrameMerger.merge([frame(stops: -2), frame(stops: 0), frame(stops: 2)], reference: 1, options: options())
         check(m, darkest: -2)
     }
 
     /// No seams: along the ramp, neighbouring pixels never jump more than the ramp itself
     /// does (each pixel is 9/191 stop brighter than the last).
     func testNoSeamsAtClipBoundaries() throws {
-        let m = try HDRMerger.merge([frame(stops: -2), frame(stops: 0), frame(stops: 2)], reference: 1, options: options())
+        let m = try FrameMerger.merge([frame(stops: -2), frame(stops: 0), frame(stops: 2)], reference: 1, options: options())
         let step = pow(2, Float(9) / Float(w - 1))
         for y in stride(from: 0, to: h, by: 7) {
             for x in 1..<w {
@@ -91,20 +91,20 @@ final class HDRMergerTests: XCTestCase {
         for y in 40..<80 {
             for x in 20..<60 { for c in 0..<3 { bright.pixels[(y * w + x) * 3 + c] = 50 } }
         }
-        let m = try HDRMerger.merge([frame(stops: 0), bright, frame(stops: -1)], reference: 0, options: options())
+        let m = try FrameMerger.merge([frame(stops: 0), bright, frame(stops: -1)], reference: 0, options: options())
         let x = 40, y = 60, s = scene(x, y)
         XCTAssertEqual(Float(m.pixels[(y * w + x) * 3 + 1]) * m.scale, s.y, accuracy: s.y * 0.02)
     }
 
-    /// Midtones come from the reference alone: a subject that moved a little between frames
-    /// (a difference below the ghost threshold) isn't blended in, which left skin blotchy.
-    func testMidtonesComeFromTheReferenceOnly() throws {
+    /// A subject that changed a little between frames (0.3 stop, far beyond the noise) isn't
+    /// blended in: blending it left skin blotchy.
+    func testSubjectThatChangedIsNotBlended() throws {
         var bright = frame(stops: 1)
-        // A 0.3-stop change in the midtones: under the ghost threshold.
+        // A 0.3-stop change in the midtones.
         for y in 40..<80 {
             for x in 120..<160 { for c in 0..<3 { bright.pixels[(y * w + x) * 3 + c] = UInt16(min(65535, Double(bright.pixels[(y * w + x) * 3 + c]) * 1.23)) } }
         }
-        let m = try HDRMerger.merge([frame(stops: 0), bright, frame(stops: -1)], reference: 0, options: options())
+        let m = try FrameMerger.merge([frame(stops: 0), bright, frame(stops: -1)], reference: 0, options: options())
         let x = 140, y = 60, s = scene(x, y)
         XCTAssertGreaterThan(s.y, 0.07) // a midtone: within 4 stops of clip
         XCTAssertEqual(Float(m.pixels[(y * w + x) * 3 + 1]) * m.scale, s.y, accuracy: s.y * 0.005)
@@ -122,14 +122,14 @@ final class HDRMergerTests: XCTestCase {
                 bright.pixels[i + 2] = UInt16(min(65535, Double(b) + Double(r) * 0.6))
             }
         }
-        let m = try HDRMerger.merge([frame(stops: 0), bright, frame(stops: -1)], reference: 0, options: options())
+        let m = try FrameMerger.merge([frame(stops: 0), bright, frame(stops: -1)], reference: 0, options: options())
         let x = 40, y = 60, s = scene(x, y)
         XCTAssertEqual(Float(m.pixels[(y * w + x) * 3]) * m.scale, s.x, accuracy: s.x * 0.02)
     }
 
     /// The brightest merged value is 1 and `scale` says what that is.
     func testOutputIsNormalized() throws {
-        let m = try HDRMerger.merge([frame(stops: 0), frame(stops: 1), frame(stops: -1)], reference: 0, options: options())
+        let m = try FrameMerger.merge([frame(stops: 0), frame(stops: 1), frame(stops: -1)], reference: 0, options: options())
         let peak = m.pixels.map(Float.init).max() ?? 0
         XCTAssertEqual(peak, 1, accuracy: 0.001)
         XCTAssertGreaterThan(m.scale, 1)
@@ -144,7 +144,7 @@ final class HDRMergerTests: XCTestCase {
         // A saturated colour speck at the brightest end of the ramp.
         let i = (60 * w + w - 3) * 3
         bright.pixels[i] = 60000; bright.pixels[i + 1] = 2000; bright.pixels[i + 2] = 60000
-        let m = try HDRMerger.merge([frame(stops: 0), bright, frame(stops: -2)], reference: 0, options: o)
+        let m = try FrameMerger.merge([frame(stops: 0), bright, frame(stops: -2)], reference: 0, options: o)
         XCTAssertLessThanOrEqual(m.pixels.map(Float.init).max() ?? 2, 1)
     }
 
@@ -169,8 +169,8 @@ final class HDRMergerTests: XCTestCase {
     func testRejectsMismatchedFrames() {
         let small = XTransImage(width: 4, height: 4, pixels: [UInt16](repeating: 0, count: 48), wb: wb,
                                 camXYZ: [], exposure: Exposure(time: 0.01, fNumber: 8, iso: 200, bias: 0))
-        XCTAssertThrowsError(try HDRMerger.merge([frame(stops: 0), small], reference: 0))
-        XCTAssertThrowsError(try HDRMerger.merge([frame(stops: 0)], reference: 0))
+        XCTAssertThrowsError(try FrameMerger.merge([frame(stops: 0), small], reference: 0))
+        XCTAssertThrowsError(try FrameMerger.merge([frame(stops: 0)], reference: 0))
     }
 
     // MARK: Colour cleanup
