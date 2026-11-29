@@ -53,6 +53,14 @@ cd Packages/FujiDropKit && swift test
    - **4. Clock over PTP:** sends GetDeviceInfo, then reads DateTime (0x5011). If iOS refuses
      pass-through, that answers the question. "Set" writes the phone's time to the camera, after
      asking first.
+   - **5. RAW rendering (editor):** select a RAW shot in section 2, then analyze it (about 15 s).
+     Checks whether Apple's RAW pipeline is good enough for an in-app editor: DR mode (from the
+     Fuji MakerNote) vs brightness against the camera's JPEG, highlight headroom (0 vs −2 EV),
+     lens correction on/off, 100% crops (Apple, Apple without noise reduction, LibRaw), and live
+     preview speed. Tap a comparison to flip between versions. The look questions are answered
+     from a Mac run (`docs/spike-findings.md`); on the phone it's mainly for timings and memory.
+     To run the same check on the Mac against RAFs on disk:
+     `cd tools/rawprobe && swift run -c release rawprobe <output dir> <RAF>...`
 5. Tap **Copy report** and paste it back into the Claude Code session.
 
 If check 1 fails outright, the fallback is an SD card reader through the Files picker; the rest
