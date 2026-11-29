@@ -43,8 +43,27 @@ public struct ToneCurve: Equatable, Sendable {
         points = p
     }
 
+    /// The global curve. From version 2 most of Highlights and Shadows is applied locally
+    /// (`local`), and only `globalShare` of it here.
     public init(_ s: EditSettings) {
-        self.init(highlights: s.highlights, shadows: s.shadows, whites: s.whites, blacks: s.blacks)
+        let k = s.usesLocalTone ? Self.globalShare : 1
+        self.init(highlights: s.highlights * k, shadows: s.shadows * k, whites: s.whites, blacks: s.blacks)
+    }
+
+    public static let globalShare = 0.3
+
+    /// The local part of Highlights and Shadows (version 2), as a gain in stops for a region
+    /// whose brightness (after the global curve, sRGB-encoded) is `v`: Shadows lifts dark
+    /// regions (full strength below 0.2, none above 0.6), Highlights lowers bright ones (full
+    /// strength from 0.8, including the headroom above white, none below 0.35).
+    public static func localStops(highlights h: Double, shadows s: Double, at v: Double) -> Double {
+        func smooth(_ a: Double, _ b: Double, _ x: Double) -> Double {
+            let t = min(max((x - a) / (b - a), 0), 1)
+            return t * t * (3 - 2 * t)
+        }
+        let shadowWeight = 1 - smooth(0.2, 0.6, v)
+        let highlightWeight = smooth(0.35, 0.8, v)
+        return 1.4 * s * shadowWeight + 1.0 * h * highlightWeight
     }
 
     public var isIdentity: Bool { points.allSatisfy { abs($0.0 - $0.1) < 1e-9 } }

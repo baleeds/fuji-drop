@@ -56,6 +56,8 @@ final class EditorModel: ObservableObject {
     private var pending = false
     private var rendering = false
     private let cache = DecodeCache()
+    /// The latest measurements, reused for the sharp zoomed-in area.
+    private var analysis: EditAnalysis?
 
     /// - Parameter reference: the camera's JPEG (cached preview), to match brightness on a
     ///   first edit; falls back to the JPEG saved in Photos.
@@ -245,7 +247,8 @@ final class EditorModel: ObservableObject {
         detailTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
             guard let self, !Task.isCancelled, !self.dragging, generation == self.detailGeneration else { return }
-            let rendered = await Background.decode { Self.renderDetail(source, settings: s, region: region) }
+            let analysis = self.analysis
+            let rendered = await Background.decode { Self.renderDetail(source, settings: s, region: region, analysis: analysis) }
             guard !Task.isCancelled, generation == self.detailGeneration, let rendered else { return }
             self.detail = (UIImage(cgImage: rendered.image), rendered.rect)
         }
@@ -254,12 +257,12 @@ final class EditorModel: ObservableObject {
     /// The `region` (normalized in the finished picture) at about 1600 px on its long side, or
     /// full resolution if that's less. Returns the rect actually rendered (pixel-rounded).
     nonisolated private static func renderDetail(_ source: EditRenderer.Source, settings s: EditSettings,
-                                                 region: CGRect) -> (image: CGImage, rect: CGRect)? {
+                                                 region: CGRect, analysis: EditAnalysis?) -> (image: CGImage, rect: CGRect)? {
         let c = s.crop.clamped
         let full = CGSize(width: source.size.width * c.width, height: source.size.height * c.height)
         let regionLong = max(region.width * full.width, region.height * full.height)
         let scale = min(1, 1600 / max(regionLong, 1))
-        guard let finished = try? EditRenderer.render(source, settings: s, scale: scale) else { return nil }
+        guard let finished = try? EditRenderer.render(source, settings: s, scale: scale, analysis: analysis) else { return nil }
         let e = finished.extent
         let px = CGRect(x: e.minX + region.minX * e.width, y: e.minY + (1 - region.maxY) * e.height,
                         width: region.width * e.width, height: region.height * e.height).integral.intersection(e)
@@ -294,6 +297,7 @@ final class EditorModel: ObservableObject {
                              scopeRegion: region)
             }
             if let result {
+                analysis = result.analysis
                 preview = UIImage(cgImage: result.image)
                 vectorTrace = result.scopes?.vectorImage()
                 waveformTrace = result.scopes?.waveformImage()
@@ -303,7 +307,7 @@ final class EditorModel: ObservableObject {
     }
 
     /// Long edge of the preview decode, in pixels: about the screen's.
-    static let previewLongEdge: Double = 1500
+    static let previewLongEdge = EditAnalysis.decodeLongEdge
 
     // MARK: Saving
 
@@ -402,11 +406,14 @@ private final class DecodeCache: @unchecked Sendable {
     struct Result {
         let image: CGImage
         let scopes: Scopes?
+        let analysis: EditAnalysis?
     }
 
     private var decoded: CIImage?
     private var decodedWith: EditSettings?
     private var url: URL?
+    /// Measured from `decoded` when first needed.
+    private var analysis: EditAnalysis?
     private let lock = NSLock()
 
     func render(_ source: EditRenderer.Source, settings s: EditSettings, allowDecode: Bool,
@@ -424,18 +431,22 @@ private final class DecodeCache: @unchecked Sendable {
             decoded = CIImage(cgImage: cg)
             decodedWith = s
             url = source.url
+            analysis = nil
         }
         guard let decoded, let decodedWith else { return nil }
+        if analysis == nil, EditAnalysis.isNeeded(for: s) {
+            analysis = EditAnalysis.analyze(decoded: decoded, settings: decodedWith)
+        }
         let base = Self.sameDecode(decodedWith, s)
             ? decoded : EditRenderer.approximate(decoded, decodedWith: decodedWith, as: s, source: source)
-        let finished = EditRenderer.finish(base, settings: s)
+        let finished = EditRenderer.finish(base, settings: s, analysis: analysis)
         guard let image = EditRenderer.cgImage(finished) else { return nil }
         // Scopes of what's on screen only.
         let e = finished.extent
         let visible = CGRect(x: e.minX + r.minX * e.width, y: e.minY + (1 - r.maxY) * e.height,
                              width: r.width * e.width, height: r.height * e.height).integral.intersection(e)
         let measured = visible.width >= 2 && visible.height >= 2 ? finished.cropped(to: visible) : finished
-        return Result(image: image, scopes: Scopes.measure(measured, zoom: scopeZoom))
+        return Result(image: image, scopes: Scopes.measure(measured, zoom: scopeZoom), analysis: analysis)
     }
 
     private static func sameDecode(_ a: EditSettings, _ b: EditSettings) -> Bool {

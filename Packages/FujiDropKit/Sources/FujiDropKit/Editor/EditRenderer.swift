@@ -90,18 +90,26 @@ public enum EditRenderer {
         return image
     }
 
-    /// Step 2: tone, colour and geometry.
-    public static func finish(_ decoded: CIImage, settings s: EditSettings) -> CIImage {
+    /// Step 2: dehaze, tone (global curve, local highlights/shadows, smart contrast), colour and
+    /// geometry. `analysis` (from `EditAnalysis.analyze`) is needed for smart contrast, dehaze
+    /// and local tone; without it those are skipped.
+    public static func finish(_ decoded: CIImage, settings s: EditSettings, analysis: EditAnalysis? = nil) -> CIImage {
         var image = decoded
+        if let analysis, abs(s.dehaze) > 0.001 {
+            image = dehaze(image, amount: s.dehaze, analysis: analysis)
+        }
+        // The guide for laying the small maps over the image: before the tone changes.
+        let guide = image
         let curve = ToneCurve(s)
         if !curve.isIdentity {
-            let samples = curve.samples()
-            let f = CIFilter.colorCurves()
-            f.inputImage = image
-            f.curvesData = samples.withUnsafeBufferPointer { Data(buffer: $0) }
-            f.curvesDomain = CIVector(x: 0, y: CGFloat(ToneCurve.maxValue))
-            f.colorSpace = CGColorSpace(name: CGColorSpace.extendedSRGB)!
-            image = f.outputImage ?? image
+            image = applyCurve(curve.samples(), to: image)
+        }
+        if let analysis, s.usesLocalTone, abs(s.highlights) > 0.001 || abs(s.shadows) > 0.001 {
+            image = localTone(image, guide: guide, global: curve, highlights: s.highlights, shadows: s.shadows,
+                              analysis: analysis)
+        }
+        if let analysis, s.smartContrast > 0.001 {
+            image = applyCurve(analysis.smartContrastSamples(amount: s.smartContrast, tone: curve), to: image)
         }
         if abs(s.vibrance) > 0.001 {
             image = image.applyingFilter("CIVibrance", parameters: [kCIInputAmountKey: s.vibrance])
@@ -110,6 +118,99 @@ public enum EditRenderer {
             image = image.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1 + s.saturation])
         }
         return geometry(image, settings: s)
+    }
+
+    /// Per-channel curve over sRGB-encoded 0…`ToneCurve.maxValue` (extended range).
+    static func applyCurve(_ samples: [Float], to image: CIImage) -> CIImage {
+        let f = CIFilter.colorCurves()
+        f.inputImage = image
+        f.curvesData = samples.withUnsafeBufferPointer { Data(buffer: $0) }
+        f.curvesDomain = CIVector(x: 0, y: CGFloat(ToneCurve.maxValue))
+        f.colorSpace = CGColorSpace(name: CGColorSpace.extendedSRGB)!
+        return f.outputImage ?? image
+    }
+
+    /// A small grey map from the analysis, upsampled to `guide`'s size following its edges.
+    static func upsample(_ map: CIImage, guide: CIImage) -> CIImage {
+        guide.applyingFilter("CIEdgePreserveUpsampleFilter", parameters: [
+            "inputSmallImage": map,
+            "inputSpatialSigma": 3,
+            "inputLumaSigma": 0.12,
+        ]).cropped(to: guide.extent)
+    }
+
+    /// Dark-channel-prior dehaze: with haze map d and airlight A, transmission t = 1 − ω·d and
+    /// the scene is J = (I − A)/t + A = I·g + A·(1 − g), g = 1/t. Negative amounts blend toward A.
+    static func dehaze(_ image: CIImage, amount: Double, analysis: EditAnalysis) -> CIImage {
+        let e = image.extent
+        let a = analysis.airlight
+        // Each pixel's own haze value (min over channels of colour / airlight) caps the smooth
+        // map, so thin dark things against a hazy sky (twigs, wires) aren't treated as haze.
+        let own = image.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: 1 / a.x, y: 0, z: 0, w: 0),
+            "inputGVector": CIVector(x: 0, y: 1 / a.y, z: 0, w: 0),
+            "inputBVector": CIVector(x: 0, y: 0, z: 1 / a.z, w: 0),
+        ]).applyingFilter("CIMinimumComponent")
+        let haze = upsample(analysis.darkChannel, guide: image)
+            .applyingFilter("CIMinimumCompositing", parameters: [kCIInputBackgroundImageKey: own])
+        let gain: CIImage
+        if amount > 0 {
+            let omega = 0.92 * min(amount, 1)
+            // g(d) = 1 / max(1 − ω d, 0.35), in linear values: at most 2.9×, so noise and
+            // the sky's own texture don't blow up.
+            let samples: [Float] = (0..<256).flatMap { i -> [Float] in
+                let d = Double(i) / 255
+                let g = Float(1 / max(1 - omega * d, 0.35))
+                return [g, g, g]
+            }
+            let f = CIFilter.colorCurves()
+            f.inputImage = haze
+            f.curvesData = samples.withUnsafeBufferPointer { Data(buffer: $0) }
+            f.curvesDomain = CIVector(x: 0, y: 1)
+            f.colorSpace = linearSRGB
+            gain = f.outputImage ?? haze
+        } else {
+            // g = 1 − k·d: lowers contrast toward the haze colour where haze already is.
+            let k = 0.6 * min(-amount, 1)
+            gain = haze.applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": CIVector(x: -k, y: 0, z: 0, w: 0),
+                "inputGVector": CIVector(x: 0, y: -k, z: 0, w: 0),
+                "inputBVector": CIVector(x: 0, y: 0, z: -k, w: 0),
+                "inputBiasVector": CIVector(x: 1, y: 1, z: 1, w: 0),
+            ])
+        }
+        let scaled = gain.applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: image])
+        // A·(1 − g), per channel.
+        let air = gain.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: -a.x, y: 0, z: 0, w: 0),
+            "inputGVector": CIVector(x: 0, y: -a.y, z: 0, w: 0),
+            "inputBVector": CIVector(x: 0, y: 0, z: -a.z, w: 0),
+            "inputBiasVector": CIVector(x: a.x, y: a.y, z: a.z, w: 0),
+        ])
+        return air.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: scaled])
+            .cropped(to: e).settingAlphaOne(in: e)
+    }
+
+    /// Local highlights/shadows: each region's brightness (the analysis base layer, after the
+    /// global curve) sets a gain (`ToneCurve.localStops`), and all its pixels are scaled by it,
+    /// so detail within a region keeps its contrast.
+    static func localTone(_ image: CIImage, guide: CIImage, global: ToneCurve, highlights: Double, shadows: Double,
+                          analysis: EditAnalysis) -> CIImage {
+        let base = upsample(analysis.base, guide: guide)
+        // Gain as a function of the (pre-curve) base, sampled in sRGB-encoded terms so the
+        // shadows get enough samples; the curve filter decodes its output back to linear, so
+        // each sample is the encoded gain.
+        let top = ToneCurve.maxValue
+        let samples: [Float] = (0..<1024).flatMap { i -> [Float] in
+            let v = Double(i) / 1023 * top
+            let toned = max(global.value(at: v), 0)
+            let gain = pow(2, ToneCurve.localStops(highlights: highlights, shadows: shadows, at: toned))
+            let g = Float(EditAnalysis.encode(min(max(gain, 0.25), 4)))
+            return [g, g, g]
+        }
+        let gainMap = applyCurve(samples, to: base)
+        return gainMap.applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: image])
+            .cropped(to: image.extent).settingAlphaOne(in: image.extent)
     }
 
     /// Straighten (rotated and scaled to fill the frame, so no empty corners), then crop.
@@ -133,9 +234,15 @@ public enum EditRenderer {
         return image.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
     }
 
-    /// The whole edit at `scale`.
-    public static func render(_ source: Source, settings: EditSettings, scale: Double = 1) throws -> CIImage {
-        finish(try decode(source, settings: settings, scale: scale), settings: settings)
+    /// The whole edit at `scale`. Measures the analysis when the edit needs one and none is
+    /// given (or it was measured with other decode settings).
+    public static func render(_ source: Source, settings: EditSettings, scale: Double = 1,
+                              analysis: EditAnalysis? = nil) throws -> CIImage {
+        var analysis = analysis.flatMap { $0.matches(settings) ? $0 : nil }
+        if analysis == nil, EditAnalysis.isNeeded(for: settings) {
+            analysis = try EditAnalysis.analyze(source, settings: settings)
+        }
+        return finish(try decode(source, settings: settings, scale: scale), settings: settings, analysis: analysis)
     }
 
     // MARK: Helpers

@@ -230,3 +230,118 @@ final class EditRendererTests: XCTestCase {
         XCTAssertEqual((exif?[kCGImagePropertyExifISOSpeedRatings] as? [Int])?.first, 400)
     }
 }
+
+final class EditorStage23Tests: XCTestCase {
+    func testVersionOneEditsKeepGlobalHighlightsAndShadows() throws {
+        var old = EditSettings.decode(Data(#"{"version":1,"shadows":1}"#.utf8))!
+        XCTAssertFalse(old.usesLocalTone)
+        XCTAssertEqual(ToneCurve(old).value(at: 0.25), 0.35, accuracy: 1e-9)
+        old.version = 2
+        XCTAssertEqual(ToneCurve(old).value(at: 0.25), 0.25 + 0.10 * ToneCurve.globalShare, accuracy: 1e-9)
+        XCTAssertEqual(EditSettings().version, 2)
+        XCTAssertEqual(EditSettings.decode(Data(#"{"version":2,"dehaze":0.5}"#.utf8))?.dehaze, 0.5)
+    }
+
+    func testLocalStopsTargetTheRightTones() {
+        XCTAssertEqual(ToneCurve.localStops(highlights: 0, shadows: 1, at: 0.1), 1.4, accuracy: 1e-9)
+        XCTAssertEqual(ToneCurve.localStops(highlights: 0, shadows: 1, at: 0.9), 0, accuracy: 1e-9)
+        XCTAssertEqual(ToneCurve.localStops(highlights: -1, shadows: 0, at: 0.1), 0, accuracy: 1e-9)
+        XCTAssertLessThan(ToneCurve.localStops(highlights: -1, shadows: 0, at: 1.2), -0.9)
+    }
+
+    /// Left third dark, middle mid-grey, right third bright, as a small linear DNG.
+    func fixture() throws -> EditRenderer.Source {
+        let w = 600, h = 300
+        let wb: [Float] = [1.9, 1.0, 1.6]
+        let xt1: [Float] = [8458, -2451, -855, -4597, 12447, 2407, -1475, 2482, 6526].map { $0 / 10000 }
+        var px = [Float16](repeating: 0, count: w * h * 3)
+        for y in 0..<h { for x in 0..<w {
+            let level: Float = x < w / 3 ? 0.01 : x < 2 * w / 3 ? 0.1 : 0.6
+            // A little texture so contrast has something to work on.
+            let t: Float = 1 + 0.1 * Float((x / 4 + y / 4) % 2)
+            for c in 0..<3 { px[(y * w + x) * 3 + c] = Float16(level * t / wb[c]) }
+        } }
+        let image = LinearImage(width: w, height: h, samples: .half(px), crop: (0, 0, w, h), wb: wb, camXYZ: xt1,
+                                make: "FUJIFILM", model: "X-T1", properties: [:])
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).dng")
+        try DNGWriter.write(image, to: url, baselineExposure: 0, preview: nil)
+        return try EditRenderer.Source(url: url)
+    }
+
+    /// Mean linear luminance of each third.
+    func thirds(_ image: CIImage) -> [Float] {
+        let e = image.extent.integral
+        let w = Int(e.width), h = Int(e.height)
+        var b = [Float](repeating: 0, count: w * h * 4)
+        EditRenderer.context.render(image, toBitmap: &b, rowBytes: w * 16, bounds: e, format: .RGBAf, colorSpace: EditRenderer.linearSRGB)
+        var sums = [Float](repeating: 0, count: 3), counts = [Float](repeating: 0, count: 3)
+        for y in 0..<h { for x in 0..<w {
+            // Skip the borders between thirds.
+            let third = x * 3 / w
+            let inner = abs(Float(x) - Float(w) * (Float(third) + 0.5) / 3) < Float(w) / 10
+            guard inner else { continue }
+            let i = (y * w + x) * 4
+            sums[third] += 0.2126 * b[i] + 0.7152 * b[i + 1] + 0.0722 * b[i + 2]
+            counts[third] += 1
+        } }
+        return zip(sums, counts).map { $0 / $1 }
+    }
+
+    func testAnalysisHistogramAndAirlight() throws {
+        let a = try EditAnalysis.analyze(try fixture(), settings: EditSettings())
+        XCTAssertEqual(a.histogram.reduce(0, +), 1, accuracy: 1e-6)
+        XCTAssertGreaterThan(a.airlight.y, 0.3, "the bright third is the haze colour")
+    }
+
+    func testLocalShadowsLiftDarkMoreThanBright() throws {
+        let src = try fixture()
+        let plain = thirds(try EditRenderer.render(src, settings: EditSettings()))
+        var s = EditSettings()
+        s.shadows = 1
+        let lifted = thirds(try EditRenderer.render(src, settings: s))
+        XCTAssertGreaterThan(lifted[0] / plain[0], 1.8)
+        XCTAssertLessThan(lifted[2] / plain[2], 1.15)
+    }
+
+    func testLocalHighlightsLowerBrightOnly() throws {
+        let src = try fixture()
+        let plain = thirds(try EditRenderer.render(src, settings: EditSettings()))
+        var s = EditSettings()
+        s.highlights = -1
+        let lowered = thirds(try EditRenderer.render(src, settings: s))
+        XCTAssertLessThan(lowered[2] / plain[2], 0.8)
+        XCTAssertGreaterThan(lowered[0] / plain[0], 0.9)
+    }
+
+    func testSmartContrastCurveIsMonotonicAndPinned() throws {
+        let a = try EditAnalysis.analyze(try fixture(), settings: EditSettings())
+        let tone = ToneCurve(EditSettings())
+        let off = a.smartContrastSamples(amount: 0, tone: tone)
+        for i in stride(from: 0, to: off.count, by: 3) {
+            XCTAssertEqual(Double(off[i]), Double(i / 3) / 1023 * ToneCurve.maxValue, accuracy: 1e-4)
+        }
+        let on = a.smartContrastSamples(amount: 1, tone: tone)
+        XCTAssertEqual(on[0], 0, accuracy: 1e-6)
+        var last: Float = -1
+        for i in stride(from: 0, to: on.count, by: 3) {
+            XCTAssertGreaterThanOrEqual(on[i], last - 1e-6)
+            last = on[i]
+        }
+        // Continuous at white.
+        let white = Int(1023 / ToneCurve.maxValue)
+        XCTAssertEqual(Double(on[white * 3]), Double(white) / 1023 * ToneCurve.maxValue, accuracy: 0.02)
+    }
+
+    func testDehazeDeepensContrastAndPreviewMatchesFull() throws {
+        let src = try fixture()
+        var s = EditSettings()
+        s.dehaze = 1
+        s.shadows = 0.5
+        s.smartContrast = 0.5
+        let plain = thirds(try EditRenderer.render(src, settings: EditSettings()))
+        let full = thirds(try EditRenderer.render(src, settings: s))
+        XCTAssertGreaterThan(full[2] / full[1], plain[2] / plain[1] * 0.98)
+        let half = thirds(try EditRenderer.render(src, settings: s, scale: 0.5))
+        for k in 0..<3 { XCTAssertEqual(half[k], full[k], accuracy: full[k] * 0.06, "third \(k)") }
+    }
+}
