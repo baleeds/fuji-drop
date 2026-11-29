@@ -12,11 +12,17 @@ Vision has no public sky segmentation, so this spike uses a Core ML model.
   and road.
 - Wrapped so it outputs **7 soft masks** (probabilities summed over each group's ADE20K classes,
   see `tools/scene-segmentation/scene_model.py`). Anything outside a group is "everything else".
-- Core ML: **7.4 MB** fp16 ML program, iOS 18+. Input is an RGB image of 768×512, 512×768 or
-  512×512 (enumerated shapes). Output is `[1, 7, H/4, W/4]` float32, so 192×128 for a 3:2 photo.
+- Core ML: **7.5 MB** fp16 ML program, iOS 18+, as a **multifunction** package: `landscape`
+  (768×512), `portrait` (512×768) and `square` (512×512) functions sharing one set of weights.
+  Output is `[1, 7, H/4, W/4]` float32, so 192×128 for a 3:2 photo.
 - Rebuild: `tools/scene-segmentation/convert.py` (runs on Linux or macOS; see its docstring).
-  Conversion needed one patch: SegFormer's decode head resizes by target size, which Core ML can't
-  map with enumerated shapes; the script resizes by integer scale instead (identical output).
+  SegFormer's decode head resizes by target size; the script resizes by integer scale instead
+  (identical output), and uses eager attention.
+- **Don't use enumerated input shapes.** A single model with enumerated 768×512 / 512×768 /
+  512×512 inputs converted fine but **crashed Core ML on load** (SIGBUS/SIGSEGV, macOS 26, CPU and
+  all units, fp16 and fp32, image or tensor input). Fixed-shape models load fine, hence the
+  multifunction package. `tools/scene-segmentation/probe.py --variants` reproduces this; the
+  "Scene model probe" CI workflow runs the probe whenever `tools/scene-segmentation` changes.
 - **License caveat:** the SegFormer weights are under NVIDIA's Source Code License, which is
   **non-commercial only**. That's fine for a personal app. Before shipping commercially, swap in a
   permissively licensed ADE20K model (e.g. EfficientViT-Seg, Apache-2.0). `SceneSegmenter` reads
@@ -24,13 +30,15 @@ Vision has no public sky segmentation, so this spike uses a Core ML model.
 
 ## Code
 
-- `FujiDropKit/Segmentation/SceneSegmenter.swift`: compiles the bundled `.mlpackage` on first use
-  (cached in Caches), picks the input shape by aspect, runs the model and returns `SceneMasks`.
+- `FujiDropKit/Segmentation/SceneSegmenter.swift`: loads the model (Xcode precompiles it; under
+  `swift test` it compiles the `.mlpackage` once and caches it), picks the function by aspect,
+  loading portrait/square only when first needed, runs the model and returns `SceneMasks`.
   `SceneMasks` gives per-group coverage, the raw low-res mask, a bilinear upscale, and
   `refinedMask(_:guide:)`, which upsamples with `CIEdgePreserveUpsampleFilter` guided by the photo.
 - Tests (`SceneSegmenterTests`, run by CI on macOS): Core ML output vs PyTorch reference on a
   fixture photo (coverage within 2 points, ≥ 97% of cells with the same dominant group), a check
-  that the refined mask is sky at the top and not at the bottom, and CPU timings.
+  that the refined mask is sky at the top and not at the bottom, portrait/square grid sizes, and
+  timings.
 - App: the full-size preview sheet (tap a frame in a moment) has a **Masks** menu. Pick a group to
   tint it magenta, and pick **Refined edges** or **Raw (bilinear)** to compare. The caption shows
   coverage, model time and mask time. Every run also goes to Settings › Log as "Scene masks …".
@@ -62,15 +70,22 @@ Edges, zoomed (photo | bilinear | guided r=8 | guided r=16, tighter):
 
 ![Edges](images/scene-masks-edges.jpg)
 
+## Core ML results (CI, macOS 26 VM on Apple silicon)
+
+| Check | Result |
+| --- | --- |
+| Core ML vs PyTorch, landscape (fixture photo) | **99.93%** of cells same dominant group; sky coverage 0.405 vs 0.404 |
+| Portrait / square functions | Load and run; grids 128×192 and 128×128 |
+| Load time (cached compile) | 0.1 s CPU only, 0.4 s all units |
+| Inference, 768×512 | ~95–160 ms on the CI VM (CPU; the VM has no Neural Engine) |
+
+The CI VM says nothing about the iPhone's Neural Engine, which should be much faster.
+
 ## Still to measure on the phone
 
-1. **Speed** on the iPhone 16 Neural Engine: model ms for 768×512, first-load compile time, and
-   `CIEdgePreserveUpsampleFilter` ms at 1920×1280. (Desktop PyTorch CPU: ~0.5 s per photo, so
-   the ANE should be well under 50 ms; to confirm.)
+1. **Speed** on the iPhone 16: model ms for 768×512 (Neural Engine), first-launch load, and
+   `CIEdgePreserveUpsampleFilter` ms at 1920×1280. Open a moment, tap a frame, Masks › Sky; the
+   caption and Settings › Log show the numbers.
 2. **Edge quality of `CIEdgePreserveUpsampleFilter`** vs the guided filter above, on X-T1
    previews. Tune `spatialSigma` / `lumaSigma`.
-3. Whether a **768-short-side input** (more detail, ~2.25× cost) is worth adding as a shape.
-
-## CI results
-
-(filled in below once the macOS run reports parity and timings)
+3. Whether a **768-short-side input** (more detail, ~2.25× cost) is worth adding as a function.
