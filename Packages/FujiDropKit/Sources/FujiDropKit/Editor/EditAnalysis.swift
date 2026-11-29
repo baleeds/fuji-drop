@@ -17,10 +17,13 @@ public struct EditAnalysis: @unchecked Sendable {
     /// so it can measure from its own decode instead of decoding again.
     public static let decodeLongEdge = 1500.0
 
-    /// Luminance histogram, 256 bins over sRGB-encoded 0…`ToneCurve.maxValue`, summing to 1.
+    /// Luminance histogram, 1024 bins over sRGB-encoded 0…`ToneCurve.maxValue`, summing to 1.
     public let histogram: [Double]
     /// Atmospheric light (linear RGB): the colour of the haze.
     public let airlight: SIMD3<Double>
+    /// The brightest linear value (99.95th percentile of each pixel's brightest channel): where
+    /// the exposure shoulder meets white.
+    public let peak: Double
     /// Haze map: per-pixel min over channels of colour / airlight, eroded. 1 = all haze.
     public let darkChannel: CIImage
     /// Local brightness: linear luminance blurred in the log domain (a "base layer").
@@ -34,7 +37,7 @@ public struct EditAnalysis: @unchecked Sendable {
 
     /// Whether `settings` uses anything that needs an analysis.
     public static func isNeeded(for s: EditSettings) -> Bool {
-        s.smartContrast > 0.001 || abs(s.dehaze) > 0.001
+        s.smartContrast > 0.001 || abs(s.dehaze) > 0.001 || s.exposure > 0.001
             || (s.usesLocalTone && (abs(s.highlights) > 0.001 || abs(s.shadows) > 0.001))
     }
 
@@ -57,7 +60,7 @@ public struct EditAnalysis: @unchecked Sendable {
         laps.lap("decode+render")
         let n = w * h
         var lum = [Float](repeating: 0, count: n), dark = [Float](repeating: 0, count: n)
-        var histogram = [Double](repeating: 0, count: 256)
+        var histogram = [Double](repeating: 0, count: 1024)
         let top = ToneCurve.maxValue
         for i in 0..<n {
             let r = max(rgba[i * 4], 0), g = max(rgba[i * 4 + 1], 0), b = max(rgba[i * 4 + 2], 0)
@@ -65,9 +68,12 @@ public struct EditAnalysis: @unchecked Sendable {
             lum[i] = y
             dark[i] = min(r, g, b)
             let v = Self.encode(Double(y))
-            histogram[min(255, max(0, Int(v / top * 255)))] += 1
+            histogram[min(1023, max(0, Int(v / top * 1023)))] += 1
         }
         histogram = histogram.map { $0 / Double(max(n, 1)) }
+        var brightest = (0..<n).map { max(rgba[$0 * 4], rgba[$0 * 4 + 1], rgba[$0 * 4 + 2]) }
+        brightest.sort()
+        let peak = Double(brightest[min(n - 1, n * 9995 / 10000)])
 
         laps.lap("lum/hist")
         // Atmospheric light: the brightest 0.1 % of the eroded dark channel (haze is bright and
@@ -102,7 +108,7 @@ public struct EditAnalysis: @unchecked Sendable {
         laps.lap("base")
         if ProcessInfo.processInfo.environment["EDIT_TIMING"] != nil { print(laps.lines.joined(separator: ", ")) }
 
-        return EditAnalysis(histogram: histogram, airlight: airlight,
+        return EditAnalysis(histogram: histogram, airlight: airlight, peak: peak,
                             darkChannel: greyImage(hazeMap, width: w, height: h),
                             base: greyImage(baseLum, width: w, height: h),
                             exposure: s.baseExposure + s.exposure, temperature: s.temperature, tint: s.tint)
@@ -214,7 +220,7 @@ public struct EditAnalysis: @unchecked Sendable {
         // The histogram as it is after the tone curve, over 0…1.
         var hist = [Double](repeating: 0, count: bins)
         for (i, weight) in histogram.enumerated() where weight > 0 {
-            let v = tone.value(at: (Double(i) + 0.5) / 256 * top)
+            let v = tone.value(at: (Double(i) + 0.5) / Double(histogram.count) * top)
             hist[min(bins - 1, max(0, Int(v * Double(bins))))] += weight
         }
         // Smooth, then clip peaks at 2.2× the mean and give every bin a floor of 0.35× the mean,

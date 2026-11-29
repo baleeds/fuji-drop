@@ -4,26 +4,42 @@ import Foundation
 /// monotonic curve, like a parametric curve in Lightroom.
 ///
 /// Works on sRGB-encoded values with extended range: 1.0 is white, values above it are the
-/// highlight headroom Core Image keeps with `extendedDynamicRangeAmount = 1` (about a stop).
+/// highlight headroom Core Image keeps with `extendedDynamicRangeAmount = 1` (about a stop at
+/// 0 EV, more as exposure goes up).
 /// With every slider at 0 the curve is the identity, so the default render is Apple's. Global
 /// on purpose: it looks the same at preview and full size (no radius to scale).
 public struct ToneCurve: Equatable, Sendable {
-    /// Top of the domain: linear 4.0 (two stops over white), sRGB-encoded.
-    public static let maxValue = 1.055 * pow(4.0, 1 / 2.4) - 0.055
+    /// Top of the domain: linear 16 (four stops over white), sRGB-encoded.
+    public static let maxValue = 1.055 * pow(16.0, 1 / 2.4) - 0.055
 
     /// Control points (input, output), strictly increasing in input, non-decreasing in output.
     public let points: [(Double, Double)]
+    /// Highlight roll-off applied after the points: from `knee` up, values ease into white,
+    /// reaching it at `end` (the brightest the decode holds at this exposure).
+    public let shoulder: (knee: Double, end: Double)?
 
     public static func == (a: ToneCurve, b: ToneCurve) -> Bool {
         a.points.count == b.points.count && zip(a.points, b.points).allSatisfy { $0 == $1 }
+            && a.shoulder?.knee == b.shoulder?.knee && a.shoulder?.end == b.shoulder?.end
     }
 
-    /// - Parameter shoulder: 0…1, how far the headroom above white is folded in under white
-    ///   (a filmic shoulder). The Exposure slider sets it (`shoulder(forExposure:)`), so raising
-    ///   exposure keeps texture in the brightest areas instead of clipping them.
-    public init(highlights h: Double, shadows s: Double, whites w: Double, blacks b: Double, shoulder: Double = 0) {
+    /// - Parameter exposure: the Exposure slider (stops). Above 0 it turns on a filmic
+    ///   shoulder, so raising exposure keeps texture in the brightest areas instead of clipping
+    ///   them: from a knee (lower as exposure rises, 78 % at +1.5 EV) the curve eases off and
+    ///   meets white at the brightest value the decode can hold. No flat ledge below white.
+    /// - Parameter peak: the brightest linear value in the decode (`EditAnalysis.peak`), where
+    ///   the shoulder meets white, so areas clipped on the sensor end up white, not grey. Without
+    ///   it, estimated (Apple keeps ~0.7 stop over white at 0 EV; exposure scales it).
+    public init(highlights h: Double, shadows s: Double, whites w: Double, blacks b: Double, exposure: Double = 0,
+                peak: Double? = nil) {
         let h = min(max(h, -1), 1), s = min(max(s, -1), 1), w = min(max(w, -1), 1), b = min(max(b, -1), 1)
-        let k = min(max(shoulder, 0), 1)
+        let k = Self.shoulderStrength(forExposure: exposure)
+        if k > 0 {
+            let end = Self.encode(min(peak ?? 1.6 * pow(2, exposure), 16))
+            shoulder = end > 1 ? (knee: 1 - 0.22 * k, end: end) : nil
+        } else {
+            shoulder = nil
+        }
         var p: [(Double, Double)] = []
         // Blacks: lift the floor, or crush the darkest values to black.
         if b < 0 {
@@ -35,30 +51,40 @@ public struct ToneCurve: Equatable, Sendable {
         p.append((0.5, 0.5))
         p.append((0.75, 0.75 + 0.12 * h))
         // Whites: which input lands on white. Positive clips sooner; negative pulls headroom in.
-        // Lowering highlights (or the shoulder) also brings white down a little, so the
-        // recovered detail fits under it.
+        // Lowering highlights also brings white down a little, so recovered detail fits under it.
         let whiteIn = 1 - 0.15 * w
-        let whiteOut = 1 + 0.10 * min(h, 0) - 0.05 * k
+        let whiteOut = 1 + 0.10 * min(h, 0)
         p.append((whiteIn, whiteOut))
-        // Headroom above white: untouched (clipped at output) unless highlights come down or the
-        // shoulder is on, which fold it in under white.
+        // Headroom above white: untouched (clipped at output, or rolled off by the shoulder)
+        // unless highlights come down, which folds it in under white.
         let top = Self.maxValue
-        let fold = max(k, -min(h, 0))
-        let topOut = top + (1 - top) * fold
+        let topOut = h < 0 ? top + (1 - top) * -h : top
         p.append((top, max(topOut, whiteOut)))
         points = p
     }
 
-    /// The global curve. From version 2 most of Highlights and Shadows is applied locally
-    /// (`local`), and only `globalShare` of it here.
-    public init(_ s: EditSettings) {
-        let k = s.usesLocalTone ? Self.globalShare : 1
-        self.init(highlights: s.highlights * k, shadows: s.shadows * k, whites: s.whites, blacks: s.blacks,
-                  shoulder: Self.shoulder(forExposure: s.exposure))
+    static func encode(_ x: Double) -> Double { 1.055 * pow(x, 1 / 2.4) - 0.055 }
+
+    /// The shoulder: identity up to the knee, then extended Reinhard, which leaves the knee with
+    /// slope 1 and lands exactly on white at `end`.
+    private func rollOff(_ y: Double) -> Double {
+        guard let shoulder, y > shoulder.knee else { return y }
+        let k = shoulder.knee
+        guard y < shoulder.end else { return 1 }
+        let x = (y - k) / (1 - k), xw = (shoulder.end - k) / (1 - k)
+        return k + (1 - k) * x * (1 + x / (xw * xw)) / (1 + x)
     }
 
-    /// No shoulder at or below 0 EV (Apple's look), fully folded by +1.5 EV.
-    public static func shoulder(forExposure ev: Double) -> Double {
+    /// The global curve. From version 2 most of Highlights and Shadows is applied locally
+    /// (`local`), and only `globalShare` of it here.
+    public init(_ s: EditSettings, peak: Double? = nil) {
+        let k = s.usesLocalTone ? Self.globalShare : 1
+        self.init(highlights: s.highlights * k, shadows: s.shadows * k, whites: s.whites, blacks: s.blacks,
+                  exposure: s.exposure, peak: peak)
+    }
+
+    /// No shoulder at or below 0 EV (Apple's look), full strength from +1.5 EV.
+    public static func shoulderStrength(forExposure ev: Double) -> Double {
         min(max(ev / 1.5, 0), 1)
     }
 
@@ -78,11 +104,15 @@ public struct ToneCurve: Equatable, Sendable {
         return 1.4 * s * shadowWeight + 1.0 * h * highlightWeight
     }
 
-    public var isIdentity: Bool { points.allSatisfy { abs($0.0 - $0.1) < 1e-9 } }
+    public var isIdentity: Bool { shoulder == nil && points.allSatisfy { abs($0.0 - $0.1) < 1e-9 } }
 
     /// Monotone cubic (Fritsch–Carlson) through the points: smooth, never overshoots, so the
     /// curve never inverts tones. Clamped flat outside the points.
     public func value(at x: Double) -> Double {
+        rollOff(pointValue(at: x))
+    }
+
+    private func pointValue(at x: Double) -> Double {
         let n = points.count
         guard n > 1 else { return points.first?.1 ?? x }
         if x <= points[0].0 { return points[0].1 }
