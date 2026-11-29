@@ -39,6 +39,7 @@ final class SpikeModel: ObservableObject {
         Check(id: 2, title: "Thumbnails over PTP are big enough to judge sharpness"),
         Check(id: 3, title: "RAF + JPEG save to Photos as one paired asset"),
         Check(id: 4, title: "Camera clock over PTP: read/set works or fails not-authorized"),
+        Check(id: 5, title: "Apple's RAW rendering is good enough to build an editor on"),
     ]
     @Published var thumbs: [Thumb] = []
     @Published var selected: String?
@@ -320,6 +321,52 @@ final class SpikeModel: ObservableObject {
         """)
     }
 
+    // MARK: 5. RAW rendering for an editor
+
+    @Published var rawResults: [RAWProbe.Result] = []
+
+    /// Downloads the selected RAF and runs the RAW rendering probe on it. Results accumulate,
+    /// so several kinds of shot (foliage, high ISO, DR400, wide lens) end up in one report.
+    func testRAWRendering() async {
+        guard let shot = selectedShot ?? camera.shots.last(where: { $0.raw != nil }) else {
+            return set(5, .fail, "No shot selected.")
+        }
+        guard let rawFile = shot.raw else {
+            return set(5, .fail, "\(shot.basename) has no RAF. Select a RAW shot.")
+        }
+        busy = true; defer { busy = false }
+        set(5, .running, "Downloading \(shot.basename).RAF…")
+        let raw: URL
+        do {
+            raw = try await camera.download(rawFile, to: workDir.appendingPathComponent(shot.basename))
+        } catch {
+            return set(5, .fail, "Download failed: \(error.localizedDescription)")
+        }
+
+        let probe = RAWProbe(raw: raw, basename: shot.basename)
+        let steps: [(String, @Sendable () throws -> Void)] = [
+            ("Reading metadata", { try probe.metadata() }),
+            ("Comparing look and brightness", { try probe.lookAndBrightness() }),
+            ("Measuring highlight headroom", { try probe.highlights() }),
+            ("Checking lens correction", { try probe.lensCorrection() }),
+            ("Rendering 100% crops", { try probe.detail() }),
+            ("Timing live preview", { try probe.previewSpeed() }),
+        ]
+        for (label, step) in steps {
+            set(5, .running, "\(shot.basename): \(label)…")
+            do {
+                try await Task.detached(priority: .userInitiated) { try step() }.value
+            } catch {
+                probe.note("\(label) failed: \(error.localizedDescription)")
+            }
+        }
+        let result = probe.result
+        rawResults.append(result)
+        camera.record("RAW probe \(shot.basename): \(result.headline)")
+        let names = rawResults.map(\.basename).joined(separator: ", ")
+        set(5, .info, "\(rawResults.count) shot(s) analysed (\(names)). Latest \(shot.basename): \(result.headline). Judge the comparisons by eye.")
+    }
+
     // MARK: Report
 
     var report: String {
@@ -332,6 +379,11 @@ final class SpikeModel: ObservableObject {
         for c in checks { lines.append("\(c.status.rawValue) \(c.id). \(c.title)\n   \(c.detail)") }
         if let j = downloadedJPEG {
             lines.append("\nIn-camera JPEG: \(j.sizeText), \(j.bytes / 1024) KB, \(j.millis) ms")
+        }
+        for r in rawResults {
+            lines.append("\n## RAW rendering: \(r.basename)")
+            lines.append(r.headline)
+            lines += r.lines.map { "- \($0)" }
         }
         lines.append("\n## Log")
         let fmt = Date.FormatStyle().hour().minute().second()

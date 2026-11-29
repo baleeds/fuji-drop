@@ -18,6 +18,7 @@ private struct SpikeContent: View {
     @ObservedObject var model: SpikeModel
     @ObservedObject var camera: CameraSession
     @State private var zoomed: SpikeModel.Thumb?
+    @State private var comparing: RAWProbe.Comparison?
     @State private var confirmSetClock = false
     @State private var copied = false
 
@@ -28,6 +29,7 @@ private struct SpikeContent: View {
             thumbnailSection
             saveSection
             clockSection
+            rawSection
             reportSection
             logSection
         }
@@ -36,6 +38,7 @@ private struct SpikeContent: View {
         .onChange(of: camera.phase) { model.refreshConnectionCheck() }
         .onChange(of: camera.files.count) { model.refreshConnectionCheck() }
         .sheet(item: $zoomed) { ActualPixelsView(thumb: $0) }
+        .sheet(item: $comparing) { CompareView(comparison: $0) }
         .confirmationDialog("Set the camera clock to this phone's time?", isPresented: $confirmSetClock, titleVisibility: .visible) {
             Button("Set camera clock") { Task { await model.testSetClock() } }
         } message: {
@@ -156,6 +159,49 @@ private struct SpikeContent: View {
         }
     }
 
+    private var rawSection: some View {
+        Section {
+            Button("Analyze \(model.selectedShot?.basename ?? "latest RAW shot") RAW rendering") {
+                Task { await model.testRAWRendering() }
+            }
+            .disabled(!camera.catalogComplete)
+            ForEach(model.rawResults.reversed()) { result in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(result.basename).font(.subheadline.weight(.semibold))
+                    Text(result.headline).font(.caption.monospaced())
+                    ForEach(result.comparisons) { comparison in
+                        Button { comparing = comparison } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(comparison.title).font(.caption.weight(.semibold))
+                                HStack(spacing: 6) {
+                                    ForEach(comparison.variants) { variant in
+                                        VStack(spacing: 2) {
+                                            Image(uiImage: variant.image).resizable().scaledToFit()
+                                                .frame(width: 100, height: 75)
+                                                .background(Color.secondary.opacity(0.1))
+                                            Text(variant.label).font(.caption2)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    DisclosureGroup("Details") {
+                        ForEach(Array(result.lines.enumerated()), id: \.offset) { _, line in
+                            Text(line).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                        }
+                    }
+                    .font(.caption)
+                }
+            }
+        } header: {
+            Text("5. RAW rendering (editor)")
+        } footer: {
+            Text("Select a RAW shot above, then analyze it. Takes about 15 s. Run it on several kinds of shot: fine texture (foliage, grass), high ISO (3200+), a DR400 shot, one with bright skies or blown highlights, and one from your widest lens. Tap a comparison to flip between versions.")
+        }
+    }
+
     private var reportSection: some View {
         Section {
             Button(copied ? "Copied" : "Copy report") {
@@ -233,6 +279,58 @@ private struct ActualPixelsView: View {
             .navigationTitle("\(thumb.source) · \(thumb.sizeText)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
+        }
+    }
+}
+
+/// Flips between versions of the same image (at 100% for crops) so differences stand out.
+/// Switching keeps the scroll position, since all versions are the same size.
+private struct CompareView: View {
+    let comparison: RAWProbe.Comparison
+    @State private var index = 0
+    @State private var actualPixels: Bool
+    @Environment(\.displayScale) private var scale
+    @Environment(\.dismiss) private var dismiss
+
+    init(comparison: RAWProbe.Comparison) {
+        self.comparison = comparison
+        _actualPixels = State(initialValue: comparison.actualPixels)
+    }
+
+    var body: some View {
+        let variant = comparison.variants[index]
+        NavigationStack {
+            VStack(spacing: 8) {
+                Picker("Version", selection: $index) {
+                    ForEach(Array(comparison.variants.enumerated()), id: \.offset) { i, v in
+                        Text(v.label).tag(i)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal)
+                Text(comparison.note).font(.caption).foregroundStyle(.secondary).padding(.horizontal)
+                if actualPixels {
+                    ScrollView([.horizontal, .vertical]) {
+                        Image(uiImage: variant.image)
+                            .interpolation(.none)
+                            .resizable()
+                            .frame(width: variant.pixelSize.width / scale, height: variant.pixelSize.height / scale)
+                    }
+                } else {
+                    Image(uiImage: variant.image).resizable().scaledToFit()
+                    Spacer(minLength: 0)
+                }
+            }
+            .navigationTitle(comparison.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(actualPixels ? "Fit" : "100%") { actualPixels.toggle() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                }
+            }
         }
     }
 }
