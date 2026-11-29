@@ -265,8 +265,8 @@ private struct WhiteBalanceControls: View {
     var body: some View {
         if let source = model.source {
             let asShot = source.asShotTemperature
-            HStack {
-                Text("White Balance").font(.subheadline.bold())
+            HStack(alignment: .lastTextBaseline) {
+                SectionHeader("White Balance")
                 Spacer()
                 Button {
                     model.pickingNeutral.toggle()
@@ -309,6 +309,23 @@ private struct WhiteBalanceControls: View {
     static func kelvinLabel(_ k: Double) -> String { "\(Int((k / 50).rounded()) * 50) K" }
 }
 
+/// A group title in a tool panel: small caps-style, dimmer and spaced well above the sliders so
+/// it doesn't read as another slider's label.
+private struct SectionHeader: View {
+    let title: String
+    init(_ title: String) { self.title = title }
+
+    var body: some View {
+        Text(title.uppercased())
+            .font(.caption.weight(.semibold))
+            .tracking(0.8)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 16)
+            .padding(.bottom, 2)
+    }
+}
+
 /// People and skin, from Vision's person mask (skin: the mask narrowed to skin colours).
 private struct PeopleControls: View {
     @ObservedObject var model: EditorModel
@@ -334,10 +351,10 @@ private struct PeopleControls: View {
         }
         .padding(.vertical, 4)
         Group {
-            Text("People").font(.subheadline.bold()).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
+            SectionHeader("People")
             EditSlider("Exposure", value: $model.settings.peopleExposure, range: -2...2, format: "%+.2f EV", model: model)
             EditSlider("Contrast", value: $model.settings.peopleContrast, model: model)
-            Text("Skin").font(.subheadline.bold()).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
+            SectionHeader("Skin")
             EditSlider("Warmth", value: $model.settings.skinWarmth, model: model)
             EditSlider("Saturation", value: $model.settings.skinSaturation, model: model)
             EditSlider("Hue", value: $model.settings.skinHue, model: model,
