@@ -106,6 +106,20 @@ report prints raw values so they can be checked. Tests: `FujiMakerNoteTests.swif
 report. **`Apps/Spike/SpikeView.swift`**: section 5 with comparison thumbnails and a
 `CompareView` that flips between versions (100% / fit). README "Running the spike" updated.
 
+## Editor status (Nov 28, 2026)
+
+**Stage 1 done and working on the phone** (owner: "works amazing"). Code: `FujiDropKit/Editor/`
+(`EditSettings`, `ToneCurve`, `EditRenderer`, `Scopes`, `PhotoEditor`) and the app's
+`EditorModel`, `EditorView`, `ScopeViews`, `CropOverlay`; Edit button in `MomentViewer`.
+Saves are Photos edits (RAW stays original, 10-bit P3 HEIC rendered, settings as adjustment
+data `fujidrop.keepers.edit` v1). Zoom/pan with scopes of the visible area and a full-res
+re-render of the zoomed region. Launch with `-editLatestRAW` (devicectl) to open the editor on
+the newest RAW in Photos without the camera.
+
+**Stage 4 (owner, later): split import from editing.** Editing only needs a saved Photos asset,
+so it shouldn't need the camera plugged in. Keep the editor modular (it takes only an asset ID)
+so it can move to its own place in the app.
+
 ## Next steps
 
 Updated Nov 28, 2026 (local session). The spike branch is merged into `main`. Check 5 was run on

@@ -1,0 +1,232 @@
+import CoreImage
+@testable import FujiDropKit
+import ImageIO
+import XCTest
+
+final class EditSettingsTests: XCTestCase {
+    func testRoundTrip() throws {
+        var s = EditSettings()
+        s.exposure = 0.7
+        s.temperature = 4300
+        s.highlights = -0.5
+        s.crop = .init(x: 0.1, y: 0.2, width: 0.5, height: 0.6)
+        s.straighten = 2.5
+        XCTAssertEqual(EditSettings.decode(try s.encoded()), s)
+    }
+
+    func testMissingKeysTakeDefaults() {
+        let s = EditSettings.decode(Data(#"{"version":1,"exposure":1.5}"#.utf8))
+        XCTAssertEqual(s?.exposure, 1.5)
+        XCTAssertEqual(s?.crop, .full)
+        XCTAssertNil(s?.temperature)
+    }
+
+    func testNewerVersionIsRejected() {
+        XCTAssertNil(EditSettings.decode(Data(#"{"version":99}"#.utf8)))
+        XCTAssertNil(EditSettings.decode(Data("not json".utf8)))
+    }
+
+    func testIdentityIgnoresBaseExposure() {
+        var s = EditSettings()
+        s.baseExposure = 1.3
+        XCTAssertTrue(s.isIdentity)
+        s.vibrance = 0.2
+        XCTAssertFalse(s.isIdentity)
+    }
+
+    func testDecodeOnlyChanges() {
+        var a = EditSettings(), b = EditSettings()
+        b.exposure = 1
+        b.temperature = 3000
+        XCTAssertTrue(a.differsOnlyInDecode(from: b))
+        a.shadows = 0.3
+        XCTAssertFalse(a.differsOnlyInDecode(from: b))
+    }
+
+    func testCropClamps() {
+        let c = EditSettings.Crop(x: 0.9, y: -0.2, width: 0.5, height: 0.01).clamped
+        XCTAssertEqual(c.x, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(c.y, 0)
+        XCTAssertEqual(c.height, 0.05, accuracy: 1e-9)
+    }
+}
+
+final class ToneCurveTests: XCTestCase {
+    func testDefaultIsIdentity() {
+        let c = ToneCurve(EditSettings())
+        XCTAssertTrue(c.isIdentity)
+        for x in stride(from: 0.0, through: ToneCurve.maxValue, by: 0.05) {
+            XCTAssertEqual(c.value(at: x), x, accuracy: 1e-9)
+        }
+    }
+
+    func testAlwaysMonotonic() {
+        for h in [-1.0, 0, 1] { for s in [-1.0, 0, 1] { for w in [-1.0, 0, 1] { for b in [-1.0, 0, 1] {
+            let c = ToneCurve(highlights: h, shadows: s, whites: w, blacks: b)
+            var last = -1.0
+            for i in 0...2000 {
+                let v = c.value(at: Double(i) / 2000 * ToneCurve.maxValue)
+                XCTAssertGreaterThanOrEqual(v, last - 1e-9, "h \(h) s \(s) w \(w) b \(b)")
+                last = v
+            }
+        } } } }
+    }
+
+    func testHighlightsFoldHeadroomUnderWhite() {
+        let c = ToneCurve(highlights: -1, shadows: 0, whites: 0, blacks: 0)
+        XCTAssertLessThanOrEqual(c.value(at: ToneCurve.maxValue), 1.0001)
+        XCTAssertLessThan(c.value(at: 1), 1)
+        XCTAssertEqual(c.value(at: 0.25), 0.25, accuracy: 0.02)
+    }
+
+    func testBlacksAndWhites() {
+        XCTAssertEqual(ToneCurve(highlights: 0, shadows: 0, whites: 0, blacks: 1).value(at: 0), 0.1, accuracy: 1e-9)
+        XCTAssertEqual(ToneCurve(highlights: 0, shadows: 0, whites: 0, blacks: -1).value(at: 0.1), 0, accuracy: 1e-9)
+        XCTAssertEqual(ToneCurve(highlights: 0, shadows: 0, whites: 1, blacks: 0).value(at: 0.85), 1, accuracy: 1e-9)
+    }
+
+    func testShadowsLiftMidShadows() {
+        let c = ToneCurve(highlights: 0, shadows: 1, whites: 0, blacks: 0)
+        XCTAssertEqual(c.value(at: 0.25), 0.35, accuracy: 1e-9)
+        XCTAssertEqual(c.value(at: 0.5), 0.5, accuracy: 1e-9)
+    }
+}
+
+final class ScopesTests: XCTestCase {
+    func pixels(_ rgb: [(UInt8, UInt8, UInt8)]) -> [UInt8] { rgb.flatMap { [$0.0, $0.1, $0.2, 255] } }
+
+    func testGreyIsCentreAndRedIsAtItsTarget() {
+        let n = Scopes.vectorSize
+        let grey = Scopes(rgba: pixels([(128, 128, 128)]), width: 1, height: 1)
+        XCTAssertEqual(grey.vector[(n / 2) * n + n / 2], 1)
+
+        let red = Scopes(rgba: pixels([(191, 0, 0)]), width: 1, height: 1)
+        let target = Scopes.targets.first { $0.label == "R" }!.position
+        let x = Int(Double(n) / 2 + target.x * Double(n) / 2), y = Int(Double(n) / 2 - target.y * Double(n) / 2)
+        let hit = (max(0, y - 1)...min(n - 1, y + 1)).contains { yy in
+            (max(0, x - 1)...min(n - 1, x + 1)).contains { red.vector[yy * n + $0] == 1 }
+        }
+        XCTAssertTrue(hit)
+    }
+
+    func testRedTargetSitsAtTheUsualAngle() {
+        let r = Scopes.targets.first { $0.label == "R" }!.position
+        XCTAssertEqual(atan2(r.y, r.x) * 180 / .pi, 103, accuracy: 3)
+        XCTAssertLessThan(hypot(r.x, r.y), 1)
+    }
+
+    func testZoomDoublesDistance() {
+        let n = Scopes.vectorSize
+        let px = pixels([(128, 128, 160)])
+        func column(_ s: Scopes) -> Int { s.vector.firstIndex { $0 > 0 }! % n - n / 2 }
+        let a = column(Scopes(rgba: px, width: 1, height: 1, zoom: 1))
+        let b = column(Scopes(rgba: px, width: 1, height: 1, zoom: 2))
+        XCTAssertEqual(Double(b), Double(a) * 2, accuracy: 1.5)
+    }
+
+    func testWaveformRowsFollowLuma() {
+        // Left column black, right column white.
+        let s = Scopes(rgba: pixels([(0, 0, 0), (255, 255, 255)]), width: 2, height: 1)
+        let h = Scopes.waveformHeight
+        XCTAssertEqual(s.waveformWidth, 2)
+        XCTAssertEqual(s.waveform[(h - 1) * 2 + 0], 1)  // bottom row, left
+        XCTAssertEqual(s.waveform[0 * 2 + 1], 1)        // top row, right
+        XCTAssertNotNil(s.vectorImage())
+        XCTAssertNotNil(s.waveformImage())
+    }
+}
+
+final class EditRendererTests: XCTestCase {
+    /// A small linear DNG through our own writer: left half grey, right half a quarter of it.
+    func fixture() throws -> EditRenderer.Source {
+        let w = 600, h = 400
+        let wb: [Float] = [1.9, 1.0, 1.6]
+        let xt1: [Float] = [8458, -2451, -855, -4597, 12447, 2407, -1475, 2482, 6526].map { $0 / 10000 }
+        var px = [Float16](repeating: 0, count: w * h * 3)
+        for y in 0..<h {
+            for x in 0..<w {
+                for c in 0..<3 { px[(y * w + x) * 3 + c] = Float16(0.18 / wb[c] * (x < w / 2 ? 1 : 0.25)) }
+            }
+        }
+        let exif: [String: Any] = [kCGImagePropertyExifISOSpeedRatings as String: [400]]
+        let image = LinearImage(width: w, height: h, samples: .half(px), crop: (0, 0, w, h), wb: wb, camXYZ: xt1,
+                                make: "FUJIFILM", model: "X-T1", properties: [kCGImagePropertyExifDictionary as String: exif])
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).dng")
+        try DNGWriter.write(image, to: url, baselineExposure: 0, preview: nil)
+        return try EditRenderer.Source(url: url)
+    }
+
+    /// Mean linear RGB of the left half.
+    func leftMean(_ image: CIImage) -> SIMD3<Float> {
+        let e = image.extent.integral
+        let w = Int(e.width), h = Int(e.height)
+        var b = [Float](repeating: 0, count: w * h * 4)
+        EditRenderer.context.render(image, toBitmap: &b, rowBytes: w * 16, bounds: e, format: .RGBAf,
+                                    colorSpace: EditRenderer.linearSRGB)
+        var s = SIMD3<Float>(repeating: 0)
+        var n: Float = 0
+        for y in 0..<h { for x in 0..<(w / 2) {
+            let i = (y * w + x) * 4
+            s += SIMD3(b[i], b[i + 1], b[i + 2])
+            n += 1
+        } }
+        return s / n
+    }
+
+    func testDefaultFinishChangesNothing() throws {
+        let src = try fixture()
+        let decoded = try EditRenderer.decode(src, settings: EditSettings())
+        let a = leftMean(decoded), b = leftMean(EditRenderer.finish(decoded, settings: EditSettings()))
+        XCTAssertEqual(a.x, b.x, accuracy: 1e-4)
+        XCTAssertEqual(a.y, b.y, accuracy: 1e-4)
+    }
+
+    func testExposureBrightensAndApproximationIsClose() throws {
+        let src = try fixture()
+        var plus = EditSettings()
+        plus.exposure = 1
+        let base = try EditRenderer.decode(src, settings: EditSettings())
+        let real = leftMean(try EditRenderer.decode(src, settings: plus))
+        let approx = leftMean(EditRenderer.approximate(base, decodedWith: EditSettings(), as: plus, source: src))
+        XCTAssertGreaterThan(real.y, leftMean(base).y * 1.4)
+        XCTAssertEqual(approx.y, real.y, accuracy: real.y * 0.35)
+    }
+
+    func testWhiteBalanceApproximationGoesTheSameWay() throws {
+        let src = try fixture()
+        var warm = EditSettings()
+        warm.temperature = src.asShotTemperature + 1500
+        let base = try EditRenderer.decode(src, settings: EditSettings())
+        let real = leftMean(try EditRenderer.decode(src, settings: warm))
+        let approx = leftMean(EditRenderer.approximate(base, decodedWith: EditSettings(), as: warm, source: src))
+        let b0 = leftMean(base)
+        // Red-to-blue ratio moves the same direction in both.
+        let realShift = real.x / real.z - b0.x / b0.z, approxShift = approx.x / approx.z - b0.x / b0.z
+        XCTAssertGreaterThan(realShift * approxShift, 0, "real \(realShift), approx \(approxShift)")
+    }
+
+    func testCropAndStraighten() throws {
+        let src = try fixture()
+        var s = EditSettings()
+        s.crop = .init(x: 0.25, y: 0, width: 0.5, height: 0.5)
+        s.straighten = 3
+        let out = try EditRenderer.render(src, settings: s)
+        XCTAssertEqual(out.extent.origin, .zero)
+        XCTAssertEqual(out.extent.width, src.size.width / 2, accuracy: 1)
+        XCTAssertEqual(out.extent.height, src.size.height / 2, accuracy: 1)
+    }
+
+    func testHEICIsTenBitP3WithMetadata() throws {
+        let src = try fixture()
+        var s = EditSettings()
+        s.shadows = 0.4
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).heic")
+        try EditRenderer.writeHEIC(src, settings: s, to: out)
+        let image = try XCTUnwrap(CGImageSourceCreateWithURL(out as CFURL, nil))
+        let props = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(image, 0, nil) as? [CFString: Any])
+        XCTAssertEqual(props[kCGImagePropertyDepth] as? Int, 10)
+        XCTAssertEqual(props[kCGImagePropertyProfileName] as? String, "Display P3")
+        let exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any]
+        XCTAssertEqual((exif?[kCGImagePropertyExifISOSpeedRatings] as? [Int])?.first, 400)
+    }
+}
