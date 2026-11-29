@@ -95,6 +95,20 @@ final class FilmGrainTests: XCTestCase {
         XCTAssertLessThan(b, a * 2)
     }
 
+    /// Colour grain: each channel has some grain of its own; grey grain is the same in all three.
+    func testColourGrain() {
+        func channels(_ colour: Double) -> [SIMD3<Float>] {
+            let image = FilmGrain.apply(to: frame(0.2, width: 4896, height: 3264), amount: 1, size: 0.5, colour: colour)
+            return (0..<20).map { linearPixel(image, x: 2400 + $0 * 3, y: 1600) }
+        }
+        for p in channels(0) {
+            XCTAssertEqual(p.x, p.y, accuracy: 1e-5)
+            XCTAssertEqual(p.y, p.z, accuracy: 1e-5)
+        }
+        let coloured = channels(0.3)
+        XCTAssertGreaterThan(coloured.map { abs($0.x - $0.z) }.max() ?? 0, 0.002)
+    }
+
     func testRepeatable() {
         let image = frame(0.2, width: 2000, height: 1300)
         XCTAssertEqual(pixels(FilmGrain.apply(to: image, amount: 0.7, size: 0.3)),

@@ -1,5 +1,6 @@
 import FujiDropKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Full-screen editor for a saved photo: the picture, a vectorscope and luma waveform, and the
 /// Light / Color / Film / Masks / Noise / Crop tools. Saving renders the full-size photo and stores it as a Photos
@@ -350,56 +351,90 @@ private struct SectionHeader: View {
     }
 }
 
-/// Film looks: pick one, then fade it in or out with Intensity. Switching looks keeps the
-/// intensity, so looks compare at the same strength.
+/// Film: a look (built in, or an imported `.cube`) faded in with Intensity, then halation,
+/// vignette and grain, each on its own slider. Switching looks keeps the intensity, so looks
+/// compare at the same strength.
 private struct FilmControls: View {
     @ObservedObject var model: EditorModel
+    @State private var importing = false
 
     var body: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
-                chip(nil)
-                ForEach(FilmLook.allCases) { chip($0) }
+                chip("None", selected: model.settings.look == nil && model.settings.customLook == nil) {
+                    model.settings.lookAmount = 1
+                    model.settings.look = nil
+                    model.settings.customLook = nil
+                }
+                ForEach(FilmLook.allCases) { look in
+                    chip(look.name, selected: model.settings.customLook == nil && model.settings.look == look) {
+                        model.settings.customLook = nil
+                        model.settings.look = look
+                    }
+                }
+                ForEach(model.customLooks) { ref in
+                    chip(ref.name, selected: model.settings.customLook == ref) {
+                        model.settings.look = nil
+                        model.settings.customLook = ref
+                    }
+                    .contextMenu {
+                        Button("Remove Look", systemImage: "trash", role: .destructive) { model.removeLook(ref) }
+                    }
+                }
+                Button {
+                    importing = true
+                } label: {
+                    Label("Import LUT", systemImage: "plus").font(.subheadline)
+                }
+                .buttonStyle(.bordered)
+                .tint(.gray)
             }
             .padding(.vertical, 4)
         }
         .scrollIndicators(.hidden)
-        if let look = model.settings.look {
+        .fileImporter(isPresented: $importing, allowedContentTypes: [UTType(filenameExtension: "cube") ?? .data]) { result in
+            if case .success(let url) = result { model.importLook(from: url) }
+        }
+        if model.settings.look != nil || model.settings.customLook != nil {
             EditSlider("Intensity", value: $model.settings.lookAmount, range: 0...1, defaultValue: 1, model: model,
                        display: { "\(Int(($0 * 100).rounded()))%" })
-            Text(look.summary)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 2)
-        } else {
-            Text("Pick a film look, then fade it in or out with Intensity. Light and Color adjustments still apply.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 2)
         }
+        caption(lookCaption)
+        SectionHeader("Optics")
+        EditSlider("Halation", value: $model.settings.halation, range: 0...1, model: model)
+        EditSlider("Vignette", value: $model.settings.vignette, model: model)
         SectionHeader("Grain")
         EditSlider("Amount", value: $model.settings.grain, range: 0...1, model: model)
         EditSlider("Size", value: $model.settings.grainSize, range: 0...1, defaultValue: 0.4, model: model,
                    display: { $0 < 0.34 ? "Fine" : $0 < 0.67 ? "Medium" : "Coarse" })
             .disabled(model.settings.grain <= 0.001)
-        Text("Zoom in to judge grain: like film, it mostly disappears when the whole picture is small.")
+        caption("Zoom in to judge grain and halation: like film, they mostly disappear when the whole picture is small.")
+    }
+
+    private var lookCaption: String {
+        if let ref = model.settings.customLook {
+            return model.customLookMissing
+                ? "\(ref.name) isn't on this device (removed, or imported on another one): import it again to see it."
+                : "Imported look. Made for Rec.709 / sRGB pictures; LUTs for log footage will look wrong. Press and hold a look to remove it."
+        }
+        if let look = model.settings.look { return look.summary }
+        return "Pick a film look, then fade it in or out with Intensity, or import your own .cube LUT. Light and Color adjustments still apply."
+    }
+
+    private func caption(_ text: String) -> some View {
+        Text(text)
             .font(.caption)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 2)
     }
 
-    private func chip(_ look: FilmLook?) -> some View {
-        Button {
-            if look == nil { model.settings.lookAmount = 1 }
-            model.settings.look = look
-        } label: {
-            Text(look?.name ?? "None").font(.subheadline)
+    private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.subheadline).lineLimit(1)
         }
         .buttonStyle(.bordered)
-        .tint(model.settings.look == look ? .accentColor : .gray)
+        .tint(selected ? .accentColor : .gray)
     }
 }
 

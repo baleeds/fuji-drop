@@ -81,6 +81,9 @@ public enum FilmLook: String, Codable, CaseIterable, Identifiable, Sendable {
         var white = 1.0
         /// Black and white: channel weights (normalized). Bands and saturation are skipped.
         var mono: SIMD3<Double>?
+        /// How much colour goes near white and near black, as film's dyes run out: 0 keeps it.
+        var highlightDesaturation = 0.5
+        var shadowDesaturation = 0.25
     }
 
     var recipe: Recipe {
@@ -197,6 +200,11 @@ public enum FilmLook: String, Codable, CaseIterable, Identifiable, Sendable {
         if !r.curve.isEmpty {
             c = SIMD3(interpolate(c.x, r.curve), interpolate(c.y, r.curve), interpolate(c.z, r.curve))
         }
+        if r.highlightDesaturation > 0 || r.shadowDesaturation > 0 {
+            let y = luma(c)
+            let k = 1 - r.highlightDesaturation * smooth(0.8, 1, y) - r.shadowDesaturation * (1 - smooth(0, 0.15, y))
+            c = SIMD3(repeating: y) + (c - SIMD3(repeating: y)) * max(k, 0)
+        }
         if r.shadowTint != .zero || r.highlightTint != .zero {
             let y = luma(c)
             c += (1 - smooth(0, 0.55, y)) * r.shadowTint + smooth(0.45, 1, y) * r.highlightTint
@@ -213,8 +221,12 @@ public enum FilmLook: String, Codable, CaseIterable, Identifiable, Sendable {
     /// The colour table for `CIColorCubeWithColorSpace` (RGBA floats, red fastest), mixed with
     /// the identity by `amount` (0…1).
     public func cubeData(amount: Double) -> Data {
-        let full = Self.tables.full(self)
-        let n = Self.cubeSize
+        Self.blend(Self.tables.full(self), size: Self.cubeSize, amount: amount)
+    }
+
+    /// A full-strength table (`size`³ colours, red fastest) mixed with the identity by `amount`,
+    /// as RGBA floats for `CIColorCubeWithColorSpace`.
+    static func blend(_ full: [SIMD3<Float>], size n: Int, amount: Double) -> Data {
         let k = Float(min(max(amount, 0), 1))
         var out = [Float](repeating: 1, count: n * n * n * 4)
         var i = 0
@@ -233,16 +245,41 @@ public enum FilmLook: String, Codable, CaseIterable, Identifiable, Sendable {
         return out.withUnsafeBufferPointer { Data(buffer: $0) }
     }
 
-    /// `image` with this look at `amount` (0…1). Values over white are clipped (the look is a
-    /// display-referred style; the saved photo is SDR anyway).
-    public func apply(to image: CIImage, amount: Double) -> CIImage {
+    /// `image` with this look at `amount` (0…1).
+    ///
+    /// - Parameter white: where the brightest value in `image` sits (sRGB-encoded, after the
+    ///   tone curve). The table only covers 0…1, so first a film-like shoulder eases the top of
+    ///   the range, headroom included, into white instead of clipping it.
+    public func apply(to image: CIImage, amount: Double, white: Double = 1) -> CIImage {
         guard amount > 0.001 else { return image }
+        return Self.applyTable(Self.shoulder(image, amount: amount, white: white), data: Self.tables.blended(self, amount: amount),
+                               size: Self.cubeSize, colorSpace: EditRenderer.displayP3)
+    }
+
+    static func applyTable(_ image: CIImage, data: Data, size: Int, colorSpace: CGColorSpace) -> CIImage {
         let f = CIFilter.colorCubeWithColorSpace()
         f.inputImage = image
-        f.cubeDimension = Float(Self.cubeSize)
-        f.cubeData = Self.tables.blended(self, amount: amount)
-        f.colorSpace = EditRenderer.displayP3
+        f.cubeDimension = Float(size)
+        f.cubeData = data
+        f.colorSpace = colorSpace
         return f.outputImage?.cropped(to: image.extent) ?? image
+    }
+
+    /// Identity below a knee (lower as `amount` rises: 88 % sRGB at full strength), then an
+    /// extended-Reinhard shoulder that meets white at `white`, the brightest value present.
+    static func shoulder(_ image: CIImage, amount: Double, white: Double) -> CIImage {
+        let knee = 1 - 0.12 * min(max(amount, 0), 1)
+        let end = max(white, 1.02)
+        guard knee < 0.999 else { return image }
+        let samples = EditRenderer.curveSamples { v in shoulderValue(v, knee: knee, end: end) }
+        return EditRenderer.applyCurve(samples, to: image)
+    }
+
+    static func shoulderValue(_ v: Double, knee: Double, end: Double) -> Double {
+        guard v > knee else { return v }
+        guard v < end else { return 1 }
+        let x = (v - knee) / (1 - knee), xw = (end - knee) / (1 - knee)
+        return knee + (1 - knee) * x * (1 + x / (xw * xw)) / (1 + x)
     }
 
     /// Full-strength tables, built once per look, and the last blend (a slider drag asks for a

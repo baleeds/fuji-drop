@@ -2,7 +2,9 @@ import CoreImage
 import CoreImage.CIFilterBuiltins
 import Foundation
 
-/// Film grain (`EditSettings.grain`, `grainSize`): monochrome noise in clumps, overlaid so it is
+/// Film grain (`EditSettings.grain`, `grainSize`): noise in clumps (mostly shared by the three
+/// channels, with a little colour of its own on colour photos, as film's three dye layers each
+/// have grain), overlaid so it is
 /// strongest in the midtones and fades out in deep shadows and bright highlights, as on film.
 ///
 /// Grain is a property of the frame, not of the pixels: its size is a fixed fraction of the
@@ -29,7 +31,8 @@ public enum FilmGrain {
     /// noise), measured: what `strength` is scaled by.
     static let noiseDeviation = 0.098
 
-    public static func apply(to image: CIImage, amount: Double, size: Double) -> CIImage {
+    /// - Parameter colour: 0…1, how much of each channel's grain is its own (0: grey grain).
+    public static func apply(to image: CIImage, amount: Double, size: Double, colour: Double = 0) -> CIImage {
         guard amount > 0.001 else { return image }
         let e = image.extent
         guard !e.isInfinite, e.width >= 1, e.height >= 1 else { return image }
@@ -39,8 +42,10 @@ public enum FilmGrain {
         if grain < 1 { s *= grain }
         // Overlay on mid-grey changes nothing; n = ½ + d changes a value by 2·d·(its distance
         // from the nearer end), so midtones get ±2d relative and the ends almost none.
-        let k = s / (2 * noiseDeviation)
-        let n = noise(texel: texel, extent: e)
+        let c = min(max(colour, 0), 1)
+        // Mixing shared and own noise lowers its deviation: put it back.
+        let k = s / (2 * noiseDeviation * (c * c + (1 - c) * (1 - c)).squareRoot())
+        let n = noise(texel: texel, extent: e, colour: c)
             .applyingFilter("CIColorMatrix", parameters: [
                 "inputRVector": CIVector(x: k, y: 0, z: 0, w: 0),
                 "inputGVector": CIVector(x: 0, y: k, z: 0, w: 0),
@@ -55,30 +60,44 @@ public enum FilmGrain {
 
     /// Grey noise over `extent`, mean ½: grains `texel` pixels across, plus a coarser octave so
     /// it clumps like film rather than looking like a pixel grid.
-    static func noise(texel: Double, extent e: CGRect) -> CIImage {
-        let fine = octave(texel: texel, offset: .zero, extent: e)
-        let coarse = octave(texel: texel * 2.2, offset: CGPoint(x: 517, y: 311), extent: e)
+    static func noise(texel: Double, extent e: CGRect, colour: Double = 0) -> CIImage {
+        let fine = octave(texel: texel, offset: .zero, extent: e, colour: colour)
+        let coarse = octave(texel: texel * 2.2, offset: CGPoint(x: 517, y: 311), extent: e, colour: colour)
         let a = EditRenderer.channelMatrix(fine, scale: SIMD3(repeating: 0.7))
         let b = EditRenderer.channelMatrix(coarse, scale: SIMD3(repeating: 0.3))
         return a.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: b])
-            .cropped(to: e)
+            .cropped(to: e).settingAlphaOne(in: e)
     }
 
-    private static func octave(texel: Double, offset: CGPoint, extent e: CGRect) -> CIImage {
+    private static func octave(texel: Double, offset: CGPoint, extent e: CGRect, colour c: Double) -> CIImage {
         guard let random = CIFilter.randomGenerator().outputImage else { return CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5)) }
-        // One channel as grey, opaque (the generator's alpha is random too).
-        let grey = random
-            .transformed(by: CGAffineTransform(translationX: offset.x, y: offset.y))
-            .transformed(by: CGAffineTransform(scaleX: texel, y: texel))
-            .applyingFilter("CIColorMatrix", parameters: [
-                "inputRVector": CIVector(x: 1, y: 0, z: 0, w: 0),
-                "inputGVector": CIVector(x: 1, y: 0, z: 0, w: 0),
-                "inputBVector": CIVector(x: 1, y: 0, z: 0, w: 0),
-                "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
-                "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 1),
-            ])
+        let padded = e.insetBy(dx: -4 * texel, dy: -4 * texel)
+        // Uniform noise grains `texel` pixels across. The generator's alpha is random too: set
+        // it to 1 as is, so later filters don't treat the colours as premultiplied by it.
+        func layer(_ shift: CGPoint) -> CIImage {
+            random
+                .transformed(by: CGAffineTransform(translationX: shift.x, y: shift.y))
+                .transformed(by: CGAffineTransform(scaleX: texel, y: texel))
+                .cropped(to: padded)
+                .settingAlphaOne(in: padded)
+        }
+        // Grain every channel shares (red of one patch of noise), plus each channel's own
+        // (another patch's red, green and blue).
+        let m = 1 - c
+        let shared = layer(CGPoint(x: offset.x + 7919, y: offset.y + 4271)).applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: m, y: 0, z: 0, w: 0),
+            "inputGVector": CIVector(x: m, y: 0, z: 0, w: 0),
+            "inputBVector": CIVector(x: m, y: 0, z: 0, w: 0),
+            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+        ])
+        var grain = shared
+        if c > 0.001 {
+            let own = EditRenderer.channelMatrix(layer(offset), scale: SIMD3(repeating: c))
+            grain = own.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: shared])
+                .settingAlphaOne(in: padded)
+        }
         // Softened so grains are round clumps, not squares.
-        return grey.cropped(to: e.insetBy(dx: -4 * texel, dy: -4 * texel))
+        return grain
             .applyingGaussianBlur(sigma: 0.5 * texel)
             .cropped(to: e)
     }

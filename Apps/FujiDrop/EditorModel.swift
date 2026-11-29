@@ -229,6 +229,38 @@ final class EditorModel: ObservableObject {
         }
     }
 
+    // MARK: Film
+
+    /// Imported `.cube` looks, for the Film tool.
+    @Published private(set) var customLooks: [CustomLookRef] = CustomLooks.shared.list()
+
+    /// Imports a `.cube` file (from the file picker) and uses it.
+    func importLook(from url: URL) {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let ref = try CustomLooks.shared.importCube(from: url)
+            customLooks = CustomLooks.shared.list()
+            settings.look = nil
+            settings.customLook = ref
+            message = nil
+            log("Imported look \(ref.name) (\(ref.id))")
+        } catch {
+            message = "Couldn't import \(url.lastPathComponent): \(error.localizedDescription)"
+        }
+    }
+
+    func removeLook(_ ref: CustomLookRef) {
+        CustomLooks.shared.remove(ref.id)
+        customLooks = CustomLooks.shared.list()
+        if settings.customLook == ref { settings.customLook = nil }
+    }
+
+    /// The edit uses an imported look this device doesn't have (removed, or imported elsewhere).
+    var customLookMissing: Bool {
+        settings.customLook.map { ref in !customLooks.contains(ref) } ?? false
+    }
+
     // MARK: Crop
 
     @Published var aspect = CropAspect.free
