@@ -132,3 +132,22 @@ final class PreviewCacheTests: XCTestCase {
         XCTAssertEqual(cache.usage(), .init(files: 0, bytes: 0))
     }
 }
+
+final class DayTitleTests: XCTestCase {
+    func testYearOnlyWhenNotThisYear() {
+        let cal = Calendar(identifier: .gregorian)
+        let now = cal.date(from: DateComponents(year: 2026, month: 11, day: 29))!
+        let thisYear = cal.date(from: DateComponents(year: 2026, month: 3, day: 2))!
+        let lastYear = cal.date(from: DateComponents(year: 2025, month: 3, day: 2))!
+        XCTAssertFalse(DayGrouping.title(thisYear, now: now, calendar: cal).contains("2026"))
+        XCTAssertTrue(DayGrouping.title(lastYear, now: now, calendar: cal).contains("2025"))
+        XCTAssertEqual(DayGrouping.title(nil), "Undated")
+    }
+
+    func testTimeSpan() {
+        let d = Date(timeIntervalSinceReferenceDate: 0)
+        XCTAssertNil(DayGrouping.timeSpan([]))
+        XCTAssertFalse(DayGrouping.timeSpan([d, d])!.contains("–"))
+        XCTAssertTrue(DayGrouping.timeSpan([d, d.addingTimeInterval(3600)])!.contains("–"))
+    }
+}

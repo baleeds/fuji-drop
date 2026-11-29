@@ -314,7 +314,7 @@ final class SaveQueue: ObservableObject {
         try Task.checkCancellation()
 
         let assetID = try await PhotoSaver.savePair(jpeg: jpeg, raw: raw, creationDate: shot.date)
-        model.markSaved(key: item.key, assetID: assetID, format: format)
+        model.markSaved(id: item.id, key: item.key, assetID: assetID, format: format)
         model.camera.record(String(format: "Saved %@ (%@) to Photos in %.1f s", item.id, raw.pathExtension,
                                    Date().timeIntervalSince(started)))
     }

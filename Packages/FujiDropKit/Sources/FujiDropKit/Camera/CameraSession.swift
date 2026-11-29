@@ -83,6 +83,14 @@ public final class CameraSession: NSObject, ObservableObject {
         record("Browsing for cameras. Connect a Fujifilm camera (USB mode: USB CARD READER, or MTP(PTP) on older bodies) and turn it on.")
     }
 
+    /// Starts looking for the camera if iOS has already allowed reading it, so plugging it in
+    /// is enough. Never prompts: the first time, `start` (Connect) asks.
+    public func startIfAllowed() {
+        refreshAuthorizationStatus()
+        guard phase == .idle, contentsAuthorization == ICAuthorizationStatus.authorized.rawValue else { return }
+        Task { await start() }
+    }
+
     public func stop() {
         browser.stop()
         camera?.requestCloseSession()

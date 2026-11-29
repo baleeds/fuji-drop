@@ -49,6 +49,19 @@ final class ImportModel: ObservableObject {
 
         var isMerged: Bool { mergedFrom != nil }
 
+        /// `Shot.key` for a camera file: `X-T1/DSCF1234-33554432`.
+        static func key(camera: String, name: String, size: Int64) -> String { "\(camera)/\(name)-\(size)" }
+        /// `Shot.key` for a merged HDR frame.
+        static func mergeKey(camera: String, merge: String) -> String { "\(camera)/merge-\(merge)" }
+        /// The file name back from a key ("HDR" for a merge), for saves made before
+        /// `KeeperRecord` kept it.
+        static func name(fromKey key: String) -> String {
+            let file = key.split(separator: "/").last.map(String.init) ?? key
+            if file.hasPrefix("merge-") { return "HDR" }
+            guard let dash = file.lastIndex(of: "-") else { return file }
+            return String(file[..<dash])
+        }
+
         var size: Int64 { Int64(raw.fileSize) }
         var isProcessed: Bool { thumbnail != nil || error != nil }
         /// Not yet read from the camera (and not failed).
@@ -73,9 +86,7 @@ final class ImportModel: ObservableObject {
         let shotIDs: [String]       // time order
         let sampleIDs: [String]     // spread across the day
 
-        var title: String {
-            date.map { $0.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()) } ?? "Undated"
-        }
+        var title: String { DayGrouping.title(date) }
     }
 
     enum Connection: Equatable {
@@ -85,9 +96,6 @@ final class ImportModel: ObservableObject {
         /// Unplugged mid-session: keep everything and wait for the camera to come back.
         case reconnecting
     }
-
-    /// Samples per day collage (one large, two small).
-    static let samplesPerRow = 3
 
     let camera = CameraSession()
     private let cacheRoot = PreviewCache()
@@ -131,6 +139,14 @@ final class ImportModel: ObservableObject {
     private(set) var savedFormats: [String: String] =
         (UserDefaults.standard.dictionary(forKey: ImportModel.savedFormatsKey) as? [String: String]) ?? [:]
     private static let savedFormatsKey = "savedFormats.v1"
+    /// What the Library needs about each selection: name, capture date and the moment it was
+    /// picked from, by `Shot.key`. Written when a frame is selected and again when it saves.
+    @Published private(set) var keepers: [String: KeeperRecord] = ImportModel.savedKeepers()
+    private static let keepersKey = "keepers.v1"
+    private static func savedKeepers() -> [String: KeeperRecord] {
+        UserDefaults.standard.data(forKey: keepersKey)
+            .flatMap { try? JSONDecoder().decode([String: KeeperRecord].self, from: $0) } ?? [:]
+    }
     /// Saves selections to Photos in the background (see `SaveQueue`).
     lazy var saves = SaveQueue(model: self)
     /// Moment grouping (Settings › Moments), kept across launches.
@@ -219,7 +235,7 @@ final class ImportModel: ObservableObject {
         var fresh: [Shot] = pairs.compactMap { pair in
             pair.raw.map { file in
                 Shot(id: pair.basename, raw: file, date: file.creationDate,
-                     key: "\(id)/\(pair.basename)-\(file.fileSize)")
+                     key: Shot.key(camera: id, name: pair.basename, size: Int64(file.fileSize)))
             }
         }
         var kept = 0
@@ -235,9 +251,8 @@ final class ImportModel: ObservableObject {
         days = DayGrouping.group(fresh, date: \.date).map { group in
             let sorted = group.items
                 .sorted { ($0.date ?? .distantPast, $0.id) < ($1.date ?? .distantPast, $1.id) }
-            let key = group.day.map { String(Int($0.timeIntervalSince1970)) } ?? "undated"
-            return Day(id: key, date: group.day, shotIDs: sorted.map(\.id),
-                       sampleIDs: TimeSampling.spread(sorted, count: Self.samplesPerRow, date: \.date).map(\.id))
+            return Day(id: group.id, date: group.day, shotIDs: sorted.map(\.id),
+                       sampleIDs: TimeSampling.spread(sorted, count: DayCollageLayout.samples, date: \.date).map(\.id))
         }
         let undated = fresh.filter { $0.date == nil }.count
         if resuming {
@@ -271,7 +286,7 @@ final class ImportModel: ObservableObject {
         camera.record("Camera disconnected: keeping your place until it's back.")
     }
 
-    /// Ends the session on purpose: back to the connect screen.
+    /// Ends the session on purpose: back to the Library.
     func endSession() {
         clearSession()
         camera.stop()
@@ -350,21 +365,8 @@ final class ImportModel: ObservableObject {
     }
 
     func dayTimeSpan(_ day: Day) -> String? {
-        guard let first = day.shotIDs.first.flatMap({ shots[$0]?.date }),
-              let last = day.shotIDs.last.flatMap({ shots[$0]?.date }) else { return nil }
-        let a = first.formatted(date: .omitted, time: .shortened)
-        let b = last.formatted(date: .omitted, time: .shortened)
-        return a == b ? a : "\(a) – \(b)"
+        DayGrouping.timeSpan([day.shotIDs.first, day.shotIDs.last].compactMap { $0.flatMap { shots[$0]?.date } })
     }
-
-    /// Display aspect ratio (width / height) of a shot. Clamped by default so portrait frames
-    /// crop to 4:5 in feeds; pass `clamped: false` to show the whole frame.
-    func aspect(_ id: String, clamped: Bool = true) -> CGFloat {
-        guard let size = shots[id]?.thumbnail?.size, size.height > 0 else { return 1.5 }
-        let ratio = size.width / size.height
-        return clamped ? min(max(ratio, 0.8), 1.6) : ratio
-    }
-
 
     // MARK: Preview queue
 
@@ -814,7 +816,7 @@ final class ImportModel: ObservableObject {
     @discardableResult
     private func addMergedShot(_ ids: [String]) -> String {
         let id = mergedID(ids)
-        let key = "\(cameraID ?? "")/merge-\(mergeKey(ids))"
+        let key = Shot.mergeKey(camera: cameraID ?? "", merge: mergeKey(ids))
         guard let first = ids.first.flatMap({ shots[$0] }) else { return id }
         let entry = mergeEntries[mergeKey(ids)]
         if entry == nil { lookUpMerge(ids) }
@@ -1053,29 +1055,63 @@ final class ImportModel: ObservableObject {
         guard picks.contains(key) else {
             picks.insert(key)
             persistPicks()
+            recordKeeper(id)
             saves.save([id])
             return
         }
         if let asset = saved[key] {
-            Task {
-                guard await PhotoSaver.delete(assetID: asset) else { return }
-                saved[key] = nil
-                savedFormats[key] = nil
-                UserDefaults.standard.set(savedFormats, forKey: Self.savedFormatsKey)
-                UserDefaults.standard.set(saved, forKey: Self.savedKey)
-                picks.remove(key)
-                persistPicks()
-            }
+            Task { await deleteKeeper(key: key, assetID: asset) }
         } else {
-            picks.remove(key)
-            persistPicks()
+            forgetKeepers([key])
             saves.unqueue(key: key)
         }
     }
 
+    /// Asks iOS to delete a kept photo from Photos; if it goes, it's forgotten (unsaved on the
+    /// card again). Returns whether it was deleted.
+    @discardableResult
+    func deleteKeeper(key: String, assetID: String) async -> Bool {
+        guard await PhotoSaver.delete(assetID: assetID) else { return false }
+        forgetKeepers([key])
+        return true
+    }
+
+    /// Forgets kept photos (Remove from Keepers, or deleted in Photos): they leave the Library
+    /// and show as unsaved next time their card is plugged in. Photos is untouched.
+    func forgetKeepers(_ keys: [String]) {
+        guard !keys.isEmpty else { return }
+        for key in keys {
+            saved[key] = nil
+            savedFormats[key] = nil
+            picks.remove(key)
+            keepers[key] = nil
+        }
+        UserDefaults.standard.set(savedFormats, forKey: Self.savedFormatsKey)
+        UserDefaults.standard.set(saved, forKey: Self.savedKey)
+        persistPicks()
+        persistKeepers()
+    }
+
+    /// Remembers a selected frame's name, date and moment for the Library. The moment is the
+    /// one on screen when it was picked; a save that finishes later keeps it.
+    private func recordKeeper(_ id: String) {
+        guard let shot = shots[id] else { return }
+        let moment = moments.first { $0.contains(id) }?.first.flatMap { shots[$0]?.key }
+        let old = keepers[shot.key]
+        let record = KeeperRecord(name: id, date: shot.date, moment: moment ?? old?.moment)
+        guard record != old else { return }
+        keepers[shot.key] = record
+        persistKeepers()
+    }
+
+    private func persistKeepers() {
+        UserDefaults.standard.set(try? JSONEncoder().encode(keepers), forKey: Self.keepersKey)
+    }
+
     /// A save finished. Also (re)selects it: it's in Photos now, even if it was deselected
     /// while being written.
-    func markSaved(key: String, assetID: String, format: SaveFormat) {
+    func markSaved(id: String, key: String, assetID: String, format: SaveFormat) {
+        if shots[id]?.key == key { recordKeeper(id) }
         saved[key] = assetID
         UserDefaults.standard.set(saved, forKey: Self.savedKey)
         savedFormats[key] = format.rawValue
@@ -1117,4 +1153,14 @@ final class ImportModel: ObservableObject {
         if let c = current.date, let p = previous.date { gap = c.timeIntervalSince(p) }
         return (gap, distance(previous, current))
     }
+}
+
+/// What the Library knows about a kept photo besides its Photos asset (`keepers.v1`).
+struct KeeperRecord: Codable, Equatable {
+    /// The camera's file name, e.g. DSCF3650 (or DSCF2729-HDR for a merge).
+    var name: String
+    /// When it was taken (the camera's clock).
+    var date: Date?
+    /// The `Shot.key` of the first frame of the moment it was picked from.
+    var moment: String?
 }

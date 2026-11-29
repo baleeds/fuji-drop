@@ -461,14 +461,16 @@ private struct FrameMarker: View {
 /// the frame on screen, outlines it (solid: shown or compare's top pane; dashed: the bottom
 /// pane) and marks each frame underneath. Every other frame stays at full strength so they
 /// compare fairly. Tap a frame to show it (in compare, to put it in the second pane).
-private struct FrameStrip<Cell: View>: View {
-    @ObservedObject var model: ImportModel
+/// Also the Library viewer's strip, which has no compare, suggestion or save state.
+struct FrameStrip<Cell: View>: View {
     let ids: [String]
     let current: String
-    let challenger: String?
-    let suggested: String?
+    var challenger: String?
+    var suggested: String?
+    /// Saving/saved state shown under each frame.
+    var selection: (String) -> SelectionCircle.Kind = { _ in .unselected }
     let select: (String) -> Void
-    /// Extra spoken detail for a frame (e.g. its faces).
+    /// Extra spoken detail for a frame (e.g. "HDR", "saved", its faces).
     var detail: (String) -> [String] = { _ in [] }
     @ViewBuilder let cell: (String) -> Cell
 
@@ -506,7 +508,7 @@ private struct FrameStrip<Cell: View>: View {
                     }
                 }
             FrameMarker(id: id, current: current, challenger: challenger, suggested: suggested,
-                        selection: model.selectionState(id))
+                        selection: selection(id))
         }
         .contentShape(Rectangle())
         .onTapGesture { select(id) }
@@ -521,8 +523,6 @@ private struct FrameStrip<Cell: View>: View {
         if id == challenger { parts.append("bottom pane") }
         if challenger == nil, id == current { parts.append("shown") }
         if id == suggested { parts.append("suggested") }
-        if model.shots[id]?.isMerged == true { parts.append("HDR") }
-        if model.isSelected(id) { parts.append(model.isSaved(id) ? "saved" : "saving") }
         return parts.joined(separator: ", ")
     }
 }
@@ -537,8 +537,8 @@ private struct Filmstrip: View {
     let select: (String) -> Void
 
     var body: some View {
-        FrameStrip(model: model, ids: ids, current: current, challenger: challenger,
-                   suggested: suggested, select: select) { id in
+        FrameStrip(ids: ids, current: current, challenger: challenger, suggested: suggested,
+                   selection: model.selectionState, select: select, detail: model.spokenState) { id in
             PreviewImage(shot: model.shots[id])
                 .frame(width: 64, height: 64)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
@@ -583,9 +583,9 @@ private struct FacesPanel: View {
                 .frame(height: Self.filmstripHeight)
                 .background(.black)
         } else {
-            let strip = FrameStrip(model: model, ids: ids, current: current, challenger: challenger,
-                                   suggested: suggested, select: select,
-                                   detail: { id in detail(rows.map { $0[column[id] ?? 0] }, id: id) }) { id in
+            let strip = FrameStrip(ids: ids, current: current, challenger: challenger, suggested: suggested,
+                                   selection: model.selectionState, select: select,
+                                   detail: { id in model.spokenState(id) + detail(rows.map { $0[column[id] ?? 0] }, id: id) }) { id in
                 FacesColumn(url: model.shots[id]?.previewURL, faces: rows.map { $0[column[id] ?? 0] },
                             status: model.faceStatus(id), size: size)
             }
@@ -767,5 +767,15 @@ private struct MergeSheet: View {
 
     private func shutter(_ t: Double) -> String {
         t >= 1 ? String(format: "%.0f s", t) : "1/\(Int((1 / t).rounded())) s"
+    }
+}
+
+extension ImportModel {
+    /// What a frame strip says about a frame besides its position: "HDR", "saving" or "saved".
+    func spokenState(_ id: String) -> [String] {
+        var parts: [String] = []
+        if shots[id]?.isMerged == true { parts.append("HDR") }
+        if isSelected(id) { parts.append(isSaved(id) ? "saved" : "saving") }
+        return parts
     }
 }

@@ -16,10 +16,10 @@ struct FujiDropApp: App {
             if ProcessInfo.processInfo.arguments.contains("-editLatestRAW") {
                 DebugEditorLauncher()
             } else {
-                ImportView()
+                RootView()
             }
             #else
-            ImportView()
+            RootView()
             #endif
         }
     }

@@ -92,7 +92,7 @@ struct SaveBar: View {
         case .stopped:
             closeButton
         case .blocked:
-            Button("Settings") { openURL(URL(string: UIApplication.openSettingsURLString)!) }
+            Button("Settings") { openURL.settings() }
                 .buttonStyle(.bordered)
             Button("Try Again", action: saves.resume).buttonStyle(.bordered)
         }

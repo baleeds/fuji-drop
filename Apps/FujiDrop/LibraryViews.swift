@@ -1,0 +1,388 @@
+import FujiDropKit
+import Photos
+import SwiftUI
+import UIKit
+
+/// Navigation values for the Library side.
+struct LibraryDayRef: Hashable { let id: String }
+struct LibraryMomentRef: Hashable { let ids: [String] }
+
+// MARK: - Days
+
+/// The home screen: a collage per day of what you've kept, newest first. While a camera is
+/// plugged in, a banner offers to show its card.
+struct LibraryDaysFeed: View {
+    @ObservedObject var library: LibraryModel
+    let model: ImportModel
+    let camera: CameraSession
+    @Binding var bannerClosedFor: String?
+    let connect: () -> Void
+    let showCard: () -> Void
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        ScrollView {
+            if library.access == .limited { limitedNotice }
+            content
+        }
+        // Its own view: it follows every camera and import change, the feed doesn't need to.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            CameraBanner(model: model, camera: camera, closedFor: $bannerClosedFor, showCard: showCard)
+        }
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    @ViewBuilder private var content: some View {
+        if !library.loaded {
+            ProgressView().padding(.top, 120)
+        } else if library.access == .denied {
+            ContentUnavailableView {
+                Label("Keepers can't see Photos", systemImage: "photo.badge.exclamationmark")
+            } description: {
+                Text("Your kept photos are in Photos. Allow access to see them here.")
+            } actions: {
+                Button("Open Settings") { openURL.settings() }
+                    .buttonStyle(.borderedProminent)
+            }
+            .padding(.top, 80)
+        } else if library.days.isEmpty {
+            LibraryWelcome(connect: connect)
+        } else {
+            LazyVStack(spacing: 14) {
+                ForEach(library.days) { day in
+                    NavigationLink(value: LibraryDayRef(id: day.id)) {
+                        DayCollage(title: day.title, subtitle: day.subtitle, samples: day.sampleIDs) { id in
+                            AssetImage(asset: id.flatMap { library.keepers[$0]?.asset })
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.bottom, 16)
+        }
+    }
+
+    private var limitedNotice: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text("Keepers can only see some of your photos, so some keepers may be missing.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            Button("Change") { openURL.settings() }
+                .font(.footnote.weight(.semibold))
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+}
+
+/// Over the Library while a camera is plugged in: "Reading X-T1's card…", then
+/// "X-T1 connected" with Show card, until closed for that camera.
+private struct CameraBanner: View {
+    @ObservedObject var model: ImportModel
+    @ObservedObject var camera: CameraSession
+    @Binding var closedFor: String?
+    let showCard: () -> Void
+
+    var body: some View {
+        banner.animation(.default, value: bannerText)
+    }
+
+    /// What the banner says, or nil when it's hidden: while the card is read, then once it's ready.
+    private var bannerText: String? {
+        if model.connection == .connected, let id = model.cameraID {
+            return closedFor == id ? nil : "\(id) connected"
+        }
+        if model.connection == .none {
+            switch camera.phase {
+            case .opening(let name), .loadingCatalog(let name): return "Reading \(name)'s card…"
+            default: return nil
+            }
+        }
+        return nil
+    }
+
+    @ViewBuilder private var banner: some View {
+        if let text = bannerText {
+            let ready = model.connection == .connected
+            HStack(spacing: 12) {
+                Image(systemName: "camera.fill")
+                    .font(.title3)
+                    .foregroundStyle(Color.accentColor)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(text).font(.subheadline.weight(.semibold))
+                    if ready {
+                        let count = model.days.reduce(0) { $0 + $1.shotIDs.count }
+                        Text(count == 1 ? "1 shot on the card" : "\(count) shots on the card")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 0)
+                if ready {
+                    Button("Show card", action: showCard)
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    Button("Close", systemImage: "xmark") { closedFor = model.cameraID }
+                        .labelStyle(.iconOnly)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ProgressView()
+                }
+            }
+            .padding(12)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .transition(.move(edge: .top).combined(with: .opacity))
+        }
+    }
+}
+
+/// An empty Library: what the app does, and Connect.
+private struct LibraryWelcome: View {
+    let connect: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            KeepersIntro()
+            Button(action: connect) {
+                Text("Connect camera").font(.headline).frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .padding(.top, 32)
+            Text("The photos you keep show up here, and stay here once the camera's unplugged.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.top, 12)
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 48)
+    }
+}
+
+/// The mark, the name and one line about the app (empty Library and the Connect sheet).
+struct KeepersIntro: View {
+    var body: some View {
+        VStack(spacing: 0) {
+            Image("KeepersMark")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 168, height: 168)
+                .accessibilityHidden(true)
+            Text("Keepers")
+                .font(.largeTitle.weight(.bold))
+                .padding(.top, 8)
+            Text("Bring a day's shots over from your Fujifilm, keep the best of each moment, and save them to Photos.")
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.top, 8)
+        }
+    }
+}
+
+// MARK: - One day
+
+/// A day's keepers: one full-width photo per moment.
+struct LibraryMomentsFeed: View {
+    @ObservedObject var library: LibraryModel
+    let dayID: String
+
+    var body: some View {
+        if let day = library.day(dayID) {
+            ScrollView {
+                LazyVStack(spacing: 3) {
+                    ForEach(day.moments, id: \.first) { ids in
+                        NavigationLink(value: LibraryMomentRef(ids: ids)) {
+                            let hero = library.keepers[ids[0]]
+                            MomentTile(aspect: hero.map { CGFloat($0.asset.pixelWidth) / CGFloat(max($0.asset.pixelHeight, 1)) },
+                                       title: library.timeLabel(ids[0]), count: ids.count,
+                                       edited: hero?.isEdited == true) {
+                                AssetImage(asset: hero?.asset)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .navigationTitle(day.title)
+            .navigationBarTitleDisplayMode(.inline)
+        } else {
+            ContentUnavailableView("Nothing kept from this day", systemImage: "photo.on.rectangle")
+        }
+    }
+}
+
+// MARK: - Viewer
+
+/// A kept moment full screen: the photo, zoomable, with the moment's other keepers in a strip
+/// below. Edit opens the editor; the menu removes it from Keepers or deletes it from Photos.
+struct LibraryViewer: View {
+    @ObservedObject var library: LibraryModel
+    let ids: [String]
+    @State private var current: String?
+    @State private var editing: LibraryEditRef?
+    @State private var confirmRemove: String?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let frames = library.liveMoment(ids)
+        let shown = current.flatMap { frames.contains($0) ? $0 : nil } ?? frames.first
+        VStack(spacing: 0) {
+            if let shown, let keeper = library.keepers[shown] {
+                LibraryPane(keeper: keeper) { step($0, in: frames, from: shown) }
+                if frames.count > 1 {
+                    FrameStrip(ids: frames, current: shown, select: { current = $0 },
+                               detail: { library.keepers[$0]?.isEdited == true ? ["edited"] : [] }) { id in
+                        AssetImage(asset: library.keepers[id]?.asset)
+                            .frame(width: 64, height: 64)
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                            .overlay(alignment: .topTrailing) {
+                                if library.keepers[id]?.isEdited == true { EditedMark().padding(3) }
+                            }
+                    }
+                }
+            } else {
+                Spacer()
+            }
+        }
+        .background(.black)
+        .navigationTitle(title(frames, shown: shown))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.black, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .navigationBar)
+        .toolbar {
+            if let shown, let keeper = library.keepers[shown] {
+                Button {
+                    editing = LibraryEditRef(assetID: keeper.asset.localIdentifier, name: keeper.name)
+                } label: {
+                    Label("Edit", systemImage: "slider.horizontal.3")
+                }
+                .accessibilityHint("Edits the photo, with scopes")
+                Menu {
+                    Button("Remove from Keepers", systemImage: "minus.circle") { confirmRemove = shown }
+                    Button("Delete from Photos", systemImage: "trash", role: .destructive) {
+                        let next = neighbour(of: shown, in: frames)
+                        Task {
+                            await library.delete(shown)
+                            if library.keepers[shown] == nil { current = next }
+                        }
+                    }
+                } label: {
+                    Label("More", systemImage: "ellipsis.circle")
+                }
+            }
+        }
+        .confirmationDialog("Remove from Keepers?", isPresented: removing, titleVisibility: .visible,
+                            presenting: confirmRemove) { id in
+            Button("Remove", role: .destructive) {
+                current = neighbour(of: id, in: frames)
+                library.remove(id)
+            }
+        } message: { _ in
+            Text("It stays in Photos. Next time its card is plugged in, it shows as not saved.")
+        }
+        .fullScreenCover(item: $editing) { ref in
+            EditorView(assetID: ref.assetID, name: ref.name, reference: nil) { library.model.camera.record($0) }
+        }
+        // The last photo of the moment went: nothing left to show.
+        .onChange(of: frames.isEmpty) { if frames.isEmpty { dismiss() } }
+    }
+
+    private var removing: Binding<Bool> {
+        Binding(get: { confirmRemove != nil }, set: { if !$0 { confirmRemove = nil } })
+    }
+
+    /// The photo to show once `id` is gone: the next one, else the previous.
+    private func neighbour(of id: String, in frames: [String]) -> String? {
+        guard let i = frames.firstIndex(of: id) else { return nil }
+        return frames.indices.contains(i + 1) ? frames[i + 1] : (i > 0 ? frames[i - 1] : nil)
+    }
+
+    private func step(_ delta: Int, in frames: [String], from shown: String) {
+        guard let i = frames.firstIndex(of: shown), frames.indices.contains(i + delta) else { return }
+        current = frames[i + delta]
+    }
+
+    private func title(_ frames: [String], shown: String?) -> String {
+        guard let shown else { return "" }
+        let time = library.timeLabel(shown)
+        guard frames.count > 1 else { return time }
+        return "\(time) · \((frames.firstIndex(of: shown) ?? 0) + 1) of \(frames.count)"
+    }
+}
+
+private struct LibraryEditRef: Identifiable {
+    let assetID: String
+    let name: String
+    var id: String { assetID }
+}
+
+/// One kept photo, zoomable, from Photos (with any edit).
+private struct LibraryPane: View {
+    let keeper: LibraryModel.Keeper
+    let step: (Int) -> Void
+    @State private var image: UIImage?
+    @State private var group = ZoomGroup()
+
+    var body: some View {
+        ZStack {
+            Color.black
+            if let image {
+                ZoomableImage(image: image, group: group, maxZoom: 4, onSwipe: step)
+            }
+        }
+        .clipped()
+        .overlay(alignment: .bottomLeading) {
+            if keeper.isEdited {
+                Label("Edited", systemImage: "slider.horizontal.3")
+                    .font(.caption.weight(.semibold))
+                    .photoCapsule()
+            }
+        }
+        // Keeps showing the previous photo until the next one arrives, so the zoomable view carries over.
+        .task(id: keeper.asset.versionKey) {
+            // 4× zoom on a phone screen wants about 4000 px.
+            await AssetImageLoader.load(keeper.asset, pixels: 4096, contentMode: .aspectFit) { image = $0 }
+        }
+    }
+}
+
+// MARK: - Images
+
+/// A kept photo filling its frame (cropped), from Photos with any edit. A soft version shows
+/// first, then a sharp one sized for the frame.
+struct AssetImage: View {
+    let asset: PHAsset?
+    @Environment(\.displayScale) private var displayScale
+    /// The image and which photo (and edit) it is, so a reused view never shows another photo.
+    @State private var loaded: (key: String, image: UIImage)?
+
+    private var key: String? {
+        asset?.versionKey
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let pixels = PreviewImageLoader.bucket(Int(max(geo.size.width, geo.size.height) * displayScale))
+            ZStack {
+                Rectangle().fill(Color.tilePlaceholder)
+                if let image = loaded?.key == key ? loaded?.image : nil {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped()
+                }
+            }
+            .task(id: "\(key ?? "")@\(pixels)") {
+                guard let asset, let key else { return }
+                await AssetImageLoader.load(asset, pixels: CGFloat(pixels)) { loaded = (key, $0) }
+            }
+        }
+    }
+}

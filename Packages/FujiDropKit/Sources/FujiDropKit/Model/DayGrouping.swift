@@ -5,6 +5,9 @@ public struct DayGroup<T> {
     /// Start of the day, or nil for undated shots.
     public var day: Date?
     public var items: [T]
+
+    /// Stable id for navigation: the day's start as seconds, or "undated".
+    public var id: String { day.map { String(Int($0.timeIntervalSince1970)) } ?? "undated" }
 }
 
 public enum DayGrouping {
@@ -26,5 +29,23 @@ public enum DayGrouping {
         var groups = byDay.keys.sorted(by: >).map { DayGroup(day: $0, items: byDay[$0]!) }
         if !undated.isEmpty { groups.append(DayGroup(day: nil, items: undated)) }
         return groups
+    }
+}
+
+extension DayGrouping {
+    /// A day's heading: "Friday, Nov 28", with the year when it isn't this year.
+    public static func title(_ day: Date?, now: Date = Date(), calendar: Calendar = .current) -> String {
+        guard let day else { return "Undated" }
+        let style = Date.FormatStyle.dateTime.weekday(.wide).month(.abbreviated).day()
+        return calendar.isDate(day, equalTo: now, toGranularity: .year)
+            ? day.formatted(style) : day.formatted(style.year())
+    }
+
+    /// "9:12 AM – 5:40 PM", or one time when they're the same; nil without dates.
+    public static func timeSpan(_ dates: [Date]) -> String? {
+        guard let first = dates.min(), let last = dates.max() else { return nil }
+        let a = first.formatted(date: .omitted, time: .shortened)
+        let b = last.formatted(date: .omitted, time: .shortened)
+        return a == b ? a : "\(a) – \(b)"
     }
 }

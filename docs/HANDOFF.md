@@ -53,9 +53,11 @@ The app's log mirrors to the console under subsystem `FujiDrop`, and to Settings
 - `Packages/FujiDropKit`: camera session (ImageCaptureCore), PTP + RAF header parsing, preview
   cache, moment grouping, time sampling, Vision feature prints, RAW→JPEG rendering, Photos saving.
   Pure-logic parts have XCTest tests.
-- `Apps/FujiDrop`: the main app. Connect → days (collage per day) → moments feed (one
-  full-width photo per moment) → moment detail (frames full width, tap to zoom). Settings sheet
-  has grouping sliders, a "show grouping details" toggle, preview storage, log, and disconnect.
+- `Apps/FujiDrop`: the main app. Opens on the **Library** (keepers still in Photos, by day →
+  moments feed → viewer with Edit / Remove / Delete; `LibraryModel`, `LibraryViews`). With a
+  camera session a Library | Camera switch shows the card: days → moments feed (one
+  full-width photo per moment, save circle on each) → `MomentViewer`. See [LIBRARY-PLAN.md](LIBRARY-PLAN.md). Settings sheet has
+  grouping, a "show grouping details" toggle, saving, preview storage, log, and disconnect.
 - `Apps/Spike`: the X-T1 spike app used to answer the risk questions. Keep for reference.
 - `.github/workflows/build.yml`: CI on GitHub's macOS runners (Xcode 26.6 / iOS 26.5 SDK only).
 

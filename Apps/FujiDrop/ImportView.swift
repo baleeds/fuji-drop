@@ -3,22 +3,24 @@ import SwiftUI
 import TipKit
 import UIKit
 
-struct ImportView: View {
-    @StateObject private var model = ImportModel()
-    @State private var path = NavigationPath()
+/// Owns the app's two models for the life of the window.
+@MainActor
+private final class AppState: ObservableObject {
+    let model = ImportModel()
+    lazy var library = LibraryModel(model: model)
+}
+
+/// Which photos the browser shows: your keepers, or the camera's card.
+enum BrowseMode: Hashable { case library, camera }
+
+/// The app: the Library (what you've kept) by default, and the camera's card when one is
+/// plugged in, switched with Library | Camera at the top of the days screen. Each side keeps
+/// its own place. Saving carries on whichever side is showing, with the SaveBar under both.
+struct RootView: View {
+    @StateObject private var app = AppState()
 
     var body: some View {
-        NavigationStack(path: $path) {
-            ImportContent(model: model, camera: model.camera)
-        }
-        .reconnectOverlay(model)
-        // Below every screen in the stack (and above the reconnect overlay), so saving stays
-        // visible while you browse and says when it's waiting for the camera.
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            SaveBar(saves: model.saves, waitingForCamera: model.connection == .reconnecting)
-        }
-        // Session ended or a different camera: nothing pushed belongs to it any more.
-        .onChange(of: model.cameraID) { path = NavigationPath() }
+        RootContent(model: app.model, library: app.library, camera: app.model.camera)
     }
 }
 
@@ -26,41 +28,109 @@ struct ImportView: View {
 struct DayRef: Hashable { let id: String }
 struct MomentRef: Hashable { let ids: [String] }
 
-private struct ImportContent: View {
+private struct RootContent: View {
     @ObservedObject var model: ImportModel
+    /// Not observed here: the Library screens observe it themselves.
+    let library: LibraryModel
     @ObservedObject var camera: CameraSession
+    @State private var mode = BrowseMode.library
+    @State private var libraryPath = NavigationPath()
+    @State private var cameraPath = NavigationPath()
     @State private var showSettings = false
+    @State private var showConnect = false
+    /// The camera whose "connected" banner was closed, so it stays closed for that session.
+    @State private var bannerClosedFor: String?
+
+    private var inSession: Bool { model.connection != .none }
 
     var body: some View {
-        let inSession = model.connection != .none
         Group {
-            if inSession {
-                DaysFeed(model: model)
+            if mode == .camera, inSession {
+                NavigationStack(path: $cameraPath) {
+                    DaysFeed(model: model)
+                        .navigationBarTitleDisplayMode(.inline)
+                        .reconnectOverlay(model)
+                        .toolbar { toolbar }
+                        .navigationDestination(for: DayRef.self) { ref in
+                            MomentsFeed(model: model, dayID: ref.id, showSettings: $showSettings)
+                                .reconnectOverlay(model)
+                        }
+                        .navigationDestination(for: MomentRef.self) { ref in
+                            MomentViewer(model: model, ids: ref.ids).reconnectOverlay(model)
+                        }
+                }
             } else {
-                ConnectView(camera: camera) { Task { await camera.start() } }
+                NavigationStack(path: $libraryPath) {
+                    LibraryDaysFeed(library: library, model: model, camera: camera,
+                                    bannerClosedFor: $bannerClosedFor,
+                                    connect: { showConnect = true },
+                                    showCard: { mode = .camera })
+                        .toolbar { toolbar }
+                        .navigationDestination(for: LibraryDayRef.self) { ref in
+                            LibraryMomentsFeed(library: library, dayID: ref.id)
+                        }
+                        .navigationDestination(for: LibraryMomentRef.self) { ref in
+                            LibraryViewer(library: library, ids: ref.ids)
+                        }
+                }
             }
         }
-        .navigationTitle(inSession ? "Keepers" : "")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if inSession {
-                ToolbarItem(placement: .topBarTrailing) { SettingsButton(showSettings: $showSettings) }
-            }
+        // Below every screen (and above the reconnect overlay), so saving stays visible
+        // while you browse either side and says when it's waiting for the camera.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            SaveBar(saves: model.saves, waitingForCamera: model.connection == .reconnecting)
         }
         .sheet(isPresented: $showSettings) {
             TuningView(grouper: $model.grouper, camera: model.fujiCamera, cacheUsage: model.cacheUsage, log: camera.log,
-                       clearCache: model.clearCache) {
-                showSettings = false
-                model.endSession()
-            }
+                       clearCache: model.clearCache,
+                       disconnect: inSession ? {
+                           showSettings = false
+                           model.endSession()
+                       } : nil)
             .presentationDetents([.medium, .large])
         }
-        .navigationDestination(for: DayRef.self) { ref in
-            MomentsFeed(model: model, dayID: ref.id, showSettings: $showSettings)
+        .sheet(isPresented: $showConnect) {
+            ConnectView(camera: camera) { Task { await camera.start() } }
+                .presentationDragIndicator(.visible)
         }
-        .navigationDestination(for: MomentRef.self) { ref in
-            MomentViewer(model: model, ids: ref.ids)
+        .onChange(of: model.connection) { old, new in
+            if new == .none {
+                mode = .library
+                cameraPath = NavigationPath()
+            } else if old == .none, showConnect {
+                // Connected from the Connect sheet: straight to the card.
+                showConnect = false
+                mode = .camera
+            }
         }
+        // Session ended or a different camera: nothing pushed on the camera side belongs to it.
+        .onChange(of: model.cameraID) { cameraPath = NavigationPath() }
+        .task {
+            camera.startIfAllowed()
+            await library.start()
+        }
+    }
+
+    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            if inSession {
+                Picker("Show", selection: $mode) {
+                    Text("Library").tag(BrowseMode.library)
+                    Text("Camera").tag(BrowseMode.camera)
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 200)
+            } else {
+                Text("Keepers").font(.headline)
+            }
+        }
+        if !inSession {
+            ToolbarItem(placement: .topBarLeading) {
+                Button { showConnect = true } label: { Image(systemName: "camera") }
+                    .accessibilityLabel("Connect camera")
+            }
+        }
+        ToolbarItem(placement: .topBarTrailing) { SettingsButton(showSettings: $showSettings) }
     }
 }
 
@@ -94,6 +164,11 @@ struct PhotoLabel: View {
         .font(.caption.weight(.semibold).monospacedDigit())
         .photoCapsule()
     }
+}
+
+extension OpenURLAction {
+    /// Opens Keepers' page in the Settings app.
+    func settings() { self(URL(string: UIApplication.openSettingsURLString)!) }
 }
 
 extension View {
@@ -219,7 +294,7 @@ private struct DaysFeed: View {
             LazyVStack(spacing: 14) {
                 ForEach(model.days) { day in
                     NavigationLink(value: DayRef(id: day.id)) {
-                        DayCollage(model: model, day: day)
+                        CameraDayCollage(model: model, day: day)
                     }
                     .buttonStyle(.plain)
                 }
@@ -238,22 +313,23 @@ private struct DaysFeed: View {
     }
 }
 
-/// One large photo and two small ones, spread across the day, with the date over the photo.
-private struct DayCollage: View {
-    @ObservedObject var model: ImportModel
-    let day: ImportModel.Day
+/// One large photo and two small ones spread across a day, with its date over them. Used by
+/// both sides: the card's days and the Library's.
+struct DayCollage<Tile: View>: View {
+    let title: String
+    let subtitle: String
+    /// Up to `DayCollageLayout.samples` photos, the large one first.
+    let samples: [String]
+    @ViewBuilder let tile: (String?) -> Tile
 
     var body: some View {
-        let samples = day.sampleIDs
         GeometryReader { geo in
             HStack(spacing: 2) {
-                PreviewImage(shot: samples.first.flatMap { model.shots[$0] })
+                tile(samples.first)
                     .frame(width: samples.count > 1 ? geo.size.width * 2 / 3 - 1 : geo.size.width)
                 if samples.count > 1 {
                     VStack(spacing: 2) {
-                        ForEach(samples.dropFirst(), id: \.self) { id in
-                            PreviewImage(shot: model.shots[id])
-                        }
+                        ForEach(samples.dropFirst(), id: \.self) { tile($0) }
                     }
                     .frame(width: geo.size.width / 3 - 1)
                 }
@@ -267,7 +343,7 @@ private struct DayCollage: View {
         }
         .overlay(alignment: .bottomLeading) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(day.title).font(.title3.weight(.semibold))
+                Text(title).font(.title3.weight(.semibold))
                 Text(subtitle).font(.caption)
             }
             .foregroundStyle(.white)
@@ -275,6 +351,23 @@ private struct DayCollage: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 14))
         .contentShape(Rectangle())
+    }
+}
+
+enum DayCollageLayout {
+    /// Photos per collage (one large, two small).
+    static let samples = 3
+}
+
+/// A day on the card: how many shots, how many saved, and when.
+private struct CameraDayCollage: View {
+    @ObservedObject var model: ImportModel
+    let day: ImportModel.Day
+
+    var body: some View {
+        DayCollage(title: day.title, subtitle: subtitle, samples: day.sampleIDs) { id in
+            PreviewImage(shot: id.flatMap { model.shots[$0] })
+        }
     }
 
     private var subtitle: String {
@@ -287,6 +380,7 @@ private struct DayCollage: View {
 
 // MARK: - Moments of one day
 
+/// One day on the card: one full-width photo per moment, with the save circle on each.
 private struct MomentsFeed: View {
     @ObservedObject var model: ImportModel
     let dayID: String
@@ -309,7 +403,12 @@ private struct MomentsFeed: View {
             LazyVStack(spacing: 3) {
                 ForEach(moments, id: \.first) { ids in
                     NavigationLink(value: MomentRef(ids: ids)) {
-                        MomentTile(model: model, ids: ids)
+                        let hero = model.hero(of: ids)
+                        MomentTile(aspect: model.shots[hero]?.thumbnail.map { $0.size.width / $0.size.height },
+                                   title: model.timeLabel(of: ids), count: ids.count,
+                                   badge: model.bracketLabel(of: ids)) {
+                            PreviewImage(shot: model.shots[hero])
+                        }
                     }
                     .buttonStyle(.plain)
                     // Outside the link, so tapping the circle selects instead of opening.
@@ -367,27 +466,46 @@ private struct MomentsFeed: View {
     }
 }
 
-/// A moment as one full-width photo: its first selected frame, else the suggestion (the
-/// middle frame until scored). The selection circle is laid over it by the feed.
-private struct MomentTile: View {
-    @ObservedObject var model: ImportModel
-    let ids: [String]
+/// A moment as one full-width photo (both sides): its photo, cropped to at most 4:5 tall, with
+/// its time, frame count and bracket/HDR label, and an icon when edited. The Camera feed lays
+/// the save circle over it.
+struct MomentTile<Photo: View>: View {
+    /// The photo's width / height, if known.
+    let aspect: CGFloat?
+    let title: String
+    let count: Int
+    var badge: String?
+    var edited = false
+    @ViewBuilder let photo: () -> Photo
 
     var body: some View {
-        let hero = model.hero(of: ids)
-        PreviewImage(shot: model.shots[hero])
-            .aspectRatio(model.aspect(hero), contentMode: .fit)
+        photo()
+            .aspectRatio(min(max(aspect ?? 1.5, 0.8), 1.6), contentMode: .fit)
             .frame(maxWidth: .infinity)
             .overlay(alignment: .bottomLeading) {
-                PhotoLabel(title: model.timeLabel(of: ids), count: ids.count, badge: model.bracketLabel(of: ids))
+                PhotoLabel(title: title, count: count, badge: badge)
+            }
+            .overlay(alignment: .topTrailing) {
+                if edited { EditedMark().padding(12) }
             }
             .contentShape(Rectangle())
     }
 }
 
+/// The small icon on a kept photo you've edited.
+struct EditedMark: View {
+    var body: some View {
+        Image(systemName: "slider.horizontal.3")
+            .font(.caption2.weight(.bold))
+            .foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.6), radius: 2)
+            .accessibilityLabel("Edited")
+    }
+}
+
 // MARK: - Connect
 
-/// The first screen: what the app does, how to plug the camera in, and the connect button.
+/// The Connect sheet: what the app does, how to plug the camera in, and the connect button.
 /// While connecting it shows where things are up to; on failure, what to do next.
 private struct ConnectView: View {
     @ObservedObject var camera: CameraSession
@@ -398,19 +516,7 @@ private struct ConnectView: View {
     var body: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 24)
-            Image("KeepersMark")
-                .resizable()
-                .scaledToFit()
-                .frame(width: 168, height: 168)
-                .accessibilityHidden(true)
-            Text("Keepers")
-                .font(.largeTitle.weight(.bold))
-                .padding(.top, 8)
-            Text("Bring a day's shots over from your Fujifilm, keep the best of each moment, and save them to Photos.")
-                .font(.body)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.top, 8)
+            KeepersIntro()
             Spacer(minLength: 24)
             if showsSteps { steps }
             Spacer(minLength: 24)
@@ -463,7 +569,7 @@ private struct ConnectView: View {
                     .multilineTextAlignment(.center)
                 HStack {
                     if camera.contentsDenied {
-                        Button("Open Settings") { openURL(URL(string: UIApplication.openSettingsURLString)!) }
+                        Button("Open Settings") { openURL.settings() }
                             .buttonStyle(.bordered)
                     }
                     Button("Try again", action: connect).buttonStyle(.borderedProminent)

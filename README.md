@@ -10,7 +10,7 @@ Apple Photos as RAW+JPEG. Background and API research: [docs/leverage-research.m
 | --- | --- |
 | `project.yml` | XcodeGen spec (source of truth for the Xcode project) |
 | `Apps/Spike` | **X-T1 Spike** app: runs the four risk checks on a real camera |
-| `Apps/FujiDrop` | Main app: connect, read RAF previews, group shots into moments (compare/save next) |
+| `Apps/FujiDrop` | Main app: your Library of keepers (no camera needed), and the camera's card (moments, compare, save) behind a Library \| Camera switch |
 | `Packages/FujiDropKit` | Shared code: ImageCaptureCore session, PTP helpers, RAF/JPEG pairing, moment grouping, Photos saving, HDR bracket merge (LibRaw, vendored in `Sources/CLibRaw`) |
 | `Config/Signing.xcconfig` | Team / bundle ID; override in `Config/Local.xcconfig` |
 | `tools/icon` | The app icon (light, dark, tinted) as generated SVG; `tools/icon/render.sh` rewrites the asset catalog PNGs |
