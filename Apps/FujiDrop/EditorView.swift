@@ -151,8 +151,8 @@ private struct EditorCanvas: View {
                     }
                     .frame(width: geo.size.width, height: geo.size.height)
                 } else {
-                    // Pinch or double-tap to zoom, drag to pan; tap with the dropper; hold for Before.
-                    ZoomableImage(image: image, maxZoom: 8,
+                    // Pinch or double-tap to zoom (to about 8 screen pixels per image pixel), drag to pan; tap with the dropper; hold for Before.
+                    ZoomableImage(image: image, maxZoom: 40,
                                   onVisibleRect: { model.setVisibleRect($0) },
                                   onTap: { point in if model.pickingNeutral { model.pickNeutral(at: point) } },
                                   onHold: { model.showingOriginal = $0 },

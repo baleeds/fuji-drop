@@ -35,7 +35,9 @@ final class EditorModel: ObservableObject {
     @Published private(set) var preview: UIImage?
     @Published private(set) var vectorTrace: CGImage?
     @Published private(set) var waveformTrace: CGImage?
-    @Published var scopeZoom: Double = 1 { didSet { if scopeZoom != oldValue { requestRender() } } }
+    @Published var scopeZoom: Double = 1 {
+        didSet { if scopeZoom != oldValue { requestRender(); scheduleDetail() } }
+    }
     /// White-balance dropper armed: the next tap on the picture sets white balance.
     @Published var pickingNeutral = false
     @Published private(set) var message: String?
@@ -247,17 +249,25 @@ final class EditorModel: ObservableObject {
         detailTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
             guard let self, !Task.isCancelled, !self.dragging, generation == self.detailGeneration else { return }
-            let analysis = self.analysis
-            let rendered = await Background.decode { Self.renderDetail(source, settings: s, region: region, analysis: analysis) }
+            let analysis = self.analysis, zoom = self.scopeZoom
+            let rendered = await Background.decode {
+                Self.renderDetail(source, settings: s, region: region, analysis: analysis, scopeZoom: zoom)
+            }
             guard !Task.isCancelled, generation == self.detailGeneration, let rendered else { return }
             self.detail = (UIImage(cgImage: rendered.image), rendered.rect)
+            // Scopes from the full-resolution pixels on screen, while the view stays put.
+            if region == self.visible, zoom == self.scopeZoom, let scopes = rendered.scopes {
+                self.vectorTrace = scopes.vectorImage()
+                self.waveformTrace = scopes.waveformImage()
+            }
         }
     }
 
     /// The `region` (normalized in the finished picture) at about 1600 px on its long side, or
     /// full resolution if that's less. Returns the rect actually rendered (pixel-rounded).
     nonisolated private static func renderDetail(_ source: EditRenderer.Source, settings s: EditSettings,
-                                                 region: CGRect, analysis: EditAnalysis?) -> (image: CGImage, rect: CGRect)? {
+                                                 region: CGRect, analysis: EditAnalysis?,
+                                                 scopeZoom: Double) -> (image: CGImage, rect: CGRect, scopes: Scopes?)? {
         let c = s.crop.clamped
         let full = CGSize(width: source.size.width * c.width, height: source.size.height * c.height)
         let regionLong = max(region.width * full.width, region.height * full.height)
@@ -266,10 +276,11 @@ final class EditorModel: ObservableObject {
         let e = finished.extent
         let px = CGRect(x: e.minX + region.minX * e.width, y: e.minY + (1 - region.maxY) * e.height,
                         width: region.width * e.width, height: region.height * e.height).integral.intersection(e)
-        guard px.width >= 1, px.height >= 1, let cg = EditRenderer.cgImage(finished.cropped(to: px)) else { return nil }
+        let cropped = finished.cropped(to: px)
+        guard px.width >= 1, px.height >= 1, let cg = EditRenderer.cgImage(cropped) else { return nil }
         let rect = CGRect(x: (px.minX - e.minX) / e.width, y: 1 - (px.maxY - e.minY) / e.height,
                           width: px.width / e.width, height: px.height / e.height)
-        return (cg, rect)
+        return (cg, rect, Scopes.measure(cropped, zoom: scopeZoom))
     }
 
     // MARK: Rendering

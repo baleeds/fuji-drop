@@ -111,6 +111,8 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
         hold.isEnabled = false
         addGestureRecognizer(hold)
         detailView.isHidden = true
+        // Zoomed past 1:1, show hard-edged pixels (for reading exact values off the scopes).
+        detailView.layer.magnificationFilter = .nearest
         imageView.addSubview(detailView)
 
         // Swipes step between frames, only at fit zoom (when zoomed, a drag pans instead).
