@@ -15,8 +15,9 @@ import Foundation
 public struct EditSettings: Codable, Equatable, Sendable {
     public static let currentVersion = 3
 
-    /// Adjustments inside one mask (Sky, Greenery, Water). Exposure in stops (−2…2), the rest
-    /// −1…1. Hue: − toward red/magenta, + toward yellow/green.
+    /// Adjustments inside one mask region (`MaskRegion`). Exposure in stops (−2…2), the rest
+    /// −1…1. Hue: − toward red, + toward yellow. A region uses only the fields it has
+    /// (`MaskRegion.hasTone`, `hasColour`).
     public struct MaskAdjustments: Codable, Equatable, Sendable {
         public var exposure: Double = 0
         public var contrast: Double = 0
@@ -24,9 +25,11 @@ public struct EditSettings: Codable, Equatable, Sendable {
         public var saturation: Double = 0
         public var hue: Double = 0
 
-        public init() {}
+        public init(exposure: Double = 0, contrast: Double = 0, warmth: Double = 0, saturation: Double = 0, hue: Double = 0) {
+            (self.exposure, self.contrast, self.warmth, self.saturation, self.hue) = (exposure, contrast, warmth, saturation, hue)
+        }
 
-        public var isIdentity: Bool { usesTone == false && usesColour == false }
+        public var isIdentity: Bool { !usesTone && !usesColour }
         var usesTone: Bool { abs(exposure) > 0.001 || abs(contrast) > 0.001 }
         var usesColour: Bool { abs(warmth) > 0.001 || abs(saturation) > 0.001 || abs(hue) > 0.001 }
 
@@ -107,18 +110,34 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var greenery = MaskAdjustments()
     public var water = MaskAdjustments()
 
-    /// The scene masks in use, with their groups in the scene model.
-    public var sceneAdjustments: [(group: SceneGroup, adjustments: MaskAdjustments)] {
-        [(.sky, sky), (.vegetation, greenery), (.water, water)].filter { !$0.1.isIdentity }
+    /// Every mask region's adjustments. People and skin read and write the People fields above
+    /// (kept as they are for saved edits); people have tone only, skin colour only.
+    public subscript(region: MaskRegion) -> MaskAdjustments {
+        get {
+            switch region {
+            case .sky: return sky
+            case .greenery: return greenery
+            case .water: return water
+            case .person: return MaskAdjustments(exposure: peopleExposure, contrast: peopleContrast)
+            case .skin: return MaskAdjustments(warmth: skinWarmth, saturation: skinSaturation, hue: skinHue)
+            }
+        }
+        set {
+            switch region {
+            case .sky: sky = newValue
+            case .greenery: greenery = newValue
+            case .water: water = newValue
+            case .person: (peopleExposure, peopleContrast) = (newValue.exposure, newValue.contrast)
+            case .skin: (skinWarmth, skinSaturation, skinHue) = (newValue.warmth, newValue.saturation, newValue.hue)
+            }
+        }
     }
 
-    public var usesScene: Bool { !sky.isIdentity || !greenery.isIdentity || !water.isIdentity }
-
-    /// The people mask is needed for the People sliders, and to keep scene masks off people.
-    public var usesPeople: Bool { usesPeopleTone || usesSkin }
-    public var needsPeopleMask: Bool { usesPeople || usesScene }
-    var usesPeopleTone: Bool { abs(peopleExposure) > 0.001 || abs(peopleContrast) > 0.001 }
-    var usesSkin: Bool { abs(skinWarmth) > 0.001 || abs(skinSaturation) > 0.001 || abs(skinHue) > 0.001 }
+    /// Regions with adjustments, in render order.
+    public var masksInUse: [MaskRegion] { MaskRegion.allCases.filter { !self[$0].isIdentity } }
+    public var usesMasks: Bool { !masksInUse.isEmpty }
+    public var usesScene: Bool { masksInUse.contains { $0.sceneGroup != nil } }
+    public var usesPeople: Bool { masksInUse.contains { $0.sceneGroup == nil } }
 
     /// Version 2 and later: Highlights and Shadows act locally.
     public var usesLocalTone: Bool { version >= 2 }

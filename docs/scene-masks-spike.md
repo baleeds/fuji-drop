@@ -39,13 +39,14 @@ Vision has no public sky segmentation, so this spike uses a Core ML model.
   fixture photo (coverage within 2 points, ≥ 97% of cells with the same dominant group), a check
   that the refined mask is sky at the top and not at the bottom, portrait/square grid sizes, and
   timings.
-- Editor: the **Masks** tab (was People) has targets **People, Sky, Greenery, Water**. Scene
-  targets get Exposure, Contrast, Warmth, Saturation and Hue (`EditSettings.sky/greenery/water`,
-  settings version 3). `SceneMask` measures the maps from the fixed decode, like `PeopleMask`, and
-  `EditRenderer.sceneMask` lays them over the picture with `CIEdgePreserveUpsampleFilter` and
-  **subtracts Vision's person mask**, so sky edits don't touch someone standing against the sky.
-  Show Mask tints the selected target. Each photo's measurement goes to Settings › Log as
-  "Edit …: scene masks in … s".
+- Editor: the **Masks** tab (was People) has targets **People, Sky, Greenery, Water**. In the
+  kit every target is made of `MaskRegion`s (sky, greenery, water, person, skin), each with
+  `MaskAdjustments` (`EditSettings[region]`; people and skin map onto the existing People keys,
+  and scene regions are new in settings version 3). `EditMasks` measures Vision's people and the
+  scene model from one fixed decode, side by side, and `EditRenderer.maskAdjust` applies every
+  region in one loop. Each scene region has **Vision's person mask subtracted**, so sky edits
+  don't touch someone standing against the sky. Show Mask tints the selected target. Each
+  photo's measurement goes to Settings › Log as "Edit …: masks in … s".
 
 ## Quality (desktop run on 300 Unsplash photos, PyTorch)
 
