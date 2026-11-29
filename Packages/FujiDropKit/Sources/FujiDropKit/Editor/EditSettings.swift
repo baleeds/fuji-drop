@@ -10,8 +10,40 @@ import Foundation
 /// - 1: Highlights and Shadows bend the global tone curve.
 /// - 2: Highlights and Shadows act locally (dark and bright regions each adjusted, local
 ///   contrast kept), with a little global curve; adds Smart Contrast and Dehaze.
+/// - 3: adds scene masks (Sky, Greenery, Water). Bumped so an older app, which would drop
+///   them, leaves these edits alone instead of rendering them wrong.
 public struct EditSettings: Codable, Equatable, Sendable {
-    public static let currentVersion = 2
+    public static let currentVersion = 3
+
+    /// Adjustments inside one mask region (`MaskRegion`). Exposure in stops (−2…2), the rest
+    /// −1…1. Hue: − toward red, + toward yellow. A region uses only the fields it has
+    /// (`MaskRegion.hasTone`, `hasColour`).
+    public struct MaskAdjustments: Codable, Equatable, Sendable {
+        public var exposure: Double = 0
+        public var contrast: Double = 0
+        public var warmth: Double = 0
+        public var saturation: Double = 0
+        public var hue: Double = 0
+
+        public init(exposure: Double = 0, contrast: Double = 0, warmth: Double = 0, saturation: Double = 0, hue: Double = 0) {
+            (self.exposure, self.contrast, self.warmth, self.saturation, self.hue) = (exposure, contrast, warmth, saturation, hue)
+        }
+
+        public var isIdentity: Bool { !usesTone && !usesColour }
+        var usesTone: Bool { abs(exposure) > 0.001 || abs(contrast) > 0.001 }
+        var usesColour: Bool { abs(warmth) > 0.001 || abs(saturation) > 0.001 || abs(hue) > 0.001 }
+
+        private enum CodingKeys: String, CodingKey { case exposure, contrast, warmth, saturation, hue }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            exposure = try c.decodeIfPresent(Double.self, forKey: .exposure) ?? 0
+            contrast = try c.decodeIfPresent(Double.self, forKey: .contrast) ?? 0
+            warmth = try c.decodeIfPresent(Double.self, forKey: .warmth) ?? 0
+            saturation = try c.decodeIfPresent(Double.self, forKey: .saturation) ?? 0
+            hue = try c.decodeIfPresent(Double.self, forKey: .hue) ?? 0
+        }
+    }
 
     /// Normalized crop rectangle in the straightened image, origin top-left, 0…1.
     public struct Crop: Codable, Equatable, Sendable {
@@ -73,9 +105,39 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var skinSaturation: Double = 0
     public var skinHue: Double = 0
 
-    public var usesPeople: Bool { usesPeopleTone || usesSkin }
-    var usesPeopleTone: Bool { abs(peopleExposure) > 0.001 || abs(peopleContrast) > 0.001 }
-    var usesSkin: Bool { abs(skinWarmth) > 0.001 || abs(skinSaturation) > 0.001 || abs(skinHue) > 0.001 }
+    /// Scene masks (the scene model's sky, greenery and water), each minus the people.
+    public var sky = MaskAdjustments()
+    public var greenery = MaskAdjustments()
+    public var water = MaskAdjustments()
+
+    /// Every mask region's adjustments. People and skin read and write the People fields above
+    /// (kept as they are for saved edits); people have tone only, skin colour only.
+    public subscript(region: MaskRegion) -> MaskAdjustments {
+        get {
+            switch region {
+            case .sky: return sky
+            case .greenery: return greenery
+            case .water: return water
+            case .person: return MaskAdjustments(exposure: peopleExposure, contrast: peopleContrast)
+            case .skin: return MaskAdjustments(warmth: skinWarmth, saturation: skinSaturation, hue: skinHue)
+            }
+        }
+        set {
+            switch region {
+            case .sky: sky = newValue
+            case .greenery: greenery = newValue
+            case .water: water = newValue
+            case .person: (peopleExposure, peopleContrast) = (newValue.exposure, newValue.contrast)
+            case .skin: (skinWarmth, skinSaturation, skinHue) = (newValue.warmth, newValue.saturation, newValue.hue)
+            }
+        }
+    }
+
+    /// Regions with adjustments, in render order.
+    public var masksInUse: [MaskRegion] { MaskRegion.allCases.filter { !self[$0].isIdentity } }
+    public var usesMasks: Bool { !masksInUse.isEmpty }
+    public var usesScene: Bool { masksInUse.contains { $0.sceneGroup != nil } }
+    public var usesPeople: Bool { masksInUse.contains { $0.sceneGroup == nil } }
 
     /// Version 2 and later: Highlights and Shadows act locally.
     public var usesLocalTone: Bool { version >= 2 }
@@ -106,6 +168,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         case version, baseExposure, exposure, temperature, tint, highlights, shadows, whites, blacks
         case saturation, vibrance, straighten, crop, smartContrast, dehaze
         case peopleExposure, peopleContrast, skinWarmth, skinSaturation, skinHue
+        case sky, greenery, water
     }
 
     public init(from decoder: Decoder) throws {
@@ -130,6 +193,9 @@ public struct EditSettings: Codable, Equatable, Sendable {
         skinWarmth = try c.decodeIfPresent(Double.self, forKey: .skinWarmth) ?? 0
         skinSaturation = try c.decodeIfPresent(Double.self, forKey: .skinSaturation) ?? 0
         skinHue = try c.decodeIfPresent(Double.self, forKey: .skinHue) ?? 0
+        sky = try c.decodeIfPresent(MaskAdjustments.self, forKey: .sky) ?? MaskAdjustments()
+        greenery = try c.decodeIfPresent(MaskAdjustments.self, forKey: .greenery) ?? MaskAdjustments()
+        water = try c.decodeIfPresent(MaskAdjustments.self, forKey: .water) ?? MaskAdjustments()
     }
 
     /// JSON for the Photos adjustment data.

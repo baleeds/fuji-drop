@@ -23,8 +23,18 @@ let package = Package(
             ],
             linkerSettings: [.linkedLibrary("z")]
         ),
-        .target(name: "FujiDropKit", dependencies: ["CLibRaw"]),
-        .testTarget(name: "FujiDropKitTests", dependencies: ["FujiDropKit"]),
+        .target(
+            name: "FujiDropKit",
+            dependencies: ["CLibRaw"],
+            // Scene masks model (tools/scene-segmentation). Xcode compiles it at build time;
+            // `swift test` copies it and SceneSegmenter compiles it on first use.
+            resources: [.copy("Resources/SceneMasksModel.mlpackage")]
+        ),
+        .testTarget(
+            name: "FujiDropKitTests",
+            dependencies: ["FujiDropKit"],
+            resources: [.copy("Fixtures")]
+        ),
     ],
     swiftLanguageModes: [.v5],
     cxxLanguageStandard: .cxx17

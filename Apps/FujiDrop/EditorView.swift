@@ -222,8 +222,8 @@ private struct ToolPanel: View {
                     WhiteBalanceControls(model: model)
                     EditSlider("Vibrance", value: $model.settings.vibrance, model: model)
                     EditSlider("Saturation", value: $model.settings.saturation, model: model)
-                case .people:
-                    PeopleControls(model: model)
+                case .masks:
+                    MaskControls(model: model)
                 case .crop:
                     CropControls(model: model)
                 }
@@ -347,44 +347,98 @@ private struct SectionHeader: View {
     }
 }
 
-/// People and skin, from Vision's person mask (skin: the mask narrowed to skin colours).
-private struct PeopleControls: View {
+/// Local adjustments inside a mask: People (Vision's person mask, plus skin), or Sky, Greenery
+/// and Water from the scene model. Scene masks leave people out, so brightening a sky doesn't
+/// brighten the person in front of it.
+private struct MaskControls: View {
     @ObservedObject var model: EditorModel
 
     var body: some View {
-        HStack {
-            switch model.people {
-            case .unknown, .finding:
-                ProgressView().controlSize(.small)
-                Text("Finding people…").font(.subheadline).foregroundStyle(.secondary)
-            case .none:
-                Image(systemName: "person.slash").foregroundStyle(.secondary)
-                Text("No people found in this photo").font(.subheadline).foregroundStyle(.secondary)
-            case .found(let mask):
-                Text("People: \(percent(mask.personCoverage)) of the photo, skin \(percent(mask.skinCoverage))")
-                    .font(.subheadline).foregroundStyle(.secondary)
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(MaskTarget.allCases) { target in
+                    Button {
+                        model.maskTarget = target
+                    } label: {
+                        Label(target.rawValue, systemImage: target.systemImage)
+                            .font(.subheadline)
+                            .overlay(alignment: .topTrailing) {
+                                // A dot on masks that have adjustments.
+                                if target.regions.contains(where: { !model.settings[$0].isIdentity }) {
+                                    Circle().fill(Color.accentColor).frame(width: 6, height: 6).offset(x: 6, y: -4)
+                                }
+                            }
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(model.maskTarget == target ? .accentColor : .gray)
+                    .opacity(model.masks.isFinding || model.isAvailable(target) ? 1 : 0.5)
+                }
             }
+            .padding(.vertical, 4)
+        }
+        .scrollIndicators(.hidden)
+        HStack {
+            if model.masks.isFinding { ProgressView().controlSize(.small) }
+            Text(status).font(.subheadline).foregroundStyle(.secondary)
             Spacer()
             Toggle("Show Mask", isOn: $model.showMask)
                 .toggleStyle(.button)
                 .font(.subheadline)
-                .disabled(model.people.mask == nil)
+                .disabled(!model.isAvailable(model.maskTarget))
         }
         .padding(.vertical, 4)
-        Group {
-            SectionHeader("People")
-            EditSlider("Exposure", value: $model.settings.peopleExposure, range: -2...2, format: "%+.2f EV", model: model)
-            EditSlider("Contrast", value: $model.settings.peopleContrast, model: model)
-            SectionHeader("Skin")
-            EditSlider("Warmth", value: $model.settings.skinWarmth, model: model)
-            EditSlider("Saturation", value: $model.settings.skinSaturation, model: model)
-            EditSlider("Hue", value: $model.settings.skinHue, model: model,
-                       display: { v in v == 0 ? "0" : String(format: "%+.0f %@", v * 100, v < 0 ? "red" : "yellow") })
+        ForEach(model.maskTarget.regions, id: \.self) { region in
+            MaskSliders(model: model, region: region)
         }
-        .disabled(model.people.mask == nil)
+        .disabled(!model.isAvailable(model.maskTarget))
     }
 
-    private func percent(_ v: Double) -> String { v < 0.01 ? "<1%" : "\(Int((v * 100).rounded()))%" }
+    private var status: String {
+        let target = model.maskTarget, name = target.rawValue.lowercased()
+        switch model.masks {
+        case .unknown, .finding: return "Finding \(name)…"
+        case .failed: return "Couldn't find masks"
+        case .found(let masks):
+            if target.regions.first?.sceneGroup != nil, masks.scene == nil { return "Couldn't find scene masks" }
+            guard model.isAvailable(target) else { return "No \(name) found in this photo" }
+            if target == .people {
+                return "People: \(percent(masks.coverage(.person))) of the photo, skin \(percent(masks.coverage(.skin)))"
+            }
+            return "\(target.rawValue): \(percent(masks.coverage(target.regions[0]))) of the photo"
+        }
+    }
+
+    private func percent(_ v: Double?) -> String {
+        let v = v ?? 0
+        return v < 0.01 ? "<1%" : "\(Int((v * 100).rounded()))%"
+    }
+}
+
+/// One region's sliders: exposure and contrast where it has tone, warmth, saturation and hue
+/// where it has colour.
+private struct MaskSliders: View {
+    @ObservedObject var model: EditorModel
+    let region: MaskRegion
+
+    var body: some View {
+        if region.hasTone {
+            SectionHeader(region == .person ? "People" : "Light")
+            EditSlider("Exposure", value: binding(\.exposure), range: -2...2, format: "%+.2f EV", model: model)
+            EditSlider("Contrast", value: binding(\.contrast), model: model)
+        }
+        if region.hasColour {
+            SectionHeader(region == .skin ? "Skin" : "Color")
+            EditSlider("Warmth", value: binding(\.warmth), model: model)
+            EditSlider("Saturation", value: binding(\.saturation), model: model)
+            EditSlider("Hue", value: binding(\.hue), model: model,
+                       display: { v in v == 0 ? "0" : String(format: "%+.0f %@", v * 100, v < 0 ? "red" : "yellow") })
+        }
+    }
+
+    private func binding(_ field: WritableKeyPath<EditSettings.MaskAdjustments, Double>) -> Binding<Double> {
+        Binding(get: { model.settings[region][keyPath: field] },
+                set: { model.settings[region][keyPath: field] = $0 })
+    }
 }
 
 private struct CropControls: View {

@@ -6,9 +6,8 @@ import Vision
 ///
 /// People come from Vision's person segmentation; skin is that mask narrowed to skin colours
 /// (hue near the vectorscope's skin-tone line, moderate chroma, not too dark), so clothes and
-/// hair are left alone. Measured from a decode at fixed settings (the base exposure match, as
-/// shot white balance) at `EditAnalysis.decodeLongEdge`, so it doesn't move while exposure or
-/// white balance are dragged, and the saved photo gets the same mask as the preview. Masks are
+/// hair are left alone. Measured from `EditMasks`' fixed decode, so it doesn't move while
+/// exposure or white balance are dragged, and the saved photo gets the same mask as the preview. Masks are
 /// kept at the decode's size (1500 px; Vision's accurate mask is finer still) and laid over the
 /// image along its edges, so adjustments don't spill past a person's outline.
 public struct PeopleMask: @unchecked Sendable {
@@ -21,17 +20,11 @@ public struct PeopleMask: @unchecked Sendable {
     /// Median sRGB-encoded luminance of the people (in the fixed decode): the pivot for
     /// People Contrast.
     public let personMidtone: Double
-    let baseExposure: Double
 
-    /// Nil when there are no people (or Vision fails).
-    public static func measure(_ source: EditRenderer.Source, baseExposure: Double) throws -> PeopleMask? {
-        var fixed = EditSettings()
-        fixed.baseExposure = baseExposure
-        let decoded = try EditRenderer.decode(source, settings: fixed, scale: source.scale(forLongEdge: EditAnalysis.decodeLongEdge))
-        // Rendered once: Vision reads it, and so does the skin-colour pass.
-        guard let cg = EditRenderer.context.createCGImage(decoded, from: decoded.extent, format: .RGBA8, colorSpace: SRGB.space),
-              let bytes = cg.dataProvider?.data.flatMap({ CFDataGetBytePtr($0) }).map({ UnsafeBufferPointer(start: $0, count: cg.bytesPerRow * cg.height) })
-        else { return nil }
+    /// Measures an RGBA8 sRGB picture (`EditMasks`' fixed decode). Nil when there are no people
+    /// (or Vision fails).
+    static func measure(_ cg: CGImage) throws -> PeopleMask? {
+        guard let bytes = EditRenderer.rgba8Bytes(cg) else { return nil }
 
         let request = VNGeneratePersonSegmentationRequest()
         request.qualityLevel = .accurate
@@ -68,8 +61,7 @@ public struct PeopleMask: @unchecked Sendable {
                           skin: EditRenderer.lumaImage(skin, width: w, height: h),
                           personCoverage: personCoverage,
                           skinCoverage: Double(skin.reduce(0, +)) / Double(n),
-                          personMidtone: lumas.isEmpty ? 0.45 : min(max(Double(percentile(lumas, 0.5)), 0.1), 0.9),
-                          baseExposure: baseExposure)
+                          personMidtone: midtone(lumas))
     }
 
     /// How skin-like an sRGB-encoded colour is, 0…1: hue within about ±25° of the skin-tone
