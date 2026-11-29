@@ -40,7 +40,7 @@ def build(variant, out):
     import convert
     from scene_model import load, SceneMasks
     convert._interpolate_by_scale()
-    model = load()
+    model = load(variant.get("attn", "eager"))
     if variant.get("logits_only"):
         seg = model.segformer
         class Logits(torch.nn.Module):
@@ -58,7 +58,8 @@ def build(variant, out):
         inp = ct.ImageType(name="image", shape=shape, color_layout=ct.colorlayout.RGB)
     ml = ct.convert(traced, inputs=[inp], outputs=[ct.TensorType(name="masks", dtype=np.float32)],
                     minimum_deployment_target=variant.get("target", ct.target.iOS18),
-                    compute_precision=variant.get("precision", ct.precision.FLOAT16))
+                    compute_precision=variant.get("precision", ct.precision.FLOAT16),
+                    skip_model_load=True)
     ml.save(out)
 
 
@@ -69,7 +70,9 @@ def main():
     import coremltools as ct
     print("PROBE coremltools", ct.__version__, flush=True)
     variants = {
-        "enum-image-fp16 (shipped settings)": {"enumerated": True},
+        "enum-image-fp16-sdpa (first shipped)": {"enumerated": True, "attn": "sdpa"},
+        "fixed-image-fp16-sdpa-iOS16": {"attn": "sdpa", "target": ct.target.iOS16},
+        "enum-image-fp16 (eager attention)": {"enumerated": True},
         "fixed-image-fp16": {},
         "enum-image-fp32": {"enumerated": True, "precision": ct.precision.FLOAT32},
         "enum-tensor-fp16": {"enumerated": True, "tensor_input": True},
