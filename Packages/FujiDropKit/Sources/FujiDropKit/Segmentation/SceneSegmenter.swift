@@ -85,37 +85,62 @@ public final class SceneSegmenter: @unchecked Sendable {
         }
     }
 
+    /// Optional step log (tests set it to see where a load fails).
+    nonisolated(unsafe) public static var trace: ((String) -> Void)?
+
     /// Loads the bundled model. Xcode compiles the package to `SceneMasksModel.mlmodelc` at build
     /// time; command-line SwiftPM copies the raw `.mlpackage`, which is compiled once on first use
-    /// and cached in Caches.
+    /// and cached in Caches. Compiling and loading run on a thread with a large stack: on a
+    /// Swift-concurrency thread (512 KB) Core ML crashed with SIGBUS, a stack overflow.
     public static func load(computeUnits: MLComputeUnits = .all) async throws -> SceneSegmenter {
+        try await onLargeStack { try loadSync(computeUnits: computeUnits) }
+    }
+
+    private static func loadSync(computeUnits: MLComputeUnits) throws -> SceneSegmenter {
         let t0 = Date()
         let compiled: URL
         if let prebuilt = Bundle.module.url(forResource: "SceneMasksModel", withExtension: "mlmodelc") {
+            trace?("using prebuilt \(prebuilt.lastPathComponent)")
             compiled = prebuilt
         } else if let source = Bundle.module.url(forResource: "SceneMasksModel", withExtension: "mlpackage") {
-            compiled = try await compiledModel(source)
+            compiled = try compiledModel(source)
         } else {
             throw SegmenterError.modelMissing
         }
         let config = MLModelConfiguration()
         config.computeUnits = computeUnits
-        let model = try await MLModel.load(contentsOf: compiled, configuration: config)
+        trace?("loading \(compiled.lastPathComponent)")
+        let model = try MLModel(contentsOf: compiled, configuration: config)
+        trace?("loaded")
         return try SceneSegmenter(model: model, loadSeconds: Date().timeIntervalSince(t0))
     }
 
-    private static func compiledModel(_ source: URL) async throws -> URL {
+    private static func compiledModel(_ source: URL) throws -> URL {
         let fm = FileManager.default
         let weights = source.appendingPathComponent("Data/com.apple.CoreML/weights/weight.bin")
         let size = (try? fm.attributesOfItem(atPath: weights.path)[.size] as? Int) ?? 0
         let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         let cached = caches.appendingPathComponent("SceneMasksModel-\(size).mlmodelc")
-        if fm.fileExists(atPath: cached.path) { return cached }
-        let temp = try await MLModel.compileModel(at: source)
+        if fm.fileExists(atPath: cached.path) {
+            trace?("using cached \(cached.lastPathComponent)")
+            return cached
+        }
+        trace?("compiling \(source.path) (weights \(size) bytes)")
+        let temp = try MLModel.compileModel(at: source)
+        trace?("compiled to \(temp.path)")
         try? fm.removeItem(at: cached)
         try fm.createDirectory(at: caches, withIntermediateDirectories: true)
         try fm.moveItem(at: temp, to: cached)
         return cached
+    }
+
+    /// Runs `work` on a new thread with a 16 MB stack.
+    static func onLargeStack<T>(_ work: @escaping () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { cont in
+            let thread = Thread { cont.resume(with: Result { try work() }) }
+            thread.stackSize = 16 << 20
+            thread.start()
+        }
     }
 
     /// Model input size for an image: 768×512, 512×768 or 512×512, closest in aspect.

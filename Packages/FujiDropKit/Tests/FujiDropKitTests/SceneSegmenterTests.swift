@@ -38,6 +38,7 @@ final class SceneSegmenterTests: XCTestCase {
     func testMatchesPyTorchReference() async throws {
         let reference = try JSONDecoder().decode(
             Reference.self, from: Data(contentsOf: try fixture("scene-landscape.reference.json")))
+        SceneSegmenter.trace = { [weak self] in self?.note("SceneSegmenter: " + $0) }
         note("SceneSegmenter: loading")
         let segmenter = try await SceneSegmenter.load(computeUnits: .cpuOnly)
         note(String(format: "SceneSegmenter: loaded in %.2f s; inputs %@", segmenter.loadSeconds,
@@ -45,6 +46,7 @@ final class SceneSegmenterTests: XCTestCase {
         XCTAssertEqual(segmenter.groups.map(\.rawValue), reference.groups)
 
         let image = try photo()
+        note("SceneSegmenter: predicting (512 KB-stack thread, like the app's GCD queue)")
         let masks = try segmenter.segment(image)
         note("SceneSegmenter output grid \(masks.width)×\(masks.height), groups \(segmenter.groups.map(\.rawValue))")
         guard masks.height == reference.argmax.count, masks.width == reference.argmax.first?.count,
