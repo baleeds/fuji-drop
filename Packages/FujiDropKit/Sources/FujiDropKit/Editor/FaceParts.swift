@@ -38,10 +38,20 @@ public struct FaceParts: @unchecked Sendable {
     /// One-channel 0…1 masks over the whole picture (Core Image coordinates, the picture's
     /// extent). Parts no face has are absent.
     public let masks: [Part: CIImage]
-    /// Every face's outline (forehead to chin, ear to ear), the same way.
-    public let outline: CIImage
 
     public func mask(_ part: Part) -> CIImage? { masks[part] }
+
+    /// The same faces with their skin widened to heads and necks (`PeopleMask.refiningSkin`: up to
+    /// the hairline, chins, necks, ears), which Face Enhance smooths and the Faces chip shows.
+    func with(skin: CIImage) -> FaceParts {
+        var m = masks
+        m[.skin] = skin
+        return FaceParts(faces: faces, masks: m)
+    }
+
+    /// How much a hair probability counts as hair when taking it out of skin: only confident hair
+    /// (the model's weak edge reaches onto bright foreheads under backlit hair).
+    static func sureHair(_ p: Float) -> Float { ramp(p, 0.35, 0.65) }
 
     /// Show Mask colour for each part.
     public static func tint(_ part: Part) -> (red: Double, green: Double, blue: Double, alpha: Double) {
@@ -123,7 +133,7 @@ public struct FaceParts: @unchecked Sendable {
             guard let flat = flatten(layer, extent) else { continue }
             masks[part] = flat
         }
-        return FaceParts(faces: faces, masks: masks, outline: flatten(ovals, extent) ?? black)
+        return FaceParts(faces: faces, masks: masks)
     }
 
     // MARK: One face
@@ -211,7 +221,7 @@ public struct FaceParts: @unchecked Sendable {
                 teeth[i] = inner[i] * Float(ramp(Double(luma), 0.40, 0.58) * (1 - ramp(Double(chroma), 0.08, 0.14)) * (1 - ramp(redness, 0.04, 0.09)))
                 lips[i] = max(outer[i] - inner[i], 0)
                 hairPart[i] = hair[i] * (1 - oval[i])
-                skin[i] = oval[i] * (1 - eyes[i]) * (1 - brows[i]) * (1 - outer[i]) * (1 - hair[i])
+                skin[i] = oval[i] * (1 - eyes[i]) * (1 - brows[i]) * (1 - outer[i]) * (1 - sureHair(hair[i]))
             }
         }
         // Hair can reach the crop's edge: fade it out over the last 8 %, so it never ends in a line.
@@ -316,15 +326,6 @@ public struct FaceParts: @unchecked Sendable {
         return CIImage(bitmapData: Data(bytes), bytesPerRow: w, size: extent.size, format: .L8, colorSpace: nil)
     }
 
-    /// Share of the picture a flattened mask covers.
-    static func coverage(_ mask: CIImage) -> Double {
-        let e = mask.extent, w = Int(e.width), h = Int(e.height)
-        var bytes = [UInt8](repeating: 0, count: w * h)
-        EditRenderer.context.render(mask, toBitmap: &bytes, rowBytes: w, bounds: e, format: .L8, colorSpace: nil)
-        return Double(bytes.reduce(0) { $0 + Int($1) }) / 255 / Double(max(w * h, 1))
-    }
-
-    private static func ramp(_ x: Double, _ a: Double, _ b: Double) -> Double { min(max((x - a) / (b - a), 0), 1) }
 
     /// A polygon (crop pixels, top-left origin) filled into an n×n mask, rows top-down, softened.
     private static func fill(_ points: [CGPoint], _ n: Int, soft: Double) -> [Float] {

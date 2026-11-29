@@ -365,7 +365,8 @@ private struct MaskControls: View {
                             .font(.subheadline)
                             .overlay(alignment: .topTrailing) {
                                 // A dot on masks that have adjustments.
-                                if target.regions.contains(where: { !model.settings[$0].isIdentity }) {
+                                if target.regions.contains(where: { !model.settings[$0].isIdentity })
+                                    || (target == .faces && model.settings.usesFaces) {
                                     Circle().fill(Color.accentColor).frame(width: 6, height: 6).offset(x: 6, y: -4)
                                 }
                             }
@@ -392,6 +393,15 @@ private struct MaskControls: View {
             MaskSliders(model: model, region: region)
         }
         .disabled(!model.isAvailable(model.maskTarget))
+        if model.maskTarget == .faces {
+            Group {
+                SectionHeader("Enhance")
+                EditSlider("Skin", value: $model.settings.faceSkin, range: 0...1, model: model, display: Self.wholePercent)
+                EditSlider("Eyes", value: $model.settings.faceEyes, range: 0...1, model: model, display: Self.wholePercent)
+                EditSlider("Teeth & Lips", value: $model.settings.faceMouth, range: 0...1, model: model, display: Self.wholePercent)
+            }
+            .disabled(!model.isAvailable(.faces))
+        }
     }
 
     private var status: String {
@@ -412,6 +422,9 @@ private struct MaskControls: View {
             return "\(target.rawValue): \(percent(masks.coverage(target.regions[0]))) of the photo"
         }
     }
+
+    /// A 0…1 slider as 0…100.
+    private static func wholePercent(_ v: Double) -> String { "\(Int((v * 100).rounded()))" }
 
     private func percent(_ v: Double?) -> String {
         let v = v ?? 0

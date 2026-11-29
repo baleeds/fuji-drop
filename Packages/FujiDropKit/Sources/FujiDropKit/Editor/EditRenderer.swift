@@ -140,6 +140,9 @@ extension EditRenderer {
         if let masks, s.usesMasks {
             image = maskAdjust(image, guide: guide, settings: s, curve: curve, masks: masks)
         }
+        if let faces = masks?.faces, s.usesFaces {
+            image = faceEnhance(image, guide: guide, skin: s.faceSkin, eyes: s.faceEyes, mouth: s.faceMouth, faces: faces)
+        }
         if let analysis, s.smartContrast > 0.001 {
             image = applyCurve(analysis.smartContrastSamples(amount: s.smartContrast, tone: curve), to: image)
         }
@@ -153,11 +156,11 @@ extension EditRenderer {
     }
 
     /// A small grey map from the analysis, upsampled to `guide`'s size following its edges.
-    static func upsample(_ map: CIImage, guide: CIImage) -> CIImage {
+    static func upsample(_ map: CIImage, guide: CIImage, spatialSigma: Double = 3, lumaSigma: Double = 0.12) -> CIImage {
         guide.applyingFilter("CIEdgePreserveUpsampleFilter", parameters: [
             "inputSmallImage": map,
-            "inputSpatialSigma": 3,
-            "inputLumaSigma": 0.12,
+            "inputSpatialSigma": spatialSigma,
+            "inputLumaSigma": lumaSigma,
         ]).cropped(to: guide.extent)
     }
 
@@ -292,6 +295,154 @@ extension EditRenderer {
         return adjusted
     }
 
+    /// Face Enhance, three amounts 0…1, each part in its own mask (laid over the picture along its
+    /// edges, like the other masks). `skin`: evened out where blotches and red patches stand out,
+    /// keeping pores, relief and the face's shape (`smoothSkin`), in the faces' skin (heads and
+    /// necks, `FaceParts.with(skin:)`). `eyes`: whites lose colour (red) and brighten; irises gain
+    /// colour and fine contrast. `mouth`: teeth lose colour (yellow) and brighten; lips gain
+    /// colour. Sizes follow the faces' median width at this rendering's scale; only the faces'
+    /// surroundings are worked on.
+    static func faceEnhance(_ image: CIImage, guide: CIImage, skin: Double, eyes: Double, mouth: Double,
+                            faces: FaceParts) -> CIImage {
+        let skin = min(max(skin, 0), 1), eyes = min(max(eyes, 0), 1), mouth = min(max(mouth, 0), 1)
+        guard skin + eyes + mouth > 0.001, let anyMask = faces.masks.values.first, !faces.faces.isEmpty else { return image }
+        let e = image.extent
+        let scale = guide.extent.width / anyMask.extent.width
+        let pictureFaceWidth = Double(percentile(faces.faces.map { Float($0.width) }, 0.5))
+        let faceWidth = pictureFaceWidth * scale
+        // Where any of it can act: each face with room for hair, neck and the blurs' reach
+        // (picture pixels, top-left origin → this rendering's coordinates).
+        let region = faces.faces.reduce(CGRect.null) { area, f in
+            let b = f.bounds, w = f.width
+            let r = CGRect(x: b.minX - w, y: b.minY - w, width: b.width + 2 * w, height: b.height + 3 * w)
+            return area.union(CGRect(x: r.minX * scale, y: (anyMask.extent.height - r.maxY) * scale,
+                                     width: r.width * scale, height: r.height * scale))
+        }.intersection(e)
+        guard !region.isEmpty else { return image }
+        func mask(_ part: FaceParts.Part) -> CIImage? { faces.mask(part).map { upsample($0, guide: guide) } }
+        func saturated(_ img: CIImage, _ amount: Double) -> CIImage {
+            img.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1 + amount])
+        }
+        func whitened(_ img: CIImage, saturation: Double, ev: Double) -> CIImage {
+            saturated(img, -saturation).applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: ev])
+        }
+        var out = image
+
+        let fine = faceWidth * 0.008, coarse = faceWidth * 0.035, wide = faceWidth * 0.12
+        // Faces too small to smooth are judged in the picture (the fixed decode), not this
+        // rendering, so the preview and the full-size save agree.
+        if skin > 0.001, pictureFaceWidth * 0.035 >= 1.5, let small = faces.mask(.skin) {
+            let m = upsample(small, guide: guide)
+            out = blend(smoothSkin(out, fine: fine, coarse: coarse, wide: wide, amount: skin, skin: m), over: out,
+                        mask: upsample(skinCore(small, reach: coarse / scale), guide: guide))
+        }
+        if mouth > 0.001, let lips = mask(.lips) {
+            out = blend(saturated(out, 0.35 * mouth), over: out, mask: lips)
+        }
+        if eyes > 0.001, let iris = mask(.iris) {
+            let lively = saturated(out, 0.6 * eyes).applyingFilter("CIUnsharpMask", parameters: [
+                kCIInputRadiusKey: max(faceWidth * 0.01, 0.8), kCIInputIntensityKey: eyes,
+            ]).cropped(to: e)
+            out = blend(lively, over: out, mask: iris)
+        }
+        if eyes > 0.001, let whites = mask(.eyeWhites) {
+            out = blend(whitened(out, saturation: 0.8 * eyes, ev: 0.4 * eyes), over: out, mask: whites)
+        }
+        if mouth > 0.001, let teeth = mask(.teeth) {
+            out = blend(whitened(out, saturation: 0.85 * mouth, ev: 0.5 * mouth), over: out, mask: teeth)
+        }
+        return out.cropped(to: region).composited(over: image)
+    }
+
+    /// Encoded log: (log2(v + toe) + 14) / 16, so the working range sits in 0…1 for the curves;
+    /// and back. The toe (2⁻⁸, ~5 % grey) keeps the curve from going steep near black, where the
+    /// sampled curves' interpolation would darken deep shadows on the way through (blotches
+    /// there count a little less as stops).
+    private static let logToe = pow(2.0, -8.0)
+    private static let toLog = curveSamples(count: 8192, domain: ToneCurve.maxValue) { v in (log2(max(v, 0) + logToe) + 14) / 16 }
+    private static let fromLog = curveSamples(count: 4096, domain: 1.2) { v in max(pow(2, v * 16 - 14) - logToe, 0) }
+
+    /// How much of a band (encoded stops, offset 0.5) to take away, at full amount: none under
+    /// `from` stops, all of it beyond `to`. Scaled by the amount afterwards (it's linear in it).
+    private static func cut(from: Double, to: Double) -> [Float] {
+        curveSamples(count: 2048, domain: 1) { v in
+            let d = v - 0.5
+            return d * ramp(abs(d) * 16, from, to)
+        }
+    }
+    /// Colour departures are small (a red patch is a few hundredths of a stop off): from 0.005
+    /// stops, all of it by 0.04. Light and dark: from 0.05 stops, all by 0.2 (75 % at most).
+    private static let colourCut = cut(from: 0.005, to: 0.04)
+    private static let lightCut = cut(from: 0.05, to: 0.2)
+
+    /// Skin smoothing as a retoucher's frequency separation, done automatically:
+    ///
+    /// - Work in stops (log2), so how much a blotch stands out means the same in shadow and light.
+    /// - Split three ways: fine detail (pores, below `fine`) is kept; the face's shape and light
+    ///   (an edge-aware low layer: a joint bilateral blur, shrinking the picture and enlarging it
+    ///   back along its own edges, so it stops at a nostril, a smile line or the jaw) are kept; the
+    ///   band between is what's worked on. Its light and dark (the mean of the channels' stops) up
+    ///   to `coarse`, beyond which is relief and shape; its colour (each channel's departure from
+    ///   that mean, no light in it) up to `wide` (red patches span a tenth of a face or more, and
+    ///   colour doesn't carry shape), against the average of the skin alone (`skin` mask), so a
+    ///   jacket or the background never pulls it.
+    /// - Reduce only what stands out: each part of the band by how far it departs from the skin
+    ///   round it. Under a threshold (normal texture, fine lines) it's left alone; beyond, it's
+    ///   reduced more and more (`colourCut`, `lightCut`).
+    static func smoothSkin(_ image: CIImage, fine: Double, coarse: Double, wide: Double, amount a: Double,
+                           skin: CIImage) -> CIImage {
+        let e = image.extent
+        let log = applyCurve(toLog, to: image, domain: ToneCurve.maxValue, colorSpace: linearSRGB)
+        let clamped = log.clampedToExtent()
+        let detail = fine >= 0.5 ? clamped.applyingGaussianBlur(sigma: fine) : clamped
+        /// a − b + bias, alpha reset.
+        func difference(_ a: CIImage, _ b: CIImage, bias: Double = 0) -> CIImage {
+            channelMatrix(a, scale: SIMD3(repeating: 1), bias: SIMD3(repeating: bias))
+                .applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: channelMatrix(b, scale: SIMD3(repeating: -1))])
+                .cropped(to: e).settingAlphaOne(in: e)
+        }
+        // Light: the edge-aware low layer at `coarse` (shrunk, blurred first so it doesn't alias,
+        // then enlarged along the picture's edges), the band's mean over the channels.
+        let origin = CGAffineTransform(translationX: -e.minX, y: -e.minY)
+        let small = clamped.applyingGaussianBlur(sigma: coarse * 0.5).cropped(to: e).transformed(by: origin)
+            .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: 1 / max(coarse, 1), kCIInputAspectRatioKey: 1])
+        let low = upsample(small, guide: image.transformed(by: origin), spatialSigma: 2, lumaSigma: 0.06)
+            .transformed(by: origin.inverted())
+        let third = CIVector(x: 1 / 3.0, y: 1 / 3.0, z: 1 / 3.0, w: 0)
+        let lightBand = difference(detail, low, bias: 0.5)
+            .applyingFilter("CIColorMatrix", parameters: ["inputRVector": third, "inputGVector": third, "inputBVector": third])
+        // Colour: against the skin's own average at `wide`, blur(log · skin) / blur(skin). Core
+        // Image's divide clips at 1, so the quotient (encoded stops, 0…~1) is taken at 0.9 and
+        // scaled back. The band minus its own mean over the channels (I − J/3), offset 0.5.
+        let m = skin.clampedToExtent()
+        let num = channelMatrix(clamped.applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: m]),
+                                scale: SIMD3(repeating: 0.9)).applyingGaussianBlur(sigma: wide)
+        let den = channelMatrix(m.applyingGaussianBlur(sigma: wide), scale: SIMD3(repeating: 1), bias: SIMD3(repeating: 0.001))
+        let average = channelMatrix(den.applyingFilter("CIDivideBlendMode", parameters: [kCIInputBackgroundImageKey: num]),
+                                    scale: SIMD3(repeating: 1 / 0.9))
+        let colourBand = difference(detail, average).applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: 2 / 3.0, y: -1 / 3.0, z: -1 / 3.0, w: 0),
+            "inputGVector": CIVector(x: -1 / 3.0, y: 2 / 3.0, z: -1 / 3.0, w: 0),
+            "inputBVector": CIVector(x: -1 / 3.0, y: -1 / 3.0, z: 2 / 3.0, w: 0),
+            "inputBiasVector": CIVector(x: 0.5, y: 0.5, z: 0.5, w: 0),
+        ])
+        let cut = channelMatrix(applyCurve(colourCut, to: colourBand, domain: 1, colorSpace: linearSRGB), scale: SIMD3(repeating: a))
+            .applyingFilter("CIAdditionCompositing", parameters: [
+                kCIInputBackgroundImageKey: channelMatrix(applyCurve(lightCut, to: lightBand, domain: 1, colorSpace: linearSRGB),
+                                                          scale: SIMD3(repeating: 0.75 * a)),
+            ])
+        return applyCurve(fromLog, to: difference(log, cut), domain: 1.2, colorSpace: linearSRGB)
+    }
+
+    /// Where skin smoothing may act: the skin mask (any resolution; `reach` in its pixels) shrunk
+    /// by the blurs' reach (near hair, eyes or background they'd mix those in, a halo), then
+    /// softened.
+    static func skinCore(_ skin: CIImage, reach: Double) -> CIImage {
+        skin.clampedToExtent()
+            .applyingFilter("CIMorphologyMinimum", parameters: [kCIInputRadiusKey: reach * 1.5])
+            .applyingGaussianBlur(sigma: reach).cropped(to: skin.extent)
+    }
+
     static func blend(_ adjusted: CIImage, over base: CIImage, mask: CIImage) -> CIImage {
         adjusted.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: base, kCIInputMaskImageKey: mask])
             .cropped(to: base.extent)
@@ -377,10 +528,9 @@ extension EditRenderer {
         var masks = masks.flatMap { $0.baseExposure == settings.baseExposure ? $0 : nil }
         // Given masks measured without the scene don't do for scene edits.
         if settings.usesScene, masks?.scene == nil, masks?.sceneError == nil { masks = nil }
-        if masks == nil, settings.usesMasks {
-            // Face parts only for Skin (exact on faces), so the save matches the preview.
+        if masks == nil, settings.needsMasks {
             masks = try EditMasks.measure(source, baseExposure: settings.baseExposure, scene: settings.usesScene,
-                                          faces: settings.masksInUse.contains(.skin))
+                                          faces: settings.needsFaceParts)
         }
         return finish(try decode(source, settings: settings, scale: scale), settings: settings,
                       analysis: analysis, masks: masks)

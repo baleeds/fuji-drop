@@ -324,7 +324,7 @@ final class EditorStage23Tests: XCTestCase {
         XCTAssertEqual(ToneCurve(old).value(at: 0.25), 0.35, accuracy: 1e-9)
         old.version = 2
         XCTAssertEqual(ToneCurve(old).value(at: 0.25), 0.25 + 0.10 * ToneCurve.globalShare, accuracy: 1e-9)
-        XCTAssertEqual(EditSettings().version, 5) // 5: smart mask contrast; still local tone
+        XCTAssertEqual(EditSettings().version, 6) // 6: face enhance; still local tone
         XCTAssertTrue(EditSettings().usesLocalTone)
         XCTAssertEqual(EditSettings.decode(Data(#"{"version":2,"dehaze":0.5}"#.utf8))?.dehaze, 0.5)
     }
@@ -465,7 +465,7 @@ final class PeopleTests: XCTestCase {
     /// A region whose tones sit in a narrow band (a face, 0.35…0.5): raising its Contrast
     /// spreads that band apart far more than the old S-curve around its mid-tone did, and stays
     /// monotonic. Edits before version 5 keep the S-curve.
-    func testSmartMaskContrastSpreadsTheRegionsOwnTones() {
+    func testSmartMaskContrastSpreadsTheRegionsOwnTones() throws {
         let lumas = (0..<1000).map { Float(0.35 + 0.15 * Double($0) / 999) }
         let tones = RegionTones(lumas: lumas, weights: [])
         XCTAssertEqual(tones.midtone, 0.425, accuracy: 0.01)
@@ -485,7 +485,15 @@ final class PeopleTests: XCTestCase {
         XCTAssertTrue(EditSettings().usesSmartMaskContrast)
         XCTAssertFalse(EditSettings.decode(Data(#"{"version":4,"peopleContrast":0.5}"#.utf8))!.usesSmartMaskContrast)
         XCTAssertTrue(EditSettings.decode(Data(#"{"version":4,"peopleContrast":-0.5}"#.utf8))!.usesSmartMaskContrast,
-                      "nothing raised: opens as version 5")
+                      "nothing raised: opens as the current version")
+        XCTAssertEqual(EditSettings.decode(Data(#"{"version":5}"#.utf8))?.version, 6)
+        var enhanced = EditSettings(); enhanced.faceSkin = 0.6; enhanced.faceMouth = 0.3
+        let round = try XCTUnwrap(EditSettings.decode(try enhanced.encoded()))
+        XCTAssertEqual([round.faceSkin, round.faceEyes, round.faceMouth], [0.6, 0, 0.3])
+        let early = try XCTUnwrap(EditSettings.decode(Data(#"{"version":6,"faceEnhance":0.5}"#.utf8)))
+        XCTAssertEqual([early.faceSkin, early.faceEyes, early.faceMouth], [0.5, 0.5, 0.5], "early single amount")
+        let both = try XCTUnwrap(EditSettings.decode(Data(#"{"version":6,"faceEnhance":0.5,"faceSkin":0.2}"#.utf8)))
+        XCTAssertEqual([both.faceSkin, both.faceEyes, both.faceMouth], [0.2, 0, 0], "the three win over the early amount")
     }
 
     func testContrastCurve() {
@@ -515,5 +523,45 @@ final class PeopleTests: XCTestCase {
         let plain = EditRendererTests().leftMean(try EditRenderer.render(src, settings: EditSettings()))
         let edited = EditRendererTests().leftMean(try EditRenderer.render(src, settings: s))
         XCTAssertEqual(edited.y, plain.y, accuracy: plain.y * 0.01)
+    }
+}
+
+/// Skin smoothing without photos: deep shadows survive the log round trip, and a red blotch on
+/// even skin is evened out while fine texture stays.
+final class SkinSmoothingTests: XCTestCase {
+    private func solid(_ e: CGRect, _ r: Double, _ g: Double, _ b: Double) -> CIImage {
+        CIImage(color: CIColor(red: r, green: g, blue: b, alpha: 1, colorSpace: EditRenderer.linearSRGB)!).cropped(to: e)
+    }
+
+    func testDeepShadowsSurviveAtNoCut() {
+        let e = CGRect(x: 0, y: 0, width: 64, height: 64)
+        let skin = solid(e, 1, 1, 1)
+        for v in [0.0004, 0.0008, 0.0015, 0.004, 0.02, 0.2] {
+            let image = solid(e, v, v * 0.8, v * 0.7)
+            let out = EditRenderer.smoothSkin(image, fine: 1, coarse: 4, wide: 12, amount: 1, skin: skin)
+            let px = EditRenderer.rgbaFloats(out, bounds: CGRect(x: 32, y: 32, width: 1, height: 1), colorSpace: EditRenderer.linearSRGB)
+            XCTAssertEqual(Double(px[0]) / v, 1, accuracy: 0.03, "linear \(v)")
+        }
+    }
+
+    func testRedBlotchEvenedTextureKept() {
+        let e = CGRect(x: 0, y: 0, width: 200, height: 200)
+        // Even skin with a fine checker (pore-like texture) and a redder blotch in the middle.
+        var px = [Float](repeating: 0, count: 200 * 200 * 4)
+        for y in 0..<200 { for x in 0..<200 {
+            let i = (y * 200 + x) * 4, texture: Float = (x + y) % 2 == 0 ? 1.03 : 0.97
+            let blotch: Float = hypot(Float(x - 100), Float(y - 100)) < 18 ? 1 : 0
+            px[i] = 0.30 * texture * (1 + 0.15 * blotch); px[i + 1] = 0.20 * texture; px[i + 2] = 0.16 * texture; px[i + 3] = 1
+        } }
+        let image = CIImage(bitmapData: px.withUnsafeBufferPointer { Data(buffer: $0) }, bytesPerRow: 200 * 16, size: e.size,
+                            format: .RGBAf, colorSpace: EditRenderer.linearSRGB)
+        let out = EditRenderer.smoothSkin(image, fine: 1, coarse: 7, wide: 24, amount: 1, skin: solid(e, 1, 1, 1))
+        let a = EditRenderer.rgbaFloats(image, bounds: e, colorSpace: EditRenderer.linearSRGB)
+        let b = EditRenderer.rgbaFloats(out, bounds: e, colorSpace: EditRenderer.linearSRGB)
+        func redShare(_ p: [Float], _ x: Int, _ y: Int) -> Float { let i = (y * 200 + x) * 4; return p[i] / (p[i] + p[i + 1] + p[i + 2]) }
+        let before = redShare(a, 100, 100) - redShare(a, 160, 160), after = redShare(b, 100, 100) - redShare(b, 160, 160)
+        XCTAssertLessThan(after, before * 0.6, "blotch's redness reduced")
+        func texture(_ p: [Float]) -> Float { abs(p[(160 * 200 + 160) * 4 + 1] - p[(160 * 200 + 161) * 4 + 1]) }
+        XCTAssertGreaterThan(texture(b), texture(a) * 0.9, "fine texture kept")
     }
 }

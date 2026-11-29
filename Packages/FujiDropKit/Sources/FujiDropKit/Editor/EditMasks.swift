@@ -59,10 +59,15 @@ public struct EditMasks: @unchecked Sendable {
                 do { results.scene = try SceneMask.measure(cg) } catch { results.sceneError = error.localizedDescription }
             }
         }
-        var people = results.people
-        if let faces = results.faces { people = people?.refiningSkin(with: faces, picture: cg) }
+        // Skin exact on faces; the face parts' skin widened to heads and necks.
+        var people = results.people, faces = results.faces
+        if let p = people, let f = faces {
+            let refined = p.refiningSkin(with: f, picture: cg)
+            people = refined.people
+            if let head = refined.headSkin { faces = f.with(skin: head) }
+        }
         return EditMasks(people: people, scene: results.scene, sceneError: results.sceneError,
-                         baseExposure: baseExposure, faces: results.faces)
+                         baseExposure: baseExposure, faces: faces)
     }
 
     /// Each worker writes its own field.

@@ -16,8 +16,11 @@ import Foundation
 ///   version-4 edits carry a `stack` key from editor burst stacking, since removed: ignored.)
 /// - 5: a mask's Contrast, raised, is Smart Contrast on the region's own tones (was an S-curve
 ///   around its mid-tone, which lowering it still is).
+/// - 6: Face Enhance (`faceSkin`, `faceEyes`, `faceMouth`). Bumped so older apps, which would
+///   drop them, leave these edits alone. (Early version-6 edits have one `faceEnhance` amount:
+///   read into all three.)
 public struct EditSettings: Codable, Equatable, Sendable {
-    public static let currentVersion = 5
+    public static let currentVersion = 6
 
     /// Adjustments inside one mask region (`MaskRegion`). Exposure in stops (−2…2), the rest
     /// −1…1. Hue: − toward red, + toward yellow. A region uses only the fields it has
@@ -122,6 +125,17 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var skinSaturation: Double = 0
     public var skinHue: Double = 0
 
+    /// Face Enhance, 0…1 each, from the face parts (`FaceParts`): skin evened out; eyes (whites
+    /// cleaner and brighter, irises livelier); teeth whiter and lips livelier.
+    public var faceSkin: Double = 0
+    public var faceEyes: Double = 0
+    public var faceMouth: Double = 0
+    public var usesFaces: Bool { faceSkin > 0.001 || faceEyes > 0.001 || faceMouth > 0.001 }
+    /// Whether rendering needs the masks measured, and with face parts (Face Enhance, and Skin,
+    /// which is exact on faces): the editor and the save ask the same.
+    public var needsMasks: Bool { usesMasks || usesFaces }
+    public var needsFaceParts: Bool { masksInUse.contains(.skin) || usesFaces }
+
     /// Scene masks (the scene model's sky, greenery and water), each minus the people.
     public var sky = MaskAdjustments()
     public var greenery = MaskAdjustments()
@@ -198,11 +212,11 @@ public struct EditSettings: Codable, Equatable, Sendable {
         case saturation, vibrance, straighten, crop, smartContrast, dehaze
         case peopleExposure, peopleContrast, skinWarmth, skinSaturation, skinHue
         case sky, greenery, water
-        case noise
+        case noise, faceSkin, faceEyes, faceMouth
     }
 
     private enum RemovedKeys: String, CodingKey {
-        case stack
+        case stack, faceEnhance
     }
 
     public init(from decoder: Decoder) throws {
@@ -231,7 +245,15 @@ public struct EditSettings: Codable, Equatable, Sendable {
         greenery = try c.decodeIfPresent(MaskAdjustments.self, forKey: .greenery) ?? MaskAdjustments()
         water = try c.decodeIfPresent(MaskAdjustments.self, forKey: .water) ?? MaskAdjustments()
         noise = try c.decodeIfPresent(Noise.self, forKey: .noise)
-        madeOnStack = try decoder.container(keyedBy: RemovedKeys.self).contains(.stack)
+        faceSkin = try c.decodeIfPresent(Double.self, forKey: .faceSkin) ?? 0
+        faceEyes = try c.decodeIfPresent(Double.self, forKey: .faceEyes) ?? 0
+        faceMouth = try c.decodeIfPresent(Double.self, forKey: .faceMouth) ?? 0
+        let removed = try decoder.container(keyedBy: RemovedKeys.self)
+        if ![CodingKeys.faceSkin, .faceEyes, .faceMouth].contains(where: c.contains),
+           let one = try removed.decodeIfPresent(Double.self, forKey: .faceEnhance) {
+            (faceSkin, faceEyes, faceMouth) = (one, one, one)
+        }
+        madeOnStack = removed.contains(.stack)
     }
 
     /// JSON for the Photos adjustment data.
@@ -249,6 +271,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
         // Version 5 changed only raised mask contrast: a version-4 edit without any renders the
         // same as version 5, so it opens as one (and a later raise is the smart kind).
         if s.version == 4, !MaskRegion.allCases.contains(where: { s[$0].contrast > 0.001 }) { s.version = 5 }
+        // Version 6 only added a field: a version-5 edit renders the same.
+        if s.version == 5 { s.version = 6 }
         return s
     }
 }

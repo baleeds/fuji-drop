@@ -165,7 +165,7 @@ final class EditorModel: ObservableObject {
             aspect = Self.aspect(of: start.crop, imageSize: source.size, portrait: &cropPortrait)
             phase = .ready
             settings = start
-            if start.usesMasks { findMasks() }
+            if start.needsMasks { findMasks() }
             requestRender()
         } catch {
             phase = .failed(error.localizedDescription)
@@ -594,7 +594,7 @@ private final class DecodeCache: @unchecked Sendable {
 /// What the Masks tool adjusts: People (person and skin) or one scene region.
 enum MaskTarget: String, CaseIterable, Identifiable {
     case people = "People", sky = "Sky", greenery = "Greenery", water = "Water"
-    /// Face parts (eyes, lips, teeth, hair…): Show Mask only for now, no sliders.
+    /// Face parts (eyes, lips, teeth, hair…): Face Enhance's Skin, Eyes, and Teeth & Lips.
     case faces = "Faces"
     var id: String { rawValue }
 

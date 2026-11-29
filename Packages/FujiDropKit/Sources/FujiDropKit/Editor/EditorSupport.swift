@@ -127,6 +127,10 @@ public struct RegionTones: Sendable {
     }
 }
 
+/// 0 below `a`, 1 above `b`, linear between.
+func ramp(_ x: Double, _ a: Double, _ b: Double) -> Double { min(max((x - a) / (b - a), 0), 1) }
+func ramp(_ x: Float, _ a: Float, _ b: Float) -> Float { min(max((x - a) / (b - a), 0), 1) }
+
 /// The value at `fraction` (0…1) of `values` in ascending order, without sorting them all
 /// (quickselect, average O(n)).
 func percentile(_ values: [Float], _ fraction: Double) -> Float {
