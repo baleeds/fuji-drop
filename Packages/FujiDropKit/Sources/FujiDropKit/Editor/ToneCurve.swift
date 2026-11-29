@@ -15,8 +15,8 @@ public struct ToneCurve: Sendable {
     /// Control points (input, output), strictly increasing in input, non-decreasing in output.
     public let points: [(Double, Double)]
     /// Highlight roll-off applied after the points: from `knee` up, values ease into white,
-    /// reaching it at `end` (the brightest the decode holds at this exposure).
-    public let shoulder: (knee: Double, end: Double)?
+    /// reaching it at `end` (where the points put the brightest value the decode holds).
+    public private(set) var shoulder: (knee: Double, end: Double)? = nil
     /// The monotone cubic's tangent at each point, computed once.
     private let tangents: [Double]
 
@@ -30,13 +30,6 @@ public struct ToneCurve: Sendable {
     public init(highlights h: Double, shadows s: Double, whites w: Double, blacks b: Double, exposure: Double = 0,
                 peak: Double? = nil) {
         let h = min(max(h, -1), 1), s = min(max(s, -1), 1), w = min(max(w, -1), 1), b = min(max(b, -1), 1)
-        let k = Self.shoulderStrength(forExposure: exposure)
-        if k > 0 {
-            let end = SRGB.encode(min(peak ?? 1.6 * pow(2, exposure), 16))
-            shoulder = end > 1 ? (knee: 1 - 0.22 * k, end: end) : nil
-        } else {
-            shoulder = nil
-        }
         var p: [(Double, Double)] = []
         // Blacks: lift the floor, or crush the darkest values to black.
         if b < 0 {
@@ -59,6 +52,12 @@ public struct ToneCurve: Sendable {
         p.append((top, max(topOut, whiteOut)))
         points = p
         tangents = Self.tangents(p)
+        let k = Self.shoulderStrength(forExposure: exposure)
+        if k > 0 {
+            // The peak after Highlights and Whites have moved it, so it still lands on white.
+            let end = pointValue(at: SRGB.encode(min(peak ?? 1.6 * pow(2, exposure), 16)))
+            if end > 1 { shoulder = (knee: 1 - 0.22 * k, end: end) }
+        }
     }
 
     /// The shoulder: identity up to the knee, then extended Reinhard, which leaves the knee with

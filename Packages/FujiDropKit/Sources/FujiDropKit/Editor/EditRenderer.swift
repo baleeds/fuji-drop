@@ -166,7 +166,8 @@ public enum EditRenderer {
     }
 
     /// People Exposure and Contrast inside the person mask. The contrast pivots on the people's
-    /// own mid-tone, carried through this edit's exposure and tone curve.
+    /// own mid-tone, carried through this edit's exposure and tone curve, then People Exposure
+    /// (applied after the curve, so it moves the pivot in linear light, not through the curve).
     static func peopleTone(_ image: CIImage, guide: CIImage, settings s: EditSettings, curve: ToneCurve,
                            people: PeopleMask) -> CIImage {
         var adjusted = image
@@ -174,8 +175,8 @@ public enum EditRenderer {
             adjusted = adjusted.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: s.peopleExposure])
         }
         if abs(s.peopleContrast) > 0.001 {
-            let mid = SRGB.decode(people.personMidtone) * pow(2, s.exposure + s.peopleExposure)
-            let pivot = curve.value(at: SRGB.encode(mid))
+            let mid = curve.value(at: SRGB.encode(SRGB.decode(people.personMidtone) * pow(2, s.exposure)))
+            let pivot = SRGB.encode(SRGB.decode(mid) * pow(2, s.peopleExposure))
             adjusted = applyCurve(PeopleMask.contrastSamples(amount: s.peopleContrast, pivot: pivot), to: adjusted)
         }
         return blend(adjusted, over: image, mask: upsample(people.person, guide: guide))
@@ -305,7 +306,9 @@ public enum EditRenderer {
     public static func baseExposure(_ source: Source, matching reference: CGImage) -> Double {
         guard let f = CIRAWFilter(imageURL: source.url) else { return 0 }
         f.extendedDynamicRangeAmount = 1
-        return Double(RAWRenderer.matchExposure(f, to: reference, passes: 3))
+        // Draft decoding measures our own DNGs (merged HDR) differently; it's fine for RAF.
+        let draft = source.url.pathExtension.lowercased() != "dng"
+        return Double(RAWRenderer.matchExposure(f, to: reference, passes: 3, draft: draft))
     }
 
     /// White balance that makes the area around `point` (normalized, top-left origin, in the
