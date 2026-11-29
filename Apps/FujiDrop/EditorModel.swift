@@ -160,7 +160,7 @@ final class EditorModel: ObservableObject {
         }
     }
 
-    func reset() { settings = opened.withBase(opened.baseExposure, from: EditSettings()) }
+    func reset() { settings = opened.cleared }
 
     func undoChanges() { settings = opened }
 
@@ -170,7 +170,7 @@ final class EditorModel: ObservableObject {
         guard let source else { return }
         // The shown image is straightened (and cropped unless the crop tool is open); map back
         // to the decoded image.
-        let decodedPoint = Self.decodedPoint(point, settings: settings, cropShown: tool != .crop, size: source.size)
+        let decodedPoint = EditRenderer.decodedPoint(point, settings: settings, size: source.size, cropShown: tool != .crop)
         let current = settings
         message = "Setting white balance…"
         Task {
@@ -183,24 +183,6 @@ final class EditorModel: ObservableObject {
                 message = "Too dark or too bright there. Tap something light grey or white."
             }
         }
-    }
-
-    /// Inverse of straighten + crop for one point (normalized, top-left origin).
-    static func decodedPoint(_ p: CGPoint, settings s: EditSettings, cropShown: Bool, size: CGSize) -> CGPoint {
-        var x = Double(p.x), y = Double(p.y)
-        if cropShown {
-            let c = s.crop.clamped
-            x = c.x + x * c.width
-            y = c.y + y * c.height
-        }
-        guard abs(s.straighten) > 0.001 else { return CGPoint(x: x, y: y) }
-        // CIStraightenFilter rotates about the centre and scales up to fill the frame.
-        let w = Double(size.width), h = Double(size.height)
-        let a = s.straighten * .pi / 180
-        let fill = abs(cos(a)) + abs(sin(a)) * max(w / h, h / w)
-        let px = (x - 0.5) * w / fill, py = (0.5 - y) * h / fill
-        let rx = px * cos(-a) - py * sin(-a), ry = px * sin(-a) + py * cos(-a)
-        return CGPoint(x: min(max(rx / w + 0.5, 0), 1), y: min(max(0.5 - ry / h, 0), 1))
     }
 
     // MARK: Crop
@@ -282,17 +264,15 @@ final class EditorModel: ObservableObject {
         detailTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
             guard let self, !Task.isCancelled, !self.dragging, generation == self.detailGeneration else { return }
-            var analysis = self.analysis, zoom = self.scopeZoom
-            analysis?.people = self.people.mask
+            let analysis = self.analysis, people = self.people.mask, zoom = self.scopeZoom
             let rendered = await Background.decode {
-                Self.renderDetail(source, settings: s, region: region, analysis: analysis, scopeZoom: zoom)
+                Self.renderDetail(source, settings: s, region: region, analysis: analysis, people: people, scopeZoom: zoom)
             }
             guard !Task.isCancelled, generation == self.detailGeneration, let rendered else { return }
             self.detail = (UIImage(cgImage: rendered.image), rendered.rect)
             // Scopes from the full-resolution pixels on screen, while the view stays put.
-            if region == self.visible, zoom == self.scopeZoom, let scopes = rendered.scopes {
-                self.vectorTrace = scopes.vectorImage()
-                self.waveformTrace = scopes.waveformImage()
+            if region == self.visible, zoom == self.scopeZoom, let traces = rendered.traces {
+                (self.vectorTrace, self.waveformTrace) = traces
             }
         }
     }
@@ -300,21 +280,21 @@ final class EditorModel: ObservableObject {
     /// The `region` (normalized in the finished picture) at about 1600 px on its long side, or
     /// full resolution if that's less. Returns the rect actually rendered (pixel-rounded).
     nonisolated private static func renderDetail(_ source: EditRenderer.Source, settings s: EditSettings,
-                                                 region: CGRect, analysis: EditAnalysis?,
-                                                 scopeZoom: Double) -> (image: CGImage, rect: CGRect, scopes: Scopes?)? {
+                                                 region: CGRect, analysis: EditAnalysis?, people: PeopleMask?,
+                                                 scopeZoom: Double)
+        -> (image: CGImage, rect: CGRect, traces: (CGImage?, CGImage?)?)? {
         let c = s.crop.clamped
         let full = CGSize(width: source.size.width * c.width, height: source.size.height * c.height)
         let regionLong = max(region.width * full.width, region.height * full.height)
         let scale = min(1, 1600 / max(regionLong, 1))
-        guard let finished = try? EditRenderer.render(source, settings: s, scale: scale, analysis: analysis) else { return nil }
+        guard let finished = try? EditRenderer.render(source, settings: s, scale: scale, analysis: analysis, people: people)
+        else { return nil }
         let e = finished.extent
-        let px = CGRect(x: e.minX + region.minX * e.width, y: e.minY + (1 - region.maxY) * e.height,
-                        width: region.width * e.width, height: region.height * e.height).integral.intersection(e)
-        let cropped = finished.cropped(to: px)
-        guard px.width >= 1, px.height >= 1, let cg = EditRenderer.cgImage(cropped) else { return nil }
-        let rect = CGRect(x: (px.minX - e.minX) / e.width, y: 1 - (px.maxY - e.minY) / e.height,
-                          width: px.width / e.width, height: px.height / e.height)
-        return (cg, rect, Scopes.measure(cropped, zoom: scopeZoom))
+        let px = region.denormalized(in: e).integral.intersection(e)
+        guard px.width >= 1, px.height >= 1, let cg = EditRenderer.cgImage(finished.cropped(to: px)) else { return nil }
+        // Scopes read the rendered pixels rather than running the chain again.
+        let scopes = Scopes.measure(CIImage(cgImage: cg), zoom: scopeZoom)
+        return (cg, px.normalized(in: e), scopes.map { ($0.vectorImage(), $0.waveformImage()) })
     }
 
     // MARK: Rendering
@@ -330,30 +310,26 @@ final class EditorModel: ObservableObject {
     private func renderLoop() async {
         while pending, let source {
             pending = false
-            var s = showingOriginal ? opened.withBase(opened.baseExposure, from: EditSettings()) : settings
+            var s = showingOriginal ? opened.cleared : settings
             if tool == .crop { s.crop = .full }
             let allowDecode = !dragging
             let zoom = scopeZoom
             let cache = self.cache
-            let longEdge = Self.previewLongEdge
             let region = tool == .crop ? Self.wholePicture : visible
             let peopleMask = people.mask, mask = showMask && tool == .people
             let result = await Background.decode {
-                cache.render(source, settings: s, allowDecode: allowDecode, longEdge: longEdge, scopeZoom: zoom,
+                cache.render(source, settings: s, allowDecode: allowDecode, scopeZoom: zoom,
                              scopeRegion: region, people: peopleMask, showMask: mask)
             }
             if let result {
                 analysis = result.analysis
-                preview = UIImage(cgImage: result.image)
-                vectorTrace = result.scopes?.vectorImage()
-                waveformTrace = result.scopes?.waveformImage()
+                // Same picture (only the scopes moved, e.g. panning): keep the image view as is.
+                if preview?.cgImage !== result.image { preview = UIImage(cgImage: result.image) }
+                (vectorTrace, waveformTrace) = (result.vectorTrace, result.waveformTrace)
             }
         }
         rendering = false
     }
-
-    /// Long edge of the preview decode, in pixels: about the screen's.
-    static let previewLongEdge = EditAnalysis.decodeLongEdge
 
     // MARK: Saving
 
@@ -413,15 +389,6 @@ final class EditorModel: ObservableObject {
     }
 }
 
-extension EditSettings {
-    /// `other` with this edit's base exposure (Reset keeps the brightness match).
-    func withBase(_ base: Double, from other: EditSettings) -> EditSettings {
-        var s = other
-        s.baseExposure = base
-        return s
-    }
-}
-
 enum CropAspect: String, CaseIterable, Identifiable {
     case free, original, square, fourFive, threeTwo, sixteenNine
     var id: String { rawValue }
@@ -447,63 +414,71 @@ enum CropAspect: String, CaseIterable, Identifiable {
     }
 }
 
-/// The cached screen-size decode, used only on the render queue (one render at a time).
+/// The cached preview decode (at `EditAnalysis.decodeLongEdge`, so the analysis can be measured
+/// from it) and the last rendered picture. The model's render loop runs one render at a time;
+/// the lock keeps that true if anything else ever calls in.
 private final class DecodeCache: @unchecked Sendable {
     struct Result {
         let image: CGImage
-        let scopes: Scopes?
+        let vectorTrace: CGImage?
+        let waveformTrace: CGImage?
         let analysis: EditAnalysis?
     }
 
     private var decoded: CIImage?
     private var decodedWith: EditSettings?
-    private var url: URL?
     /// Measured from `decoded` when first needed.
     private var analysis: EditAnalysis?
+    /// The last picture, reused when only the scope region or zoom changed (panning, zooming).
+    private var last: (settings: EditSettings, showMask: Bool, hasPeople: Bool, image: CGImage, measured: CIImage)?
     private let lock = NSLock()
 
-    func render(_ source: EditRenderer.Source, settings s: EditSettings, allowDecode: Bool,
-                longEdge: Double, scopeZoom: Double, scopeRegion r: CGRect, people: PeopleMask?,
-                showMask: Bool) -> Result? {
+    func render(_ source: EditRenderer.Source, settings s: EditSettings, allowDecode: Bool, scopeZoom: Double,
+                scopeRegion r: CGRect, people: PeopleMask?, showMask: Bool) -> Result? {
         lock.lock()
         defer { lock.unlock() }
-        let needsDecode = decoded == nil || url != source.url || decodedWith.map { !Self.sameDecode($0, s) } ?? true
+        let needsDecode = decodedWith.map { !$0.sameDecode(as: s) } ?? true
         if needsDecode, allowDecode || decoded == nil {
-            let scale = longEdge / max(source.size.width, source.size.height)
-            guard let image = try? EditRenderer.decode(source, settings: s, scale: scale),
+            guard let image = try? EditRenderer.decode(source, settings: s, scale: source.scale(forLongEdge: EditAnalysis.decodeLongEdge)),
                   // Rendered into memory once, so later passes don't re-decode the RAW.
                   let cg = EditRenderer.context.createCGImage(image, from: image.extent, format: .RGBAh,
                                                               colorSpace: EditRenderer.linearSRGB)
             else { return nil }
             decoded = CIImage(cgImage: cg)
             decodedWith = s
-            url = source.url
             analysis = nil
+            last = nil
         }
         guard let decoded, let decodedWith else { return nil }
-        if analysis == nil, EditAnalysis.isNeeded(for: s) {
-            analysis = EditAnalysis.analyze(decoded: decoded, settings: decodedWith)
-        }
-        analysis?.people = people
-        let base = Self.sameDecode(decodedWith, s)
-            ? decoded : EditRenderer.approximate(decoded, decodedWith: decodedWith, as: s, source: source)
-        let finished = EditRenderer.finish(base, settings: s, analysis: analysis)
-        var shown = finished
-        if showMask, let people {
-            // Straightened and cropped like the picture so it lines up.
-            let overlay = EditRenderer.geometry(EditRenderer.maskOverlay(people, guide: base), settings: s)
-            shown = overlay.composited(over: finished)
-        }
-        guard let image = EditRenderer.cgImage(shown) else { return nil }
-        // Scopes of what's on screen only.
-        let e = finished.extent
-        let visible = CGRect(x: e.minX + r.minX * e.width, y: e.minY + (1 - r.maxY) * e.height,
-                             width: r.width * e.width, height: r.height * e.height).integral.intersection(e)
-        let measured = visible.width >= 2 && visible.height >= 2 ? finished.cropped(to: visible) : finished
-        return Result(image: image, scopes: Scopes.measure(measured, zoom: scopeZoom), analysis: analysis)
-    }
 
-    private static func sameDecode(_ a: EditSettings, _ b: EditSettings) -> Bool {
-        a.exposure == b.exposure && a.baseExposure == b.baseExposure && a.temperature == b.temperature && a.tint == b.tint
+        let picture: (image: CGImage, measured: CIImage)
+        if let last, last.settings == s, last.showMask == showMask, last.hasPeople == (people != nil) {
+            picture = (last.image, last.measured)
+        } else {
+            if analysis == nil, EditAnalysis.isNeeded(for: s) {
+                analysis = EditAnalysis.analyze(decoded: decoded, settings: decodedWith)
+            }
+            let base = decodedWith.sameDecode(as: s)
+                ? decoded : EditRenderer.approximate(decoded, decodedWith: decodedWith, as: s, source: source)
+            let finished = EditRenderer.finish(base, settings: s, analysis: analysis, people: people)
+            var shown = finished
+            if showMask, let people {
+                // Straightened and cropped like the picture so it lines up.
+                shown = EditRenderer.geometry(EditRenderer.maskOverlay(people, guide: base), settings: s).composited(over: finished)
+            }
+            guard let image = EditRenderer.cgImage(shown) else { return nil }
+            // Scopes read the rendered picture, not a second pass through the chain, unless it
+            // carries the mask tint.
+            picture = (image, showMask ? finished : CIImage(cgImage: image))
+            last = (s, showMask, people != nil, picture.image, picture.measured)
+        }
+
+        // Scopes of what's on screen only, drawn here rather than on the main actor.
+        let e = picture.measured.extent
+        let visible = r.denormalized(in: e).integral.intersection(e)
+        let region = visible.width >= 2 && visible.height >= 2 ? picture.measured.cropped(to: visible) : picture.measured
+        let scopes = Scopes.measure(region, zoom: scopeZoom)
+        return Result(image: picture.image, vectorTrace: scopes?.vectorImage(), waveformTrace: scopes?.waveformImage(),
+                      analysis: analysis)
     }
 }

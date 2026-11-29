@@ -28,63 +28,51 @@ public struct EditAnalysis: @unchecked Sendable {
     public let darkChannel: CIImage
     /// Local brightness: linear luminance blurred in the log domain (a "base layer").
     public let base: CIImage
-    /// The decode settings it was measured with.
-    let exposure: Double, temperature: Double?, tint: Double?
-    /// People and skin, attached when the People tool is used (measured separately: it doesn't
-    /// depend on exposure or white balance).
-    public var people: PeopleMask?
+    /// The settings it was measured with: valid for any settings with the same decode.
+    let decodedWith: EditSettings
 
-    func matches(_ s: EditSettings) -> Bool {
-        exposure == s.baseExposure + s.exposure && temperature == s.temperature && tint == s.tint
-    }
+    /// Whether it can be used for `s` (measured from the same decode).
+    public func matches(_ s: EditSettings) -> Bool { decodedWith.sameDecode(as: s) }
 
     /// Whether `settings` uses anything that needs an analysis.
     public static func isNeeded(for s: EditSettings) -> Bool {
-        s.smartContrast > 0.001 || abs(s.dehaze) > 0.001 || s.exposure > 0.001 || s.usesPeople
+        s.smartContrast > 0.001 || abs(s.dehaze) > 0.001 || s.exposure > 0.001
             || (s.usesLocalTone && (abs(s.highlights) > 0.001 || abs(s.shadows) > 0.001))
     }
 
     /// Decodes at `decodeLongEdge` and measures.
     public static func analyze(_ source: EditRenderer.Source, settings s: EditSettings) throws -> EditAnalysis {
-        let scale = decodeLongEdge / max(source.size.width, source.size.height)
-        return analyze(decoded: try EditRenderer.decode(source, settings: s, scale: scale), settings: s)
+        analyze(decoded: try EditRenderer.decode(source, settings: s, scale: source.scale(forLongEdge: decodeLongEdge)),
+                settings: s)
     }
 
     /// Measures a decode made with `s`'s exposure and white balance at `decodeLongEdge`.
     public static func analyze(decoded full: CIImage, settings s: EditSettings) -> EditAnalysis {
-        var laps = Laps()
         let k = longEdge / max(full.extent.width, full.extent.height)
         let decoded = full.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: k, kCIInputAspectRatioKey: 1])
         let extent = decoded.extent.integral
         let w = Int(extent.width), h = Int(extent.height)
-        var rgba = [Float](repeating: 0, count: w * h * 4)
-        EditRenderer.context.render(decoded, toBitmap: &rgba, rowBytes: w * 16, bounds: extent, format: .RGBAf,
-                                    colorSpace: EditRenderer.linearSRGB)
-        laps.lap("decode+render")
+        let rgba = EditRenderer.rgbaFloats(decoded, bounds: extent, colorSpace: EditRenderer.linearSRGB)
         let n = w * h
-        var lum = [Float](repeating: 0, count: n), dark = [Float](repeating: 0, count: n)
+        var lum = [Float](repeating: 0, count: n), dark = lum, brightest = lum
         var histogram = [Double](repeating: 0, count: 1024)
         let top = ToneCurve.maxValue
         for i in 0..<n {
             let r = max(rgba[i * 4], 0), g = max(rgba[i * 4 + 1], 0), b = max(rgba[i * 4 + 2], 0)
-            let y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+            let y = Float(SRGB.luma(Double(r), Double(g), Double(b)))
             lum[i] = y
             dark[i] = min(r, g, b)
-            let v = Self.encode(Double(y))
-            histogram[min(1023, max(0, Int(v / top * 1023)))] += 1
+            brightest[i] = max(r, g, b)
+            histogram[min(1023, max(0, Int(SRGB.encode(Double(y)) / top * 1023)))] += 1
         }
         histogram = histogram.map { $0 / Double(max(n, 1)) }
-        var brightest = (0..<n).map { max(rgba[$0 * 4], rgba[$0 * 4 + 1], rgba[$0 * 4 + 2]) }
-        brightest.sort()
-        let peak = Double(brightest[min(n - 1, n * 9995 / 10000)])
+        let peak = Double(percentile(brightest, 0.9995))
 
-        laps.lap("lum/hist")
         // Atmospheric light: the brightest 0.1 % of the eroded dark channel (haze is bright and
         // colourless there), averaged in the original colours.
         let radius = max(2, Int((Double(max(w, h)) * 0.012).rounded()))
         let eroded = erode(dark, width: w, height: h, radius: radius)
-        let count = max(1, n / 1000)
-        let threshold = eroded.sorted(by: >)[min(n - 1, count - 1)]
+        let threshold = percentile(eroded, 0.999)
         var sum = SIMD3<Double>(repeating: 0)
         var picked = 0.0
         for i in 0..<n where eroded[i] >= threshold {
@@ -93,7 +81,6 @@ public struct EditAnalysis: @unchecked Sendable {
         }
         let airlight = simd_max(sum / max(picked, 1), SIMD3(repeating: 0.05))
 
-        laps.lap("airlight")
         // Haze map on colour normalised by the airlight.
         var normDark = [Float](repeating: 0, count: n)
         let a = SIMD3<Float>(Float(airlight.x), Float(airlight.y), Float(airlight.z))
@@ -102,27 +89,16 @@ public struct EditAnalysis: @unchecked Sendable {
         }
         let hazeMap = erode(normDark, width: w, height: h, radius: radius)
 
-        laps.lap("haze map")
         // Base layer: log luminance smoothed by a self-guided filter (~2.5 % of the long edge),
         // which flattens texture but stops at edges, so local tone doesn't halo round them.
         var logLum = lum.map { log(max($0, 1e-4)) }
         logLum = guidedSmooth(logLum, width: w, height: h, radius: max(2, Int(Double(max(w, h)) * 0.025)), epsilon: 0.06)
         let baseLum = logLum.map { exp($0) }
-        laps.lap("base")
-        if ProcessInfo.processInfo.environment["EDIT_TIMING"] != nil { print(laps.lines.joined(separator: ", ")) }
 
         return EditAnalysis(histogram: histogram, airlight: airlight, peak: peak,
-                            darkChannel: greyImage(hazeMap, width: w, height: h),
-                            base: greyImage(baseLum, width: w, height: h),
-                            exposure: s.baseExposure + s.exposure, temperature: s.temperature, tint: s.tint)
-    }
-
-    static func encode(_ x: Double) -> Double {
-        x <= 0.0031308 ? 12.92 * x : 1.055 * pow(x, 1 / 2.4) - 0.055
-    }
-
-    static func decode(_ v: Double) -> Double {
-        v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+                            darkChannel: EditRenderer.lumaImage(hazeMap, width: w, height: h),
+                            base: EditRenderer.lumaImage(baseLum, width: w, height: h),
+                            decodedWith: s)
     }
 
     // MARK: Planar helpers (Accelerate)
@@ -198,19 +174,6 @@ public struct EditAnalysis: @unchecked Sendable {
         return a
     }
 
-    /// A grey linear CIImage (row 0 at the top) held in memory.
-    static func greyImage(_ values: [Float], width w: Int, height h: Int) -> CIImage {
-        var rgba = [Float](repeating: 1, count: w * h * 4)
-        for i in 0..<(w * h) {
-            rgba[i * 4] = values[i]
-            rgba[i * 4 + 1] = values[i]
-            rgba[i * 4 + 2] = values[i]
-        }
-        let data = rgba.withUnsafeBufferPointer { Data(buffer: $0) }
-        return CIImage(bitmapData: data, bytesPerRow: w * 16, size: CGSize(width: w, height: h), format: .RGBAf,
-                       colorSpace: EditRenderer.linearSRGB)
-    }
-
     // MARK: Smart contrast
 
     /// Smart contrast at `amount` (0…1) after the global tone curve `tone`: a clip-limited
@@ -230,7 +193,7 @@ public struct EditAnalysis: @unchecked Sendable {
         // which bounds the curve's slope between about 0.3 and 2.
         hist = Self.smooth(hist, sigma: 3)
         let mean = hist.reduce(0, +) / Double(bins)
-        guard mean > 0 else { return ToneCurve(highlights: 0, shadows: 0, whites: 0, blacks: 0).samples(count: count) }
+        guard mean > 0 else { return EditRenderer.curveSamples(count: count) { $0 } }
         let limit = 2.2 * mean
         var excess = 0.0
         hist = hist.map { v in
@@ -242,19 +205,12 @@ public struct EditAnalysis: @unchecked Sendable {
         for i in 0..<bins { cdf[i + 1] = cdf[i] + hist[i] }
         let total = cdf[bins]
         let a = min(max(amount, 0), 1) * 0.75
-        var out = [Float]()
-        out.reserveCapacity(count * 3)
-        for k in 0..<count {
-            let v = Double(k) / Double(count - 1) * top
-            var y = v
-            if v < 1 {
-                let x = v * Double(bins), i = min(bins - 1, Int(x)), f = x - Double(i)
-                let e = (cdf[i] + f * (cdf[i + 1] - cdf[i])) / total
-                y = v + a * (e - v)
-            }
-            out += [Float(y), Float(y), Float(y)]
+        return EditRenderer.curveSamples(count: count) { v in
+            guard v < 1 else { return v }
+            let x = v * Double(bins), i = min(bins - 1, Int(x)), f = x - Double(i)
+            let e = (cdf[i] + f * (cdf[i + 1] - cdf[i])) / total
+            return v + a * (e - v)
         }
-        return out
     }
 
     static func smooth(_ v: [Double], sigma: Double) -> [Double] {

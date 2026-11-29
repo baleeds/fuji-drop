@@ -8,20 +8,17 @@ import Foundation
 /// 0 EV, more as exposure goes up).
 /// With every slider at 0 the curve is the identity, so the default render is Apple's. Global
 /// on purpose: it looks the same at preview and full size (no radius to scale).
-public struct ToneCurve: Equatable, Sendable {
+public struct ToneCurve: Sendable {
     /// Top of the domain: linear 16 (four stops over white), sRGB-encoded.
-    public static let maxValue = 1.055 * pow(16.0, 1 / 2.4) - 0.055
+    public static let maxValue = SRGB.encode(16)
 
     /// Control points (input, output), strictly increasing in input, non-decreasing in output.
     public let points: [(Double, Double)]
     /// Highlight roll-off applied after the points: from `knee` up, values ease into white,
     /// reaching it at `end` (the brightest the decode holds at this exposure).
     public let shoulder: (knee: Double, end: Double)?
-
-    public static func == (a: ToneCurve, b: ToneCurve) -> Bool {
-        a.points.count == b.points.count && zip(a.points, b.points).allSatisfy { $0 == $1 }
-            && a.shoulder?.knee == b.shoulder?.knee && a.shoulder?.end == b.shoulder?.end
-    }
+    /// The monotone cubic's tangent at each point, computed once.
+    private let tangents: [Double]
 
     /// - Parameter exposure: the Exposure slider (stops). Above 0 it turns on a filmic
     ///   shoulder, so raising exposure keeps texture in the brightest areas instead of clipping
@@ -35,7 +32,7 @@ public struct ToneCurve: Equatable, Sendable {
         let h = min(max(h, -1), 1), s = min(max(s, -1), 1), w = min(max(w, -1), 1), b = min(max(b, -1), 1)
         let k = Self.shoulderStrength(forExposure: exposure)
         if k > 0 {
-            let end = Self.encode(min(peak ?? 1.6 * pow(2, exposure), 16))
+            let end = SRGB.encode(min(peak ?? 1.6 * pow(2, exposure), 16))
             shoulder = end > 1 ? (knee: 1 - 0.22 * k, end: end) : nil
         } else {
             shoulder = nil
@@ -61,9 +58,8 @@ public struct ToneCurve: Equatable, Sendable {
         let topOut = h < 0 ? top + (1 - top) * -h : top
         p.append((top, max(topOut, whiteOut)))
         points = p
+        tangents = Self.tangents(p)
     }
-
-    static func encode(_ x: Double) -> Double { 1.055 * pow(x, 1 / 2.4) - 0.055 }
 
     /// The shoulder: identity up to the knee, then extended Reinhard, which leaves the knee with
     /// slope 1 and lands exactly on white at `end`.
@@ -84,7 +80,7 @@ public struct ToneCurve: Equatable, Sendable {
     }
 
     /// No shoulder at or below 0 EV (Apple's look), full strength from +1.5 EV.
-    public static func shoulderStrength(forExposure ev: Double) -> Double {
+    private static func shoulderStrength(forExposure ev: Double) -> Double {
         min(max(ev / 1.5, 0), 1)
     }
 
@@ -127,8 +123,10 @@ public struct ToneCurve: Equatable, Sendable {
         return h00 * y0 + h10 * hgt * t[k] + h01 * y1 + h11 * hgt * t[k + 1]
     }
 
-    private var tangents: [Double] {
+    /// Fritsch–Carlson tangents: monotone, no overshoot.
+    private static func tangents(_ points: [(Double, Double)]) -> [Double] {
         let n = points.count
+        guard n > 1 else { return [] }
         var d = [Double](repeating: 0, count: n - 1)
         for k in 0..<(n - 1) { d[k] = (points[k + 1].1 - points[k].1) / (points[k + 1].0 - points[k].0) }
         var m = [Double](repeating: 0, count: n)
@@ -153,12 +151,6 @@ public struct ToneCurve: Equatable, Sendable {
 
     /// `count` samples over 0…`maxValue`, as RGB float triplets for `CIColorCurves`.
     public func samples(count: Int = 1024) -> [Float] {
-        var out = [Float]()
-        out.reserveCapacity(count * 3)
-        for i in 0..<count {
-            let v = Float(value(at: Double(i) / Double(count - 1) * Self.maxValue))
-            out += [v, v, v]
-        }
-        return out
+        EditRenderer.curveSamples(count: count) { value(at: $0) }
     }
 }

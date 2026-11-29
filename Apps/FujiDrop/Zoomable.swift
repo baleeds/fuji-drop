@@ -139,9 +139,9 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
     /// replacing the preview, or another frame of the same scene, must not reset the zoom.
     func setImage(_ image: UIImage) {
         guard imageView.image !== image else { return }
-        // Same shape (the editor re-rendering): swap in place, so a pinch in progress carries on.
-        if let old = imageView.image, laidOutSize != .zero, old.size.width > 0, image.size.width > 0,
-           abs(old.size.height / old.size.width - image.size.height / image.size.width) < 0.002 {
+        // The image view's frame depends only on the fitted size: when that doesn't change, swap
+        // in place, so a pinch or pan in progress carries on (the editor re-renders as you edit).
+        if laidOutSize != .zero, fittedSize(for: image.size) == fittedSize() {
             imageView.image = image
             return
         }
@@ -229,10 +229,13 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
         }
     }
 
-    private func fittedSize() -> CGSize {
-        guard let size = imageView.image?.size, size.width > 0, size.height > 0 else { return .zero }
+    private func fittedSize() -> CGSize { fittedSize(for: imageView.image?.size ?? .zero) }
+
+    private func fittedSize(for size: CGSize) -> CGSize {
+        guard size.width > 0, size.height > 0 else { return .zero }
         let s = min(bounds.width / size.width, bounds.height / size.height)
-        return CGSize(width: size.width * s, height: size.height * s)
+        // Whole points, so re-renders of the same picture compare equal.
+        return CGSize(width: (size.width * s).rounded(), height: (size.height * s).rounded())
     }
 
     /// Keep the image centred while it is smaller than the view (letterboxing, or zooming out).

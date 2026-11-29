@@ -30,7 +30,7 @@ public struct Scopes: Sendable {
 
     /// Rec.709 luma and chroma of sRGB-encoded values (0…1).
     public static func ycbcr(_ r: Double, _ g: Double, _ b: Double) -> (y: Double, cb: Double, cr: Double) {
-        let y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        let y = SRGB.luma(r, g, b)
         return (y, (b - y) / 1.8556, (r - y) / 1.5748)
     }
 
@@ -79,8 +79,7 @@ public struct Scopes: Sendable {
         let w = Int(r.width), h = Int(r.height)
         guard w > 0, h > 0 else { return nil }
         var px = [UInt8](repeating: 0, count: w * h * 4)
-        context.render(small, toBitmap: &px, rowBytes: w * 4, bounds: r, format: .RGBA8,
-                       colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
+        context.render(small, toBitmap: &px, rowBytes: w * 4, bounds: r, format: .RGBA8, colorSpace: SRGB.space)
         return Scopes(rgba: px, width: w, height: h, zoom: zoom)
     }
 
@@ -99,8 +98,8 @@ public struct Scopes: Sendable {
         guard width > 0, height > 0 else { return nil }
         // Normalise to a high percentile rather than the peak, so one flat area (a white wall)
         // doesn't make everything else invisible.
-        let nonzero = counts.filter { $0 > 0 }.sorted()
-        let ref = nonzero.isEmpty ? 1 : Double(nonzero[min(nonzero.count - 1, nonzero.count * 98 / 100)])
+        let nonzero = counts.compactMap { $0 > 0 ? Float($0) : nil }
+        let ref = nonzero.isEmpty ? 1 : Double(percentile(nonzero, 0.98))
         let scale = 1 / log(1 + max(ref, 1))
         var out = [UInt8](repeating: 0, count: width * height * 4)
         for i in 0..<counts.count where counts[i] > 0 {
@@ -113,7 +112,7 @@ public struct Scopes: Sendable {
         }
         guard let provider = CGDataProvider(data: Data(out) as CFData) else { return nil }
         return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
-                       space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                       space: SRGB.space,
                        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
                        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }

@@ -3,7 +3,6 @@ import OSLog
 import Photos
 import SwiftUI
 import TipKit
-import UniformTypeIdentifiers
 
 @main
 struct FujiDropApp: App {
@@ -13,18 +12,23 @@ struct FujiDropApp: App {
 
     var body: some Scene {
         WindowGroup {
+            #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("-editLatestRAW") {
                 DebugEditorLauncher()
             } else {
                 ImportView()
             }
+            #else
+            ImportView()
+            #endif
         }
     }
 }
 
-/// Launched with `-editLatestRAW` (from Xcode or `devicectl … launch`; never from the home
-/// screen), opens the editor on the newest photo in the library that has a RAW, to work on the
-/// editor without the camera.
+#if DEBUG
+/// Debug builds launched with `-editLatestRAW` (from Xcode or `devicectl … launch`) open the
+/// editor on the newest photo in the library that has a RAW, to work on the editor without the
+/// camera.
 private struct DebugEditorLauncher: View {
     private static let logger = Logger(subsystem: "FujiDrop", category: "editor")
     @State private var assetID: String?
@@ -46,10 +50,7 @@ private struct DebugEditorLauncher: View {
             let assets = PHAsset.fetchAssets(with: .image, options: options)
             var found: String?
             assets.enumerateObjects { asset, _, stop in
-                let raw = PHAssetResource.assetResources(for: asset).contains {
-                    UTType($0.uniformTypeIdentifier)?.conforms(to: .rawImage) ?? false
-                }
-                if raw {
+                if PhotoEditor.rawResource(in: PHAssetResource.assetResources(for: asset)) != nil {
                     found = asset.localIdentifier
                     stop.pointee = true
                 }
@@ -58,3 +59,4 @@ private struct DebugEditorLauncher: View {
         }
     }
 }
+#endif

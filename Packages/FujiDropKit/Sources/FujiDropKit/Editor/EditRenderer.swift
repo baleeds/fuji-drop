@@ -9,8 +9,9 @@ import UniformTypeIdentifiers
 ///
 /// 1. RAW decode (`CIRAWFilter`): exposure and white balance, highlight headroom kept
 ///    (`extendedDynamicRangeAmount = 1`; below white it matches Apple's default render).
-/// 2. `finish`: tone curve (`ToneCurve`), vibrance, saturation, straighten, crop. All global,
-///    so a 1290 px preview and the 16 MP output match.
+/// 2. `finish`: dehaze, tone curve, local highlights/shadows, People, smart contrast, colour,
+///    straighten, crop. Global, or driven by maps measured at a fixed size (`EditAnalysis`,
+///    `PeopleMask`), so the 1500 px preview and the 16 MP output match.
 ///
 /// Decoding takes ~50 ms at screen size on an iPhone 16 and the rest 2–4 ms (spike check 5),
 /// so the editor decodes once and reruns `finish` per slider change, approximating exposure and
@@ -90,10 +91,12 @@ public enum EditRenderer {
         return image
     }
 
-    /// Step 2: dehaze, tone (global curve, local highlights/shadows, smart contrast), colour and
-    /// geometry. `analysis` (from `EditAnalysis.analyze`) is needed for smart contrast, dehaze
-    /// and local tone; without it those are skipped.
-    public static func finish(_ decoded: CIImage, settings s: EditSettings, analysis: EditAnalysis? = nil) -> CIImage {
+    /// Step 2: dehaze, tone (global curve, local highlights/shadows, smart contrast), People,
+    /// colour and geometry. `analysis` (from `EditAnalysis.analyze`) is needed for smart
+    /// contrast, dehaze, local tone and the exposure shoulder's white point, `people` for the
+    /// People tool; without them those are skipped.
+    public static func finish(_ decoded: CIImage, settings s: EditSettings, analysis: EditAnalysis? = nil,
+                              people: PeopleMask? = nil) -> CIImage {
         var image = decoded
         if let analysis, abs(s.dehaze) > 0.001 {
             image = dehaze(image, amount: s.dehaze, analysis: analysis)
@@ -108,7 +111,7 @@ public enum EditRenderer {
             image = localTone(image, guide: guide, global: curve, highlights: s.highlights, shadows: s.shadows,
                               analysis: analysis)
         }
-        if let people = analysis?.people {
+        if let people {
             if s.usesPeopleTone { image = peopleTone(image, guide: guide, settings: s, curve: curve, people: people) }
             if s.usesSkin { image = skinColour(image, guide: guide, settings: s, people: people) }
         }
@@ -122,16 +125,6 @@ public enum EditRenderer {
             image = image.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1 + s.saturation])
         }
         return geometry(image, settings: s)
-    }
-
-    /// Per-channel curve over sRGB-encoded 0…`ToneCurve.maxValue` (extended range).
-    static func applyCurve(_ samples: [Float], to image: CIImage) -> CIImage {
-        let f = CIFilter.colorCurves()
-        f.inputImage = image
-        f.curvesData = samples.withUnsafeBufferPointer { Data(buffer: $0) }
-        f.curvesDomain = CIVector(x: 0, y: CGFloat(ToneCurve.maxValue))
-        f.colorSpace = CGColorSpace(name: CGColorSpace.extendedSRGB)!
-        return f.outputImage ?? image
     }
 
     /// A small grey map from the analysis, upsampled to `guide`'s size following its edges.
@@ -150,11 +143,7 @@ public enum EditRenderer {
         let a = analysis.airlight
         // Each pixel's own haze value (min over channels of colour / airlight) caps the smooth
         // map, so thin dark things against a hazy sky (twigs, wires) aren't treated as haze.
-        let own = image.applyingFilter("CIColorMatrix", parameters: [
-            "inputRVector": CIVector(x: 1 / a.x, y: 0, z: 0, w: 0),
-            "inputGVector": CIVector(x: 0, y: 1 / a.y, z: 0, w: 0),
-            "inputBVector": CIVector(x: 0, y: 0, z: 1 / a.z, w: 0),
-        ]).applyingFilter("CIMinimumComponent")
+        let own = channelMatrix(image, scale: 1 / a).applyingFilter("CIMinimumComponent")
         let haze = upsample(analysis.darkChannel, guide: image)
             .applyingFilter("CIMinimumCompositing", parameters: [kCIInputBackgroundImageKey: own])
         let gain: CIImage
@@ -162,35 +151,16 @@ public enum EditRenderer {
             let omega = 0.92 * min(amount, 1)
             // g(d) = 1 / max(1 − ω d, 0.35), in linear values: at most 2.9×, so noise and
             // the sky's own texture don't blow up.
-            let samples: [Float] = (0..<256).flatMap { i -> [Float] in
-                let d = Double(i) / 255
-                let g = Float(1 / max(1 - omega * d, 0.35))
-                return [g, g, g]
-            }
-            let f = CIFilter.colorCurves()
-            f.inputImage = haze
-            f.curvesData = samples.withUnsafeBufferPointer { Data(buffer: $0) }
-            f.curvesDomain = CIVector(x: 0, y: 1)
-            f.colorSpace = linearSRGB
-            gain = f.outputImage ?? haze
+            let samples = curveSamples(count: 256, domain: 1) { d in 1 / max(1 - omega * d, 0.35) }
+            gain = applyCurve(samples, to: haze, domain: 1, colorSpace: linearSRGB)
         } else {
             // g = 1 − k·d: lowers contrast toward the haze colour where haze already is.
             let k = 0.6 * min(-amount, 1)
-            gain = haze.applyingFilter("CIColorMatrix", parameters: [
-                "inputRVector": CIVector(x: -k, y: 0, z: 0, w: 0),
-                "inputGVector": CIVector(x: 0, y: -k, z: 0, w: 0),
-                "inputBVector": CIVector(x: 0, y: 0, z: -k, w: 0),
-                "inputBiasVector": CIVector(x: 1, y: 1, z: 1, w: 0),
-            ])
+            gain = channelMatrix(haze, scale: SIMD3(repeating: -k), bias: SIMD3(repeating: 1))
         }
         let scaled = gain.applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: image])
         // A·(1 − g), per channel.
-        let air = gain.applyingFilter("CIColorMatrix", parameters: [
-            "inputRVector": CIVector(x: -a.x, y: 0, z: 0, w: 0),
-            "inputGVector": CIVector(x: 0, y: -a.y, z: 0, w: 0),
-            "inputBVector": CIVector(x: 0, y: 0, z: -a.z, w: 0),
-            "inputBiasVector": CIVector(x: a.x, y: a.y, z: a.z, w: 0),
-        ])
+        let air = channelMatrix(gain, scale: -a, bias: a)
         return air.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: scaled])
             .cropped(to: e).settingAlphaOne(in: e)
     }
@@ -204,8 +174,8 @@ public enum EditRenderer {
             adjusted = adjusted.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: s.peopleExposure])
         }
         if abs(s.peopleContrast) > 0.001 {
-            let mid = EditAnalysis.decode(people.personMidtone) * pow(2, s.exposure + s.peopleExposure)
-            let pivot = curve.value(at: EditAnalysis.encode(mid))
+            let mid = SRGB.decode(people.personMidtone) * pow(2, s.exposure + s.peopleExposure)
+            let pivot = curve.value(at: SRGB.encode(mid))
             adjusted = applyCurve(PeopleMask.contrastSamples(amount: s.peopleContrast, pivot: pivot), to: adjusted)
         }
         return blend(adjusted, over: image, mask: upsample(people.person, guide: guide))
@@ -236,8 +206,8 @@ public enum EditRenderer {
             .cropped(to: base.extent)
     }
 
-    /// The person and skin masks over a picture rendered from `settings` at `size` (for the
-    /// editor's Show Mask): people in white, skin in a warm tint.
+    /// The person and skin masks laid over `guide` (for the editor's Show Mask): people in
+    /// white, skin in a warm tint.
     public static func maskOverlay(_ people: PeopleMask, guide: CIImage) -> CIImage {
         let person = upsample(people.person, guide: guide)
         let skin = upsample(people.skin, guide: guide)
@@ -262,54 +232,70 @@ public enum EditRenderer {
         // Gain as a function of the (pre-curve) base, sampled in sRGB-encoded terms so the
         // shadows get enough samples; the curve filter decodes its output back to linear, so
         // each sample is the encoded gain.
-        let top = ToneCurve.maxValue
-        let samples: [Float] = (0..<1024).flatMap { i -> [Float] in
-            let v = Double(i) / 1023 * top
+        let samples = curveSamples { v in
             let toned = max(global.value(at: v), 0)
             let gain = pow(2, ToneCurve.localStops(highlights: highlights, shadows: shadows, at: toned))
-            let g = Float(EditAnalysis.encode(min(max(gain, 0.25), 4)))
-            return [g, g, g]
+            return SRGB.encode(min(max(gain, 0.25), 4))
         }
         let gainMap = applyCurve(samples, to: base)
         return gainMap.applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: image])
             .cropped(to: image.extent).settingAlphaOne(in: image.extent)
     }
 
-    /// Straighten (rotated and scaled to fill the frame, so no empty corners), then crop.
+    /// Straighten, then crop.
     public static func geometry(_ image: CIImage, settings s: EditSettings) -> CIImage {
         var image = image
         let extent = image.extent
         if abs(s.straighten) > 0.001 {
-            let f = CIFilter.straighten()
-            f.inputImage = image
-            f.angle = Float(s.straighten * .pi / 180)
-            image = (f.outputImage ?? image).cropped(to: extent)
+            image = image.transformed(by: straightenTransform(extent: extent, degrees: s.straighten)).cropped(to: extent)
         }
         let c = s.crop.clamped
         if !c.isFull {
-            let e = image.extent
-            let rect = CGRect(x: e.minX + c.x * e.width, y: e.minY + (1 - c.y - c.height) * e.height,
-                              width: c.width * e.width, height: c.height * e.height).integral
-            image = image.cropped(to: rect)
+            image = image.cropped(to: c.rect.denormalized(in: image.extent).integral)
         }
         let e = image.extent
         return image.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
     }
 
-    /// The whole edit at `scale`. Measures the analysis when the edit needs one and none is
-    /// given (or it was measured with other decode settings).
+    /// Straighten: rotation about the centre (positive turns the picture counter-clockwise),
+    /// scaled up just enough to fill the frame, so there are no empty corners.
+    public static func straightenTransform(extent e: CGRect, degrees: Double) -> CGAffineTransform {
+        let a = degrees * .pi / 180
+        let fill = abs(cos(a)) + abs(sin(a)) * max(e.width / e.height, e.height / e.width)
+        return CGAffineTransform(translationX: e.midX, y: e.midY)
+            .rotated(by: a).scaledBy(x: fill, y: fill).translatedBy(x: -e.midX, y: -e.midY)
+    }
+
+    /// The point in the decoded picture (normalized, top-left origin) that shows at `point` in
+    /// the finished one: undoes the crop (when `cropShown`) and the straighten.
+    public static func decodedPoint(_ point: CGPoint, settings s: EditSettings, size: CGSize,
+                                    cropShown: Bool) -> CGPoint {
+        var p = point
+        if cropShown {
+            let c = s.crop.clamped
+            p = CGPoint(x: c.x + p.x * c.width, y: c.y + p.y * c.height)
+        }
+        guard abs(s.straighten) > 0.001, size.width > 0, size.height > 0 else { return p }
+        let e = CGRect(origin: .zero, size: size)
+        let back = CGPoint(x: p.x * size.width, y: (1 - p.y) * size.height)
+            .applying(straightenTransform(extent: e, degrees: s.straighten).inverted())
+        return CGPoint(x: back.x / size.width, y: 1 - back.y / size.height)
+    }
+
+    /// The whole edit at `scale`. Measures what the edit needs that isn't given (or was measured
+    /// for other settings): the analysis per decode, the people mask per base exposure.
     public static func render(_ source: Source, settings: EditSettings, scale: Double = 1,
-                              analysis: EditAnalysis? = nil) throws -> CIImage {
-        let people = analysis?.people
+                              analysis: EditAnalysis? = nil, people: PeopleMask? = nil) throws -> CIImage {
         var analysis = analysis.flatMap { $0.matches(settings) ? $0 : nil }
         if analysis == nil, EditAnalysis.isNeeded(for: settings) {
             analysis = try EditAnalysis.analyze(source, settings: settings)
         }
-        if settings.usesPeople, analysis?.people == nil {
-            analysis?.people = people?.baseExposure == settings.baseExposure
-                ? people : try PeopleMask.measure(source, baseExposure: settings.baseExposure)
+        var people = people.flatMap { $0.baseExposure == settings.baseExposure ? $0 : nil }
+        if people == nil, settings.usesPeople {
+            people = try PeopleMask.measure(source, baseExposure: settings.baseExposure)
         }
-        return finish(try decode(source, settings: settings, scale: scale), settings: settings, analysis: analysis)
+        return finish(try decode(source, settings: settings, scale: scale), settings: settings,
+                      analysis: analysis, people: people)
     }
 
     // MARK: Helpers
@@ -330,15 +316,14 @@ public enum EditRenderer {
     /// point neutral under any coordinate convention.) Nil if the patch is too dark or clipped.
     public static func neutralWhiteBalance(_ source: Source, at point: CGPoint,
                                            settings: EditSettings) -> (temperature: Double, tint: Double)? {
-        let scale = 512 / max(source.size.width, source.size.height)
+        let scale = source.scale(forLongEdge: 512)
         func ratios(_ t: Double, _ tint: Double) -> SIMD2<Double>? {
             var s = settings
             (s.temperature, s.tint) = (t, tint)
             guard let image = try? decode(source, settings: s, scale: scale) else { return nil }
-            let e = image.extent
-            let rect = CGRect(x: e.minX + point.x * e.width - 2, y: e.minY + (1 - point.y) * e.height - 2, width: 5, height: 5)
-            var px = [Float](repeating: 0, count: 25 * 4)
-            context.render(image, toBitmap: &px, rowBytes: 5 * 16, bounds: rect, format: .RGBAf, colorSpace: linearSRGB)
+            let centre = CGRect(origin: point, size: .zero).denormalized(in: image.extent).origin
+            let px = rgbaFloats(image, bounds: CGRect(x: centre.x - 2, y: centre.y - 2, width: 5, height: 5),
+                                colorSpace: linearSRGB)
             var rgb = SIMD3<Double>(repeating: 0)
             for i in 0..<25 { rgb += SIMD3(Double(px[i * 4]), Double(px[i * 4 + 1]), Double(px[i * 4 + 2])) / 25 }
             guard rgb.min() > 0.002, rgb.max() < 0.98 else { return nil }
@@ -387,7 +372,7 @@ public enum EditRenderer {
     /// Renders the full-resolution edit as a 10-bit Display P3 HEIC carrying `source`'s EXIF,
     /// TIFF and GPS metadata, orientation 1.
     public static func writeHEIC(_ source: Source, settings: EditSettings, to out: URL, quality: Double = 0.9) throws {
-        let image = try render(source, settings: settings).settingProperties(metadata(from: source.url))
+        let image = try render(source, settings: settings).settingProperties(RAWRenderer.outputProperties(from: source.url))
         try? FileManager.default.removeItem(at: out)
         do {
             try context.writeHEIF10Representation(
@@ -405,20 +390,4 @@ public enum EditRenderer {
         try RAWRenderer.writeJPEG(cg, metadataFrom: source.url, to: out, quality: quality)
     }
 
-    static func metadata(from url: URL) -> [AnyHashable: Any] {
-        var props: [CFString: Any] = [:]
-        if let src = CGImageSourceCreateWithURL(url as CFURL, nil),
-           let p = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] {
-            for key in [kCGImagePropertyExifDictionary, kCGImagePropertyTIFFDictionary,
-                        kCGImagePropertyGPSDictionary, kCGImagePropertyExifAuxDictionary] {
-                if let value = p[key] { props[key] = value }
-            }
-        }
-        props[kCGImagePropertyOrientation] = 1
-        if var tiff = props[kCGImagePropertyTIFFDictionary] as? [CFString: Any] {
-            tiff[kCGImagePropertyTIFFOrientation] = 1
-            props[kCGImagePropertyTIFFDictionary] = tiff
-        }
-        return props
-    }
 }
