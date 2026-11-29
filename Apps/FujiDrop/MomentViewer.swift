@@ -213,8 +213,8 @@ struct MomentViewer: View {
         guard model.fujiCamera.supportsXTransProcessing, let ids = model.burst(around: id),
               let reference = ids.firstIndex(of: id) else { return nil }
         let model = self.model
-        return EditorModel.BurstSource(names: ids, keys: ids.map { model.shots[$0]?.key ?? $0 }, reference: reference,
-                                       preview: model.shots[id]?.previewURL, rawURL: { await model.rawURL($0) })
+        let stack = EditSettings.Stack(keys: ids.map { model.shots[$0]?.key ?? $0 }, names: ids, reference: reference)
+        return EditorModel.BurstSource(stack: stack, preview: model.shots[id]?.previewURL, rawURL: { await model.rawURL($0) })
     }
     private func title(_ ids: [String], shown: String, other: String?) -> String {
         let time = model.timeLabel(of: ids)

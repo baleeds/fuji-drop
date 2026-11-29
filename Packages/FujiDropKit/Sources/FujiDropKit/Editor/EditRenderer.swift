@@ -66,6 +66,21 @@ public enum EditRenderer {
         }
     }
 
+}
+
+extension EditRenderer.Source {
+    /// White balance as a mired offset from this file's as-shot (positive: warmer), so it
+    /// carries over between files that read as-shot differently. Kept within 2000–50000 K.
+    public func kelvin(miredOffset: Double) -> Double {
+        min(max(1e6 / max(1e6 / asShotTemperature - miredOffset, 20), 2000), 50000)
+    }
+
+    public func miredOffset(of kelvin: Double) -> Double {
+        1e6 / asShotTemperature - 1e6 / kelvin
+    }
+}
+
+extension EditRenderer {
     // MARK: Pipeline
 
     /// Step 1: the RAW decode at `scale` (1 = full resolution).
@@ -76,11 +91,7 @@ public enum EditRenderer {
         f.exposure = Float(settings.baseExposure + settings.exposure)
         f.neutralTemperature = Float(settings.temperature ?? source.asShotTemperature)
         f.neutralTint = Float(settings.tint ?? source.asShotTint)
-        if let n = settings.noise {
-            if f.isLuminanceNoiseReductionSupported { f.luminanceNoiseReductionAmount = Float(n.luminance) }
-            if f.isColorNoiseReductionSupported { f.colorNoiseReductionAmount = Float(n.color) }
-            if f.isSharpnessSupported { f.sharpnessAmount = Float(n.sharpness) }
-        }
+        if let n = settings.noise { f.apply(n) }
         guard let image = f.outputImage else { throw RenderError.cannotDecode(source.url.lastPathComponent) }
         return image
     }

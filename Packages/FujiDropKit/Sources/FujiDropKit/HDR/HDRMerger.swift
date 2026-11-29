@@ -269,19 +269,10 @@ public enum HDRMerger {
                 for y in top..<bottom {
                     for x in 0..<w {
                         let o = (y - top) * w + x
-                        var r: Float, g: Float, b: Float
-                        if let warp = warps[k] {
-                            let p = warp * SIMD3<Float>(Float(x), Float(y), 1)
-                            let sx = p.x / p.z, sy = p.y / p.z
-                            guard sx >= 0, sy >= 0, sx <= Float(w - 1), sy <= Float(h - 1) else { continue }
-                            (r, g, b) = bilinear(px, w, h, sx, sy)
-                        } else {
-                            let i = (y * w + x) * 3
-                            r = Float(px[i]); g = Float(px[i + 1]); b = Float(px[i + 2])
-                        }
+                        guard let s = sample(px, w, h, warps[k], x, y) else { continue }
                         inside[k * n + o] = true
-                        m[o] = max(r, g, b) / 65535
-                        let v = SIMD3(r, g, b) / norm
+                        m[o] = s.max() / 65535
+                        let v = s / norm
                         let i = (k * n + o) * 3
                         values[i] = v.x; values[i + 1] = v.y; values[i + 2] = v.z
                     }
@@ -333,6 +324,24 @@ public enum HDRMerger {
                 }
             }
         }
+    }
+
+    /// Level treated as clipped (0…65535).
+    static let clip: Float = 0.95 * 65535
+
+    /// A frame's pixel at reference position (x, y), through `warp`; nil outside the frame.
+    @inline(__always)
+    static func sample(_ px: UnsafeBufferPointer<UInt16>, _ w: Int, _ h: Int, _ warp: simd_float3x3?,
+                       _ x: Int, _ y: Int) -> SIMD3<Float>? {
+        guard let warp else {
+            let i = (y * w + x) * 3
+            return SIMD3(Float(px[i]), Float(px[i + 1]), Float(px[i + 2]))
+        }
+        let p = warp * SIMD3<Float>(Float(x), Float(y), 1)
+        let sx = p.x / p.z, sy = p.y / p.z
+        guard sx >= 0, sy >= 0, sx <= Float(w - 1), sy <= Float(h - 1) else { return nil }
+        let (r, g, b) = bilinear(px, w, h, sx, sy)
+        return SIMD3(r, g, b)
     }
 
     @inline(__always)
@@ -388,7 +397,7 @@ public enum HDRMerger {
             var rgb = [Float](repeating: 0, count: gw * gh * 3)
             var clipped = [Bool](repeating: false, count: gw * gh)
             let gw = gw, gh = gh
-            let clip = UInt16(0.95 * 65535)
+            let clip = UInt16(HDRMerger.clip)
             rgb.withUnsafeMutableBufferPointer { m in
                 clipped.withUnsafeMutableBufferPointer { c in
                     f.pixels.withUnsafeBufferPointer { px in

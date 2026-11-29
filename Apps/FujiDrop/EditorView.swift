@@ -289,7 +289,6 @@ private struct WhiteBalanceControls: View {
 
     var body: some View {
         if let source = model.source {
-            let asShot = source.asShotTemperature
             HStack(alignment: .lastTextBaseline) {
                 SectionHeader("White Balance")
                 Spacer()
@@ -312,9 +311,9 @@ private struct WhiteBalanceControls: View {
             }
             .padding(.vertical, 4)
             EditSlider("Temperature", value: Binding(
-                get: { Self.position(model.settings.temperature ?? asShot, asShot: asShot) },
-                set: { model.settings.temperature = abs($0) < 0.005 ? nil : Self.kelvin($0, asShot: asShot) }),
-                       model: model, display: { Self.kelvinLabel(Self.kelvin($0, asShot: asShot)) })
+                get: { Self.position(model.settings.temperature ?? source.asShotTemperature, in: source) },
+                set: { model.settings.temperature = abs($0) < 0.005 ? nil : Self.kelvin($0, in: source) }),
+                       model: model, display: { Self.kelvinLabel(Self.kelvin($0, in: source)) })
             EditSlider("Tint", value: Binding(
                 get: { ((model.settings.tint ?? source.asShotTint) - source.asShotTint) / 100 },
                 set: { model.settings.tint = abs($0) < 0.005 ? nil : source.asShotTint + $0 * 100 }),
@@ -323,12 +322,12 @@ private struct WhiteBalanceControls: View {
     }
 
     /// Slider −1…1 ↔ kelvin: ±150 mired around as shot (warmer to the right).
-    static func kelvin(_ position: Double, asShot: Double) -> Double {
-        min(max(1e6 / max(1e6 / asShot - position * 150, 20), 2000), 50000)
+    static func kelvin(_ position: Double, in source: EditRenderer.Source) -> Double {
+        source.kelvin(miredOffset: position * 150)
     }
 
-    static func position(_ kelvin: Double, asShot: Double) -> Double {
-        min(max((1e6 / asShot - 1e6 / kelvin) / 150, -1), 1)
+    static func position(_ kelvin: Double, in source: EditRenderer.Source) -> Double {
+        min(max(source.miredOffset(of: kelvin) / 150, -1), 1)
     }
 
     static func kelvinLabel(_ k: Double) -> String { "\(Int((k / 50).rounded()) * 50) K" }
@@ -532,7 +531,7 @@ private struct NoiseControls: View {
         Button {
             model.stackBurst()
         } label: {
-            Label("Stack Burst (\(model.burst?.names.count ?? 0) frames)", systemImage: "square.stack.3d.down.right")
+            Label("Stack Burst (\(model.burst?.stack.names.count ?? 0) frames)", systemImage: "square.stack.3d.down.right")
                 .font(.subheadline)
         }
         .buttonStyle(.bordered)

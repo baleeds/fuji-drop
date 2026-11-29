@@ -35,7 +35,6 @@ final class EditorModel: ObservableObject {
             guard settings != oldValue else { return }
             // A stack renders from its DNG, a single frame from the photo's RAW.
             if let wanted = source(for: settings), wanted.url != source?.url { sourceChanged(to: wanted) }
-            stackSummary = settings.stack.flatMap { stackSummaries[$0.cacheKey] }
             pictureChanged()
         }
     }
@@ -87,11 +86,7 @@ final class EditorModel: ObservableObject {
 
     /// Frames from the camera that can be averaged with this photo, in time order.
     struct BurstSource {
-        let names: [String]
-        /// Camera keys (camera/name-size), same order.
-        let keys: [String]
-        /// The edited photo's index.
-        let reference: Int
+        let stack: EditSettings.Stack
         /// The edited photo's camera JPEG (brightness of the stack's DNG).
         let preview: URL?
         /// The frame's RAF, downloaded or cached; nil if it can't be had (camera gone).
@@ -106,7 +101,7 @@ final class EditorModel: ObservableObject {
 
     @Published private(set) var stackState = StackState.idle
     /// "5 frames, noise ÷ 2.1" for the stack in use.
-    @Published private(set) var stackSummary: String?
+    var stackSummary: String? { settings.stack.flatMap { stacks[$0.cacheKey]?.summary } }
 
     let assetID: String
     let name: String
@@ -115,10 +110,16 @@ final class EditorModel: ObservableObject {
     private(set) var source: EditRenderer.Source?
     /// The photo's own RAW, copied out of Photos.
     private(set) var rawSource: EditRenderer.Source?
-    /// Stack DNGs opened in this session, by `EditSettings.Stack.cacheKey`.
-    private var stackSources: [String: EditRenderer.Source] = [:]
-    private var stackSummaries: [String: String] = [:]
-    /// The camera's (or Photos') JPEG, small: brightness is matched to it when the source changes.
+    /// A stack's DNG opened in this session, with its summary and brightness match.
+    private struct OpenStack {
+        let source: EditRenderer.Source
+        let summary: String?
+        var baseExposure: Double?
+    }
+    /// By `EditSettings.Stack.cacheKey`.
+    private var stacks: [String: OpenStack] = [:]
+    /// The camera's (or Photos') JPEG, small: brightness is matched to it when the source
+    /// changes. Loaded when first needed.
     private var referenceImage: CGImage?
     /// The RAW's brightness match, for Before.
     private var rawBaseExposure: Double = 0
@@ -172,17 +173,14 @@ final class EditorModel: ObservableObject {
             let ready = await Background.raw { () -> Result<Loaded, Error> in
                 Result {
                     let source = try EditRenderer.Source(url: raw)
-                    let cg = referenceURL.flatMap { ImageLoading.thumbnail(at: $0, maxPixelSize: 256) }
-                        ?? Self.photosJPEG(session.asset)
                     // The RAW's brightness match: stored with a single-frame edit, else measured.
-                    let base = session.settings.flatMap { $0.stack == nil ? $0.baseExposure : nil }
-                        ?? cg.map { EditRenderer.baseExposure(source, matching: $0) }
-                    let stacked = stack.flatMap { s in
-                        cache.entry(key: s.cacheKey, name: s.fileName).flatMap { e in
-                            (try? EditRenderer.Source(url: e.dng)).map { ($0, Self.readSummary(e.dng)) }
-                        }
-                    }
-                    return Loaded(source: source, reference: cg, base: base, stack: stacked?.0, summary: stacked?.1)
+                    var cg: CGImage?
+                    let base = session.settings.flatMap { $0.stack == nil ? $0.baseExposure : nil } ?? {
+                        cg = Self.referenceJPEG(referenceURL, asset: session.asset)
+                        return cg.map { EditRenderer.baseExposure(source, matching: $0) }
+                    }()
+                    let stacked = stack.flatMap { s in cache.entry(key: s.cacheKey, name: s.fileName).flatMap(Self.openStack) }
+                    return Loaded(source: source, reference: cg, base: base, stack: stacked)
                 }
             }
             let loaded = try ready.get()
@@ -194,13 +192,11 @@ final class EditorModel: ObservableObject {
             var start = session.settings ?? EditSettings()
             if session.settings == nil {
                 start.baseExposure = rawBaseExposure
-                if loaded.source.hasNoiseControls { start.noise = NoiseTuning.start(iso: loaded.source.iso) }
+                start.noise = loaded.source.tunedNoise
             }
             if let stack, let stacked = loaded.stack {
-                stackSources[stack.cacheKey] = stacked
-                stackSummaries[stack.cacheKey] = loaded.summary
-                source = stacked
-                stackSummary = loaded.summary
+                stacks[stack.cacheKey] = OpenStack(source: stacked.source, summary: stacked.summary,
+                                                   baseExposure: session.settings?.baseExposure)
             }
             opened = start
             wasEdited = session.settings != nil || session.hasOtherEdit || session.hasNewerEdit
@@ -209,7 +205,7 @@ final class EditorModel: ObservableObject {
             aspect = Self.aspect(of: start.crop, imageSize: loaded.source.size, portrait: &cropPortrait)
             if let stack, loaded.stack == nil {
                 // The stack's DNG was cleared from this phone: carry on from the single frame.
-                rawNoise = loaded.source.hasNoiseControls ? NoiseTuning.start(iso: loaded.source.iso) : nil
+                rawNoise = loaded.source.tunedNoise
                 var single = await converted(start, from: nil, to: loaded.source)
                 single.stack = nil
                 start = single
@@ -230,8 +226,21 @@ final class EditorModel: ObservableObject {
         let source: EditRenderer.Source
         let reference: CGImage?
         let base: Double?
-        let stack: EditRenderer.Source?
-        let summary: String?
+        let stack: (source: EditRenderer.Source, summary: String?)?
+    }
+
+    /// The camera's JPEG (cached preview), else the one saved in Photos. Blocking.
+    nonisolated private static func referenceJPEG(_ url: URL?, asset: PHAsset) -> CGImage? {
+        url.flatMap { ImageLoading.thumbnail(at: $0, maxPixelSize: 256) } ?? photosJPEG(asset)
+    }
+
+    /// `referenceImage`, loading it the first time.
+    private func loadReference() async -> CGImage? {
+        if let referenceImage { return referenceImage }
+        guard let asset = session?.asset else { return nil }
+        let url = reference
+        referenceImage = await Background.decode { Self.referenceJPEG(url, asset: asset) }
+        return referenceImage
     }
 
     /// The JPEG saved alongside the RAW, small, for brightness matching. Blocking.
@@ -266,7 +275,7 @@ final class EditorModel: ObservableObject {
     func reset() {
         var s = settings.cleared
         s.stack = settings.stack
-        if let source, source.hasNoiseControls { s.noise = NoiseTuning.start(iso: source.iso) }
+        s.noise = tunedNoise
         settings = s
     }
 
@@ -278,7 +287,7 @@ final class EditorModel: ObservableObject {
     }
 
     private func source(for s: EditSettings) -> EditRenderer.Source? {
-        if let stack = s.stack, let stacked = stackSources[stack.cacheKey] { return stacked }
+        if let stack = s.stack, let stacked = stacks[stack.cacheKey] { return stacked.source }
         return rawSource
     }
 
@@ -515,10 +524,7 @@ final class EditorModel: ObservableObject {
         .appendingPathComponent("Stacks", isDirectory: true))
 
     /// Starting noise reduction for the source in use (nil: no controls, e.g. a stack's DNG).
-    var tunedNoise: EditSettings.Noise? {
-        guard let source, source.hasNoiseControls else { return nil }
-        return NoiseTuning.start(iso: source.iso)
-    }
+    var tunedNoise: EditSettings.Noise? { source?.tunedNoise }
 
     var isStacking: Bool { if case .running = stackState { return true } else { return false } }
 
@@ -526,8 +532,7 @@ final class EditorModel: ObservableObject {
     /// the picture to the stack.
     func stackBurst() {
         guard let burst, !isStacking, rawSource != nil else { return }
-        let stack = EditSettings.Stack(keys: burst.keys, names: burst.names, reference: burst.reference)
-        Task { await runStack(stack, burst: burst) }
+        Task { await runStack(burst.stack, burst: burst) }
     }
 
     /// Back to the photo's own RAW, with the noise sliders as they were.
@@ -538,7 +543,6 @@ final class EditorModel: ObservableObject {
             var s = await converted(current, from: from, to: raw)
             s.stack = nil
             settings = s
-            stackSummary = nil
         }
     }
 
@@ -549,6 +553,7 @@ final class EditorModel: ObservableObject {
             stackState = .failed(reason)
             log("Stack \(name) failed: \(reason)")
         }
+        if stacks[key] != nil { return await use(stack) }
         stackState = .running("Looking for an earlier stack")
         var found = await Background.decode { cache.entry(key: key, name: name) }
         if found == nil {
@@ -558,15 +563,15 @@ final class EditorModel: ObservableObject {
             try? FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: work) }
             var raws: [URL] = []
-            for (i, frame) in burst.names.enumerated() {
-                stackState = .running("Downloading \(i + 1) of \(burst.names.count)")
+            for (i, frame) in stack.names.enumerated() {
+                stackState = .running("Downloading \(i + 1) of \(stack.names.count)")
                 guard let url = await burst.rawURL(frame) else { return fail("Couldn't download \(frame)") }
                 let link = work.appendingPathComponent(url.lastPathComponent)
                 guard (try? FileManager.default.linkOrCopy(url, to: link)) != nil else { return fail("Couldn't copy \(frame)") }
                 raws.append(link)
             }
             stackState = .running("Stacking \(raws.count) frames")
-            let out = cache.folder(key: key), sources = raws, preview = burst.preview, reference = burst.reference
+            let out = cache.folder(key: key), sources = raws, preview = burst.preview, reference = stack.reference
             let progress: @Sendable (String) -> Void = { [weak self] step in
                 Task { @MainActor in
                     if case .running = self?.stackState { self?.stackState = .running(step) }
@@ -592,18 +597,25 @@ final class EditorModel: ObservableObject {
             }
         }
         guard let entry = found else { return fail("The stack wasn't written") }
-        let opened = await Background.raw { (try? EditRenderer.Source(url: entry.dng)).map { ($0, Self.readSummary(entry.dng)) } }
-        guard let opened else { return fail("Couldn't open the stacked DNG") }
-        let (stacked, summary) = opened
-        stackSources[key] = stacked
-        stackSummaries[key] = summary
+        guard let opened = await Background.raw({ Self.openStack(entry) }) else { return fail("Couldn't open the stacked DNG") }
+        stacks[key] = OpenStack(source: opened.source, summary: opened.summary)
+        await use(stack)
+    }
+
+    /// Switches the picture to a stack already opened.
+    private func use(_ stack: EditSettings.Stack) async {
+        guard let stacked = stacks[stack.cacheKey]?.source else { return }
         if settings.stack == nil { rawNoise = settings.noise }
         let current = settings, from = source
         var s = await converted(current, from: from, to: stacked)
         s.stack = stack
-        stackSummary = summary
         stackState = .idle
         settings = s
+    }
+
+    /// A cached stack's DNG and summary line. Blocking.
+    nonisolated private static func openStack(_ e: MergeCache.Entry) -> (source: EditRenderer.Source, summary: String?)? {
+        (try? EditRenderer.Source(url: e.dng)).map { ($0, readSummary(e.dng)) }
     }
 
     /// `s` carried over to another source (RAF ↔ stack DNG): brightness matched to the camera's
@@ -613,17 +625,20 @@ final class EditorModel: ObservableObject {
         var out = s
         if new.url == rawSource?.url {
             out.baseExposure = rawBaseExposure
-        } else if let reference = referenceImage {
-            out.baseExposure = await Background.raw { EditRenderer.baseExposure(new, matching: reference) }
+        } else if let key = stacks.first(where: { $0.value.source.url == new.url })?.key {
+            if let base = stacks[key]?.baseExposure {
+                out.baseExposure = base
+            } else if let reference = await loadReference() {
+                let base = await Background.raw { EditRenderer.baseExposure(new, matching: reference) }
+                stacks[key]?.baseExposure = base
+                out.baseExposure = base
+            }
         }
         if let old {
-            if let t = s.temperature {
-                let mired = 1e6 / new.asShotTemperature + (1e6 / t - 1e6 / old.asShotTemperature)
-                out.temperature = min(max(1e6 / max(mired, 20), 2000), 50000)
-            }
+            if let t = s.temperature { out.temperature = new.kelvin(miredOffset: old.miredOffset(of: t)) }
             if let tint = s.tint { out.tint = new.asShotTint + (tint - old.asShotTint) }
         }
-        out.noise = new.hasNoiseControls ? (rawNoise ?? NoiseTuning.start(iso: new.iso)) : nil
+        out.noise = new.hasNoiseControls ? (rawNoise ?? new.tunedNoise) : nil
         return out
     }
 

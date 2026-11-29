@@ -1,3 +1,4 @@
+import CoreImage
 import Foundation
 
 /// Starting noise reduction and sharpening for a RAF in the editor, by ISO.
@@ -8,11 +9,9 @@ import Foundation
 /// luminance and colour NR, with less sharpening, as the ISO rises, interpolated in stops.
 ///
 /// **First guesses, not yet calibrated** on the owner's files: compare at 100 % with the
-/// rawprobe "Noise" step (tools/rawprobe) and adjust the rows. Bump `version` when they change,
-/// so edits made with the old table are recognisable in their saved settings.
+/// rawprobe "Noise" step (tools/rawprobe) and adjust the rows. Saved edits keep the values
+/// they started with, so changing the table only affects new edits.
 public enum NoiseTuning {
-    public static let version = 1
-
     /// Apple's own defaults for X-T1 RAFs (spike check 5), used at and below base ISO.
     public static let appleDefault = EditSettings.Noise(luminance: 0, color: 0.5, sharpness: 0.9)
 
@@ -38,5 +37,20 @@ public enum NoiseTuning {
         return EditSettings.Noise(luminance: mix(a.noise.luminance, b.noise.luminance),
                                   color: mix(a.noise.color, b.noise.color),
                                   sharpness: mix(a.noise.sharpness, b.noise.sharpness))
+    }
+}
+
+extension EditRenderer.Source {
+    /// Starting noise reduction for this file: tuned for its ISO, or nil where Core Image has
+    /// no controls (a stack's DNG).
+    public var tunedNoise: EditSettings.Noise? { hasNoiseControls ? NoiseTuning.start(iso: iso) : nil }
+}
+
+extension CIRAWFilter {
+    /// Sets the noise reduction and sharpening this file supports.
+    public func apply(_ noise: EditSettings.Noise) {
+        if isLuminanceNoiseReductionSupported { luminanceNoiseReductionAmount = Float(noise.luminance) }
+        if isColorNoiseReductionSupported { colorNoiseReductionAmount = Float(noise.color) }
+        if isSharpnessSupported { sharpnessAmount = Float(noise.sharpness) }
     }
 }

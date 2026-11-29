@@ -65,7 +65,7 @@ public enum BurstStacker {
 
     /// Rows per strip.
     static let strip = 64
-    static let clip: Float = 0.95 * 65535
+    static let clip = HDRMerger.clip
 
     public static func stack(_ frames: [XTransImage], reference: Int, options: Options = Options()) throws -> Stacked {
         guard frames.count >= 2, frames.indices.contains(reference) else { throw StackError.notEnoughFrames }
@@ -104,7 +104,7 @@ public enum BurstStacker {
                                  log2(gain[k]), sigma.x, sigma.y, sigma.z, kept * 100))
         }
         let pixelSigma = frames.indices.map { k -> Float in
-            guard k != reference, use[k], let b = blocks[k] else { return 0 }
+            guard let b = blocks[k] else { return 0 }
             return pixelNoise(frames[k], warp: warps[k], gain: gain[k], reference: frames[reference], blocks: b)
         }
 
@@ -126,9 +126,10 @@ public enum BurstStacker {
         var image = frames[reference]
         image.pixels = out
         let average = totals.reduce(0, +) / Float(w * h)
+        let used = use.filter { $0 }.count
         report.append(String(format: "%d frames, %.2f on average per pixel (noise ÷ %.2f)",
-                             use.filter { $0 }.count, average, average.squareRoot()))
-        return Stacked(image: image, crop: crop, framesUsed: use.filter { $0 }.count, averageFrames: average, report: report)
+                             used, average, average.squareRoot()))
+        return Stacked(image: image, crop: crop, framesUsed: used, averageFrames: average, report: report)
     }
 
     // MARK: Agreement with the reference
@@ -142,9 +143,7 @@ public enum BurstStacker {
     /// Robust standard deviation: 1.4826 × the median absolute value (the values are
     /// differences, centred on zero). Zero for an empty list.
     static func robustSigma(_ values: [Float]) -> Float {
-        guard !values.isEmpty else { return 0 }
-        let a = values.map { abs($0) }.sorted()
-        return 1.4826 * a[a.count / 2]
+        1.4826 * percentile(values.map(abs), 0.5)
     }
 
     /// Level below which shot noise is no longer the main term (read noise, 0…1 of clip).
@@ -171,6 +170,7 @@ public enum BurstStacker {
         }
         let sigma = simd_max(SIMD3(robustSigma(samples[0]), robustSigma(samples[1]), robustSigma(samples[2])),
                              SIMD3(repeating: minSigma))
+        let agree = { ramp($0, start: options.ghostStart, end: options.ghostEnd) }
         var keep = [Float](repeating: 1, count: n)
         for i in 0..<n {
             if !frame.valid[i] {
@@ -179,24 +179,11 @@ public enum BurstStacker {
                 keep[i] = 0 // one clipped, the other not: they can't be averaged
             } else if !r.clipped[i] {
                 let s = z[i] / sigma
-                keep[i] = min(ramp(s.x, start: options.ghostStart, end: options.ghostEnd),
-                              ramp(s.y, start: options.ghostStart, end: options.ghostEnd),
-                              ramp(s.z, start: options.ghostStart, end: options.ghostEnd))
+                keep[i] = min(agree(s.x), agree(s.y), agree(s.z))
             }
         }
-        var grown = keep
-        for by in 0..<r.gh {
-            for bx in 0..<r.gw {
-                var m: Float = 1
-                for dy in -1...1 {
-                    for dx in -1...1 {
-                        let y = by + dy, x = bx + dx
-                        if x >= 0, y >= 0, x < r.gw, y < r.gh { m = min(m, keep[y * r.gw + x]) }
-                    }
-                }
-                grown[by * r.gw + bx] = m
-            }
-        }
+        // Minimum over 3×3: a max filter of the complement.
+        let grown = HDRMerger.dilate(keep.map { 1 - $0 }, width: r.gw, height: r.gh, radius: 1).map { 1 - $0 }
         return (HDRMerger.GridWeights(gw: r.gw, gh: r.gh, weights: grown), sigma)
     }
 
@@ -221,7 +208,7 @@ public enum BurstStacker {
                             for dx in -1...1 {
                                 let i = ((y + dy) * w + x + dx) * 3
                                 rs += lum(SIMD3(Float(rp[i]), Float(rp[i + 1]), Float(rp[i + 2])))
-                                guard let v = sample(fp, w, h, warp, x + dx, y + dy) else { ok = false; continue }
+                                guard let v = HDRMerger.sample(fp, w, h, warp, x + dx, y + dy) else { ok = false; continue }
                                 fs += lum(v)
                             }
                         }
@@ -234,21 +221,6 @@ public enum BurstStacker {
             }
         }
         return max(robustSigma(samples), minSigma)
-    }
-
-    /// A frame's pixel at reference position (x, y), through `warp`; nil outside the frame.
-    @inline(__always)
-    static func sample(_ px: UnsafeBufferPointer<UInt16>, _ w: Int, _ h: Int, _ warp: simd_float3x3?,
-                       _ x: Int, _ y: Int) -> SIMD3<Float>? {
-        guard let warp else {
-            let i = (y * w + x) * 3
-            return SIMD3(Float(px[i]), Float(px[i + 1]), Float(px[i + 2]))
-        }
-        let p = warp * SIMD3<Float>(Float(x), Float(y), 1)
-        let sx = p.x / p.z, sy = p.y / p.z
-        guard sx >= 0, sy >= 0, sx <= Float(w - 1), sy <= Float(h - 1) else { return nil }
-        let (r, g, b) = HDRMerger.bilinear(px, w, h, sx, sy)
-        return SIMD3(r, g, b)
     }
 
     // MARK: Strips
@@ -273,7 +245,7 @@ public enum BurstStacker {
             frames[k].pixels.withUnsafeBufferPointer { px in
                 for y in top..<bottom {
                     for x in 0..<w {
-                        guard let s = sample(px, w, h, warp, x, y) else { continue }
+                        guard let s = HDRMerger.sample(px, w, h, warp, x, y) else { continue }
                         let o = (y - top) * w + x
                         v[o] = s / g
                         ins[o] = true
@@ -284,28 +256,27 @@ public enum BurstStacker {
             lums[k] = v.map(lum)
             inside[k] = ins
         }
-        let ref = values[reference]
-        // 3×3 luminance average around a pixel, over the pixels inside.
-        func boxLum(_ l: [Float], _ ins: [Bool], _ x: Int, _ y: Int) -> Float? {
+        let ref = values[reference], refLums = lums[reference]
+        // 3×3 luminance average around a pixel, over the pixels inside (all, for the reference).
+        func boxLum(_ l: [Float], _ ins: [Bool]?, _ x: Int, _ y: Int) -> Float? {
             var s: Float = 0, count: Float = 0
             for yy in max(top, y - 1)...min(bottom - 1, y + 1) {
                 for xx in max(0, x - 1)...min(w - 1, x + 1) {
                     let o = (yy - top) * w + xx
-                    guard ins[o] else { continue }
+                    guard ins?[o] ?? true else { continue }
                     s += l[o]
                     count += 1
                 }
             }
             return count > 0 ? s / count : nil
         }
-        let all = [Bool](repeating: true, count: n)
         var frameSum: Float = 0
         for y in rows {
             for x in 0..<w {
                 let o = (y - top) * w + x
                 let r = ref[o]
                 let refClipped = r.max() >= clip
-                let refBox = boxLum(lums[reference], all, x, y)! / 65535
+                let refBox = boxLum(refLums, nil, x, y)! / 65535
                 let level = max(refBox, noiseFloor).squareRoot()
                 var sum = r, total: Float = 1
                 for k in frames.indices where k != reference && use[k] && inside[k][o] {

@@ -793,8 +793,7 @@ final class ImportModel: ObservableObject {
     /// The burst around a frame, for stacking in the editor: frame ids in time order (the frame
     /// among them), from its moment, leaving out brackets and merged frames. Nil if none.
     func burst(around id: String) -> [String]? {
-        guard let shot = shots[id], !shot.isMerged, bracketOf[id] == nil,
-              let moment = moments.first(where: { $0.contains(id) }) else { return nil }
+        guard let moment = moments.first(where: { $0.contains(id) }) else { return nil }
         let items = moment.compactMap { shots[$0] }.filter { !$0.isMerged && bracketOf[$0.id] == nil }
         guard let target = items.firstIndex(where: { $0.id == id }) else { return nil }
         return burstFinder.frames(around: target, in: items, date: { $0.date }, exposure: { $0.exposure },

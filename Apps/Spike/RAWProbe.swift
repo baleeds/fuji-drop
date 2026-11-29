@@ -277,8 +277,7 @@ final class RAWProbe: @unchecked Sendable {
         let crop = 480
         let flat = try busiestRegion(cropSize: crop, flattest: true)
         let busy = try busiestRegion(cropSize: crop)
-        let isoValue = Double(iso ?? 0)
-        let tuned = NoiseTuning.start(iso: isoValue > 0 ? isoValue : nil)
+        let tuned = NoiseTuning.start(iso: iso.map(Double.init))
         var stronger = tuned
         stronger.luminance = min(1, tuned.luminance + 0.25)
         stronger.color = min(1, tuned.color + 0.15)
@@ -290,11 +289,7 @@ final class RAWProbe: @unchecked Sendable {
         var images: [CIImage] = []
         for (_, n) in settings {
             guard let f = CIRAWFilter(imageURL: raw) else { throw ProbeError.cannotDecode }
-            if let n {
-                if f.isLuminanceNoiseReductionSupported { f.luminanceNoiseReductionAmount = Float(n.luminance) }
-                if f.isColorNoiseReductionSupported { f.colorNoiseReductionAmount = Float(n.color) }
-                if f.isSharpnessSupported { f.sharpnessAmount = Float(n.sharpness) }
-            }
+            if let n { f.apply(n) }
             guard let image = f.outputImage else { throw ProbeError.cannotDecode }
             images.append(image)
         }
@@ -475,7 +470,7 @@ final class RAWProbe: @unchecked Sendable {
         let (px, w, h) = Self.rgba(preview, maxEdge: 612)
         let scale = outputSize.width / Double(w)
         let tile = max(4, Int(Double(cropSize) / scale))
-        var best = (score: -1.0, x: 0, y: 0)
+        var best = (score: -Double.infinity, x: 0, y: 0)
         for ty in stride(from: 0, through: h - tile - 1, by: max(1, tile / 2)) {
             for tx in stride(from: 0, through: w - tile - 1, by: max(1, tile / 2)) {
                 var score = 0.0, level = 0.0
@@ -490,7 +485,7 @@ final class RAWProbe: @unchecked Sendable {
                 if flattest {
                     level /= Double(tile * tile)
                     guard level > 50, level < 200 else { continue }
-                    score = 1e12 - score
+                    score = -score
                 }
                 if score > best.score { best = (score, tx, ty) }
             }

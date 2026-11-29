@@ -21,13 +21,7 @@ public enum HDRPipeline {
                            progress: (String) -> Void = { _ in }) throws -> Output {
         var laps = Laps()
 
-        // Decode one after another: each needs a few hundred MB while running.
-        var frames: [XTransImage] = []
-        for (i, raw) in raws.enumerated() {
-            progress("Decoding \(i + 1) of \(raws.count)")
-            frames.append(try XTransDecoder.decode(raw))
-            laps.lap("Decoded \(raw.lastPathComponent)")
-        }
+        var frames = try XTransDecoder.decode(raws, progress: progress, laps: &laps)
         let exposures = frames.compactMap(\.exposure)
         guard exposures.count == frames.count else { throw HDRMerger.MergeError.missingExposure }
         let reference = BracketFinder.referenceIndex(exposures)
@@ -47,5 +41,19 @@ public enum HDRPipeline {
                                            name: name, into: directory, compression: .none)
         laps.lap("Wrote JPEG and DNG (\(files.report))")
         return Output(dng: files.dng, jpeg: files.jpeg, report: merged.report + laps.lines)
+    }
+}
+
+extension XTransDecoder {
+    /// Decodes RAFs one after another (each needs a few hundred MB while running), for merges
+    /// and stacks.
+    static func decode(_ raws: [URL], progress: (String) -> Void, laps: inout Laps) throws -> [XTransImage] {
+        var frames: [XTransImage] = []
+        for (i, raw) in raws.enumerated() {
+            progress("Decoding \(i + 1) of \(raws.count)")
+            frames.append(try decode(raw))
+            laps.lap("Decoded \(raw.lastPathComponent)")
+        }
+        return frames
     }
 }

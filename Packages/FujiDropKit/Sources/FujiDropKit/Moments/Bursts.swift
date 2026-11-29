@@ -8,13 +8,14 @@ import Foundation
 /// and drops a frame that drifted too far.
 public struct BurstFinder: Equatable, Sendable {
     /// Consecutive frames at most this far apart (the grouping's burst gap).
-    public var maxGap: TimeInterval = 3
+    public var maxGap: TimeInterval = MomentGrouper().burstGap
     /// Captured exposure within this many stops of the target frame's.
     public var maxStops: Double = 0.4
     /// Exposure compensation within this of the target's (a different value means a bracket).
     public var maxBiasDifference: Double = 0.3
-    /// Consecutive frames must look like one scene (feature-print distance), when known.
-    public var maxDistance: Float = 0.6
+    /// Consecutive frames must look like one scene (feature-print distance, the grouping's
+    /// split distance), when known.
+    public var maxDistance: Float = MomentGrouper().splitDistance
     /// The most frames returned, the target included: the nearest ones in time.
     public var maxFrames = StackPipeline.maxFrames
 
@@ -32,7 +33,7 @@ public struct BurstFinder: Equatable, Sendable {
         exposure: (T) -> Exposure?,
         distance: ((T, T) -> Float?)? = nil
     ) -> [Int]? {
-        guard items.indices.contains(target), let e = exposure(items[target]), date(items[target]) != nil else { return nil }
+        guard items.indices.contains(target), let e = exposure(items[target]), let when = date(items[target]) else { return nil }
         func matches(_ i: Int) -> Bool {
             guard let o = exposure(items[i]) else { return false }
             return abs(o.ev - e.ev) <= maxStops && abs(o.bias - e.bias) <= maxBiasDifference
@@ -47,7 +48,6 @@ public struct BurstFinder: Equatable, Sendable {
         guard hi > lo else { return nil }
 
         // The nearest frames in time, the target first.
-        let when = date(items[target])!
         let chosen = (lo...hi).sorted { a, b in
             let da = abs(date(items[a])!.timeIntervalSince(when)), db = abs(date(items[b])!.timeIntervalSince(when))
             return da == db ? abs(a - target) < abs(b - target) : da < db

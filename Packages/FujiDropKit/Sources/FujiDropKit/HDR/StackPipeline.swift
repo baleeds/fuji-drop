@@ -28,12 +28,7 @@ public enum StackPipeline {
                            progress: (String) -> Void = { _ in }) throws -> Output {
         guard raws.count >= 2, raws.indices.contains(reference) else { throw BurstStacker.StackError.notEnoughFrames }
         var laps = Laps()
-        var frames: [XTransImage] = []
-        for (i, raw) in raws.enumerated() {
-            progress("Decoding \(i + 1) of \(raws.count)")
-            frames.append(try XTransDecoder.decode(raw))
-            laps.lap("Decoded \(raw.lastPathComponent)")
-        }
+        var frames = try XTransDecoder.decode(raws, progress: progress, laps: &laps)
 
         progress("Stacking")
         let stacked = try BurstStacker.stack(frames, reference: reference)
@@ -41,17 +36,8 @@ public enum StackPipeline {
         laps.lap("Stacked \(raws.count) frames (reference \(raws[reference].lastPathComponent))")
 
         progress("Writing")
-        let frame = stacked.image
-        let native = ColorCleanup.clean(frame)
-        laps.lap("Cleaned colour")
-        let image = LinearImage(width: frame.width, height: frame.height, samples: .integer(native),
-                                crop: stacked.crop, wb: frame.wb, camXYZ: frame.camXYZ,
-                                make: frame.make, model: frame.model, properties: frame.properties)
-        let files = try LinearOutput.write(image, unit: 1 / 65535,
-                                           camera: preview.flatMap { ImageLoading.thumbnail(at: $0, maxPixelSize: 512) },
-                                           metadataFrom: raws[reference], name: name, into: directory,
-                                           compression: .losslessJPEG)
-        laps.lap("Wrote JPEG and DNG (\(files.report))")
+        let files = try DNGConverter.write(stacked.image, crop: stacked.crop, preview: preview,
+                                           metadataFrom: raws[reference], name: name, into: directory, laps: &laps)
         return Output(dng: files.dng, jpeg: files.jpeg, framesUsed: stacked.framesUsed,
                       averageFrames: stacked.averageFrames, report: stacked.report + laps.lines)
     }
