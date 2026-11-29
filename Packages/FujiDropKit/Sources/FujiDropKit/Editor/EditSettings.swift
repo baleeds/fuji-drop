@@ -14,8 +14,10 @@ import Foundation
 ///   another; each app drops the other's fields, so neither should open the other's edits.
 /// - 4: both together. Bumped so either version-3 app leaves these edits alone. (Some early
 ///   version-4 edits carry a `stack` key from editor burst stacking, since removed: ignored.)
+/// - 5: a mask's Contrast, raised, is Smart Contrast on the region's own tones (was an S-curve
+///   around its mid-tone, which lowering it still is).
 public struct EditSettings: Codable, Equatable, Sendable {
-    public static let currentVersion = 4
+    public static let currentVersion = 5
 
     /// Adjustments inside one mask region (`MaskRegion`). Exposure in stops (−2…2), the rest
     /// −1…1. Hue: − toward red, + toward yellow. A region uses only the fields it has
@@ -156,6 +158,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
 
     /// Version 2 and later: Highlights and Shadows act locally.
     public var usesLocalTone: Bool { version >= 2 }
+    /// Version 5 and later: a mask's Contrast, raised, spreads the region's own tones.
+    public var usesSmartMaskContrast: Bool { version >= 5 }
 
     /// Degrees, −45…45; positive turns the picture counter-clockwise.
     public var straighten: Double = 0
@@ -239,9 +243,12 @@ public struct EditSettings: Codable, Equatable, Sendable {
 
     /// Nil when the data isn't ours or comes from a newer app version.
     public static func decode(_ data: Data) -> EditSettings? {
-        guard let s = try? JSONDecoder().decode(EditSettings.self, from: data), s.version <= currentVersion else {
+        guard var s = try? JSONDecoder().decode(EditSettings.self, from: data), s.version <= currentVersion else {
             return nil
         }
+        // Version 5 changed only raised mask contrast: a version-4 edit without any renders the
+        // same as version 5, so it opens as one (and a later raise is the smart kind).
+        if s.version == 4, !MaskRegion.allCases.contains(where: { s[$0].contrast > 0.001 }) { s.version = 5 }
         return s
     }
 }

@@ -79,11 +79,14 @@ public struct EditMasks: @unchecked Sendable {
         }
     }
 
-    /// The region's median sRGB-encoded luminance: its Contrast pivot.
-    func midtone(_ region: MaskRegion) -> Double {
+    /// The region's tones, for its Contrast slider.
+    func tones(_ region: MaskRegion) -> RegionTones {
         switch region {
-        case .person, .skin: return people?.personMidtone ?? 0.45
-        default: return region.sceneGroup.flatMap { scene?.midtone[$0] } ?? 0.45
+        case .person, .skin: return people?.personTones ?? .empty
+        default: return region.sceneGroup.flatMap { scene?.tones[$0] } ?? .empty
         }
     }
+
+    /// The region's median sRGB-encoded luminance: its Contrast pivot.
+    func midtone(_ region: MaskRegion) -> Double { tones(region).midtone }
 }

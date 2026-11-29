@@ -81,13 +81,7 @@ public struct EditAnalysis: @unchecked Sendable {
         }
         let airlight = simd_max(sum / max(picked, 1), SIMD3(repeating: 0.05))
 
-        // Haze map on colour normalised by the airlight.
-        var normDark = [Float](repeating: 0, count: n)
-        let a = SIMD3<Float>(Float(airlight.x), Float(airlight.y), Float(airlight.z))
-        for i in 0..<n {
-            normDark[i] = min(max(rgba[i * 4], 0) / a.x, max(rgba[i * 4 + 1], 0) / a.y, max(rgba[i * 4 + 2], 0) / a.z, 1)
-        }
-        let hazeMap = erode(normDark, width: w, height: h, radius: radius)
+        let hazeMap = Self.hazeMap(full, airlight: airlight)
 
         // Base layer: log luminance smoothed by a self-guided filter (~2.5 % of the long edge),
         // which flattens texture but stops at edges, so local tone doesn't halo round them.
@@ -96,9 +90,38 @@ public struct EditAnalysis: @unchecked Sendable {
         let baseLum = logLum.map { exp($0) }
 
         return EditAnalysis(histogram: histogram, airlight: airlight, peak: peak,
-                            darkChannel: EditRenderer.lumaImage(hazeMap, width: w, height: h),
+                            darkChannel: hazeMap,
                             base: EditRenderer.lumaImage(baseLum, width: w, height: h),
                             decodedWith: s)
+    }
+
+    /// The haze map: per pixel, the min over channels of colour / airlight, opened (eroded,
+    /// then dilated as far) over about 1.2 % of the long edge. Measured at `decodeLongEdge`, not
+    /// the other maps' 512 px: laid over the picture from 512 px, it blurred a face's haze
+    /// across dark hair onto a dark wall (the upsampling can't tell hair from wall), and dehaze
+    /// darkened a ring round every head.
+    ///
+    /// Opened, not just eroded: erosion alone spreads every dark thing (hair, a dark coat) a
+    /// patch outward, so the wall round a head read as haze-free. Dilating takes edges back to
+    /// the object's own outline; textured areas, dark pixels everywhere, stay low.
+    static func hazeMap(_ full: CIImage, airlight: SIMD3<Double>) -> CIImage {
+        var image = full
+        let longest = max(full.extent.width, full.extent.height)
+        if longest > decodeLongEdge + 1 {
+            let k = decodeLongEdge / longest
+            image = full.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: k, kCIInputAspectRatioKey: 1])
+        }
+        let extent = image.extent.integral
+        let w = Int(extent.width), h = Int(extent.height)
+        let rgba = EditRenderer.rgbaFloats(image, bounds: extent, colorSpace: EditRenderer.linearSRGB)
+        let a = SIMD3<Float>(Float(airlight.x), Float(airlight.y), Float(airlight.z))
+        var dark = [Float](repeating: 0, count: w * h)
+        for i in 0..<(w * h) {
+            dark[i] = min(max(rgba[i * 4], 0) / a.x, max(rgba[i * 4 + 1], 0) / a.y, max(rgba[i * 4 + 2], 0) / a.z, 1)
+        }
+        let radius = max(2, Int((Double(max(w, h)) * 0.012).rounded()))
+        let opened = dilate(erode(dark, width: w, height: h, radius: radius), width: w, height: h, radius: radius)
+        return EditRenderer.lumaImage(opened, width: w, height: h)
     }
 
     // MARK: Planar helpers (Accelerate)
@@ -112,6 +135,21 @@ public struct EditAnalysis: @unchecked Sendable {
                 var s = vImage_Buffer(data: sp.baseAddress, height: vImagePixelCount(h), width: vImagePixelCount(w), rowBytes: w * 4)
                 var d = vImage_Buffer(data: dp.baseAddress, height: vImagePixelCount(h), width: vImagePixelCount(w), rowBytes: w * 4)
                 _ = vImageMin_PlanarF(&s, &d, nil, 0, 0, vImagePixelCount(2 * r + 1), vImagePixelCount(2 * r + 1),
+                                      vImage_Flags(kvImageEdgeExtend))
+            }
+        }
+        return out
+    }
+
+    /// Maximum over a (2r+1)² square.
+    static func dilate(_ src: [Float], width w: Int, height h: Int, radius r: Int) -> [Float] {
+        var out = [Float](repeating: 0, count: src.count)
+        var input = src
+        input.withUnsafeMutableBufferPointer { sp in
+            out.withUnsafeMutableBufferPointer { dp in
+                var s = vImage_Buffer(data: sp.baseAddress, height: vImagePixelCount(h), width: vImagePixelCount(w), rowBytes: w * 4)
+                var d = vImage_Buffer(data: dp.baseAddress, height: vImagePixelCount(h), width: vImagePixelCount(w), rowBytes: w * 4)
+                _ = vImageMax_PlanarF(&s, &d, nil, 0, 0, vImagePixelCount(2 * r + 1), vImagePixelCount(2 * r + 1),
                                       vImage_Flags(kvImageEdgeExtend))
             }
         }
@@ -181,17 +219,26 @@ public struct EditAnalysis: @unchecked Sendable {
     /// ranges give up room, blended with the identity. White and black stay put; above white is
     /// untouched. Samples over 0…`ToneCurve.maxValue` for `CIColorCurves`.
     public func smartContrastSamples(amount: Double, tone: ToneCurve, count: Int = 1024) -> [Float] {
+        Self.smartContrastSamples(histogram: histogram, over: ToneCurve.maxValue, amount: amount, count: count) {
+            tone.value(at: $0)
+        }
+    }
+
+    /// Smart contrast for any histogram: `histogram`'s bins span 0…`top`, and `map` takes a bin's
+    /// value to where it is now (after the edit's tone changes, 0…1 and above). The masks'
+    /// Contrast uses it with a region's own histogram.
+    static func smartContrastSamples(histogram: [Double], over top: Double, amount: Double, count: Int = 1024,
+                                     map: (Double) -> Double) -> [Float] {
         let bins = 256
-        let top = ToneCurve.maxValue
-        // The histogram as it is after the tone curve, over 0…1.
+        // The histogram as it is now, over 0…1.
         var hist = [Double](repeating: 0, count: bins)
         for (i, weight) in histogram.enumerated() where weight > 0 {
-            let v = tone.value(at: (Double(i) + 0.5) / Double(histogram.count) * top)
+            let v = map((Double(i) + 0.5) / Double(histogram.count) * top)
             hist[min(bins - 1, max(0, Int(v * Double(bins))))] += weight
         }
         // Smooth, then clip peaks at 2.2× the mean and give every bin a floor of 0.35× the mean,
         // which bounds the curve's slope between about 0.3 and 2.
-        hist = Self.smooth(hist, sigma: 3)
+        hist = smooth(hist, sigma: 3)
         let mean = hist.reduce(0, +) / Double(bins)
         guard mean > 0 else { return EditRenderer.curveSamples(count: count) { $0 } }
         let limit = 2.2 * mean

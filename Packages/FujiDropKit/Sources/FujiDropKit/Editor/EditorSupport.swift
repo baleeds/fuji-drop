@@ -99,10 +99,32 @@ extension EditRenderer {
     }
 }
 
-/// A region's mid-tone for its Contrast pivot: the median of its sRGB-encoded lumas, kept
-/// within 0.1…0.9 (0.45 when empty).
-func midtone(_ lumas: [Float]) -> Double {
-    lumas.isEmpty ? 0.45 : min(max(Double(percentile(lumas, 0.5)), 0.1), 0.9)
+/// A mask region's tones in `EditMasks`' fixed decode, for its Contrast slider: the median
+/// (the pivot for lowering contrast) and a histogram (what raising it spreads apart, as Smart
+/// Contrast does for the whole picture).
+public struct RegionTones: Sendable {
+    /// Median sRGB-encoded luminance, kept within 0.1…0.9 (0.45 when empty).
+    public let midtone: Double
+    /// 256 bins over sRGB-encoded 0…1, weighted by how much each pixel is in the region,
+    /// summing to 1 (all zero when empty).
+    public let histogram: [Double]
+
+    static let empty = RegionTones(lumas: [], weights: [])
+
+    /// `lumas` (sRGB-encoded) of the region's pixels; `weights` how much each is in it (empty:
+    /// all 1). The median counts pixels at least half in.
+    init(lumas: [Float], weights: [Float]) {
+        var hist = [Double](repeating: 0, count: 256)
+        var inside: [Float] = []
+        for (i, luma) in lumas.enumerated() {
+            let w = weights.isEmpty ? 1 : weights[i]
+            hist[min(255, max(0, Int(luma * 256)))] += Double(w)
+            if w > 0.5 { inside.append(luma) }
+        }
+        let total = hist.reduce(0, +)
+        histogram = total > 0 ? hist.map { $0 / total } : hist
+        midtone = inside.isEmpty ? 0.45 : min(max(Double(percentile(inside, 0.5)), 0.1), 0.9)
+    }
 }
 
 /// The value at `fraction` (0…1) of `values` in ascending order, without sorting them all

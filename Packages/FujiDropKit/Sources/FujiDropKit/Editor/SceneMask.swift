@@ -13,8 +13,8 @@ public struct SceneMask: @unchecked Sendable {
     public let maps: [SceneGroup: CIImage]
     /// Share of the picture each group covers.
     public let coverage: [SceneGroup: Double]
-    /// Median sRGB-encoded luminance of each group: the pivot for its Contrast slider.
-    public let midtone: [SceneGroup: Double]
+    /// Each group's tones, for its Contrast slider.
+    public let tones: [SceneGroup: RegionTones]
     public let inferenceSeconds: Double
 
     /// Groups with less than this coverage count as absent.
@@ -29,11 +29,11 @@ public struct SceneMask: @unchecked Sendable {
         guard let bytes = EditRenderer.rgba8Bytes(image) else { return nil }
         let row = image.bytesPerRow, gw = result.width, gh = result.height
         let coverage = result.coverage
-        var maps: [SceneGroup: CIImage] = [:], midtones: [SceneGroup: Double] = [:]
+        var maps: [SceneGroup: CIImage] = [:], tones: [SceneGroup: RegionTones] = [:]
         for group in MaskRegion.sceneGroups {
             guard let p = result.probabilities[group] else { continue }
             maps[group] = EditRenderer.lumaImage(p, width: gw, height: gh)
-            // Mid-tone from the picture's pixels at the grid cells mostly in the group.
+            // Tones from the picture's pixels at the grid cells mostly in the group.
             var lumas: [Float] = []
             for gy in 0..<gh {
                 let y = min(image.height - 1, Int((Double(gy) + 0.5) * Double(image.height) / Double(gh)))
@@ -43,9 +43,9 @@ public struct SceneMask: @unchecked Sendable {
                     lumas.append(Float(SRGB.luma(Double(bytes[o]) / 255, Double(bytes[o + 1]) / 255, Double(bytes[o + 2]) / 255)))
                 }
             }
-            midtones[group] = FujiDropKit.midtone(lumas)
+            tones[group] = RegionTones(lumas: lumas, weights: [])
         }
         return SceneMask(maps: maps, coverage: Dictionary(uniqueKeysWithValues: MaskRegion.sceneGroups.map { ($0, Double(coverage[$0] ?? 0)) }),
-                         midtone: midtones, inferenceSeconds: result.inferenceSeconds)
+                         tones: tones, inferenceSeconds: result.inferenceSeconds)
     }
 }

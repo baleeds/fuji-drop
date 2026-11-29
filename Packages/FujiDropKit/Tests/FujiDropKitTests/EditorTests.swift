@@ -324,7 +324,7 @@ final class EditorStage23Tests: XCTestCase {
         XCTAssertEqual(ToneCurve(old).value(at: 0.25), 0.35, accuracy: 1e-9)
         old.version = 2
         XCTAssertEqual(ToneCurve(old).value(at: 0.25), 0.25 + 0.10 * ToneCurve.globalShare, accuracy: 1e-9)
-        XCTAssertEqual(EditSettings().version, 4) // 4: scene masks with noise; still local tone
+        XCTAssertEqual(EditSettings().version, 5) // 5: smart mask contrast; still local tone
         XCTAssertTrue(EditSettings().usesLocalTone)
         XCTAssertEqual(EditSettings.decode(Data(#"{"version":2,"dehaze":0.5}"#.utf8))?.dehaze, 0.5)
     }
@@ -419,6 +419,25 @@ final class EditorStage23Tests: XCTestCase {
         XCTAssertEqual(Double(on[white * 3]), Double(white) / 1023 * ToneCurve.maxValue, accuracy: 0.02)
     }
 
+    /// A dark head against a lighter, hazy wall: the haze map stays the wall's just outside the
+    /// head, instead of the head's darkness spreading a patch outward (a halo after dehaze).
+    func testHazeMapDoesNotSpreadDarkObjects() {
+        let size = 1500.0, centre = CIVector(x: 750, y: 500), radius = 150.0
+        let wall = CIImage(color: CIColor(red: 0.45, green: 0.42, blue: 0.40)).cropped(to: CGRect(x: 0, y: 0, width: size, height: 1000))
+        let head = CIFilter(name: "CIRadialGradient", parameters: [
+            "inputCenter": centre, "inputRadius0": radius, "inputRadius1": radius + 1,
+            "inputColor0": CIColor(red: 0.03, green: 0.03, blue: 0.03), "inputColor1": CIColor(red: 0, green: 0, blue: 0, alpha: 0),
+        ])!.outputImage!.cropped(to: wall.extent).composited(over: wall)
+        let a = EditAnalysis.analyze(decoded: head, settings: EditSettings())
+        let map = a.darkChannel, k = map.extent.width / size
+        let px = EditRenderer.rgbaFloats(map, bounds: map.extent, colorSpace: nil)
+        let w = Int(map.extent.width)
+        func value(atX x: Double) -> Float { px[(Int(500 * k) * w + Int(x * k)) * 4] }
+        let farWall = value(atX: 100), nearWall = value(atX: 750 + radius + 8), inside = value(atX: 750)
+        XCTAssertLessThan(inside, farWall * 0.3, "the head reads as haze-free")
+        XCTAssertEqual(nearWall, farWall, accuracy: farWall * 0.05, "the wall right outside it is still hazy")
+    }
+
     func testDehazeDeepensContrastAndPreviewMatchesFull() throws {
         let src = try fixture()
         var s = EditSettings()
@@ -441,6 +460,32 @@ final class PeopleTests: XCTestCase {
         XCTAssertLessThan(PeopleMask.skinLikelihood(0.5, 0.5, 0.5), 0.01, "grey")
         XCTAssertLessThan(PeopleMask.skinLikelihood(0.2, 0.7, 0.2), 0.01, "green")
         XCTAssertLessThan(PeopleMask.skinLikelihood(0.05, 0.03, 0.02), 0.01, "near black")
+    }
+
+    /// A region whose tones sit in a narrow band (a face, 0.35…0.5): raising its Contrast
+    /// spreads that band apart far more than the old S-curve around its mid-tone did, and stays
+    /// monotonic. Edits before version 5 keep the S-curve.
+    func testSmartMaskContrastSpreadsTheRegionsOwnTones() {
+        let lumas = (0..<1000).map { Float(0.35 + 0.15 * Double($0) / 999) }
+        let tones = RegionTones(lumas: lumas, weights: [])
+        XCTAssertEqual(tones.midtone, 0.425, accuracy: 0.01)
+        let smart = EditAnalysis.smartContrastSamples(histogram: tones.histogram, over: 1, amount: 1) { $0 }
+        let old = PeopleMask.contrastSamples(amount: 1, pivot: tones.midtone)
+        func value(_ s: [Float], at v: Double) -> Double { Double(s[Int(v / ToneCurve.maxValue * 1023) * 3]) }
+        let smartSpread = value(smart, at: 0.5) - value(smart, at: 0.35)
+        let oldSpread = value(old, at: 0.5) - value(old, at: 0.35)
+        XCTAssertGreaterThan(smartSpread, 0.15 * 1.5, "the band spreads")
+        XCTAssertGreaterThan(smartSpread, oldSpread * 1.3)
+        XCTAssertEqual(value(smart, at: 0), 0, accuracy: 0.005, "black stays")
+        var last: Float = -1
+        for i in stride(from: 0, to: smart.count, by: 3) {
+            XCTAssertGreaterThanOrEqual(smart[i], last - 1e-6)
+            last = smart[i]
+        }
+        XCTAssertTrue(EditSettings().usesSmartMaskContrast)
+        XCTAssertFalse(EditSettings.decode(Data(#"{"version":4,"peopleContrast":0.5}"#.utf8))!.usesSmartMaskContrast)
+        XCTAssertTrue(EditSettings.decode(Data(#"{"version":4,"peopleContrast":-0.5}"#.utf8))!.usesSmartMaskContrast,
+                      "nothing raised: opens as version 5")
     }
 
     func testContrastCurve() {

@@ -202,7 +202,7 @@ extension EditRenderer {
             var adjusted = out
             if region.hasTone, a.usesTone {
                 adjusted = tone(adjusted, exposure: a.exposure, contrast: a.contrast,
-                                midtone: masks.midtone(region), settings: s, curve: curve)
+                                tones: masks.tones(region), settings: s, curve: curve)
             }
             if region.hasColour, a.usesColour {
                 adjusted = colour(adjusted, warmth: a.warmth, saturation: a.saturation, hue: a.hue)
@@ -247,21 +247,29 @@ extension EditRenderer {
         MaskLayers(masks: masks, guide: guide).mask(region)
     }
 
-    /// Exposure, then contrast pivoting on a region's own mid-tone (`midtone`, from the fixed
-    /// decode), carried through this edit's exposure and tone curve and then the region's
-    /// exposure (applied after the curve, so it moves the pivot in linear light).
-    static func tone(_ image: CIImage, exposure: Double, contrast: Double, midtone: Double,
+    /// Exposure, then contrast from the region's own tones (`tones`, from the fixed decode),
+    /// carried through this edit's exposure and tone curve and then the region's exposure
+    /// (applied after the curve, so it moves them in linear light).
+    ///
+    /// Raising contrast is Smart Contrast on the region's histogram (version 5 and later): the
+    /// tones crowded together in it spread apart, whatever range they sit in. Lowering it (and
+    /// raising it in earlier edits) bends an S-curve around the region's mid-tone.
+    static func tone(_ image: CIImage, exposure: Double, contrast: Double, tones: RegionTones,
                      settings s: EditSettings, curve: ToneCurve) -> CIImage {
         var adjusted = image
         if abs(exposure) > 0.001 {
             adjusted = adjusted.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: exposure])
         }
-        if abs(contrast) > 0.001 {
-            let mid = curve.value(at: SRGB.encode(SRGB.decode(midtone) * pow(2, s.exposure)))
-            let pivot = SRGB.encode(SRGB.decode(mid) * pow(2, exposure))
-            adjusted = applyCurve(PeopleMask.contrastSamples(amount: contrast, pivot: pivot), to: adjusted)
+        guard abs(contrast) > 0.001 else { return adjusted }
+        // A fixed-decode tone to where it is now.
+        func now(_ v: Double) -> Double {
+            let mid = curve.value(at: SRGB.encode(SRGB.decode(v) * pow(2, s.exposure)))
+            return SRGB.encode(SRGB.decode(mid) * pow(2, exposure))
         }
-        return adjusted
+        let samples = contrast > 0 && s.usesSmartMaskContrast
+            ? EditAnalysis.smartContrastSamples(histogram: tones.histogram, over: 1, amount: contrast, map: now)
+            : PeopleMask.contrastSamples(amount: contrast, pivot: now(tones.midtone))
+        return applyCurve(samples, to: adjusted)
     }
 
     /// Warmth, saturation and hue, −1…1 each.
