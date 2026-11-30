@@ -22,6 +22,7 @@ session scratchpad until M0 moves it to `tools/film-stocks/`.
 | Local share | Exposed for now as two sliders, **Shadows · Local** and **Highlights · Local**, defaulting to **20 %** and **40 %**. |
 | Black protection | Shadows fades out toward black. Protected black = the darker of the photo's darkest 1 % (on the smoothed region map) and **−6 stops** below mid-grey; the lift is zero there and full **2.5 stops** above it, judged by each region's darkness. Blacks stays the deliberate way to move the black point. |
 | Whites / Blacks | Paper levels after the stock. |
+| Starting exposure | Deterministic: the stock's exposure constant + the frame's DR stops (MakerNote). No matching against the camera JPEG; that becomes an optional Match Camera button. |
 | Stock data | Baked offline from spektrafilm (CC BY-SA 4.0 data, GPLv3 code used only as a tool). Attribution in the app. |
 
 ## What was proven
@@ -32,7 +33,7 @@ session scratchpad until M0 moves it to `tools/film-stocks/`.
 | Can Light sliders reshape the stock's curve? | Yes, by changing the light before the stock. Exposure walks the stock's curve; Highlights recover sky through its shoulder; Shadows open up through its toe; colour follows tone as on film. |
 | Global or local Highlights/Shadows? | A blend. Pure global either compresses the band it moves or drags the mid-tones (the photo goes flat); pure local keeps mid-tones but looks less natural on shadows. The owner preferred mostly global, more local for highlights (table below). No halos at any mix, including hair against a window and ropes against sky. |
 | Is Core Image's RAF decode linear with Apple's curve off? | Yes (`boostAmount = 0`, `localToneMapAmount = 0`): within ±0.1 stop of LibRaw from ~1/64 of saturation up; exposure is an exact ×2 per stop. A black offset of 34–44 levels (of 16383) near black, which Core Image keeps below zero, so it can be added back (M1). DR200/DR400 files show up to +0.25 stop extra at the bright end, probably Apple's DR handling (M1 checks whether it matters through a stock). |
-| Dark RAFs, DR200/DR400? | Match the stock's **output** to the camera JPEG embedded in every RAF: through Portra that took +0.4 to +2.4 EV. Match on the brighter half of the frame, so a black stage doesn't drag the exposure up. |
+| Dark RAFs, DR200/DR400? | Matching the stock's output to the embedded camera JPEG took +0.4 to +2.4 EV through Portra, but that is almost all metadata: minus each frame's DR stops, 6 of 8 frames land within ±0.15 EV of one constant (1.55 EV). So the start is **deterministic: stock constant + DR stops** (M3). |
 | Are stocks distinct? | Through their own papers, with log input, on real photos: yes. The recognisable character still needs a per-stock lab layer (M7). |
 
 Highlights/Shadows blends at equal visible strength (+8 L* in the shadows, −12 L* in the
@@ -54,7 +55,7 @@ black −3.3) +7.4 unprotected, +2.5 uncapped, **+7.4 capped**; interior (−2.9
 RAF ── CIRAWFilter: boostAmount 0, localToneMapAmount 0, white balance, noise reduction,
        lens correction, extendedDynamicRangeAmount 1                       scene-linear light
     ── + black offset (per photo)                                                       M1
-    ── × 2^(baseExposure + Exposure)          film exposure; base matched through the stock  M3
+    ── × 2^(baseExposure + Exposure)          film exposure; base = stock constant + DR stops M3
     ── × 2^(tone gain map)                    Highlights, Shadows, masks, people, faces       M4
     ── halation                               on the light reaching the film                  M8
     ── Contrast: stops × (1 + c) around mid-grey                                               M4
@@ -117,15 +118,32 @@ CI runs on the sample RAFs.
 - Gate: Standard within ΔE2000 3 (mean) of today's render on all sample RAFs; preview, detail
   render and saved HEIC match (extend the preview-matches-full tests).
 
-### M3. Exposure match through the stock
+### M3. Starting exposure from metadata
 
-- New edits: `baseExposure` = the film exposure at which the stock's output matches the
-  embedded JPEG on the brighter half of the frame (bisection on a small decode, as
-  prototyped: +0.4 to +2.4 EV on the samples). DR modes and exposure comp come for free.
-- Stocks are baked mid-grey matched, so switching stock keeps brightness; a per-stock
-  `exposureOffset` in the header covers what remains.
-- No embedded JPEG: fall back to the MakerNote DR (+1 / +2 stops) and a fixed offset.
-- Gate: sample RAFs within 0.3 stop of their JPEG's brightness, measured the same way.
+Deterministic, no image matching: **`baseExposure` = the stock's exposure constant + the
+frame's DR stops.**
+
+- Exposure compensation is already in the RAW (a real exposure): nothing to add.
+- DR stops from the MakerNote (`DevelopmentDynamicRange`; the kit's `FujiMakerNote` already
+  reads it): DR100 → 0, DR200 → +1, DR400 → +2. The camera underexposes the RAW by exactly
+  that and brightens its JPEG back by the same.
+- The stock's constant (`exposureConstant` in its header): the film exposure, over Apple's
+  linear decode at exposure 0, that puts a metered mid-tone where the camera's JPEG does.
+  Measured at bake time against the sample RAFs: the median over frames of (exposure that
+  matches the embedded JPEG through the stock − DR stops). In the prototype this was 1.55 EV
+  (over the LibRaw decode) for Portra 400, with 6 of 8 frames within ±0.15 EV; the outliers
+  were a bright-sky frame (the camera kept its JPEG 0.47 EV darker to protect the sky) and a
+  spotlit stage (0.30 EV brighter). The Exposure slider covers those.
+- Stocks are baked mid-grey matched, so the constants differ little (Gold needed ~0.2 EV
+  more than Portra); switching stock keeps brightness by applying the new stock's constant.
+- Same file → same start, instantly; works without the camera's JPEG (RAW-only shooting).
+- Merged DNGs: no DR push of their own (Merge normalises brightness); use the stock constant
+  with DR 0, checked in M9.
+- Later, optional: a **Match Camera** button that runs the JPEG match through the stock
+  (brighter half of the frame, bisection) for frames where the camera's scene judgement is
+  wanted.
+- Gate: on Apple's decode, the constant measured per stock; the sample RAFs open within
+  ±0.5 EV of their camera JPEG's brightness (and within ±0.2 EV on 6 of the 8).
 
 ### M4. Light controls
 
@@ -211,7 +229,7 @@ vignette; scopes (they read the output); saving to Photos.
 | Feature | Change |
 | --- | --- |
 | Exposure | Leaves `CIRAWFilter.exposure`: a multiplier before the stock. `ToneCurve`'s exposure shoulder retires (the stock's shoulder replaces it). `approximate` during drags still holds (a multiplier). |
-| Base exposure | Matched through the stock against the embedded JPEG (M3), not Apple's render. |
+| Base exposure | Stock constant + DR stops from the MakerNote (M3). No JPEG matching, no reference image needed (`RAWRenderer.matchExposure` stays for Library/SaveQueue). |
 | White-balance dropper | Measure on the linear decode (boost 0): more accurate, same code. |
 | `EditAnalysis` | Recomputed on the linear decode. `base` (local tone), `airlight` and `darkChannel` (dehaze) keep their meaning; `peak` is no longer needed; gains `blackStops`. |
 | Edge-following upsampling | `CIEdgePreserveUpsampleFilter`'s luma sigma (0.12) assumes display-like values. A linear guide has almost no contrast in the shadows, so maps would bleed across dark edges. **Use a log- or sRGB-encoded copy of the linear decode as the guide.** |
@@ -223,7 +241,7 @@ vignette; scopes (they read the output); saving to Photos.
 | Looks and imported LUTs | Still display grades after the stock; their highlight shoulder's `white` becomes 1. Stacking a hand-tuned film look on a film stock is redundant: Effects tab, not the main choice. |
 | Grain | Stays after the stock until M8 (density-driven). |
 | Halation | Its threshold (72 % sRGB) means "near paper white" after a stock: works, moves before the stock in M8. |
-| Noise reduction tuning | Same filter, but more shadow noise shows: the film path brightens dark RAFs through the exposure match (up to +2.4 EV), Shadows lifts further, and DR200/DR400 frames are 1–2 stops underexposed in the RAW. `NoiseTuning`'s per-ISO table should use the **effective** ISO (ISO × 2^(DR push + base exposure)). |
+| Noise reduction tuning | Same filter, but more shadow noise shows: the film path brightens DR200/DR400 RAFs by their DR stops plus the stock constant, Shadows lifts further, and DR200/DR400 frames are 1–2 stops underexposed in the RAW. `NoiseTuning`'s per-ISO table should use the **effective** ISO (ISO × 2^(DR push + base exposure)). |
 | Before (press and hold) | Decide: same stock with no edits (recommended: shows what the edits did), or Standard. |
 
 **Must be reworked:**
@@ -249,7 +267,7 @@ stock, those should use the default stock too (M6).
 | Black cap | −6 stops | stage vs climbing frame test |
 | Black protection width | 2.5 stops | same |
 | Local radius | 2 % of the long edge (guided filter, ε 0.25 stop²) | prototype |
-| Exposure match | brighter half of the frame | stage, train |
+| Starting exposure | stock constant (baked per stock; ~1.55 EV for Portra 400 over LibRaw) + DR stops (0 / 1 / 2) | eight sample RAFs |
 
 ## Risks
 
