@@ -20,8 +20,9 @@ session scratchpad until M0 moves it to `tools/film-stocks/`.
 | Default stock | **Standard**: today's look (Apple's default render) baked as a stock (M2), so an edit opens looking as it does now. Film stocks are one tap away. |
 | Stock names | Real names (Portra 400, Kodachrome 64, …) for now; renamed if the app is ever distributed. |
 | Intensity | In the **Stock** tab under the picker: mixes the chosen stock with Standard. Hidden when Standard is selected. |
-| Grain and halation | Part of each stock: subtle per-stock defaults (set in the stock's header), adjustable in the Stock tab. Standard has none. |
-| Looks and effects | Hand-tuned looks (Chrome, Vivid Slide, Soft Slide, Portrait, Negative, Pastel Neg, Retro Slide, Golden, Cine, Bleach, Mono, Mono Red, Sepia) are **removed**; looks people want come back as stocks. Follow-ups: a chrome stock, black-and-white stocks (need more thought: spektrafilm has no B&W profiles). Grain and halation stay. *Open: imported `.cube` LUTs and vignette.* |
+| Grain, halation, vignette | The stock's effects, in the Stock tab. Grain and halation get subtle per-stock defaults (set in the stock's header); vignette starts at 0. All adjustable. Standard has no grain or halation by default. |
+| Looks and effects | Hand-tuned looks (Chrome, Vivid Slide, Soft Slide, Portrait, Negative, Pastel Neg, Retro Slide, Golden, Cine, Bleach, Mono, Mono Red, Sepia) are **removed**; looks people want come back as stocks. Follow-ups: a chrome stock, black-and-white stocks (need more thought: spektrafilm has no B&W profiles). Grain, halation and vignette stay, as the stock's effects. |
+| Imported `.cube` LUTs | Kept for now as **custom stocks**: listed in the stock picker after the bundled ones. A `.cube` expects a finished Rec.709/sRGB picture, so a custom stock is the Standard stock followed by the imported table; Intensity mixes it with Standard as for any stock. (A LUT made for log input would need its own input setting: not now.) |
 | Before (press and hold) | Shows the **Standard stock with no edits**, keeping the current crop and straighten (Before stops showing crop changes). |
 | Existing edits | Simplest for the code: no second pipeline. Older edits decode into the new settings (keeping crop, straighten, white balance, noise, masks; tone sliders reset) and open on Standard; their saved Photos renders are untouched until re-saved. |
 | Highlights / Shadows | A blend of a **global** lift (by each pixel's tone) and a **local** one (by each region's brightness), applied to the light before the stock. |
@@ -176,11 +177,13 @@ frame's DR stops.**
 - Tools: **Stock**, Light, Color, Masks, Noise, Crop. Stock is first and selected when an edit
   opens. The Film tab goes away.
 - Stock tab: a row of stocks with small preview thumbnails rendered from the current decode
-  (Standard, then the films), the stock's one-line description, **Intensity** (hidden on
-  Standard), **Grain** (amount, size) and **Halation**, which start at the stock's defaults
-  when a stock is picked and are adjustable.
-- Remove the hand-tuned looks (`FilmLook` cases and recipes), `EditSettings.look` for them,
-  and their tests. Imported LUTs and vignette: per the open decision.
+  (Standard, then the films, then imported custom stocks with Import LUT and press-and-hold
+  to remove, as today), the stock's one-line description, **Intensity** (hidden on
+  Standard), then the stock's effects: **Grain** (amount, size), **Halation**, **Vignette**.
+  Grain and halation start at the stock's defaults when a stock is picked; all adjustable.
+- Remove the hand-tuned looks (`FilmLook` cases and recipes) and their tests.
+  `EditSettings.look` keeps only imported tables (`.imported`), now shown as custom stocks;
+  `CubeLUT`, `CustomLooks` and `ColorTable` stay.
 - **Before** (press and hold): renders the Standard stock with no edits but the current crop
   and straighten (today `opened.cleared` also drops the crop).
 - Light tab: Exposure, Contrast, Highlights + Highlights · Local, Shadows + Shadows · Local,
@@ -250,7 +253,7 @@ Everything in `EditRenderer.finish` was written for Apple's finished picture. In
 **Unchanged:** crop and straighten; white balance and lens correction (in the decode); noise
 reduction itself (in the decode); mask *finding* (people, sky, greenery, water, faces: measured
 on a fixed Apple decode, which suits the models; only their geometry is used); Show Mask;
-scopes (they read the output); saving to Photos. Vignette: open decision.
+scopes (they read the output); saving to Photos; vignette (after the crop, as now).
 
 **Works, needs moving or retuning:**
 
@@ -266,7 +269,7 @@ scopes (they read the output); saving to Photos. Vignette: open decision.
 | Mask colour (warmth, saturation, hue; skin) | Start after the stock (same feel as now); try before in M9. |
 | Face Enhance | Stays after the stock (it works on what you see). Skin smoothing's thresholds are in stops of the displayed image, tuned on Apple's contrast; check them on Portra's print contrast. Eye and teeth whitening unchanged. |
 | Vibrance, Saturation | After the stock, unchanged. |
-| Looks | Removed (decision above); wanted looks come back as stocks. Imported LUTs: open decision. |
+| Looks | Removed (decision above); wanted looks come back as stocks. Imported LUTs become custom stocks: Standard, then the imported table. |
 | Grain | Stays after the stock; per-stock defaults (M7); density-driven in M8. |
 | Halation | Its threshold (72 % sRGB) means "near paper white" after a stock: works, moves before the stock in M8. |
 | Noise reduction tuning | Same filter, but more shadow noise shows: the film path brightens DR200/DR400 RAFs by their DR stops plus the stock constant, Shadows lifts further, and DR200/DR400 frames are 1–2 stops underexposed in the RAW. `NoiseTuning`'s per-ISO table should use the **effective** ISO (ISO × 2^(DR push + base exposure)). |
