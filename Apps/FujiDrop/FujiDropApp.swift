@@ -37,7 +37,7 @@ private struct DebugEditorLauncher: View {
     var body: some View {
         Group {
             if let assetID {
-                EditorView(assetID: assetID, name: "Latest RAW", reference: nil) { Self.logger.notice("\($0, privacy: .public)") }
+                EditorView(assetID: assetID, name: "Latest RAW") { Self.logger.notice("\($0, privacy: .public)") }
             } else {
                 Text(status).padding()
             }

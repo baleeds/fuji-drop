@@ -15,7 +15,6 @@ struct TuningView: View {
     @AppStorage("showGroupingDetails") private var showDetails = false
     @AppStorage(SaveFormat.key) private var saveFormat = SaveFormat.raf
     @AppStorage(SaveFormat.keepRAFKey) private var keepRAF = false
-    @AppStorage(EditorModel.filmEngineKey) private var filmEngine = false
     @State private var confirmClear = false
     @Environment(\.dismiss) private var dismiss
 
@@ -56,13 +55,6 @@ struct TuningView: View {
                     Text("Storage")
                 } footer: {
                     Text("Previews and each shot's analysis (grouping, scores, faces) are kept so reconnecting is instant. Clearing them makes everything be read and measured again. Ones unused for 30 days are removed automatically, and the total is capped at 500 MB. iOS may also clear them when storage is low.")
-                }
-                Section {
-                    Toggle("Film engine", isOn: $filmEngine)
-                } header: {
-                    Text("Developer")
-                } footer: {
-                    Text("Work in progress. New edits start on the Standard film stock (the usual look, rendered by the film engine), and the editor opens on the Stock tool. Edits made this way may open differently once the film engine is finished.")
                 }
                 Section {
                     NavigationLink("Log (\(log.count))") { LogView(log: log) }

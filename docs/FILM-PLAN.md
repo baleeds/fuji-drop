@@ -6,7 +6,7 @@ is the first step of an edit. The Light sliders change the light reaching the st
 reshape the stock's own tone curve instead of bending a finished picture. Read
 `docs/HANDOFF.md` and `docs/NOISE-PLAN.md` first.
 
-## Status: M0–M5 done (owner review on the phone pending for M4–M5); M6 next
+## Status: M0–M6 done (owner review on the phone pending for M5–M6); M7 next
 
 Proven in Python on the owner's X-T1 RAFs (`samples/`, plus five high-contrast frames kept
 outside the repo) and on CI with Core Image (`FilmPathProbeTests`). The Python is in
@@ -287,25 +287,35 @@ and `FilmTuning` (every constant), wired in `EditRenderer.filmFinish`:
 - **Not yet:** per-stock grain and halation defaults (no stock header has them until M7).
 - Gate: owner review on the phone.
 
-### M6. Saving, versions, migration
+### M6. Saving, versions, migration — done Nov 30 (owner review pending)
 
-- `EditSettings` version 9: `stock` (id), `stockAmount`, `shadowsLocal`,
-  `highlightsLocal`, `contrast`. One pipeline: version 8 and older edits decode into version 9
-  (keeping crop, straighten, white balance, noise, masks; tone sliders and looks reset) and
-  open on Standard. Their renders in Photos are untouched until re-saved. Delete the old path
-  (`ToneCurve` tone bending, `localTone` after the curve, Smart Contrast in the render,
-  `FilmLook`) and its tests.
-- An edit whose stock this app doesn't have (newer app) opens as "made in a newer Keepers",
-  as today.
-- Remove the `filmEngine` flag; new edits start on Standard.
-- **Unedited saves:** the JPEG saved with an unedited RAF (`SaveQueue` → `RAWRenderer`) moves
-  to the Standard stock and the deterministic starting exposure, so it matches what the editor
-  opens with (today it matches the camera JPEG's brightness, which can differ by up to ~0.5
-  EV). It already decodes the full RAW, so the stock adds only milliseconds. DNG-format saves
-  (`LinearRenderer`) follow when DNGs are covered (M9).
-- **Library and import thumbnails stay on the camera's embedded previews**: rendering them
-  through a stock would mean a RAW decode per photo instead of a free embedded JPEG.
-- Gate: round-trip and migration tests; owner review.
+- **One pipeline.** `EditSettings` version 9 for every edit: `stock` (no longer optional,
+  Standard by default), `stockAmount`, `shadowsLocal`, `highlightsLocal`, `contrast`; `look`
+  holds only an imported table (a custom stock). Version 8 and older decode into it
+  (`EditSettings.decode`): crop, straighten, white balance, noise, colour, effects, dehaze,
+  masks, Exposure and an imported table kept; Highlights, Shadows, Whites, Blacks, Smart
+  Contrast and built-in looks dropped; on Standard; `needsBaseExposure`, so the editor sets
+  the base exposure from the RAW (`Source.filmBaseExposure`) and says so in a note. Their
+  renders in Photos are untouched until re-saved. Version-9 film edits from the developer
+  days open as they are (`classicVersion` ignored).
+- **Deleted:** the classic finish (`ToneCurve` tone bending and its exposure shoulder, local
+  tone after the curve, Smart Contrast, the classic mask tone and People contrast curve),
+  `FilmLook` and its tests, `EditAnalysis`' histogram and peak, `RegionTones`' histogram,
+  JPEG matching in the editor (`EditRenderer.baseExposure(matching:)`). `ToneCurve` keeps
+  only the encoded range and the extended-Reinhard shoulder an imported table eases through.
+- An edit whose stock this app doesn't have opens as "made in a newer Keepers" (`decode`
+  returns nil).
+- The `filmEngine` developer setting and the Classic card are gone; new edits start on
+  Standard (`EditSettings.unedited(source)`: start exposure, tuned noise). The editor always
+  opens on the Stock tool; Before is Standard with no edits in the current crop.
+- **Unedited saves** (`SaveQueue` → `RAWRenderer.renderImage`) and compare's full-size view
+  render `EditSettings.unedited` through the Standard stock (sRGB JPEG), so they match the
+  editor; JPEG matching (`RAWRenderer.matchExposure`) stays only for merged DNGs
+  (`LinearRenderer`). Library and import thumbnails stay on the embedded previews.
+- The M2 gate now compares Standard with Apple's default render directly (what the classic
+  pipeline showed with no edits).
+- Gate: round-trip and migration tests (`EditSettingsTests.testOlderEditsMigrate`,
+  `FilmRenderTests`); owner review on the phone.
 
 ### M7. Stock library and lab layer
 
@@ -340,8 +350,6 @@ and `FilmTuning` (every constant), wired in `EditRenderer.filmFinish`:
 - Masks and faces: tone parts as gain before the stock (done in M4); try colour parts before
   vs after the stock, keep the better.
 - Performance on the phone (48³ table + log curve per frame; expected a few ms).
-- Delete the old pipeline only once no saved edits need it (probably never: keep it for
-  version ≤ 8).
 
 ## Impact on the rest of the editor
 

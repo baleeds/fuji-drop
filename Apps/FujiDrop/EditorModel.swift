@@ -23,31 +23,20 @@ final class EditorModel: ObservableObject {
         case failed(String)
     }
 
+    /// Picking the stock is an edit's first step.
     enum Tool: String, CaseIterable, Identifiable {
-        case stock = "Stock", light = "Light", color = "Color", film = "Film", masks = "Masks", noise = "Noise", crop = "Crop"
+        case stock = "Stock", light = "Light", color = "Color", masks = "Masks", noise = "Noise", crop = "Crop"
         var id: String { rawValue }
     }
-
-    /// The tools shown: with the film engine (on, or a film edit) Stock comes first and Film goes;
-    /// a classic edit without it keeps Film.
-    var tools: [Tool] {
-        filmEngine || settings.usesFilm ? [.stock, .light, .color, .masks, .noise, .crop]
-            : [.light, .color, .film, .masks, .noise, .crop]
-    }
-    /// The film engine's developer setting, read when the editor opened.
-    private var filmEngine = false
 
     @Published private(set) var phase = Phase.loading
     @Published var settings = EditSettings() {
         didSet {
             guard settings != oldValue else { return }
-            // A tool the edit no longer has (Stock on a classic edit, Film on a film edit): its
-            // counterpart.
-            if !tools.contains(tool) { tool = tool == .stock ? .film : .stock }
             pictureChanged()
         }
     }
-    @Published var tool = Tool.light {
+    @Published var tool = Tool.stock {
         didSet {
             guard tool != oldValue else { return }
             if tool == .masks { findMasks() }
@@ -100,7 +89,6 @@ final class EditorModel: ObservableObject {
     private var session: PhotoEditor.Session?
     /// Settings when opened, for Cancel's "discard changes?" and Reset.
     private(set) var opened = EditSettings()
-    private let reference: URL?
     private let folder: URL
 
     /// A slider is being dragged: approximate decode changes instead of decoding.
@@ -111,15 +99,12 @@ final class EditorModel: ObservableObject {
     /// The latest measurements, reused for the sharp zoomed-in area.
     private var analysis: EditAnalysis?
 
-    /// - Parameter reference: the camera's JPEG (cached preview), to match brightness on a
-    ///   first edit; falls back to the JPEG saved in Photos.
     /// Writes to the app's log (Settings › Log, and the console under "FujiDrop").
     private let log: (String) -> Void
 
-    init(assetID: String, name: String, reference: URL?, log: @escaping (String) -> Void) {
+    init(assetID: String, name: String, log: @escaping (String) -> Void) {
         self.assetID = assetID
         self.name = name
-        self.reference = reference
         self.log = log
         folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("Editor", isDirectory: true)
@@ -132,9 +117,6 @@ final class EditorModel: ObservableObject {
 
     var hasChanges: Bool { settings != opened }
 
-    /// Developer setting (Settings › Developer): new edits start on the Standard stock and the
-    /// editor opens on the Stock tool (`docs/FILM-PLAN.md`, until M6).
-    nonisolated static let filmEngineKey = "filmEngine"
     /// Whether the photo had an edit (from Keepers or elsewhere) when it was opened.
     private(set) var wasEdited = false
 
@@ -142,78 +124,47 @@ final class EditorModel: ObservableObject {
         do {
             let session = try await PhotoEditor.open(assetID: assetID, into: folder)
             self.session = session
-            let raw = session.raw, referenceURL = reference
-            let engine = UserDefaults.standard.bool(forKey: Self.filmEngineKey)
-            filmEngine = engine
-            let ready = await Background.raw { () -> Result<(EditRenderer.Source, Double?, Bool), Error> in
+            let raw = session.raw
+            let source = try await Background.raw { () -> Result<EditRenderer.Source, Error> in
                 Result {
                     // Warm the film stocks here, off the main thread, before the Stock tool lists them.
-                    if engine || session.settings?.usesFilm == true { _ = StockLibrary.all }
-                    let source = try EditRenderer.Source(url: raw)
-                    // A first edit with the film engine on starts on Standard (if it loaded), at an
-                    // exposure from metadata.
-                    if engine, session.settings == nil, StockLibrary.standard != nil { return (source, source.filmBaseExposure, true) }
-                    // Measured for a first edit, and for one made on a removed burst stack.
-                    guard session.settings?.madeOnStack ?? true else { return (source, nil, false) }
-                    let cg = referenceURL.flatMap { ImageLoading.thumbnail(at: $0, maxPixelSize: 256) }
-                        ?? Self.photosJPEG(session.asset)
-                    return (source, cg.map { EditRenderer.baseExposure(source, matching: $0) }, false)
+                    _ = StockLibrary.all
+                    return try EditRenderer.Source(url: raw)
                 }
-            }
-            let (source, base, film) = try ready.get()
+            }.get()
             self.source = source
             cropPortrait = source.size.height > source.size.width
-            var start = session.settings ?? EditSettings()
-            if session.settings == nil {
-                if let base { start.baseExposure = base }
-                start.noise = source.tunedNoise
-                if film { start.stock = StockLibrary.standardID }
+            var start = session.settings ?? .unedited(source)
+            var notes: [String] = []
+            if session.hasOtherEdit { notes.append("Edited in Photos: saving replaces that edit.") }
+            if session.hasNewerEdit { notes.append("Edited in a newer Keepers: saving here replaces that edit.") }
+            if start.needsBaseExposure {
+                // Made before the film stocks: it opens on Standard, at the exposure a new edit
+                // starts at (plus its own Exposure).
+                start.baseExposure = source.filmBaseExposure
+                start.needsBaseExposure = false
+                notes.append("Made before film stocks: it opens on Standard, and Highlights, Shadows, Whites, Blacks and looks start again. Your saved photo stays as it is until you save.")
             }
-            let madeOnStack = start.madeOnStack
-            if madeOnStack {
-                // Brightness, white balance and noise were set for the stack's DNG: start them
-                // again for the RAF, keeping the other sliders.
-                if let base { start.baseExposure = base }
+            if start.madeOnStack {
+                // White balance and noise were set for the stack's DNG: start them again for the
+                // RAF, keeping the other sliders.
                 start.temperature = nil
                 start.tint = nil
                 start.noise = source.tunedNoise
                 start.madeOnStack = false
+                notes.append("This edit was made on a burst stack, which Keepers no longer keeps: white balance and noise start again from the single photo.")
             }
             opened = start
             wasEdited = session.settings != nil || session.hasOtherEdit || session.hasNewerEdit
-            if session.hasOtherEdit { message = "Edited in Photos: saving replaces that edit." }
-            if session.hasNewerEdit { message = "Edited in a newer Keepers: saving here replaces that edit." }
-            if madeOnStack {
-                message = (message.map { $0 + " " } ?? "")
-                    + "This edit was made on a burst stack, which Keepers no longer keeps: brightness, white balance and noise start again from the single photo."
-            }
+            message = notes.isEmpty ? nil : notes.joined(separator: " ")
             aspect = Self.aspect(of: start.crop, imageSize: source.size, portrait: &cropPortrait)
             phase = .ready
             settings = start
-            // Picking the stock is an edit's first step.
-            tool = tools.first ?? .light
             if start.needsMasks { findMasks() }
             requestRender()
         } catch {
             phase = .failed(error.localizedDescription)
         }
-    }
-
-    /// The JPEG saved alongside the RAW, small, for brightness matching. Blocking.
-    nonisolated private static func photosJPEG(_ asset: PHAsset) -> CGImage? {
-        guard let photo = PHAssetResource.assetResources(for: asset).first(where: { $0.type == .photo }) else { return nil }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).jpg")
-        defer { try? FileManager.default.removeItem(at: url) }
-        let done = DispatchSemaphore(value: 0)
-        nonisolated(unsafe) var ok = false
-        let options = PHAssetResourceRequestOptions()
-        options.isNetworkAccessAllowed = true
-        PHAssetResourceManager.default().writeData(for: photo, toFile: url, options: options) { error in
-            ok = error == nil
-            done.signal()
-        }
-        done.wait()
-        return ok ? ImageLoading.thumbnail(at: url, maxPixelSize: 256) : nil
     }
 
     // MARK: Editing
@@ -259,15 +210,10 @@ final class EditorModel: ObservableObject {
 
     // MARK: Film
 
-    /// Imported `.cube` tables: looks (Film tool) and custom stocks (Stock tool).
+    /// Imported `.cube` tables: custom stocks.
     @Published private(set) var customLooks: [CustomLookRef] = CustomLooks.shared.list()
 
-    /// Imports a `.cube` file (from the file picker) and uses it as a look (classic edits).
-    func importLook(from url: URL) {
-        if let ref = importCube(url) { settings.look = .imported(ref) }
-    }
-
-    /// Imports a `.cube` file and uses it as a custom stock (film edits).
+    /// Imports a `.cube` file (from the file picker) and uses it as a custom stock.
     func importStock(from url: URL) {
         if let ref = importCube(url) { settings = StockChoice.custom(ref).applied(to: settings) }
     }
@@ -290,7 +236,7 @@ final class EditorModel: ObservableObject {
     func removeLook(_ ref: CustomLookRef) {
         CustomLooks.shared.remove(ref.id)
         customLooksChanged()
-        if settings.look == .imported(ref) { settings.look = nil }
+        if settings.look == ref { settings.look = nil }
     }
 
     private func customLooksChanged() {
@@ -343,7 +289,7 @@ final class EditorModel: ObservableObject {
 
     /// The edit uses an imported look this device doesn't have (removed, or imported elsewhere).
     var customLookMissing: Bool {
-        guard case .imported(let ref) = settings.look else { return false }
+        guard let ref = settings.look else { return false }
         return !customLooks.contains(ref)
     }
 
@@ -517,8 +463,8 @@ final class EditorModel: ObservableObject {
     private func renderLoop() async {
         while pending, let source {
             pending = false
-            // Before: a film edit shows Standard with no edits, in its current crop.
-            var s = showingOriginal ? (settings.usesFilm ? settings.before : opened.cleared) : settings
+            // Before: Standard with no edits, in the current crop.
+            var s = showingOriginal ? settings.before : settings
             if tool == .crop { s.crop = .full }
             let allowDecode = !dragging
             let zoom = scopeZoom

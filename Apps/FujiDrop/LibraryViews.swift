@@ -287,7 +287,7 @@ struct LibraryViewer: View {
             Text("It stays in Photos. Next time its card is plugged in, it shows as not saved.")
         }
         .fullScreenCover(item: $editing) { ref in
-            EditorView(assetID: ref.assetID, name: ref.name, reference: nil) { library.model.camera.record($0) }
+            EditorView(assetID: ref.assetID, name: ref.name) { library.model.camera.record($0) }
         }
         // The last photo of the moment went: nothing left to show.
         .onChange(of: frames.isEmpty) { if frames.isEmpty { dismiss() } }

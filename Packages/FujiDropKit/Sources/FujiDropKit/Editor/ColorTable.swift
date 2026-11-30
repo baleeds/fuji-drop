@@ -2,8 +2,8 @@ import CoreImage
 import CoreImage.CIFilterBuiltins
 import Foundation
 
-/// A full-strength 3D colour table, as every look is one (built in, `FilmLook`; imported,
-/// `CubeLUT`), applied faded in by an amount after a film-like highlight shoulder.
+/// A full-strength 3D colour table (an imported `.cube`, `CubeLUT`: a custom stock's), applied
+/// faded in by an amount after a film-like highlight shoulder.
 ///
 /// The table is built once and never changes with the amount: trilinear interpolation is linear
 /// in the table's values, so fading the table toward the identity gives exactly what mixing the

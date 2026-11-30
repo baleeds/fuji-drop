@@ -5,7 +5,7 @@ import XCTest
 
 /// Film engine M2 (`docs/FILM-PLAN.md`): a film edit (`EditSettings.stock` set) decodes linear and
 /// renders through its stock; the editor's preview, its sharp zoomed-in area and the saved HEIC
-/// agree. On a synthetic linear DNG, so it runs on CI. (The Standard-vs-classic gate needs the
+/// agree. On a synthetic linear DNG, so it runs on CI. (The Standard-vs-Apple gate needs the
 /// sample RAFs: `FilmPathProbeTests`.)
 final class FilmRenderTests: XCTestCase {
     /// Three bands (deep shadow, mid-tone, bright) of a warm colour.
@@ -50,7 +50,7 @@ final class FilmRenderTests: XCTestCase {
 
     func testFilmEditDecodesLinear() throws {
         let src = try fixture()
-        let film = portra, classic = EditSettings()
+        let film = portra
         let decoded = try EditRenderer.decode(src, settings: film)
         let linear = try EditRenderer.decodeLinear(src, settings: film)
         assertClose(thirds(decoded), thirds(linear), relative: 1e-4, "film decode is the linear one")
@@ -58,13 +58,10 @@ final class FilmRenderTests: XCTestCase {
         let y = thirds(decoded).map { SRGB.luma(Double($0.x), Double($0.y), Double($0.z)) }
         XCTAssertEqual(y[1] / y[0], 10, accuracy: 0.3)
         XCTAssertEqual(y[2] / y[1], 6, accuracy: 0.2)
-        XCTAssertFalse(film.sameDecode(as: classic), "the pipelines decode differently")
-        var standard = classic
-        standard.stock = StockLibrary.standardID
-        XCTAssertFalse(standard.sameDecode(as: classic))
+        let standard = EditSettings()
         XCTAssertTrue(standard.sameDecode(as: { var s = standard; s.stock = "portra400"; return s }()),
                       "switching stock keeps the decode")
-        XCTAssertFalse(EditAnalysis.isNeeded(for: film), "nothing in a film edit needs it yet but dehaze")
+        XCTAssertFalse(EditAnalysis.isNeeded(for: film), "no dehaze, Highlights or Shadows")
     }
 
     /// Intensity 0 is Standard; 1 is the stock alone; an unknown stock renders as Standard.
@@ -142,36 +139,12 @@ final class FilmRenderTests: XCTestCase {
         XCTAssertEqual(back, s)
         XCTAssertEqual(back.stock, "portra400")
         XCTAssertEqual(back.stockAmount, 0.6)
-        XCTAssertNil(EditSettings.decode(Data(#"{"version":8}"#.utf8))?.stock, "older edits are classic")
-        XCTAssertEqual(EditSettings.decode(Data(#"{"version":8,"stock":"standard"}"#.utf8))?.stockAmount, 1)
-        XCTAssertEqual(s.cleared.stock, StockLibrary.standardID, "a film edit clears to Standard")
+        XCTAssertEqual(s.cleared.stock, StockLibrary.standardID, "Reset goes to Standard")
         XCTAssertEqual(s.cleared.stockAmount, 1)
-        XCTAssertNil(EditSettings().cleared.stock, "a classic edit stays classic")
-    }
-
-    /// Film edits save as version 9, which apps before the film engine (version 8) refuse as
-    /// "newer" instead of opening as classic and dropping the stock; classic edits stay 8.
-    func testFilmEditsSaveAsVersion9() throws {
-        func savedVersion(_ s: EditSettings) throws -> Int? {
-            try (JSONSerialization.jsonObject(with: s.encoded()) as? [String: Any])?["version"] as? Int
-        }
-        XCTAssertEqual(try savedVersion(portra), EditSettings.filmVersion)
-        XCTAssertEqual(try savedVersion(EditSettings()), EditSettings.currentVersion)
-        var back = try XCTUnwrap(EditSettings.decode(try portra.encoded()))
-        XCTAssertEqual(back.stock, "portra400")
-        back.stock = nil
-        XCTAssertEqual(try savedVersion(back), EditSettings.currentVersion, "back to Classic: version 8 again")
-        XCTAssertNil(EditSettings.decode(Data(#"{"version":9}"#.utf8)), "a version-9 edit without a stock isn't ours yet")
-        // An old edit keeps its version through a film round trip: back on Classic it renders as it did.
-        var old = try XCTUnwrap(EditSettings.decode(Data(#"{"version":4,"peopleContrast":0.5}"#.utf8)))
-        XCTAssertEqual(old.version, 4)
-        old.stock = "portra400"
-        var reopened = try XCTUnwrap(EditSettings.decode(try old.encoded()))
-        XCTAssertEqual(reopened.version, 4)
-        XCTAssertEqual(try savedVersion(old), EditSettings.filmVersion)
-        reopened.stock = nil
-        XCTAssertFalse(reopened.usesSmartMaskContrast, "the old mask contrast, as before")
-        XCTAssertEqual(EditSettings.decode(try reopened.encoded())?.version, 4)
+        XCTAssertEqual(EditSettings().stock, StockLibrary.standardID, "a new edit is on Standard")
+        let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: s.encoded()) as? [String: Any])
+        XCTAssertEqual(saved["version"] as? Int, 9)
+        XCTAssertNil(saved["classicVersion"])
     }
 
     /// Standard takes Core Image's black offset off the light, scaled by the decode's exposure,

@@ -299,16 +299,12 @@ final class SaveQueue: ObservableObject {
             if UserDefaults.standard.bool(forKey: SaveFormat.keepRAFKey) { await keepOriginal(rafLink, size: shot.size) }
             (jpeg, raw, format) = (output.jpeg, output.dng, .dng)
         } else {
-            // The RAF, with a full-size JPEG from Apple's RAW engine, reusing compare's decode if
-            // any. Either way the brightness matches the camera's own JPEG (see RAWRenderer).
+            // The RAF, with a full-size JPEG as the editor opens it (Standard stock, see
+            // RAWRenderer), reusing compare's render if any.
             let rafLink = try local(cached)
             let decoded = PreviewImageLoader.shared.cachedFullResolution(raw: cached)?.cgImage
-            let preview = shot.previewURL
             jpeg = try await Background.raw { () -> Result<URL, Error> in
-                Result {
-                    let reference = decoded == nil ? preview.flatMap { ImageLoading.thumbnail(at: $0, maxPixelSize: 256) } : nil
-                    return try RAWRenderer.renderJPEG(from: rafLink, image: decoded, matching: reference, into: folder)
-                }
+                Result { try RAWRenderer.renderJPEG(from: rafLink, image: decoded, into: folder) }
             }.get()
             (raw, format) = (rafLink, .raf)
         }

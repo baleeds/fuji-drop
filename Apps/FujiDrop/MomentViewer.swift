@@ -91,7 +91,7 @@ struct MomentViewer: View {
             .presentationDetents([.height(330)])
         }
         .fullScreenCover(item: $editing) { ref in
-            EditorView(assetID: ref.assetID, name: ref.name, reference: ref.reference) { model.camera.record($0) }
+            EditorView(assetID: ref.assetID, name: ref.name) { model.camera.record($0) }
         }
         .background(.black)
         .navigationTitle(title(ids, shown: shown, other: other))
@@ -374,7 +374,7 @@ private struct ViewerPane: View {
                 if !Task.isCancelled { full = .failed }
                 return
             }
-            let fullImage = await PreviewImageLoader.shared.loadFullResolution(raw: raw, reference: shot.previewURL)
+            let fullImage = await PreviewImageLoader.shared.loadFullResolution(raw: raw)
             guard !Task.isCancelled else { return }
             if let fullImage {
                 image = fullImage

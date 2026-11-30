@@ -8,8 +8,8 @@ import XCTest
 ///
 /// - `testDecodeLinearMatchesRawValues`: the M1 gate, `EditRenderer.decodeLinear` against the
 ///   raw sensor values.
-/// - `testStandardStockMatchesClassicRender`: the M2 gate, a film edit on the Standard stock
-///   against the classic render of the same edit.
+/// - `testStandardStockMatchesClassicRender`: the M2 gate, the Standard stock against Apple's
+///   default render (the classic pipeline with no edits).
 /// - `testStartingExposureMatchesCameraJPEG`: the M3 gate, each stock's exposure constant plus
 ///   the frame's DR stops against the exposure that matches the camera's JPEG.
 /// - `testAppleLinearDecodeMatchesLibRaw`: the planning probe, kept for its tables (prints;
@@ -220,33 +220,37 @@ final class FilmPathProbeTests: XCTestCase {
         if measured == 0 { throw XCTSkip("No sample RAF could be compared with its raw values.") }
     }
 
-    /// Film engine M2 gate: a new edit on the Standard stock looks as it did before the film
-    /// engine. Each RAF opened as the editor opens it today (base exposure matched to the camera's
-    /// JPEG, tuned noise reduction), rendered by the classic path and by the film path on
-    /// Standard, as opened and opened a stop brighter (Standard's black offset follows the decode's
-    /// exposure, as Core Image's does; the base exposure, not the slider, so the classic path's
-    /// exposure shoulder stays out of it); ΔE2000 per pixel (display sRGB, ~1000 px) under 3 on
-    /// average.
+    /// Film engine M2 gate: an edit on the Standard stock looks as edits did before the film
+    /// engine: Apple's default RAW render (what the classic pipeline showed with no edits). Each
+    /// RAF at the exposure that matches the camera's JPEG, with tuned noise reduction, as Apple
+    /// renders it and through Standard, as opened and a stop brighter (Standard's black offset
+    /// follows the decode's exposure, as Core Image's does); ΔE2000 per pixel (display sRGB,
+    /// ~1000 px) under 3 on average.
     func testStandardStockMatchesClassicRender() throws {
         let urls = Self.rafs
         guard !urls.isEmpty else { throw XCTSkip("No RAFs in samples/ and FUJIDROP_TEST_RAF unset.") }
         var report = "FILM M2 Standard vs classic render (ΔE2000, display sRGB)\n    file          base EV  +EV | mean | p95\n"
         for url in urls { for brighter in [0.0, 1.0] {
             let source = try EditRenderer.Source(url: url)
-            var classic = EditSettings()
-            classic.noise = source.tunedNoise
+            var film = EditSettings()
+            film.noise = source.tunedNoise
             let jpeg = try XCTUnwrap(ImageLoading.embeddedJPEG(inRAF: url, maxPixelSize: 256), "\(url.lastPathComponent): no embedded JPEG")
-            classic.baseExposure = EditRenderer.baseExposure(source, matching: jpeg)
-            classic.baseExposure += brighter
-            var film = classic
-            film.stock = StockLibrary.standardID
+            let match = try XCTUnwrap(CIRAWFilter(imageURL: url))
+            match.extendedDynamicRangeAmount = 1
+            film.baseExposure = Double(RAWRenderer.matchExposure(match, to: jpeg, passes: 3)) + brighter
             let scale = source.scale(forLongEdge: 1000)
-            let a = try Self.displaySRGB(EditRenderer.render(source, settings: classic, scale: scale))
+            // Apple's render: the same decode with its tone steps at their defaults.
+            let apple = try XCTUnwrap(CIRAWFilter(imageURL: url))
+            apple.scaleFactor = Float(scale)
+            apple.extendedDynamicRangeAmount = 1
+            apple.exposure = Float(film.baseExposure)
+            if let n = film.noise { apple.apply(n) }
+            let a = try Self.displaySRGB(XCTUnwrap(apple.outputImage))
             let b = try Self.displaySRGB(EditRenderer.render(source, settings: film, scale: scale))
             XCTAssertEqual(a.count, b.count)
             let errors = stride(from: 0, to: min(a.count, b.count), by: 3).map { ColourMaths.deltaE2000(a[$0], b[$0]) }
             let mean = errors.reduce(0, +) / Double(errors.count)
-            report += String(format: "    %@  %+.2f  %+.0f  | %.2f | %.2f\n", url.lastPathComponent, classic.baseExposure,
+            report += String(format: "    %@  %+.2f  %+.0f  | %.2f | %.2f\n", url.lastPathComponent, film.baseExposure,
                              brighter, mean, Double(percentile(errors.map(Float.init), 0.95)))
             XCTAssertLessThan(mean, 3, "\(url.lastPathComponent), \(brighter) EV brighter")
         } }

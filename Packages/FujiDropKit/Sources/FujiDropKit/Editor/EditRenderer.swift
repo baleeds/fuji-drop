@@ -4,19 +4,15 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-/// Renders an `EditSettings` from a RAW file (RAF, or one of our DNGs) with Apple's RAW
-/// pipeline, the same way for the live preview and the saved photo:
+/// Renders an `EditSettings` from a RAW file (RAF, or one of our DNGs) through its film stock
+/// (`docs/FILM-PLAN.md`), the same way for the live preview and the saved photo:
 ///
-/// 1. RAW decode (`CIRAWFilter`): exposure, white balance and (RAFs) noise reduction and
-///    sharpening, highlight headroom kept (`extendedDynamicRangeAmount = 1`; below white it
-///    matches Apple's default render).
-/// 2. `finish`: dehaze, tone curve, local highlights/shadows, scene masks (sky, greenery,
-///    water, people, skin), smart contrast, film look, colour, halation, grain, straighten, crop, vignette. Global, or driven by maps
-///    measured at a fixed size (`EditAnalysis`, `EditMasks`), so the 1500 px preview and the
-///    16 MP output match.
-///
-/// A film edit (`EditSettings.stock` set; `docs/FILM-PLAN.md`) decodes scene-linear instead and
-/// finishes through its film stock (`filmFinish`).
+/// 1. RAW decode (`CIRAWFilter`), scene-linear (`decode`): exposure, white balance and (RAFs)
+///    noise reduction and sharpening, Apple's tone steps off, highlight headroom kept.
+/// 2. `finish`: dehaze, Highlights/Shadows and the masks' tone on the light, the stock,
+///    Whites/Blacks, the masks' colour, Face Enhance, colour, halation, grain, straighten,
+///    crop, vignette. Global, or driven by maps measured at a fixed size (`EditAnalysis`,
+///    `EditMasks`), so the 1500 px preview and the 16 MP output match.
 ///
 /// Decoding takes ~50 ms at screen size on an iPhone 16 and the rest 2–4 ms (spike check 5),
 /// so the editor decodes once and reruns `finish` per slider change, approximating exposure and
@@ -96,14 +92,11 @@ extension EditRenderer.Source {
 extension EditRenderer {
     // MARK: Pipeline
 
-    /// Step 1: the RAW decode at `scale` (1 = full resolution): Apple's render, or for a film
-    /// edit the linear decode (`decodeLinear`). Everything that measures a decode (the editor's
-    /// preview, `EditAnalysis`) goes through here, so it measures what the render uses.
+    /// Step 1: the RAW decode at `scale` (1 = full resolution), linear (`decodeLinear`).
+    /// Everything that measures a decode (the editor's preview, `EditAnalysis`) goes through
+    /// here, so it measures what the render uses.
     public static func decode(_ source: Source, settings: EditSettings, scale: Double = 1) throws -> CIImage {
-        if settings.usesFilm { return try decodeLinear(source, settings: settings, scale: scale) }
-        let f = try rawFilter(source, settings: settings, scale: scale)
-        guard let image = f.outputImage else { throw RenderError.cannotDecode(source.url.lastPathComponent) }
-        return image
+        try decodeLinear(source, settings: settings, scale: scale)
     }
 
     /// `CIRAWFilter` for `source` with the edit's exposure, white balance and noise reduction,
@@ -119,9 +112,9 @@ extension EditRenderer {
         return f
     }
 
-    /// The film engine's RAW decode (`docs/FILM-PLAN.md`): scene-linear light, as `decode`
-    /// (white balance, noise reduction, exposure, headroom) but with every Apple tone step off,
-    /// so the film stock does all the tone mapping:
+    /// The film engine's RAW decode (`docs/FILM-PLAN.md`): scene-linear light (white balance,
+    /// noise reduction, exposure, headroom) with every Apple tone step off, so the film stock
+    /// does all the tone mapping:
     /// - `boostAmount 0`: no global tone curve;
     /// - `localToneMapAmount 0`: no local tone mapping;
     /// - `shadowBias 0`: no extra black subtracted. Core Image's default (3 on X-T1 RAFs)
@@ -159,52 +152,20 @@ extension EditRenderer {
         return image
     }
 
-    /// Step 2: dehaze, tone (global curve, local highlights/shadows, smart contrast), masks,
-    /// colour and geometry. `analysis` (from `EditAnalysis.analyze`) is needed for smart
-    /// contrast, dehaze, local tone and the exposure shoulder's white point, `masks` for the
-    /// Masks tool; without them those are skipped.
+    /// Step 2 (`filmFinish`): `analysis` (from `EditAnalysis.analyze`) is needed for dehaze and
+    /// the local part of Highlights and Shadows, `masks` for the Masks tool and Face Enhance;
+    /// without them those are skipped.
     public static func finish(_ decoded: CIImage, settings s: EditSettings, analysis: EditAnalysis? = nil,
                               masks: EditMasks? = nil) -> CIImage {
         finishWithGuide(decoded, settings: s, analysis: analysis, masks: masks).picture
     }
 
     /// `finish`, and what the masks were laid over (Show Mask lays its tint over the same, so it
-    /// lines up with what the masks change): the decode, or for a film edit its light
-    /// sRGB-encoded (kept as an intermediate when `keepGuide`).
+    /// lines up with what the masks change): the light sRGB-encoded (kept as an intermediate
+    /// when `keepGuide`).
     public static func finishWithGuide(_ decoded: CIImage, settings s: EditSettings, analysis: EditAnalysis? = nil,
                                        masks: EditMasks? = nil, keepGuide: Bool = false) -> (picture: CIImage, guide: CIImage) {
-        if s.usesFilm { return filmFinish(decoded, settings: s, analysis: analysis, masks: masks, keepGuide: keepGuide) }
-        return (classicFinish(decoded, settings: s, analysis: analysis, masks: masks), decoded)
-    }
-
-    static func classicFinish(_ decoded: CIImage, settings s: EditSettings, analysis: EditAnalysis?, masks: EditMasks?) -> CIImage {
-        var image = decoded
-        if let analysis, abs(s.dehaze) > 0.001 {
-            image = dehaze(image, amount: s.dehaze, analysis: analysis)
-        }
-        // The guide for laying the small maps over the image: before the tone changes.
-        let guide = image
-        let curve = ToneCurve(s, peak: analysis?.peak)
-        if !curve.isIdentity {
-            image = applyCurve(curve.samples(), to: image)
-        }
-        if let analysis, s.usesLocalTone, abs(s.highlights) > 0.001 || abs(s.shadows) > 0.001 {
-            image = localTone(image, guide: guide, global: curve, highlights: s.highlights, shadows: s.shadows,
-                              analysis: analysis)
-        }
-        image = masksAndFaces(image, guide: guide, settings: s, curve: curve, masks: masks)
-        if let analysis, s.smartContrast > 0.001 {
-            image = applyCurve(analysis.smartContrastSamples(amount: s.smartContrast, tone: curve), to: image)
-        }
-        // After tone and masks (the look styles the finished tones), before Vibrance and
-        // Saturation (so those still adjust the look's colour).
-        let lookTable = s.lookAmount > 0.001 ? s.look?.table : nil
-        if let lookTable {
-            // Where the brightest value present lands after the tone curve, for the look's shoulder.
-            let white = curve.value(at: SRGB.encode(ToneCurve.estimatedPeak(analysis?.peak, exposure: s.exposure)))
-            image = lookTable.apply(to: image, amount: s.lookAmount, white: white)
-        }
-        return colourAndEffects(image, settings: s, monochrome: lookTable?.isMonochrome ?? false)
+        filmFinish(decoded, settings: s, analysis: analysis, masks: masks, keepGuide: keepGuide)
     }
 
     /// The film engine's step 2 (`docs/FILM-PLAN.md`): `decoded` is scene-linear light with the
@@ -212,8 +173,7 @@ extension EditRenderer {
     /// exposure and contrast (`FilmLight`), so they move light along the stock's curve. Then the
     /// stock with Contrast, mixed with Standard by Intensity; Whites and Blacks as paper levels;
     /// an imported table for a custom stock (`StockChoice.custom`); the masks' colour and Face
-    /// Enhance on the picture; colour, effects and geometry as in the classic path. Smart
-    /// Contrast and the built-in looks don't apply.
+    /// Enhance on the picture; colour, effects and geometry.
     ///
     /// The maps (local tone, masks, faces) are laid over the light sRGB-encoded, the guide:
     /// display-like contrast, as `upsample`'s edge test expects (linear light has almost none in
@@ -229,7 +189,7 @@ extension EditRenderer {
         if keepGuide || s.needsMasks || (localTone && analysis != nil) { guide = guide.insertingIntermediate() }
 
         let standard = StockLibrary.standard
-        guard let stock = s.stock.flatMap(StockLibrary.stock) ?? standard else {
+        guard let stock = StockLibrary.stock(s.stock) ?? standard else {
             assertionFailure("No Standard stock: the bundled stocks didn't load")
             return (light, guide)
         }
@@ -252,7 +212,7 @@ extension EditRenderer {
         // A custom stock: Standard, then the imported table (made for a finished Rec.709/sRGB
         // picture) faded in by Intensity, its shoulder meeting white at Standard's brightest.
         var monochrome = false
-        if case .imported = s.look, let table = s.look?.table {
+        if let ref = s.look, let table = CustomLooks.shared.lut(ref.id)?.table {
             picture = table.apply(to: picture, amount: s.lookAmount, white: StockLibrary.standardWhite)
             monochrome = table.isMonochrome
         }
@@ -288,30 +248,7 @@ extension EditRenderer {
         return linear * pow(2, s.exposure)
     }
 
-    /// Masks (tone only with `curve`) and Face Enhance: the classic path's.
-    static func masksAndFaces(_ image: CIImage, guide: CIImage, settings s: EditSettings, curve: ToneCurve,
-                              masks: EditMasks?) -> CIImage {
-        var image = image
-        if let masks, s.usesMasks {
-            image = maskAdjust(image, layers: MaskLayers(masks: masks, guide: guide), settings: s, regions: s.masksInUse) { image, region, a in
-                var adjusted = image
-                if region.hasTone, a.usesTone {
-                    adjusted = tone(adjusted, exposure: a.exposure, contrast: a.contrast,
-                                    tones: masks.tones(region), settings: s, curve: curve)
-                }
-                if region.hasColour, a.usesColour {
-                    adjusted = colour(adjusted, warmth: a.warmth, saturation: a.saturation, hue: a.hue)
-                }
-                return adjusted
-            }
-        }
-        if let faces = masks?.faces, s.usesFaces {
-            image = faceEnhance(image, guide: guide, skin: s.faceSkin, eyes: s.faceEyes, mouth: s.faceMouth, faces: faces)
-        }
-        return image
-    }
-
-    /// Vibrance, Saturation, halation, grain, straighten and crop, vignette: the end of both paths.
+    /// Vibrance, Saturation, halation, grain, straighten and crop, vignette.
     static func colourAndEffects(_ image: CIImage, settings s: EditSettings, monochrome: Bool) -> CIImage {
         var image = image
         if abs(s.vibrance) > 0.001 {
@@ -415,31 +352,6 @@ extension EditRenderer {
     /// A region's mask at `guide`'s size (for Show Mask). Nil if the region wasn't found.
     public static func maskImage(_ region: MaskRegion, masks: EditMasks, guide: CIImage) -> CIImage? {
         MaskLayers(masks: masks, guide: guide).mask(region)
-    }
-
-    /// The classic path's mask tone: exposure, then contrast from the region's own tones (`tones`, from the fixed decode),
-    /// carried through this edit's exposure and tone curve and then the region's exposure
-    /// (applied after the curve, so it moves them in linear light).
-    ///
-    /// Raising contrast is Smart Contrast on the region's histogram (version 5 and later): the
-    /// tones crowded together in it spread apart, whatever range they sit in. Lowering it (and
-    /// raising it in earlier edits) bends an S-curve around the region's mid-tone.
-    static func tone(_ image: CIImage, exposure: Double, contrast: Double, tones: RegionTones,
-                     settings s: EditSettings, curve: ToneCurve) -> CIImage {
-        var adjusted = image
-        if abs(exposure) > 0.001 {
-            adjusted = adjusted.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: exposure])
-        }
-        guard abs(contrast) > 0.001 else { return adjusted }
-        // A fixed-decode tone to where it is now.
-        func now(_ v: Double) -> Double {
-            let mid = curve.value(at: SRGB.encode(SRGB.decode(v) * pow(2, s.exposure)))
-            return SRGB.encode(SRGB.decode(mid) * pow(2, exposure))
-        }
-        let samples = contrast > 0 && s.usesSmartMaskContrast
-            ? EditAnalysis.smartContrastSamples(histogram: tones.histogram, over: 1, amount: contrast, map: now)
-            : PeopleMask.contrastSamples(amount: contrast, pivot: now(tones.midtone))
-        return applyCurve(samples, to: adjusted)
     }
 
     /// Warmth, saturation and hue, −1…1 each.
@@ -623,25 +535,6 @@ extension EditRenderer {
         ]).premultiplyingAlpha()
     }
 
-    /// Local highlights/shadows: each region's brightness (the analysis base layer, after the
-    /// global curve) sets a gain (`ToneCurve.localStops`), and all its pixels are scaled by it,
-    /// so detail within a region keeps its contrast.
-    static func localTone(_ image: CIImage, guide: CIImage, global: ToneCurve, highlights: Double, shadows: Double,
-                          analysis: EditAnalysis) -> CIImage {
-        let base = upsample(analysis.base, guide: guide)
-        // Gain as a function of the (pre-curve) base, sampled in sRGB-encoded terms so the
-        // shadows get enough samples; the curve filter decodes its output back to linear, so
-        // each sample is the encoded gain.
-        let samples = curveSamples { v in
-            let toned = max(global.value(at: v), 0)
-            let gain = pow(2, ToneCurve.localStops(highlights: highlights, shadows: shadows, at: toned))
-            return SRGB.encode(min(max(gain, 0.25), 4))
-        }
-        let gainMap = applyCurve(samples, to: base)
-        return gainMap.applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: image])
-            .cropped(to: image.extent).settingAlphaOne(in: image.extent)
-    }
-
     /// Straighten, then crop.
     public static func geometry(_ image: CIImage, settings s: EditSettings) -> CIImage {
         var image = image
@@ -702,16 +595,6 @@ extension EditRenderer {
     }
 
     // MARK: Helpers
-
-    /// Stops that make Apple's render as bright as the camera's JPEG (`reference`, any size),
-    /// for `EditSettings.baseExposure` when an edit is first opened.
-    public static func baseExposure(_ source: Source, matching reference: CGImage) -> Double {
-        guard let f = CIRAWFilter(imageURL: source.url) else { return 0 }
-        f.extendedDynamicRangeAmount = 1
-        // Draft decoding measures our own DNGs (merged HDR) differently; it's fine for RAF.
-        let draft = source.url.pathExtension.lowercased() != "dng"
-        return Double(RAWRenderer.matchExposure(f, to: reference, passes: 3, draft: draft))
-    }
 
     /// White balance that makes the area around `point` (normalized, top-left origin, in the
     /// decoded image before straighten/crop) neutral grey.

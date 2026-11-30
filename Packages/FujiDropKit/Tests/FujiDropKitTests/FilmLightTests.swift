@@ -126,17 +126,17 @@ final class FilmLightTests: XCTestCase {
     /// with the imported table; Intensity is the stock's mix, or the table's amount.
     func testStockChoices() throws {
         var s = standard
-        s.look = .film(.chrome)
+        s.look = CustomLookRef(id: "abc", name: "Teal")
         let portra = StockChoice.stock("portra400").applied(to: s)
         XCTAssertEqual(portra.stock, "portra400")
-        XCTAssertNil(portra.look, "built-in looks never go with a stock")
+        XCTAssertNil(portra.look, "a bundled stock leaves the custom one")
         XCTAssertEqual(StockChoice(portra), .stock("portra400"))
         let ref = CustomLookRef(id: "abc", name: "Teal")
         let custom = StockChoice.custom(ref).applied(to: portra)
         XCTAssertEqual(custom.stock, StockLibrary.standardID)
-        XCTAssertEqual(custom.look, .imported(ref))
+        XCTAssertEqual(custom.look, ref)
         XCTAssertEqual(StockChoice(custom), .custom(ref))
-        XCTAssertNil(StockChoice(EditSettings()), "a classic edit")
+        XCTAssertEqual(StockChoice(EditSettings()), .stock(StockLibrary.standardID))
         XCTAssertNil(StockChoice.stock(StockLibrary.standardID).intensity)
         XCTAssertEqual(StockChoice.stock("portra400").intensity, \EditSettings.stockAmount)
         XCTAssertEqual(StockChoice.custom(ref).intensity, \EditSettings.lookAmount)
@@ -159,8 +159,5 @@ final class FilmLightTests: XCTestCase {
         XCTAssertEqual(before.shadows, 0)
         XCTAssertEqual(before.crop, s.crop)
         XCTAssertEqual(before.straighten, 3)
-        var classic = EditSettings()
-        classic.crop = s.crop
-        XCTAssertEqual(classic.before.crop, .full, "a classic edit's Before is as it was")
     }
 }

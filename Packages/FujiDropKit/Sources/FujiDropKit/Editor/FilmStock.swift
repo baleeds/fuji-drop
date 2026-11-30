@@ -62,6 +62,15 @@ public struct FilmStock: Sendable, Identifiable {
         public let blackOffset: Double?
         /// Points along each side of the table.
         public let size: Int
+        /// The grain and halation a stock starts with when picked (all adjustable); nil: none
+        /// (Standard).
+        public let effects: Effects?
+
+        public struct Effects: Decodable, Equatable, Sendable {
+            public let grain: Double
+            public let grainSize: Double
+            public let halation: Double
+        }
 
         public var isStandard: Bool { kind == "standard" }
         public var isSlide: Bool { !isStandard && print == nil }
@@ -335,8 +344,7 @@ public enum StockLibrary {
 }
 
 /// One choice in the stock picker: a bundled stock, or a custom stock (an imported `.cube`
-/// table after Standard, kept in `EditSettings.look`). Nil where a choice is asked for: the
-/// classic pipeline.
+/// table after Standard, kept in `EditSettings.look`).
 public enum StockChoice: Hashable, Identifiable, Sendable {
     case stock(String)
     case custom(CustomLookRef)
@@ -348,15 +356,16 @@ public enum StockChoice: Hashable, Identifiable, Sendable {
         }
     }
 
-    /// What `s` has chosen; nil for a classic edit.
-    public init?(_ s: EditSettings) {
-        guard let stock = s.stock else { return nil }
-        if case .imported(let ref) = s.look { self = .custom(ref) } else { self = .stock(stock) }
+    /// What `s` has chosen.
+    public init(_ s: EditSettings) {
+        self = s.look.map { .custom($0) } ?? .stock(s.stock)
     }
 
     /// `s` on this choice, its other settings kept (Intensity too, so choices compare at the same
-    /// strength). Built-in looks never go with a stock.
+    /// strength); grain and halation start at the stock's own (none on Standard and custom
+    /// stocks: `FilmStock.Header.effects`), unless it's the choice `s` already has.
     public func applied(to s: EditSettings) -> EditSettings {
+        guard StockChoice(s) != self else { return s }
         var s = s
         switch self {
         case .stock(let id):
@@ -364,8 +373,12 @@ public enum StockChoice: Hashable, Identifiable, Sendable {
             s.look = nil
         case .custom(let ref):
             s.stock = StockLibrary.standardID
-            s.look = .imported(ref)
+            s.look = ref
         }
+        let effects = { if case .stock(let id) = self { return StockLibrary.stock(id)?.header.effects } else { return nil } }()
+        s.grain = effects?.grain ?? 0
+        s.grainSize = effects?.grainSize ?? EditSettings.defaultGrainSize
+        s.halation = effects?.halation ?? 0
         return s
     }
 
