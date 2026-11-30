@@ -17,13 +17,19 @@ session scratchpad until M0 moves it to `tools/film-stocks/`.
 | Topic | Decision |
 | --- | --- |
 | First step of an edit | Pick the film stock (the **Stock** tab, first in the editor). |
-| Default stock | **Portra 400** on Portra Endura paper, as in every render the owner reviewed. **Standard** (today's look, see M2) stays in the list for a no-film render and is what old edits are compared against. |
+| Default stock | **Standard**: today's look (Apple's default render) baked as a stock (M2), so an edit opens looking as it does now. Film stocks are one tap away. |
+| Stock names | Real names (Portra 400, Kodachrome 64, …) for now; renamed if the app is ever distributed. |
+| Intensity | In the **Stock** tab under the picker: mixes the chosen stock with Standard. Hidden when Standard is selected. |
+| Grain and halation | Part of each stock: subtle per-stock defaults (set in the stock's header), adjustable in the Stock tab. Standard has none. |
+| Looks and effects | Hand-tuned looks (Chrome, Vivid Slide, Soft Slide, Portrait, Negative, Pastel Neg, Retro Slide, Golden, Cine, Bleach, Mono, Mono Red, Sepia) are **removed**; looks people want come back as stocks. Follow-ups: a chrome stock, black-and-white stocks (need more thought: spektrafilm has no B&W profiles). Grain and halation stay. *Open: imported `.cube` LUTs and vignette.* |
+| Before (press and hold) | Shows the **Standard stock with no edits**, keeping the current crop and straighten (Before stops showing crop changes). |
+| Existing edits | Simplest for the code: no second pipeline. Older edits decode into the new settings (keeping crop, straighten, white balance, noise, masks; tone sliders reset) and open on Standard; their saved Photos renders are untouched until re-saved. |
 | Highlights / Shadows | A blend of a **global** lift (by each pixel's tone) and a **local** one (by each region's brightness), applied to the light before the stock. |
-| Local share | Exposed for now as two sliders, **Shadows · Local** and **Highlights · Local**, defaulting to **20 %** and **40 %**. |
+| Local share | Exposed for now as two sliders, **Shadows · Local** and **Highlights · Local**, defaulting to **20 %** and **40 %**. Whether they stay visible is decided at the end, after the owner has used them for a while. |
 | Black protection | Shadows fades out toward black. Protected black = the darker of the photo's darkest 1 % (on the smoothed region map) and **−6 stops** below mid-grey; the lift is zero there and full **2.5 stops** above it, judged by each region's darkness. Blacks stays the deliberate way to move the black point. |
 | Whites / Blacks | Paper levels after the stock. |
 | Starting exposure | Deterministic: the stock's exposure constant + the frame's DR stops (MakerNote). No matching against the camera JPEG; that becomes an optional Match Camera button. |
-| Stock data | Baked offline from spektrafilm (CC BY-SA 4.0 data, GPLv3 code used only as a tool). Attribution in the app. |
+| Stock data | Baked offline from spektrafilm (CC BY-SA 4.0 data, GPLv3 code used only as a tool). Credited in the app's existing acknowledgements (`Acknowledgements.swift`, alongside LibRaw). |
 
 ## What was proven
 
@@ -62,8 +68,8 @@ RAF ── CIRAWFilter: boostAmount 0, localToneMapAmount 0, white balance, nois
     ── log encode  c = (log2(x / 0.18) + 8) / 14                                               M2
     ── STOCK: 48³ table (negative → print, or slide → scan) → display, mixed with Standard by Intensity
     ── Whites / Blacks: paper levels                                                           M4
-    ── looks and imported LUTs (display grades), Vibrance, Saturation, grain
-    ── straighten, crop, vignette
+    ── Vibrance, Saturation, grain (stock default, adjustable)
+    ── straighten, crop
 ```
 
 The decode, the analysis maps and the render scales stay as now (preview from a ~1500 px
@@ -167,26 +173,39 @@ frame's DR stops.**
 
 ### M5. Editor
 
-- Tools: **Stock**, Light, Color, Masks, Effects, Noise, Crop. Stock is first and selected
-  when an edit opens.
+- Tools: **Stock**, Light, Color, Masks, Noise, Crop. Stock is first and selected when an edit
+  opens. The Film tab goes away.
 - Stock tab: a row of stocks with small preview thumbnails rendered from the current decode
-  (Standard, then the films), Intensity, the stock's one-line description.
+  (Standard, then the films), the stock's one-line description, **Intensity** (hidden on
+  Standard), **Grain** (amount, size) and **Halation**, which start at the stock's defaults
+  when a stock is picked and are adjustable.
+- Remove the hand-tuned looks (`FilmLook` cases and recipes), `EditSettings.look` for them,
+  and their tests. Imported LUTs and vignette: per the open decision.
+- **Before** (press and hold): renders the Standard stock with no edits but the current crop
+  and straighten (today `opened.cleared` also drops the crop).
 - Light tab: Exposure, Contrast, Highlights + Highlights · Local, Shadows + Shadows · Local,
   Whites, Blacks, Dehaze.
-- Effects tab (today's Film tab without the looks' role as the main choice): looks and
-  imported LUTs as display grades, halation, grain, vignette.
 - Gate: owner review on the phone.
 
 ### M6. Saving, versions, migration
 
 - `EditSettings` version 9: `stock` (id), `stockAmount`, `blackOffset`, `shadowsLocal`,
-  `highlightsLocal`, `contrast`, `pipeline` (`.film` for new edits). Version 8 and older edits
-  keep the current pipeline and render exactly as before; reopening one offers nothing new
-  until the owner picks a stock, which converts it (keeping crop, white balance, noise, masks).
+  `highlightsLocal`, `contrast`. One pipeline: version 8 and older edits decode into version 9
+  (keeping crop, straighten, white balance, noise, masks; tone sliders and looks reset) and
+  open on Standard. Their renders in Photos are untouched until re-saved. Delete the old path
+  (`ToneCurve` tone bending, `localTone` after the curve, Smart Contrast in the render,
+  `FilmLook`) and its tests.
 - An edit whose stock this app doesn't have (newer app) opens as "made in a newer Keepers",
   as today.
-- Remove the `filmEngine` flag; new edits start on Portra 400.
-- Gate: round-trip and old-edit-unchanged tests; owner review.
+- Remove the `filmEngine` flag; new edits start on Standard.
+- **Unedited saves:** the JPEG saved with an unedited RAF (`SaveQueue` → `RAWRenderer`) moves
+  to the Standard stock and the deterministic starting exposure, so it matches what the editor
+  opens with (today it matches the camera JPEG's brightness, which can differ by up to ~0.5
+  EV). It already decodes the full RAW, so the stock adds only milliseconds. DNG-format saves
+  (`LinearRenderer`) follow when DNGs are covered (M9).
+- **Library and import thumbnails stay on the camera's embedded previews**: rendering them
+  through a stock would mean a RAW decode per photo instead of a free embedded JPEG.
+- Gate: round-trip and migration tests; owner review.
 
 ### M7. Stock library and lab layer
 
@@ -196,8 +215,17 @@ frame's DR stops.**
 - Lab layer per stock, in its header: paper, exposure offset, grey-balance lean, scan contrast
   and saturation, a softer-print option (print paper's toe crushes shadows). Tuned with the
   owner on the eight samples; labelled "Keepers' Portra 400", not "accurate Portra".
-- About screen: "Film stocks made with spektrafilm by Andrea Volpato" + licence.
+- Per-stock grain and halation defaults in each header (subtle: e.g. finer grain on 160,
+  more on 800; halation stronger on cinema stocks).
+- Acknowledgements: add spektrafilm to `Acknowledgements.swift` ("Film stocks made with
+  spektrafilm by Andrea Volpato", link, CC BY-SA 4.0) and ship `SPEKTRAFILM_LICENSE.txt`.
 - Gate: owner review; CI renders every stock on the samples into an artifact.
+
+### Follow-ups after M7
+
+- A **chrome** stock (the look the old Chrome look aimed at).
+- **Black-and-white** stocks: spektrafilm has no B&W profiles; needs its own design
+  (spectral sensitivity → silver density, paper grade, toning).
 
 ### M8. Physical effects
 
@@ -222,7 +250,7 @@ Everything in `EditRenderer.finish` was written for Apple's finished picture. In
 **Unchanged:** crop and straighten; white balance and lens correction (in the decode); noise
 reduction itself (in the decode); mask *finding* (people, sky, greenery, water, faces: measured
 on a fixed Apple decode, which suits the models; only their geometry is used); Show Mask;
-vignette; scopes (they read the output); saving to Photos.
+scopes (they read the output); saving to Photos. Vignette: open decision.
 
 **Works, needs moving or retuning:**
 
@@ -238,11 +266,11 @@ vignette; scopes (they read the output); saving to Photos.
 | Mask colour (warmth, saturation, hue; skin) | Start after the stock (same feel as now); try before in M9. |
 | Face Enhance | Stays after the stock (it works on what you see). Skin smoothing's thresholds are in stops of the displayed image, tuned on Apple's contrast; check them on Portra's print contrast. Eye and teeth whitening unchanged. |
 | Vibrance, Saturation | After the stock, unchanged. |
-| Looks and imported LUTs | Still display grades after the stock; their highlight shoulder's `white` becomes 1. Stacking a hand-tuned film look on a film stock is redundant: Effects tab, not the main choice. |
-| Grain | Stays after the stock until M8 (density-driven). |
+| Looks | Removed (decision above); wanted looks come back as stocks. Imported LUTs: open decision. |
+| Grain | Stays after the stock; per-stock defaults (M7); density-driven in M8. |
 | Halation | Its threshold (72 % sRGB) means "near paper white" after a stock: works, moves before the stock in M8. |
 | Noise reduction tuning | Same filter, but more shadow noise shows: the film path brightens DR200/DR400 RAFs by their DR stops plus the stock constant, Shadows lifts further, and DR200/DR400 frames are 1–2 stops underexposed in the RAW. `NoiseTuning`'s per-ISO table should use the **effective** ISO (ISO × 2^(DR push + base exposure)). |
-| Before (press and hold) | Decide: same stock with no edits (recommended: shows what the edits did), or Standard. |
+| Before (press and hold) | Standard stock, no edits, current crop and straighten kept. |
 
 **Must be reworked:**
 
@@ -253,9 +281,9 @@ vignette; scopes (they read the output); saving to Photos.
 | Mask Contrast (and people Contrast) | Uses each region's tones from the fixed decode, mapped through `ToneCurve` and `s.exposure` (`EditRenderer.tone`) | Region tones in stops of the linear decode; contrast = stops × (1 + c) around the region's mid-tone, before the stock |
 | Merged DNGs (Merge: HDR, bursts) | Linear DNGs from our own writer, wider range | Same path with `boostAmount 0`; no black offset (LibRaw already removed it); the 14-stop log range fits merged HDR well. Needs its own test. |
 
-**Outside the editor, to decide:** the JPEG that `SaveQueue` writes for unedited RAFs and the
-Library previews come from `LinearRenderer` (ACES curve), not the editor. If every photo has a
-stock, those should use the default stock too (M6).
+**Outside the editor (decided, M6):** unedited-save JPEGs move to the Standard stock and the
+deterministic starting exposure; Library and import thumbnails stay on the camera's embedded
+previews (no RAW decode per photo).
 
 ## Tunable constants (one place, `FilmTuning`)
 
