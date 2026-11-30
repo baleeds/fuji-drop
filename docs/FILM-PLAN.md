@@ -9,8 +9,8 @@ reshape the stock's own tone curve instead of bending a finished picture. Read
 ## Status: feasibility proven, execution plan agreed, nothing built in the app
 
 Proven in Python on the owner's X-T1 RAFs (`samples/`, plus five high-contrast frames kept
-outside the repo) and on CI with Core Image (`FilmPathProbeTests`). The Python lives in the
-session scratchpad until M0 moves it to `tools/film-stocks/`.
+outside the repo) and on CI with Core Image (`FilmPathProbeTests`). The Python is in
+`tools/film-stocks/prototype/` (setup and how to reproduce every number: its README).
 
 ## Decisions
 
