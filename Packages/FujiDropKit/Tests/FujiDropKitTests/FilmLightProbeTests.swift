@@ -8,8 +8,8 @@ import XCTest
 /// Portra 400, on the sample RAFs. Skipped without them (so on CI).
 ///
 /// - Blends: for global/local mixes, the slider amount that moves its band by the prototype's
-///   target (Shadows +8 L* on −4…−1 stops, Highlights −12 L* above +1.5): about a full slider,
-///   so the calibration holds; then how far the mid-tones (−0.5…+1) move (within 10 % or 1.5 L*)
+///   target (Shadows +8 L* on −4…−1 stops, Highlights −12 L* above +1.5): about the calibrated
+///   strength (a full slider is `FilmTuning.toneReach` of it), so the calibration holds; then how far the mid-tones (−0.5…+1) move (within 10 % or 1.5 L*)
 ///   and how much fine detail the band keeps (no less than 10 % under the prototype).
 /// - Blacks: Shadows +1 at the default mix, the shadow band's (−4.5…−1.5) lift with no
 ///   protection, protected at the photo's own black, and at it capped at −6 stops.
@@ -120,7 +120,8 @@ final class FilmLightProbeTests: XCTestCase {
             // texture).
             XCTAssertGreaterThan(d, 0.9 * row.detail, "\(row.edit) \(row.local): detail")
             XCTAssertEqual(sp, row.spill, accuracy: max(0.1 * abs(row.spill), 1.5), "\(row.edit) \(row.local): mid-tones")
-            XCTAssertEqual(k, 1, accuracy: 0.5, "\(row.edit) \(row.local): the target is about a full slider")
+            XCTAssertEqual(k * FilmTuning.toneReach, 1, accuracy: 0.5,
+                           "\(row.edit) \(row.local): the target is about the calibrated strength")
         }
         print(report)
     }

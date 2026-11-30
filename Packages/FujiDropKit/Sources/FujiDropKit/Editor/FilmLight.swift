@@ -31,6 +31,9 @@ public enum FilmTuning {
     static let highlightsGlobal = (knee: 1.0, strength: 1.4 * 0.75)
     static let highlightsLocalStrength = 1.4 * 0.78
     static let highlightsRegion = (none: 0.3, full: 3.0)
+    /// Highlights and Shadows at full slider, as a multiple of the calibrated strength above
+    /// (1 = the prototype's +8 / −12 L*): 1.25 after the owner's first review on the phone.
+    static let toneReach = 1.25
 }
 
 /// The film path's Light controls (`docs/FILM-PLAN.md` M4): Highlights, Shadows and the masks'
@@ -106,7 +109,7 @@ enum FilmLight {
                                   base: CIImage?, analysis: EditAnalysis?, black: Double? = nil) -> CIImage {
         let t = FilmTuning.self
         // Not clamped: the sliders give −1…1, and the gate's calibration goes beyond.
-        let shadows = s.shadows, highlights = s.highlights
+        let shadows = s.shadows * t.toneReach, highlights = s.highlights * t.toneReach
         let shLocal = min(max(s.shadowsLocal, 0), 1), hiLocal = min(max(s.highlightsLocal, 0), 1)
         // The base layer was measured from the analysis' decode; light now may be brighter.
         let shift = analysis.map { (s.baseExposure + s.exposure) - ($0.decodedWith.baseExposure + $0.decodedWith.exposure) } ?? 0

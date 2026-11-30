@@ -254,7 +254,8 @@ and `FilmTuning` (every constant), wired in `EditRenderer.filmFinish`:
   | 66 / 34 | 1.11, +3.6 (0.99, +4.2) | 0.94, −7.4 (0.88, −6.6) |
   | 0 / 100 | 1.21, +0.1 (0.87, 0.0) | 0.94, −0.9 (0.79, −0.3) |
 
-  The target moves need 0.89–1.11 of a full slider (the calibration holds). Mid-tone spill
+  The target moves need 0.89–1.11 of the calibrated strength (the calibration holds). After
+  the owner's first phone review a full slider is **1.25×** that strength (`FilmTuning.toneReach`). Mid-tone spill
   within 10 % or 1.5 L*. The local mixes keep **more** detail than the prototype: the app's
   base layer is smoother (512 px, laid over along edges), so the gain doesn't follow texture.
   Watch for halos in the review. Black protection, shadow-band lift (L*) none / own black /
@@ -393,6 +394,7 @@ previews (no RAW decode per photo).
 | Shadows · Local / Highlights · Local defaults | 0.20 / 0.40 | owner review |
 | Black cap | −6 stops | stage vs climbing frame test |
 | Black protection width | 2.5 stops | same |
+| Highlights / Shadows reach | 1.25 × the calibrated strength at ±100 | owner review (M4) |
 | Local radius | 2 % of the long edge (guided filter, ε 0.25 stop²; measured at 512 px) | prototype |
 | Starting exposure | +1.13 over Core Image's linear decode (Standard's header) + DR stops (0 / 1 / 2); films carry their offset in their input mid-grey (Portra 400 +0.88) | nine sample RAFs, bright-half brightness (M3) |
 
