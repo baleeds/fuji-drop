@@ -15,28 +15,32 @@ are in the session scratchpad for now; step 0 moves them to `tools/film-stocks/`
 | Can a stock be a LUT the phone runs per pixel? | Yes. A log-input 3D LUT, 48³, matches the full spektrafilm simulation to ΔE2000 mean 0.14, max 0.57 (33³: 0.26 / 1.09; 64³: 0.08 / 0.49). Invisible. |
 | Can Light sliders adjust the stock's tone curve? | Yes, by changing the light before the stock (log domain). Exposure walks the stock's curve, Highlights recover sky with the stock's shoulder, Shadows open up with its toe. Colour follows tone as on film. |
 | Global or local Highlights/Shadows? | **Local** (see below). Global curves either crush the band they move or drag the mid-tones. |
-| Is Core Image's RAF decode linear with Apple's curve off (`boostAmount = 0`)? | Yes over the useful range: within ±0.1 stop of LibRaw from ~1/64 of saturation up (DR100 and daylight files); exposure is an exact ×2 per stop (2.004, ≤0.01 stop at every level). **Two caveats**, below. |
+| Is Core Image's RAF decode linear with Apple's curve off (`boostAmount = 0`)? | Yes: within ±0.1 stop of LibRaw from ~1/64 of saturation up; exposure is an exact ×2 per stop (2.004, ≤0.01 stop at every level). The deep shadows carry a black offset of 34–44 levels that Core Image keeps below zero, so it can be added back. Caveats below. |
 | Brightness on DR200/DR400 and underexposed RAFs? | Solved by matching the **film's output** to the camera JPEG embedded in every RAF (it already carries DR compensation and exposure comp). Through the film this needed +1.1 to +1.6 EV over a linear match. |
 | Are the stocks distinct? | Printed neutrally on the same paper, Portra and Gold differ only ~2 %. With their own papers, log input and real photos they are clearly distinct; the recognisable character still needs a per-stock **lab layer** (below). |
 
 ### Decode caveats (probe: `FilmPathProbeTests`)
 
-1. **Deep-shadow black offset.** Below ~1/100 of saturation Apple's linear decode falls below
-   LibRaw's, increasingly toward black: consistent with ~25 extra levels (of 16383) subtracted.
-   It crushes the bottom few stops of a 14-stop sensor, which DR400 shots pushed +2 EV make
-   visible. If Core Image keeps the values below zero it can be added back; if it clips, the
-   film path needs the LibRaw decode for the bottom of the range (see fallback). *Being checked:
-   offset fit and negative values, commit 1aa3331.*
+1. **Deep-shadow black offset: correctable.** Below ~1/100 of saturation Apple's linear decode
+   falls below LibRaw's. It is a black offset: fitting apple = k·(libraw − c) gives c = 34, 44
+   and 36 levels (of 16383) on the three dusk RAFs (ISO 400, 800, 200), and after removing it
+   the two agree to within ~0.1 stop down to ~64 levels (0.2–0.5 stop at 32). **Core Image
+   keeps the values below zero** (1–4 % of channel values negative, minimum −0.005), so nothing
+   is clipped: adding the offset back (≈ k·c/16383 ≈ 0.0013 in Apple's linear units) restores
+   the deep shadows before the log encode, which would otherwise clamp them. The offset differs
+   per file, so measure it per photo: fit it once when the edit opens, from a small LibRaw
+   decode (`XTransDecoder`, as the probe does) or from the RAF's black-level tags if they
+   explain it. Without the correction the film path would crush the bottom ~3 stops.
 2. **DR200/DR400 files show a slight extra slope** at the bright end (+0.1 to +0.25 stop over
    the top 3 stops) that DR100 files don't: probably Apple's own DR-mode handling. Small; either
    measured and undone per DR mode (the kit reads DR from the MakerNote) or avoided by decoding
    those files with LibRaw.
 
-**Fallback:** the kit's LibRaw decoder (`XTransDecoder`) is linear by construction and already
+**Fallback (no longer expected to be needed):** the kit's LibRaw decoder (`XTransDecoder`) is linear by construction and already
 ships (merges, DNG saves): 2.35 s for a full frame on the CI Mac, so a few seconds on the phone,
 once per editing session. It has no noise reduction, which Apple's decode provides for RAFs
-(`NOISE-PLAN.md`); a LibRaw film path would need its own. Prefer Apple's decode with the offset
-corrected; keep LibRaw as plan B.
+(`NOISE-PLAN.md`); a LibRaw film path would need its own. Plan: Apple's decode with the offset
+corrected per photo; LibRaw stays plan B.
 
 ### Local versus global Highlights and Shadows
 
@@ -65,7 +69,7 @@ Compared on the three RAFs, each method set to the **same visible change** in it
 
 ```
 RAF ── CIRAWFilter: boostAmount 0, no local tone map, white balance, NR, exposure, headroom kept
-    ── (offset correction, DR correction if needed)                    scene-linear light
+    ── black-offset correction (per photo), DR correction if needed                    scene-linear light
     ── Exposure (film exposure: a multiplier)
     ── Local Highlights / Shadows, masks, people, faces: gain maps on the light
     ── Halation (on the light hitting the film)
@@ -121,7 +125,7 @@ RAF ── CIRAWFilter: boostAmount 0, no local tone map, white balance, NR, exp
 
 Each step has a gate; don't start the next until it passes.
 
-0. **Close feasibility.** Offset/negative-value probe (running). High-contrast test set: 5–10
+0. **Close feasibility.** ~~Offset/negative-value probe~~ (done: correctable). High-contrast test set: 5–10
    owner RAFs (backlit, windows, sunsets, interiors) in `samples/` or a shared folder; rerun the
    local/global comparison and halo check on them. Move the scratchpad scripts to
    `tools/film-stocks/` (bake, compare, local-tone metrics). *Gate: decode usable (offset
