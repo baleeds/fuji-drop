@@ -24,7 +24,8 @@ Measured with numpy 2.5.5, scipy 1.18.1, colour-science 0.4.7, rawpy 0.26.1.
 ## Stocks (`filmstocks/`)
 
 The app's stocks are listed in `stocks.json` (id → name, one-line description, spektrafilm film
-and print profiles; or `"kind": "standard"`, below) and baked into
+and print profiles, `exposureOffset`, `lab` settings and grain/halation `effects`; or
+`"kind": "standard"`, below) and baked into
 `Packages/FujiDropKit/Sources/FujiDropKit/Resources/Stocks/`.
 Run from this folder with the venv active:
 
@@ -64,7 +65,8 @@ size³ RGB half floats (LE), red fastest, then green, then blue
 | `attribution` | The CC BY-SA 4.0 credit (films); where Standard comes from. |
 | `exposureConstant` | Standard only: stops over the app's linear decode (no DR push) that put a photo where the camera's JPEG has it; a film edit starts at this + the frame's DR stops, whatever the stock. |
 | `blackOffset` | Optional: linear light the app subtracts, times 2^(decode exposure), before the log encode (Standard: Core Image's `shadowBias`). |
-| `bake` | Provenance: spektrafilm commit and input gain (mid-grey match); for Standard the curve file and samples. |
+| `effects` | Optional: `grain`, `grainSize`, `halation` (0…1, the editor's sliders) a stock starts with when picked. Standard has none. |
+| `bake` | Provenance: spektrafilm commit, input gain (mid-grey match), exposure offset and lab settings; for Standard the curve file and samples. |
 | `size` | Points per side (48). |
 
 The bake (`sim.py`): spektrafilm in LUT mode (no grain or halation), a fixed input gain per
@@ -72,6 +74,20 @@ stock so mid-grey light prints at display mid-grey (luminance 0.180), and scanne
 channel from the log range's darkest and brightest light. It differs from the prototype's
 `bake_log.py` in one respect, which shifts exposures measured through the prototype's table:
 see `docs/FILM-PLAN.md`, M0.
+
+### Lab layer (`filmstocks/lab.py`)
+
+What a lab does after the film, per stock (`stocks.json` → `lab`), baked into the table:
+`lean` (grey balance, stops per channel, grey's luminance kept), `saturation`, `contrast` (the
+scan's, in stops about mid-grey) and `blackLift` (a softer print). All keep mid-grey where the
+bake put it. Most stocks have none; the Vision3 stocks lean so 2383 prints mid-grey neutral.
+
+### Exposure offsets
+
+Each film's `exposureOffset` is measured by the app's
+`FilmPathProbeTests.testStartingExposureMatchesCameraJPEG` on the sample RAFs: it prints, per
+stock, how much to add when the median is more than 0.1 EV from Standard's start. Add it,
+re-bake, re-run.
 
 ### Standard (`filmstocks/standard.py`)
 

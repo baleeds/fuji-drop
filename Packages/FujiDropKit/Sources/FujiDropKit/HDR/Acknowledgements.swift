@@ -5,8 +5,15 @@ import Foundation
 /// LibRaw is used under CDDL 1.0, which asks for its notice and for saying where its source
 /// is available; LibRaw's sources are unchanged (Sources/CLibRaw/VENDORED.md). Its DCB
 /// demosaic code (compiled in) is BSD-licensed and its Adobe DNG SDK pieces MIT-licensed, and
-/// both need their notices reproduced. (LibRaw's X3F code is compiled out.)
+/// both need their notices reproduced. (LibRaw's X3F code is compiled out.) The film stocks are
+/// CC BY-SA 4.0 (spektrafilm's profiles), credited with the licence shipped beside them.
 public enum Acknowledgements {
+    /// spektrafilm's licence as shipped with the stocks (`Resources/Stocks`).
+    static var spektrafilmLicence: String {
+        FilmStock.bundledFile("SPEKTRAFILM_LICENSE", extension: "txt")
+            .flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "Licence: CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/"
+    }
+
     public struct Notice: Identifiable, Sendable {
         public var id: String { title }
         public var title: String
@@ -84,6 +91,17 @@ public enum Acknowledgements {
                 HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION \
                 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE \
                 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+                """),
+            Notice(title: "spektrafilm (film stocks)", text: """
+                Film stocks made with spektrafilm by Andrea Volpato \
+                (https://github.com/andreavolpato/spektrafilm). The stocks are tables baked from \
+                spektrafilm's film and paper profiles and are shared under the Creative Commons \
+                Attribution-ShareAlike 4.0 licence (CC BY-SA 4.0), like the profiles. The changes \
+                Keepers makes (its lab layer: exposure, grey balance and the like) are listed in the \
+                CHANGELOG shipped with them. spektrafilm's code was used only as a tool to make \
+                them; none of it is in the app.
+
+                \(spektrafilmLicence)
                 """),
         ]
     }

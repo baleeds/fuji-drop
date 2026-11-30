@@ -18,7 +18,7 @@ import time
 import colour
 import numpy as np
 
-from . import logspace, patches, standard, stockfile
+from . import lab, logspace, patches, standard, stockfile
 from .sim import LUMA, Simulation
 
 TOOLS = pathlib.Path(__file__).resolve().parent.parent
@@ -63,17 +63,23 @@ class FilmSource:
     def __init__(self, entry):
         self.sim = Simulation(entry["film"], entry.get("print"))
         self.offset = entry["exposureOffset"]
+        self.lab = entry.get("lab", {})
+        lab.check(self.lab)
+        self.effects = entry.get("effects")
 
     def render(self, linear):
-        return self.sim.render(np.asarray(linear, dtype=float) * 2.0 ** self.offset)
+        return lab.apply(self.sim.render(np.asarray(linear, dtype=float) * 2.0 ** self.offset), self.lab)
 
     def table(self, n):
-        return self.sim.table(n)
+        return lab.apply(self.sim.table(n), self.lab)
 
     def header(self):
-        return {"film": self.sim.film, "print": self.sim.paper, "attribution": ATTRIBUTION,
-                "bake": {"spektrafilm": spektrafilm_commit(), "inputGain": round(float(self.sim.gain), 6),
-                         "exposureOffset": self.offset}}
+        out = {"film": self.sim.film, "print": self.sim.paper, "attribution": ATTRIBUTION,
+               "bake": {"spektrafilm": spektrafilm_commit(), "inputGain": round(float(self.sim.gain), 6),
+                        "exposureOffset": self.offset, "lab": self.lab}}
+        if self.effects:
+            out["effects"] = self.effects
+        return out
 
     def summary(self):
         return f"gain {np.log2(self.sim.gain):+.3f} stops, {self.offset:+.2f} EV over Standard"

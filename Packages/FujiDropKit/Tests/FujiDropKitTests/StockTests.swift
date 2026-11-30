@@ -121,6 +121,45 @@ final class StockTests: XCTestCase {
         XCTAssertEqual(log2(ColourMaths.luminance(standard.render(linear: SIMD3(repeating: 0.18))) / 0.18), 1.06, accuracy: 0.05)
     }
 
+    /// M7's first set: every stock loads, the films print their own mid-grey at mid-grey
+    /// luminance (0.18), carry an exposure offset (input mid-grey under 0.18) and start with
+    /// grain and halation; slides have no paper; Standard has no effects.
+    func testFirstSetLoads() throws {
+        let ids = Set(StockLibrary.all.map(\.id))
+        let expected: Set = ["standard", "portra160", "portra400", "portra800", "ektar100", "gold200", "ultramax400",
+                             "pro400h", "c200", "superia400", "vision3_250d", "vision3_500t", "kodachrome64",
+                             "ektachrome100", "provia100f", "velvia100"]
+        XCTAssertEqual(ids, expected)
+        XCTAssertNil(try XCTUnwrap(StockLibrary.standard).header.effects)
+        for stock in StockLibrary.all where !stock.header.isStandard {
+            let h = stock.header
+            XCTAssertLessThan(h.input.middleGrey, 0.18, h.id)
+            let effects = try XCTUnwrap(h.effects, h.id)
+            XCTAssertGreaterThan(effects.grain, 0, h.id)
+            XCTAssertEqual(h.isSlide, ["kodachrome64", "ektachrome100", "provia100f", "velvia100"].contains(h.id), h.id)
+            let grey = stock.render(linear: SIMD3(repeating: Float(h.input.middleGrey)))
+            XCTAssertEqual(ColourMaths.luminance(grey), 0.18, accuracy: 0.005, h.id)
+        }
+    }
+
+    /// Picking a stock starts its grain and halation at the stock's; picking the one already
+    /// chosen keeps what was set; Standard and custom stocks have none.
+    func testPickingAStockStartsItsEffects() throws {
+        var s = EditSettings()
+        s.grain = 0.9
+        let vision = StockChoice.stock("vision3_500t").applied(to: s)
+        let effects = try XCTUnwrap(StockLibrary.stock("vision3_500t")?.header.effects)
+        XCTAssertEqual(vision.grain, effects.grain)
+        XCTAssertEqual(vision.grainSize, effects.grainSize)
+        XCTAssertEqual(vision.halation, effects.halation)
+        var tuned = vision
+        tuned.grain = 0.05
+        XCTAssertEqual(StockChoice.stock("vision3_500t").applied(to: tuned).grain, 0.05, "same choice: kept")
+        let standard = StockChoice.stock(StockLibrary.standardID).applied(to: tuned)
+        XCTAssertEqual([standard.grain, standard.halation], [0, 0])
+        XCTAssertEqual(StockChoice.custom(CustomLookRef(id: "a", name: "A")).applied(to: tuned).halation, 0)
+    }
+
     /// Linear sRGB colours as a one-row picture through `body`, read back as display sRGB
     /// (encoded, extended: mirrored below 0, unclamped above 1).
     static func render(_ linear: [SIMD3<Float>], _ body: (CIImage) -> CIImage) -> [SIMD3<Float>] {

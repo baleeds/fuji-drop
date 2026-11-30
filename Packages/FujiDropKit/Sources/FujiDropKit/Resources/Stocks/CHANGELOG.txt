@@ -20,6 +20,11 @@ bake`). Changes from spektrafilm's own output:
 - Scanner levels per channel: black from the darkest light the input covers, white from the
   brightest.
 - Output: display sRGB, clipped to 0…1, stored as half floats.
+- A lab layer per stock (header `bake.lab`; tools/film-stocks/filmstocks/lab.py), applied to
+  the output: grey-balance lean, saturation, scan contrast, a softer print's black lift. Empty
+  for most stocks.
+- An exposure offset per stock (header `input.middleGrey` = 0.18 / 2^offset), so every stock
+  looks about as bright as Standard at one exposure.
 
 2026-11-30  portra400: Kodak Portra 400 printed on Kodak Portra Endura. 48³.
 2026-11-30  portra400: re-baked with a `kind` header field; table unchanged.
@@ -27,3 +32,14 @@ bake`). Changes from spektrafilm's own output:
             the black offset is in the header (`blackOffset`), applied by the app. 48³.
 2026-11-30  standard: `exposureConstant` header field (+1.13). portra400: input mid-grey
             0.18 / 2^0.88, so it looks as bright as Standard at one exposure. Tables unchanged.
+2026-11-30  The first set, 48³, each with its exposure offset (measured on the sample RAFs) and
+            grain and halation defaults (header `effects`, applied by the app when a stock is
+            picked). Negatives:
+            portra160, portra400, portra800 (Kodak Portra 160/400/800 on Kodak Portra Endura);
+            ektar100 (Kodak Ektar 100 on Kodak Endura Premier); gold200, ultramax400 (Kodak
+            Gold 200 and UltraMax 400 on Kodak Supra Endura); pro400h, c200, superia400
+            (Fujifilm Pro 400H, C200 and Superia X-TRA 400 on Fujifilm Crystal Archive Type II);
+            vision3_250d, vision3_500t (Kodak Vision3 250D and 500T on Kodak 2383), with a
+            grey-balance lean that prints mid-grey neutral (R +0.18, G +0.02, B −0.17 stops),
+            as a cinema lab times a print. Slides (scanned, no paper): kodachrome64,
+            ektachrome100, provia100f, velvia100. portra400: table unchanged; `effects` added.

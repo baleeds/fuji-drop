@@ -5,11 +5,207 @@
     "description": "Keepers' original look: Apple's RAW rendering, no film.",
     "exposureConstant": 1.13
   },
+  "portra160": {
+    "name": "Portra 160",
+    "description": "Fine-grained, soft colour negative: gentle contrast and true skin.",
+    "film": "kodak_portra_160",
+    "print": "kodak_portra_endura",
+    "exposureOffset": 0.86,
+    "lab": {},
+    "effects": {
+      "grain": 0.15,
+      "grainSize": 0.25,
+      "halation": 0.1
+    }
+  },
   "portra400": {
     "name": "Portra 400",
     "description": "Warm, soft colour negative with gentle contrast and natural skin.",
     "film": "kodak_portra_400",
     "print": "kodak_portra_endura",
-    "exposureOffset": 0.88
+    "exposureOffset": 0.88,
+    "lab": {},
+    "effects": {
+      "grain": 0.22,
+      "grainSize": 0.4,
+      "halation": 0.1
+    }
+  },
+  "portra800": {
+    "name": "Portra 800",
+    "description": "Fast colour negative: warm, a touch more contrast and grain.",
+    "film": "kodak_portra_800",
+    "print": "kodak_portra_endura",
+    "exposureOffset": 0.84,
+    "lab": {},
+    "effects": {
+      "grain": 0.32,
+      "grainSize": 0.55,
+      "halation": 0.1
+    }
+  },
+  "ektar100": {
+    "name": "Ektar 100",
+    "description": "Vivid, fine-grained colour negative: saturated colour and crisp contrast.",
+    "film": "kodak_ektar_100",
+    "print": "kodak_endura_premier",
+    "exposureOffset": 0.4,
+    "lab": {},
+    "effects": {
+      "grain": 0.12,
+      "grainSize": 0.2,
+      "halation": 0.1
+    }
+  },
+  "gold200": {
+    "name": "Gold 200",
+    "description": "Warm, golden consumer negative with punchy colour.",
+    "film": "kodak_gold_200",
+    "print": "kodak_supra_endura",
+    "exposureOffset": 0.87,
+    "lab": {},
+    "effects": {
+      "grain": 0.22,
+      "grainSize": 0.35,
+      "halation": 0.1
+    }
+  },
+  "ultramax400": {
+    "name": "UltraMax 400",
+    "description": "Everyday consumer negative: bright, saturated, a little grainy.",
+    "film": "kodak_ultramax_400",
+    "print": "kodak_supra_endura",
+    "exposureOffset": 0.9,
+    "lab": {},
+    "effects": {
+      "grain": 0.28,
+      "grainSize": 0.45,
+      "halation": 0.1
+    }
+  },
+  "pro400h": {
+    "name": "Pro 400H",
+    "description": "Airy, pastel colour negative with cool greens.",
+    "film": "fujifilm_pro_400h",
+    "print": "fujifilm_crystal_archive_typeii",
+    "exposureOffset": 0.91,
+    "lab": {},
+    "effects": {
+      "grain": 0.22,
+      "grainSize": 0.4,
+      "halation": 0.1
+    }
+  },
+  "c200": {
+    "name": "C200",
+    "description": "Fuji's consumer negative: cool, clean and slightly green.",
+    "film": "fujifilm_c200",
+    "print": "fujifilm_crystal_archive_typeii",
+    "exposureOffset": 0.8,
+    "lab": {},
+    "effects": {
+      "grain": 0.22,
+      "grainSize": 0.35,
+      "halation": 0.1
+    }
+  },
+  "superia400": {
+    "name": "Superia 400",
+    "description": "Fuji's everyday negative: crisp, cool greens and blues.",
+    "film": "fujifilm_xtra_400",
+    "print": "fujifilm_crystal_archive_typeii",
+    "exposureOffset": 0.63,
+    "lab": {},
+    "effects": {
+      "grain": 0.28,
+      "grainSize": 0.45,
+      "halation": 0.1
+    }
+  },
+  "vision3_250d": {
+    "name": "Vision3 250D",
+    "description": "Daylight motion-picture negative printed on 2383: cinematic contrast.",
+    "film": "kodak_vision3_250d",
+    "print": "kodak_2383",
+    "exposureOffset": 0.92,
+    "lab": {
+      "lean": [
+        0.178,
+        0.016,
+        -0.172
+      ]
+    },
+    "effects": {
+      "grain": 0.22,
+      "grainSize": 0.4,
+      "halation": 0.3
+    }
+  },
+  "vision3_500t": {
+    "name": "Vision3 500T",
+    "description": "Tungsten motion-picture negative on 2383: cinematic, cool in daylight.",
+    "film": "kodak_vision3_500t",
+    "print": "kodak_2383",
+    "exposureOffset": 0.92,
+    "lab": {
+      "lean": [
+        0.182,
+        0.015,
+        -0.174
+      ]
+    },
+    "effects": {
+      "grain": 0.3,
+      "grainSize": 0.5,
+      "halation": 0.35
+    }
+  },
+  "kodachrome64": {
+    "name": "Kodachrome 64",
+    "description": "Classic slide film: deep reds, rich contrast.",
+    "film": "kodak_kodachrome_64",
+    "exposureOffset": 0.88,
+    "lab": {},
+    "effects": {
+      "grain": 0.12,
+      "grainSize": 0.2,
+      "halation": 0.05
+    }
+  },
+  "ektachrome100": {
+    "name": "Ektachrome 100",
+    "description": "Clean, neutral slide film with clear blues.",
+    "film": "kodak_ektachrome_100",
+    "exposureOffset": 0.87,
+    "lab": {},
+    "effects": {
+      "grain": 0.12,
+      "grainSize": 0.2,
+      "halation": 0.05
+    }
+  },
+  "provia100f": {
+    "name": "Provia 100F",
+    "description": "Fuji's neutral slide film: accurate colour, fine grain.",
+    "film": "fujifilm_provia_100f",
+    "exposureOffset": 0.82,
+    "lab": {},
+    "effects": {
+      "grain": 0.1,
+      "grainSize": 0.15,
+      "halation": 0.05
+    }
+  },
+  "velvia100": {
+    "name": "Velvia 100",
+    "description": "Fuji's vivid slide film: saturated colour and deep contrast.",
+    "film": "fujifilm_velvia_100",
+    "exposureOffset": 0.83,
+    "lab": {},
+    "effects": {
+      "grain": 0.1,
+      "grainSize": 0.15,
+      "halation": 0.05
+    }
   }
 }

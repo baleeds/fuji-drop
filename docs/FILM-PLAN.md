@@ -6,7 +6,7 @@ is the first step of an edit. The Light sliders change the light reaching the st
 reshape the stock's own tone curve instead of bending a finished picture. Read
 `docs/HANDOFF.md` and `docs/NOISE-PLAN.md` first.
 
-## Status: M0–M6 done (owner review on the phone pending for M5–M6); M7 next
+## Status: M0–M7 done (owner review on the phone pending for M5–M7); M8 next
 
 Proven in Python on the owner's X-T1 RAFs (`samples/`, plus five high-contrast frames kept
 outside the repo) and on CI with Core Image (`FilmPathProbeTests`). The Python is in
@@ -317,19 +317,34 @@ and `FilmTuning` (every constant), wired in `EditRenderer.filmFinish`:
 - Gate: round-trip and migration tests (`EditSettingsTests.testOlderEditsMigrate`,
   `FilmRenderTests`); owner review on the phone.
 
-### M7. Stock library and lab layer
+### M7. Stock library and lab layer — done Nov 30 (owner review pending)
 
-- Bake the first set: Portra 160/400/800, Ektar 100, Gold 200, UltraMax 400, Pro 400H, C200,
-  Superia 400, Vision3 250D/500T on 2383, Kodachrome 64, Ektachrome 100, Provia 100F,
-  Velvia 100.
-- Lab layer per stock, in its header: paper, exposure offset, grey-balance lean, scan contrast
-  and saturation, a softer-print option (print paper's toe crushes shadows). Tuned with the
-  owner on the eight samples; labelled "Keepers' Portra 400", not "accurate Portra".
-- Per-stock grain and halation defaults in each header (subtle: e.g. finer grain on 160,
-  more on 800; halation stronger on cinema stocks).
-- Acknowledgements: add spektrafilm to `Acknowledgements.swift` ("Film stocks made with
-  spektrafilm by Andrea Volpato", link, CC BY-SA 4.0) and ship `SPEKTRAFILM_LICENSE.txt`.
-- Gate: owner review; CI renders every stock on the samples into an artifact.
+- **The first set**, baked (`tools/film-stocks/stocks.json`), every table within ΔE2000 1 of
+  the full simulation (worst: Superia 400, max 0.84). Negatives: Portra 160/400/800 on Portra
+  Endura; Ektar 100 on Endura Premier; Gold 200 and UltraMax 400 on Supra Endura; Pro 400H,
+  C200 and Superia 400 (spektrafilm's `fujifilm_xtra_400`) on Crystal Archive Type II;
+  Vision3 250D/500T on 2383. Slides: Kodachrome 64, Ektachrome 100, Provia 100F, Velvia 100.
+- **Exposure offsets**, measured by `FilmPathProbeTests.testStartingExposureMatchesCameraJPEG`
+  and re-baked: 0.80–0.92 for most, Ektar 0.40, Superia 0.63, C200 0.80. Every stock's median
+  is now within 0.02 EV of Standard's start, so switching stock keeps the brightness. The
+  per-frame checks (0.5 EV on all, 0.2 on three quarters) stay for Standard and Portra 400;
+  the other films get 1.25 EV per frame: a contrasty film puts a near-black DR400 frame's
+  bright half far from the camera's JPEG (Ektar on DSCF2120, 1.2 EV), which is its character.
+- **Lab layer** (`filmstocks/lab.py`, header `bake.lab`): grey-balance `lean`, `saturation`,
+  scan `contrast`, a softer print's `blackLift`, each keeping mid-grey. Baked into the table,
+  so the app reads nothing new. Set so far only on the Vision3 stocks: 2383 printed their
+  mid-grey blue (B/R 1.3), so they lean to neutral, as a cinema lab times a print. The rest
+  start at the simulation, for the owner's review ("Keepers' Portra 400").
+- **Grain and halation defaults** per stock (header `effects`; `StockChoice.applied` sets them
+  when a stock is picked, keeps them when it's re-picked; Standard and custom stocks have
+  none): finer on 100–160 and slides, more on 800 and 500T; halation 0.3–0.35 on Vision3,
+  0.1 on still negatives, 0.05 on slides.
+- **Acknowledgements**: spektrafilm credited (Settings › Acknowledgements) with the licence
+  shipped beside the stocks (`SPEKTRAFILM_LICENSE.txt`), and `CHANGELOG.txt` lists the set
+  and the lab's changes.
+- **Contact sheets**: `StockSheetTests` renders every stock on every sample, as a new edit
+  opens, into `build/stock-sheets/` (git-ignored; skipped on CI, where the RAFs aren't).
+- Gate: owner review (stocks, lab settings, effects defaults).
 
 ### Follow-ups after M7
 
