@@ -382,11 +382,12 @@ private struct FilmControls: View {
 /// Stock (film engine, `docs/FILM-PLAN.md`): the first step of an edit. Each stock as a small
 /// picture of this photo through it (`EditorModel.stockThumbnails`): Standard, the films, then
 /// imported `.cube` tables as custom stocks (Standard, then the table), Import LUT, and Classic
-/// (the editor's own pipeline, for comparing; developer). Then the stock's one line, Intensity
+/// (the editor's own pipeline, for comparing; only with the developer setting). Then the stock's one line, Intensity
 /// (mixing with Standard; none on Standard) and its effects.
 private struct StockControls: View {
     @ObservedObject var model: EditorModel
     @State private var importing = false
+    @AppStorage(EditorModel.filmEngineKey) private var filmEngine = false
 
     var body: some View {
         let choice = StockChoice(model.settings)
@@ -403,10 +404,14 @@ private struct StockControls: View {
                 }
                 Button { importing = true } label: { tile(systemImage: "plus", title: "Import LUT", selected: false) }
                     .buttonStyle(.plain)
-                Button { model.settings.stock = nil } label: {
-                    tile(systemImage: "slider.horizontal.3", title: "Classic", selected: choice == nil)
+                // Only with the developer setting on: without it, the Stock tool goes with Classic
+                // and there'd be no way back.
+                if filmEngine {
+                    Button { model.settings.stock = nil } label: {
+                        tile(systemImage: "slider.horizontal.3", title: "Classic", selected: choice == nil)
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
             .padding(.vertical, 4)
         }
@@ -414,12 +419,14 @@ private struct StockControls: View {
         .fileImporter(isPresented: $importing, allowedContentTypes: [UTType(filenameExtension: "cube") ?? .data]) { result in
             if case .success(let url) = result { model.importStock(from: url) }
         }
-        Caption(caption(choice))
+        Caption(caption(choice) + (choice?.intensity == nil ? "" : " The pictures show each stock at full Intensity."))
         if let path = choice?.intensity {
             EditSlider("Intensity", value: Binding(get: { model.settings[keyPath: path] }, set: { model.settings[keyPath: path] = $0 }),
                        range: 0...1, defaultValue: 1, model: model, display: { "\(Int(($0 * 100).rounded()))%" })
         }
-        if choice == nil { LooksPicker(model: model) }
+        // Import LUT above makes a custom stock: the looks' own one would be a second file
+        // importer in the same view, which SwiftUI may not present.
+        if choice == nil { LooksPicker(model: model, canImport: false) }
         EffectsControls(model: model)
     }
 
@@ -474,11 +481,28 @@ private struct StockControls: View {
 /// The built-in looks and imported `.cube` looks of a classic edit, with Intensity.
 private struct LooksPicker: View {
     @ObservedObject var model: EditorModel
+    /// Offers Import LUT (with its file importer).
+    var canImport = true
     @State private var importing = false
 
     var body: some View { looks }
 
     @ViewBuilder private var looks: some View {
+        if canImport {
+            row.fileImporter(isPresented: $importing, allowedContentTypes: [UTType(filenameExtension: "cube") ?? .data]) { result in
+                if case .success(let url) = result { model.importLook(from: url) }
+            }
+        } else {
+            row
+        }
+        if model.settings.look != nil {
+            EditSlider("Intensity", value: $model.settings.lookAmount, range: 0...1, defaultValue: 1, model: model,
+                       display: { "\(Int(($0 * 100).rounded()))%" })
+        }
+        Caption(lookCaption)
+    }
+
+    private var row: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 chip("None", selected: model.settings.look == nil) {
@@ -494,24 +518,18 @@ private struct LooksPicker: View {
                         Button("Remove Look", systemImage: "trash", role: .destructive) { model.removeLook(ref) }
                     }
                 }
-                Button {
-                    importing = true
-                } label: {
-                    Label("Import LUT", systemImage: "plus").font(.subheadline)
+                if canImport {
+                    Button {
+                        importing = true
+                    } label: {
+                        Label("Import LUT", systemImage: "plus").font(.subheadline)
+                    }
+                    .chipStyle(selected: false)
                 }
-                .chipStyle(selected: false)
             }
             .padding(.vertical, 4)
         }
         .scrollIndicators(.hidden)
-        .fileImporter(isPresented: $importing, allowedContentTypes: [UTType(filenameExtension: "cube") ?? .data]) { result in
-            if case .success(let url) = result { model.importLook(from: url) }
-        }
-        if model.settings.look != nil {
-            EditSlider("Intensity", value: $model.settings.lookAmount, range: 0...1, defaultValue: 1, model: model,
-                       display: { "\(Int(($0 * 100).rounded()))%" })
-        }
-        Caption(lookCaption)
     }
 
     private var lookCaption: String {

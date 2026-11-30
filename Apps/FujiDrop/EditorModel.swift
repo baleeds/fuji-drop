@@ -41,7 +41,8 @@ final class EditorModel: ObservableObject {
     @Published var settings = EditSettings() {
         didSet {
             guard settings != oldValue else { return }
-            // Classic picked with the film engine off: Stock gives way to Film, and back.
+            // A tool the edit no longer has (Stock on a classic edit, Film on a film edit): its
+            // counterpart.
             if !tools.contains(tool) { tool = tool == .stock ? .film : .stock }
             pictureChanged()
         }
