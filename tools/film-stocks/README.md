@@ -24,13 +24,15 @@ Measured with numpy 2.5.5, scipy 1.18.1, colour-science 0.4.7, rawpy 0.26.1.
 ## Stocks (`filmstocks/`)
 
 The app's stocks are listed in `stocks.json` (id → name, one-line description, spektrafilm film
-and print profiles) and baked into `Packages/FujiDropKit/Sources/FujiDropKit/Resources/Stocks/`.
+and print profiles; or `"kind": "standard"`, below) and baked into
+`Packages/FujiDropKit/Sources/FujiDropKit/Resources/Stocks/`.
 Run from this folder with the venv active:
 
 ```sh
 python -m filmstocks bake [id …]      # all stocks by default; 48³; under a second each
 python -m filmstocks check [id …]     # baked file vs the full simulation, ΔE2000 on 300 patches
 python -m filmstocks fixture portra400  # patches for the app's StockTests (Tests/…/Fixtures)
+python -m filmstocks fixture standard
 python -m pytest tests                # bake-side checks, a slide included (uv pip install pytest)
 ```
 
@@ -40,8 +42,9 @@ for the same inputs, and copies `SPEKTRAFILM_LICENSE.txt` next to the stocks. Wh
 re-baking a stock, add a line to `Resources/Stocks/CHANGELOG.txt` (the licence asks for
 changes to be recorded there) and re-run `fixture` if Portra 400 changed.
 
-Portra 400 / Endura at 48³: ΔE2000 mean 0.09, max 0.45 against the full simulation (CPU and
-Python); 0.14 / 0.55 through Core Image's `CIColorCube` (half-float working format).
+Portra 400 / Endura at 48³: ΔE2000 mean 0.09, max 0.45 against the full simulation, on the CPU,
+in Python and through the editor's Core Image path. (Core Image keeps a cube at 8 bits per
+channel, so the app splits each table into two cubes: `FilmStock`.)
 
 ### The `.stock` format
 
@@ -54,11 +57,13 @@ size³ RGB half floats (LE), red fastest, then green, then blue
 | --- | --- |
 | `format` | 1. The app refuses newer formats. Readers ignore keys they don't know, so new fields don't need a new format; it goes up only when a field the app reads changes meaning. |
 | `id`, `name`, `description` | Picker identity and text. |
-| `film`, `print` | spektrafilm profile names; `print` is null for a slide (scanned directly). |
+| `kind` | `film` (spektrafilm) or `standard` (Core Image's render, measured). Absent: `film`. |
+| `film`, `print` | spektrafilm profile names; `print` is null for a slide (scanned directly). Standard has neither. |
 | `input` | `encoding` log2, `primaries` sRGB, `middleGrey` 0.18, `minStops` −8, `maxStops` 6: code c ↔ linear 0.18 · 2^(−8 + 14c). |
-| `output` | `sRGB`: display, gamma-encoded, 0…1. |
-| `attribution` | The CC BY-SA 4.0 credit. |
-| `bake` | Provenance: spektrafilm commit, input gain (mid-grey match). |
+| `output` | `sRGB`: display, gamma-encoded; 0…1 for films. Standard keeps values outside it (headroom, colours outside sRGB, mirrored below 0 as extended sRGB). |
+| `attribution` | The CC BY-SA 4.0 credit (films); where Standard comes from. |
+| `blackOffset` | Optional: linear light the app subtracts, times 2^(decode exposure), before the log encode (Standard: Core Image's `shadowBias`). |
+| `bake` | Provenance: spektrafilm commit and input gain (mid-grey match); for Standard the curve file and samples. |
 | `size` | Points per side (48). |
 
 The bake (`sim.py`): spektrafilm in LUT mode (no grain or halation), a fixed input gain per
@@ -66,6 +71,28 @@ stock so mid-grey light prints at display mid-grey (luminance 0.180), and scanne
 channel from the log range's darkest and brightest light. It differs from the prototype's
 `bake_log.py` in one respect, which shifts exposures measured through the prototype's table:
 see `docs/FILM-PLAN.md`, M0.
+
+### Standard (`filmstocks/standard.py`)
+
+The editor's look before the film engine, as a stock: Core Image's default RAF render measured
+against the film engine's linear decode. On the X-T1 samples it is `boost(x − k · 2^exposure)`:
+one tone curve per channel in BT.2020 primaries and a neutral black offset (Core Image's
+`shadowBias`) that scales with the decode's exposure. `standard-curve.json` holds the measured
+curve and offset; `bake standard` evaluates the curve over the whole cube and writes the
+offset into the header (`blackOffset`): the app subtracts `k · 2^exposure` from the light
+before Standard's log encode, since only it knows the decode's exposure. To measure again (Core Image
+changes, other samples):
+
+```sh
+mkdir -p .build && swiftc -O standard/decode_pairs.swift -o .build/decode_pairs
+.build/decode_pairs .build/pairs 750 ../../samples/*.RAF   # paired decodes, −1…+2 EV
+python -m filmstocks standard-curve .build/pairs           # writes standard-curve.json
+python -m filmstocks bake standard && python -m filmstocks fixture standard
+```
+
+Measured Nov 30 (macOS 27.2, nine samples): model against Core Image ΔE2000 mean 0.35, black
+offset 0.00183 (0.00171…0.00187 per decode); table against model 0.03 / 0.15 on the patches.
+The app's gate compares whole renders (`FilmPathProbeTests`, `docs/FILM-PLAN.md` M2).
 
 ## Prototype (`prototype/`)
 

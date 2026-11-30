@@ -60,9 +60,15 @@ extension EditRenderer {
     /// Per-channel curve; by default over sRGB-encoded 0…`ToneCurve.maxValue` (extended range).
     static func applyCurve(_ samples: [Float], to image: CIImage, domain: Double = ToneCurve.maxValue,
                            colorSpace: CGColorSpace = SRGB.extended) -> CIImage {
+        applyCurve(samples.withUnsafeBufferPointer { Data(buffer: $0) }, to: image, domain: domain, colorSpace: colorSpace)
+    }
+
+    /// As above, with the samples already as `CIColorCurves` data (built once, for curves used
+    /// every frame).
+    static func applyCurve(_ data: Data, to image: CIImage, domain: Double, colorSpace: CGColorSpace) -> CIImage {
         let f = CIFilter.colorCurves()
         f.inputImage = image
-        f.curvesData = samples.withUnsafeBufferPointer { Data(buffer: $0) }
+        f.curvesData = data
         f.curvesDomain = CIVector(x: 0, y: CGFloat(domain))
         f.colorSpace = colorSpace
         return f.outputImage ?? image
@@ -82,6 +88,16 @@ extension EditRenderer {
             "inputBVector": CIVector(x: 0, y: 0, z: s.z, w: 0),
             "inputBiasVector": CIVector(x: b.x, y: b.y, z: b.z, w: 0),
         ])
+    }
+
+    /// a · wa + b · wb + bias, per channel, alpha 1 over `a`'s extent: mixing pictures (Intensity)
+    /// or adding table lookups, on whatever the values are.
+    static func weightedSum(_ a: CIImage, _ wa: Double, _ b: CIImage, _ wb: Double, bias: Double = 0) -> CIImage {
+        let e = a.extent
+        return channelMatrix(a, scale: SIMD3(repeating: wa), bias: SIMD3(repeating: bias))
+            .applyingFilter("CIAdditionCompositing", parameters: [
+                kCIInputBackgroundImageKey: channelMatrix(b, scale: SIMD3(repeating: wb)),
+            ]).cropped(to: e).settingAlphaOne(in: e)
     }
 
     /// `image` rendered over `bounds` as interleaved RGBA floats (row 0 at the top).

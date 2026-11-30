@@ -15,6 +15,9 @@ import UniformTypeIdentifiers
 ///    measured at a fixed size (`EditAnalysis`, `EditMasks`), so the 1500 px preview and the
 ///    16 MP output match.
 ///
+/// A film edit (`EditSettings.stock` set; `docs/FILM-PLAN.md`) decodes scene-linear instead and
+/// finishes through its film stock (`filmFinish`).
+///
 /// Decoding takes ~50 ms at screen size on an iPhone 16 and the rest 2–4 ms (spike check 5),
 /// so the editor decodes once and reruns `finish` per slider change, approximating exposure and
 /// white-balance changes (`approximate`) until it decodes again.
@@ -83,8 +86,11 @@ extension EditRenderer.Source {
 extension EditRenderer {
     // MARK: Pipeline
 
-    /// Step 1: the RAW decode at `scale` (1 = full resolution).
+    /// Step 1: the RAW decode at `scale` (1 = full resolution): Apple's render, or for a film
+    /// edit the linear decode (`decodeLinear`). Everything that measures a decode (the editor's
+    /// preview, `EditAnalysis`) goes through here, so it measures what the render uses.
     public static func decode(_ source: Source, settings: EditSettings, scale: Double = 1) throws -> CIImage {
+        if settings.usesFilm { return try decodeLinear(source, settings: settings, scale: scale) }
         let f = try rawFilter(source, settings: settings, scale: scale)
         guard let image = f.outputImage else { throw RenderError.cannotDecode(source.url.lastPathComponent) }
         return image
@@ -149,6 +155,7 @@ extension EditRenderer {
     /// Masks tool; without them those are skipped.
     public static func finish(_ decoded: CIImage, settings s: EditSettings, analysis: EditAnalysis? = nil,
                               masks: EditMasks? = nil) -> CIImage {
+        if s.usesFilm { return filmFinish(decoded, settings: s, analysis: analysis, masks: masks) }
         var image = decoded
         if let analysis, abs(s.dehaze) > 0.001 {
             image = dehaze(image, amount: s.dehaze, analysis: analysis)
@@ -163,12 +170,7 @@ extension EditRenderer {
             image = localTone(image, guide: guide, global: curve, highlights: s.highlights, shadows: s.shadows,
                               analysis: analysis)
         }
-        if let masks, s.usesMasks {
-            image = maskAdjust(image, guide: guide, settings: s, curve: curve, masks: masks)
-        }
-        if let faces = masks?.faces, s.usesFaces {
-            image = faceEnhance(image, guide: guide, skin: s.faceSkin, eyes: s.faceEyes, mouth: s.faceMouth, faces: faces)
-        }
+        image = masksAndFaces(image, guide: guide, settings: s, curve: curve, masks: masks)
         if let analysis, s.smartContrast > 0.001 {
             image = applyCurve(analysis.smartContrastSamples(amount: s.smartContrast, tone: curve), to: image)
         }
@@ -180,6 +182,62 @@ extension EditRenderer {
             let white = curve.value(at: SRGB.encode(ToneCurve.estimatedPeak(analysis?.peak, exposure: s.exposure)))
             image = lookTable.apply(to: image, amount: s.lookAmount, white: white)
         }
+        return colourAndEffects(image, settings: s, monochrome: lookTable?.isMonochrome ?? false)
+    }
+
+    /// The film engine's step 2 (`docs/FILM-PLAN.md`; so far M2): `decoded` is scene-linear light
+    /// with the exposure in it (`decodeLinear`). Dehaze (scene-referred, so before the stock),
+    /// then the stock mixed with Standard by Intensity, then the masks' colour and Face Enhance
+    /// on the picture, then colour, effects and geometry as in the classic path. Tone (Highlights,
+    /// Shadows, Whites, Blacks, mask exposure and contrast) comes in M4; Smart Contrast and looks
+    /// don't apply.
+    static func filmFinish(_ decoded: CIImage, settings s: EditSettings, analysis: EditAnalysis?,
+                           masks: EditMasks?) -> CIImage {
+        var image = stockPicture(decoded, settings: s, analysis: analysis)
+        // The picture guides the maps: display-like contrast, as Apple's render has. Kept as an
+        // intermediate so each map's upsampling doesn't run the stock again.
+        if s.usesMasks || s.usesFaces { image = image.insertingIntermediate() }
+        image = masksAndFaces(image, guide: image, settings: s, curve: nil, masks: masks)
+        return colourAndEffects(image, settings: s, monochrome: false)
+    }
+
+    /// A film edit's picture before masks and colour: dehaze, then the stock with Intensity. An
+    /// unknown stock renders as Standard.
+    static func stockPicture(_ decoded: CIImage, settings s: EditSettings, analysis: EditAnalysis?) -> CIImage {
+        var image = decoded
+        if let analysis, abs(s.dehaze) > 0.001 {
+            image = dehaze(image, amount: s.dehaze, analysis: analysis)
+        }
+        let standard = StockLibrary.standard
+        guard let stock = s.stock.flatMap(StockLibrary.stock) ?? standard else {
+            assertionFailure("No Standard stock: the bundled stocks didn't load")
+            return image
+        }
+        return stock.render(image, amount: s.stockAmount, standard: standard, exposure: s.baseExposure + s.exposure)
+    }
+
+    /// What a decode's masks are laid over (Show Mask uses it too, so the tint lines up with
+    /// what the masks change): the decode, or for a film edit the stock's picture.
+    public static func maskGuide(_ decoded: CIImage, settings s: EditSettings, analysis: EditAnalysis?) -> CIImage {
+        s.usesFilm ? stockPicture(decoded, settings: s, analysis: analysis) : decoded
+    }
+
+    /// Masks (tone only with `curve`: the classic path) and Face Enhance.
+    static func masksAndFaces(_ image: CIImage, guide: CIImage, settings s: EditSettings, curve: ToneCurve?,
+                              masks: EditMasks?) -> CIImage {
+        var image = image
+        if let masks, s.usesMasks {
+            image = maskAdjust(image, guide: guide, settings: s, curve: curve, masks: masks)
+        }
+        if let faces = masks?.faces, s.usesFaces {
+            image = faceEnhance(image, guide: guide, skin: s.faceSkin, eyes: s.faceEyes, mouth: s.faceMouth, faces: faces)
+        }
+        return image
+    }
+
+    /// Vibrance, Saturation, halation, grain, straighten and crop, vignette: the end of both paths.
+    static func colourAndEffects(_ image: CIImage, settings s: EditSettings, monochrome: Bool) -> CIImage {
+        var image = image
         if abs(s.vibrance) > 0.001 {
             image = image.applyingFilter("CIVibrance", parameters: [kCIInputAmountKey: s.vibrance])
         }
@@ -192,7 +250,7 @@ extension EditRenderer {
             image = FilmOptics.halation(image, amount: s.halation)
         }
         if s.grain > 0.001 {
-            image = FilmGrain.apply(to: image, amount: s.grain, size: s.grainSize, monochrome: lookTable?.isMonochrome ?? false)
+            image = FilmGrain.apply(to: image, amount: s.grain, size: s.grainSize, monochrome: monochrome)
         }
         // After the crop, so the corners are the picture's corners.
         return FilmOptics.vignette(geometry(image, settings: s), amount: s.vignette)
@@ -237,8 +295,8 @@ extension EditRenderer {
     }
 
     /// Each region's adjustments inside its mask, in `MaskRegion` order (scene regions, then
-    /// people on top).
-    static func maskAdjust(_ image: CIImage, guide: CIImage, settings s: EditSettings, curve: ToneCurve,
+    /// people on top). Exposure and contrast only with the classic path's `curve`.
+    static func maskAdjust(_ image: CIImage, guide: CIImage, settings s: EditSettings, curve: ToneCurve?,
                            masks: EditMasks) -> CIImage {
         let layers = MaskLayers(masks: masks, guide: guide)
         var out = image
@@ -246,7 +304,7 @@ extension EditRenderer {
             guard let mask = layers.mask(region) else { continue }
             let a = s[region]
             var adjusted = out
-            if region.hasTone, a.usesTone {
+            if region.hasTone, a.usesTone, let curve {
                 adjusted = tone(adjusted, exposure: a.exposure, contrast: a.contrast,
                                 tones: masks.tones(region), settings: s, curve: curve)
             }

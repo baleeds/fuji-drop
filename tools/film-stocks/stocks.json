@@ -1,4 +1,9 @@
 {
+  "standard": {
+    "kind": "standard",
+    "name": "Standard",
+    "description": "Keepers' original look: Apple's RAW rendering, no film."
+  },
   "portra400": {
     "name": "Portra 400",
     "description": "Warm, soft colour negative with gentle contrast and natural skin.",

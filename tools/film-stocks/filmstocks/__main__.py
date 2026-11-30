@@ -3,6 +3,7 @@
     python -m filmstocks bake [id …] [--size 48] [--out DIR]   write <id>.stock (default: all, into the app)
     python -m filmstocks check [id …]                           baked file vs full simulation, ΔE2000
     python -m filmstocks fixture id                             patch set for the app's StockTests
+    python -m filmstocks standard-curve DIR                     measure the Standard stock (README)
 
 Run from tools/film-stocks with the venv active (see README).
 """
@@ -17,7 +18,7 @@ import time
 import colour
 import numpy as np
 
-from . import logspace, patches, stockfile
+from . import logspace, patches, standard, stockfile
 from .sim import LUMA, Simulation
 
 TOOLS = pathlib.Path(__file__).resolve().parent.parent
@@ -26,6 +27,7 @@ KIT = REPO / "Packages/FujiDropKit"
 STOCKS = KIT / "Sources/FujiDropKit/Resources/Stocks"
 FIXTURES = KIT / "Tests/FujiDropKitTests/Fixtures"
 CATALOG = TOOLS / "stocks.json"
+STANDARD_CURVE = TOOLS / "standard-curve.json"
 SPEKTRAFILM_COMMIT = "3bb2c2d2801ff68b92019cf1dbcbb133d60832bc"
 ATTRIBUTION = ("Made with spektrafilm by Andrea Volpato "
                "(https://github.com/andreavolpato/spektrafilm), CC BY-SA 4.0")
@@ -54,60 +56,118 @@ def spektrafilm_commit():
     return commit
 
 
-def simulation(stock_id):
-    entry = catalog()[stock_id]
-    return entry, Simulation(entry["film"], entry.get("print"))
+class FilmSource:
+    """A spektrafilm simulation: a film, and the paper a negative is printed on."""
+    kind = "film"
+
+    def __init__(self, entry):
+        self.sim = Simulation(entry["film"], entry.get("print"))
+
+    def render(self, linear):
+        return self.sim.render(linear)
+
+    def table(self, n):
+        return self.sim.table(n)
+
+    def header(self):
+        return {"film": self.sim.film, "print": self.sim.paper, "attribution": ATTRIBUTION,
+                "bake": {"spektrafilm": spektrafilm_commit(), "inputGain": round(float(self.sim.gain), 6)}}
+
+    def summary(self):
+        return f"gain {np.log2(self.sim.gain):+.3f} stops"
+
+
+class StandardSource:
+    """Core Image's default render, as measured in `standard-curve.json` (`standard.py`)."""
+    kind = "standard"
+
+    def __init__(self, entry):
+        self.model = standard.Model(json.loads(STANDARD_CURVE.read_text()))
+
+    def render(self, linear):
+        return standard.encode(self.model.render(linear))
+
+    def table(self, n):
+        return self.model.table(n)
+
+    def header(self):
+        doc = self.model.doc
+        return {"attribution": "Measured from Core Image's default RAW render",
+                "blackOffset": doc["blackOffset"],
+                "bake": {"curve": STANDARD_CURVE.name, "samples": doc["samples"]}}
+
+    def summary(self):
+        return f"black offset {self.model.doc['blackOffset']} (applied by the app)"
+
+
+class Stock:
+    """A catalog entry and what it's baked from (`kind`: film, the default, or standard)."""
+
+    def __init__(self, stock_id):
+        self.id = stock_id
+        self.entry = catalog()[stock_id]
+        kind = self.entry.get("kind", "film")
+        self.source = {"film": FilmSource, "standard": StandardSource}[kind](self.entry)
+
+    @property
+    def kind(self):
+        return self.source.kind
+
+    def render(self, linear):
+        """Display sRGB (encoded) for scene-linear sRGB light: the reference the table is checked against."""
+        return self.source.render(linear)
+
+    def table(self, n):
+        return self.source.table(n)
+
+    def header(self):
+        return {"id": self.id, "name": self.entry["name"], "description": self.entry["description"],
+                "kind": self.kind, "input": logspace.header(), "output": "sRGB", **self.source.header()}
+
+    def summary(self):
+        return self.source.summary()
 
 
 def bake(ids, size, out):
-    commit = spektrafilm_commit()
     out.mkdir(parents=True, exist_ok=True)
+    films = False
     for stock_id in ids:
         t = time.time()
-        entry, sim = simulation(stock_id)
-        header = {
-            "id": stock_id,
-            "name": entry["name"],
-            "description": entry["description"],
-            "film": sim.film,
-            "print": sim.paper,
-            "input": logspace.header(),
-            "output": "sRGB",
-            "attribution": ATTRIBUTION,
-            "bake": {"spektrafilm": commit, "inputGain": round(float(sim.gain), 6)},
-        }
+        stock = Stock(stock_id)
+        films |= stock.kind == "film"
         path = out / f"{stock_id}.stock"
-        stockfile.write(path, header, sim.table(size))
-        print(f"{path}: {size}³, gain {np.log2(sim.gain):+.3f} stops, {time.time() - t:.1f} s")
-    shutil.copy(spektrafilm_source() / "SPEKTRAFILM_LICENSE.txt", out / "SPEKTRAFILM_LICENSE.txt")
+        stockfile.write(path, stock.header(), stock.table(size))
+        print(f"{path}: {size}³, {stock.summary()}, {time.time() - t:.1f} s")
+    if films:
+        shutil.copy(spektrafilm_source() / "SPEKTRAFILM_LICENSE.txt", out / "SPEKTRAFILM_LICENSE.txt")
 
 
 def check(ids, directory):
     worst = 0.0
     for stock_id in ids:
         header, table = stockfile.read(directory / f"{stock_id}.stock")
-        _, sim = simulation(stock_id)
+        stock = Stock(stock_id)
         x = patches.standard_set()
-        want = sim.render(x)
+        want = stock.render(x)
         got = stockfile.apply(table, logspace.to_code(x))
         de = patches.delta_e(want, got)
         grey = stockfile.apply(table, logspace.to_code(np.full(3, logspace.MIDDLE_GREY)))
         luma = colour.cctf_decoding(grey, function="sRGB") @ LUMA
         print(f"{stock_id}: {len(x)} patches, ΔE2000 mean {de.mean():.3f}, max {de.max():.3f}; "
-              f"mid-grey → sRGB {grey.round(4)}, luminance {luma:.4f} (target {logspace.MIDDLE_GREY})")
+              f"mid-grey → sRGB {grey.round(4)}, luminance {luma:.4f}")
         worst = max(worst, de.max())
     return worst
 
 
 def fixture(stock_id):
-    _, sim = simulation(stock_id)
+    stock = Stock(stock_id)
     x = patches.standard_set()
-    y = sim.render(x)
+    y = stock.render(x)
+    source = "the full spektrafilm simulation" if stock.kind == "film" else "the Standard model (standard-curve.json)"
     doc = {
         "stock": stock_id,
-        "about": "Scene-linear sRGB patches and the display sRGB (encoded) the full spektrafilm "
-                 "simulation gives for them. Written by `python -m filmstocks fixture` "
-                 "(tools/film-stocks).",
+        "about": f"Scene-linear sRGB patches and the display sRGB (encoded) {source} gives for "
+                 "them. Written by `python -m filmstocks fixture` (tools/film-stocks).",
         "patches": [{"linear": [float(f"{v:.7g}") for v in a], "display": [float(f"{v:.7g}") for v in b]}
                     for a, b in zip(x, y)],
     }
@@ -128,6 +188,8 @@ def main():
     c.add_argument("--dir", type=pathlib.Path, default=STOCKS)
     f = sub.add_parser("fixture")
     f.add_argument("id")
+    s = sub.add_parser("standard-curve")
+    s.add_argument("dir", type=pathlib.Path)
     a = ap.parse_args()
     ids = getattr(a, "ids", None) or list(catalog())
     if a.cmd == "bake":
@@ -135,8 +197,15 @@ def main():
     elif a.cmd == "check":
         if check(ids, a.dir) >= 1.0:
             sys.exit("ΔE2000 ≥ 1 on some patch")
-    else:
+    elif a.cmd == "fixture":
         fixture(a.id)
+    else:
+        doc, offsets = standard.measure(a.dir)
+        standard.save(doc, STANDARD_CURVE)
+        rows = standard.fidelity(doc, a.dir)
+        print(f"{STANDARD_CURVE}: {len(doc['stopsIn'])} curve points, black offset {doc['blackOffset']} "
+              f"(per decode {min(offsets):.6f}…{max(offsets):.6f}); model vs Core Image, ΔE2000 mean "
+              f"{np.mean([r[1] for r in rows]):.2f}, worst decode {max(r[1] for r in rows):.2f}")
 
 
 if __name__ == "__main__":

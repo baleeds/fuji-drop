@@ -36,8 +36,10 @@ public struct EditAnalysis: @unchecked Sendable {
 
     /// Whether `settings` uses anything that needs an analysis.
     public static func isNeeded(for s: EditSettings) -> Bool {
-        s.smartContrast > 0.001 || abs(s.dehaze) > 0.001 || s.exposure > 0.001
-            || (s.usesLocalTone && (abs(s.highlights) > 0.001 || abs(s.shadows) > 0.001))
+        if abs(s.dehaze) > 0.001 { return true }
+        // The film path uses it for dehaze only (so far); the classic path for these too.
+        return !s.usesFilm && (s.smartContrast > 0.001 || s.exposure > 0.001
+            || (s.usesLocalTone && (abs(s.highlights) > 0.001 || abs(s.shadows) > 0.001)))
     }
 
     /// Decodes at `decodeLongEdge` and measures.

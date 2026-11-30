@@ -68,10 +68,7 @@ public struct ColorTable: @unchecked Sendable {
         let a = input.matchedFromWorkingSpace(to: colorSpace)?.applyingFilter("CIColorClamp")
         let b = full.matchedFromWorkingSpace(to: colorSpace)
         guard let a, let b else { return full }
-        let mixed = EditRenderer.channelMatrix(a, scale: SIMD3(repeating: 1 - k))
-            .applyingFilter("CIAdditionCompositing", parameters: [
-                kCIInputBackgroundImageKey: EditRenderer.channelMatrix(b, scale: SIMD3(repeating: k)),
-            ]).cropped(to: e).settingAlphaOne(in: e)
+        let mixed = EditRenderer.weightedSum(a.cropped(to: e), 1 - k, b, k)
         return mixed.matchedToWorkingSpace(from: colorSpace)?.cropped(to: e) ?? full
     }
 

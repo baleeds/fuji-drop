@@ -8,6 +8,8 @@ import XCTest
 ///
 /// - `testDecodeLinearMatchesRawValues`: the M1 gate, `EditRenderer.decodeLinear` against the
 ///   raw sensor values.
+/// - `testStandardStockMatchesClassicRender`: the M2 gate, a film edit on the Standard stock
+///   against the classic render of the same edit.
 /// - `testAppleLinearDecodeMatchesLibRaw`: the planning probe, kept for its tables (prints;
 ///   asserts only that something was measured): Core Image with Apple's tone steps off against
 ///   the kit's LibRaw decode one stop at a time, +1 EV doubling values, headroom over white,
@@ -214,6 +216,48 @@ final class FilmPathProbeTests: XCTestCase {
             measured += 1
         }
         if measured == 0 { throw XCTSkip("No sample RAF could be compared with its raw values.") }
+    }
+
+    /// Film engine M2 gate: a new edit on the Standard stock looks as it did before the film
+    /// engine. Each RAF opened as the editor opens it today (base exposure matched to the camera's
+    /// JPEG, tuned noise reduction), rendered by the classic path and by the film path on
+    /// Standard, as opened and opened a stop brighter (Standard's black offset follows the decode's
+    /// exposure, as Core Image's does; the base exposure, not the slider, so the classic path's
+    /// exposure shoulder stays out of it); ΔE2000 per pixel (display sRGB, ~1000 px) under 3 on
+    /// average.
+    func testStandardStockMatchesClassicRender() throws {
+        let urls = Self.rafs
+        guard !urls.isEmpty else { throw XCTSkip("No RAFs in samples/ and FUJIDROP_TEST_RAF unset.") }
+        var report = "FILM M2 Standard vs classic render (ΔE2000, display sRGB)\n    file          base EV  +EV | mean | p95\n"
+        for url in urls { for brighter in [0.0, 1.0] {
+            let source = try EditRenderer.Source(url: url)
+            var classic = EditSettings()
+            classic.noise = source.tunedNoise
+            let jpeg = try XCTUnwrap(ImageLoading.thumbnail(at: url, maxPixelSize: 256), "\(url.lastPathComponent): no embedded JPEG")
+            classic.baseExposure = EditRenderer.baseExposure(source, matching: jpeg)
+            classic.baseExposure += brighter
+            var film = classic
+            film.stock = StockLibrary.standardID
+            let scale = source.scale(forLongEdge: 1000)
+            let a = try Self.displaySRGB(EditRenderer.render(source, settings: classic, scale: scale))
+            let b = try Self.displaySRGB(EditRenderer.render(source, settings: film, scale: scale))
+            XCTAssertEqual(a.count, b.count)
+            let errors = stride(from: 0, to: min(a.count, b.count), by: 3).map { ColourMaths.deltaE2000(a[$0], b[$0]) }
+            let mean = errors.reduce(0, +) / Double(errors.count)
+            report += String(format: "    %@  %+.2f  %+.0f  | %.2f | %.2f\n", url.lastPathComponent, classic.baseExposure,
+                             brighter, mean, Double(percentile(errors.map(Float.init), 0.95)))
+            XCTAssertLessThan(mean, 3, "\(url.lastPathComponent), \(brighter) EV brighter")
+        } }
+        print(report)
+    }
+
+    /// A finished render's pixels as display sRGB (encoded, clamped as a display shows them).
+    static func displaySRGB(_ image: CIImage) -> [SIMD3<Float>] {
+        let e = image.extent.integral
+        let px = EditRenderer.rgbaFloats(image, bounds: e, colorSpace: SRGB.space)
+        return (0..<(Int(e.width) * Int(e.height))).map { i in
+            simd_clamp(SIMD3(px[i * 4], px[i * 4 + 1], px[i * 4 + 2]), .zero, SIMD3(repeating: 1))
+        }
     }
 
     func testAppleLinearDecodeMatchesLibRaw() throws {

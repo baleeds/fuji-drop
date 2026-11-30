@@ -8,3 +8,6 @@
   stops, 200 random colours) and the display sRGB the full spektrafilm simulation gives for
   them through Portra 400 on Endura, written by `python -m filmstocks fixture portra400`
   (`tools/film-stocks`). `StockTests` checks the bundled stock against it.
+- `stock-standard-patches.json`: the same patches through the Standard stock's model (Core
+  Image's default render, measured: `tools/film-stocks/standard-curve.json`), written by
+  `python -m filmstocks fixture standard`. Values outside 0…1 are kept, as the stock keeps them.

@@ -25,8 +25,13 @@ import Foundation
 ///   apps, which read `look` as a name only, leave these edits alone; earlier edits render the
 ///   same and open as version 8. Bumped so either version-6 app leaves these edits alone; version-5 and
 ///   version-6 edits render the same and open as version 7.
+///
+/// Film edits (`stock` set, behind the film engine's developer setting) are saved as version 9,
+/// so apps before the film engine leave them alone ("made in a newer Keepers") instead of
+/// opening them as classic edits and dropping the stock. Classic edits stay version 8.
 public struct EditSettings: Codable, Equatable, Sendable {
     public static let currentVersion = 8
+    public static let filmVersion = 9
 
     /// Adjustments inside one mask region (`MaskRegion`). Exposure in stops (−2…2), the rest
     /// −1…1. Hue: − toward red, + toward yellow. A region uses only the fields it has
@@ -117,6 +122,15 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var saturation: Double = 0
     public var vibrance: Double = 0
 
+    /// Film engine (`docs/FILM-PLAN.md`, behind the `filmEngine` developer setting until M6): the
+    /// stock's id (`StockLibrary`), nil for the classic pipeline (Apple's render, then the tone
+    /// curve). A film edit decodes linear and the stock does all the tone mapping. An id this
+    /// app doesn't have renders as Standard.
+    public var stock: String?
+    /// Intensity: the stock mixed with Standard, 0…1.
+    public var stockAmount: Double = 1
+    public var usesFilm: Bool { stock != nil }
+
     /// Film look, nil for none, and how strongly it's applied, 0…1.
     public var look: Look?
     public var lookAmount: Double = 1
@@ -203,10 +217,12 @@ public struct EditSettings: Codable, Equatable, Sendable {
 
     public init() {}
 
-    /// No edits, keeping this edit's base exposure match (Reset, and Before).
+    /// No edits, keeping this edit's base exposure match and pipeline (a film edit clears to
+    /// Standard) (Reset, and Before).
     public var cleared: EditSettings {
         var s = EditSettings()
         s.baseExposure = baseExposure
+        if usesFilm { s.stock = StockLibrary.standardID }
         return s
     }
 
@@ -215,10 +231,11 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// Never saved.
     public var madeOnStack = false
 
-    /// Whether the RAW decode (exposure, white balance, noise reduction) is
+    /// Whether the RAW decode (pipeline, exposure, white balance, noise reduction) is
     /// the same: a decode or an analysis made for one can be reused for the other.
     public func sameDecode(as other: EditSettings) -> Bool {
-        baseExposure + exposure == other.baseExposure + other.exposure
+        usesFilm == other.usesFilm
+            && baseExposure + exposure == other.baseExposure + other.exposure
             && temperature == other.temperature && tint == other.tint
             && noise == other.noise
     }
@@ -231,6 +248,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         case peopleExposure, peopleContrast, skinWarmth, skinSaturation, skinHue
         case sky, greenery, water
         case noise, faceSkin, faceEyes, faceMouth
+        case stock, stockAmount
     }
 
     private enum RemovedKeys: String, CodingKey {
@@ -272,6 +290,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
         faceSkin = try c.decodeIfPresent(Double.self, forKey: .faceSkin) ?? 0
         faceEyes = try c.decodeIfPresent(Double.self, forKey: .faceEyes) ?? 0
         faceMouth = try c.decodeIfPresent(Double.self, forKey: .faceMouth) ?? 0
+        stock = try c.decodeIfPresent(String.self, forKey: .stock)
+        stockAmount = try c.decodeIfPresent(Double.self, forKey: .stockAmount) ?? 1
         let removed = try decoder.container(keyedBy: RemovedKeys.self)
         if ![CodingKeys.faceSkin, .faceEyes, .faceMouth].contains(where: c.contains),
            let one = try removed.decodeIfPresent(Double.self, forKey: .faceEnhance) {
@@ -284,21 +304,25 @@ public struct EditSettings: Codable, Equatable, Sendable {
 
     /// JSON for the Photos adjustment data.
     public func encoded() throws -> Data {
+        var s = self
+        s.version = usesFilm ? Self.filmVersion : min(version, Self.currentVersion)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        return try encoder.encode(self)
+        return try encoder.encode(s)
     }
 
     /// Nil when the data isn't ours or comes from a newer app version.
     public static func decode(_ data: Data) -> EditSettings? {
-        guard var s = try? JSONDecoder().decode(EditSettings.self, from: data), s.version <= currentVersion else {
+        guard var s = try? JSONDecoder().decode(EditSettings.self, from: data),
+              s.version <= (s.usesFilm ? filmVersion : currentVersion) else {
             return nil
         }
         // Version 5 changed only raised mask contrast: a version-4 edit without any renders the
         // same as version 5, so it opens as one (and a later raise is the smart kind).
         if s.version == 4, !MaskRegion.allCases.contains(where: { s[$0].contrast > 0.001 }) { s.version = 5 }
         // Versions 6 to 8 only added fields or a way to store them: earlier edits render the same.
-        if (5...7).contains(s.version) { s.version = 8 }
+        // Version 9 marks a saved film edit only (`encoded`); in memory it's the current version.
+        if (5...7).contains(s.version) || s.version == filmVersion { s.version = 8 }
         return s
     }
 }

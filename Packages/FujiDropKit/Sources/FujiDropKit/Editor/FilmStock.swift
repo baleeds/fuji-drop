@@ -1,14 +1,18 @@
 import Accelerate
+import CoreImage
+import CoreImage.CIFilterBuiltins
 import Foundation
+import os
 import simd
 
-/// A film stock: a film (negative printed on paper, or slide scanned directly) baked into a 3D
-/// table from scene light to the picture, by `tools/film-stocks` from spektrafilm
-/// (`docs/FILM-PLAN.md`).
+/// A film stock: a 3D table from scene light to the picture, baked by `tools/film-stocks`
+/// (`docs/FILM-PLAN.md`). A film (negative printed on paper, or slide scanned directly) from
+/// spektrafilm, or Standard: Core Image's default RAW render, measured.
 ///
 /// The table's input is log-encoded scene light (`Header.Input`): code c in 0…1 is linear sRGB
 /// light `middleGrey · 2^(minStops + (maxStops − minStops) · c)`, per channel. Its output is
-/// display sRGB, gamma-encoded, 0…1.
+/// display sRGB, gamma-encoded: 0…1 for films; Standard keeps Core Image's values outside it
+/// (headroom over white, colours outside sRGB), mirrored for negatives as extended sRGB is.
 ///
 /// File format (`<id>.stock`): "STOK", the header's length (UInt32, little-endian), the header
 /// as JSON (padded with spaces to 4 bytes), then `size`³ RGB colours as little-endian half
@@ -22,6 +26,12 @@ public struct FilmStock: Sendable, Identifiable {
             public let middleGrey: Double
             public let minStops: Double
             public let maxStops: Double
+
+            /// The code (0…1) for scene-linear light, one channel.
+            public func code(_ linear: Double) -> Double {
+                let stops = log2(max(linear, 1e-12) / middleGrey)
+                return min(max((stops - minStops) / (maxStops - minStops), 0), 1)
+            }
         }
 
         public let format: Int
@@ -29,19 +39,26 @@ public struct FilmStock: Sendable, Identifiable {
         public let name: String
         /// One line for the stock picker.
         public let description: String
-        /// spektrafilm's profile names.
-        public let film: String
-        /// The paper a negative is printed on; nil for a slide (scanned directly).
+        /// "film" (spektrafilm; the default) or "standard" (Core Image's render).
+        public let kind: String?
+        /// spektrafilm's profile name; nil for Standard.
+        public let film: String?
+        /// The paper a negative is printed on; nil for a slide (scanned directly) and Standard.
         public let print: String?
         public let input: Input
         /// The table's output space: "sRGB" (display, gamma-encoded).
         public let output: String
-        /// The credit the licence asks for (CC BY-SA 4.0).
+        /// Where it comes from: for films, the credit the licence asks for (CC BY-SA 4.0).
         public let attribution: String
+        /// Linear light taken off before the log encode, times 2^(the decode's exposure): Core
+        /// Image's black offset (`shadowBias`) for Standard, which scales with exposure as the
+        /// old render's does. Nil (none) for films.
+        public let blackOffset: Double?
         /// Points along each side of the table.
         public let size: Int
 
-        public var isSlide: Bool { print == nil }
+        public var isStandard: Bool { kind == "standard" }
+        public var isSlide: Bool { !isStandard && print == nil }
     }
 
     public enum LoadError: Error, Equatable {
@@ -61,9 +78,17 @@ public struct FilmStock: Sendable, Identifiable {
     static let magic = Data("STOK".utf8)
 
     public let header: Header
-    /// The table as `CIColorCube` data: `size`³ RGBA floats (alpha 1), red fastest. Its input is
-    /// the log code, its output display sRGB (encoded), so it's applied with no colour matching.
-    public let cubeData: Data
+    let encoding: Encoding
+    /// The table as two `CIColorCube` tables, `size`³ RGBA floats each (alpha 1), red fastest:
+    /// value = `coarse + fine / 255`. Core Image keeps a cube at 8 bits per channel, clamped to
+    /// 0…1, so each holds 8 of the value's bits; trilinear lookup is linear, so the two lookups
+    /// add up to the full table's to about 1/65000. Input: the log code. Output: display sRGB
+    /// (encoded), mapped into 0…1 by `outputRange` (Standard's go outside it).
+    let coarse: Data
+    let fine: Data
+    /// The table's values: `lowerBound + (upperBound − lowerBound) · v` for a cube value v. 0…1
+    /// unless the file holds values outside it.
+    public let outputRange: ClosedRange<Float>
 
     public var id: String { header.id }
     public var name: String { header.name }
@@ -82,7 +107,8 @@ public struct FilmStock: Sendable, Identifiable {
         let input = header.input
         guard input.encoding == "log2", input.primaries == "sRGB", header.output == "sRGB",
               input.middleGrey.isFinite, input.middleGrey > 0, input.minStops.isFinite, input.maxStops.isFinite,
-              input.maxStops > input.minStops, Self.sizes.contains(header.size) else {
+              input.maxStops > input.minStops, Self.sizes.contains(header.size),
+              header.blackOffset.map({ $0.isFinite && $0 >= 0 }) ?? true else {
             throw LoadError.unsupportedInput
         }
         let cells = header.size * header.size * header.size
@@ -102,8 +128,23 @@ public struct FilmStock: Sendable, Identifiable {
             }
         }
         guard status == kvImageNoError else { throw LoadError.badTable }
+        var lo: Float = 0, hi: Float = 1
+        for i in 0..<(cells * 4) where i % 4 != 3 {
+            guard rgba[i].isFinite else { throw LoadError.badTable }
+            lo = min(lo, rgba[i])
+            hi = max(hi, rgba[i])
+        }
+        var fine = rgba
+        for i in 0..<(cells * 4) where i % 4 != 3 {
+            let level = (rgba[i] - lo) / (hi - lo) * 255, whole = level.rounded(.down)
+            rgba[i] = whole / 255
+            fine[i] = level - whole
+        }
         self.header = header
-        cubeData = rgba.withUnsafeBufferPointer { Data(buffer: $0) }
+        encoding = Encoding(input)
+        outputRange = lo...hi
+        coarse = rgba.withUnsafeBufferPointer { Data(buffer: $0) }
+        self.fine = fine.withUnsafeBufferPointer { Data(buffer: $0) }
     }
 
     public init(contentsOf url: URL) throws {
@@ -125,17 +166,19 @@ public struct FilmStock: Sendable, Identifiable {
 
     // MARK: Evaluating
 
-    /// The table's input code (0…1) for scene-linear light, one channel.
-    public func code(_ linear: Float) -> Float {
-        let i = header.input
-        let stops = log2(max(Double(linear), 1e-12) / i.middleGrey)
-        return Float(min(max((stops - i.minStops) / (i.maxStops - i.minStops), 0), 1))
+    /// Display sRGB (encoded) for scene-linear sRGB light from a decode at `exposure` (nil: no
+    /// black offset, the table alone): the reference for what the GPU does (black offset, log
+    /// encode, then trilinear lookup).
+    public func render(linear: SIMD3<Float>, exposure: Double? = nil) -> SIMD3<Float> {
+        let input = header.input, black = Float(blackOffset(exposure))
+        func code(_ v: Float) -> Float { Float(input.code(Double(v - black))) }
+        return lookup(SIMD3(code(linear.x), code(linear.y), code(linear.z)))
     }
 
-    /// Display sRGB (encoded) for scene-linear sRGB light: the reference for what the GPU does
-    /// (log encode, then trilinear lookup).
-    public func render(linear: SIMD3<Float>) -> SIMD3<Float> {
-        lookup(SIMD3(code(linear.x), code(linear.y), code(linear.z)))
+    /// The linear light taken off before the log encode for a decode at `exposure`.
+    func blackOffset(_ exposure: Double?) -> Double {
+        guard let k = header.blackOffset, let exposure else { return 0 }
+        return k * pow(2, exposure)
     }
 
     /// Trilinear lookup of a code triple (each 0…1).
@@ -144,17 +187,116 @@ public struct FilmStock: Sendable, Identifiable {
         let p = simd_clamp(c, .zero, SIMD3(repeating: 1)) * Float(n - 1)
         let i = SIMD3<Int>(min(Int(p.x), n - 2), min(Int(p.y), n - 2), min(Int(p.z), n - 2))
         let t = p - SIMD3<Float>(Float(i.x), Float(i.y), Float(i.z))
-        return cubeData.withUnsafeBytes { raw in
-            let cells = raw.bindMemory(to: SIMD4<Float>.self)
-            var out = SIMD3<Float>.zero
-            for corner in 0..<8 {
-                let d = SIMD3<Int>(corner & 1, (corner >> 1) & 1, corner >> 2)
-                let side = SIMD3<Float>(Float(d.x), Float(d.y), Float(d.z))
-                let w = (1 - side) * (1 - t) + side * t
-                let v = cells[((i.z + d.z) * n + i.y + d.y) * n + i.x + d.x]
-                out += w.x * w.y * w.z * SIMD3(v.x, v.y, v.z)
+        func interpolate(_ table: Data) -> SIMD3<Float> {
+            table.withUnsafeBytes { raw in
+                let cells = raw.bindMemory(to: SIMD4<Float>.self)
+                var out = SIMD3<Float>.zero
+                for corner in 0..<8 {
+                    let d = SIMD3<Int>(corner & 1, (corner >> 1) & 1, corner >> 2)
+                    let side = SIMD3<Float>(Float(d.x), Float(d.y), Float(d.z))
+                    let w = (1 - side) * (1 - t) + side * t
+                    let v = cells[((i.z + d.z) * n + i.y + d.y) * n + i.x + d.x]
+                    out += w.x * w.y * w.z * SIMD3(v.x, v.y, v.z)
+                }
+                return out
             }
-            return out
+        }
+        let v = interpolate(coarse) + interpolate(fine) / 255
+        return outputRange.lowerBound + (outputRange.upperBound - outputRange.lowerBound) * v
+    }
+}
+
+// MARK: Rendering
+
+extension FilmStock {
+    /// The log encoding for `CIColorCurves`, applied in extended sRGB: samples over sRGB-encoded
+    /// light (dense near black, where the log is steep) from 0 to the top of the stock's range,
+    /// each the code.
+    struct Encoding: Sendable {
+        static let count = 8192
+        /// The samples as `CIColorCurves` data, built once.
+        let curve: Data
+        let domain: Double
+
+        init(_ input: Header.Input) {
+            domain = SRGB.encode(input.middleGrey * pow(2, input.maxStops))
+            let samples = EditRenderer.curveSamples(count: Self.count, domain: domain) { input.code(SRGB.decode($0)) }
+            curve = samples.withUnsafeBufferPointer { Data(buffer: $0) }
         }
     }
+
+    /// Scene-linear light (the film engine's decode, made at `exposure`, the edit's total) through
+    /// the stock, mixed with `standard` by `amount` (Intensity; 1 = this stock alone): the
+    /// picture, in the working space. `exposure` nil: no black offset (the tables alone).
+    ///
+    /// From the log codes to the end the values are numbers in extended sRGB, not light: the
+    /// curve's output is taken out of the working space as such, the tables applied with no
+    /// colour matching, and the result brought back as display sRGB. Two stocks with the same
+    /// black offset share their codes, and are mixed as their values are: exactly what one table
+    /// faded toward Standard would give, without rebuilding it while Intensity is dragged.
+    public func render(_ linear: CIImage, amount: Double = 1, standard: FilmStock? = nil,
+                       exposure: Double? = nil) -> CIImage {
+        let e = linear.extent
+        let mine = codes(linear, exposure: exposure)
+        let k = min(max(amount, 0), 1)
+        let picture: CIImage?
+        if let standard, standard.id != id, k < 0.999 {
+            let theirs = standard.blackOffset(exposure) == blackOffset(exposure) ? mine : standard.codes(linear, exposure: exposure)
+            let base = theirs.map(standard.table)
+            picture = k <= 0.001 ? base : base.flatMap { b in mine.map { EditRenderer.weightedSum(b, 1 - k, table($0), k) } }
+        } else {
+            picture = mine.map(table)
+        }
+        return picture?.matchedToWorkingSpace(from: SRGB.extended)?.cropped(to: e) ?? linear
+    }
+
+    /// Linear light as this stock's input codes, as extended-sRGB numbers (not light).
+    private func codes(_ linear: CIImage, exposure: Double?) -> CIImage? {
+        let e = linear.extent
+        let black = blackOffset(exposure)
+        let light = black > 0 ? EditRenderer.channelMatrix(linear, scale: SIMD3(repeating: 1), bias: SIMD3(repeating: -black)) : linear
+        return EditRenderer.applyCurve(encoding.curve, to: light, domain: encoding.domain, colorSpace: SRGB.extended)
+            .matchedFromWorkingSpace(to: SRGB.extended)?.cropped(to: e)
+    }
+
+    /// The table on log codes (numbers, not light): display sRGB values.
+    private func table(_ codes: CIImage) -> CIImage {
+        func lookup(_ data: Data) -> CIImage {
+            let f = CIFilter.colorCube()
+            f.inputImage = codes
+            f.cubeDimension = Float(size)
+            f.cubeData = data
+            return f.outputImage ?? codes
+        }
+        let lo = Double(outputRange.lowerBound), span = Double(outputRange.upperBound) - lo
+        return EditRenderer.weightedSum(lookup(coarse), span, lookup(fine), span / 255, bias: lo)
+    }
+}
+
+/// The stocks shipped with the app, loaded once: Standard first, then the films by name.
+public enum StockLibrary {
+    public static let standardID = "standard"
+
+    /// Loaded on first use (the editor warms it off the main thread). A stock that doesn't load
+    /// is left out and logged; Standard missing is a build error (`StockTests`).
+    public static let all: [FilmStock] = {
+        let urls = Bundle.module.urls(forResourcesWithExtension: "stock", subdirectory: "Stocks") ?? []
+        let stocks = urls.compactMap { url -> FilmStock? in
+            do { return try FilmStock(contentsOf: url) } catch {
+                log.error("Film stock \(url.lastPathComponent, privacy: .public) didn't load: \(String(describing: error), privacy: .public)")
+                return nil
+            }
+        }
+        return stocks.sorted { a, b in
+            a.header.isStandard != b.header.isStandard ? a.header.isStandard : a.name < b.name
+        }
+    }()
+
+    private static let byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+
+    public static func stock(_ id: String) -> FilmStock? { byID[id] }
+
+    public static let standard: FilmStock? = stock(standardID)
+
+    private static let log = Logger(subsystem: "FujiDropKit", category: "FilmStock")
 }

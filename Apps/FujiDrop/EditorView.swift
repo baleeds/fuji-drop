@@ -351,12 +351,55 @@ private struct SectionHeader: View {
 
 /// Film: a look (built in, or an imported `.cube`) faded in with Intensity, then halation,
 /// vignette and grain, each on its own slider. Switching looks keeps the intensity, so looks
-/// compare at the same strength.
+/// compare at the same strength. With the film engine (developer setting, `docs/FILM-PLAN.md`)
+/// a stock row comes first; a film edit has no looks.
 private struct FilmControls: View {
     @ObservedObject var model: EditorModel
     @State private var importing = false
+    @AppStorage(EditorModel.filmEngineKey) private var filmEngine = false
 
     var body: some View {
+        if filmEngine || model.settings.usesFilm { stocks }
+        if !model.settings.usesFilm { looks }
+        SectionHeader("Optics")
+        EditSlider("Halation", value: $model.settings.halation, range: 0...1, model: model)
+        EditSlider("Vignette", value: $model.settings.vignette, model: model)
+        SectionHeader("Grain")
+        EditSlider("Amount", value: $model.settings.grain, range: 0...1, model: model)
+        EditSlider("Size", value: $model.settings.grainSize, range: 0...1, defaultValue: EditSettings.defaultGrainSize, model: model,
+                   display: { $0 < 0.34 ? "Fine" : $0 < 0.67 ? "Medium" : "Coarse" })
+            .disabled(model.settings.grain <= 0.001)
+        Caption("Zoom in to judge grain and halation: like film, they mostly disappear when the whole picture is small.")
+    }
+
+    /// Classic (today's pipeline), then the bundled stocks; Intensity mixes a film with Standard.
+    @ViewBuilder private var stocks: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                chip("Classic", selected: !model.settings.usesFilm) { model.settings.stock = nil }
+                ForEach(StockLibrary.all) { stock in
+                    chip(stock.name, selected: model.settings.stock == stock.id) { model.settings.stock = stock.id }
+                }
+            }
+            .padding(.vertical, 4)
+        }
+        .scrollIndicators(.hidden)
+        if let id = model.settings.stock, id != StockLibrary.standardID, StockLibrary.stock(id) != nil {
+            EditSlider("Intensity", value: $model.settings.stockAmount, range: 0...1, defaultValue: 1, model: model,
+                       display: { "\(Int(($0 * 100).rounded()))%" })
+        }
+        Caption(stockCaption)
+    }
+
+    private var stockCaption: String {
+        guard let id = model.settings.stock else {
+            return "Film engine (developer): Classic is the editor's own pipeline. Standard is the same look as a stock; films render through their stock."
+        }
+        let about = StockLibrary.stock(id)?.header.description ?? "Not on this device: shown as Standard."
+        return about + " So far only Exposure, white balance, noise, Dehaze, colour and masks' colour apply; the other Light sliders come with the stocks' tone controls."
+    }
+
+    @ViewBuilder private var looks: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 chip("None", selected: model.settings.look == nil) {
@@ -390,15 +433,6 @@ private struct FilmControls: View {
                        display: { "\(Int(($0 * 100).rounded()))%" })
         }
         Caption(lookCaption)
-        SectionHeader("Optics")
-        EditSlider("Halation", value: $model.settings.halation, range: 0...1, model: model)
-        EditSlider("Vignette", value: $model.settings.vignette, model: model)
-        SectionHeader("Grain")
-        EditSlider("Amount", value: $model.settings.grain, range: 0...1, model: model)
-        EditSlider("Size", value: $model.settings.grainSize, range: 0...1, defaultValue: EditSettings.defaultGrainSize, model: model,
-                   display: { $0 < 0.34 ? "Fine" : $0 < 0.67 ? "Medium" : "Coarse" })
-            .disabled(model.settings.grain <= 0.001)
-        Caption("Zoom in to judge grain and halation: like film, they mostly disappear when the whole picture is small.")
     }
 
     private var lookCaption: String {

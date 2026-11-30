@@ -78,6 +78,4 @@ class Simulation:
 
     def table(self, n):
         """The stock as an n³ table over log codes: [b][g][r] → display sRGB (encoded)."""
-        g = np.linspace(0.0, 1.0, n)
-        b, gg, r = np.meshgrid(g, g, g, indexing="ij")
-        return self.render(logspace.to_linear(np.stack([r, gg, b], -1)))
+        return self.render(logspace.grid(n))

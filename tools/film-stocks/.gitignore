@@ -13,3 +13,4 @@ prototype/__pycache__/
 filmstocks/__pycache__/
 .pytest_cache/
 tests/__pycache__/
+.build/

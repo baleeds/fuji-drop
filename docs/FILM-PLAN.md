@@ -6,7 +6,7 @@ is the first step of an edit. The Light sliders change the light reaching the st
 reshape the stock's own tone curve instead of bending a finished picture. Read
 `docs/HANDOFF.md` and `docs/NOISE-PLAN.md` first.
 
-## Status: M0 and M1 done; M2 next
+## Status: M0–M2 done; M3 next
 
 Proven in Python on the owner's X-T1 RAFs (`samples/`, plus five high-contrast frames kept
 outside the repo) and on CI with Core Image (`FilmPathProbeTests`). The Python is in
@@ -133,24 +133,51 @@ from the unclipped decode; check the Highlights rows there.
   directions). The owner set 0.2 (plan said 0.15 against LibRaw, a referee that differs by up
   to 0.6 stop on coloured light). Default `shadowBias` fails it by 0.9 stop to several stops.
 
-### M2. Stock render path and the Standard stock
+### M2. Stock render path and the Standard stock — done Nov 30
 
-- `FilmStock` (id, name, table, log parameters, lab parameters, attribution) and
-  `StockLibrary` (bundled stocks, loaded once).
-- `EditRenderer.filmFinish(decoded:settings:analysis:masks:)`: the pipeline above, first with
-  only exposure → log → stock → paper levels → existing post steps. `finish` dispatches on the
-  edit's pipeline, and so does the decode: one `decode` that picks `decodeLinear` for film
-  edits, so `EditAnalysis` and `EditMasks` (which decode for themselves) always measure the
-  same decode the render uses.
-- **Standard stock**: today's look as a stock. Bake it from paired decodes of the sample RAFs
-  (Apple's default render vs `decodeLinear`: `boostAmount` 1 vs 0 and `shadowBias` 3 vs 0,
-  same everything else): fit the 3D mapping log-linear → Apple display
-  in the stock format. It is the no-film choice and the reference that old edits are checked
-  against.
-- **Intensity**: mixes the chosen stock with Standard per pixel (both take the same input,
-  so `ColorTable`'s picture-mixing approach carries over).
-- Gate: Standard within ΔE2000 3 (mean) of today's render on all sample RAFs; preview, detail
-  render and saved HEIC match (extend the preview-matches-full tests).
+- `FilmStock.render(_:amount:standard:)`: log encode (`CIColorCurves`, sampled over
+  sRGB-encoded light so it's dense near black), then the table, then Intensity, all on the
+  values as extended-sRGB numbers. **Core Image keeps a `CIColorCube` table at 8 bits per
+  channel, clamped to 0…1** (any working format; M0's Core Image figure already had it), so each
+  stock is two cubes, coarse + fine / 255, exact to ~1/65000, with the file's range mapped into
+  0…1 when it goes outside (Standard's does). Through the editor's path Portra 400 matches the
+  simulation to ΔE2000 0.10 mean / 0.45 max (as on the CPU). The classic looks' `ColorTable`
+  has the same 8-bit loss; imported LUTs as custom stocks (M5) should use the two-cube split.
+- `StockLibrary` (bundled stocks, Standard first, loaded once; each stock holds two 1.8 MB
+  tables, so with M7's 16 stocks load them on demand). `EditSettings.stock` (id; nil = the
+  classic pipeline) and `stockAmount` (Intensity); an unknown id renders as Standard.
+  `cleared` keeps a film edit on Standard. Film edits are saved as version 9 (in memory they're
+  the current version, 8), so builds before the film engine report them as "made in a newer
+  Keepers" instead of opening them as classic and dropping the stock; M6 keeps them as film
+  edits. Classic edits still save as 8.
+- One `decode`: film edits get `decodeLinear`, and `sameDecode` compares the pipeline, so
+  the preview's decode, `EditAnalysis` and the save all use the render's decode. `EditMasks`
+  stays on its fixed Apple decode (only the masks' geometry is used).
+- `EditRenderer.filmFinish`: dehaze (before the stock) → stock with Intensity → masks' colour
+  and Face Enhance (guided by the stock's picture, as Show Mask is: `maskGuide`) → Vibrance, Saturation, halation, grain,
+  geometry, vignette (shared with the classic path). Highlights, Shadows, Whites, Blacks and
+  the masks' exposure and contrast don't apply yet (M4); Smart Contrast and looks don't apply.
+- **Standard** (`tools/film-stocks/filmstocks/standard.py`, measured by `python -m filmstocks
+  standard-curve` from `standard/decode_pairs.swift`): on these RAFs local tone mapping is off
+  by default, and Apple's default render is `boost(x − k · 2^exposure)` of the linear decode x:
+  - `boost` is one curve per channel in BT.2020 primaries, which reproduces Core Image to ΔE2000 0.23
+    (per channel in sRGB 0.31; on luminance 1.25). It lifts mid-grey 1.06 stops, meets
+    white about 2.4 stops over and continues into the headroom.
+  - `k` = 0.00183 is `shadowBias`, neutral in linear light and the same on every sample. It
+    scales with the decode's exposure, which the table can't see: the table holds `boost` alone
+    and `k` goes in the header (`blackOffset`); the app subtracts `k · 2^(base + Exposure)`
+    before that stock's log encode (a stock mixed by Intensity with a different offset gets its
+    own codes), so Standard matches the old render at any exposure.
+  Baked analytically over the whole cube (colours the samples lack extrapolate sensibly),
+  keeping headroom and colours outside sRGB. Because Standard lifts mid-grey and the film stocks
+  don't, Portra renders about a stop darker at the same exposure until M3's constants.
+- Gate met (`FilmPathProbeTests.testStandardStockMatchesClassicRender`): a new edit on Standard
+  against the classic render, per pixel at ~1000 px, ΔE2000 mean 0.15–0.43 per sample as
+  opened (95th percentile ≤ 1.2) and 0.22–0.69 opened a stop brighter, against the 3 allowed. `FilmRenderTests` (CI, synthetic DNG): the preview's
+  decode-and-finish, a detail render at another scale and the saved HEIC (compared as a display
+  shows it) agree within 2 %; Intensity 0 is Standard.
+- Settings › Developer › **Film engine**: new edits start on Standard; the Film tab shows
+  Classic, Standard and the films, with Intensity.
 
 ### M3. Starting exposure from metadata
 
@@ -329,9 +356,9 @@ previews (no RAW decode per photo).
 
 ## Risks
 
-- **Standard reproducing today's look** (M2): Apple's default render may do more than a
-  global mapping (local contrast, highlight handling). If ΔE stays high, Standard becomes "a
-  neutral stock" rather than a replica, and old edits simply keep the old pipeline.
+- **Standard reproducing today's look** (M2): resolved on the X-T1 samples (global per pixel,
+  ΔE2000 ≤ 0.45 mean). Another camera whose RAFs get Core Image's local tone mapping by default
+  would not be a pure table; check when a new body appears.
 - **Noise in lifted shadows** of high-ISO and DR400 frames: Apple's noise reduction applies;
   watch it in M4 review.
 - **Taste**: lab-layer defaults and slider calibration need the owner's eye on real photos; the

@@ -118,6 +118,10 @@ final class EditorModel: ObservableObject {
     }
 
     var hasChanges: Bool { settings != opened }
+
+    /// Developer setting (Settings › Developer): new edits start on the Standard stock and the
+    /// Film tab offers stocks (`docs/FILM-PLAN.md`, until M6).
+    nonisolated static let filmEngineKey = "filmEngine"
     /// Whether the photo had an edit (from Keepers or elsewhere) when it was opened.
     private(set) var wasEdited = false
 
@@ -128,6 +132,8 @@ final class EditorModel: ObservableObject {
             let raw = session.raw, referenceURL = reference
             let ready = await Background.raw { () -> Result<(EditRenderer.Source, Double?), Error> in
                 Result {
+                    // Warm the film stocks here, off the main thread, before the Film tab lists them.
+                    if UserDefaults.standard.bool(forKey: Self.filmEngineKey) { _ = StockLibrary.all }
                     let source = try EditRenderer.Source(url: raw)
                     // Measured for a first edit, and for one made on a removed burst stack.
                     guard session.settings?.madeOnStack ?? true else { return (source, nil) }
@@ -143,6 +149,7 @@ final class EditorModel: ObservableObject {
             if session.settings == nil {
                 if let base { start.baseExposure = base }
                 start.noise = source.tunedNoise
+                if UserDefaults.standard.bool(forKey: Self.filmEngineKey) { start.stock = StockLibrary.standardID }
             }
             let madeOnStack = start.madeOnStack
             if madeOnStack {
@@ -602,7 +609,8 @@ private final class DecodeCache: @unchecked Sendable {
                 ? decoded : EditRenderer.approximate(decoded, decodedWith: decodedWith, as: s, source: source)
             let finished = EditRenderer.finish(base, settings: s, analysis: analysis, masks: masks)
             var shown = finished
-            if let overlay, let masks, let tint = overlay.tint(masks, guide: base) {
+            if let overlay, let masks,
+               let tint = overlay.tint(masks, guide: EditRenderer.maskGuide(base, settings: s, analysis: analysis)) {
                 // Straightened and cropped like the picture so it lines up.
                 shown = EditRenderer.geometry(tint, settings: s).composited(over: finished)
             }

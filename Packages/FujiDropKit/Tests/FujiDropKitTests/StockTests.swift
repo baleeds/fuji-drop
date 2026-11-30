@@ -1,11 +1,13 @@
 import CoreImage
 import CoreImage.CIFilterBuiltins
 @testable import FujiDropKit
+import simd
 import XCTest
 
-/// Film engine M0 gate (`docs/FILM-PLAN.md`): the bundled stock file loads, and its table, read
-/// on the CPU and by Core Image's cube, reproduces the full spektrafilm simulation on a patch
-/// set to ΔE2000 < 1. The patches come from `python -m filmstocks fixture portra400`
+/// Film engine M0 and M2 (`docs/FILM-PLAN.md`): the bundled stock files load, and their tables,
+/// read on the CPU and through the editor's Core Image path, reproduce the reference on a patch
+/// set to ΔE2000 < 1: the full spektrafilm simulation for Portra 400, the measured model of Core
+/// Image's default render for Standard. The patches come from `python -m filmstocks fixture`
 /// (tools/film-stocks).
 final class StockTests: XCTestCase {
     struct Fixture: Decodable {
@@ -52,7 +54,8 @@ final class StockTests: XCTestCase {
         XCTAssertEqual(stock.header.print, "kodak_portra_endura")
         XCTAssertFalse(stock.header.isSlide)
         XCTAssertEqual(stock.size, 48)
-        XCTAssertEqual(stock.cubeData.count, 48 * 48 * 48 * 16)
+        XCTAssertEqual(stock.coarse.count, 48 * 48 * 48 * 16)
+        XCTAssertEqual(stock.outputRange, 0...1)
         XCTAssertEqual(stock.header.input.minStops, -8)
         XCTAssertEqual(stock.header.input.maxStops, 6)
         XCTAssertTrue(stock.header.attribution.contains("spektrafilm"))
@@ -81,22 +84,51 @@ final class StockTests: XCTestCase {
         assertMatches(f.patches.map { stock.render(linear: $0.linear) }, f, "CPU")
     }
 
-    /// The table through `CIColorCube` (log codes in, display sRGB out, no colour matching). The
-    /// log encode is the CPU's here; the GPU encode arrives with the render path (M2).
-    func testCoreImageCubeMatchesSimulation() throws {
-        let stock = try FilmStock.bundled("portra400")
-        let f = try fixture("portra400")
-        let w = f.patches.count
-        let codes = f.patches.flatMap { p -> [Float] in [stock.code(p.linear.x), stock.code(p.linear.y), stock.code(p.linear.z), 1] }
-        let input = CIImage(bitmapData: codes.withUnsafeBufferPointer { Data(buffer: $0) }, bytesPerRow: w * 16,
-                            size: CGSize(width: w, height: 1), format: .RGBAf, colorSpace: nil)
-        let cube = CIFilter.colorCube()
-        cube.inputImage = input
-        cube.cubeDimension = Float(stock.size)
-        cube.cubeData = stock.cubeData
-        let px = EditRenderer.rgbaFloats(try XCTUnwrap(cube.outputImage), bounds: CGRect(x: 0, y: 0, width: w, height: 1),
-                                         colorSpace: nil)
-        assertMatches((0..<w).map { SIMD3(px[$0 * 4], px[$0 * 4 + 1], px[$0 * 4 + 2]) }, f, "Core Image")
+    /// The render path the editor uses (`FilmStock.render`: log encode by `CIColorCurves`, the
+    /// table by two `CIColorCube` lookups, coarse + fine, half-float working format) against the reference,
+    /// for each bundled stock.
+    func testCoreImageRenderMatchesReference() throws {
+        for id in ["portra400", "standard"] {
+            let stock = try XCTUnwrap(StockLibrary.stock(id))
+            let f = try fixture(id)
+            assertMatches(Self.render(f.patches.map(\.linear)) { stock.render($0) }, f, "Core Image \(id)")
+        }
+    }
+
+    /// Intensity mixes the stock's display values with Standard's: 0 is Standard, 1 the stock,
+    /// and between them the mix of their encoded values.
+    func testIntensityMixesWithStandard() throws {
+        let portra = try XCTUnwrap(StockLibrary.stock("portra400")), standard = try XCTUnwrap(StockLibrary.standard)
+        let light = try fixture("portra400").patches.map(\.linear)
+        let a = Self.render(light) { standard.render($0) }, b = Self.render(light) { portra.render($0) }
+        for (amount, want) in [(0.0, a), (1.0, b), (0.3, zip(a, b).map { 0.7 * $0 + 0.3 * $1 })] {
+            let got = Self.render(light) { portra.render($0, amount: amount, standard: standard) }
+            let worst = zip(got, want).map { simd_reduce_max(abs($0 - $1)) }.max() ?? .infinity
+            XCTAssertLessThan(worst, 2e-3, "amount \(amount)")
+        }
+    }
+
+    func testLibraryListsStandardFirst() throws {
+        let ids = StockLibrary.all.map(\.id)
+        XCTAssertEqual(ids.first, StockLibrary.standardID)
+        XCTAssertTrue(ids.contains("portra400"))
+        let standard = try XCTUnwrap(StockLibrary.standard)
+        XCTAssertTrue(standard.header.isStandard)
+        XCTAssertFalse(standard.header.isSlide)
+        XCTAssertNil(standard.header.film)
+        // Apple's curve lifts mid-grey about a stop (the film stocks keep it at 0.18).
+        XCTAssertEqual(log2(ColourMaths.luminance(standard.render(linear: SIMD3(repeating: 0.18))) / 0.18), 1.06, accuracy: 0.05)
+    }
+
+    /// Linear sRGB colours as a one-row picture through `body`, read back as display sRGB
+    /// (encoded, extended: mirrored below 0, unclamped above 1).
+    static func render(_ linear: [SIMD3<Float>], _ body: (CIImage) -> CIImage) -> [SIMD3<Float>] {
+        let w = linear.count
+        let rgba = linear.flatMap { c -> [Float] in [c.x, c.y, c.z, 1] }
+        let input = CIImage(bitmapData: rgba.withUnsafeBufferPointer { Data(buffer: $0) }, bytesPerRow: w * 16,
+                            size: CGSize(width: w, height: 1), format: .RGBAf, colorSpace: EditRenderer.linearSRGB)
+        let px = EditRenderer.rgbaFloats(body(input), bounds: CGRect(x: 0, y: 0, width: w, height: 1), colorSpace: SRGB.extended)
+        return (0..<w).map { SIMD3(px[$0 * 4], px[$0 * 4 + 1], px[$0 * 4 + 2]) }
     }
 
     func testRejectsWhatItCantUse() throws {

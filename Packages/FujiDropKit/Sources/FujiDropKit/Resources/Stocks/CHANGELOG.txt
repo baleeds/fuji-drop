@@ -1,6 +1,10 @@
 Film stocks in this folder (*.stock)
 ====================================
 
+standard.stock is not a film and not made with spektrafilm: it is Core Image's default RAW
+rendering, measured (tools/film-stocks/filmstocks/standard.py). What follows is about the
+others.
+
 Made with spektrafilm by Andrea Volpato (https://github.com/andreavolpato/spektrafilm),
 commit 3bb2c2d2801ff68b92019cf1dbcbb133d60832bc. Like the spektrafilm profiles they are
 derived from, they are licensed under CC BY-SA 4.0: see SPEKTRAFILM_LICENSE.txt.
@@ -18,3 +22,6 @@ bake`). Changes from spektrafilm's own output:
 - Output: display sRGB, clipped to 0…1, stored as half floats.
 
 2026-11-30  portra400: Kodak Portra 400 printed on Kodak Portra Endura. 48³.
+2026-11-30  portra400: re-baked with a `kind` header field; table unchanged.
+2026-11-30  standard: Core Image's default RAF render (not spektrafilm), its tone curve alone;
+            the black offset is in the header (`blackOffset`), applied by the app. 48³.

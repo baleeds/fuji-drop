@@ -337,16 +337,20 @@ final class EditorStage23Tests: XCTestCase {
     }
 
     /// Left third dark, middle mid-grey, right third bright, as a small linear DNG.
-    func fixture() throws -> EditRenderer.Source {
+    func fixture() throws -> EditRenderer.Source { try Self.bandsDNG() }
+
+    /// 600×300 linear DNG (X-T1 colour): thirds at 0.01, 0.1 and 0.6 of white, times `tint` per
+    /// channel, with a fine checker (0 or +10 %, so each band averages 5 % over its level) so
+    /// contrast and scaling have detail to work on.
+    static func bandsDNG(tint: SIMD3<Float> = SIMD3(repeating: 1)) throws -> EditRenderer.Source {
         let w = 600, h = 300
         let wb: [Float] = [1.9, 1.0, 1.6]
         let xt1: [Float] = [8458, -2451, -855, -4597, 12447, 2407, -1475, 2482, 6526].map { $0 / 10000 }
         var px = [Float16](repeating: 0, count: w * h * 3)
         for y in 0..<h { for x in 0..<w {
             let level: Float = x < w / 3 ? 0.01 : x < 2 * w / 3 ? 0.1 : 0.6
-            // A little texture so contrast has something to work on.
             let t: Float = 1 + 0.1 * Float((x / 4 + y / 4) % 2)
-            for c in 0..<3 { px[(y * w + x) * 3 + c] = Float16(level * t / wb[c]) }
+            for c in 0..<3 { px[(y * w + x) * 3 + c] = Float16(level * t * tint[c] / wb[c]) }
         } }
         let image = LinearImage(width: w, height: h, samples: .half(px), crop: (0, 0, w, h), wb: wb, camXYZ: xt1,
                                 make: "FUJIFILM", model: "X-T1", properties: [:])
