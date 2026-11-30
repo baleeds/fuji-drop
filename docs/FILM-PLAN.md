@@ -341,9 +341,14 @@ and `FilmTuning` (every constant), wired in `EditRenderer.filmFinish`:
   slides are contrasty at their own mid-grey (Kodachrome 1.34, Velvia 1.61). Lab contrast
   turns about Standard's on-screen mid-grey (0.38) and saturation eases off near the gamut's
   edge, both smooth so the tables still match (ΔE2000 < 1). After the owner's review:
-  Kodachrome 1.29 / C* 17.9, Velvia 1.60 / 18.6, Ektachrome 1.18 / 17.6, Provia 1.27 / 16.2,
+  Kodachrome 1.29 / C* 17.9, Velvia 1.53 / 18.8, Ektachrome 1.18 / 17.6, Provia 1.27 / 16.2,
   each re-measured to Standard's brightness. Saturation strengthens each slide's colour of
   light (dusk goes magenta, a warm room orange), as slides do.
+- Brightness matching, reconsidered with the owner: right for negatives (a lab's printer
+  evened out each frame's density), arguably wrong for slides (no print step; slides were
+  exposed for the highlights and look denser than a print). Kept for now: every stock starts
+  as bright as Standard. "As metered" slides (their own mid-grey, darker, less lab contrast)
+  are the alternative if the slides keep fighting it.
 - **Grain and halation defaults** per stock (header `effects`; `StockChoice.applied` sets them
   when a stock is picked, keeps them when it's re-picked; Standard and custom stocks have
   none): finer on 100–160 and slides, more on 800 and 500T; halation 0.3–0.35 on Vision3,
