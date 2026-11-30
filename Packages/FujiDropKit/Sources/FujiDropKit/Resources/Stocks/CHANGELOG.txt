@@ -1,0 +1,20 @@
+Film stocks in this folder (*.stock)
+====================================
+
+Made with spektrafilm by Andrea Volpato (https://github.com/andreavolpato/spektrafilm),
+commit 3bb2c2d2801ff68b92019cf1dbcbb133d60832bc. Like the spektrafilm profiles they are
+derived from, they are licensed under CC BY-SA 4.0: see SPEKTRAFILM_LICENSE.txt.
+
+Each file is a 3D table baked from spektrafilm's simulation of a film (and, for a negative,
+the paper it is printed on), by tools/film-stocks in this repository (`python -m filmstocks
+bake`). Changes from spektrafilm's own output:
+
+- Input: log-encoded scene light, linear sRGB primaries, 8 stops below to 6 above mid-grey
+  (0.18), instead of an image in a colour space.
+- spektrafilm's LUT mode: no grain, halation or other spatial or random effects.
+- A fixed exposure gain per stock, so mid-grey light prints as display mid-grey.
+- Scanner levels per channel: black from the darkest light the input covers, white from the
+  brightest.
+- Output: display sRGB, clipped to 0…1, stored as half floats.
+
+2026-11-30  portra400: Kodak Portra 400 printed on Kodak Portra Endura. 48³.

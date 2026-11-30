@@ -10,3 +10,6 @@ prototype/*.jpg
 prototype/evs.json
 prototype/__pycache__/
 .venv/
+filmstocks/__pycache__/
+.pytest_cache/
+tests/__pycache__/

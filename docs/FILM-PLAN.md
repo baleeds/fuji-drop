@@ -6,7 +6,7 @@ is the first step of an edit. The Light sliders change the light reaching the st
 reshape the stock's own tone curve instead of bending a finished picture. Read
 `docs/HANDOFF.md` and `docs/NOISE-PLAN.md` first.
 
-## Status: feasibility proven, execution plan agreed, nothing built in the app
+## Status: M0 done (tooling, stock format, Portra 400 bundled); M1 next
 
 Proven in Python on the owner's X-T1 RAFs (`samples/`, plus five high-contrast frames kept
 outside the repo) and on CI with Core Image (`FilmPathProbeTests`). The Python is in
@@ -81,10 +81,26 @@ decode is per pixel or driven by maps sized as fractions of the frame, so all th
 
 Each ends with a gate; don't start the next until it passes. Everything new sits behind a
 `filmEngine` flag (a developer toggle in Settings) until M6; edits made without it render
-exactly as now. No compiler in the planning sessions: every milestone lands with tests that
-CI runs on the sample RAFs.
+exactly as now. No compiler in the planning sessions: every milestone lands with tests on the
+sample RAFs. Since Nov 30 the RAFs are local only (`samples/*.RAF` is git-ignored and was
+removed from history), so CI skips the RAF-based tests: run them locally with `swift test`
+(or point `FUJIDROP_TEST_RAF` at a file). Tests that need no RAF, like `StockTests`, run on CI.
 
-### M0. Tooling and stock data
+### M0. Tooling and stock data — done Nov 30
+
+Done as below. `python -m filmstocks bake|check|fixture` (`tools/film-stocks/README.md`);
+`FilmStock` loads `.stock` files and evaluates them on the CPU (the reference for the GPU path);
+Portra 400 / Endura is bundled with the licence and a `CHANGELOG.txt` (the licence asks for
+one). Gate met: ΔE2000 against the full simulation mean 0.09 / max 0.45 (CPU), 0.14 / 0.55
+through `CIColorCube`, on 300 patches. One fix over the prototype: it matched mid-grey with
+different scanner levels than it baked with, leaving its table 0.28 stop dark (mid-grey at
+luminance 0.149); the new tables put it at 0.180. The prototype's exposure numbers (1.55 EV for
+Portra) were measured through the dark table, so M3's constants come out about that much lower.
+Also open from the M0 review: the prototype's `prep.py` clips the JPEG-matched linear decode at
+1.0 before saving, about 2.5 stops over mid-grey, while the stock's range goes to +6, so the
+Highlights measurements above were probably taken on clipped highlights. M4 re-measures locally
+from the unclipped decode; check the Highlights rows there.
+
 
 - `tools/film-stocks/`: `bake.py` (log-input bake: mid-grey matched, slides scanned directly,
   scanner levels per channel), `compare.py`, `localtone.py` (the global/local and black
