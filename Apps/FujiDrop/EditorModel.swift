@@ -135,8 +135,10 @@ final class EditorModel: ObservableObject {
                     // Warm the film stocks here, off the main thread, before the Film tab lists them.
                     if UserDefaults.standard.bool(forKey: Self.filmEngineKey) { _ = StockLibrary.all }
                     let source = try EditRenderer.Source(url: raw)
-                    // Measured for a first edit, and for one made on a removed burst stack.
+                    // Measured for a first edit, and for one made on a removed burst stack. A
+                    // first film edit starts from metadata instead (`filmBaseExposure`).
                     guard session.settings?.madeOnStack ?? true else { return (source, nil) }
+                    if session.settings == nil, UserDefaults.standard.bool(forKey: Self.filmEngineKey) { return (source, nil) }
                     let cg = referenceURL.flatMap { ImageLoading.thumbnail(at: $0, maxPixelSize: 256) }
                         ?? Self.photosJPEG(session.asset)
                     return (source, cg.map { EditRenderer.baseExposure(source, matching: $0) })
@@ -149,7 +151,10 @@ final class EditorModel: ObservableObject {
             if session.settings == nil {
                 if let base { start.baseExposure = base }
                 start.noise = source.tunedNoise
-                if UserDefaults.standard.bool(forKey: Self.filmEngineKey) { start.stock = StockLibrary.standardID }
+                if UserDefaults.standard.bool(forKey: Self.filmEngineKey) {
+                    start.stock = StockLibrary.standardID
+                    start.baseExposure = source.filmBaseExposure(stock: StockLibrary.standardID)
+                }
             }
             let madeOnStack = start.madeOnStack
             if madeOnStack {
@@ -318,7 +323,7 @@ final class EditorModel: ObservableObject {
     func findMasks() {
         guard case .unknown = masks, let source else { return }
         masks = .finding
-        let base = settings.baseExposure, name = self.name
+        let base = settings.maskExposure, name = self.name
         Task {
             let t0 = Date()
             let measured = await Background.raw { Result { try EditMasks.measure(source, baseExposure: base) } }

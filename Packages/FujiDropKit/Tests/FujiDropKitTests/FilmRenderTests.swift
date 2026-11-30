@@ -77,7 +77,12 @@ final class FilmRenderTests: XCTestCase {
         none.exposure = 0
         none.vibrance = 0
         let reference = thirds(try EditRenderer.render(src, settings: standard))
-        assertClose(thirds(try EditRenderer.render(src, settings: none)), reference, relative: 2e-3, "Intensity 0")
+        // Intensity 0 shows Standard at its own constant: as a Standard edit with the base moved
+        // by the difference.
+        var asStandard = standard
+        asStandard.baseExposure += StockLibrary.exposureConstant(nil) - StockLibrary.exposureConstant("portra400")
+        assertClose(thirds(try EditRenderer.render(src, settings: none)), thirds(try EditRenderer.render(src, settings: asStandard)),
+                    relative: 3e-3, "Intensity 0")
         var unknown = standard
         unknown.stock = "made-in-a-newer-app"
         assertClose(thirds(try EditRenderer.render(src, settings: unknown)), reference, relative: 1e-4, "unknown stock")
@@ -85,6 +90,33 @@ final class FilmRenderTests: XCTestCase {
         full.stockAmount = 1
         let portra = thirds(try EditRenderer.render(src, settings: full))
         XCTAssertLessThan(portra[1].y, reference[1].y * 0.8, "Portra keeps mid-grey where Apple's curve lifts it")
+    }
+
+    /// M3: picking a stock moves the base exposure by the stocks' constants (classic counts as
+    /// Standard), so the picture keeps its brightness; masks stay measured at the classic
+    /// exposure; our DNGs have no DR push.
+    func testStockSwitchKeepsBrightnessAndMasks() throws {
+        let src = try fixture()
+        XCTAssertEqual(src.dynamicRangeStops, 0, "a DNG has no DR push")
+        XCTAssertEqual(src.filmBaseExposure(stock: "portra400"), StockLibrary.exposureConstant("portra400"))
+        var s = EditSettings()
+        s.baseExposure = 0.6
+        let masksAt = s.maskExposure
+        s.selectStock(StockLibrary.standardID)
+        XCTAssertEqual(s.baseExposure, 0.6, accuracy: 1e-12, "classic counts as Standard")
+        s.selectStock("portra400")
+        XCTAssertEqual(s.baseExposure - 0.6, StockLibrary.exposureConstant("portra400") - StockLibrary.exposureConstant(nil), accuracy: 1e-12)
+        XCTAssertEqual(s.maskExposure, masksAt, accuracy: 1e-12, "masks don't need measuring again")
+        // Mid-tone brightness through Portra at its start is near Standard's at its start.
+        var standard = EditSettings()
+        standard.stock = StockLibrary.standardID
+        standard.baseExposure = src.filmBaseExposure(stock: StockLibrary.standardID)
+        var portra = standard
+        portra.selectStock("portra400")
+        let a = thirds(try EditRenderer.render(src, settings: standard))[1], b = thirds(try EditRenderer.render(src, settings: portra))[1]
+        XCTAssertEqual(log2(b.y / a.y), 0, accuracy: 0.35, "Standard \(a.y), Portra \(b.y)")
+        s.selectStock(nil)
+        XCTAssertEqual(s.baseExposure, 0.6, accuracy: 1e-12, "back to classic, back to its exposure")
     }
 
     /// The editor's preview (decoded at `EditAnalysis.decodeLongEdge` scale, then finished), a

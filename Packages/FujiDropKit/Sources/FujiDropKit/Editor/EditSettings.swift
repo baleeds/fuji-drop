@@ -131,6 +131,23 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var stockAmount: Double = 1
     public var usesFilm: Bool { stock != nil }
 
+    /// The base exposure the masks are measured at (`EditMasks`, on Apple's render): this edit's,
+    /// or for a film edit the classic one it stands for (its stock's constant swapped for
+    /// Standard's), so the mask models see a normally exposed picture and picking another stock
+    /// doesn't measure them again.
+    public var maskExposure: Double {
+        baseExposure - StockLibrary.exposureConstant(stock) + StockLibrary.exposureConstant(nil)
+    }
+
+    /// Picks a stock (nil: the classic pipeline), keeping the picture's brightness: the base
+    /// exposure moves by the difference of the stocks' exposure constants (classic counts as
+    /// Standard, whose look it is).
+    public mutating func selectStock(_ id: String?) {
+        guard id != stock else { return }
+        baseExposure += StockLibrary.exposureConstant(id) - StockLibrary.exposureConstant(stock)
+        stock = id
+    }
+
     /// Film look, nil for none, and how strongly it's applied, 0…1.
     public var look: Look?
     public var lookAmount: Double = 1

@@ -35,6 +35,17 @@ public struct RAFHeader: Equatable, Sendable {
         guard jpegOffset > 0, jpegLength > 0 else { return nil }
     }
 
+    /// The camera's JPEG embedded in a RAF file on disk (read alone, not the raw data).
+    public static func embeddedJPEG(in url: URL) -> Data? {
+        guard let file = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? file.close() }
+        guard let head = try? file.read(upToCount: readLength), let header = RAFHeader(head),
+              (try? file.seek(toOffset: UInt64(header.jpegOffset))) != nil,
+              let jpeg = try? file.read(upToCount: header.jpegLength), jpeg.count == header.jpegLength
+        else { return nil }
+        return jpeg
+    }
+
     private static func readBE(_ b: [UInt8], at i: Int) -> UInt32 {
         UInt32(b[i]) << 24 | UInt32(b[i + 1]) << 16 | UInt32(b[i + 2]) << 8 | UInt32(b[i + 3])
     }

@@ -122,7 +122,8 @@ class Stock:
 
     def header(self):
         return {"id": self.id, "name": self.entry["name"], "description": self.entry["description"],
-                "kind": self.kind, "input": logspace.header(), "output": "sRGB", **self.source.header()}
+                "kind": self.kind, "input": logspace.header(), "output": "sRGB",
+                "exposureConstant": self.entry["exposureConstant"], **self.source.header()}
 
     def summary(self):
         return self.source.summary()

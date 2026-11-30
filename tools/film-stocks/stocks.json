@@ -2,12 +2,14 @@
   "standard": {
     "kind": "standard",
     "name": "Standard",
-    "description": "Keepers' original look: Apple's RAW rendering, no film."
+    "description": "Keepers' original look: Apple's RAW rendering, no film.",
+    "exposureConstant": 1.13
   },
   "portra400": {
     "name": "Portra 400",
     "description": "Warm, soft colour negative with gentle contrast and natural skin.",
     "film": "kodak_portra_400",
-    "print": "kodak_portra_endura"
+    "print": "kodak_portra_endura",
+    "exposureConstant": 2.01
   }
 }

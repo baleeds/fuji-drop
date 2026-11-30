@@ -25,6 +25,22 @@ public enum Brightness {
         return sum / Float(image.pixels.count)
     }
 
+    /// Mean of log2(linear luminance) over the brighter half of the pixels: brightness as the
+    /// eye judges a photo's exposure, little moved by how deep a tone curve puts the shadows
+    /// (the film engine's starting exposures are measured with it, `docs/FILM-PLAN.md` M3).
+    public static func brightHalfLogAverage(_ image: GrayImage) -> Float {
+        guard !image.pixels.isEmpty else { return 0 }
+        var counts = [Int](repeating: 0, count: 256)
+        for p in image.pixels { counts[Int(p)] += 1 }
+        var skip = image.pixels.count / 2, sum: Float = 0
+        for v in 0..<256 where counts[v] > 0 {
+            let used = max(counts[v] - skip, 0)
+            skip = max(skip - counts[v], 0)
+            sum += Float(used) * log2(max(linear[v], 1.0 / 1024))
+        }
+        return sum / Float(image.pixels.count - image.pixels.count / 2)
+    }
+
     /// Stops to add to `image` so its overall brightness matches `reference`.
     public static func stops(toMatch reference: GrayImage, from image: GrayImage) -> Float {
         logAverage(reference) - logAverage(image)

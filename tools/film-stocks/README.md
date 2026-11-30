@@ -62,6 +62,7 @@ size³ RGB half floats (LE), red fastest, then green, then blue
 | `input` | `encoding` log2, `primaries` sRGB, `middleGrey` 0.18, `minStops` −8, `maxStops` 6: code c ↔ linear 0.18 · 2^(−8 + 14c). |
 | `output` | `sRGB`: display, gamma-encoded; 0…1 for films. Standard keeps values outside it (headroom, colours outside sRGB, mirrored below 0 as extended sRGB). |
 | `attribution` | The CC BY-SA 4.0 credit (films); where Standard comes from. |
+| `exposureConstant` | Stops over the app's linear decode (no DR push) that put a photo where the camera's JPEG has it through this stock; the app starts an edit at this + the frame's DR stops. Measured by the app's `FilmPathProbeTests.testStartingExposureMatchesCameraJPEG` (it prints the median for each stock) and copied into `stocks.json`. |
 | `blackOffset` | Optional: linear light the app subtracts, times 2^(decode exposure), before the log encode (Standard: Core Image's `shadowBias`). |
 | `bake` | Provenance: spektrafilm commit and input gain (mid-grey match); for Standard the curve file and samples. |
 | `size` | Points per side (48). |

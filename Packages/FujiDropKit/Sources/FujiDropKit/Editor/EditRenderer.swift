@@ -54,6 +54,9 @@ public enum EditRenderer {
         public let hasNoiseControls: Bool
         /// From EXIF, for the starting noise reduction (`NoiseTuning`).
         public let iso: Double?
+        /// Stops the camera underexposed the RAW for its DR mode (DR100/200/400: 0/1/2), from a
+        /// RAF's MakerNote; 0 for our DNGs (merges normalise brightness) and unknown files.
+        public let dynamicRangeStops: Double
 
         public init(url: URL) throws {
             guard let f = CIRAWFilter(imageURL: url), let image = f.outputImage else {
@@ -66,6 +69,13 @@ public enum EditRenderer {
             hasNoiseControls = f.isLuminanceNoiseReductionSupported || f.isColorNoiseReductionSupported
                 || f.isSharpnessSupported
             iso = Exposure(contentsOf: url)?.iso
+            dynamicRangeStops = url.pathExtension.lowercased() == "raf" ? FujiMakerNote(raf: url)?.dynamicRangeStops ?? 0 : 0
+        }
+
+        /// A film edit's starting exposure on `stock` (`docs/FILM-PLAN.md` M3): the stock's
+        /// exposure constant plus the frame's DR stops. Deterministic: no image matching.
+        public func filmBaseExposure(stock id: String) -> Double {
+            StockLibrary.exposureConstant(id) + dynamicRangeStops
         }
     }
 
@@ -624,11 +634,11 @@ extension EditRenderer {
         if analysis == nil, EditAnalysis.isNeeded(for: settings) {
             analysis = try EditAnalysis.analyze(source, settings: settings)
         }
-        var masks = masks.flatMap { $0.baseExposure == settings.baseExposure ? $0 : nil }
+        var masks = masks.flatMap { abs($0.baseExposure - settings.maskExposure) < 1e-6 ? $0 : nil }
         // Given masks measured without the scene don't do for scene edits.
         if settings.usesScene, masks?.scene == nil, masks?.sceneError == nil { masks = nil }
         if masks == nil, settings.needsMasks {
-            masks = try EditMasks.measure(source, baseExposure: settings.baseExposure, scene: settings.usesScene,
+            masks = try EditMasks.measure(source, baseExposure: settings.maskExposure, scene: settings.usesScene,
                                           faces: settings.needsFaceParts)
         }
         return finish(try decode(source, settings: settings, scale: scale), settings: settings,

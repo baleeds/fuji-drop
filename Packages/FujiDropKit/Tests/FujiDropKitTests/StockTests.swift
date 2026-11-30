@@ -96,11 +96,13 @@ final class StockTests: XCTestCase {
     }
 
     /// Intensity mixes the stock's display values with Standard's: 0 is Standard, 1 the stock,
-    /// and between them the mix of their encoded values.
+    /// and between them the mix of their encoded values. Standard sees the light at its own
+    /// exposure constant (the difference from the stock's), so the two mix at equal brightness.
     func testIntensityMixesWithStandard() throws {
         let portra = try XCTUnwrap(StockLibrary.stock("portra400")), standard = try XCTUnwrap(StockLibrary.standard)
         let light = try fixture("portra400").patches.map(\.linear)
-        let a = Self.render(light) { standard.render($0) }, b = Self.render(light) { portra.render($0) }
+        let shift = Float(pow(2, StockLibrary.exposureConstant(standard.id) - StockLibrary.exposureConstant(portra.id)))
+        let a = Self.render(light.map { $0 * shift }) { standard.render($0) }, b = Self.render(light) { portra.render($0) }
         for (amount, want) in [(0.0, a), (1.0, b), (0.3, zip(a, b).map { 0.7 * $0 + 0.3 * $1 })] {
             let got = Self.render(light) { portra.render($0, amount: amount, standard: standard) }
             let worst = zip(got, want).map { simd_reduce_max(abs($0 - $1)) }.max() ?? .infinity

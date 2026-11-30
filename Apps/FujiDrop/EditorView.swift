@@ -376,9 +376,9 @@ private struct FilmControls: View {
     @ViewBuilder private var stocks: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
-                chip("Classic", selected: !model.settings.usesFilm) { model.settings.stock = nil }
+                chip("Classic", selected: !model.settings.usesFilm) { model.settings.selectStock(nil) }
                 ForEach(StockLibrary.all) { stock in
-                    chip(stock.name, selected: model.settings.stock == stock.id) { model.settings.stock = stock.id }
+                    chip(stock.name, selected: model.settings.stock == stock.id) { model.settings.selectStock(stock.id) }
                 }
             }
             .padding(.vertical, 4)

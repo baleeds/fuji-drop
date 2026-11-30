@@ -50,6 +50,10 @@ public struct FilmStock: Sendable, Identifiable {
         public let output: String
         /// Where it comes from: for films, the credit the licence asks for (CC BY-SA 4.0).
         public let attribution: String
+        /// Stops of exposure, over the film engine's linear decode with no DR push, that put a
+        /// photo where the camera's JPEG has it through this stock (median over the sample RAFs,
+        /// on the brighter half of the frame; `FilmPathProbeTests`). Nil: 0.
+        public let exposureConstant: Double?
         /// Linear light taken off before the log encode, times 2^(the decode's exposure): Core
         /// Image's black offset (`shadowBias`) for Standard, which scales with exposure as the
         /// old render's does. Nil (none) for films.
@@ -108,7 +112,8 @@ public struct FilmStock: Sendable, Identifiable {
         guard input.encoding == "log2", input.primaries == "sRGB", header.output == "sRGB",
               input.middleGrey.isFinite, input.middleGrey > 0, input.minStops.isFinite, input.maxStops.isFinite,
               input.maxStops > input.minStops, Self.sizes.contains(header.size),
-              header.blackOffset.map({ $0.isFinite && $0 >= 0 }) ?? true else {
+              header.blackOffset.map({ $0.isFinite && $0 >= 0 }) ?? true,
+              header.exposureConstant.map({ $0.isFinite && abs($0) < 8 }) ?? true else {
             throw LoadError.unsupportedInput
         }
         let cells = header.size * header.size * header.size
@@ -231,9 +236,11 @@ extension FilmStock {
     ///
     /// From the log codes to the end the values are numbers in extended sRGB, not light: the
     /// curve's output is taken out of the working space as such, the tables applied with no
-    /// colour matching, and the result brought back as display sRGB. Two stocks with the same
-    /// black offset share their codes, and are mixed as their values are: exactly what one table
-    /// faded toward Standard would give, without rebuilding it while Intensity is dragged.
+    /// colour matching, and the result brought back as display sRGB. Standard sees the light
+    /// at its own exposure constant (the edit's exposure is this stock's), so the two are mixed
+    /// at the same brightness, as their values are. Stocks with the same constant and black
+    /// offset share their codes, and the mix is exactly what one table faded toward the other
+    /// would give, without rebuilding it while Intensity is dragged.
     public func render(_ linear: CIImage, amount: Double = 1, standard: FilmStock? = nil,
                        exposure: Double? = nil) -> CIImage {
         let e = linear.extent
@@ -241,7 +248,15 @@ extension FilmStock {
         let k = min(max(amount, 0), 1)
         let picture: CIImage?
         if let standard, standard.id != id, k < 0.999 {
-            let theirs = standard.blackOffset(exposure) == blackOffset(exposure) ? mine : standard.codes(linear, exposure: exposure)
+            let shift = (standard.header.exposureConstant ?? 0) - (header.exposureConstant ?? 0)
+            let theirExposure = exposure.map { $0 + shift }
+            let theirs: CIImage?
+            if abs(shift) < 1e-6, standard.blackOffset(theirExposure) == blackOffset(exposure) {
+                theirs = mine
+            } else {
+                let light = abs(shift) < 1e-6 ? linear : linear.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: shift])
+                theirs = standard.codes(light, exposure: theirExposure)
+            }
             let base = theirs.map(standard.table)
             picture = k <= 0.001 ? base : base.flatMap { b in mine.map { EditRenderer.weightedSum(b, 1 - k, table($0), k) } }
         } else {
@@ -297,6 +312,11 @@ public enum StockLibrary {
     public static func stock(_ id: String) -> FilmStock? { byID[id] }
 
     public static let standard: FilmStock? = stock(standardID)
+
+    /// A stock's exposure constant (an unknown stock, or nil for the classic pipeline: Standard's).
+    public static func exposureConstant(_ id: String?) -> Double {
+        (id.flatMap(stock) ?? standard)?.header.exposureConstant ?? 0
+    }
 
     private static let log = Logger(subsystem: "FujiDropKit", category: "FilmStock")
 }

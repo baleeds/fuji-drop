@@ -25,3 +25,4 @@ bake`). Changes from spektrafilm's own output:
 2026-11-30  portra400: re-baked with a `kind` header field; table unchanged.
 2026-11-30  standard: Core Image's default RAF render (not spektrafilm), its tone curve alone;
             the black offset is in the header (`blackOffset`), applied by the app. 48³.
+2026-11-30  standard, portra400: `exposureConstant` header field (+1.13, +2.01); tables unchanged.

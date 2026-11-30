@@ -26,4 +26,15 @@ final class BrightnessTests: XCTestCase {
         let black = GrayImage(width: 4, height: 4, pixels: [UInt8](repeating: 0, count: 16))
         XCTAssertTrue(Brightness.logAverage(black).isFinite)
     }
+
+    /// The bright-half average reads only the brighter half: half black, half at 0.2 linear is
+    /// 0.2; the darker half can change freely without moving it.
+    func testBrightHalfIgnoresTheShadows() {
+        let bright = flat(linear: 0.2).pixels[0]
+        let a = GrayImage(width: 4, height: 4, pixels: [UInt8](repeating: 0, count: 8) + [UInt8](repeating: bright, count: 8))
+        let b = GrayImage(width: 4, height: 4, pixels: [UInt8](repeating: 30, count: 8) + [UInt8](repeating: bright, count: 8))
+        XCTAssertEqual(Brightness.brightHalfLogAverage(a), log2(0.2), accuracy: 0.02)
+        XCTAssertEqual(Brightness.brightHalfLogAverage(a), Brightness.brightHalfLogAverage(b), accuracy: 1e-6)
+        XCTAssertEqual(Brightness.brightHalfLogAverage(flat(linear: 0.4)) - Brightness.brightHalfLogAverage(flat(linear: 0.1)), 2, accuracy: 0.05)
+    }
 }

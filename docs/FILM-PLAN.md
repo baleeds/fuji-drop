@@ -6,7 +6,7 @@ is the first step of an edit. The Light sliders change the light reaching the st
 reshape the stock's own tone curve instead of bending a finished picture. Read
 `docs/HANDOFF.md` and `docs/NOISE-PLAN.md` first.
 
-## Status: M0–M2 done; M3 next
+## Status: M0–M3 done; M4 next
 
 Proven in Python on the owner's X-T1 RAFs (`samples/`, plus five high-contrast frames kept
 outside the repo) and on CI with Core Image (`FilmPathProbeTests`). The Python is in
@@ -172,39 +172,46 @@ from the unclipped decode; check the Highlights rows there.
   keeping headroom and colours outside sRGB. Because Standard lifts mid-grey and the film stocks
   don't, Portra renders about a stop darker at the same exposure until M3's constants.
 - Gate met (`FilmPathProbeTests.testStandardStockMatchesClassicRender`): a new edit on Standard
-  against the classic render, per pixel at ~1000 px, ΔE2000 mean 0.15–0.43 per sample as
-  opened (95th percentile ≤ 1.2) and 0.22–0.69 opened a stop brighter, against the 3 allowed. `FilmRenderTests` (CI, synthetic DNG): the preview's
+  against the classic render, per pixel at ~1000 px, at the base exposure the editor opens
+  each sample with (matched to the camera's JPEG: +0.6 to +3.75 EV): ΔE2000 mean 0.23–0.80 (95th
+  percentile ≤ 3.0), and 0.32–1.50 opened a stop brighter (the DR400 frame at +4.75 EV is the
+  worst, 95th percentile 5, in clipped highlights), against the 3 allowed. (Measured again in
+  M3: until then the test's "camera JPEG" was ImageIO's RAW render, so every base was ~0 EV.) `FilmRenderTests` (CI, synthetic DNG): the preview's
   decode-and-finish, a detail render at another scale and the saved HEIC (compared as a display
   shows it) agree within 2 %; Intensity 0 is Standard.
 - Settings › Developer › **Film engine**: new edits start on Standard; the Film tab shows
   Classic, Standard and the films, with Intensity.
 
-### M3. Starting exposure from metadata
+### M3. Starting exposure from metadata — done Nov 30
 
 Deterministic, no image matching: **`baseExposure` = the stock's exposure constant + the
-frame's DR stops.**
+frame's DR stops** (`Source.filmBaseExposure`). A new film edit opens there; the classic
+path keeps matching the camera's JPEG.
 
-- Exposure compensation is already in the RAW (a real exposure): nothing to add.
-- DR stops from the MakerNote (`DevelopmentDynamicRange`; the kit's `FujiMakerNote` already
-  reads it): DR100 → 0, DR200 → +1, DR400 → +2. The camera underexposes the RAW by exactly
-  that and brightens its JPEG back by the same.
-- The stock's constant (`exposureConstant` in its header): the film exposure, over Apple's
-  linear decode at exposure 0, that puts a metered mid-tone where the camera's JPEG does.
-  Measured at bake time against the sample RAFs: the median over frames of (exposure that
-  matches the embedded JPEG through the stock − DR stops). In the prototype this was 1.55 EV
-  (over the LibRaw decode) for Portra 400, with 6 of 8 frames within ±0.15 EV; the outliers
-  were a bright-sky frame (the camera kept its JPEG 0.47 EV darker to protect the sky) and a
-  spotlit stage (0.30 EV brighter). The Exposure slider covers those.
-- Stocks are baked mid-grey matched, so the constants differ little (Gold needed ~0.2 EV
-  more than Portra); switching stock keeps brightness by applying the new stock's constant.
-- Same file → same start, instantly; works without the camera's JPEG (RAW-only shooting).
-- Merged DNGs: no DR push of their own (Merge normalises brightness); use the stock constant
-  with DR 0, checked in M9.
-- Later, optional: a **Match Camera** button that runs the JPEG match through the stock
-  (brighter half of the frame, bisection) for frames where the camera's scene judgement is
-  wanted.
-- Gate: on Apple's decode, the constant measured per stock; the sample RAFs open within
-  ±0.5 EV of their camera JPEG's brightness (and within ±0.2 EV on 6 of the 8).
+- DR stops from the RAF's MakerNote (`FujiMakerNote(raf:)`, reading only the embedded JPEG;
+  `Source.dynamicRangeStops`): DR100/200/400 → 0/1/2. Our DNGs (merges) get 0. Exposure
+  compensation is already in the RAW.
+- `exposureConstant` in each stock's header (`tools/film-stocks/stocks.json`): the median over
+  the samples of (exposure that makes the stock's render as bright as the camera's JPEG − DR
+  stops). Brightness is the **log average of the brighter half of the frame**
+  (`Brightness.brightHalfLogAverage`): the whole-frame log average moved with how deep each
+  curve puts the shadows (Standard: 6 of 9 within 0.2 EV, worst 0.71 on the DR400 frame;
+  medians 5 of 9, worst 2.1). Standard **+1.13**, Portra 400 **+2.01** (over Core Image's
+  linear decode; the prototype's 1.55 was over LibRaw's, through the 0.28-stop-dark table).
+- `ImageLoading.embeddedJPEG(inRAF:)`: `ImageLoading.thumbnail(at:)` on a RAF renders the RAW
+  (`CreateThumbnailFromImageAlways`), not the camera's JPEG. The editor's matching was never
+  affected (it reads the cached camera preview); the M2 gate was, and was re-run.
+- Switching stock keeps brightness (`EditSettings.selectStock`): the base moves by the
+  constants' difference; Classic counts as Standard. Intensity gives Standard the light at its
+  own constant, so a half mix isn't brighter than either end. Masks are measured at the
+  classic exposure the edit stands for (`maskExposure`), so they suit the models and a stock
+  switch doesn't measure them again.
+- Gate met (`FilmPathProbeTests.testStartingExposureMatchesCameraJPEG`): start against the
+  JPEG-matching exposure through each stock. Standard: all within 0.29 EV, 7 of 9 within 0.2
+  (DSCF2120 −0.29, DSCF2977 −0.22). Portra 400: all within 0.38, 8 of 9 within 0.2 (DSCF1700,
+  the bright-sky frame, +0.38). The test also fails when a header's constant is more than
+  0.1 EV from the median it measures, and prints the value to bake.
+- Not done (optional, later): a **Match Camera** button running the same match on demand.
 
 ### M4. Light controls
 
@@ -352,7 +359,7 @@ previews (no RAW decode per photo).
 | Black cap | −6 stops | stage vs climbing frame test |
 | Black protection width | 2.5 stops | same |
 | Local radius | 2 % of the long edge (guided filter, ε 0.25 stop²) | prototype |
-| Starting exposure | stock constant (baked per stock; ~1.55 EV for Portra 400 over LibRaw) + DR stops (0 / 1 / 2) | eight sample RAFs |
+| Starting exposure | stock constant (in its header: Standard +1.13, Portra 400 +2.01 over Core Image's linear decode) + DR stops (0 / 1 / 2) | nine sample RAFs, bright-half brightness (M3) |
 
 ## Risks
 
