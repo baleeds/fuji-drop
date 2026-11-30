@@ -26,8 +26,12 @@ public struct EditAnalysis: @unchecked Sendable {
     public let peak: Double
     /// Haze map: per-pixel min over channels of colour / airlight, eroded. 1 = all haze.
     public let darkChannel: CIImage
-    /// Local brightness: linear luminance blurred in the log domain (a "base layer").
+    /// Local brightness: linear luminance blurred in the log domain (a "base layer"). Film edits
+    /// use their own radius and smoothing (`FilmTuning`), as prototyped on the linear decode.
     public let base: CIImage
+    /// The photo's own black: the base layer's 1st percentile, in stops from 0.18 (film edits'
+    /// black protection, `FilmLight`).
+    public let blackStops: Double
     /// The settings it was measured with: valid for any settings with the same decode.
     let decodedWith: EditSettings
 
@@ -37,9 +41,9 @@ public struct EditAnalysis: @unchecked Sendable {
     /// Whether `settings` uses anything that needs an analysis.
     public static func isNeeded(for s: EditSettings) -> Bool {
         if abs(s.dehaze) > 0.001 { return true }
-        // The film path uses it for dehaze only (so far); the classic path for these too.
-        return !s.usesFilm && (s.smartContrast > 0.001 || s.exposure > 0.001
-            || (s.usesLocalTone && (abs(s.highlights) > 0.001 || abs(s.shadows) > 0.001)))
+        let localTone = abs(s.highlights) > 0.001 || abs(s.shadows) > 0.001
+        if s.usesFilm { return localTone }
+        return s.smartContrast > 0.001 || s.exposure > 0.001 || (s.usesLocalTone && localTone)
     }
 
     /// Decodes at `decodeLongEdge` and measures.
@@ -85,16 +89,20 @@ public struct EditAnalysis: @unchecked Sendable {
 
         let hazeMap = Self.hazeMap(full, airlight: airlight)
 
-        // Base layer: log luminance smoothed by a self-guided filter (~2.5 % of the long edge),
-        // which flattens texture but stops at edges, so local tone doesn't halo round them.
+        // Base layer: log luminance smoothed by a self-guided filter (~2.5 % of the long edge;
+        // film: 2 %), which flattens texture but stops at edges, so local tone doesn't halo
+        // round them. ε in (natural log)².
+        let (reach, epsilon) = s.usesFilm
+            ? (FilmTuning.localRadius, Float(FilmTuning.localEpsilon * M_LN2 * M_LN2)) : (0.025, 0.06)
         var logLum = lum.map { log(max($0, 1e-4)) }
-        logLum = guidedSmooth(logLum, width: w, height: h, radius: max(2, Int(Double(max(w, h)) * 0.025)), epsilon: 0.06)
+        logLum = guidedSmooth(logLum, width: w, height: h, radius: max(2, Int(Double(max(w, h)) * reach)), epsilon: epsilon)
         let baseLum = logLum.map { exp($0) }
+        let blackStops = Double(percentile(logLum, 0.01)) / M_LN2 - log2(0.18)
 
         return EditAnalysis(histogram: histogram, airlight: airlight, peak: peak,
                             darkChannel: hazeMap,
                             base: EditRenderer.lumaImage(baseLum, width: w, height: h),
-                            decodedWith: s)
+                            blackStops: blackStops, decodedWith: s)
     }
 
     /// The haze map: per pixel, the min over channels of colour / airlight, opened (eroded,

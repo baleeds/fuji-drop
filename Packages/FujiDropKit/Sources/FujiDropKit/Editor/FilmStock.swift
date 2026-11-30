@@ -174,11 +174,13 @@ public struct FilmStock: Sendable, Identifiable {
     // MARK: Evaluating
 
     /// Display sRGB (encoded) for scene-linear sRGB light from a decode at `exposure` (nil: no
-    /// black offset, the table alone): the reference for what the GPU does (black offset, log
-    /// encode, then trilinear lookup).
-    public func render(linear: SIMD3<Float>, exposure: Double? = nil) -> SIMD3<Float> {
+    /// black offset, the table alone), with `contrast`: the reference for what the GPU does
+    /// (black offset, log encode, contrast, then trilinear lookup).
+    public func render(linear: SIMD3<Float>, exposure: Double? = nil, contrast: Double = 0) -> SIMD3<Float> {
         let input = header.input, black = Float(blackOffset(exposure))
-        func code(_ v: Float) -> Float { Float(input.code(Double(v - black))) }
+        let k = 1 + FilmTuning.contrastStrength * min(max(contrast, -1), 1)
+        let mid = -input.minStops / (input.maxStops - input.minStops)
+        func code(_ v: Float) -> Float { Float(mid + k * (input.code(Double(v - black)) - mid)) }
         return lookup(SIMD3(code(linear.x), code(linear.y), code(linear.z)))
     }
 
@@ -242,22 +244,26 @@ extension FilmStock {
     /// with its own input (mid-grey, black offset); stocks whose inputs match share their codes.
     /// The two are mixed as their values are: exactly what one table faded toward the other
     /// would give, without rebuilding it while Intensity is dragged.
+    ///
+    /// `contrast` (−1…1): stops from mid-grey × (1 + 0.6·c) (`FilmTuning.contrastStrength`),
+    /// steepening or flattening the stock's curve: on the log codes, an affine step about
+    /// mid-grey's code.
     public func render(_ linear: CIImage, amount: Double = 1, standard: FilmStock? = nil,
-                       exposure: Double? = nil) -> CIImage {
+                       exposure: Double? = nil, contrast: Double = 0) -> CIImage {
         let e = linear.extent
-        let mine = codes(linear, exposure: exposure)
+        let mine = codes(linear, exposure: exposure, contrast: contrast)
         let k = min(max(amount, 0), 1)
         var picture: CIImage?
         if let standard, standard.id != id, k < 0.999 {
             let same = standard.header.input == header.input && standard.blackOffset(exposure) == blackOffset(exposure)
-            let base = (same ? mine : standard.codes(linear, exposure: exposure)).map(standard.table)
+            let base = (same ? mine : standard.codes(linear, exposure: exposure, contrast: contrast)).map(standard.table)
             picture = k <= 0.001 ? base : base.flatMap { b in mine.map { EditRenderer.weightedSum(b, 1 - k, table($0), k) } } ?? base
         } else {
             picture = mine.map(table)
         }
         // Never untoned light as a picture: if this stock's step failed, Standard's, if it can.
         if picture == nil, let standard, standard.id != id {
-            picture = standard.codes(linear, exposure: exposure).map(standard.table)
+            picture = standard.codes(linear, exposure: exposure, contrast: contrast).map(standard.table)
         }
         guard let out = picture?.matchedToWorkingSpace(from: SRGB.extended)?.cropped(to: e) else {
             StockLibrary.log.error("Film stock \(self.id, privacy: .public) couldn't render; showing the linear decode")
@@ -267,12 +273,16 @@ extension FilmStock {
     }
 
     /// Linear light as this stock's input codes, as extended-sRGB numbers (not light).
-    private func codes(_ linear: CIImage, exposure: Double?) -> CIImage? {
+    private func codes(_ linear: CIImage, exposure: Double?, contrast: Double) -> CIImage? {
         let e = linear.extent
         let black = blackOffset(exposure)
         let light = black > 0 ? EditRenderer.channelMatrix(linear, scale: SIMD3(repeating: 1), bias: SIMD3(repeating: -black)) : linear
-        return EditRenderer.applyCurve(encoding.curve, to: light, domain: encoding.domain, colorSpace: SRGB.extended)
-            .matchedFromWorkingSpace(to: SRGB.extended)?.cropped(to: e)
+        guard let codes = EditRenderer.applyCurve(encoding.curve, to: light, domain: encoding.domain, colorSpace: SRGB.extended)
+            .matchedFromWorkingSpace(to: SRGB.extended) else { return nil }
+        let k = 1 + FilmTuning.contrastStrength * min(max(contrast, -1), 1)
+        guard abs(k - 1) > 0.0001 else { return codes.cropped(to: e) }
+        let input = header.input, mid = -input.minStops / (input.maxStops - input.minStops)
+        return EditRenderer.channelMatrix(codes, scale: SIMD3(repeating: k), bias: SIMD3(repeating: mid * (1 - k))).cropped(to: e)
     }
 
     /// The table on log codes (numbers, not light): display sRGB values.

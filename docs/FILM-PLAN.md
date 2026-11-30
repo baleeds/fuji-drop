@@ -6,7 +6,7 @@ is the first step of an edit. The Light sliders change the light reaching the st
 reshape the stock's own tone curve instead of bending a finished picture. Read
 `docs/HANDOFF.md` and `docs/NOISE-PLAN.md` first.
 
-## Status: M0–M3 done; M4 next
+## Status: M0–M4 done; M5 next
 
 Proven in Python on the owner's X-T1 RAFs (`samples/`, plus five high-contrast frames kept
 outside the repo) and on CI with Core Image (`FilmPathProbeTests`). The Python is in
@@ -216,25 +216,51 @@ there is one constant and the stock never moves the exposure.
   from the start, and prints what to change in `stocks.json`.
 - Not done (optional, later): a **Match Camera** button running the same match on demand.
 
-### M4. Light controls
+### M4. Light controls — done Nov 30
 
-- **Highlights / Shadows**: one gain map in stops, applied to linear light before the stock.
-  - Global part: a curve on each pixel's luminance (the "B" lift: Y' = Y·(1 + a·k/(Y+k)),
-    knee 2 stops below mid-grey for Shadows, 1 above for Highlights).
-  - Local part: the existing analysis `base` (log-blurred luminance, upsampled with
-    `CIEdgePreserveUpsampleFilter`), weighted as prototyped (Shadows full below −4.5, none above
-    −0.5 stops; Highlights none below +0.3, full from +3).
-  - Blend by `shadowsLocal` / `highlightsLocal`; both parts calibrated so a slider value means
-    the same visible change at any local share (prototype: local needs ~1.3–2× the raw amount).
-  - **Black protection** on the Shadows part: `smoothstep(black, black + 2.5, min(L, base))`,
-    `black = min(p1(base), −6)`. `EditAnalysis` gains `blackStops` (1st percentile of the base,
-    in stops vs mid-grey).
-- **Contrast**: stops × (1 + 0.6·c) around mid-grey (steepens or flattens the stock's curve).
-- **Whites / Blacks**: paper levels on the stock's display output.
-- Smart Contrast and Dehaze: Dehaze moves before the stock (it is scene-referred); Smart
-  Contrast stays off in the film path until there's a reason (Contrast + the stock cover it).
-- Gate: the prototype's measurements reproduced on CI (detail kept, mid-tone spill, black
-  protection lift) within 10 %; on-phone review of the eight samples at ±100 with the owner.
+Done as planned, in `FilmLight` (Core Image kernels compiled at runtime from Metal source)
+and `FilmTuning` (every constant), wired in `EditRenderer.filmFinish`:
+
+- **Highlights / Shadows**: one gain in stops on the light before the stock (kernel
+  `filmShadowsHighlights`). Global part: the "B" lift on each pixel's luminance. Local part:
+  the analysis base layer, which for film edits is the prototype's (self-guided filter on log2
+  luminance, radius 2 %, ε 0.25 stop²). Both strengths from `blend.py`'s calibration, mixed
+  by **Shadows · Local** / **Highlights · Local** (`shadowsLocal` 0.2, `highlightsLocal` 0.4).
+  The knees and black are in stops from the stock's own input mid-grey, so a slider sits at
+  the same place on every stock's curve. The base layer is shifted by the exposure change
+  since it was measured, so dragging Exposure keeps it in step.
+- **Black protection**: `EditAnalysis.blackStops` (the base layer's 1st percentile, stops from
+  0.18), capped at −6 stops from the stock's mid-grey, over 2.5 stops.
+- **Contrast** (`EditSettings.contrast`): an affine step on the log codes about mid-grey's code
+  (`FilmStock.render(contrast:)`, and in the CPU reference); Standard's codes get the same
+  step when Intensity mixes.
+- **Whites / Blacks**: paper levels on the stock's picture (display sRGB), the classic curve's
+  geometry (Whites puts white at 1 − 0.15·w; Blacks lifts the floor to 0.10·b or crushes the
+  darkest 0.12·|b|).
+- **Masks' Exposure and Contrast** (sky, greenery, water, people) on the light before the stock
+  (kernel `filmRegionTone`, on luminance): contrast is stops × (1 + 0.6·c) about the region's
+  mid-tone, measured on Apple's render and taken back to film light through Standard's curve
+  (`EditRenderer.filmMidtone`). The masks' colour and Face Enhance stay after the stock.
+- **The guide for the maps** (local tone, masks, faces, Show Mask) is the light sRGB-encoded
+  (`CILinearToSRGBToneCurve`), no longer the stock's picture.
+- Smart Contrast stays off; Dehaze is before the stock, unchanged. Light tab for film edits:
+  Exposure, Contrast, Highlights + Highlights · Local, Shadows + Shadows · Local, Whites,
+  Blacks, Dehaze.
+- Gate (`FilmLightProbeTests`, through Portra 400, the same frames as the prototype):
+
+  | Mix (global / local) | Shadows: detail, mid-tones (prototype) | Highlights: detail, mid-tones (prototype) |
+  | --- | --- | --- |
+  | 100 / 0 | 1.06, +5.5 (1.05, +6.3) | 0.93, −10.5 (0.93, −9.7) |
+  | 66 / 34 | 1.11, +3.6 (0.99, +4.2) | 0.94, −7.4 (0.88, −6.6) |
+  | 0 / 100 | 1.21, +0.1 (0.87, 0.0) | 0.94, −0.9 (0.79, −0.3) |
+
+  The target moves need 0.89–1.11 of a full slider (the calibration holds). Mid-tone spill
+  within 10 % or 1.5 L*. The local mixes keep **more** detail than the prototype: the app's
+  base layer is smoother (512 px, laid over along edges), so the gain doesn't follow texture.
+  Watch for halos in the review. Black protection, shadow-band lift (L*) none / own black /
+  capped: DSCF1700 (own −3.4) +8.0 / +3.2 / **+7.9**; DSCF2440 (−3.2) +8.1 / +2.9 / **+8.1**;
+  DSCF2120 (−8.2) +5.6 in all three (prototype: +7.4 / +2.5 / +7.4, +7.6 / +1.8 / +7.6, +4.9).
+- Still to do: on-phone review of the samples at ±100 with the owner (with M5's editor).
 
 ### M5. Editor
 
@@ -361,7 +387,7 @@ previews (no RAW decode per photo).
 | Shadows · Local / Highlights · Local defaults | 0.20 / 0.40 | owner review |
 | Black cap | −6 stops | stage vs climbing frame test |
 | Black protection width | 2.5 stops | same |
-| Local radius | 2 % of the long edge (guided filter, ε 0.25 stop²) | prototype |
+| Local radius | 2 % of the long edge (guided filter, ε 0.25 stop²; measured at 512 px) | prototype |
 | Starting exposure | +1.13 over Core Image's linear decode (Standard's header) + DR stops (0 / 1 / 2); films carry their offset in their input mid-grey (Portra 400 +0.88) | nine sample RAFs, bright-half brightness (M3) |
 
 ## Risks

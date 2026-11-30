@@ -207,10 +207,26 @@ private struct EditorCanvas: View {
 private struct ToolPanel: View {
     @ObservedObject var model: EditorModel
 
+    private func percent(_ v: Double) -> String { "\(Int((v * 100).rounded()))%" }
+
     var body: some View {
         ScrollView {
             VStack(spacing: 2) {
                 switch model.tool {
+                case .light where model.settings.usesFilm:
+                    // The film path: tone changes the light reaching the stock (FilmLight).
+                    EditSlider("Exposure", value: $model.settings.exposure, range: -3...3, format: "%+.2f EV", model: model)
+                    EditSlider("Contrast", value: $model.settings.contrast, model: model)
+                    EditSlider("Highlights", value: $model.settings.highlights, model: model)
+                    EditSlider("Highlights · Local", value: $model.settings.highlightsLocal, range: 0...1,
+                               defaultValue: FilmTuning.highlightsLocal, model: model, display: percent)
+                    EditSlider("Shadows", value: $model.settings.shadows, model: model)
+                    EditSlider("Shadows · Local", value: $model.settings.shadowsLocal, range: 0...1,
+                               defaultValue: FilmTuning.shadowsLocal, model: model, display: percent)
+                    EditSlider("Whites", value: $model.settings.whites, model: model)
+                    EditSlider("Blacks", value: $model.settings.blacks, model: model)
+                    EditSlider("Dehaze", value: $model.settings.dehaze, model: model)
+                    Caption("Local: how much of Highlights and Shadows follows each area's brightness rather than each pixel's.")
                 case .light:
                     EditSlider("Exposure", value: $model.settings.exposure, range: -3...3, format: "%+.2f EV", model: model)
                     EditSlider("Smart Contrast", value: $model.settings.smartContrast, range: 0...1, model: model)
@@ -396,7 +412,7 @@ private struct FilmControls: View {
             return "Film engine (developer): Classic is the editor's own pipeline. Standard is the same look as a stock; films render through their stock."
         }
         let about = StockLibrary.stock(id)?.header.description ?? "Not on this device: shown as Standard."
-        return about + " So far only Exposure, white balance, noise, Dehaze, colour and masks' colour apply; the other Light sliders come with the stocks' tone controls."
+        return about
     }
 
     @ViewBuilder private var looks: some View {

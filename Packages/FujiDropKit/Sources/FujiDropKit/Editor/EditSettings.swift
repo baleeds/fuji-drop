@@ -118,6 +118,12 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var shadows: Double = 0
     public var whites: Double = 0
     public var blacks: Double = 0
+    /// Film edits only (`FilmLight`): how much of Shadows and Highlights acts by region rather
+    /// than by each pixel's tone, 0…1; and Contrast, −1…1, steepening or flattening the stock's
+    /// curve.
+    public var shadowsLocal = FilmTuning.shadowsLocal
+    public var highlightsLocal = FilmTuning.highlightsLocal
+    public var contrast: Double = 0
 
     /// Colour, −1…1 each.
     public var saturation: Double = 0
@@ -245,6 +251,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case version, baseExposure, exposure, temperature, tint, highlights, shadows, whites, blacks
+        case shadowsLocal, highlightsLocal, contrast
         case saturation, vibrance, look, lookAmount, grain, grainSize, halation, vignette, straighten, crop, smartContrast, dehaze
         case peopleExposure, peopleContrast, skinWarmth, skinSaturation, skinHue
         case sky, greenery, water
@@ -267,6 +274,9 @@ public struct EditSettings: Codable, Equatable, Sendable {
         shadows = try c.decodeIfPresent(Double.self, forKey: .shadows) ?? 0
         whites = try c.decodeIfPresent(Double.self, forKey: .whites) ?? 0
         blacks = try c.decodeIfPresent(Double.self, forKey: .blacks) ?? 0
+        shadowsLocal = try c.decodeIfPresent(Double.self, forKey: .shadowsLocal) ?? FilmTuning.shadowsLocal
+        highlightsLocal = try c.decodeIfPresent(Double.self, forKey: .highlightsLocal) ?? FilmTuning.highlightsLocal
+        contrast = try c.decodeIfPresent(Double.self, forKey: .contrast) ?? 0
         saturation = try c.decodeIfPresent(Double.self, forKey: .saturation) ?? 0
         vibrance = try c.decodeIfPresent(Double.self, forKey: .vibrance) ?? 0
         look = try c.decodeIfPresent(Look.self, forKey: .look)

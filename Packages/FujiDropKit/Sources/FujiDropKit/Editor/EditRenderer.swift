@@ -169,8 +169,8 @@ extension EditRenderer {
     }
 
     /// `finish`, and what the masks were laid over (Show Mask lays its tint over the same, so it
-    /// lines up with what the masks change): the decode, or for a film edit the stock's picture
-    /// (kept as an intermediate when `keepGuide`, so the overlay doesn't run the stock again).
+    /// lines up with what the masks change): the decode, or for a film edit its light
+    /// sRGB-encoded (kept as an intermediate when `keepGuide`).
     public static func finishWithGuide(_ decoded: CIImage, settings s: EditSettings, analysis: EditAnalysis? = nil,
                                        masks: EditMasks? = nil, keepGuide: Bool = false) -> (picture: CIImage, guide: CIImage) {
         if s.usesFilm { return filmFinish(decoded, settings: s, analysis: analysis, masks: masks, keepGuide: keepGuide) }
@@ -207,43 +207,95 @@ extension EditRenderer {
         return colourAndEffects(image, settings: s, monochrome: lookTable?.isMonochrome ?? false)
     }
 
-    /// The film engine's step 2 (`docs/FILM-PLAN.md`; so far M2): `decoded` is scene-linear light
-    /// with the exposure in it (`decodeLinear`). Dehaze (scene-referred, so before the stock),
-    /// then the stock mixed with Standard by Intensity, then the masks' colour and Face Enhance
-    /// on the picture, then colour, effects and geometry as in the classic path. Tone (Highlights,
-    /// Shadows, Whites, Blacks, mask exposure and contrast) comes in M4; Smart Contrast and looks
-    /// don't apply.
+    /// The film engine's step 2 (`docs/FILM-PLAN.md`): `decoded` is scene-linear light with the
+    /// exposure in it (`decodeLinear`). On the light: dehaze, Highlights and Shadows, the masks'
+    /// exposure and contrast (`FilmLight`), so they move light along the stock's curve. Then the
+    /// stock with Contrast, mixed with Standard by Intensity; Whites and Blacks as paper levels;
+    /// the masks' colour and Face Enhance on the picture; colour, effects and geometry as in the
+    /// classic path. Smart Contrast and looks don't apply.
+    ///
+    /// The maps (local tone, masks, faces) are laid over the light sRGB-encoded, the guide:
+    /// display-like contrast, as `upsample`'s edge test expects (linear light has almost none in
+    /// the shadows, so maps would bleed across dark edges). Kept as an intermediate when used.
     static func filmFinish(_ decoded: CIImage, settings s: EditSettings, analysis: EditAnalysis?,
                            masks: EditMasks?, keepGuide: Bool = false) -> (picture: CIImage, guide: CIImage) {
-        var guide = stockPicture(decoded, settings: s, analysis: analysis)
-        // The picture guides the maps: display-like contrast, as Apple's render has. Kept as an
-        // intermediate so each map's upsampling doesn't run the stock again.
-        if keepGuide || s.usesMasks || s.usesFaces { guide = guide.insertingIntermediate() }
-        let image = masksAndFaces(guide, guide: guide, settings: s, curve: nil, masks: masks)
-        return (colourAndEffects(image, settings: s, monochrome: false), guide)
-    }
-
-    /// A film edit's picture before masks and colour: dehaze, then the stock with Intensity. An
-    /// unknown stock renders as Standard.
-    static func stockPicture(_ decoded: CIImage, settings s: EditSettings, analysis: EditAnalysis?) -> CIImage {
-        var image = decoded
+        var light = decoded
         if let analysis, abs(s.dehaze) > 0.001 {
-            image = dehaze(image, amount: s.dehaze, analysis: analysis)
+            light = dehaze(light, amount: s.dehaze, analysis: analysis)
         }
+        let localTone = abs(s.highlights) > 0.001 || abs(s.shadows) > 0.001
+        var guide = light.applyingFilter("CILinearToSRGBToneCurve")
+        if keepGuide || s.needsMasks || (localTone && analysis != nil) { guide = guide.insertingIntermediate() }
+
         let standard = StockLibrary.standard
         guard let stock = s.stock.flatMap(StockLibrary.stock) ?? standard else {
             assertionFailure("No Standard stock: the bundled stocks didn't load")
-            return image
+            return (light, guide)
         }
-        return stock.render(image, amount: s.stockAmount, standard: standard, exposure: s.baseExposure + s.exposure)
+        let middleGrey = stock.header.input.middleGrey
+        if localTone {
+            light = FilmLight.shadowsHighlights(light, settings: s, middleGrey: middleGrey,
+                                                base: analysis.map { upsample($0.base, guide: guide) }, analysis: analysis)
+        }
+        let layers = masks.flatMap { s.usesMasks ? MaskLayers(masks: $0, guide: guide) : nil }
+        if let layers, let masks {
+            let tone = s.masksInUse.filter { $0.hasTone && s[$0].usesTone }
+            light = maskAdjust(light, layers: layers, settings: s, regions: tone) { image, region, a in
+                FilmLight.regionTone(image, exposure: a.exposure, contrast: a.contrast,
+                                     pivot: filmMidtone(masks.tones(region), settings: s))
+            }
+        }
+        var picture = stock.render(light, amount: s.stockAmount, standard: standard,
+                                   exposure: s.baseExposure + s.exposure, contrast: s.contrast)
+        picture = FilmLight.levels(picture, whites: s.whites, blacks: s.blacks)
+        if let layers {
+            let colour = s.masksInUse.filter { $0.hasColour && s[$0].usesColour }
+            picture = maskAdjust(picture, layers: layers, settings: s, regions: colour) { image, _, a in
+                Self.colour(image, warmth: a.warmth, saturation: a.saturation, hue: a.hue)
+            }
+        }
+        if let faces = masks?.faces, s.usesFaces {
+            picture = faceEnhance(picture, guide: guide, skin: s.faceSkin, eyes: s.faceEyes, mouth: s.faceMouth, faces: faces)
+        }
+        return (colourAndEffects(picture, settings: s, monochrome: false), guide)
     }
 
-    /// Masks (tone only with `curve`: the classic path) and Face Enhance.
-    static func masksAndFaces(_ image: CIImage, guide: CIImage, settings s: EditSettings, curve: ToneCurve?,
+    /// A mask region's mid-tone (`RegionTones`, measured on Apple's render at the base exposure)
+    /// as linear light in a film edit's decode: Standard's curve undone on the grey axis, then
+    /// the edit's Exposure.
+    static func filmMidtone(_ tones: RegionTones, settings s: EditSettings) -> Double {
+        let target = Float(tones.midtone)
+        var linear = SRGB.decode(tones.midtone) / 2
+        if let standard = StockLibrary.standard {
+            // Bisection in stops: Standard's grey axis rises monotonically.
+            var lo = -12.0, hi = 6.0
+            for _ in 0..<30 {
+                let mid = (lo + hi) / 2
+                let x = Float(0.18 * pow(2, mid))
+                let v = standard.render(linear: SIMD3(repeating: x), exposure: s.baseExposure)
+                if (v.x + v.y + v.z) / 3 < target { lo = mid } else { hi = mid }
+            }
+            linear = 0.18 * pow(2, (lo + hi) / 2)
+        }
+        return linear * pow(2, s.exposure)
+    }
+
+    /// Masks (tone only with `curve`) and Face Enhance: the classic path's.
+    static func masksAndFaces(_ image: CIImage, guide: CIImage, settings s: EditSettings, curve: ToneCurve,
                               masks: EditMasks?) -> CIImage {
         var image = image
         if let masks, s.usesMasks {
-            image = maskAdjust(image, guide: guide, settings: s, curve: curve, masks: masks)
+            image = maskAdjust(image, layers: MaskLayers(masks: masks, guide: guide), settings: s, regions: s.masksInUse) { image, region, a in
+                var adjusted = image
+                if region.hasTone, a.usesTone {
+                    adjusted = tone(adjusted, exposure: a.exposure, contrast: a.contrast,
+                                    tones: masks.tones(region), settings: s, curve: curve)
+                }
+                if region.hasColour, a.usesColour {
+                    adjusted = colour(adjusted, warmth: a.warmth, saturation: a.saturation, hue: a.hue)
+                }
+                return adjusted
+            }
         }
         if let faces = masks?.faces, s.usesFaces {
             image = faceEnhance(image, guide: guide, skin: s.faceSkin, eyes: s.faceEyes, mouth: s.faceMouth, faces: faces)
@@ -310,24 +362,14 @@ extension EditRenderer {
             .cropped(to: e).settingAlphaOne(in: e)
     }
 
-    /// Each region's adjustments inside its mask, in `MaskRegion` order (scene regions, then
-    /// people on top). Exposure and contrast only with the classic path's `curve`.
-    static func maskAdjust(_ image: CIImage, guide: CIImage, settings s: EditSettings, curve: ToneCurve?,
-                           masks: EditMasks) -> CIImage {
-        let layers = MaskLayers(masks: masks, guide: guide)
+    /// Each of `regions` (in `MaskRegion` order: scene regions, then people on top) adjusted by
+    /// `adjust` inside its mask.
+    static func maskAdjust(_ image: CIImage, layers: MaskLayers, settings s: EditSettings, regions: [MaskRegion],
+                           adjust: (CIImage, MaskRegion, EditSettings.MaskAdjustments) -> CIImage) -> CIImage {
         var out = image
-        for region in s.masksInUse {
+        for region in regions {
             guard let mask = layers.mask(region) else { continue }
-            let a = s[region]
-            var adjusted = out
-            if region.hasTone, a.usesTone, let curve {
-                adjusted = tone(adjusted, exposure: a.exposure, contrast: a.contrast,
-                                tones: masks.tones(region), settings: s, curve: curve)
-            }
-            if region.hasColour, a.usesColour {
-                adjusted = colour(adjusted, warmth: a.warmth, saturation: a.saturation, hue: a.hue)
-            }
-            out = blend(adjusted, over: out, mask: mask)
+            out = blend(adjust(out, region, s[region]), over: out, mask: mask)
         }
         return out
     }
@@ -367,7 +409,7 @@ extension EditRenderer {
         MaskLayers(masks: masks, guide: guide).mask(region)
     }
 
-    /// Exposure, then contrast from the region's own tones (`tones`, from the fixed decode),
+    /// The classic path's mask tone: exposure, then contrast from the region's own tones (`tones`, from the fixed decode),
     /// carried through this edit's exposure and tone curve and then the region's exposure
     /// (applied after the curve, so it moves them in linear light).
     ///
