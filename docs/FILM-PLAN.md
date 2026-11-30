@@ -1,156 +1,220 @@
-# Film-first editor
+# Film engine
 
 Written Nov 30, 2026. Every photo is rendered through a **film stock**: a physically based film
-model (negative or slide, print, scan) that does all the tone mapping. The Light sliders adjust
-the light reaching that stock, so they change the stock's own tone curve rather than bending a
-finished picture. Read `docs/HANDOFF.md` and `docs/NOISE-PLAN.md` first.
+model (negative or slide, then print or scan) that does all the tone mapping. Picking the stock
+is the first step of an edit. The Light sliders change the light reaching the stock, so they
+reshape the stock's own tone curve instead of bending a finished picture. Read
+`docs/HANDOFF.md` and `docs/NOISE-PLAN.md` first.
 
-## Status: feasibility mostly proven, nothing built in the app
+## Status: feasibility proven, execution plan agreed, nothing built in the app
 
-Proven in Python on the owner's three X-T1 RAFs (`samples/`) and on CI with Core Image. Scripts
-are in the session scratchpad for now; step 0 moves them to `tools/film-stocks/`.
+Proven in Python on the owner's X-T1 RAFs (`samples/`, plus five high-contrast frames kept
+outside the repo) and on CI with Core Image (`FilmPathProbeTests`). The Python lives in the
+session scratchpad until M0 moves it to `tools/film-stocks/`.
+
+## Decisions
+
+| Topic | Decision |
+| --- | --- |
+| First step of an edit | Pick the film stock (the **Stock** tab, first in the editor). |
+| Default stock | **Portra 400** on Portra Endura paper, as in every render the owner reviewed. **Standard** (today's look, see M2) stays in the list for a no-film render and is what old edits are compared against. |
+| Highlights / Shadows | A blend of a **global** lift (by each pixel's tone) and a **local** one (by each region's brightness), applied to the light before the stock. |
+| Local share | Exposed for now as two sliders, **Shadows · Local** and **Highlights · Local**, defaulting to **20 %** and **40 %**. |
+| Black protection | Shadows fades out toward black. Protected black = the darker of the photo's darkest 1 % (on the smoothed region map) and **−6 stops** below mid-grey; the lift is zero there and full **2.5 stops** above it, judged by each region's darkness. Blacks stays the deliberate way to move the black point. |
+| Whites / Blacks | Paper levels after the stock. |
+| Stock data | Baked offline from spektrafilm (CC BY-SA 4.0 data, GPLv3 code used only as a tool). Attribution in the app. |
+
+## What was proven
 
 | Question | Result |
 | --- | --- |
-| Can a stock be a LUT the phone runs per pixel? | Yes. A log-input 3D LUT, 48³, matches the full spektrafilm simulation to ΔE2000 mean 0.14, max 0.57 (33³: 0.26 / 1.09; 64³: 0.08 / 0.49). Invisible. |
-| Can Light sliders adjust the stock's tone curve? | Yes, by changing the light before the stock (log domain). Exposure walks the stock's curve, Highlights recover sky with the stock's shoulder, Shadows open up with its toe. Colour follows tone as on film. |
-| Global or local Highlights/Shadows? | **Local** (see below). Global curves either crush the band they move or drag the mid-tones. |
-| Is Core Image's RAF decode linear with Apple's curve off (`boostAmount = 0`)? | Yes: within ±0.1 stop of LibRaw from ~1/64 of saturation up; exposure is an exact ×2 per stop (2.004, ≤0.01 stop at every level). The deep shadows carry a black offset of 34–44 levels that Core Image keeps below zero, so it can be added back. Caveats below. |
-| Brightness on DR200/DR400 and underexposed RAFs? | Solved by matching the **film's output** to the camera JPEG embedded in every RAF (it already carries DR compensation and exposure comp). Through the film this needed +1.1 to +1.6 EV over a linear match. |
-| Are the stocks distinct? | Printed neutrally on the same paper, Portra and Gold differ only ~2 %. With their own papers, log input and real photos they are clearly distinct; the recognisable character still needs a per-stock **lab layer** (below). |
+| Can a stock be a LUT the phone runs per pixel? | Yes. A log-input 48³ LUT matches the full spektrafilm simulation to ΔE2000 mean 0.14, max 0.57 (33³: 0.26 / 1.09; 64³: 0.08 / 0.49). |
+| Can Light sliders reshape the stock's curve? | Yes, by changing the light before the stock. Exposure walks the stock's curve; Highlights recover sky through its shoulder; Shadows open up through its toe; colour follows tone as on film. |
+| Global or local Highlights/Shadows? | A blend. Pure global either compresses the band it moves or drags the mid-tones (the photo goes flat); pure local keeps mid-tones but looks less natural on shadows. The owner preferred mostly global, more local for highlights (table below). No halos at any mix, including hair against a window and ropes against sky. |
+| Is Core Image's RAF decode linear with Apple's curve off? | Yes (`boostAmount = 0`, `localToneMapAmount = 0`): within ±0.1 stop of LibRaw from ~1/64 of saturation up; exposure is an exact ×2 per stop. A black offset of 34–44 levels (of 16383) near black, which Core Image keeps below zero, so it can be added back (M1). DR200/DR400 files show up to +0.25 stop extra at the bright end, probably Apple's DR handling (M1 checks whether it matters through a stock). |
+| Dark RAFs, DR200/DR400? | Match the stock's **output** to the camera JPEG embedded in every RAF: through Portra that took +0.4 to +2.4 EV. Match on the brighter half of the frame, so a black stage doesn't drag the exposure up. |
+| Are stocks distinct? | Through their own papers, with log input, on real photos: yes. The recognisable character still needs a per-stock lab layer (M7). |
 
-### Decode caveats (probe: `FilmPathProbeTests`)
+Highlights/Shadows blends at equal visible strength (+8 L* in the shadows, −12 L* in the
+highlights), three dusk RAFs, measured in L*:
 
-1. **Deep-shadow black offset: correctable.** Below ~1/100 of saturation Apple's linear decode
-   falls below LibRaw's. It is a black offset: fitting apple = k·(libraw − c) gives c = 34, 44
-   and 36 levels (of 16383) on the three dusk RAFs (ISO 400, 800, 200), and after removing it
-   the two agree to within ~0.1 stop down to ~64 levels (0.2–0.5 stop at 32). **Core Image
-   keeps the values below zero** (1–4 % of channel values negative, minimum −0.005), so nothing
-   is clipped: adding the offset back (≈ k·c/16383 ≈ 0.0013 in Apple's linear units) restores
-   the deep shadows before the log encode, which would otherwise clamp them. The offset differs
-   per file, so measure it per photo: fit it once when the edit opens, from a small LibRaw
-   decode (`XTransDecoder`, as the probe does) or from the RAF's black-level tags if they
-   explain it. Without the correction the film path would crush the bottom ~3 stops.
-2. **DR200/DR400 files show a slight extra slope** at the bright end (+0.1 to +0.25 stop over
-   the top 3 stops) that DR100 files don't: probably Apple's own DR-mode handling. Small; either
-   measured and undone per DR mode (the kit reads DR from the MakerNote) or avoided by decoding
-   those files with LibRaw.
-
-**Fallback (no longer expected to be needed):** the kit's LibRaw decoder (`XTransDecoder`) is linear by construction and already
-ships (merges, DNG saves): 2.35 s for a full frame on the CI Mac, so a few seconds on the phone,
-once per editing session. It has no noise reduction, which Apple's decode provides for RAFs
-(`NOISE-PLAN.md`); a LibRaw film path would need its own. Plan: Apple's decode with the offset
-corrected per photo; LibRaw stays plan B.
-
-### Local versus global Highlights and Shadows
-
-Compared on the three RAFs, each method set to the **same visible change** in its target band
-(+8 L* in the shadows, −12 L* in the highlights), measured in L*:
-
-| Method | Shadows: detail kept / mid-tone spill | Highlights: detail kept / spill |
+| Mix (global / local) | Shadows: detail kept, mid-tones move | Highlights: detail kept, mid-tones move |
 | --- | --- | --- |
-| A. Global curve (first prototype) | 0.71 / 0.0 L* | 0.70 / 0.2 L* |
-| B. Global, well designed (smooth lift) | 1.05 / **6.3 L*** | 0.93 / **9.7 L*** |
-| C. Local, single scale (edge-aware base, as the app does now) | **0.87 / 0.0 L*** | **0.79 / 0.3 L*** |
-| D. Local, multi-scale | 0.85 / 0.0 L* | 0.78 / 0.3 L* |
+| 100 / 0 | 1.05, +6.3 | 0.93, −9.7 |
+| 66 / 33 | 0.99, +4.2 | 0.88, −6.6 |
+| 0 / 100 | 0.87, 0.0 | 0.79, −0.3 |
 
-- A global curve must either compress the tones it moves (A: the crushed grass) or move the
-  mid-tones with them (B: faces brighten, the photo goes flat). Local does neither.
-- Halos: the local gain spreads across strong edges no more than a global curve's does (0.35
-  vs 0.33 stop for Shadows). Multi-scale bought nothing on these photos: keep single scale.
-- Preview vs full size: gain maps agree to 0.03 stop on average; up to 0.38 at edges with plain
-  bilinear upsampling, which `CIEdgePreserveUpsampleFilter` (already used) addresses.
-- **Not yet tested on high-contrast scenes** (backlit people, windows, sunsets), where local
-  tone matters most and halos are likeliest. Needed before tuning.
-- Local still loses 13–21 % of fine detail in the band it moves; a more edge-aware base should
-  win some back. Local needs ~1.3× the slider to match a global curve's visible change.
+Black protection, Shadows +100 at 20 % local, lift of the shadow band (L*): climbing frame (own
+black −3.3) +7.4 unprotected, +2.5 uncapped, **+7.4 capped**; interior (−2.9) +7.6 / +1.8 /
+**+7.6**; stage (−7.2) +4.9 in all three, backdrop kept black when protected.
 
 ## The pipeline
 
 ```
-RAF ── CIRAWFilter: boostAmount 0, no local tone map, white balance, NR, exposure, headroom kept
-    ── black-offset correction (per photo), DR correction if needed                    scene-linear light
-    ── Exposure (film exposure: a multiplier)
-    ── Local Highlights / Shadows, masks, people, faces: gain maps on the light
-    ── Halation (on the light hitting the film)
-    ── Contrast: a curve in stops around mid-grey
-    ── log encode: c = (log2(x / 0.18) + 8) / 14   (−8…+6 stops)
-    ── STOCK LUT 48³ (film → print or scan → display sRGB/P3), exposure-matched, scanner levels
-    ── Whites / Blacks: paper levels
-    ── Grain, then looks/imported LUTs (display grades), Vibrance/Saturation
+RAF ── CIRAWFilter: boostAmount 0, localToneMapAmount 0, white balance, noise reduction,
+       lens correction, extendedDynamicRangeAmount 1                       scene-linear light
+    ── + black offset (per photo)                                                       M1
+    ── × 2^(baseExposure + Exposure)          film exposure; base matched through the stock  M3
+    ── × 2^(tone gain map)                    Highlights, Shadows, masks, people, faces       M4
+    ── halation                               on the light reaching the film                  M8
+    ── Contrast: stops × (1 + c) around mid-grey                                               M4
+    ── log encode  c = (log2(x / 0.18) + 8) / 14                                               M2
+    ── STOCK: 48³ table (negative → print, or slide → scan) → display, mixed with Standard by Intensity
+    ── Whites / Blacks: paper levels                                                           M4
+    ── looks and imported LUTs (display grades), Vibrance, Saturation, grain
     ── straighten, crop, vignette
 ```
 
-- Every photo has a stock. The default **Standard** stock reproduces today's render: Apple's
-  default curve measured against linear (probe tables "Apple boost 1 vs LibRaw") baked as a
-  log-input LUT, so edits look as they do now until a film stock is picked.
-- **Intensity** (per stock) mixes the stock's table with Standard's. Both take the same log
-  input, so the mix is per-table (cheap; `ColorTable` already mixes pictures for looks).
-- Decode stays as now (preview at ~1500 px, detail renders, full size): the stock LUT and curves
-  are per pixel; local maps are sized as fractions of the frame, as grain and halation are.
+The decode, the analysis maps and the render scales stay as now (preview from a ~1500 px
+decode, sharp detail renders of the zoomed area, full size on save). Everything after the
+decode is per pixel or driven by maps sized as fractions of the frame, so all three match.
 
-### What the controls do
+## Milestones
 
-| Control | Film-first meaning |
-| --- | --- |
-| Stock | The film + print/scan, with Intensity. Always set (Standard by default). |
-| Exposure | Film exposure: over/under-exposing the stock. Highlights roll off on its shoulder. |
-| Highlights / Shadows | Local: brighten/darken bright and dark **regions** of the light before the stock. |
-| Contrast (new, replaces Smart Contrast for stocks?) | Steeper/flatter light around mid-grey: the stock's curve gets steeper or flatter. |
-| Whites / Blacks | Paper levels after the stock: how white the paper, how deep the black. |
-| White balance, noise | Unchanged, in the decode. |
-| Masks, people, faces | Unchanged as gain maps; tone parts move to before the stock. Colour parts: before (like changing the light) or after (like a print correction), to try both. |
-| Looks, imported LUTs | Display grades after the stock, as now. |
-| Halation, grain, vignette | As now; halation moves before the stock, grain later onto the stock's density. |
+Each ends with a gate; don't start the next until it passes. Everything new sits behind a
+`filmEngine` flag (a developer toggle in Settings) until M6; edits made without it render
+exactly as now. No compiler in the planning sessions: every milestone lands with tests that
+CI runs on the sample RAFs.
 
-## The stock library and the lab layer
+### M0. Tooling and stock data
 
-- Baked offline from **spektrafilm** (Andrea Volpato, github.com/andreavolpato/spektrafilm):
-  28 profiles from manufacturer datasheets. Code GPLv3 (used only as an offline tool, never
-  shipped or ported); profiles and LUTs CC BY-SA 4.0: ship the LUTs with attribution (About
-  screen + licence file next to them), keep them CC BY-SA, don't sell them as a pack, don't use
-  the spektrafilm name in branding.
-- Bake script (`tools/film-stocks/bake.py`): log input, mid-grey matched, slides scanned
-  directly (`scan_film`), scanner black/white levels per channel. 48³ ≈ 1.8 MB as float32 per
-  stock; store as 16-bit (~0.9 MB) or compressed.
-- **Lab layer**, per stock, stored with its table: print paper, exposure offset, grey-balance
-  lean (Gold warm, 400H cool-green), scan contrast/saturation, softer print option (the print
-  paper's toe crushes shadows). This is where each stock's recognisable character lives, and it
-  is taste: label it "Keepers' rendering of Portra 400", not "accurate Portra".
-- First set: Standard, Portra 160/400/800, Ektar 100, Gold 200, UltraMax 400, Pro 400H, C200,
+- `tools/film-stocks/`: `bake.py` (log-input bake: mid-grey matched, slides scanned directly,
+  scanner levels per channel), `compare.py`, `localtone.py` (the global/local and black
+  experiments), a README with the pinned spektrafilm commit and how to install it.
+- Stock file format: `<id>.stock` = a small JSON header (name, film, print, log parameters,
+  attribution, lab parameters) + a 48³ table as 16-bit floats (~0.6 MB). Bundled under
+  `Packages/FujiDropKit/Sources/FujiDropKit/Resources/Stocks/` with `SPEKTRAFILM_LICENSE.txt`.
+- Bake Portra 400 / Portra Endura first.
+- Gate: `StockTests` loads the file and reproduces the Python render of a test patch set to ΔE
+  < 1.
+
+### M1. Linear decode and black offset
+
+- `EditRenderer.decodeLinear(source:settings:scale:)`: `boostAmount 0`, `localToneMapAmount 0`,
+  otherwise as `decode` (white balance, noise, exposure, headroom).
+- `BlackOffset.measure(source) -> Double`: first check whether the RAF's black-level tags
+  explain the 34–44 levels; if not, fit it from a small `XTransDecoder` decode as the probe
+  does (k·(libraw − c), 8…2048 levels). Measured when an edit opens, stored in
+  `EditSettings.blackOffset` (like `baseExposure`) so later renders need no LibRaw.
+- DR200/DR400 bright-end slope: measure through the stock on the DR files; correct per DR mode
+  only if it shows.
+- Gate: on the sample RAFs, corrected Core Image decode within 0.15 stop of LibRaw from 32
+  levels up (`FilmPathProbeTests` grows an assertion); decode time on the phone unchanged.
+
+### M2. Stock render path and the Standard stock
+
+- `FilmStock` (id, name, table, log parameters, lab parameters, attribution) and
+  `StockLibrary` (bundled stocks, loaded once).
+- `EditRenderer.filmFinish(decoded:settings:analysis:masks:)`: the pipeline above, first with
+  only exposure → log → stock → paper levels → existing post steps. `finish` dispatches on the
+  edit's pipeline.
+- **Standard stock**: today's look as a stock. Bake it from paired decodes of the sample RAFs
+  (`boostAmount` 1 vs 0, same everything else): fit the 3D mapping log-linear → Apple display
+  in the stock format. It is the no-film choice and the reference that old edits are checked
+  against.
+- **Intensity**: mixes the chosen stock with Standard per pixel (both take the same input,
+  so `ColorTable`'s picture-mixing approach carries over).
+- Gate: Standard within ΔE2000 3 (mean) of today's render on all sample RAFs; preview, detail
+  render and saved HEIC match (extend the preview-matches-full tests).
+
+### M3. Exposure match through the stock
+
+- New edits: `baseExposure` = the film exposure at which the stock's output matches the
+  embedded JPEG on the brighter half of the frame (bisection on a small decode, as
+  prototyped: +0.4 to +2.4 EV on the samples). DR modes and exposure comp come for free.
+- Stocks are baked mid-grey matched, so switching stock keeps brightness; a per-stock
+  `exposureOffset` in the header covers what remains.
+- No embedded JPEG: fall back to the MakerNote DR (+1 / +2 stops) and a fixed offset.
+- Gate: sample RAFs within 0.3 stop of their JPEG's brightness, measured the same way.
+
+### M4. Light controls
+
+- **Highlights / Shadows**: one gain map in stops, applied to linear light before the stock.
+  - Global part: a curve on each pixel's luminance (the "B" lift: Y' = Y·(1 + a·k/(Y+k)),
+    knee 2 stops below mid-grey for Shadows, 1 above for Highlights).
+  - Local part: the existing analysis `base` (log-blurred luminance, upsampled with
+    `CIEdgePreserveUpsampleFilter`), weighted as prototyped (Shadows full below −4.5, none above
+    −0.5 stops; Highlights none below +0.3, full from +3).
+  - Blend by `shadowsLocal` / `highlightsLocal`; both parts calibrated so a slider value means
+    the same visible change at any local share (prototype: local needs ~1.3–2× the raw amount).
+  - **Black protection** on the Shadows part: `smoothstep(black, black + 2.5, min(L, base))`,
+    `black = min(p1(base), −6)`. `EditAnalysis` gains `blackStops` (1st percentile of the base,
+    in stops vs mid-grey).
+- **Contrast**: stops × (1 + 0.6·c) around mid-grey (steepens or flattens the stock's curve).
+- **Whites / Blacks**: paper levels on the stock's display output.
+- Smart Contrast and Dehaze: Dehaze moves before the stock (it is scene-referred); Smart
+  Contrast stays off in the film path until there's a reason (Contrast + the stock cover it).
+- Gate: the prototype's measurements reproduced on CI (detail kept, mid-tone spill, black
+  protection lift) within 10 %; on-phone review of the eight samples at ±100 with the owner.
+
+### M5. Editor
+
+- Tools: **Stock**, Light, Color, Masks, Effects, Noise, Crop. Stock is first and selected
+  when an edit opens.
+- Stock tab: a row of stocks with small preview thumbnails rendered from the current decode
+  (Standard, then the films), Intensity, the stock's one-line description.
+- Light tab: Exposure, Contrast, Highlights + Highlights · Local, Shadows + Shadows · Local,
+  Whites, Blacks, Dehaze.
+- Effects tab (today's Film tab without the looks' role as the main choice): looks and
+  imported LUTs as display grades, halation, grain, vignette.
+- Gate: owner review on the phone.
+
+### M6. Saving, versions, migration
+
+- `EditSettings` version 9: `stock` (id), `stockAmount`, `blackOffset`, `shadowsLocal`,
+  `highlightsLocal`, `contrast`, `pipeline` (`.film` for new edits). Version 8 and older edits
+  keep the current pipeline and render exactly as before; reopening one offers nothing new
+  until the owner picks a stock, which converts it (keeping crop, white balance, noise, masks).
+- An edit whose stock this app doesn't have (newer app) opens as "made in a newer Keepers",
+  as today.
+- Remove the `filmEngine` flag; new edits start on Portra 400.
+- Gate: round-trip and old-edit-unchanged tests; owner review.
+
+### M7. Stock library and lab layer
+
+- Bake the first set: Portra 160/400/800, Ektar 100, Gold 200, UltraMax 400, Pro 400H, C200,
   Superia 400, Vision3 250D/500T on 2383, Kodachrome 64, Ektachrome 100, Provia 100F,
-  Velvia 100. Hand-tuned looks (Chrome, Cine, Bleach, mono) stay as display looks.
+  Velvia 100.
+- Lab layer per stock, in its header: paper, exposure offset, grey-balance lean, scan contrast
+  and saturation, a softer-print option (print paper's toe crushes shadows). Tuned with the
+  owner on the eight samples; labelled "Keepers' Portra 400", not "accurate Portra".
+- About screen: "Film stocks made with spektrafilm by Andrea Volpato" + licence.
+- Gate: owner review; CI renders every stock on the samples into an artifact.
 
-## Steps
+### M8. Physical effects
 
-Each step has a gate; don't start the next until it passes.
+- Halation on the light before the stock (driven by real scene brightness).
+- Grain from the stock's density: two-table bake (film → density, density → print/scan) with
+  grain between them; per-stock grain size.
+- Noise-aware black protection: protect near-black a little more where the sensor level is
+  near its noise floor (high ISO, DR400), using the black-offset fit's noise estimate.
 
-0. **Close feasibility.** ~~Offset/negative-value probe~~ (done: correctable). High-contrast test set: 5–10
-   owner RAFs (backlit, windows, sunsets, interiors) in `samples/` or a shared folder; rerun the
-   local/global comparison and halo check on them. Move the scratchpad scripts to
-   `tools/film-stocks/` (bake, compare, local-tone metrics). *Gate: decode usable (offset
-   correctable or LibRaw plan chosen); local tone holds up on high-contrast scenes.*
-1. **Engine, behind a flag.** `EditRenderer.filmFinish`: linear decode → exposure → local gain
-   → contrast → log → stock → paper levels, used when `settings.stock` is set; old edits keep
-   the current pipeline. Standard stock baked from the probe's Apple-curve table. Exposure match
-   through the stock (extend `baseExposure`). *Gate: preview, detail render and saved HEIC
-   match (tests like `testDehazeDeepensContrastAndPreviewMatchesFull`); Standard within a few
-   L* of today's render on the sample RAFs.*
-2. **Controls.** Highlights/Shadows local before the stock (port `localTone` to linear light),
-   Contrast, Whites/Blacks as paper levels, Intensity. Slider calibration against the Python
-   prototype. *Gate: on-phone review of the samples; no crushed textures at ±100.*
-3. **Stocks.** Bake the first set with the lab layer, bundle, attribution screen, Film tab
-   becomes the stock picker. *Gate: owner review on the high-contrast set.*
-4. **Physical effects.** Halation on the light before the stock; grain driven by the stock's
-   density (2-LUT bake: film → density, density → print); per-stock grain size.
-5. **Settle.** `EditSettings` version bump (stock, lab parameters); decide whether Standard
-   becomes the default for new edits; QA renders of every stock on the test set in CI.
+### M9. Settle
 
-## Open questions
+- Masks and faces: tone parts as gain before the stock (done in M4); try colour parts before
+  vs after the stock, keep the better.
+- Performance on the phone (48³ table + log curve per frame; expected a few ms).
+- Delete the old pipeline only once no saved edits need it (probably never: keep it for
+  version ≤ 8).
 
-- Masks' colour adjustments before or after the stock.
-- Whether Smart Contrast and Dehaze survive (Dehaze is scene-referred and fits before the
-  stock; Smart Contrast overlaps Contrast + the stock's curve).
-- Phone performance of a 48³ cube + log curve: expected trivial (spike check 5 measured 2–4 ms
-  for the whole finish stage), to measure.
-- Lab-layer defaults per stock: taste, to tune with the owner on real photos.
+## Tunable constants (one place, `FilmTuning`)
+
+| Constant | Value | From |
+| --- | --- | --- |
+| Log range | −8 … +6 stops around 0.18 | bake format |
+| Table size | 48³ | precision test |
+| Shadows · Local / Highlights · Local defaults | 0.20 / 0.40 | owner review |
+| Black cap | −6 stops | stage vs climbing frame test |
+| Black protection width | 2.5 stops | same |
+| Local radius | 2 % of the long edge (guided filter, ε 0.25 stop²) | prototype |
+| Exposure match | brighter half of the frame | stage, train |
+
+## Risks
+
+- **Standard reproducing today's look** (M2): Apple's default render may do more than a
+  global mapping (local contrast, highlight handling). If ΔE stays high, Standard becomes "a
+  neutral stock" rather than a replica, and old edits simply keep the old pipeline.
+- **Noise in lifted shadows** of high-ISO and DR400 frames: Apple's noise reduction applies;
+  watch it in M4 review.
+- **Taste**: lab-layer defaults and slider calibration need the owner's eye on real photos; the
+  numbers here are starting points.
