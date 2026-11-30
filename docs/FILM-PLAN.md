@@ -197,6 +197,48 @@ CI runs on the sample RAFs.
 - Delete the old pipeline only once no saved edits need it (probably never: keep it for
   version ≤ 8).
 
+## Impact on the rest of the editor
+
+Everything in `EditRenderer.finish` was written for Apple's finished picture. In the film path:
+
+**Unchanged:** crop and straighten; white balance and lens correction (in the decode); noise
+reduction itself (in the decode); mask *finding* (people, sky, greenery, water, faces: measured
+on a fixed Apple decode, which suits the models; only their geometry is used); Show Mask;
+vignette; scopes (they read the output); saving to Photos.
+
+**Works, needs moving or retuning:**
+
+| Feature | Change |
+| --- | --- |
+| Exposure | Leaves `CIRAWFilter.exposure`: a multiplier before the stock. `ToneCurve`'s exposure shoulder retires (the stock's shoulder replaces it). `approximate` during drags still holds (a multiplier). |
+| Base exposure | Matched through the stock against the embedded JPEG (M3), not Apple's render. |
+| White-balance dropper | Measure on the linear decode (boost 0): more accurate, same code. |
+| `EditAnalysis` | Recomputed on the linear decode. `base` (local tone), `airlight` and `darkChannel` (dehaze) keep their meaning; `peak` is no longer needed; gains `blackStops`. |
+| Edge-following upsampling | `CIEdgePreserveUpsampleFilter`'s luma sigma (0.12) assumes display-like values. A linear guide has almost no contrast in the shadows, so maps would bleed across dark edges. **Use a log- or sRGB-encoded copy of the linear decode as the guide.** |
+| Dehaze | Already works on the decode before tone: stays before the stock, unchanged maths. |
+| Mask tone (Exposure on sky, greenery, water, people) | Becomes a gain before the stock: dodging and burning the film. Better than now: pulling a sky down −1 EV meets the stock's shoulder. |
+| Mask colour (warmth, saturation, hue; skin) | Start after the stock (same feel as now); try before in M9. |
+| Face Enhance | Stays after the stock (it works on what you see). Skin smoothing's thresholds are in stops of the displayed image, tuned on Apple's contrast; check them on Portra's print contrast. Eye and teeth whitening unchanged. |
+| Vibrance, Saturation | After the stock, unchanged. |
+| Looks and imported LUTs | Still display grades after the stock; their highlight shoulder's `white` becomes 1. Stacking a hand-tuned film look on a film stock is redundant: Effects tab, not the main choice. |
+| Grain | Stays after the stock until M8 (density-driven). |
+| Halation | Its threshold (72 % sRGB) means "near paper white" after a stock: works, moves before the stock in M8. |
+| Noise reduction tuning | Same filter, but more shadow noise shows: the film path brightens dark RAFs through the exposure match (up to +2.4 EV), Shadows lifts further, and DR200/DR400 frames are 1–2 stops underexposed in the RAW. `NoiseTuning`'s per-ISO table should use the **effective** ISO (ISO × 2^(DR push + base exposure)). |
+| Before (press and hold) | Decide: same stock with no edits (recommended: shows what the edits did), or Standard. |
+
+**Must be reworked:**
+
+| Feature | Why | Plan |
+| --- | --- | --- |
+| Highlights, Shadows, Whites, Blacks | Bent `ToneCurve` and the local gain after Apple's curve | M4 |
+| Smart Contrast | A histogram curve on the displayed tones | Off in the film path; Contrast + the stock cover it. Revisit as a log-domain version if missed. |
+| Mask Contrast (and people Contrast) | Uses each region's tones from the fixed decode, mapped through `ToneCurve` and `s.exposure` (`EditRenderer.tone`) | Region tones in stops of the linear decode; contrast = stops × (1 + c) around the region's mid-tone, before the stock |
+| Merged DNGs (Merge: HDR, bursts) | Linear DNGs from our own writer, wider range | Same path with `boostAmount 0`; no black offset (LibRaw already removed it); the 14-stop log range fits merged HDR well. Needs its own test. |
+
+**Outside the editor, to decide:** the JPEG that `SaveQueue` writes for unedited RAFs and the
+Library previews come from `LinearRenderer` (ACES curve), not the editor. If every photo has a
+stock, those should use the default stock too (M6).
+
 ## Tunable constants (one place, `FilmTuning`)
 
 | Constant | Value | From |
