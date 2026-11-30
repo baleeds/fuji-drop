@@ -131,6 +131,41 @@ final class FilmPathProbeTests: XCTestCase {
         return (k, rows)
     }
 
+    /// As `compare`, but banded by absolute level (stops below LibRaw's sensor saturation = 1.0)
+    /// and with `k` fitted only on well-exposed pixels (1/64…1/4 of saturation, about 250–4000 of
+    /// 16383 on a 14-bit sensor), so the noise floor near black can't bias it.
+    static func compareAbsolute(_ ref: Linear, _ test: Linear) -> (k: Double, rows: [Row]) {
+        var pairs: [(Double, Double)] = []
+        for i in ref.rgb.indices where ref.clipped.isEmpty || !ref.clipped[i] {
+            let a = luma(ref.rgb[i]), b = luma(test.rgb[i])
+            if a > 1e-6, b > 1e-7 { pairs.append((a, b)) }
+        }
+        let well = pairs.filter { $0.0 > 1.0 / 64 && $0.0 < 0.25 }
+        guard well.count >= 30 else { return (.nan, []) }
+        let k = median(well.map { $0.1 / $0.0 })
+        var bins: [Int: [Double]] = [:]
+        for (a, b) in pairs {
+            let stop = Int(log2(a).rounded(.down))
+            guard (-14...0).contains(stop) else { continue }
+            bins[stop, default: []].append(log2(b / (k * a)))
+        }
+        let rows = bins.keys.sorted().compactMap { s -> Row? in
+            guard let v = bins[s], v.count >= 30 else { return nil }
+            return Row(stop: s, count: v.count, deviation: median(v))
+        }
+        return (k, rows)
+    }
+
+    static func absoluteTable(_ title: String, _ result: (k: Double, rows: [Row])) -> String {
+        var s = "  \(title) (scale k = \(String(format: "%.3f", result.k)), fitted on 1/64…1/4 of saturation)\n"
+        s += "    stops below saturation | ~14-bit level | pixels | deviation (stops)\n"
+        for r in result.rows {
+            s += String(format: "    %+5d                  | %8.0f      | %6d | %+.3f\n",
+                        r.stop, 16383 * pow(2, Double(r.stop)), r.count, r.deviation)
+        }
+        return s
+    }
+
     static func table(_ title: String, _ result: (k: Double, rows: [Row])) -> String {
         var s = "  \(title) (scale k = \(String(format: "%.3f", result.k)))\n"
         s += "    stop vs median | pixels | deviation (stops)\n"
@@ -157,6 +192,8 @@ final class FilmPathProbeTests: XCTestCase {
                              probe?.boostAmount ?? .nan, probe?.localToneMapAmount ?? .nan,
                              (probe?.isLensCorrectionEnabled ?? false) ? "on" : "off")
             report += Self.table("Apple boost 0 vs LibRaw (linear if all ≈ 0)", Self.compare(ref, linear))
+            report += Self.absoluteTable("Apple boost 0 vs LibRaw by absolute level", Self.compareAbsolute(ref, linear))
+            report += Self.absoluteTable("Apple boost 1 vs LibRaw by absolute level", Self.compareAbsolute(ref, boosted))
             // +1 EV over boost 0, per band: 1.000 everywhere = exposure is a pure multiplier.
             var plus = Linear(width: w, height: h, rgb: linear.rgb)
             plus.clipped = ref.clipped
