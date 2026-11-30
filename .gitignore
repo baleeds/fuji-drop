@@ -19,5 +19,5 @@ build/
 __pycache__/
 .venv/
 
-# Sample RAWs for the probe tests: local only, kept out of git history.
-samples/*.RAF
+# Sample photos for the probe tests: local only, kept out of git history.
+samples/

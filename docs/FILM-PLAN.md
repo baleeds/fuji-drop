@@ -82,7 +82,7 @@ decode is per pixel or driven by maps sized as fractions of the frame, so all th
 Each ends with a gate; don't start the next until it passes. Everything new sits behind a
 `filmEngine` flag (a developer toggle in Settings) until M6; edits made without it render
 exactly as now. No compiler in the planning sessions: every milestone lands with tests on the
-sample RAFs. Since Nov 30 the RAFs are local only (`samples/*.RAF` is git-ignored and was
+sample RAFs. Since Nov 30 the RAFs are local only (`samples/` is git-ignored and the RAFs were
 removed from history), so CI skips the RAF-based tests: run them locally with `swift test`
 (or point `FUJIDROP_TEST_RAF` at a file). Tests that need no RAF, like `StockTests`, run on CI.
 
