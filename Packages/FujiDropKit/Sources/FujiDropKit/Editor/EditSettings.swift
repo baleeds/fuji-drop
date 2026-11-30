@@ -233,6 +233,14 @@ public struct EditSettings: Codable, Equatable, Sendable {
         return s
     }
 
+    /// What Before (press and hold) shows: no edits (`cleared`); a film edit keeps its crop and
+    /// straighten, so only the edit's look and light change.
+    public var before: EditSettings {
+        var s = cleared
+        if usesFilm { (s.crop, s.straighten) = (crop, straighten) }
+        return s
+    }
+
     /// Decoded from an early version-4 edit made on a burst stack's DNG (editor stacking, since
     /// removed): its brightness, white balance and noise were set for that DNG, not the RAF.
     /// Never saved.

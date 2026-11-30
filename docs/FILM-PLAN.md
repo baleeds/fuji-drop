@@ -6,7 +6,7 @@ is the first step of an edit. The Light sliders change the light reaching the st
 reshape the stock's own tone curve instead of bending a finished picture. Read
 `docs/HANDOFF.md` and `docs/NOISE-PLAN.md` first.
 
-## Status: M0–M4 done; M5 next
+## Status: M0–M5 done (owner review on the phone pending for M4–M5); M6 next
 
 Proven in Python on the owner's X-T1 RAFs (`samples/`, plus five high-contrast frames kept
 outside the repo) and on CI with Core Image (`FilmPathProbeTests`). The Python is in
@@ -262,22 +262,28 @@ and `FilmTuning` (every constant), wired in `EditRenderer.filmFinish`:
   DSCF2120 (−8.2) +5.6 in all three (prototype: +7.4 / +2.5 / +7.4, +7.6 / +1.8 / +7.6, +4.9).
 - Still to do: on-phone review of the samples at ±100 with the owner (with M5's editor).
 
-### M5. Editor
+### M5. Editor — done Nov 30 (owner review pending)
 
-- Tools: **Stock**, Light, Color, Masks, Noise, Crop. Stock is first and selected when an edit
-  opens. The Film tab goes away.
-- Stock tab: a row of stocks with small preview thumbnails rendered from the current decode
-  (Standard, then the films, then imported custom stocks with Import LUT and press-and-hold
-  to remove, as today), the stock's one-line description, **Intensity** (hidden on
-  Standard), then the stock's effects: **Grain** (amount, size), **Halation**, **Vignette**.
-  Grain and halation start at the stock's defaults when a stock is picked; all adjustable.
-- Remove the hand-tuned looks (`FilmLook` cases and recipes) and their tests.
-  `EditSettings.look` keeps only imported tables (`.imported`), now shown as custom stocks;
-  `CubeLUT`, `CustomLooks` and `ColorTable` stay.
-- **Before** (press and hold): renders the Standard stock with no edits but the current crop
-  and straighten (today `opened.cleared` also drops the crop).
-- Light tab: Exposure, Contrast, Highlights + Highlights · Local, Shadows + Shadows · Local,
-  Whites, Blacks, Dehaze.
+- Tools with the film engine (or on a film edit): **Stock**, Light, Color, Masks, Noise, Crop
+  (`EditorModel.tools`). Stock is first and selected when an edit opens. Classic edits with
+  the engine off keep Light, Color, Film, …
+- Stock tool (`StockControls`): cards with a small picture of this photo through each stock
+  (`EditorModel.stockThumbnails`: one 200 px linear decode finished per stock, remade 0.3 s
+  after the sliders stop, only while the tool is open). Standard, then the films, then
+  imported `.cube` tables as **custom stocks** (`StockChoice.custom`: Standard, then the
+  table in `EditSettings.look`, its shoulder meeting white at Standard's brightest; press
+  and hold to remove), Import LUT, then **Classic** (developer, for comparing; picking it
+  shows the looks). Then the stock's one line, **Intensity** (`StockChoice.intensity`: the
+  stock's mix with Standard, or the table's amount; hidden on Standard), and the effects:
+  Halation, Vignette, Grain (amount, size).
+- **Before** on a film edit: Standard with no edits, keeping the crop and straighten
+  (`EditSettings.before`). Classic edits' Before is unchanged.
+- Light tab for film edits as listed (done with M4).
+- **Not done, on purpose:** removing the hand-tuned looks (`FilmLook`). Until M6 the rule
+  above holds (edits made without the film engine render exactly as now), and classic edits
+  use the looks; film edits never get one (`StockChoice.applied` clears it). They go with the
+  classic pipeline in M6.
+- **Not yet:** per-stock grain and halation defaults (no stock header has them until M7).
 - Gate: owner review on the phone.
 
 ### M6. Saving, versions, migration

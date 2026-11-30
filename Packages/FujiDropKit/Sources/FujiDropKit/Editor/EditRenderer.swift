@@ -211,8 +211,9 @@ extension EditRenderer {
     /// exposure in it (`decodeLinear`). On the light: dehaze, Highlights and Shadows, the masks'
     /// exposure and contrast (`FilmLight`), so they move light along the stock's curve. Then the
     /// stock with Contrast, mixed with Standard by Intensity; Whites and Blacks as paper levels;
-    /// the masks' colour and Face Enhance on the picture; colour, effects and geometry as in the
-    /// classic path. Smart Contrast and looks don't apply.
+    /// an imported table for a custom stock (`StockChoice.custom`); the masks' colour and Face
+    /// Enhance on the picture; colour, effects and geometry as in the classic path. Smart
+    /// Contrast and the built-in looks don't apply.
     ///
     /// The maps (local tone, masks, faces) are laid over the light sRGB-encoded, the guide:
     /// display-like contrast, as `upsample`'s edge test expects (linear light has almost none in
@@ -248,6 +249,13 @@ extension EditRenderer {
         var picture = stock.render(light, amount: s.stockAmount, standard: standard,
                                    exposure: s.baseExposure + s.exposure, contrast: s.contrast)
         picture = FilmLight.levels(picture, whites: s.whites, blacks: s.blacks)
+        // A custom stock: Standard, then the imported table (made for a finished Rec.709/sRGB
+        // picture) faded in by Intensity, its shoulder meeting white at Standard's brightest.
+        var monochrome = false
+        if case .imported = s.look, let table = s.look?.table {
+            picture = table.apply(to: picture, amount: s.lookAmount, white: StockLibrary.standardWhite)
+            monochrome = table.isMonochrome
+        }
         if let layers {
             let colour = s.masksInUse.filter { $0.hasColour && s[$0].usesColour }
             picture = maskAdjust(picture, layers: layers, settings: s, regions: colour) { image, _, a in
@@ -257,7 +265,7 @@ extension EditRenderer {
         if let faces = masks?.faces, s.usesFaces {
             picture = faceEnhance(picture, guide: guide, skin: s.faceSkin, eyes: s.faceEyes, mouth: s.faceMouth, faces: faces)
         }
-        return (colourAndEffects(picture, settings: s, monochrome: false), guide)
+        return (colourAndEffects(picture, settings: s, monochrome: monochrome), guide)
     }
 
     /// A mask region's mid-tone (`RegionTones`, measured on Apple's render at the base exposure)

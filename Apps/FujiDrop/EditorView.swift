@@ -3,7 +3,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Full-screen editor for a saved photo: the picture, a vectorscope and luma waveform, and the
-/// Light / Color / Film / Masks / Noise / Crop tools. Saving renders the full-size photo and stores it as a Photos
+/// Stock / Light / Color / Masks / Noise / Crop tools (classic edits: Film instead of Stock,
+/// after Color). Saving renders the full-size photo and stores it as a Photos
 /// edit (the RAW stays the original; Photos' Revert undoes it).
 struct EditorView: View {
     @StateObject private var model: EditorModel
@@ -58,7 +59,7 @@ struct EditorView: View {
                         ScopesPanel(model: model).frame(height: Self.scopesHeight).padding(.horizontal, 8).padding(.top, 6)
                     }
                     Picker("Tool", selection: $model.tool) {
-                        ForEach(EditorModel.Tool.allCases) { Text($0.rawValue).tag($0) }
+                        ForEach(model.tools) { Text($0.rawValue).tag($0) }
                     }
                     .pickerStyle(.segmented)
                     .padding(.horizontal, 16)
@@ -239,6 +240,8 @@ private struct ToolPanel: View {
                     WhiteBalanceControls(model: model)
                     EditSlider("Vibrance", value: $model.settings.vibrance, model: model)
                     EditSlider("Saturation", value: $model.settings.saturation, model: model)
+                case .stock:
+                    StockControls(model: model)
                 case .film:
                     FilmControls(model: model)
                 case .masks:
@@ -365,55 +368,115 @@ private struct SectionHeader: View {
     }
 }
 
-/// Film: a look (built in, or an imported `.cube`) faded in with Intensity, then halation,
-/// vignette and grain, each on its own slider. Switching looks keeps the intensity, so looks
-/// compare at the same strength. With the film engine (developer setting, `docs/FILM-PLAN.md`)
-/// a stock row comes first; a film edit has no looks.
+/// Film (classic edits): a look (built in, or an imported `.cube`) faded in with Intensity, then
+/// the effects. Switching looks keeps the intensity, so looks compare at the same strength.
 private struct FilmControls: View {
     @ObservedObject var model: EditorModel
-    @State private var importing = false
-    @AppStorage(EditorModel.filmEngineKey) private var filmEngine = false
 
     var body: some View {
-        if filmEngine || model.settings.usesFilm { stocks }
-        if !model.settings.usesFilm { looks }
-        SectionHeader("Optics")
-        EditSlider("Halation", value: $model.settings.halation, range: 0...1, model: model)
-        EditSlider("Vignette", value: $model.settings.vignette, model: model)
-        SectionHeader("Grain")
-        EditSlider("Amount", value: $model.settings.grain, range: 0...1, model: model)
-        EditSlider("Size", value: $model.settings.grainSize, range: 0...1, defaultValue: EditSettings.defaultGrainSize, model: model,
-                   display: { $0 < 0.34 ? "Fine" : $0 < 0.67 ? "Medium" : "Coarse" })
-            .disabled(model.settings.grain <= 0.001)
-        Caption("Zoom in to judge grain and halation: like film, they mostly disappear when the whole picture is small.")
+        LooksPicker(model: model)
+        EffectsControls(model: model)
     }
+}
 
-    /// Classic (today's pipeline), then the bundled stocks; Intensity mixes a film with Standard.
-    @ViewBuilder private var stocks: some View {
+/// Stock (film engine, `docs/FILM-PLAN.md`): the first step of an edit. Each stock as a small
+/// picture of this photo through it (`EditorModel.stockThumbnails`): Standard, the films, then
+/// imported `.cube` tables as custom stocks (Standard, then the table), Import LUT, and Classic
+/// (the editor's own pipeline, for comparing; developer). Then the stock's one line, Intensity
+/// (mixing with Standard; none on Standard) and its effects.
+private struct StockControls: View {
+    @ObservedObject var model: EditorModel
+    @State private var importing = false
+
+    var body: some View {
+        let choice = StockChoice(model.settings)
         ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                chip("Classic", selected: !model.settings.usesFilm) { model.settings.stock = nil }
+            HStack(alignment: .top, spacing: 10) {
                 ForEach(StockLibrary.all) { stock in
-                    chip(stock.name, selected: model.settings.stock == stock.id) { model.settings.stock = stock.id }
+                    card(stock.name, choice: .stock(stock.id), selected: choice == .stock(stock.id))
                 }
+                ForEach(model.customLooks) { ref in
+                    card(ref.name, choice: .custom(ref), selected: choice == .custom(ref))
+                        .contextMenu {
+                            Button("Remove Stock", systemImage: "trash", role: .destructive) { model.removeLook(ref) }
+                        }
+                }
+                Button { importing = true } label: { tile(systemImage: "plus", title: "Import LUT", selected: false) }
+                    .buttonStyle(.plain)
+                Button { model.settings.stock = nil } label: {
+                    tile(systemImage: "slider.horizontal.3", title: "Classic", selected: choice == nil)
+                }
+                .buttonStyle(.plain)
             }
             .padding(.vertical, 4)
         }
         .scrollIndicators(.hidden)
-        if let id = model.settings.stock, id != StockLibrary.standardID, StockLibrary.stock(id) != nil {
-            EditSlider("Intensity", value: $model.settings.stockAmount, range: 0...1, defaultValue: 1, model: model,
-                       display: { "\(Int(($0 * 100).rounded()))%" })
+        .fileImporter(isPresented: $importing, allowedContentTypes: [UTType(filenameExtension: "cube") ?? .data]) { result in
+            if case .success(let url) = result { model.importStock(from: url) }
         }
-        Caption(stockCaption)
+        Caption(caption(choice))
+        if let path = choice?.intensity {
+            EditSlider("Intensity", value: Binding(get: { model.settings[keyPath: path] }, set: { model.settings[keyPath: path] = $0 }),
+                       range: 0...1, defaultValue: 1, model: model, display: { "\(Int(($0 * 100).rounded()))%" })
+        }
+        if choice == nil { LooksPicker(model: model) }
+        EffectsControls(model: model)
     }
 
-    private var stockCaption: String {
-        guard let id = model.settings.stock else {
-            return "Film engine (developer): Classic is the editor's own pipeline. Standard is the same look as a stock; films render through their stock."
+    private func caption(_ choice: StockChoice?) -> String {
+        switch choice {
+        case nil:
+            return "Classic: the editor's own pipeline (Apple's render, then the sliders), for comparing. Developer setting."
+        case .stock(let id):
+            return StockLibrary.stock(id)?.header.description ?? "Not on this device: shown as Standard."
+        case .custom(let ref):
+            return model.customLookMissing
+                ? "\(ref.name) isn't on this device (removed, or imported on another one): import it again to see it."
+                : "Imported LUT, after Standard. Made for Rec.709 / sRGB pictures; LUTs for log footage will look wrong. Press and hold to remove."
         }
-        let about = StockLibrary.stock(id)?.header.description ?? "Not on this device: shown as Standard."
-        return about
     }
+
+    private func card(_ title: String, choice: StockChoice, selected: Bool) -> some View {
+        Button { model.settings = choice.applied(to: model.settings) } label: {
+            VStack(spacing: 4) {
+                Group {
+                    if let image = model.stockThumbnails[choice.id] {
+                        Image(uiImage: image).resizable().scaledToFill()
+                    } else {
+                        Color.gray.opacity(0.25)
+                    }
+                }
+                .frame(width: 64, height: 64)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? Color.accentColor : .clear, lineWidth: 2))
+                label(title, selected: selected)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func tile(systemImage: String, title: String, selected: Bool) -> some View {
+        VStack(spacing: 4) {
+            RoundedRectangle(cornerRadius: 8).fill(Color.gray.opacity(0.18))
+                .overlay(Image(systemName: systemImage).font(.title3).foregroundStyle(.secondary))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? Color.accentColor : .clear, lineWidth: 2))
+                .frame(width: 64, height: 64)
+            label(title, selected: selected)
+        }
+    }
+
+    private func label(_ title: String, selected: Bool) -> some View {
+        Text(title).font(.caption).lineLimit(1).frame(width: 72)
+            .foregroundStyle(selected ? Color.accentColor : .primary)
+    }
+}
+
+/// The built-in looks and imported `.cube` looks of a classic edit, with Intensity.
+private struct LooksPicker: View {
+    @ObservedObject var model: EditorModel
+    @State private var importing = false
+
+    var body: some View { looks }
 
     @ViewBuilder private var looks: some View {
         ScrollView(.horizontal) {
@@ -474,6 +537,23 @@ private struct FilmControls: View {
             Text(title).font(.subheadline).lineLimit(1)
         }
         .chipStyle(selected: selected)
+    }
+}
+
+/// Halation, vignette and grain: a classic edit's film effects, a stock's effects.
+private struct EffectsControls: View {
+    @ObservedObject var model: EditorModel
+
+    var body: some View {
+        SectionHeader("Optics")
+        EditSlider("Halation", value: $model.settings.halation, range: 0...1, model: model)
+        EditSlider("Vignette", value: $model.settings.vignette, model: model)
+        SectionHeader("Grain")
+        EditSlider("Amount", value: $model.settings.grain, range: 0...1, model: model)
+        EditSlider("Size", value: $model.settings.grainSize, range: 0...1, defaultValue: EditSettings.defaultGrainSize, model: model,
+                   display: { $0 < 0.34 ? "Fine" : $0 < 0.67 ? "Medium" : "Coarse" })
+            .disabled(model.settings.grain <= 0.001)
+        Caption("Zoom in to judge grain and halation: like film, they mostly disappear when the whole picture is small.")
     }
 }
 

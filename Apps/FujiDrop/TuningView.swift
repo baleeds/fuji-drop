@@ -62,7 +62,7 @@ struct TuningView: View {
                 } header: {
                     Text("Developer")
                 } footer: {
-                    Text("Work in progress. New edits start on the Standard film stock (the usual look, rendered by the film engine), and the Film tab offers the stocks. Edits made this way may open differently once the film engine is finished.")
+                    Text("Work in progress. New edits start on the Standard film stock (the usual look, rendered by the film engine), and the editor opens on the Stock tool. Edits made this way may open differently once the film engine is finished.")
                 }
                 Section {
                     NavigationLink("Log (\(log.count))") { LogView(log: log) }

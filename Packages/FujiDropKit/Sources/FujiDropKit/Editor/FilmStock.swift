@@ -327,5 +327,54 @@ public enum StockLibrary {
     /// Where film edits start, before the frame's DR stops: Standard's exposure constant.
     public static var startExposure: Double { standard?.header.exposureConstant ?? 0 }
 
+    /// Standard's brightest output (display sRGB, encoded; over 1: headroom), where an imported
+    /// table's shoulder meets white.
+    static let standardWhite: Double = standard.map { Double($0.lookup(SIMD3(repeating: 1)).y) } ?? 1
+
     static let log = Logger(subsystem: "FujiDropKit", category: "FilmStock")
+}
+
+/// One choice in the stock picker: a bundled stock, or a custom stock (an imported `.cube`
+/// table after Standard, kept in `EditSettings.look`). Nil where a choice is asked for: the
+/// classic pipeline.
+public enum StockChoice: Hashable, Identifiable, Sendable {
+    case stock(String)
+    case custom(CustomLookRef)
+
+    public var id: String {
+        switch self {
+        case .stock(let id): return id
+        case .custom(let ref): return "custom:" + ref.id
+        }
+    }
+
+    /// What `s` has chosen; nil for a classic edit.
+    public init?(_ s: EditSettings) {
+        guard let stock = s.stock else { return nil }
+        if case .imported(let ref) = s.look { self = .custom(ref) } else { self = .stock(stock) }
+    }
+
+    /// `s` on this choice, its other settings kept (Intensity too, so choices compare at the same
+    /// strength). Built-in looks never go with a stock.
+    public func applied(to s: EditSettings) -> EditSettings {
+        var s = s
+        switch self {
+        case .stock(let id):
+            s.stock = id
+            s.look = nil
+        case .custom(let ref):
+            s.stock = StockLibrary.standardID
+            s.look = .imported(ref)
+        }
+        return s
+    }
+
+    /// Intensity's setting for this choice: the stock's mix with Standard, or the imported
+    /// table's amount. Nil for Standard (nothing to mix).
+    public var intensity: WritableKeyPath<EditSettings, Double>? {
+        switch self {
+        case .stock(let id): return id == StockLibrary.standardID ? nil : \.stockAmount
+        case .custom: return \.lookAmount
+        }
+    }
 }

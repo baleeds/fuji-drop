@@ -24,14 +24,25 @@ final class EditorModel: ObservableObject {
     }
 
     enum Tool: String, CaseIterable, Identifiable {
-        case light = "Light", color = "Color", film = "Film", masks = "Masks", noise = "Noise", crop = "Crop"
+        case stock = "Stock", light = "Light", color = "Color", film = "Film", masks = "Masks", noise = "Noise", crop = "Crop"
         var id: String { rawValue }
     }
+
+    /// The tools shown: with the film engine (on, or a film edit) Stock comes first and Film goes;
+    /// a classic edit without it keeps Film.
+    var tools: [Tool] {
+        filmEngine || settings.usesFilm ? [.stock, .light, .color, .masks, .noise, .crop]
+            : [.light, .color, .film, .masks, .noise, .crop]
+    }
+    /// The film engine's developer setting, read when the editor opened.
+    private var filmEngine = false
 
     @Published private(set) var phase = Phase.loading
     @Published var settings = EditSettings() {
         didSet {
             guard settings != oldValue else { return }
+            // Classic picked with the film engine off: Stock gives way to Film, and back.
+            if !tools.contains(tool) { tool = tool == .stock ? .film : .stock }
             pictureChanged()
         }
     }
@@ -39,6 +50,7 @@ final class EditorModel: ObservableObject {
         didSet {
             guard tool != oldValue else { return }
             if tool == .masks { findMasks() }
+            if tool == .stock { scheduleThumbnails() }
             // A slider torn down mid-drag may never report the drag's end.
             dragging = false
             pictureChanged()
@@ -120,7 +132,7 @@ final class EditorModel: ObservableObject {
     var hasChanges: Bool { settings != opened }
 
     /// Developer setting (Settings › Developer): new edits start on the Standard stock and the
-    /// Film tab offers stocks (`docs/FILM-PLAN.md`, until M6).
+    /// editor opens on the Stock tool (`docs/FILM-PLAN.md`, until M6).
     nonisolated static let filmEngineKey = "filmEngine"
     /// Whether the photo had an edit (from Keepers or elsewhere) when it was opened.
     private(set) var wasEdited = false
@@ -131,9 +143,10 @@ final class EditorModel: ObservableObject {
             self.session = session
             let raw = session.raw, referenceURL = reference
             let engine = UserDefaults.standard.bool(forKey: Self.filmEngineKey)
+            filmEngine = engine
             let ready = await Background.raw { () -> Result<(EditRenderer.Source, Double?, Bool), Error> in
                 Result {
-                    // Warm the film stocks here, off the main thread, before the Film tab lists them.
+                    // Warm the film stocks here, off the main thread, before the Stock tool lists them.
                     if engine || session.settings?.usesFilm == true { _ = StockLibrary.all }
                     let source = try EditRenderer.Source(url: raw)
                     // A first edit with the film engine on starts on Standard (if it loaded), at an
@@ -176,6 +189,8 @@ final class EditorModel: ObservableObject {
             aspect = Self.aspect(of: start.crop, imageSize: source.size, portrait: &cropPortrait)
             phase = .ready
             settings = start
+            // Picking the stock is an edit's first step.
+            tool = tools.first ?? .light
             if start.needsMasks { findMasks() }
             requestRender()
         } catch {
@@ -207,6 +222,7 @@ final class EditorModel: ObservableObject {
         if !on {
             requestRender()
             scheduleDetail()
+            scheduleThumbnails()
         }
     }
 
@@ -242,28 +258,86 @@ final class EditorModel: ObservableObject {
 
     // MARK: Film
 
-    /// Imported `.cube` looks, for the Film tool.
+    /// Imported `.cube` tables: looks (Film tool) and custom stocks (Stock tool).
     @Published private(set) var customLooks: [CustomLookRef] = CustomLooks.shared.list()
 
-    /// Imports a `.cube` file (from the file picker) and uses it.
+    /// Imports a `.cube` file (from the file picker) and uses it as a look (classic edits).
     func importLook(from url: URL) {
+        if let ref = importCube(url) { settings.look = .imported(ref) }
+    }
+
+    /// Imports a `.cube` file and uses it as a custom stock (film edits).
+    func importStock(from url: URL) {
+        if let ref = importCube(url) { settings = StockChoice.custom(ref).applied(to: settings) }
+    }
+
+    private func importCube(_ url: URL) -> CustomLookRef? {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
         do {
             let ref = try CustomLooks.shared.importCube(from: url)
-            customLooks = CustomLooks.shared.list()
-            settings.look = .imported(ref)
+            customLooksChanged()
             message = nil
             log("Imported look \(ref.name) (\(ref.id))")
+            return ref
         } catch {
             message = "Couldn't import \(url.lastPathComponent): \(error.localizedDescription)"
+            return nil
         }
     }
 
     func removeLook(_ ref: CustomLookRef) {
         CustomLooks.shared.remove(ref.id)
-        customLooks = CustomLooks.shared.list()
+        customLooksChanged()
         if settings.look == .imported(ref) { settings.look = nil }
+    }
+
+    private func customLooksChanged() {
+        customLooks = CustomLooks.shared.list()
+        thumbnailsFor = nil
+        scheduleThumbnails()
+    }
+
+    /// The Stock tool's pictures: this photo through each stock (`StockChoice.id`), small, with
+    /// the edit's other settings. Made when the tool is open and the sliders are still.
+    @Published private(set) var stockThumbnails: [String: UIImage] = [:]
+    /// The settings (stock aside) the thumbnails were made with.
+    private var thumbnailsFor: EditSettings?
+    private var thumbnailTask: Task<Void, Never>?
+
+    private func scheduleThumbnails() {
+        guard tool == .stock, !dragging, phase == .ready, let source else { return }
+        // The stock and Intensity aside: what every thumbnail shares.
+        var key = settings
+        (key.stock, key.stockAmount, key.look, key.lookAmount) = (StockLibrary.standardID, 1, nil, 1)
+        guard key != thumbnailsFor else { return }
+        let choices = StockLibrary.all.map { StockChoice.stock($0.id) } + customLooks.map { StockChoice.custom($0) }
+        thumbnailTask?.cancel()
+        thumbnailTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            let images = await Background.raw { Self.thumbnails(source, settings: key, choices: choices) }
+            guard let self, !Task.isCancelled else { return }
+            thumbnailsFor = key
+            stockThumbnails = images
+        }
+    }
+
+    /// One small linear decode, finished through each choice (no masks or local tone: too small
+    /// to matter). Blocking.
+    nonisolated private static func thumbnails(_ source: EditRenderer.Source, settings s: EditSettings,
+                                               choices: [StockChoice]) -> [String: UIImage] {
+        guard let decoded = try? EditRenderer.decode(source, settings: s, scale: source.scale(forLongEdge: 200)),
+              let still = EditRenderer.context.createCGImage(decoded, from: decoded.extent, format: .RGBAh,
+                                                             colorSpace: EditRenderer.linearSRGB) else { return [:] }
+        let light = CIImage(cgImage: still)
+        var out: [String: UIImage] = [:]
+        for choice in choices {
+            if let cg = EditRenderer.cgImage(EditRenderer.finish(light, settings: choice.applied(to: s))) {
+                out[choice.id] = UIImage(cgImage: cg)
+            }
+        }
+        return out
     }
 
     /// The edit uses an imported look this device doesn't have (removed, or imported elsewhere).
@@ -374,6 +448,7 @@ final class EditorModel: ObservableObject {
         detail = nil
         requestRender()
         scheduleDetail()
+        scheduleThumbnails()
     }
 
     /// Once zoom, pan and sliders have been still for a moment, renders the visible area from
@@ -441,7 +516,8 @@ final class EditorModel: ObservableObject {
     private func renderLoop() async {
         while pending, let source {
             pending = false
-            var s = showingOriginal ? opened.cleared : settings
+            // Before: a film edit shows Standard with no edits, in its current crop.
+            var s = showingOriginal ? (settings.usesFilm ? settings.before : opened.cleared) : settings
             if tool == .crop { s.crop = .full }
             let allowDecode = !dragging
             let zoom = scopeZoom

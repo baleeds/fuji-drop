@@ -3,7 +3,8 @@ import CoreImage
 import simd
 import XCTest
 
-/// Film engine M4 (`docs/FILM-PLAN.md`): the Light controls on the film path. Highlights,
+/// Film engine M4 and M5 (`docs/FILM-PLAN.md`): the Light controls on the film path, and the
+/// Stock tool's choices and Before. Highlights,
 /// Shadows and the masks' tone change the light before the stock; Contrast steepens the stock's
 /// curve on its log codes; Whites and Blacks are paper levels after it. On the synthetic bands
 /// DNG and single colours, so it runs on CI (the prototype's measurements on the sample RAFs:
@@ -117,5 +118,49 @@ final class FilmLightTests: XCTestCase {
         XCTAssertEqual(old.shadowsLocal, FilmTuning.shadowsLocal)
         XCTAssertEqual(old.highlightsLocal, FilmTuning.highlightsLocal)
         XCTAssertEqual(old.contrast, 0)
+    }
+
+    // MARK: M5 editor
+
+    /// The stock picker's choices: a bundled stock clears any look; a custom stock is Standard
+    /// with the imported table; Intensity is the stock's mix, or the table's amount.
+    func testStockChoices() throws {
+        var s = standard
+        s.look = .film(.chrome)
+        let portra = StockChoice.stock("portra400").applied(to: s)
+        XCTAssertEqual(portra.stock, "portra400")
+        XCTAssertNil(portra.look, "built-in looks never go with a stock")
+        XCTAssertEqual(StockChoice(portra), .stock("portra400"))
+        let ref = CustomLookRef(id: "abc", name: "Teal")
+        let custom = StockChoice.custom(ref).applied(to: portra)
+        XCTAssertEqual(custom.stock, StockLibrary.standardID)
+        XCTAssertEqual(custom.look, .imported(ref))
+        XCTAssertEqual(StockChoice(custom), .custom(ref))
+        XCTAssertNil(StockChoice(EditSettings()), "a classic edit")
+        XCTAssertNil(StockChoice.stock(StockLibrary.standardID).intensity)
+        XCTAssertEqual(StockChoice.stock("portra400").intensity, \EditSettings.stockAmount)
+        XCTAssertEqual(StockChoice.custom(ref).intensity, \EditSettings.lookAmount)
+        // A custom stock whose table isn't on this device renders as Standard.
+        let src = try bands.fixture()
+        let a = bands.thirds(try EditRenderer.render(src, settings: custom))
+        let b = bands.thirds(try EditRenderer.render(src, settings: standard))
+        bands.assertClose(a, b, relative: 1e-4, "missing custom stock")
+    }
+
+    /// Before on a film edit: Standard with no edits, keeping the crop and straighten.
+    func testBeforeKeepsTheCrop() {
+        var s = StockChoice.stock("portra400").applied(to: standard)
+        (s.exposure, s.shadows, s.straighten) = (0.7, 0.5, 3)
+        s.crop = EditSettings.Crop(x: 0.1, y: 0.2, width: 0.5, height: 0.5)
+        let before = s.before
+        XCTAssertEqual(before.stock, StockLibrary.standardID)
+        XCTAssertEqual(before.baseExposure, s.baseExposure)
+        XCTAssertEqual(before.exposure, 0)
+        XCTAssertEqual(before.shadows, 0)
+        XCTAssertEqual(before.crop, s.crop)
+        XCTAssertEqual(before.straighten, 3)
+        var classic = EditSettings()
+        classic.crop = s.crop
+        XCTAssertEqual(classic.before.crop, .full, "a classic edit's Before is as it was")
     }
 }
