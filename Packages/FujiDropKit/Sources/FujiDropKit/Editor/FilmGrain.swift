@@ -4,8 +4,8 @@ import Foundation
 
 /// Film grain (`EditSettings.grain`, `grainSize`): noise in clumps (mostly shared by the three
 /// channels, with a little colour of its own on colour photos, as film's three dye layers each
-/// have grain), overlaid so it is
-/// strongest in the midtones and fades out in deep shadows and bright highlights, as on film.
+/// have grain), overlaid so it is strongest in the midtones and fades out in deep shadows and
+/// bright highlights, as on film.
 ///
 /// Grain is a property of the frame, not of the pixels: its size is a fixed fraction of the
 /// picture's long edge, so the 1500 px preview, a zoomed-in detail render and the 16 MP save all
@@ -31,8 +31,16 @@ public enum FilmGrain {
     /// noise), measured: what `strength` is scaled by.
     static let noiseDeviation = 0.098
 
+    /// How much of each channel's grain is its own on a colour picture (a black-and-white one
+    /// gets grey grain).
+    static let colourShare = 0.3
+
+    public static func apply(to image: CIImage, amount: Double, size: Double, monochrome: Bool) -> CIImage {
+        apply(to: image, amount: amount, size: size, colour: monochrome ? 0 : colourShare)
+    }
+
     /// - Parameter colour: 0…1, how much of each channel's grain is its own (0: grey grain).
-    public static func apply(to image: CIImage, amount: Double, size: Double, colour: Double = 0) -> CIImage {
+    static func apply(to image: CIImage, amount: Double, size: Double, colour: Double = 0) -> CIImage {
         guard amount > 0.001 else { return image }
         let e = image.extent
         guard !e.isInfinite, e.width >= 1, e.height >= 1 else { return image }
@@ -45,14 +53,8 @@ public enum FilmGrain {
         let c = min(max(colour, 0), 1)
         // Mixing shared and own noise lowers its deviation: put it back.
         let k = s / (2 * noiseDeviation * (c * c + (1 - c) * (1 - c)).squareRoot())
-        let n = noise(texel: texel, extent: e, colour: c)
-            .applyingFilter("CIColorMatrix", parameters: [
-                "inputRVector": CIVector(x: k, y: 0, z: 0, w: 0),
-                "inputGVector": CIVector(x: 0, y: k, z: 0, w: 0),
-                "inputBVector": CIVector(x: 0, y: 0, z: k, w: 0),
-                "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
-                "inputBiasVector": CIVector(x: 0.5 - 0.5 * k, y: 0.5 - 0.5 * k, z: 0.5 - 0.5 * k, w: 1),
-            ])
+        let n = EditRenderer.channelMatrix(noise(texel: texel, extent: e, colour: c),
+                                           scale: SIMD3(repeating: k), bias: SIMD3(repeating: 0.5 - 0.5 * k))
             .applyingFilter("CIColorClamp")
         return n.applyingFilter("CIOverlayBlendMode", parameters: [kCIInputBackgroundImageKey: image])
             .cropped(to: e)

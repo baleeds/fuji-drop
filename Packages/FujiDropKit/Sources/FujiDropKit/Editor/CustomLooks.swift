@@ -33,13 +33,16 @@ public struct CubeLUT: Sendable {
     public let title: String?
     public let size: Int
     /// `size`³ colours, red fastest.
-    let table: [SIMD3<Float>]
+    let colours: [SIMD3<Float>]
+    /// The table, ready to apply (gamma-encoded sRGB).
+    public let table: ColorTable
 
     public init(contentsOf url: URL) throws {
         try self.init(text: String(decoding: try Data(contentsOf: url), as: UTF8.self))
     }
 
     public init(text: String) throws {
+        func numbers(_ parts: [Substring]) -> [Double] { parts.dropFirst().compactMap { Double($0) } }
         var title: String?
         var size: Int?
         var values: [SIMD3<Float>] = []
@@ -65,17 +68,13 @@ public struct CubeLUT: Sendable {
                 size = n
             case "LUT_1D_SIZE":
                 throw ParseError.oneDimensional
-            case "DOMAIN_MIN", "DOMAIN_MAX", "LUT_3D_INPUT_RANGE":
-                let numbers = parts.dropFirst().compactMap { Double($0) }
-                let upper = key.uppercased()
-                let expected: Double? = upper == "DOMAIN_MIN" ? 0 : upper == "DOMAIN_MAX" ? 1 : nil
-                if let expected {
-                    guard numbers.allSatisfy({ abs($0 - expected) < 1e-6 }) else { throw ParseError.unsupportedDomain }
-                } else {
-                    guard numbers.count == 2, abs(numbers[0]) < 1e-6, abs(numbers[1] - 1) < 1e-6 else {
-                        throw ParseError.unsupportedDomain
-                    }
-                }
+            case "DOMAIN_MIN":
+                guard numbers(parts).allSatisfy({ abs($0) < 1e-6 }) else { throw ParseError.unsupportedDomain }
+            case "DOMAIN_MAX":
+                guard numbers(parts).allSatisfy({ abs($0 - 1) < 1e-6 }) else { throw ParseError.unsupportedDomain }
+            case "LUT_3D_INPUT_RANGE":
+                let n = numbers(parts)
+                guard n.count == 2, abs(n[0]) < 1e-6, abs(n[1] - 1) < 1e-6 else { throw ParseError.unsupportedDomain }
             default:
                 // Other keywords are ignored.
                 continue
@@ -87,51 +86,42 @@ public struct CubeLUT: Sendable {
         self.title = title?.isEmpty == false ? title : nil
         if n > Self.maxSize {
             self.size = Self.resampledSize
-            table = Self.resample(values, from: n, to: Self.resampledSize)
+            colours = Self.resample(values, from: n, to: Self.resampledSize)
         } else {
             self.size = n
-            table = values
+            colours = values
         }
+        table = ColorTable(colours, size: self.size, colorSpace: SRGB.space)
     }
 
     /// Trilinear resampling to a smaller table.
     static func resample(_ t: [SIMD3<Float>], from n: Int, to m: Int) -> [SIMD3<Float>] {
         func at(_ r: Int, _ g: Int, _ b: Int) -> SIMD3<Float> { t[(b * n + g) * n + r] }
-        var out: [SIMD3<Float>] = []
-        out.reserveCapacity(m * m * m)
-        let scale = Float(n - 1) / Float(m - 1)
-        for b in 0..<m {
-            for g in 0..<m {
-                for r in 0..<m {
-                    let p = SIMD3<Float>(Float(r), Float(g), Float(b)) * scale
-                    let i0 = SIMD3<Int>(Int(p.x), Int(p.y), Int(p.z))
-                    let i1 = SIMD3<Int>(min(i0.x + 1, n - 1), min(i0.y + 1, n - 1), min(i0.z + 1, n - 1))
-                    let f = p - SIMD3<Float>(Float(i0.x), Float(i0.y), Float(i0.z))
-                    let c00 = at(i0.x, i0.y, i0.z) * (1 - f.x) + at(i1.x, i0.y, i0.z) * f.x
-                    let c10 = at(i0.x, i1.y, i0.z) * (1 - f.x) + at(i1.x, i1.y, i0.z) * f.x
-                    let c01 = at(i0.x, i0.y, i1.z) * (1 - f.x) + at(i1.x, i0.y, i1.z) * f.x
-                    let c11 = at(i0.x, i1.y, i1.z) * (1 - f.x) + at(i1.x, i1.y, i1.z) * f.x
-                    let c0 = c00 * (1 - f.y) + c10 * f.y, c1 = c01 * (1 - f.y) + c11 * f.y
-                    out.append(c0 * (1 - f.z) + c1 * f.z)
-                }
-            }
+        return ColorTable.cells(m).map { cell in
+            let p = SIMD3<Float>(Float(cell.x), Float(cell.y), Float(cell.z)) * Float(n - 1)
+            let i0 = SIMD3<Int>(Int(p.x), Int(p.y), Int(p.z))
+            let i1 = SIMD3<Int>(min(i0.x + 1, n - 1), min(i0.y + 1, n - 1), min(i0.z + 1, n - 1))
+            let f = p - SIMD3<Float>(Float(i0.x), Float(i0.y), Float(i0.z))
+            let c00 = at(i0.x, i0.y, i0.z) * (1 - f.x) + at(i1.x, i0.y, i0.z) * f.x
+            let c10 = at(i0.x, i1.y, i0.z) * (1 - f.x) + at(i1.x, i1.y, i0.z) * f.x
+            let c01 = at(i0.x, i0.y, i1.z) * (1 - f.x) + at(i1.x, i0.y, i1.z) * f.x
+            let c11 = at(i0.x, i1.y, i1.z) * (1 - f.x) + at(i1.x, i1.y, i1.z) * f.x
+            let c0 = c00 * (1 - f.y) + c10 * f.y, c1 = c01 * (1 - f.y) + c11 * f.y
+            return c0 * (1 - f.z) + c1 * f.z
         }
-        return out
     }
 
     /// `image` through the table at `amount` (0…1), with the same highlight shoulder as the
-    /// built-in looks (`FilmLook.apply`).
+    /// built-in looks (`ColorTable.apply`).
     public func apply(to image: CIImage, amount: Double, white: Double = 1) -> CIImage {
-        guard amount > 0.001 else { return image }
-        return FilmLook.applyTable(FilmLook.shoulder(image, amount: amount, white: white),
-                                   data: FilmLook.blend(table, size: size, amount: amount),
-                                   size: size, colorSpace: SRGB.space)
+        table.apply(to: image, amount: amount, white: white)
     }
 }
 
 /// An imported look as an edit stores it: the table's content hash (its file name in
-/// `CustomLooks`) and the name it was imported under.
-public struct CustomLookRef: Codable, Equatable, Hashable, Sendable, Identifiable {
+/// `CustomLooks`) and the name it was imported under. Two refs are the same look when their
+/// tables are (the same file imported under another name, on another device).
+public struct CustomLookRef: Codable, Hashable, Sendable, Identifiable {
     public let id: String
     public let name: String
 
@@ -139,6 +129,9 @@ public struct CustomLookRef: Codable, Equatable, Hashable, Sendable, Identifiabl
         self.id = id
         self.name = name
     }
+
+    public static func == (a: CustomLookRef, b: CustomLookRef) -> Bool { a.id == b.id }
+    public func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
 
 /// The user's imported `.cube` looks, copied into the app's own storage so edits that use one
@@ -150,7 +143,9 @@ public final class CustomLooks: @unchecked Sendable {
         .appendingPathComponent("Looks", isDirectory: true))
 
     public let directory: URL
-    private var cache: [String: CubeLUT] = [:]
+    /// Tables read so far; nil for ones that aren't here (removed, or imported elsewhere), so a
+    /// render doesn't go back to disk for them every frame.
+    private var cache: [String: CubeLUT?] = [:]
     private let lock = NSLock()
 
     public init(directory: URL) {
@@ -187,8 +182,13 @@ public final class CustomLooks: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         var looks = readIndex()
-        if let existing = looks.first(where: { $0.id == id }) { return existing }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        if let existing = looks.first(where: { $0.id == id }) {
+            // Already imported; put the file back if it went missing.
+            if !FileManager.default.fileExists(atPath: fileURL(id).path) { try data.write(to: fileURL(id), options: .atomic) }
+            cache[id] = lut
+            return existing
+        }
         try data.write(to: fileURL(id), options: .atomic)
         let ref = CustomLookRef(id: id, name: name)
         looks.append(ref)
@@ -204,17 +204,20 @@ public final class CustomLooks: @unchecked Sendable {
         defer { lock.unlock() }
         try? FileManager.default.removeItem(at: fileURL(id))
         try? writeIndex(readIndex().filter { $0.id != id })
-        cache[id] = nil
+        cache[id] = .some(nil)
     }
 
-    /// The table for `id`, read once. Nil when it was removed (or imported on another device).
+    /// The table for `id`, read once (outside the lock: a big table takes a moment to parse).
+    /// Nil when it was removed (or imported on another device).
     public func lut(_ id: String) -> CubeLUT? {
-        lock.lock()
-        defer { lock.unlock() }
-        if let lut = cache[id] { return lut }
-        guard let lut = try? CubeLUT(contentsOf: fileURL(id)) else { return nil }
-        cache[id] = lut
-        return lut
+        if let known = lock.withLock({ cache[id] }) { return known }
+        let lut = try? CubeLUT(contentsOf: fileURL(id))
+        // Only if nothing filled it meanwhile: an import or remove during the parse wins.
+        return lock.withLock {
+            if let known = cache[id] { return known }
+            cache[id] = .some(lut)
+            return lut
+        }
     }
 
     private func fileURL(_ id: String) -> URL {

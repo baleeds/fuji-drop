@@ -14,22 +14,19 @@ public enum FilmOptics {
     /// glow spreads in a tight and a wide halo and is added in linear light, but only outside
     /// the bright areas themselves, where it would be lost in the highlight anyway (and would
     /// otherwise turn bright skies pink).
+    /// Glow source from luma: the curve works on sRGB-encoded values and decodes its output, so
+    /// each sample is the encoded source.
+    private static let glowCurve = EditRenderer.curveSamples { v in
+        SRGB.encode(smoothstep(v, 0.72, 1) * (1 + 0.5 * min(max(v - 1, 0), 1)))
+    }
+
     public static func halation(_ image: CIImage, amount: Double) -> CIImage {
         guard amount > 0.001 else { return image }
         let e = image.extent
         guard !e.isInfinite, e.width >= 1, e.height >= 1 else { return image }
         let long = Double(max(e.width, e.height))
-        let luma = image.applyingFilter("CIColorMatrix", parameters: [
-            "inputRVector": CIVector(x: 0.2126, y: 0.7152, z: 0.0722, w: 0),
-            "inputGVector": CIVector(x: 0.2126, y: 0.7152, z: 0.0722, w: 0),
-            "inputBVector": CIVector(x: 0.2126, y: 0.7152, z: 0.0722, w: 0),
-            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
-        ])
-        // The curve works on sRGB-encoded values and decodes its output, so each sample is the
-        // encoded glow source.
-        let source = EditRenderer.applyCurve(EditRenderer.curveSamples { v in
-            SRGB.encode(smooth(0.72, 1, v) * (1 + 0.5 * min(max(v - 1, 0), 1)))
-        }, to: luma).applyingFilter("CIColorClamp", parameters: ["inputMaxComponents": CIVector(x: 2, y: 2, z: 2, w: 1)])
+        let source = EditRenderer.applyCurve(glowCurve, to: EditRenderer.grey(image))
+            .applyingFilter("CIColorClamp", parameters: ["inputMaxComponents": CIVector(x: 2, y: 2, z: 2, w: 1)])
         let spread = source.clampedToExtent()
         let near = spread.applyingGaussianBlur(sigma: 0.0025 * long).cropped(to: e)
         let far = spread.applyingGaussianBlur(sigma: 0.009 * long).cropped(to: e)
@@ -73,15 +70,11 @@ public enum FilmOptics {
             .cropped(to: e)
         // Smoothstep, so the edge of the untouched middle doesn't show; then 1 in the middle,
         // `edge` at the corners.
-        let eased = EditRenderer.applyCurve(EditRenderer.curveSamples(count: 256, domain: 1) { t in t * t * (3 - 2 * t) },
-                                            to: centre, domain: 1, colorSpace: EditRenderer.linearSRGB)
+        let eased = EditRenderer.applyCurve(easing, to: centre, domain: 1, colorSpace: EditRenderer.linearSRGB)
         let gain = EditRenderer.channelMatrix(eased, scale: SIMD3(repeating: 1 - edge), bias: SIMD3(repeating: edge))
         return gain.applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: image])
             .cropped(to: e).settingAlphaOne(in: e)
     }
 
-    private static func smooth(_ a: Double, _ b: Double, _ x: Double) -> Double {
-        let t = min(max((x - a) / (b - a), 0), 1)
-        return t * t * (3 - 2 * t)
-    }
+    private static let easing = EditRenderer.curveSamples(count: 256, domain: 1) { smoothstep($0, 0, 1) }
 }

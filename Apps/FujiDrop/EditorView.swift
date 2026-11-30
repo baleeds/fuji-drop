@@ -299,15 +299,13 @@ private struct WhiteBalanceControls: View {
                     Label(model.pickingNeutral ? "Tap something grey" : "Pick Grey", systemImage: "eyedropper")
                         .font(.subheadline)
                 }
-                .buttonStyle(.bordered)
-                .tint(model.pickingNeutral ? .accentColor : .gray)
+                .chipStyle(selected: model.pickingNeutral)
                 Button("As Shot") {
                     model.settings.temperature = nil
                     model.settings.tint = nil
                 }
                 .font(.subheadline)
-                .buttonStyle(.bordered)
-                .tint(.gray)
+                .chipStyle(selected: false)
                 .disabled(model.settings.temperature == nil && model.settings.tint == nil)
             }
             .padding(.vertical, 4)
@@ -361,22 +359,15 @@ private struct FilmControls: View {
     var body: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
-                chip("None", selected: model.settings.look == nil && model.settings.customLook == nil) {
+                chip("None", selected: model.settings.look == nil) {
                     model.settings.lookAmount = 1
                     model.settings.look = nil
-                    model.settings.customLook = nil
                 }
                 ForEach(FilmLook.allCases) { look in
-                    chip(look.name, selected: model.settings.customLook == nil && model.settings.look == look) {
-                        model.settings.customLook = nil
-                        model.settings.look = look
-                    }
+                    chip(look.name, look: .film(look))
                 }
                 ForEach(model.customLooks) { ref in
-                    chip(ref.name, selected: model.settings.customLook == ref) {
-                        model.settings.look = nil
-                        model.settings.customLook = ref
-                    }
+                    chip(ref.name, look: .imported(ref))
                     .contextMenu {
                         Button("Remove Look", systemImage: "trash", role: .destructive) { model.removeLook(ref) }
                     }
@@ -386,8 +377,7 @@ private struct FilmControls: View {
                 } label: {
                     Label("Import LUT", systemImage: "plus").font(.subheadline)
                 }
-                .buttonStyle(.bordered)
-                .tint(.gray)
+                .chipStyle(selected: false)
             }
             .padding(.vertical, 4)
         }
@@ -395,46 +385,45 @@ private struct FilmControls: View {
         .fileImporter(isPresented: $importing, allowedContentTypes: [UTType(filenameExtension: "cube") ?? .data]) { result in
             if case .success(let url) = result { model.importLook(from: url) }
         }
-        if model.settings.look != nil || model.settings.customLook != nil {
+        if model.settings.look != nil {
             EditSlider("Intensity", value: $model.settings.lookAmount, range: 0...1, defaultValue: 1, model: model,
                        display: { "\(Int(($0 * 100).rounded()))%" })
         }
-        caption(lookCaption)
+        Caption(lookCaption)
         SectionHeader("Optics")
         EditSlider("Halation", value: $model.settings.halation, range: 0...1, model: model)
         EditSlider("Vignette", value: $model.settings.vignette, model: model)
         SectionHeader("Grain")
         EditSlider("Amount", value: $model.settings.grain, range: 0...1, model: model)
-        EditSlider("Size", value: $model.settings.grainSize, range: 0...1, defaultValue: 0.4, model: model,
+        EditSlider("Size", value: $model.settings.grainSize, range: 0...1, defaultValue: EditSettings.defaultGrainSize, model: model,
                    display: { $0 < 0.34 ? "Fine" : $0 < 0.67 ? "Medium" : "Coarse" })
             .disabled(model.settings.grain <= 0.001)
-        caption("Zoom in to judge grain and halation: like film, they mostly disappear when the whole picture is small.")
+        Caption("Zoom in to judge grain and halation: like film, they mostly disappear when the whole picture is small.")
     }
 
     private var lookCaption: String {
-        if let ref = model.settings.customLook {
+        switch model.settings.look {
+        case .imported(let ref):
             return model.customLookMissing
                 ? "\(ref.name) isn't on this device (removed, or imported on another one): import it again to see it."
                 : "Imported look. Made for Rec.709 / sRGB pictures; LUTs for log footage will look wrong. Press and hold a look to remove it."
+        case .film(let look):
+            return look.summary
+        case nil:
+            return "Pick a film look, then fade it in or out with Intensity, or import your own .cube LUT. Light and Color adjustments still apply."
         }
-        if let look = model.settings.look { return look.summary }
-        return "Pick a film look, then fade it in or out with Intensity, or import your own .cube LUT. Light and Color adjustments still apply."
     }
 
-    private func caption(_ text: String) -> some View {
-        Text(text)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 2)
+    /// A look's chip: picking it keeps the intensity, so looks compare at the same strength.
+    private func chip(_ title: String, look: Look) -> some View {
+        chip(title, selected: model.settings.look == look) { model.settings.look = look }
     }
 
     private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title).font(.subheadline).lineLimit(1)
         }
-        .buttonStyle(.bordered)
-        .tint(selected ? .accentColor : .gray)
+        .chipStyle(selected: selected)
     }
 }
 
@@ -461,8 +450,7 @@ private struct MaskControls: View {
                                 }
                             }
                     }
-                    .buttonStyle(.bordered)
-                    .tint(model.maskTarget == target ? .accentColor : .gray)
+                    .chipStyle(selected: model.maskTarget == target)
                     .opacity(model.masks.isFinding || model.isAvailable(target) ? 1 : 0.5)
                 }
             }
@@ -559,16 +547,9 @@ private struct NoiseControls: View {
                 slider("Noise Reduction", \.luminance, tuned)
                 slider("Color Noise", \.color, tuned)
                 slider("Sharpening", \.sharpness, tuned)
-                Text(caption)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 2)
+                Caption(caption)
             } else {
-                Text("This RAW is a DNG: Core Image has no noise reduction for it. A merged photo's noise was already averaged out by Merge.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                Caption("This RAW is a DNG: Core Image has no noise reduction for it. A merged photo's noise was already averaged out by Merge.")
             }
         }
         .padding(.top, 4)
@@ -600,8 +581,7 @@ private struct CropControls: View {
                 HStack {
                     ForEach(CropAspect.allCases) { aspect in
                         Button(aspect.label) { model.setAspect(aspect) }
-                            .buttonStyle(.bordered)
-                            .tint(model.aspect == aspect ? .accentColor : .gray)
+                            .chipStyle(selected: model.aspect == aspect)
                             .font(.subheadline)
                     }
                     if model.aspect.ratio != nil, model.aspect != .square {
@@ -611,8 +591,7 @@ private struct CropControls: View {
                         } label: {
                             Image(systemName: "rectangle.portrait.rotate")
                         }
-                        .buttonStyle(.bordered)
-                        .tint(.gray)
+                        .chipStyle(selected: false)
                         .accessibilityLabel("Swap orientation")
                     }
                 }
@@ -641,5 +620,26 @@ extension FaceParts.Part {
         case .hair: return "hair"
         case .brows: return "brows"
         }
+    }
+}
+
+/// The editor's chips: bordered, accent when selected.
+private extension View {
+    func chipStyle(selected: Bool) -> some View {
+        buttonStyle(.bordered).tint(selected ? .accentColor : .gray)
+    }
+}
+
+/// Small secondary text under a tool's controls.
+private struct Caption: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 2)
     }
 }

@@ -8,9 +8,9 @@ import Foundation
 /// Each look is a recipe (`Recipe`) of simple, smooth steps: per-hue shifts, saturation, a
 /// contrast S-curve or tone curve, split toning, and black/white points, or a black-and-white
 /// channel mix. The recipe is baked into a 3D colour table (`cubeData`) in gamma-encoded Display
-/// P3, the gamut the edit is saved in, and Core Image applies it with trilinear interpolation.
-/// Intensity mixes the table with the identity table, so 0 is exactly no change, and the preview
-/// and the saved photo match (no radius, nothing measured).
+/// P3, the gamut the edit is saved in (`ColorTable`), and Core Image applies it with trilinear
+/// interpolation. Intensity fades it in, so 0 is exactly no change, and the preview and the saved
+/// photo match (no radius, nothing measured).
 ///
 /// To add a look: add a case, give it a `name`, `summary` and `recipe`. Saved edits store the
 /// raw value, so never rename a case.
@@ -181,7 +181,7 @@ public enum FilmLook: String, Codable, CaseIterable, Identifiable, Sendable {
                     let d = abs((h * 360 - band.hue + 540).truncatingRemainder(dividingBy: 360) - 180)
                     guard d < band.width else { continue }
                     // Raised cosine across the band, and nothing for near-greys, so neutrals stay put.
-                    let weight = (0.5 + 0.5 * cos(.pi * d / band.width)) * smooth(0, 0.25, s)
+                    let weight = (0.5 + 0.5 * cos(.pi * d / band.width)) * smoothstep(s, 0, 0.25)
                     dh += weight * band.shift / 360
                     ks *= 1 + weight * (band.saturation - 1)
                     kv *= 1 + weight * (band.value - 1)
@@ -202,12 +202,12 @@ public enum FilmLook: String, Codable, CaseIterable, Identifiable, Sendable {
         }
         if r.highlightDesaturation > 0 || r.shadowDesaturation > 0 {
             let y = luma(c)
-            let k = 1 - r.highlightDesaturation * smooth(0.8, 1, y) - r.shadowDesaturation * (1 - smooth(0, 0.15, y))
+            let k = 1 - r.highlightDesaturation * smoothstep(y, 0.8, 1) - r.shadowDesaturation * (1 - smoothstep(y, 0, 0.15))
             c = SIMD3(repeating: y) + (c - SIMD3(repeating: y)) * max(k, 0)
         }
         if r.shadowTint != .zero || r.highlightTint != .zero {
             let y = luma(c)
-            c += (1 - smooth(0, 0.55, y)) * r.shadowTint + smooth(0.45, 1, y) * r.highlightTint
+            c += (1 - smoothstep(y, 0, 0.55)) * r.shadowTint + smoothstep(y, 0.45, 1) * r.highlightTint
         }
         c = r.black + (r.white - r.black) * c
         return c.clamped(lowerBound: .zero, upperBound: .one)
@@ -218,120 +218,47 @@ public enum FilmLook: String, Codable, CaseIterable, Identifiable, Sendable {
     /// Points along each side of the colour table.
     public static let cubeSize = 33
 
-    /// The colour table for `CIColorCubeWithColorSpace` (RGBA floats, red fastest), mixed with
-    /// the identity by `amount` (0…1).
-    public func cubeData(amount: Double) -> Data {
-        Self.blend(Self.tables.full(self), size: Self.cubeSize, amount: amount)
-    }
+    /// The look's full-strength colour table (gamma-encoded Display P3), built once.
+    public var table: ColorTable { Self.tables.table(self) }
 
-    /// A full-strength table (`size`³ colours, red fastest) mixed with the identity by `amount`,
-    /// as RGBA floats for `CIColorCubeWithColorSpace`.
-    static func blend(_ full: [SIMD3<Float>], size n: Int, amount: Double) -> Data {
+    /// The colour table's values mixed with the identity by `amount` (0…1), as RGBA floats (red
+    /// fastest): what applying the look at `amount` amounts to (`ColorTable.apply`).
+    public func cubeData(amount: Double) -> Data {
         let k = Float(min(max(amount, 0), 1))
-        var out = [Float](repeating: 1, count: n * n * n * 4)
-        var i = 0
-        for b in 0..<n {
-            for g in 0..<n {
-                for r in 0..<n {
-                    let id = SIMD3<Float>(Float(r), Float(g), Float(b)) / Float(n - 1)
-                    let v = id + (full[i] - id) * k
-                    out[i * 4] = v.x
-                    out[i * 4 + 1] = v.y
-                    out[i * 4 + 2] = v.z
-                    i += 1
-                }
-            }
+        let full = table.data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+        var out = full
+        for (i, id) in ColorTable.cells(Self.cubeSize).enumerated() {
+            for c in 0..<3 { out[i * 4 + c] = Float(id[c]) + (full[i * 4 + c] - Float(id[c])) * k }
         }
         return out.withUnsafeBufferPointer { Data(buffer: $0) }
     }
 
-    /// `image` with this look at `amount` (0…1).
-    ///
-    /// - Parameter white: where the brightest value in `image` sits (sRGB-encoded, after the
-    ///   tone curve). The table only covers 0…1, so first a film-like shoulder eases the top of
-    ///   the range, headroom included, into white instead of clipping it.
+    /// `image` with this look at `amount` (0…1); `white` as for `ColorTable.apply`.
     public func apply(to image: CIImage, amount: Double, white: Double = 1) -> CIImage {
-        guard amount > 0.001 else { return image }
-        return Self.applyTable(Self.shoulder(image, amount: amount, white: white), data: Self.tables.blended(self, amount: amount),
-                               size: Self.cubeSize, colorSpace: EditRenderer.displayP3)
+        table.apply(to: image, amount: amount, white: white)
     }
 
-    static func applyTable(_ image: CIImage, data: Data, size: Int, colorSpace: CGColorSpace) -> CIImage {
-        let f = CIFilter.colorCubeWithColorSpace()
-        f.inputImage = image
-        f.cubeDimension = Float(size)
-        f.cubeData = data
-        f.colorSpace = colorSpace
-        return f.outputImage?.cropped(to: image.extent) ?? image
-    }
-
-    /// Identity below a knee (lower as `amount` rises: 88 % sRGB at full strength), then an
-    /// extended-Reinhard shoulder that meets white at `white`, the brightest value present.
-    static func shoulder(_ image: CIImage, amount: Double, white: Double) -> CIImage {
-        let knee = 1 - 0.12 * min(max(amount, 0), 1)
-        let end = max(white, 1.02)
-        guard knee < 0.999 else { return image }
-        let samples = EditRenderer.curveSamples { v in shoulderValue(v, knee: knee, end: end) }
-        return EditRenderer.applyCurve(samples, to: image)
-    }
-
-    static func shoulderValue(_ v: Double, knee: Double, end: Double) -> Double {
-        guard v > knee else { return v }
-        guard v < end else { return 1 }
-        let x = (v - knee) / (1 - knee), xw = (end - knee) / (1 - knee)
-        return knee + (1 - knee) * x * (1 + x / (xw * xw)) / (1 + x)
-    }
-
-    /// Full-strength tables, built once per look, and the last blend (a slider drag asks for a
-    /// new one per frame; preview and detail renders often ask for the same one).
+    /// Full-strength tables, built once per look (outside the lock: a few tens of ms).
     private final class Tables: @unchecked Sendable {
-        private var full: [FilmLook: [SIMD3<Float>]] = [:]
-        private var last: (look: FilmLook, amount: Double, data: Data)?
+        private var built: [FilmLook: ColorTable] = [:]
         private let lock = NSLock()
 
-        func full(_ look: FilmLook) -> [SIMD3<Float>] {
-            lock.lock()
-            defer { lock.unlock() }
-            if let table = full[look] { return table }
-            let n = FilmLook.cubeSize, recipe = look.recipe
-            var table: [SIMD3<Float>] = []
-            table.reserveCapacity(n * n * n)
-            for b in 0..<n {
-                for g in 0..<n {
-                    for r in 0..<n {
-                        let id = SIMD3<Double>(Double(r), Double(g), Double(b)) / Double(n - 1)
-                        let v = FilmLook.map(id, recipe)
-                        table.append(SIMD3<Float>(Float(v.x), Float(v.y), Float(v.z)))
-                    }
-                }
+        func table(_ look: FilmLook) -> ColorTable {
+            if let t = lock.withLock({ built[look] }) { return t }
+            let recipe = look.recipe
+            let colours = ColorTable.cells(FilmLook.cubeSize).map { id -> SIMD3<Float> in
+                let v = FilmLook.map(id, recipe)
+                return SIMD3<Float>(Float(v.x), Float(v.y), Float(v.z))
             }
-            full[look] = table
-            return table
-        }
-
-        func blended(_ look: FilmLook, amount: Double) -> Data {
-            lock.lock()
-            if let last, last.look == look, last.amount == amount {
-                lock.unlock()
-                return last.data
-            }
-            lock.unlock()
-            let data = look.cubeData(amount: amount)
-            lock.lock()
-            last = (look, amount, data)
-            lock.unlock()
-            return data
+            let t = ColorTable(colours, size: FilmLook.cubeSize, colorSpace: EditRenderer.displayP3, monochrome: look.isMonochrome)
+            lock.withLock { built[look] = t }
+            return t
         }
     }
 
     private static let tables = Tables()
 
     // MARK: Helpers
-
-    private static func smooth(_ a: Double, _ b: Double, _ x: Double) -> Double {
-        let t = min(max((x - a) / (b - a), 0), 1)
-        return t * t * (3 - 2 * t)
-    }
 
     /// x + c·(smoothstep(x) − x): an S-curve through 0, ½ and 1, monotonic for −1…1.
     static func sCurve(_ x: Double, _ c: Double) -> Double {

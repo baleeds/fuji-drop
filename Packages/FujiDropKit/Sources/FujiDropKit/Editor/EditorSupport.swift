@@ -68,6 +68,12 @@ extension EditRenderer {
         return f.outputImage ?? image
     }
 
+    /// Every channel set to the weighted sum of the three (`weights`; by default Rec. 709 luma).
+    static func grey(_ image: CIImage, weights w: SIMD3<Double> = SIMD3(0.2126, 0.7152, 0.0722)) -> CIImage {
+        let v = CIVector(x: w.x, y: w.y, z: w.z, w: 0)
+        return image.applyingFilter("CIColorMatrix", parameters: ["inputRVector": v, "inputGVector": v, "inputBVector": v])
+    }
+
     /// out = in · scale + bias, per channel (alpha kept).
     static func channelMatrix(_ image: CIImage, scale s: SIMD3<Double>, bias b: SIMD3<Double> = .zero) -> CIImage {
         image.applyingFilter("CIColorMatrix", parameters: [
@@ -130,6 +136,11 @@ public struct RegionTones: Sendable {
 /// 0 below `a`, 1 above `b`, linear between.
 func ramp(_ x: Double, _ a: Double, _ b: Double) -> Double { min(max((x - a) / (b - a), 0), 1) }
 func ramp(_ x: Float, _ a: Float, _ b: Float) -> Float { min(max((x - a) / (b - a), 0), 1) }
+/// `ramp`, eased: 0 below `a`, 1 above `b`, smooth between (smoothstep).
+func smoothstep(_ x: Double, _ a: Double, _ b: Double) -> Double {
+    let t = ramp(x, a, b)
+    return t * t * (3 - 2 * t)
+}
 
 /// The value at `fraction` (0…1) of `values` in ascending order, without sorting them all
 /// (quickselect, average O(n)).

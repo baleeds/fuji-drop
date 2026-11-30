@@ -20,10 +20,13 @@ import Foundation
 ///   `faceEnhance` amount, read into all three); on another film looks (`look`, `lookAmount`, or
 ///   an imported `customLook`), grain (`grain`, `grainSize`), `halation` and `vignette`. Each
 ///   app drops the other's fields.
-/// - 7: both together. Bumped so either version-6 app leaves these edits alone; version-5 and
+/// - 7: both together.
+/// - 8: an imported look is stored in `look` too (an object, not a name). Bumped so version-7
+///   apps, which read `look` as a name only, leave these edits alone; earlier edits render the
+///   same and open as version 8. Bumped so either version-6 app leaves these edits alone; version-5 and
 ///   version-6 edits render the same and open as version 7.
 public struct EditSettings: Codable, Equatable, Sendable {
-    public static let currentVersion = 7
+    public static let currentVersion = 8
 
     /// Adjustments inside one mask region (`MaskRegion`). Exposure in stops (−2…2), the rest
     /// −1…1. Hue: − toward red, + toward yellow. A region uses only the fields it has
@@ -114,15 +117,13 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var saturation: Double = 0
     public var vibrance: Double = 0
 
-    /// Film look (`FilmLook`), nil for none, and how strongly it's applied, 0…1.
-    public var look: FilmLook?
+    /// Film look, nil for none, and how strongly it's applied, 0…1.
+    public var look: Look?
     public var lookAmount: Double = 1
     /// Film grain (`FilmGrain`): amount and size, 0…1 each.
     public var grain: Double = 0
-    public var grainSize: Double = 0.4
-    /// Imported colour table (`CustomLooks`), used instead of `look` when set; `lookAmount`
-    /// fades it the same way.
-    public var customLook: CustomLookRef?
+    public var grainSize: Double = EditSettings.defaultGrainSize
+    public static let defaultGrainSize = 0.4
     /// Red glow around highlights (`FilmOptics.halation`), 0…1.
     public var halation: Double = 0
     /// Darker (negative) or lighter corners (`FilmOptics.vignette`), −1…1.
@@ -226,14 +227,14 @@ public struct EditSettings: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case version, baseExposure, exposure, temperature, tint, highlights, shadows, whites, blacks
-        case saturation, vibrance, look, lookAmount, grain, grainSize, customLook, halation, vignette, straighten, crop, smartContrast, dehaze
+        case saturation, vibrance, look, lookAmount, grain, grainSize, halation, vignette, straighten, crop, smartContrast, dehaze
         case peopleExposure, peopleContrast, skinWarmth, skinSaturation, skinHue
         case sky, greenery, water
         case noise, faceSkin, faceEyes, faceMouth
     }
 
     private enum RemovedKeys: String, CodingKey {
-        case stack, faceEnhance
+        case stack, faceEnhance, customLook
     }
 
     public init(from decoder: Decoder) throws {
@@ -249,11 +250,10 @@ public struct EditSettings: Codable, Equatable, Sendable {
         blacks = try c.decodeIfPresent(Double.self, forKey: .blacks) ?? 0
         saturation = try c.decodeIfPresent(Double.self, forKey: .saturation) ?? 0
         vibrance = try c.decodeIfPresent(Double.self, forKey: .vibrance) ?? 0
-        look = try c.decodeIfPresent(FilmLook.self, forKey: .look)
+        look = try c.decodeIfPresent(Look.self, forKey: .look)
         lookAmount = try c.decodeIfPresent(Double.self, forKey: .lookAmount) ?? 1
         grain = try c.decodeIfPresent(Double.self, forKey: .grain) ?? 0
-        grainSize = try c.decodeIfPresent(Double.self, forKey: .grainSize) ?? 0.4
-        customLook = try c.decodeIfPresent(CustomLookRef.self, forKey: .customLook)
+        grainSize = try c.decodeIfPresent(Double.self, forKey: .grainSize) ?? Self.defaultGrainSize
         halation = try c.decodeIfPresent(Double.self, forKey: .halation) ?? 0
         vignette = try c.decodeIfPresent(Double.self, forKey: .vignette) ?? 0
         straighten = try c.decodeIfPresent(Double.self, forKey: .straighten) ?? 0
@@ -278,6 +278,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
             (faceSkin, faceEyes, faceMouth) = (one, one, one)
         }
         madeOnStack = removed.contains(.stack)
+        // Version-6 film edits kept an imported look under its own key.
+        if let ref = try removed.decodeIfPresent(CustomLookRef.self, forKey: .customLook) { look = .imported(ref) }
     }
 
     /// JSON for the Photos adjustment data.
@@ -295,8 +297,41 @@ public struct EditSettings: Codable, Equatable, Sendable {
         // Version 5 changed only raised mask contrast: a version-4 edit without any renders the
         // same as version 5, so it opens as one (and a later raise is the smart kind).
         if s.version == 4, !MaskRegion.allCases.contains(where: { s[$0].contrast > 0.001 }) { s.version = 5 }
-        // Versions 6 and 7 only added fields (face enhance, film): earlier edits render the same.
-        if s.version == 5 || s.version == 6 { s.version = 7 }
+        // Versions 6 to 8 only added fields or a way to store them: earlier edits render the same.
+        if (5...7).contains(s.version) { s.version = 8 }
         return s
+    }
+}
+
+/// A film look: built in, or an imported colour table. Stored in an edit's `look` key as the
+/// built-in look's name, or the imported one's reference (`CustomLookRef`).
+public enum Look: Codable, Equatable, Hashable, Sendable {
+    case film(FilmLook)
+    case imported(CustomLookRef)
+
+    /// Its colour table; nil for an imported look this device doesn't have.
+    public var table: ColorTable? {
+        switch self {
+        case .film(let look): return look.table
+        case .imported(let ref): return CustomLooks.shared.lut(ref.id)?.table
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let ref = try? c.decode(CustomLookRef.self) {
+            self = .imported(ref)
+        } else {
+            // A name this app doesn't know throws: the edit comes from a newer app.
+            self = .film(try c.decode(FilmLook.self))
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .film(let look): try c.encode(look)
+        case .imported(let ref): try c.encode(ref)
+        }
     }
 }

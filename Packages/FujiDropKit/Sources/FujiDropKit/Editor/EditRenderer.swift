@@ -148,16 +148,11 @@ extension EditRenderer {
         }
         // After tone and masks (the look styles the finished tones), before Vibrance and
         // Saturation (so those still adjust the look's colour).
-        if s.customLook != nil || s.look != nil {
+        let lookTable = s.lookAmount > 0.001 ? s.look?.table : nil
+        if let lookTable {
             // Where the brightest value present lands after the tone curve, for the look's shoulder.
-            let white = curve.value(at: SRGB.encode(min(analysis?.peak ?? 1.6 * pow(2, s.exposure), 16)))
-            if let ref = s.customLook {
-                if let lut = CustomLooks.shared.lut(ref.id) {
-                    image = lut.apply(to: image, amount: s.lookAmount, white: white)
-                }
-            } else if let look = s.look {
-                image = look.apply(to: image, amount: s.lookAmount, white: white)
-            }
+            let white = curve.value(at: SRGB.encode(ToneCurve.estimatedPeak(analysis?.peak, exposure: s.exposure)))
+            image = lookTable.apply(to: image, amount: s.lookAmount, white: white)
         }
         if abs(s.vibrance) > 0.001 {
             image = image.applyingFilter("CIVibrance", parameters: [kCIInputAmountKey: s.vibrance])
@@ -171,9 +166,7 @@ extension EditRenderer {
             image = FilmOptics.halation(image, amount: s.halation)
         }
         if s.grain > 0.001 {
-            // A little colour in the grain, unless the picture is black and white.
-            let mono = s.customLook == nil && s.look?.isMonochrome == true
-            image = FilmGrain.apply(to: image, amount: s.grain, size: s.grainSize, colour: mono ? 0 : 0.3)
+            image = FilmGrain.apply(to: image, amount: s.grain, size: s.grainSize, monochrome: lookTable?.isMonochrome ?? false)
         }
         // After the crop, so the corners are the picture's corners.
         return FilmOptics.vignette(geometry(image, settings: s), amount: s.vignette)
@@ -432,9 +425,7 @@ extension EditRenderer {
             .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: 1 / max(coarse, 1), kCIInputAspectRatioKey: 1])
         let low = upsample(small, guide: image.transformed(by: origin), spatialSigma: 2, lumaSigma: 0.06)
             .transformed(by: origin.inverted())
-        let third = CIVector(x: 1 / 3.0, y: 1 / 3.0, z: 1 / 3.0, w: 0)
-        let lightBand = difference(detail, low, bias: 0.5)
-            .applyingFilter("CIColorMatrix", parameters: ["inputRVector": third, "inputGVector": third, "inputBVector": third])
+        let lightBand = grey(difference(detail, low, bias: 0.5), weights: SIMD3(repeating: 1 / 3.0))
         // Colour: against the skin's own average at `wide`, blur(log · skin) / blur(skin). Core
         // Image's divide clips at 1, so the quotient (encoded stops, 0…~1) is taken at 0.9 and
         // scaled back. The band minus its own mean over the channels (I − J/3), offset 0.5.

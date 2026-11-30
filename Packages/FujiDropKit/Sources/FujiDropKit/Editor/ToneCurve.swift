@@ -55,7 +55,7 @@ public struct ToneCurve: Sendable {
         let k = Self.shoulderStrength(forExposure: exposure)
         if k > 0 {
             // The peak after Highlights and Whites have moved it, so it still lands on white.
-            let end = pointValue(at: SRGB.encode(min(peak ?? 1.6 * pow(2, exposure), 16)))
+            let end = pointValue(at: SRGB.encode(Self.estimatedPeak(peak, exposure: exposure)))
             if end > 1 { shoulder = (knee: 1 - 0.22 * k, end: end) }
         }
     }
@@ -63,11 +63,23 @@ public struct ToneCurve: Sendable {
     /// The shoulder: identity up to the knee, then extended Reinhard, which leaves the knee with
     /// slope 1 and lands exactly on white at `end`.
     private func rollOff(_ y: Double) -> Double {
-        guard let shoulder, y > shoulder.knee else { return y }
-        let k = shoulder.knee
-        guard y < shoulder.end else { return 1 }
-        let x = (y - k) / (1 - k), xw = (shoulder.end - k) / (1 - k)
-        return k + (1 - k) * x * (1 + x / (xw * xw)) / (1 + x)
+        guard let shoulder else { return y }
+        return Self.extendedReinhard(y, knee: shoulder.knee, end: shoulder.end)
+    }
+
+    /// Identity up to `knee`, then extended Reinhard: slope 1 at the knee, exactly white at `end`.
+    /// (The tone curve's shoulder, and the looks' before their colour table.)
+    static func extendedReinhard(_ v: Double, knee: Double, end: Double) -> Double {
+        guard v > knee else { return v }
+        guard v < end else { return 1 }
+        let x = (v - knee) / (1 - knee), xw = (end - knee) / (1 - knee)
+        return knee + (1 - knee) * x * (1 + x / (xw * xw)) / (1 + x)
+    }
+
+    /// The brightest linear value in the picture: measured (`peak`), else estimated from the
+    /// exposure (the RAW's highlight headroom), capped.
+    static func estimatedPeak(_ peak: Double?, exposure: Double) -> Double {
+        min(peak ?? 1.6 * pow(2, exposure), 16)
     }
 
     /// The global curve. From version 2 most of Highlights and Shadows is applied locally
@@ -90,12 +102,8 @@ public struct ToneCurve: Sendable {
     /// regions (full strength below 0.2, none above 0.6), Highlights lowers bright ones (full
     /// strength from 0.8, including the headroom above white, none below 0.35).
     public static func localStops(highlights h: Double, shadows s: Double, at v: Double) -> Double {
-        func smooth(_ a: Double, _ b: Double, _ x: Double) -> Double {
-            let t = min(max((x - a) / (b - a), 0), 1)
-            return t * t * (3 - 2 * t)
-        }
-        let shadowWeight = 1 - smooth(0.2, 0.6, v)
-        let highlightWeight = smooth(0.35, 0.8, v)
+        let shadowWeight = 1 - smoothstep(v, 0.2, 0.6)
+        let highlightWeight = smoothstep(v, 0.35, 0.8)
         return 1.4 * s * shadowWeight + 1.0 * h * highlightWeight
     }
 

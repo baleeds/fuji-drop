@@ -241,8 +241,7 @@ final class EditorModel: ObservableObject {
         do {
             let ref = try CustomLooks.shared.importCube(from: url)
             customLooks = CustomLooks.shared.list()
-            settings.look = nil
-            settings.customLook = ref
+            settings.look = .imported(ref)
             message = nil
             log("Imported look \(ref.name) (\(ref.id))")
         } catch {
@@ -253,12 +252,13 @@ final class EditorModel: ObservableObject {
     func removeLook(_ ref: CustomLookRef) {
         CustomLooks.shared.remove(ref.id)
         customLooks = CustomLooks.shared.list()
-        if settings.customLook == ref { settings.customLook = nil }
+        if settings.look == .imported(ref) { settings.look = nil }
     }
 
     /// The edit uses an imported look this device doesn't have (removed, or imported elsewhere).
     var customLookMissing: Bool {
-        settings.customLook.map { ref in !customLooks.contains(ref) } ?? false
+        guard case .imported(let ref) = settings.look else { return false }
+        return !customLooks.contains(ref)
     }
 
     // MARK: Crop

@@ -324,7 +324,7 @@ final class EditorStage23Tests: XCTestCase {
         XCTAssertEqual(ToneCurve(old).value(at: 0.25), 0.35, accuracy: 1e-9)
         old.version = 2
         XCTAssertEqual(ToneCurve(old).value(at: 0.25), 0.25 + 0.10 * ToneCurve.globalShare, accuracy: 1e-9)
-        XCTAssertEqual(EditSettings().version, 7) // 7: face enhance and film looks; still local tone
+        XCTAssertEqual(EditSettings().version, 8) // 8: face enhance and film looks; still local tone
         XCTAssertTrue(EditSettings().usesLocalTone)
         XCTAssertEqual(EditSettings.decode(Data(#"{"version":2,"dehaze":0.5}"#.utf8))?.dehaze, 0.5)
     }
@@ -486,8 +486,7 @@ final class PeopleTests: XCTestCase {
         XCTAssertFalse(EditSettings.decode(Data(#"{"version":4,"peopleContrast":0.5}"#.utf8))!.usesSmartMaskContrast)
         XCTAssertTrue(EditSettings.decode(Data(#"{"version":4,"peopleContrast":-0.5}"#.utf8))!.usesSmartMaskContrast,
                       "nothing raised: opens as the current version")
-        XCTAssertEqual(EditSettings.decode(Data(#"{"version":5}"#.utf8))?.version, 7)
-        XCTAssertEqual(EditSettings.decode(Data(#"{"version":6}"#.utf8))?.version, 7)
+        for old in 5...7 { XCTAssertEqual(EditSettings.decode(Data(#"{"version":\#(old)}"#.utf8))?.version, 8) }
         var enhanced = EditSettings(); enhanced.faceSkin = 0.6; enhanced.faceMouth = 0.3
         let round = try XCTUnwrap(EditSettings.decode(try enhanced.encoded()))
         XCTAssertEqual([round.faceSkin, round.faceEyes, round.faceMouth], [0.6, 0, 0.3])

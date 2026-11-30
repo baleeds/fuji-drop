@@ -5,7 +5,7 @@ import XCTest
 final class FilmLookTests: XCTestCase {
     func testSettingsRoundTrip() throws {
         var s = EditSettings()
-        s.look = .negative
+        s.look = .film(.negative)
         s.lookAmount = 0.6
         XCTAssertEqual(EditSettings.decode(try s.encoded()), s)
         XCTAssertNil(EditSettings().look)
@@ -19,7 +19,7 @@ final class FilmLookTests: XCTestCase {
         XCTAssertEqual(old?.version, EditSettings.currentVersion)
         XCTAssertNil(old?.look)
         var s = EditSettings()
-        s.look = .mono
+        s.look = .film(.mono)
         s.lookAmount = 0.3
         XCTAssertNil(s.cleared.look)
         XCTAssertEqual(s.cleared.lookAmount, 1)
@@ -27,7 +27,23 @@ final class FilmLookTests: XCTestCase {
 
     /// A look this app doesn't know comes from a newer app: the edit isn't opened as ours.
     func testUnknownLookIsRejected() {
-        XCTAssertNil(EditSettings.decode(Data(#"{"version":7,"look":"someFutureLook"}"#.utf8)))
+        XCTAssertNil(EditSettings.decode(Data(#"{"version":8,"look":"someFutureLook"}"#.utf8)))
+    }
+
+    /// Fading by mixing the pictures before and after the full table (in its space) gives what
+    /// the faded table itself does: the table needn't be rebuilt per amount.
+    func testMixingMatchesTheFadedTable() {
+        let image = flat(0.12, 0.35, 0.06, width: 8, height: 8)
+        for (look, amount) in [(FilmLook.slide, 0.5), (.negative, 0.3), (.mono, 0.8)] {
+            let mixed = linearPixel(look.apply(to: image, amount: amount), x: 4, y: 4)
+            let f = CIFilter(name: "CIColorCubeWithColorSpace", parameters: [
+                kCIInputImageKey: ColorTable.shoulder(image, amount: amount, white: 1),
+                "inputCubeDimension": FilmLook.cubeSize, "inputCubeData": look.cubeData(amount: amount),
+                "inputColorSpace": EditRenderer.displayP3,
+            ])!
+            let faded = linearPixel(f.outputImage!.cropped(to: image.extent), x: 4, y: 4)
+            for k in 0..<3 { XCTAssertEqual(mixed[k], faded[k], accuracy: 2e-3, "\(look) \(amount)") }
+        }
     }
 
     func testZeroAmountIsTheIdentityTable() {
@@ -131,7 +147,7 @@ final class FilmLookTests: XCTestCase {
         let image = patch(0.1, 0.3, 0.05)
         let plain = mean(EditRenderer.finish(image, settings: EditSettings()))
         var s = EditSettings()
-        s.look = .mono
+        s.look = .film(.mono)
         s.lookAmount = 0
         let off = mean(EditRenderer.finish(image, settings: s))
         for k in 0..<3 { XCTAssertEqual(off[k], plain[k], accuracy: 1e-4) }
@@ -143,5 +159,29 @@ final class FilmLookTests: XCTestCase {
         let half = mean(EditRenderer.finish(image, settings: s))
         XCTAssertGreaterThan(half.y - half.x, 0.02, "half strength keeps some colour")
         XCTAssertLessThan(half.y - half.x, plain.y - plain.x)
+    }
+}
+
+final class FilmShoulderTests: XCTestCase {
+    func testShoulderEasesIntoWhite() {
+        let knee = 0.88, end = 1.2
+        XCTAssertEqual(ToneCurve.extendedReinhard(0.5, knee: knee, end: end), 0.5)
+        XCTAssertEqual(ToneCurve.extendedReinhard(knee, knee: knee, end: end), knee, accuracy: 1e-12)
+        XCTAssertEqual(ToneCurve.extendedReinhard(1.5, knee: knee, end: end), 1)
+        XCTAssertEqual(ToneCurve.extendedReinhard(end - 1e-9, knee: knee, end: end), 1, accuracy: 1e-6)
+        var previous = 0.0
+        for i in 0...200 {
+            let v = ToneCurve.extendedReinhard(Double(i) / 200 * 1.3, knee: knee, end: end)
+            XCTAssertGreaterThanOrEqual(v, previous)
+            XCTAssertLessThanOrEqual(v, 1)
+            previous = v
+        }
+    }
+
+    func testColourFadesNearWhite() {
+        let pale = SIMD3<Double>(1.0, 0.9, 0.82)
+        let plain = FilmLook.map(pale, .init(highlightDesaturation: 0, shadowDesaturation: 0))
+        let film = FilmLook.map(pale, .init())
+        XCTAssertLessThan(film.x - film.z, plain.x - plain.z)
     }
 }
