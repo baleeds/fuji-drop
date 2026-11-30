@@ -166,6 +166,37 @@ final class FilmPathProbeTests: XCTestCase {
         return s
     }
 
+    /// Is the deep-shadow gap a black offset? Fits apple = k·(libraw − c) on green-ish luma over
+    /// 8…2048 of 16383, and reports the fit's residual per band, plus whether Apple's linear
+    /// output keeps values below zero (then an offset could be added back without losing detail).
+    static func offsetFit(_ ref: Linear, _ test: Linear) -> String {
+        var a: [Double] = [], b: [Double] = []
+        for i in ref.rgb.indices where ref.clipped.isEmpty || !ref.clipped[i] {
+            let x = luma(ref.rgb[i]) * 16383
+            if x > 8, x < 2048 { a.append(x); b.append(luma(test.rgb[i]) * 16383) }
+        }
+        guard a.count > 100 else { return "  offset fit: not enough pixels\n" }
+        // Least squares b = p·a + q  →  k = p, c = −q/p.
+        let n = Double(a.count), sa = a.reduce(0, +), sb = b.reduce(0, +)
+        let saa = a.reduce(0) { $0 + $1 * $1 }, sab = zip(a, b).reduce(0) { $0 + $1.0 * $1.1 }
+        let p = (n * sab - sa * sb) / (n * saa - sa * sa), q = (sb - p * sa) / n
+        var s = String(format: "  offset fit apple = k·(libraw − c) over 8…2048: k %.3f, c %.1f of 16383\n", p, -q / p)
+        var bins: [Int: [Double]] = [:]
+        for (x, y) in zip(a, b) {
+            let stop = Int(log2(x).rounded(.down))
+            bins[stop, default: []].append(log2(max(y, 1e-3) / max(p * x + q, 1e-3)))
+        }
+        s += "    level | residual after offset (stops)\n"
+        for k in bins.keys.sorted() where (bins[k]?.count ?? 0) >= 30 {
+            s += String(format: "    %6.0f | %+.3f\n", pow(2, Double(k)), median(bins[k]!))
+        }
+        let channels = test.rgb.flatMap { [$0.x, $0.y, $0.z] }
+        let negatives = channels.filter { $0 < 0 }.count
+        s += String(format: "  Apple boost 0 minimum channel value %.5f, %.2f%% of channel values below 0\n",
+                    Double(channels.min() ?? 0), 100 * Double(negatives) / Double(channels.count))
+        return s
+    }
+
     static func table(_ title: String, _ result: (k: Double, rows: [Row])) -> String {
         var s = "  \(title) (scale k = \(String(format: "%.3f", result.k)))\n"
         s += "    stop vs median | pixels | deviation (stops)\n"
@@ -194,6 +225,7 @@ final class FilmPathProbeTests: XCTestCase {
             report += Self.table("Apple boost 0 vs LibRaw (linear if all ≈ 0)", Self.compare(ref, linear))
             report += Self.absoluteTable("Apple boost 0 vs LibRaw by absolute level", Self.compareAbsolute(ref, linear))
             report += Self.absoluteTable("Apple boost 1 vs LibRaw by absolute level", Self.compareAbsolute(ref, boosted))
+            report += Self.offsetFit(ref, linear)
             // +1 EV over boost 0, per band: 1.000 everywhere = exposure is a pure multiplier.
             var plus = Linear(width: w, height: h, rgb: linear.rgb)
             plus.clipped = ref.clipped
