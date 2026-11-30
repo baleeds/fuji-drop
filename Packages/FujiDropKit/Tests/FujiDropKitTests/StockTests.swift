@@ -68,11 +68,12 @@ final class StockTests: XCTestCase {
     /// (up to one half-float step near white, 2⁻¹¹ ≈ 4.9e-4).
     func testGreyAxis() throws {
         let stock = try FilmStock.bundled("portra400")
-        XCTAssertEqual(ColourMaths.luminance(stock.render(linear: SIMD3(repeating: 0.18))), 0.18, accuracy: 0.005)
+        let grey = Float(stock.header.input.middleGrey)
+        XCTAssertEqual(ColourMaths.luminance(stock.render(linear: SIMD3(repeating: grey))), 0.18, accuracy: 0.005)
         var last = -Double.infinity
         for i in 0...140 {
             let stops = Float(i) / 10 - 8
-            let y = ColourMaths.luminance(stock.render(linear: SIMD3(repeating: 0.18 * pow(2, stops))))
+            let y = ColourMaths.luminance(stock.render(linear: SIMD3(repeating: grey * pow(2, stops))))
             XCTAssertGreaterThanOrEqual(y, last - 5e-4, "grey axis at \(stops) stops")
             last = y
         }
@@ -96,13 +97,11 @@ final class StockTests: XCTestCase {
     }
 
     /// Intensity mixes the stock's display values with Standard's: 0 is Standard, 1 the stock,
-    /// and between them the mix of their encoded values. Standard sees the light at its own
-    /// exposure constant (the difference from the stock's), so the two mix at equal brightness.
+    /// and between them the mix of their encoded values.
     func testIntensityMixesWithStandard() throws {
         let portra = try XCTUnwrap(StockLibrary.stock("portra400")), standard = try XCTUnwrap(StockLibrary.standard)
         let light = try fixture("portra400").patches.map(\.linear)
-        let shift = Float(pow(2, StockLibrary.exposureConstant(standard.id) - StockLibrary.exposureConstant(portra.id)))
-        let a = Self.render(light.map { $0 * shift }) { standard.render($0) }, b = Self.render(light) { portra.render($0) }
+        let a = Self.render(light) { standard.render($0) }, b = Self.render(light) { portra.render($0) }
         for (amount, want) in [(0.0, a), (1.0, b), (0.3, zip(a, b).map { 0.7 * $0 + 0.3 * $1 })] {
             let got = Self.render(light) { portra.render($0, amount: amount, standard: standard) }
             let worst = zip(got, want).map { simd_reduce_max(abs($0 - $1)) }.max() ?? .infinity
@@ -144,7 +143,7 @@ final class StockTests: XCTestCase {
         XCTAssertEqual(error(Self.withHeader(good) { $0.replacingOccurrences(of: "\"format\": 1", with: "\"format\": 0") }),
                        .unsupportedFormat(0))
         // Damaged or hostile headers are refused, never trusted (a huge size would overflow size³).
-        for (from, to) in [("\"size\": 48", "\"size\": 3000000"), ("\"middleGrey\": 0.18", "\"middleGrey\": -0.18"),
+        for (from, to) in [("\"size\": 48", "\"size\": 3000000"), ("\"middleGrey\": 0.", "\"middleGrey\": -0."),
                            ("\"maxStops\": 6.0", "\"maxStops\": -9.0")] {
             XCTAssertEqual(error(Self.withHeader(good) { $0.replacingOccurrences(of: from, with: to) }), .unsupportedInput, to)
         }

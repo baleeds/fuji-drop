@@ -16,8 +16,10 @@ def to_linear(code):
     return MIDDLE_GREY * 2.0 ** (SPAN * np.asarray(code, dtype=float) + MIN_STOPS)
 
 
-def to_code(linear):
-    stops = np.log2(np.maximum(np.asarray(linear, dtype=float), 1e-12) / MIDDLE_GREY)
+def to_code(linear, middle_grey=MIDDLE_GREY):
+    """Codes for scene-linear light, through an input whose mid-grey is `middle_grey` (a stock's
+    header value: below 0.18 for a stock that needs more exposure than Standard)."""
+    stops = np.log2(np.maximum(np.asarray(linear, dtype=float), 1e-12) / middle_grey)
     return np.clip((stops - MIN_STOPS) / SPAN, 0.0, 1.0)
 
 
@@ -29,12 +31,14 @@ def grid(n):
     return to_linear(np.stack([r, g, b], -1))
 
 
-def header():
-    """The `input` block of a stock's header."""
+def header(exposure_offset=0.0):
+    """The `input` block of a stock's header. `exposure_offset`: stops more exposure the stock
+    needs than Standard to look as bright; folded into its mid-grey (code ↔ light 2^offset
+    brighter), so at one exposure every stock looks about as bright."""
     return {
         "encoding": "log2",
         "primaries": "sRGB",
-        "middleGrey": MIDDLE_GREY,
+        "middleGrey": round(MIDDLE_GREY / 2.0 ** exposure_offset, 7),
         "minStops": MIN_STOPS,
         "maxStops": MAX_STOPS,
     }

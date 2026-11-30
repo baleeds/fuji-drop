@@ -13,13 +13,14 @@ public enum Brightness {
         return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
     }
 
+    /// log2 of each 8-bit value's linear light, floored at 1/1024 so deep shadows (and sensor
+    /// noise) don't dominate.
+    private static let log: [Float] = linear.map { log2(max($0, 1.0 / 1024)) }
+
     /// Mean of log2(linear luminance) over the image: one number per image whose difference
-    /// between two images is an exposure difference in stops. Near-black pixels are floored so
-    /// deep shadows (and sensor noise) don't dominate.
+    /// between two images is an exposure difference in stops. Near-black pixels are floored.
     public static func logAverage(_ image: GrayImage) -> Float {
         guard !image.pixels.isEmpty else { return 0 }
-        var log = [Float](repeating: 0, count: 256)
-        for v in 0..<256 { log[v] = log2(max(linear[v], 1.0 / 1024)) }
         var sum: Float = 0
         for p in image.pixels { sum += log[Int(p)] }
         return sum / Float(image.pixels.count)
@@ -36,7 +37,7 @@ public enum Brightness {
         for v in 0..<256 where counts[v] > 0 {
             let used = max(counts[v] - skip, 0)
             skip = max(skip - counts[v], 0)
-            sum += Float(used) * log2(max(linear[v], 1.0 / 1024))
+            sum += Float(used) * log[v]
         }
         return sum / Float(image.pixels.count - image.pixels.count / 2)
     }

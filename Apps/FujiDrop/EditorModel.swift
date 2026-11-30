@@ -130,31 +130,30 @@ final class EditorModel: ObservableObject {
             let session = try await PhotoEditor.open(assetID: assetID, into: folder)
             self.session = session
             let raw = session.raw, referenceURL = reference
-            let ready = await Background.raw { () -> Result<(EditRenderer.Source, Double?), Error> in
+            let engine = UserDefaults.standard.bool(forKey: Self.filmEngineKey)
+            let ready = await Background.raw { () -> Result<(EditRenderer.Source, Double?, Bool), Error> in
                 Result {
                     // Warm the film stocks here, off the main thread, before the Film tab lists them.
-                    if UserDefaults.standard.bool(forKey: Self.filmEngineKey) { _ = StockLibrary.all }
+                    if engine || session.settings?.usesFilm == true { _ = StockLibrary.all }
                     let source = try EditRenderer.Source(url: raw)
-                    // Measured for a first edit, and for one made on a removed burst stack. A
-                    // first film edit starts from metadata instead (`filmBaseExposure`).
-                    guard session.settings?.madeOnStack ?? true else { return (source, nil) }
-                    if session.settings == nil, UserDefaults.standard.bool(forKey: Self.filmEngineKey) { return (source, nil) }
+                    // A first edit with the film engine on starts on Standard (if it loaded), at an
+                    // exposure from metadata.
+                    if engine, session.settings == nil, StockLibrary.standard != nil { return (source, source.filmBaseExposure, true) }
+                    // Measured for a first edit, and for one made on a removed burst stack.
+                    guard session.settings?.madeOnStack ?? true else { return (source, nil, false) }
                     let cg = referenceURL.flatMap { ImageLoading.thumbnail(at: $0, maxPixelSize: 256) }
                         ?? Self.photosJPEG(session.asset)
-                    return (source, cg.map { EditRenderer.baseExposure(source, matching: $0) })
+                    return (source, cg.map { EditRenderer.baseExposure(source, matching: $0) }, false)
                 }
             }
-            let (source, base) = try ready.get()
+            let (source, base, film) = try ready.get()
             self.source = source
             cropPortrait = source.size.height > source.size.width
             var start = session.settings ?? EditSettings()
             if session.settings == nil {
                 if let base { start.baseExposure = base }
                 start.noise = source.tunedNoise
-                if UserDefaults.standard.bool(forKey: Self.filmEngineKey) {
-                    start.stock = StockLibrary.standardID
-                    start.baseExposure = source.filmBaseExposure(stock: StockLibrary.standardID)
-                }
+                if film { start.stock = StockLibrary.standardID }
             }
             let madeOnStack = start.madeOnStack
             if madeOnStack {
@@ -323,7 +322,7 @@ final class EditorModel: ObservableObject {
     func findMasks() {
         guard case .unknown = masks, let source else { return }
         masks = .finding
-        let base = settings.maskExposure, name = self.name
+        let base = settings.baseExposure, name = self.name
         Task {
             let t0 = Date()
             let measured = await Background.raw { Result { try EditMasks.measure(source, baseExposure: base) } }
@@ -612,10 +611,10 @@ private final class DecodeCache: @unchecked Sendable {
             }
             let base = decodedWith.sameDecode(as: s)
                 ? decoded : EditRenderer.approximate(decoded, decodedWith: decodedWith, as: s, source: source)
-            let finished = EditRenderer.finish(base, settings: s, analysis: analysis, masks: masks)
+            let (finished, guide) = EditRenderer.finishWithGuide(base, settings: s, analysis: analysis, masks: masks,
+                                                                 keepGuide: overlay != nil)
             var shown = finished
-            if let overlay, let masks,
-               let tint = overlay.tint(masks, guide: EditRenderer.maskGuide(base, settings: s, analysis: analysis)) {
+            if let overlay, let masks, let tint = overlay.tint(masks, guide: guide) {
                 // Straightened and cropped like the picture so it lines up.
                 shown = EditRenderer.geometry(tint, settings: s).composited(over: finished)
             }

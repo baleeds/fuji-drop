@@ -253,46 +253,49 @@ final class FilmPathProbeTests: XCTestCase {
         print(report)
     }
 
-    /// Film engine M3 gate: a film edit's deterministic start (`Source.filmBaseExposure`: the
-    /// stock's exposure constant + the frame's DR stops) against the exposure that makes the stock
-    /// render as bright as the camera's JPEG (bright-half log average, `Brightness`). Per stock:
-    /// within 0.5 EV on every sample, 0.2 on three quarters of them; and the constant baked in the
-    /// header within 0.1 EV of the median measured here (re-bake with the printed value when it
-    /// isn't: `tools/film-stocks/stocks.json`).
+    /// Film engine M3 gate: a film edit's deterministic start (`Source.filmBaseExposure`:
+    /// Standard's exposure constant + the frame's DR stops, whatever the stock) against the
+    /// exposure that makes each stock render as bright as the camera's JPEG (bright-half log
+    /// average, `Brightness`). Per stock: within 0.5 EV on every sample, 0.2 on three quarters of
+    /// them; and the median within 0.1 EV of the start (otherwise it prints what to change in
+    /// `tools/film-stocks/stocks.json`: Standard's `exposureConstant`, a film's `exposureOffset`).
     func testStartingExposureMatchesCameraJPEG() throws {
         let urls = Self.rafs
         guard !urls.isEmpty else { throw XCTSkip("No RAFs in samples/ and FUJIDROP_TEST_RAF unset.") }
-        struct Frame { let name: String, dr: Double, linear: CIImage, target: GrayImage }
+        struct Frame { let name: String, dr: Double, start: Double, linear: CIImage, target: GrayImage }
         let frames = try urls.map { url -> Frame in
             let source = try EditRenderer.Source(url: url)
             let jpeg = try XCTUnwrap(ImageLoading.embeddedJPEG(inRAF: url, maxPixelSize: 256))
-            return Frame(name: url.lastPathComponent, dr: source.dynamicRangeStops,
+            return Frame(name: url.lastPathComponent, dr: source.dynamicRangeStops, start: source.filmBaseExposure,
                          linear: try EditRenderer.decodeLinear(source, settings: EditSettings(), scale: source.scale(forLongEdge: 256)),
                          target: try XCTUnwrap(GrayImage(jpeg, maxSide: 256)))
         }
         var report = "FILM M3 starting exposure vs camera JPEG (EV)\n"
+        let constant = StockLibrary.startExposure
+        report += String(format: "  start: Standard's constant %+.2f + DR stops\n", constant)
         for stock in StockLibrary.all {
-            let constant = StockLibrary.exposureConstant(stock.id)
             var offsets: [Double] = []
-            report += String(format: "  %@ (constant %+.2f)\n    file          DR | start | JPEG match | off\n", stock.name, constant)
+            report += String(format: "  %@\n    file          DR | start | JPEG match | off\n", stock.name)
             for f in frames {
                 // Exposure through the stock that matches the JPEG: a few fixed-point steps.
-                var ev = constant + f.dr
+                var ev = f.start
                 for _ in 0..<8 {
                     let image = stock.render(f.linear.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: ev]), exposure: ev)
                     let cg = try XCTUnwrap(EditRenderer.context.createCGImage(image, from: image.extent, format: .RGBA8, colorSpace: SRGB.space))
                     ev += Double(Brightness.brightHalfLogAverage(f.target) - Brightness.brightHalfLogAverage(try XCTUnwrap(GrayImage(cg, maxSide: 256))))
                 }
-                let start = constant + f.dr
                 offsets.append(ev - f.dr)
-                report += String(format: "    %@  %.0f | %+.2f | %+.2f      | %+.2f\n", f.name, f.dr, start, ev, start - ev)
-                XCTAssertLessThanOrEqual(abs(start - ev), 0.5, "\(stock.name), \(f.name)")
+                report += String(format: "    %@  %.0f | %+.2f | %+.2f      | %+.2f\n", f.name, f.dr, f.start, ev, f.start - ev)
+                XCTAssertLessThanOrEqual(abs(f.start - ev), 0.5, "\(stock.name), \(f.name)")
             }
-            let median = offsets.sorted()[offsets.count / 2]
+            let median = Self.median(offsets)
             let close = offsets.filter { abs($0 - constant) <= 0.2 }.count
-            report += String(format: "    measured constant (median) %+.2f; within 0.2 EV: %d of %d\n", median, close, offsets.count)
+            report += String(format: "    median (match − DR) %+.2f; within 0.2 EV: %d of %d\n", median, close, offsets.count)
             XCTAssertGreaterThanOrEqual(Double(close), 0.75 * Double(offsets.count), stock.name)
-            XCTAssertEqual(constant, median, accuracy: 0.1, "\(stock.name): re-bake with exposureConstant \(String(format: "%.2f", median))")
+            let fix = stock.header.isStandard
+                ? String(format: "exposureConstant %.2f", median)
+                : String(format: "exposureOffset %+.2f more than now", median - constant)
+            XCTAssertEqual(median, constant, accuracy: 0.1, "\(stock.name): re-bake with \(fix)")
         }
         print(report)
     }

@@ -59,10 +59,10 @@ size³ RGB half floats (LE), red fastest, then green, then blue
 | `id`, `name`, `description` | Picker identity and text. |
 | `kind` | `film` (spektrafilm) or `standard` (Core Image's render, measured). Absent: `film`. |
 | `film`, `print` | spektrafilm profile names; `print` is null for a slide (scanned directly). Standard has neither. |
-| `input` | `encoding` log2, `primaries` sRGB, `middleGrey` 0.18, `minStops` −8, `maxStops` 6: code c ↔ linear 0.18 · 2^(−8 + 14c). |
+| `input` | `encoding` log2, `primaries` sRGB, `middleGrey`, `minStops` −8, `maxStops` 6: code c ↔ linear middleGrey · 2^(−8 + 14c). `middleGrey` is 0.18 / 2^`exposureOffset` (`stocks.json`: the stops more a film needs than Standard to look as bright, measured by the app's `FilmPathProbeTests.testStartingExposureMatchesCameraJPEG`), so every stock looks about as bright at the same exposure. |
 | `output` | `sRGB`: display, gamma-encoded; 0…1 for films. Standard keeps values outside it (headroom, colours outside sRGB, mirrored below 0 as extended sRGB). |
 | `attribution` | The CC BY-SA 4.0 credit (films); where Standard comes from. |
-| `exposureConstant` | Stops over the app's linear decode (no DR push) that put a photo where the camera's JPEG has it through this stock; the app starts an edit at this + the frame's DR stops. Measured by the app's `FilmPathProbeTests.testStartingExposureMatchesCameraJPEG` (it prints the median for each stock) and copied into `stocks.json`. |
+| `exposureConstant` | Standard only: stops over the app's linear decode (no DR push) that put a photo where the camera's JPEG has it; a film edit starts at this + the frame's DR stops, whatever the stock. |
 | `blackOffset` | Optional: linear light the app subtracts, times 2^(decode exposure), before the log encode (Standard: Core Image's `shadowBias`). |
 | `bake` | Provenance: spektrafilm commit and input gain (mid-grey match); for Standard the curve file and samples. |
 | `size` | Points per side (48). |

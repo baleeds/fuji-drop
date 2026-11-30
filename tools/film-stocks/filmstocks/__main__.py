@@ -62,27 +62,32 @@ class FilmSource:
 
     def __init__(self, entry):
         self.sim = Simulation(entry["film"], entry.get("print"))
+        self.offset = entry["exposureOffset"]
 
     def render(self, linear):
-        return self.sim.render(linear)
+        return self.sim.render(np.asarray(linear, dtype=float) * 2.0 ** self.offset)
 
     def table(self, n):
         return self.sim.table(n)
 
     def header(self):
         return {"film": self.sim.film, "print": self.sim.paper, "attribution": ATTRIBUTION,
-                "bake": {"spektrafilm": spektrafilm_commit(), "inputGain": round(float(self.sim.gain), 6)}}
+                "bake": {"spektrafilm": spektrafilm_commit(), "inputGain": round(float(self.sim.gain), 6),
+                         "exposureOffset": self.offset}}
 
     def summary(self):
-        return f"gain {np.log2(self.sim.gain):+.3f} stops"
+        return f"gain {np.log2(self.sim.gain):+.3f} stops, {self.offset:+.2f} EV over Standard"
 
 
 class StandardSource:
     """Core Image's default render, as measured in `standard-curve.json` (`standard.py`)."""
     kind = "standard"
 
+    offset = 0.0
+
     def __init__(self, entry):
         self.model = standard.Model(json.loads(STANDARD_CURVE.read_text()))
+        self.constant = entry["exposureConstant"]
 
     def render(self, linear):
         return standard.encode(self.model.render(linear))
@@ -93,7 +98,7 @@ class StandardSource:
     def header(self):
         doc = self.model.doc
         return {"attribution": "Measured from Core Image's default RAW render",
-                "blackOffset": doc["blackOffset"],
+                "exposureConstant": self.constant, "blackOffset": doc["blackOffset"],
                 "bake": {"curve": STANDARD_CURVE.name, "samples": doc["samples"]}}
 
     def summary(self):
@@ -122,8 +127,8 @@ class Stock:
 
     def header(self):
         return {"id": self.id, "name": self.entry["name"], "description": self.entry["description"],
-                "kind": self.kind, "input": logspace.header(), "output": "sRGB",
-                "exposureConstant": self.entry["exposureConstant"], **self.source.header()}
+                "kind": self.kind, "input": logspace.header(self.source.offset), "output": "sRGB",
+                **self.source.header()}
 
     def summary(self):
         return self.source.summary()
@@ -150,9 +155,10 @@ def check(ids, directory):
         stock = Stock(stock_id)
         x = patches.standard_set()
         want = stock.render(x)
-        got = stockfile.apply(table, logspace.to_code(x))
+        mid = header["input"]["middleGrey"]
+        got = stockfile.apply(table, logspace.to_code(x, mid))
         de = patches.delta_e(want, got)
-        grey = stockfile.apply(table, logspace.to_code(np.full(3, logspace.MIDDLE_GREY)))
+        grey = stockfile.apply(table, logspace.to_code(np.full(3, mid), mid))
         luma = colour.cctf_decoding(grey, function="sRGB") @ LUMA
         print(f"{stock_id}: {len(x)} patches, ΔE2000 mean {de.mean():.3f}, max {de.max():.3f}; "
               f"mid-grey → sRGB {grey.round(4)}, luminance {luma:.4f}")

@@ -67,6 +67,15 @@ final class FujiMakerNoteTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: url) }
         XCTAssertEqual(RAFHeader.embeddedJPEG(in: url), jpeg)
         XCTAssertEqual(FujiMakerNote(raf: url)?.dynamicRangeStops, 1)
+        // EXIF behind 200 KB of other segments: past the first read, found by reading it all.
+        let filler = [UInt8](repeating: 0, count: 0xFFF0)
+        var late = [UInt8]([0xFF, 0xD8])
+        for _ in 0..<4 { late += [0xFF, 0xE2] + be16(filler.count + 2) + filler }
+        late += [UInt8](jpeg.dropFirst(2))
+        var lateHeader = raf
+        lateHeader.replaceSubrange(0x58..<0x5C, with: be32(late.count))
+        try Data(lateHeader + late).write(to: url)
+        XCTAssertEqual(FujiMakerNote(raf: url)?.dynamicRangeStops, 1, "EXIF after 256 KB of other segments")
         try Data(raf.prefix(0x60)).write(to: url)
         XCTAssertNil(FujiMakerNote(raf: url), "JPEG cut short")
     }

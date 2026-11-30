@@ -54,9 +54,6 @@ public enum EditRenderer {
         public let hasNoiseControls: Bool
         /// From EXIF, for the starting noise reduction (`NoiseTuning`).
         public let iso: Double?
-        /// Stops the camera underexposed the RAW for its DR mode (DR100/200/400: 0/1/2), from a
-        /// RAF's MakerNote; 0 for our DNGs (merges normalise brightness) and unknown files.
-        public let dynamicRangeStops: Double
 
         public init(url: URL) throws {
             guard let f = CIRAWFilter(imageURL: url), let image = f.outputImage else {
@@ -69,14 +66,17 @@ public enum EditRenderer {
             hasNoiseControls = f.isLuminanceNoiseReductionSupported || f.isColorNoiseReductionSupported
                 || f.isSharpnessSupported
             iso = Exposure(contentsOf: url)?.iso
-            dynamicRangeStops = url.pathExtension.lowercased() == "raf" ? FujiMakerNote(raf: url)?.dynamicRangeStops ?? 0 : 0
         }
 
-        /// A film edit's starting exposure on `stock` (`docs/FILM-PLAN.md` M3): the stock's
-        /// exposure constant plus the frame's DR stops. Deterministic: no image matching.
-        public func filmBaseExposure(stock id: String) -> Double {
-            StockLibrary.exposureConstant(id) + dynamicRangeStops
-        }
+        /// Stops the camera underexposed the RAW for its DR mode (DR100/200/400: 0/1/2), from a
+        /// RAF's MakerNote (read from the file each time); 0 for our DNGs (merges normalise
+        /// brightness) and unknown files.
+        public var dynamicRangeStops: Double { FujiMakerNote(raf: url)?.dynamicRangeStops ?? 0 }
+
+        /// A new film edit's base exposure (`docs/FILM-PLAN.md` M3): Standard's exposure constant
+        /// plus the frame's DR stops, whatever the stock (each stock's header makes it as bright as
+        /// Standard at the same exposure). Deterministic: no image matching.
+        public var filmBaseExposure: Double { StockLibrary.startExposure + dynamicRangeStops }
     }
 
 }
@@ -165,7 +165,19 @@ extension EditRenderer {
     /// Masks tool; without them those are skipped.
     public static func finish(_ decoded: CIImage, settings s: EditSettings, analysis: EditAnalysis? = nil,
                               masks: EditMasks? = nil) -> CIImage {
-        if s.usesFilm { return filmFinish(decoded, settings: s, analysis: analysis, masks: masks) }
+        finishWithGuide(decoded, settings: s, analysis: analysis, masks: masks).picture
+    }
+
+    /// `finish`, and what the masks were laid over (Show Mask lays its tint over the same, so it
+    /// lines up with what the masks change): the decode, or for a film edit the stock's picture
+    /// (kept as an intermediate when `keepGuide`, so the overlay doesn't run the stock again).
+    public static func finishWithGuide(_ decoded: CIImage, settings s: EditSettings, analysis: EditAnalysis? = nil,
+                                       masks: EditMasks? = nil, keepGuide: Bool = false) -> (picture: CIImage, guide: CIImage) {
+        if s.usesFilm { return filmFinish(decoded, settings: s, analysis: analysis, masks: masks, keepGuide: keepGuide) }
+        return (classicFinish(decoded, settings: s, analysis: analysis, masks: masks), decoded)
+    }
+
+    static func classicFinish(_ decoded: CIImage, settings s: EditSettings, analysis: EditAnalysis?, masks: EditMasks?) -> CIImage {
         var image = decoded
         if let analysis, abs(s.dehaze) > 0.001 {
             image = dehaze(image, amount: s.dehaze, analysis: analysis)
@@ -202,13 +214,13 @@ extension EditRenderer {
     /// Shadows, Whites, Blacks, mask exposure and contrast) comes in M4; Smart Contrast and looks
     /// don't apply.
     static func filmFinish(_ decoded: CIImage, settings s: EditSettings, analysis: EditAnalysis?,
-                           masks: EditMasks?) -> CIImage {
-        var image = stockPicture(decoded, settings: s, analysis: analysis)
+                           masks: EditMasks?, keepGuide: Bool = false) -> (picture: CIImage, guide: CIImage) {
+        var guide = stockPicture(decoded, settings: s, analysis: analysis)
         // The picture guides the maps: display-like contrast, as Apple's render has. Kept as an
         // intermediate so each map's upsampling doesn't run the stock again.
-        if s.usesMasks || s.usesFaces { image = image.insertingIntermediate() }
-        image = masksAndFaces(image, guide: image, settings: s, curve: nil, masks: masks)
-        return colourAndEffects(image, settings: s, monochrome: false)
+        if keepGuide || s.usesMasks || s.usesFaces { guide = guide.insertingIntermediate() }
+        let image = masksAndFaces(guide, guide: guide, settings: s, curve: nil, masks: masks)
+        return (colourAndEffects(image, settings: s, monochrome: false), guide)
     }
 
     /// A film edit's picture before masks and colour: dehaze, then the stock with Intensity. An
@@ -224,12 +236,6 @@ extension EditRenderer {
             return image
         }
         return stock.render(image, amount: s.stockAmount, standard: standard, exposure: s.baseExposure + s.exposure)
-    }
-
-    /// What a decode's masks are laid over (Show Mask uses it too, so the tint lines up with
-    /// what the masks change): the decode, or for a film edit the stock's picture.
-    public static func maskGuide(_ decoded: CIImage, settings s: EditSettings, analysis: EditAnalysis?) -> CIImage {
-        s.usesFilm ? stockPicture(decoded, settings: s, analysis: analysis) : decoded
     }
 
     /// Masks (tone only with `curve`: the classic path) and Face Enhance.
@@ -634,11 +640,11 @@ extension EditRenderer {
         if analysis == nil, EditAnalysis.isNeeded(for: settings) {
             analysis = try EditAnalysis.analyze(source, settings: settings)
         }
-        var masks = masks.flatMap { abs($0.baseExposure - settings.maskExposure) < 1e-6 ? $0 : nil }
+        var masks = masks.flatMap { $0.baseExposure == settings.baseExposure ? $0 : nil }
         // Given masks measured without the scene don't do for scene edits.
         if settings.usesScene, masks?.scene == nil, masks?.sceneError == nil { masks = nil }
         if masks == nil, settings.needsMasks {
-            masks = try EditMasks.measure(source, baseExposure: settings.maskExposure, scene: settings.usesScene,
+            masks = try EditMasks.measure(source, baseExposure: settings.baseExposure, scene: settings.usesScene,
                                           faces: settings.needsFaceParts)
         }
         return finish(try decode(source, settings: settings, scale: scale), settings: settings,

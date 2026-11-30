@@ -77,46 +77,31 @@ final class FilmRenderTests: XCTestCase {
         none.exposure = 0
         none.vibrance = 0
         let reference = thirds(try EditRenderer.render(src, settings: standard))
-        // Intensity 0 shows Standard at its own constant: as a Standard edit with the base moved
-        // by the difference.
-        var asStandard = standard
-        asStandard.baseExposure += StockLibrary.exposureConstant(nil) - StockLibrary.exposureConstant("portra400")
-        assertClose(thirds(try EditRenderer.render(src, settings: none)), thirds(try EditRenderer.render(src, settings: asStandard)),
-                    relative: 3e-3, "Intensity 0")
+        assertClose(thirds(try EditRenderer.render(src, settings: none)), reference, relative: 3e-3, "Intensity 0")
         var unknown = standard
         unknown.stock = "made-in-a-newer-app"
         assertClose(thirds(try EditRenderer.render(src, settings: unknown)), reference, relative: 1e-4, "unknown stock")
-        var full = none
-        full.stockAmount = 1
-        let portra = thirds(try EditRenderer.render(src, settings: full))
-        XCTAssertLessThan(portra[1].y, reference[1].y * 0.8, "Portra keeps mid-grey where Apple's curve lifts it")
     }
 
-    /// M3: picking a stock moves the base exposure by the stocks' constants (classic counts as
-    /// Standard), so the picture keeps its brightness; masks stay measured at the classic
-    /// exposure; our DNGs have no DR push.
-    func testStockSwitchKeepsBrightnessAndMasks() throws {
+    /// M3: every stock looks about as bright as Standard at the same exposure (a film's header
+    /// mid-grey carries its offset), so picking a stock is just setting it, and a new film edit
+    /// starts at Standard's constant plus the DR stops (none for our DNGs).
+    func testStocksMatchStandardsBrightness() throws {
         let src = try fixture()
         XCTAssertEqual(src.dynamicRangeStops, 0, "a DNG has no DR push")
-        XCTAssertEqual(src.filmBaseExposure(stock: "portra400"), StockLibrary.exposureConstant("portra400"))
-        var s = EditSettings()
-        s.baseExposure = 0.6
-        let masksAt = s.maskExposure
-        s.selectStock(StockLibrary.standardID)
-        XCTAssertEqual(s.baseExposure, 0.6, accuracy: 1e-12, "classic counts as Standard")
-        s.selectStock("portra400")
-        XCTAssertEqual(s.baseExposure - 0.6, StockLibrary.exposureConstant("portra400") - StockLibrary.exposureConstant(nil), accuracy: 1e-12)
-        XCTAssertEqual(s.maskExposure, masksAt, accuracy: 1e-12, "masks don't need measuring again")
-        // Mid-tone brightness through Portra at its start is near Standard's at its start.
+        XCTAssertEqual(src.filmBaseExposure, StockLibrary.startExposure)
+        XCTAssertEqual(StockLibrary.startExposure, 1.13, accuracy: 0.3)
+        let portraInput = try XCTUnwrap(StockLibrary.stock("portra400")).header.input
+        XCTAssertLessThan(portraInput.middleGrey, 0.18, "Portra needs more light than Standard")
         var standard = EditSettings()
         standard.stock = StockLibrary.standardID
-        standard.baseExposure = src.filmBaseExposure(stock: StockLibrary.standardID)
+        standard.baseExposure = src.filmBaseExposure
         var portra = standard
-        portra.selectStock("portra400")
+        portra.stock = "portra400"
         let a = thirds(try EditRenderer.render(src, settings: standard))[1], b = thirds(try EditRenderer.render(src, settings: portra))[1]
-        XCTAssertEqual(log2(b.y / a.y), 0, accuracy: 0.35, "Standard \(a.y), Portra \(b.y)")
-        s.selectStock(nil)
-        XCTAssertEqual(s.baseExposure, 0.6, accuracy: 1e-12, "back to classic, back to its exposure")
+        XCTAssertEqual(log2(b.y / a.y), 0, accuracy: 0.35, "mid-tones: Standard \(a.y), Portra \(b.y)")
+        // Reset (and Before) on a Portra edit: Standard at the same exposure, so about as bright.
+        XCTAssertEqual(portra.cleared.baseExposure, portra.baseExposure)
     }
 
     /// The editor's preview (decoded at `EditAnalysis.decodeLongEdge` scale, then finished), a
@@ -177,6 +162,16 @@ final class FilmRenderTests: XCTestCase {
         back.stock = nil
         XCTAssertEqual(try savedVersion(back), EditSettings.currentVersion, "back to Classic: version 8 again")
         XCTAssertNil(EditSettings.decode(Data(#"{"version":9}"#.utf8)), "a version-9 edit without a stock isn't ours yet")
+        // An old edit keeps its version through a film round trip: back on Classic it renders as it did.
+        var old = try XCTUnwrap(EditSettings.decode(Data(#"{"version":4,"peopleContrast":0.5}"#.utf8)))
+        XCTAssertEqual(old.version, 4)
+        old.stock = "portra400"
+        var reopened = try XCTUnwrap(EditSettings.decode(try old.encoded()))
+        XCTAssertEqual(reopened.version, 4)
+        XCTAssertEqual(try savedVersion(old), EditSettings.filmVersion)
+        reopened.stock = nil
+        XCTAssertFalse(reopened.usesSmartMaskContrast, "the old mask contrast, as before")
+        XCTAssertEqual(EditSettings.decode(try reopened.encoded())?.version, 4)
     }
 
     /// Standard takes Core Image's black offset off the light, scaled by the decode's exposure,

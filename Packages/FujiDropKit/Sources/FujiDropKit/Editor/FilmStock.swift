@@ -20,9 +20,11 @@ import simd
 /// `format` goes up only when a field it reads changes meaning.
 public struct FilmStock: Sendable, Identifiable {
     public struct Header: Decodable, Sendable {
-        public struct Input: Decodable, Sendable {
+        public struct Input: Decodable, Equatable, Sendable {
             public let encoding: String
             public let primaries: String
+            /// Light the stock prints as mid-grey: 0.18 for Standard; lower for a film that needs
+            /// more exposure to look as bright, so every stock looks about as bright at one exposure.
             public let middleGrey: Double
             public let minStops: Double
             public let maxStops: Double
@@ -50,9 +52,9 @@ public struct FilmStock: Sendable, Identifiable {
         public let output: String
         /// Where it comes from: for films, the credit the licence asks for (CC BY-SA 4.0).
         public let attribution: String
-        /// Stops of exposure, over the film engine's linear decode with no DR push, that put a
-        /// photo where the camera's JPEG has it through this stock (median over the sample RAFs,
-        /// on the brighter half of the frame; `FilmPathProbeTests`). Nil: 0.
+        /// Standard only: stops of exposure, over the film engine's linear decode with no DR
+        /// push, that put a photo where the camera's JPEG has it (median over the sample RAFs, on
+        /// the brighter half of the frame; `FilmPathProbeTests`). Where film edits start.
         public let exposureConstant: Double?
         /// Linear light taken off before the log encode, times 2^(the decode's exposure): Core
         /// Image's black offset (`shadowBias`) for Standard, which scales with exposure as the
@@ -237,32 +239,31 @@ extension FilmStock {
     /// From the log codes to the end the values are numbers in extended sRGB, not light: the
     /// curve's output is taken out of the working space as such, the tables applied with no
     /// colour matching, and the result brought back as display sRGB. Standard sees the light
-    /// at its own exposure constant (the edit's exposure is this stock's), so the two are mixed
-    /// at the same brightness, as their values are. Stocks with the same constant and black
-    /// offset share their codes, and the mix is exactly what one table faded toward the other
+    /// with its own input (mid-grey, black offset); stocks whose inputs match share their codes.
+    /// The two are mixed as their values are: exactly what one table faded toward the other
     /// would give, without rebuilding it while Intensity is dragged.
     public func render(_ linear: CIImage, amount: Double = 1, standard: FilmStock? = nil,
                        exposure: Double? = nil) -> CIImage {
         let e = linear.extent
         let mine = codes(linear, exposure: exposure)
         let k = min(max(amount, 0), 1)
-        let picture: CIImage?
+        var picture: CIImage?
         if let standard, standard.id != id, k < 0.999 {
-            let shift = (standard.header.exposureConstant ?? 0) - (header.exposureConstant ?? 0)
-            let theirExposure = exposure.map { $0 + shift }
-            let theirs: CIImage?
-            if abs(shift) < 1e-6, standard.blackOffset(theirExposure) == blackOffset(exposure) {
-                theirs = mine
-            } else {
-                let light = abs(shift) < 1e-6 ? linear : linear.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: shift])
-                theirs = standard.codes(light, exposure: theirExposure)
-            }
-            let base = theirs.map(standard.table)
-            picture = k <= 0.001 ? base : base.flatMap { b in mine.map { EditRenderer.weightedSum(b, 1 - k, table($0), k) } }
+            let same = standard.header.input == header.input && standard.blackOffset(exposure) == blackOffset(exposure)
+            let base = (same ? mine : standard.codes(linear, exposure: exposure)).map(standard.table)
+            picture = k <= 0.001 ? base : base.flatMap { b in mine.map { EditRenderer.weightedSum(b, 1 - k, table($0), k) } } ?? base
         } else {
             picture = mine.map(table)
         }
-        return picture?.matchedToWorkingSpace(from: SRGB.extended)?.cropped(to: e) ?? linear
+        // Never untoned light as a picture: if this stock's step failed, Standard's, if it can.
+        if picture == nil, let standard, standard.id != id {
+            picture = standard.codes(linear, exposure: exposure).map(standard.table)
+        }
+        guard let out = picture?.matchedToWorkingSpace(from: SRGB.extended)?.cropped(to: e) else {
+            StockLibrary.log.error("Film stock \(self.id, privacy: .public) couldn't render; showing the linear decode")
+            return linear
+        }
+        return out
     }
 
     /// Linear light as this stock's input codes, as extended-sRGB numbers (not light).
@@ -313,10 +314,8 @@ public enum StockLibrary {
 
     public static let standard: FilmStock? = stock(standardID)
 
-    /// A stock's exposure constant (an unknown stock, or nil for the classic pipeline: Standard's).
-    public static func exposureConstant(_ id: String?) -> Double {
-        (id.flatMap(stock) ?? standard)?.header.exposureConstant ?? 0
-    }
+    /// Where film edits start, before the frame's DR stops: Standard's exposure constant.
+    public static var startExposure: Double { standard?.header.exposureConstant ?? 0 }
 
-    private static let log = Logger(subsystem: "FujiDropKit", category: "FilmStock")
+    static let log = Logger(subsystem: "FujiDropKit", category: "FilmStock")
 }

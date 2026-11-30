@@ -28,7 +28,8 @@ import Foundation
 ///
 /// Film edits (`stock` set, behind the film engine's developer setting) are saved as version 9,
 /// so apps before the film engine leave them alone ("made in a newer Keepers") instead of
-/// opening them as classic edits and dropping the stock. Classic edits stay version 8.
+/// opening them as classic edits and dropping the stock; their own version is saved alongside
+/// (`classicVersion`) and restored on opening. Classic edits stay version 8.
 public struct EditSettings: Codable, Equatable, Sendable {
     public static let currentVersion = 8
     public static let filmVersion = 9
@@ -130,23 +131,6 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// Intensity: the stock mixed with Standard, 0…1.
     public var stockAmount: Double = 1
     public var usesFilm: Bool { stock != nil }
-
-    /// The base exposure the masks are measured at (`EditMasks`, on Apple's render): this edit's,
-    /// or for a film edit the classic one it stands for (its stock's constant swapped for
-    /// Standard's), so the mask models see a normally exposed picture and picking another stock
-    /// doesn't measure them again.
-    public var maskExposure: Double {
-        baseExposure - StockLibrary.exposureConstant(stock) + StockLibrary.exposureConstant(nil)
-    }
-
-    /// Picks a stock (nil: the classic pipeline), keeping the picture's brightness: the base
-    /// exposure moves by the difference of the stocks' exposure constants (classic counts as
-    /// Standard, whose look it is).
-    public mutating func selectStock(_ id: String?) {
-        guard id != stock else { return }
-        baseExposure += StockLibrary.exposureConstant(id) - StockLibrary.exposureConstant(stock)
-        stock = id
-    }
 
     /// Film look, nil for none, and how strongly it's applied, 0…1.
     public var look: Look?
@@ -319,14 +303,21 @@ public struct EditSettings: Codable, Equatable, Sendable {
         if let ref = try removed.decodeIfPresent(CustomLookRef.self, forKey: .customLook) { look = .imported(ref) }
     }
 
-    /// JSON for the Photos adjustment data.
+    /// JSON for the Photos adjustment data. A film edit is saved as `filmVersion`, its own version
+    /// kept alongside (`classicVersion`) so switching it back to Classic later renders as before.
     public func encoded() throws -> Data {
         var s = self
-        s.version = usesFilm ? Self.filmVersion : min(version, Self.currentVersion)
+        s.version = min(version, Self.currentVersion)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        return try encoder.encode(s)
+        let data = try encoder.encode(s)
+        guard usesFilm, var json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return data }
+        json["classicVersion"] = s.version
+        json["version"] = Self.filmVersion
+        return try JSONSerialization.data(withJSONObject: json, options: [.sortedKeys])
     }
+
+    private struct FilmSaved: Decodable { let classicVersion: Int? }
 
     /// Nil when the data isn't ours or comes from a newer app version.
     public static func decode(_ data: Data) -> EditSettings? {
@@ -334,12 +325,15 @@ public struct EditSettings: Codable, Equatable, Sendable {
               s.version <= (s.usesFilm ? filmVersion : currentVersion) else {
             return nil
         }
+        // Version 9 marks a saved film edit only (`encoded`); in memory it's the version it had.
+        if s.version == filmVersion {
+            s.version = min((try? JSONDecoder().decode(FilmSaved.self, from: data))?.classicVersion ?? currentVersion, currentVersion)
+        }
         // Version 5 changed only raised mask contrast: a version-4 edit without any renders the
         // same as version 5, so it opens as one (and a later raise is the smart kind).
         if s.version == 4, !MaskRegion.allCases.contains(where: { s[$0].contrast > 0.001 }) { s.version = 5 }
         // Versions 6 to 8 only added fields or a way to store them: earlier edits render the same.
-        // Version 9 marks a saved film edit only (`encoded`); in memory it's the current version.
-        if (5...7).contains(s.version) || s.version == filmVersion { s.version = 8 }
+        if (5...7).contains(s.version) { s.version = 8 }
         return s
     }
 }

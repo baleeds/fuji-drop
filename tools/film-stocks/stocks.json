@@ -10,6 +10,6 @@
     "description": "Warm, soft colour negative with gentle contrast and natural skin.",
     "film": "kodak_portra_400",
     "print": "kodak_portra_endura",
-    "exposureConstant": 2.01
+    "exposureOffset": 0.88
   }
 }

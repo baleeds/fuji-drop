@@ -154,7 +154,7 @@ from the unclipped decode; check the Highlights rows there.
   the preview's decode, `EditAnalysis` and the save all use the render's decode. `EditMasks`
   stays on its fixed Apple decode (only the masks' geometry is used).
 - `EditRenderer.filmFinish`: dehaze (before the stock) → stock with Intensity → masks' colour
-  and Face Enhance (guided by the stock's picture, as Show Mask is: `maskGuide`) → Vibrance, Saturation, halation, grain,
+  and Face Enhance (guided by the stock's picture, as Show Mask is: `finishWithGuide`) → Vibrance, Saturation, halation, grain,
   geometry, vignette (shared with the classic path). Highlights, Shadows, Whites, Blacks and
   the masks' exposure and contrast don't apply yet (M4); Smart Contrast and looks don't apply.
 - **Standard** (`tools/film-stocks/filmstocks/standard.py`, measured by `python -m filmstocks
@@ -184,33 +184,36 @@ from the unclipped decode; check the Highlights rows there.
 
 ### M3. Starting exposure from metadata — done Nov 30
 
-Deterministic, no image matching: **`baseExposure` = the stock's exposure constant + the
-frame's DR stops** (`Source.filmBaseExposure`). A new film edit opens there; the classic
-path keeps matching the camera's JPEG.
+Deterministic, no image matching: **`baseExposure` = the exposure constant + the frame's DR
+stops** (`Source.filmBaseExposure`). A new film edit opens there; the classic path keeps
+matching the camera's JPEG. Every stock is made as bright as Standard at the same exposure, so
+there is one constant and the stock never moves the exposure.
 
 - DR stops from the RAF's MakerNote (`FujiMakerNote(raf:)`, reading only the embedded JPEG;
   `Source.dynamicRangeStops`): DR100/200/400 → 0/1/2. Our DNGs (merges) get 0. Exposure
   compensation is already in the RAW.
-- `exposureConstant` in each stock's header (`tools/film-stocks/stocks.json`): the median over
-  the samples of (exposure that makes the stock's render as bright as the camera's JPEG − DR
-  stops). Brightness is the **log average of the brighter half of the frame**
+- The constant: the median over the samples of (exposure that makes the render as bright as
+  the camera's JPEG − DR stops), Standard's `exposureConstant` in its header. Each film's own
+  median minus Standard's is its `exposureOffset` (`tools/film-stocks/stocks.json`), baked into
+  its header's input mid-grey (0.18 / 2^offset), so its codes see the light that much brighter. Brightness is the **log average of the brighter half of the frame**
   (`Brightness.brightHalfLogAverage`): the whole-frame log average moved with how deep each
   curve puts the shadows (Standard: 6 of 9 within 0.2 EV, worst 0.71 on the DR400 frame;
-  medians 5 of 9, worst 2.1). Standard **+1.13**, Portra 400 **+2.01** (over Core Image's
-  linear decode; the prototype's 1.55 was over LibRaw's, through the 0.28-stop-dark table).
+  medians 5 of 9, worst 2.1). Standard **+1.13** (over Core Image's linear decode); Portra 400
+  needs **0.88** more (2.01; the prototype's 1.55 was over LibRaw's, through the 0.28-stop-dark
+  table).
 - `ImageLoading.embeddedJPEG(inRAF:)`: `ImageLoading.thumbnail(at:)` on a RAF renders the RAW
   (`CreateThumbnailFromImageAlways`), not the camera's JPEG. The editor's matching was never
   affected (it reads the cached camera preview); the M2 gate was, and was re-run.
-- Switching stock keeps brightness (`EditSettings.selectStock`): the base moves by the
-  constants' difference; Classic counts as Standard. Intensity gives Standard the light at its
-  own constant, so a half mix isn't brighter than either end. Masks are measured at the
-  classic exposure the edit stands for (`maskExposure`), so they suit the models and a stock
-  switch doesn't measure them again.
+- So switching stock is just setting it: brightness holds, Reset and Before (Standard at the
+  edit's exposure) keep it, Intensity mixes two equally bright pictures, and masks (measured on
+  Apple's render at the base exposure, about as bright as Standard's) aren't measured again.
+  The DR stops are read from the MakerNote only when a new film edit needs them (first 128 KB
+  of the embedded JPEG).
 - Gate met (`FilmPathProbeTests.testStartingExposureMatchesCameraJPEG`): start against the
   JPEG-matching exposure through each stock. Standard: all within 0.29 EV, 7 of 9 within 0.2
   (DSCF2120 −0.29, DSCF2977 −0.22). Portra 400: all within 0.38, 8 of 9 within 0.2 (DSCF1700,
-  the bright-sky frame, +0.38). The test also fails when a header's constant is more than
-  0.1 EV from the median it measures, and prints the value to bake.
+  the bright-sky frame, +0.38). The test also fails when a stock's median is more than 0.1 EV
+  from the start, and prints what to change in `stocks.json`.
 - Not done (optional, later): a **Match Camera** button running the same match on demand.
 
 ### M4. Light controls
@@ -359,7 +362,7 @@ previews (no RAW decode per photo).
 | Black cap | −6 stops | stage vs climbing frame test |
 | Black protection width | 2.5 stops | same |
 | Local radius | 2 % of the long edge (guided filter, ε 0.25 stop²) | prototype |
-| Starting exposure | stock constant (in its header: Standard +1.13, Portra 400 +2.01 over Core Image's linear decode) + DR stops (0 / 1 / 2) | nine sample RAFs, bright-half brightness (M3) |
+| Starting exposure | +1.13 over Core Image's linear decode (Standard's header) + DR stops (0 / 1 / 2); films carry their offset in their input mid-grey (Portra 400 +0.88) | nine sample RAFs, bright-half brightness (M3) |
 
 ## Risks
 
