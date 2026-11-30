@@ -121,7 +121,7 @@ final class StockTests: XCTestCase {
         XCTAssertEqual(log2(ColourMaths.luminance(standard.render(linear: SIMD3(repeating: 0.18))) / 0.18), 1.06, accuracy: 0.05)
     }
 
-    /// M7's first set: every stock loads, the films print their own mid-grey at mid-grey
+    /// M7's first set: every stock loads, the negatives print their own mid-grey at mid-grey
     /// luminance (0.18), carry an exposure offset (input mid-grey under 0.18) and start with
     /// grain and halation; slides have no paper; Standard has no effects.
     func testFirstSetLoads() throws {
@@ -137,8 +137,15 @@ final class StockTests: XCTestCase {
             let effects = try XCTUnwrap(h.effects, h.id)
             XCTAssertGreaterThan(effects.grain, 0, h.id)
             XCTAssertEqual(h.isSlide, ["kodachrome64", "ektachrome100", "provia100f", "velvia100"].contains(h.id), h.id)
-            let grey = stock.render(linear: SIMD3(repeating: Float(h.input.middleGrey)))
-            XCTAssertEqual(ColourMaths.luminance(grey), 0.18, accuracy: 0.005, h.id)
+            let grey = ColourMaths.luminance(stock.render(linear: SIMD3(repeating: Float(h.input.middleGrey))))
+            if h.isSlide {
+                // The slides' lab contrast turns about Standard's on-screen mid-grey, so their own
+                // moves (darker); their brightness is held by the exposure offset
+                // (`FilmPathProbeTests.testStartingExposureMatchesCameraJPEG`).
+                XCTAssertEqual(grey, 0.14, accuracy: 0.03, h.id)
+            } else {
+                XCTAssertEqual(grey, 0.18, accuracy: 0.005, h.id)
+            }
         }
     }
 

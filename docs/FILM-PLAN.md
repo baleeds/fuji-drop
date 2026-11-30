@@ -335,6 +335,15 @@ and `FilmTuning` (every constant), wired in `EditRenderer.filmFinish`:
   so the app reads nothing new. Set so far only on the Vision3 stocks: 2383 printed their
   mid-grey blue (B/R 1.3), so they lean to neutral, as a cinema lab times a print. The rest
   start at the simulation, for the owner's review ("Keepers' Portra 400").
+- **The slides** needed the lab most: matched to Standard's brightness (about 0.9 EV over
+  their own mid-grey) they sat on their highlight shoulder, flatter (Kodachrome 1.03 at the
+  mid-tones) and less saturated (C* 13.9) than Standard (1.00, 17.6), though spektrafilm's
+  slides are contrasty at their own mid-grey (Kodachrome 1.34, Velvia 1.61). Lab contrast
+  turns about Standard's on-screen mid-grey (0.38) and saturation eases off near the gamut's
+  edge, both smooth so the tables still match (ΔE2000 < 1). After the owner's review:
+  Kodachrome 1.29 / C* 17.9, Velvia 1.60 / 18.6, Ektachrome 1.18 / 17.6, Provia 1.27 / 16.2,
+  each re-measured to Standard's brightness. Saturation strengthens each slide's colour of
+  light (dusk goes magenta, a warm room orange), as slides do.
 - **Grain and halation defaults** per stock (header `effects`; `StockChoice.applied` sets them
   when a stock is picked, keeps them when it's re-picked; Standard and custom stocks have
   none): finer on 100–160 and slides, more on 800 and 500T; halation 0.3–0.35 on Vision3,

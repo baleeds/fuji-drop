@@ -23,9 +23,14 @@ def test_lean_keeps_grey_luminance_and_tints_it():
     assert out[0] > out[1] > out[2]
 
 
-def test_contrast_and_black_lift_keep_mid_grey():
-    for settings in ({"contrast": 0.3}, {"contrast": -0.3}, {"blackLift": 0.03}, {"saturation": 0.5}):
+def test_lean_lift_and_saturation_keep_mid_grey_and_contrast_its_pivot():
+    for settings in ({"blackLift": 0.03}, {"saturation": 0.5}):
         assert np.allclose(lab.apply(GREY, settings), GREY, atol=1e-6), settings
+    pivot = colour.cctf_encoding(np.full(3, lab.PIVOT), function="sRGB")
+    ends = np.array([[0.0] * 3, [1.0] * 3])
+    for c in (0.3, -0.3):
+        assert np.allclose(lab.apply(pivot, {"contrast": c}), pivot, atol=1e-6)
+        assert np.allclose(lab.apply(ends, {"contrast": c}), ends, atol=1e-6)
     lifted = colour.cctf_decoding(lab.apply(np.zeros(3), {"blackLift": 0.03}), function="sRGB")
     assert np.allclose(lifted, 0.03)
 
