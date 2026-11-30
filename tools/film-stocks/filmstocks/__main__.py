@@ -40,7 +40,7 @@ def spektrafilm_source():
     import spektrafilm
     src = pathlib.Path(spektrafilm.__file__).resolve().parents[2]
     if not (src / "SPEKTRAFILM_LICENSE.txt").exists():
-        sys.exit(f"spektrafilm isn't an editable checkout (found it at {src.parent}); "
+        sys.exit(f"spektrafilm isn't an editable checkout (no SPEKTRAFILM_LICENSE.txt in {src}); "
                  "install it with `pip install --no-deps -e <checkout>` (README)")
     return src
 

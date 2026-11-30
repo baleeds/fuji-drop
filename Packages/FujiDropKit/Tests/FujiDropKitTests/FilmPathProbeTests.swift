@@ -3,15 +3,15 @@ import CoreImage
 import simd
 import XCTest
 
-/// Film-first feasibility probe, not a regression test: is Core Image's RAF decode with Apple's
-/// tone curve off (`boostAmount = 0`, no local tone mapping) linear in scene light?
+/// The film path's RAW decode on the sample RAFs (`docs/FILM-PLAN.md`). Runs on the repo's
+/// samples/*.RAF and FUJIDROP_TEST_RAF; skipped when there are none (so on CI).
 ///
-/// Compares it, one stop of brightness at a time, with the kit's own LibRaw decode (linear by
-/// construction): a linear decode differs from it by one constant factor at every level. Also
-/// checks that +1 EV doubles values, measures the headroom over white, and tabulates Apple's
-/// default render (boost on) against linear, which is the curve a "neutral" stock would copy.
-/// Prints tables; asserts only that something was measured. Runs on the repo's samples/*.RAF
-/// and FUJIDROP_TEST_RAF; skipped when there are none.
+/// - `testDecodeLinearMatchesRawValues`: the M1 gate, `EditRenderer.decodeLinear` against the
+///   raw sensor values.
+/// - `testAppleLinearDecodeMatchesLibRaw`: the planning probe, kept for its tables (prints;
+///   asserts only that something was measured): Core Image with Apple's tone steps off against
+///   the kit's LibRaw decode one stop at a time, +1 EV doubling values, headroom over white,
+///   and Apple's default render (boost on) against linear, the curve the Standard stock copies.
 final class FilmPathProbeTests: XCTestCase {
     static let factor = 8
 
@@ -71,12 +71,15 @@ final class FilmPathProbeTests: XCTestCase {
     }
 
     /// Core Image's decode at `width × height`, lens correction off so it lines up with LibRaw.
-    func apple(_ url: URL, boost: Float?, exposure: Float = 0, localToneMap: Float? = 0,
+    /// `shadowBias` 0 by default, as `decodeLinear` (Core Image's own default, 3, subtracts extra
+    /// black: M1); nil keeps Apple's.
+    func apple(_ url: URL, boost: Float?, exposure: Float = 0, localToneMap: Float? = 0, shadowBias: Float? = 0,
                width w: Int, height h: Int) throws -> Linear {
         guard let f = CIRAWFilter(imageURL: url) else { throw XCTSkip("Core Image can't open \(url.lastPathComponent)") }
         f.isLensCorrectionEnabled = false
         if let boost { f.boostAmount = boost }
         if let localToneMap { f.localToneMapAmount = localToneMap }
+        if let shadowBias { f.shadowBias = shadowBias }
         f.extendedDynamicRangeAmount = 1
         f.exposure = exposure
         f.scaleFactor = 1 / Float(Self.factor)
@@ -131,72 +134,6 @@ final class FilmPathProbeTests: XCTestCase {
         return (k, rows)
     }
 
-    /// As `compare`, but banded by absolute level (stops below LibRaw's sensor saturation = 1.0)
-    /// and with `k` fitted only on well-exposed pixels (1/64…1/4 of saturation, about 250–4000 of
-    /// 16383 on a 14-bit sensor), so the noise floor near black can't bias it.
-    static func compareAbsolute(_ ref: Linear, _ test: Linear) -> (k: Double, rows: [Row]) {
-        var pairs: [(Double, Double)] = []
-        for i in ref.rgb.indices where ref.clipped.isEmpty || !ref.clipped[i] {
-            let a = luma(ref.rgb[i]), b = luma(test.rgb[i])
-            if a > 1e-6, b > 1e-7 { pairs.append((a, b)) }
-        }
-        let well = pairs.filter { $0.0 > 1.0 / 64 && $0.0 < 0.25 }
-        guard well.count >= 30 else { return (.nan, []) }
-        let k = median(well.map { $0.1 / $0.0 })
-        var bins: [Int: [Double]] = [:]
-        for (a, b) in pairs {
-            let stop = Int(log2(a).rounded(.down))
-            guard (-14...0).contains(stop) else { continue }
-            bins[stop, default: []].append(log2(b / (k * a)))
-        }
-        let rows = bins.keys.sorted().compactMap { s -> Row? in
-            guard let v = bins[s], v.count >= 30 else { return nil }
-            return Row(stop: s, count: v.count, deviation: median(v))
-        }
-        return (k, rows)
-    }
-
-    static func absoluteTable(_ title: String, _ result: (k: Double, rows: [Row])) -> String {
-        var s = "  \(title) (scale k = \(String(format: "%.3f", result.k)), fitted on 1/64…1/4 of saturation)\n"
-        s += "    stops below saturation | ~14-bit level | pixels | deviation (stops)\n"
-        for r in result.rows {
-            s += String(format: "    %+5d                  | %8.0f      | %6d | %+.3f\n",
-                        r.stop, 16383 * pow(2, Double(r.stop)), r.count, r.deviation)
-        }
-        return s
-    }
-
-    /// Is the deep-shadow gap a black offset? Fits apple = k·(libraw − c) on green-ish luma over
-    /// 8…2048 of 16383, and reports the fit's residual per band, plus whether Apple's linear
-    /// output keeps values below zero (then an offset could be added back without losing detail).
-    static func offsetFit(_ ref: Linear, _ test: Linear) -> String {
-        var a: [Double] = [], b: [Double] = []
-        for i in ref.rgb.indices where ref.clipped.isEmpty || !ref.clipped[i] {
-            let x = luma(ref.rgb[i]) * 16383
-            if x > 8, x < 2048 { a.append(x); b.append(luma(test.rgb[i]) * 16383) }
-        }
-        guard a.count > 100 else { return "  offset fit: not enough pixels\n" }
-        // Least squares b = p·a + q  →  k = p, c = −q/p.
-        let n = Double(a.count), sa = a.reduce(0, +), sb = b.reduce(0, +)
-        let saa = a.reduce(0) { $0 + $1 * $1 }, sab = zip(a, b).reduce(0) { $0 + $1.0 * $1.1 }
-        let p = (n * sab - sa * sb) / (n * saa - sa * sa), q = (sb - p * sa) / n
-        var s = String(format: "  offset fit apple = k·(libraw − c) over 8…2048: k %.3f, c %.1f of 16383\n", p, -q / p)
-        var bins: [Int: [Double]] = [:]
-        for (x, y) in zip(a, b) {
-            let stop = Int(log2(x).rounded(.down))
-            bins[stop, default: []].append(log2(max(y, 1e-3) / max(p * x + q, 1e-3)))
-        }
-        s += "    level | residual after offset (stops)\n"
-        for k in bins.keys.sorted() where (bins[k]?.count ?? 0) >= 30 {
-            s += String(format: "    %6.0f | %+.3f\n", pow(2, Double(k)), median(bins[k]!))
-        }
-        let channels = test.rgb.flatMap { [$0.x, $0.y, $0.z] }
-        let negatives = channels.filter { $0 < 0 }.count
-        s += String(format: "  Apple boost 0 minimum channel value %.5f, %.2f%% of channel values below 0\n",
-                    Double(channels.min() ?? 0), 100 * Double(negatives) / Double(channels.count))
-        return s
-    }
-
     static func table(_ title: String, _ result: (k: Double, rows: [Row])) -> String {
         var s = "  \(title) (scale k = \(String(format: "%.3f", result.k)))\n"
         s += "    stop vs median | pixels | deviation (stops)\n"
@@ -204,6 +141,79 @@ final class FilmPathProbeTests: XCTestCase {
             s += String(format: "    %+5d          | %6d | %+.3f\n", r.stop, r.count, r.deviation)
         }
         return s
+    }
+
+    /// Film engine M1 gate: `EditRenderer.decodeLinear` is linear in scene light, measured
+    /// against the raw sensor values themselves (`RawTiles`: black subtracted, negatives kept),
+    /// not LibRaw's demosaiced picture, whose different colour matrix and highlight clipping
+    /// move luma by up to 0.6 stop on coloured light. One colour map (3×3, no offset) fitted on
+    /// mid-tones; then in every band from 32 raw levels up, the decode's luminance stays within
+    /// 0.2 stop of the raw values'. Measured: within 0.05 on eight of the nine samples; DSCF3377
+    /// 0.16 in one band (128–255 levels), where Apple's colour rendering shifts one dark,
+    /// strongly coloured area (channels move in opposite directions). With Core Image's default
+    /// `shadowBias` (3) the deep shadows fail by 0.9 stop to several stops.
+    func testDecodeLinearMatchesRawValues() throws {
+        let urls = Self.rafs
+        guard !urls.isEmpty else { throw XCTSkip("No RAFs in samples/ and FUJIDROP_TEST_RAF unset.") }
+        var measured = 0
+        for url in urls {
+            let name = url.lastPathComponent
+            // Files this comparison can't line up are left out, by name: a lens Core Image
+            // corrects (the decode is remapped against the sensor), or a raw layout RawTiles
+            // doesn't read.
+            if CIRAWFilter(imageURL: url)?.isLensCorrectionSupported == true {
+                print("FILM M1 \(name): skipped, Core Image corrects this lens")
+                continue
+            }
+            let raw: RawTiles
+            do { raw = try RawTiles(url) } catch {
+                print("FILM M1 \(name): skipped, raw values unreadable (\(error))")
+                continue
+            }
+            let source = try EditRenderer.Source(url: url)
+            let decoded = try EditRenderer.decodeLinear(source, settings: EditSettings(), scale: 0.5)
+            let m = raw.match(decoded)
+            XCTAssertGreaterThan(m.correlation, 0.98, "\(name): decode doesn't line up with the sensor")
+
+            // Colour map raw → decode (least squares, no offset) on unclipped mid-tones.
+            let unclipped = m.tiles.indices.filter { raw.peak[m.tiles[$0]] < raw.white * 0.9 }
+            let mid = unclipped.filter { (raw.white / 64...raw.white / 4).contains(raw.rgb[m.tiles[$0]].y) }
+            var xtx = simd_double3x3(), xty = simd_double3x3()
+            for i in mid {
+                let x = raw.rgb[m.tiles[i]], y = m.rgb[i]
+                xtx += simd_double3x3(columns: (x * x.x, x * x.y, x * x.z))
+                xty += simd_double3x3(columns: (y * x.x, y * x.y, y * x.z))
+            }
+            let map = xty * xtx.inverse // decode ≈ map · raw
+            XCTAssertGreaterThanOrEqual(mid.count, 1000, "\(name): too few mid-tone tiles to fit the colour map")
+            let finite = [map.columns.0, map.columns.1, map.columns.2].allSatisfy { $0.x.isFinite && $0.y.isFinite && $0.z.isFinite }
+            guard mid.count >= 1000, finite else {
+                XCTFail("\(name): no usable colour map (\(mid.count) mid-tone tiles)")
+                continue
+            }
+
+            var bands: [Int: [Double]] = [:]
+            for i in unclipped {
+                let x = raw.rgb[m.tiles[i]]
+                guard x.y >= 32 else { continue }
+                let p = map * x, a = m.rgb[i]
+                let predicted = SRGB.luma(p.x, p.y, p.z), actual = SRGB.luma(a.x, a.y, a.z)
+                guard predicted > 0, actual > 0 else { continue }
+                bands[Int(log2(x.y)), default: []].append(log2(actual / predicted))
+            }
+            var report = String(format: "FILM M1 %@ (alignment %.4f)\n    raw level | tiles | luminance vs raw (stops)\n", name, m.correlation)
+            let checked = bands.keys.sorted().filter { (bands[$0]?.count ?? 0) >= 30 }
+            XCTAssertFalse(checked.isEmpty, "\(name): no band from 32 raw levels up had 30 tiles")
+            for k in checked {
+                let v = bands[k]!
+                let d = Self.median(v)
+                report += String(format: "    %6d    | %5d | %+.3f\n", 1 << k, v.count, d)
+                XCTAssertLessThanOrEqual(abs(d), 0.2, "\(name): \(1 << k)…\((1 << (k + 1)) - 1) raw levels, \(v.count) tiles")
+            }
+            print(report)
+            measured += 1
+        }
+        if measured == 0 { throw XCTSkip("No sample RAF could be compared with its raw values.") }
     }
 
     func testAppleLinearDecodeMatchesLibRaw() throws {
@@ -215,17 +225,14 @@ final class FilmPathProbeTests: XCTestCase {
             let w = ref.width, h = ref.height
             let linear = try apple(url, boost: 0, width: w, height: h)
             let plusOne = try apple(url, boost: 0, exposure: 1, width: w, height: h)
-            let boosted = try apple(url, boost: 1, width: w, height: h)
-            let defaults = try apple(url, boost: nil, localToneMap: nil, width: w, height: h)
+            let boosted = try apple(url, boost: 1, shadowBias: nil, width: w, height: h)
+            let defaults = try apple(url, boost: nil, localToneMap: nil, shadowBias: nil, width: w, height: h)
             let probe = CIRAWFilter(imageURL: url)
             var report = "FILM PROBE \(url.lastPathComponent) \(w)x\(h) (1/\(Self.factor) size)\n"
             report += String(format: "  defaults: boostAmount %.2f, localToneMapAmount %.2f, lens correction %@\n",
                              probe?.boostAmount ?? .nan, probe?.localToneMapAmount ?? .nan,
                              (probe?.isLensCorrectionEnabled ?? false) ? "on" : "off")
             report += Self.table("Apple boost 0 vs LibRaw (linear if all ≈ 0)", Self.compare(ref, linear))
-            report += Self.absoluteTable("Apple boost 0 vs LibRaw by absolute level", Self.compareAbsolute(ref, linear))
-            report += Self.absoluteTable("Apple boost 1 vs LibRaw by absolute level", Self.compareAbsolute(ref, boosted))
-            report += Self.offsetFit(ref, linear)
             // +1 EV over boost 0, per band: 1.000 everywhere = exposure is a pure multiplier.
             var plus = Linear(width: w, height: h, rgb: linear.rgb)
             plus.clipped = ref.clipped

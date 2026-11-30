@@ -6,7 +6,7 @@ is the first step of an edit. The Light sliders change the light reaching the st
 reshape the stock's own tone curve instead of bending a finished picture. Read
 `docs/HANDOFF.md` and `docs/NOISE-PLAN.md` first.
 
-## Status: M0 done (tooling, stock format, Portra 400 bundled); M1 next
+## Status: M0 and M1 done; M2 next
 
 Proven in Python on the owner's X-T1 RAFs (`samples/`, plus five high-contrast frames kept
 outside the repo) and on CI with Core Image (`FilmPathProbeTests`). The Python is in
@@ -39,7 +39,7 @@ outside the repo) and on CI with Core Image (`FilmPathProbeTests`). The Python i
 | Can a stock be a LUT the phone runs per pixel? | Yes. A log-input 48³ LUT matches the full spektrafilm simulation to ΔE2000 mean 0.14, max 0.57 (33³: 0.26 / 1.09; 64³: 0.08 / 0.49). |
 | Can Light sliders reshape the stock's curve? | Yes, by changing the light before the stock. Exposure walks the stock's curve; Highlights recover sky through its shoulder; Shadows open up through its toe; colour follows tone as on film. |
 | Global or local Highlights/Shadows? | A blend. Pure global either compresses the band it moves or drags the mid-tones (the photo goes flat); pure local keeps mid-tones but looks less natural on shadows. The owner preferred mostly global, more local for highlights (table below). No halos at any mix, including hair against a window and ropes against sky. |
-| Is Core Image's RAF decode linear with Apple's curve off? | Yes (`boostAmount = 0`, `localToneMapAmount = 0`): within ±0.1 stop of LibRaw from ~1/64 of saturation up; exposure is an exact ×2 per stop. A black offset of 34–44 levels (of 16383) near black, which Core Image keeps below zero, so it can be added back (M1). DR200/DR400 files show up to +0.25 stop extra at the bright end, probably Apple's DR handling (M1 checks whether it matters through a stock). |
+| Is Core Image's RAF decode linear with Apple's curve off? | Yes, with `boostAmount`, `localToneMapAmount` **and `shadowBias`** at 0 (M1): within 0.05 stop of the raw sensor values from 32 levels (of 16383) up on eight of nine samples, 0.16 in one coloured band of the ninth; exposure is an exact ×2 per stop. The planning probe's "black offset" was Core Image's default `shadowBias` (3); the DR200/DR400 bright-end slope it saw was LibRaw's luma as the referee, not the decode. |
 | Dark RAFs, DR200/DR400? | Matching the stock's output to the embedded camera JPEG took +0.4 to +2.4 EV through Portra, but that is almost all metadata: minus each frame's DR stops, 6 of 8 frames land within ±0.15 EV of one constant (1.55 EV). So the start is **deterministic: stock constant + DR stops** (M3). |
 | Are stocks distinct? | Through their own papers, with log input, on real photos: yes. The recognisable character still needs a per-stock lab layer (M7). |
 
@@ -59,9 +59,8 @@ black −3.3) +7.4 unprotected, +2.5 uncapped, **+7.4 capped**; interior (−2.9
 ## The pipeline
 
 ```
-RAF ── CIRAWFilter: boostAmount 0, localToneMapAmount 0, white balance, noise reduction,
-       lens correction, extendedDynamicRangeAmount 1                       scene-linear light
-    ── + black offset (per photo)                                                       M1
+RAF ── CIRAWFilter: boostAmount 0, localToneMapAmount 0, shadowBias 0, white balance,
+       noise reduction, lens correction, extendedDynamicRangeAmount 1      scene-linear light  M1
     ── × 2^(baseExposure + Exposure)          film exposure; base = stock constant + DR stops M3
     ── × 2^(tone gain map)                    Highlights, Shadows, masks, people, faces       M4
     ── halation                               on the light reaching the film                  M8
@@ -112,18 +111,27 @@ from the unclipped decode; check the Highlights rows there.
 - Gate: `StockTests` loads the file and reproduces the Python render of a test patch set to ΔE
   < 1.
 
-### M1. Linear decode and black offset
+### M1. Linear decode — done Nov 30
 
-- `EditRenderer.decodeLinear(source:settings:scale:)`: `boostAmount 0`, `localToneMapAmount 0`,
-  otherwise as `decode` (white balance, noise, exposure, headroom).
-- `BlackOffset.measure(source) -> Double`: first check whether the RAF's black-level tags
-  explain the 34–44 levels; if not, fit it from a small `XTransDecoder` decode as the probe
-  does (k·(libraw − c), 8…2048 levels). Measured when an edit opens, stored in
-  `EditSettings.blackOffset` (like `baseExposure`) so later renders need no LibRaw.
-- DR200/DR400 bright-end slope: measure through the stock on the DR files; correct per DR mode
-  only if it shows.
-- Gate: on the sample RAFs, corrected Core Image decode within 0.15 stop of LibRaw from 32
-  levels up (`FilmPathProbeTests` grows an assertion); decode time on the phone unchanged.
+- `EditRenderer.decodeLinear(source:settings:scale:)`: as `decode` (white balance, noise,
+  exposure, headroom) with `boostAmount`, `localToneMapAmount` and `shadowBias` at 0.
+- **No black offset to measure.** The 34–44 levels the planning probe saw are Core Image's
+  default `shadowBias` (3.0 on every sample): it subtracts about 20/48/25 raw levels (R/G/B)
+  beyond the RAF's black level (its tag, 1020–1024). Measured against the raw sensor values
+  (black subtracted, negatives kept, 6×6 X-Trans tiles): LibRaw has no offset, Apple's default
+  decode has that one, and with `shadowBias 0` it's gone. So there's no `BlackOffset`, no
+  `EditSettings.blackOffset` and no LibRaw decode when an edit opens; the decode does no
+  extra work (one filter parameter; not timed on the phone). Noise reduction is already 0 by default on these RAFs, and
+  `boostShadowAmount` does nothing with `boostAmount` 0.
+- DR200/DR400 bright end: within ±0.03 stop of the raw values in the top bands on all DR
+  files (2440 reaches 1 stop below saturation). The probe's +0.25 came from comparing luma
+  with LibRaw, whose colour matrix and highlight clipping differ. No DR correction.
+- Gate (`FilmPathProbeTests.testDecodeLinearMatchesRawValues`, raw values read with LibRaw's
+  unpack via `RawTiles`): luminance within 0.2 stop of the raw values in every band from 32
+  levels up. Measured: within 0.05 on eight samples; DSCF3377 0.16 at 128–255 levels, where
+  Apple's colour rendering shifts one dark, strongly coloured area (channels move in opposite
+  directions). The owner set 0.2 (plan said 0.15 against LibRaw, a referee that differs by up
+  to 0.6 stop on coloured light). Default `shadowBias` fails it by 0.9 stop to several stops.
 
 ### M2. Stock render path and the Standard stock
 
@@ -131,9 +139,12 @@ from the unclipped decode; check the Highlights rows there.
   `StockLibrary` (bundled stocks, loaded once).
 - `EditRenderer.filmFinish(decoded:settings:analysis:masks:)`: the pipeline above, first with
   only exposure → log → stock → paper levels → existing post steps. `finish` dispatches on the
-  edit's pipeline.
+  edit's pipeline, and so does the decode: one `decode` that picks `decodeLinear` for film
+  edits, so `EditAnalysis` and `EditMasks` (which decode for themselves) always measure the
+  same decode the render uses.
 - **Standard stock**: today's look as a stock. Bake it from paired decodes of the sample RAFs
-  (`boostAmount` 1 vs 0, same everything else): fit the 3D mapping log-linear → Apple display
+  (Apple's default render vs `decodeLinear`: `boostAmount` 1 vs 0 and `shadowBias` 3 vs 0,
+  same everything else): fit the 3D mapping log-linear → Apple display
   in the stock format. It is the no-film choice and the reference that old edits are checked
   against.
 - **Intensity**: mixes the chosen stock with Standard per pixel (both take the same input,
@@ -208,7 +219,7 @@ frame's DR stops.**
 
 ### M6. Saving, versions, migration
 
-- `EditSettings` version 9: `stock` (id), `stockAmount`, `blackOffset`, `shadowsLocal`,
+- `EditSettings` version 9: `stock` (id), `stockAmount`, `shadowsLocal`,
   `highlightsLocal`, `contrast`. One pipeline: version 8 and older edits decode into version 9
   (keeping crop, straighten, white balance, noise, masks; tone sliders and looks reset) and
   open on Standard. Their renders in Photos are untouched until re-saved. Delete the old path
@@ -252,7 +263,7 @@ frame's DR stops.**
 - Grain from the stock's density: two-table bake (film → density, density → print/scan) with
   grain between them; per-stock grain size.
 - Noise-aware black protection: protect near-black a little more where the sensor level is
-  near its noise floor (high ISO, DR400), using the black-offset fit's noise estimate.
+  near its noise floor (high ISO, DR400), from a noise estimate per ISO and DR mode.
 
 ### M9. Settle
 
@@ -298,7 +309,7 @@ scopes (they read the output); saving to Photos; vignette (after the crop, as no
 | Highlights, Shadows, Whites, Blacks | Bent `ToneCurve` and the local gain after Apple's curve | M4 |
 | Smart Contrast | A histogram curve on the displayed tones | Off in the film path; Contrast + the stock cover it. Revisit as a log-domain version if missed. |
 | Mask Contrast (and people Contrast) | Uses each region's tones from the fixed decode, mapped through `ToneCurve` and `s.exposure` (`EditRenderer.tone`) | Region tones in stops of the linear decode; contrast = stops × (1 + c) around the region's mid-tone, before the stock |
-| Merged DNGs (Merge: HDR, bursts) | Linear DNGs from our own writer, wider range | Same path with `boostAmount 0`; no black offset (LibRaw already removed it); the 14-stop log range fits merged HDR well. Needs its own test. |
+| Merged DNGs (Merge: HDR, bursts) | Linear DNGs from our own writer, wider range | Same path (`decodeLinear`: boost, local tone mapping and `shadowBias` all 0; our DNGs are already black-subtracted, so the default `shadowBias` would take black off twice); the 14-stop log range fits merged HDR well. Needs its own test. |
 
 **Outside the editor (decided, M6):** unedited-save JPEGs move to the Standard stock and the
 deterministic starting exposure; Library and import thumbnails stay on the camera's embedded

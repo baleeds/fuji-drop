@@ -40,7 +40,8 @@ let package = Package(
         ),
         .testTarget(
             name: "FujiDropKitTests",
-            dependencies: ["FujiDropKit"],
+            // CLibRaw: raw sensor values as the reference for decode tests (RawTiles).
+            dependencies: ["FujiDropKit", "CLibRaw"],
             resources: [.copy("Fixtures")]
         ),
     ],

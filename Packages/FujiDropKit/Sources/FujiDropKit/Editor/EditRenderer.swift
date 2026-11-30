@@ -85,6 +85,14 @@ extension EditRenderer {
 
     /// Step 1: the RAW decode at `scale` (1 = full resolution).
     public static func decode(_ source: Source, settings: EditSettings, scale: Double = 1) throws -> CIImage {
+        let f = try rawFilter(source, settings: settings, scale: scale)
+        guard let image = f.outputImage else { throw RenderError.cannotDecode(source.url.lastPathComponent) }
+        return image
+    }
+
+    /// `CIRAWFilter` for `source` with the edit's exposure, white balance and noise reduction,
+    /// highlight headroom kept, at `scale`.
+    private static func rawFilter(_ source: Source, settings: EditSettings, scale: Double) throws -> CIRAWFilter {
         guard let f = CIRAWFilter(imageURL: source.url) else { throw RenderError.cannotDecode(source.url.lastPathComponent) }
         f.scaleFactor = Float(min(1, max(scale, 0.01)))
         f.extendedDynamicRangeAmount = 1
@@ -92,6 +100,24 @@ extension EditRenderer {
         f.neutralTemperature = Float(settings.temperature ?? source.asShotTemperature)
         f.neutralTint = Float(settings.tint ?? source.asShotTint)
         if let n = settings.noise { f.apply(n) }
+        return f
+    }
+
+    /// The film engine's RAW decode (`docs/FILM-PLAN.md`): scene-linear light, as `decode`
+    /// (white balance, noise reduction, exposure, headroom) but with every Apple tone step off,
+    /// so the film stock does all the tone mapping:
+    /// - `boostAmount 0`: no global tone curve;
+    /// - `localToneMapAmount 0`: no local tone mapping;
+    /// - `shadowBias 0`: no extra black subtracted. Core Image's default (3 on X-T1 RAFs)
+    ///   removes about 20/48/25 raw levels (R/G/B) beyond the RAF's black level, which darkens
+    ///   the deepest shadows by up to several stops; at 0 the decode matches the raw values
+    ///   (black level subtracted) to within ~0.05 stop down to 8 levels of 16383.
+    /// Values below zero (sensor noise around black) are kept.
+    public static func decodeLinear(_ source: Source, settings: EditSettings, scale: Double = 1) throws -> CIImage {
+        let f = try rawFilter(source, settings: settings, scale: scale)
+        f.boostAmount = 0
+        f.localToneMapAmount = 0
+        f.shadowBias = 0
         guard let image = f.outputImage else { throw RenderError.cannotDecode(source.url.lastPathComponent) }
         return image
     }

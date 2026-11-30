@@ -40,6 +40,8 @@ def read(path):
         raise ValueError(f"{path}: not a stock file")
     (length,) = struct.unpack("<I", blob[4:8])
     header = json.loads(blob[8:8 + length])
+    if not 1 <= header.get("format", 0) <= FORMAT:
+        raise ValueError(f"{path}: stock format {header.get('format')}, this tool reads 1…{FORMAT}")
     n = header["size"]
     table = np.frombuffer(blob[8 + length:], dtype="<f2")
     if table.size != n ** 3 * 3:

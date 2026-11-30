@@ -31,3 +31,9 @@ def test_stock_file_round_trip(tmp_path):
     header, back = stockfile.read(tmp_path / "t.stock")
     assert header["size"] == 4 and header["format"] == stockfile.FORMAT
     assert np.abs(back - table).max() < 1e-3  # half floats
+
+
+def test_stock_file_refuses_newer_format(tmp_path):
+    stockfile.write(tmp_path / "t.stock", {"id": "t", "format": stockfile.FORMAT + 1}, np.zeros((2, 2, 2, 3)))
+    with pytest.raises(ValueError, match="format"):
+        stockfile.read(tmp_path / "t.stock")
