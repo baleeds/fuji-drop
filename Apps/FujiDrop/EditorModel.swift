@@ -208,6 +208,47 @@ final class EditorModel: ObservableObject {
         }
     }
 
+    // MARK: Auto
+
+    /// Auto is working out its values (`AutoAdjust`, `docs/AUTO-PLAN.md`).
+    @Published private(set) var autoRunning = false
+    /// The edit before the last Auto and what Auto made of it: while the settings are still
+    /// Auto's, the button undoes it; once anything changes, it solves again.
+    private var autoUndo: (before: EditSettings, after: EditSettings)?
+    var canUndoAuto: Bool { autoUndo?.after == settings }
+
+    /// Auto, or Undo Auto right after it.
+    func auto() {
+        if let undo = autoUndo, undo.after == settings {
+            settings = undo.before
+            autoUndo = nil
+            return
+        }
+        guard !autoRunning, phase == .ready, let source else { return }
+        autoRunning = true
+        let before = settings, name = self.name
+        Task {
+            let t0 = Date()
+            let solved = await Background.raw { Result { try AutoAdjust.solve(source, settings: before) } }
+            autoRunning = false
+            let seconds = Date().timeIntervalSince(t0)
+            switch solved {
+            case .success(let result):
+                // A slider moved while Auto worked: keep the change rather than overwrite it.
+                guard settings == before else {
+                    log(String(format: "Edit %@: Auto (%.2f s) not applied: the edit changed meanwhile", name, seconds))
+                    return
+                }
+                settings = result.settings
+                autoUndo = (before, result.settings)
+                log(String(format: "Edit %@: Auto in %.2f s: %@", name, seconds, result.notes.joined(separator: "; ")))
+            case .failure(let error):
+                message = "Auto didn't work on this photo."
+                log("Edit \(name): Auto failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
     // MARK: Film
 
     /// Imported `.cube` tables: custom stocks.

@@ -214,6 +214,7 @@ private struct ToolPanel: View {
             VStack(spacing: 2) {
                 switch model.tool {
                 case .light:
+                    AutoButton(model: model)
                     // Tone changes the light reaching the stock (FilmLight).
                     EditSlider("Exposure", value: $model.settings.exposure, range: -3...3, format: "%+.2f EV", model: model)
                     EditSlider("Contrast", value: $model.settings.contrast, model: model)
@@ -244,6 +245,30 @@ private struct ToolPanel: View {
             .padding(.horizontal, 16)
         }
         .scrollIndicators(.hidden)
+    }
+}
+
+/// Auto (`AutoAdjust`): sets Exposure, Highlights, Shadows and Vibrance for the photo; right
+/// after, the same button undoes it.
+private struct AutoButton: View {
+    @ObservedObject var model: EditorModel
+
+    var body: some View {
+        HStack {
+            Button { model.auto() } label: {
+                if model.autoRunning {
+                    HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Auto…") }
+                } else if model.canUndoAuto {
+                    Label("Undo Auto", systemImage: "arrow.uturn.backward")
+                } else {
+                    Label("Auto", systemImage: "wand.and.stars")
+                }
+            }
+            .buttonStyle(.bordered)
+            .disabled(model.autoRunning || model.phase != .ready)
+            Spacer()
+        }
+        .padding(.vertical, 6)
     }
 }
 
