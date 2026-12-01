@@ -395,6 +395,18 @@ public struct EditSettings: Codable, Equatable, Sendable {
         return try encoder.encode(s)
     }
 
+    /// How Keepers' edits are stored in Photos (`PHAdjustmentData`). Fixed (not the bundle ID,
+    /// which differs per developer account) so edits stay readable.
+    public static let photosFormat = (identifier: "fujidrop.keepers.edit", version: "1")
+
+    /// `decode`, only for an edit made on the film engine (stocks, Light before the stock):
+    /// earlier edits open on Standard with their tone sliders reset, so weren't made on it.
+    /// Auto's ground truth (`docs/AUTO-PLAN.md`) takes only these.
+    public static func decodeFilmEdit(_ data: Data) -> EditSettings? {
+        guard let s = try? JSONDecoder().decode(EditSettings.self, from: data), s.version >= filmVersion else { return nil }
+        return decode(data)
+    }
+
     /// Nil when the data isn't ours or comes from a newer app (a newer version, or a stock this
     /// app doesn't have). Earlier versions open as the current one; those before the film engine
     /// (version 9) on Standard (the type's notes).

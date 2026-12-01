@@ -1,0 +1,64 @@
+import Foundation
+@testable import FujiDropKit
+
+/// The owner's own Keepers edits, as ground truth for Auto (`docs/AUTO-PLAN.md`, Testing).
+///
+/// Beside a RAF in `samples/` (or `samples/edits/`), either:
+/// - `<name>.AAE`: the sidecar Photos writes when the original is exported with its edit
+///   (Photos on the Mac: File › Export › Export Unmodified Original; on the phone: Share › Save
+///   to Files with Options › All Photos Data). A property list holding the adjustment data.
+/// - `<name>.json`: the edit's `EditSettings` JSON as is.
+///
+/// Only edits made on the film engine count (`EditSettings.decodeFilmEdit`: earlier ones open
+/// on Standard but weren't made on it), and only if they change something Auto sets.
+/// Developer › Export edits for Auto in the app writes both files for every Neutral edit
+/// (`PhotoEditor.exportEdits`).
+enum AutoReference {
+    /// The owner's edit of `raf`, if a sidecar is there and holds a Keepers edit.
+    static func edit(for raf: URL) -> EditSettings? {
+        let folder = raf.deletingLastPathComponent()
+        let stem = raf.deletingPathExtension().lastPathComponent.lowercased()
+        guard let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else {
+            return nil
+        }
+        let mine = files.filter { $0.deletingPathExtension().lastPathComponent.lowercased() == stem }
+        func file(_ ext: String) -> Data? {
+            mine.first { $0.pathExtension.lowercased() == ext }.flatMap { try? Data(contentsOf: $0) }
+        }
+        guard let s = file("aae").flatMap(settings(fromAAE:)) ?? file("json").flatMap(EditSettings.decodeFilmEdit),
+              AutoAdjust.Values(s) != AutoAdjust.Values() else { return nil }
+        return s
+    }
+
+    /// Settings from an AAE sidecar, nil when it isn't a Keepers edit.
+    static func settings(fromAAE data: Data) -> EditSettings? {
+        guard let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              plist["adjustmentFormatIdentifier"] as? String == EditSettings.photosFormat.identifier,
+              plist["adjustmentFormatVersion"] as? String == EditSettings.photosFormat.version,
+              let adjustment = plist["adjustmentData"] as? Data else { return nil }
+        return EditSettings.decodeFilmEdit(adjustment)
+    }
+
+    /// RAFs to sheet: `samples/*.RAF` and `samples/edits/*.RAF` (with FUJIDROP_SAMPLES=1), plus
+    /// FUJIDROP_TEST_RAF.
+    static var rafs: [URL] {
+        let edits = ProcessInfo.processInfo.environment["FUJIDROP_SAMPLES"] == "1" ? FilmPathProbeTests.rafs(in: "samples/edits") : []
+        return FilmPathProbeTests.rafs + edits
+    }
+
+    /// How far `values` are from the owner's, per value: exposure in EV (on top of the frame's
+    /// starting exposure, so an edit re-based elsewhere still compares), temperature in mireds,
+    /// tint in units, the sliders ×100.
+    static func errors(_ values: AutoAdjust.Values, of auto: EditSettings, against owner: EditSettings,
+                       source: EditRenderer.Source) -> [String: Double] {
+        func mireds(_ k: Double?) -> Double { 1e6 / (k ?? source.asShotTemperature) }
+        return [
+            "exposure": abs((auto.baseExposure + values.exposure) - (owner.baseExposure + owner.exposure)),
+            "temperature": abs(mireds(values.temperature) - mireds(owner.temperature)),
+            "tint": abs((values.tint ?? source.asShotTint) - (owner.tint ?? source.asShotTint)),
+            "highlights": abs(values.highlights - owner.highlights) * 100,
+            "shadows": abs(values.shadows - owner.shadows) * 100,
+            "vibrance": abs(values.vibrance - owner.vibrance) * 100,
+        ]
+    }
+}

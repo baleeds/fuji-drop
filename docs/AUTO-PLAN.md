@@ -1,0 +1,363 @@
+# Auto
+
+Written Dec 1, 2026. An **Auto** that sets the editor's own sliders for a photo (Exposure,
+Highlights, Shadows, white balance, Vibrance) so it opens looking finished, with every value
+still visible and adjustable.
+
+**The goal** is auto adjustment as good as the iPhone camera's: aware of what's in the frame,
+with the masked regions (people, sky, greenery, …) each enhanced on their own. Read
+`docs/FILM-PLAN.md` first: Auto works on top of the film engine.
+
+## Status: A0 and A1 done Dec 1 (A1 on the Mac only); A2 (the button) next
+
+Plan revised Dec 1 after the owner's first 17 edits on Neutral and their notes on them
+("What the owner's edits say", below): Auto now covers the masks, faces and straightening
+too, from a recipe the edits show is consistent, and solves on Neutral only.
+
+## Decisions
+
+| Topic | Decision |
+| --- | --- |
+| What Auto is | A **solver that writes slider values**, not a render step. The sliders show what Auto chose; touching one just changes that value. Nothing new to save: an Auto edit is an ordinary edit, so no `EditSettings` version bump and nothing changes for an app that opens it. |
+| Where | **One Auto button** for the whole photo (owner), which sets the groups together because they interact (white balance moves luminance; exposure moves what Highlights has to recover). No per-group Auto. |
+| Undo | Auto is one undoable step; tapping it again re-solves from the current stock (useful after changing stock). Reset still clears to the unedited start. |
+| New edits | **A tap for now** (owner). New edits open as now (stock constant + DR stops). Auto on open and for unedited saves (`SaveQueue`) is decided later, on how good it gets. |
+| Mood | **Keep it** (owner): tungsten interiors, candlelight, sunset and blue hour keep their colour of light; Auto removes casts that are mistakes, not ones that are the scene. |
+| Portraits | White balance by **the owner's method**: set by eye, then put skin on the vectorscope's skin-tone line (below). |
+| Stocks | Auto **solves on Neutral** and the same values go on any stock. The goal (owner): a neutral edit on Neutral, then a stylised stock, should need no more slider changes; the stock just does its job. Where a stock makes you want to correct it, the stock is retuned, not Auto (A7). The owner counters a stock's contrast rather than going with it. |
+| Scope | Beyond the global sliders: **masks, faces and straightening** (owner's notes), each from the recipe the owner's edits show (A4, A5). |
+| Conservative | Every correction has a **dead band** (leave alone what's already in range) and a **cap**. Auto should rarely make a good photo worse; under-correcting is the safe failure. |
+| Intent | Low-key and high-key scenes (stage, night, snow, backlit silhouettes) are kept as they are, not pulled to mid-grey. |
+| Locality | Pushing Highlights or Shadows further should **raise its local share** with it (owner). Becomes core slider behaviour, not just Auto's: the Local sliders get hidden and the share follows the slider (A3). |
+
+## What the owner's edits say
+
+17 Neutral edits made on the film engine (Dec 1, `samples/edits/`, exported with Developer ›
+Export edits for Auto), and the owner's notes on making them.
+
+| Control | The owner's edits | Note |
+| --- | --- | --- |
+| Exposure | Median **+0.49 EV** over the start; −0.63 to **+1.80**; 14 of 17 brighter | "Sometimes more than 1.25 stops." The start runs about half a stop dark for the owner's taste. |
+| Exposure on people | DSCF4489 (girl by the fire): **−0.63** | "Keep her skin at or below 80 luma rather than expose the fire correctly." Skin is a ceiling on exposure. |
+| Highlights | Median **−0.19**, all 17 lowered; up to −0.56 | "Bright sunny days need stronger highlight and shadow adjustments." |
+| Shadows | Median **+0.20**; up to +0.57 | Same. Even on Neutral the owner softens both ends a little. |
+| Local share | Default on most; raised with the strongest pushes (Shadows 0.43 → local 0.44; Highlights −0.47 → 0.55) | "When pushing further, it helps to also increase the locality." |
+| Vibrance | +0.04 to +0.08 | "Neutral lacks colour. I settled on 6 vibrance." |
+| White balance | Left as shot on 8; on the rest **warmer**, by 100–750 K; tint rarely moved | "A lot of the white balance was good." |
+| Faces (8 portraits) | Skin smoothing **0.20**, Eyes **0.29**, Teeth **0.36**, Lips **0.05**, Skin Warmth **+0.07** (medians; tight spread) | "People should get a standard set." |
+| Subject (10) | Exposure **+0.09**, Clarity **+0.04**, Contrast +0.03 | "Brighten and clarify the subject." |
+| Sky (6) | Contrast **+0.16**, Saturation **+0.11**, Dehaze **+0.05**; once Exposure −0.52 | "Sky needs contrast, dehaze, saturation." |
+| Mountains (4) | Dehaze **+0.08** | "Mountains need dehaze." |
+| Straighten | 4 of 17 (−3.3° to +4.3°); 5 cropped | "Straightening is useful." |
+
+## Inputs it already has
+
+- **Linear decode** (`EditRenderer.decodeLinear`) and `EditAnalysis` (1500 px decode, 512 px base
+  layer, `blackStops`), measured with the edit's white balance and exposure.
+- **The stock's CPU model**: `FilmStock.render(linear:exposure:contrast:)`, the reference for the
+  GPU path. Lets Auto predict the output for candidate settings without rendering images.
+- **Metadata**: DR mode (0 / 1 / 2 stops), ISO, as-shot temperature and tint (`Source`), the
+  camera's WhiteBalance mode (`FujiMakerNote` 0x1002: auto, daylight, shade, incandescent…).
+- **Faces** (`Faces`, Vision) cheaply; people and scene masks (`EditMasks`) are slower, found only
+  in the Masks tool today.
+- **White-balance solver**: `EditRenderer.neutralWhiteBalance` turns "make this colour neutral"
+  into temperature and tint (Broyden on the decode). Auto WB only has to find the colour.
+
+## How each part works
+
+All measured on a small linear decode (~256 px long edge, same white balance and exposure as the
+edit), predicted through the stock per pixel on the CPU. A few hundred thousand stock lookups per
+solve: well under a second. Order: white balance → exposure → highlights/shadows → vibrance, then
+one more exposure/highlights/shadows pass because they interact.
+
+### White balance
+
+The camera's as-shot white balance is the starting point; Auto moves it only when it's confident
+the camera got it wrong. The owner kept as-shot on about half their edits and otherwise warmed
+it (100–750 K, never cooler): Auto's scene estimate leans the same way.
+
+1. **Estimate the light's colour** in linear camera RGB with two classical estimators, each
+   ignoring clipped pixels (any channel over 95 % of white) and near-black ones:
+   - **Grey-edge** (1st order, p = 6): mean gradient colour. Robust on textured scenes.
+   - **Bright neutrals**: the brightest few percent of low-chroma pixels.
+   Where they agree, use the mean; where they don't, confidence drops.
+2. **Exclude what isn't neutral** when it's known: faces (skin pulls grey-world warm), and later
+   sky and greenery from the scene masks if they've been found.
+3. **Constrain to the daylight/tungsten locus**: project the estimate onto the Planckian locus
+   (tint near 0); large off-locus tints (fluorescent green, LED magenta) are allowed only with
+   high confidence.
+4. **Keep the mood** (decided): move from as-shot toward the estimate by a share that depends
+   on colour temperature: full correction near daylight, keep about a third of a warm cast
+   below ~3500 K (tungsten interiors and candlelight look wrong fully neutral), keep sunset and
+   blue hour (warm sky + low light) mostly as shot. The shares are starting points for the
+   owner's review on the new frame set. A dead band of ~150 K / 5 tint: inside it, keep
+   as-shot.
+5. Camera WB mode a hint: if the photographer set a preset (not Auto), trust it more (wider dead
+   band).
+
+#### Portraits: the skin-tone line
+
+How the owner does it by hand: white balance by eye first (steps 1–5 are that), then on the
+vectorscope (`Scopes`: Rec.709 CbCr of the displayed picture, skin-tone line at 123° from +Cb)
+put the people's skin on the line: **the edge of the skin pixels on the yellow side (the left
+of the line as the scope is drawn) on or just over the line, the bulk just to the red side (the
+right).** Auto does the same, measured where the owner looks: on the output through the stock,
+so the stock's own lean is included.
+
+1. **Which pixels are skin**: the face models' skin (`FaceParts`, cheeks and forehead), widened
+   to heads and necks as `EditMasks` does, not the hue-based skin mask used without faces:
+   that one picks pixels *because* they're near the line, which would make the measurement
+   circular. Only faces big enough to measure (as for closed eyes, ~75 px); excluding
+   highlights (L* > 90), deep shadow, and the eyes, brows and lips.
+2. **Measure hue angles** of those pixels in CbCr, weighted by chroma (near-neutral pixels have
+   a meaningless angle). Take the edge as a high percentile toward yellow (~95th) and the bulk
+   as the median.
+3. **Target**: edge at 123° to ~126° (on or just over), median a few degrees to the red side.
+   The exact offsets come from the owner's portraits (their edits put numbers on "just").
+4. **Solve** temperature and tint: hue on the skin is one constraint, so take the smallest move
+   from the scene estimate (steps 1–5) that meets it, in mireds and tint. Temperature mostly
+   moves skin along yellow–blue, tint along magenta–green; both rotate its hue.
+5. **Several people**: the largest faces dominate; if their hues disagree by a lot (different
+   light on each), weight to the main subject and move less. Skin of every complexion sits
+   near the same line (that's why it works), so it isn't adjusted per person.
+6. **Keep the mood still applies**: under tungsten or at sunset, skin isn't forced onto the
+   line; the correction toward it is shared as in step 4.
+7. **Interaction with masks**: Skin Warmth / Hue in the Masks tool stay for the owner; Auto
+   moves the global white balance only (per-region skin is A6).
+
+Gate: on the owner's portraits, Auto's skin edge and median within a few degrees of the
+owner's, and temperature/tint closer to the owner's than the scene estimate alone.
+
+**Later, if the classical estimators aren't good enough**: a small learned illuminant estimator
+(FFCC-style, trained on public datasets such as NUS/Cube+ and the owner's own corrected
+photos). Not first: it needs X-T1 sensor calibration and a training set.
+
+### Exposure
+
+The unedited start (stock constant + DR stops) already matches the camera JPEG's brightness to
+±0.15 EV on most frames, so Auto Exposure is a **correction**, not a meter.
+
+- **What to meter**: a weighted mean of output L* (through the stock): faces count most (as
+  the camera does in face detection), then a centre-weighted, saliency-weighted mean of the
+  rest. Large clipped areas and the sky (when known) count less.
+- **Target**: L* ~50 for the metered area, with a **dead band** of about ±0.3 EV. Tuned on the
+  owner's edits, which run about half a stop brighter than the start.
+- **Skin ceiling** (owner): the bright end of the face skin (95th percentile of the face
+  models' skin, widened to heads and necks; Rec.709 luma of the output, 0–100 as the waveform
+  shows it) is held under a ceiling that depends on the light. When that conflicts with the
+  rest of the frame (a fire, a window behind), the skin wins: DSCF4489 is the test.
+
+  | Light | Ceiling (light skin) | From |
+  | --- | --- | --- |
+  | Bright, contrasty sun | **none**: a blown skin highlight is fine without HDR | owner; DSCF0765 (beach) faces reach 93–99 |
+  | Golden hour | 80 | owner; DSCF2828 at 82 |
+  | Shade | 80 or a touch lower | owner; DSCF4489 (fire) 81, DSCF4840 80–81 |
+  | Indoor | 70–80 (a band: a floor too) | owner; not yet measured (DSCF4431's main face isn't found) |
+
+  In sun the ceiling is lifted, not turned into a target: the owner still left DSCF4887 (pool)
+  and DSCF0659's lighter-skinned child at 80–81. Measured by `SkinLumaProbeTests` (writes
+  `build/auto-sheets/skin-luma.json`): wherever the light isn't harsh sun, the owner's p95
+  lands at **75–82** on light skin, remarkably consistent.
+
+  **The light** is classified from what's cheap: scene brightness from EXIF (EV100 =
+  log2(N²/t) − log2(ISO/100), less the DR stops the camera held back), the scene's range in
+  stops, and the as-shot colour temperature (golden hour reads warm). EV alone overlaps: the
+  sunny beach (DSCF0765) works out at EV 10.4 and open shade (DSCF4840) at 11.0, so the range is
+  what separates them.
+
+  **Complexion**: 80 is for light skin. Darker skin sits lower and shouldn't be pushed up to it
+  (the mixed-race child: about 70 by the owner's eye, 54 measured in DSCF0659's sun and shade).
+  Auto applies the ceiling to the **lightest face** in the frame and never raises exposure to
+  bring a face up to it; per-person adjustment of each face is the per-person mask's job later.
+  Faces the models miss (DSCF0934, the kid climbing, face turned away) set no ceiling.
+- **Keep intent**: classify the frame as low-key, normal or high-key from its histogram shape
+  (how much of the frame is near black or near white, and how much of the mid-tones is
+  empty). Low-key and high-key frames get a shifted target and a smaller cap.
+- **Cap**: ±2.5 EV from the start (±1 for low/high-key): the owner went to +1.80.
+
+### Highlights and shadows
+
+Solved in the stock's output, after Exposure:
+
+- **Highlights**: if more than ~0.5 % of the frame (on the base layer, so a specular glint
+  doesn't count) sits in the stock's shoulder (output L* > ~96, or within a stop of the stock's
+  clip), lower Highlights until the 99.5th percentile of the base layer reaches L* ~94. Never
+  raised by Auto.
+- **Shadows**: if a meaningful area (> ~10 % of the frame) sits between protected black and
+  L* ~20, raise Shadows until that band's median reaches L* ~25. Frames with a clear black
+  (low-key, stage) are left alone, as Black protection already respects them.
+- **Effective ISO** limits Shadows: high-ISO and DR400 frames (`NoiseTuning`'s effective ISO)
+  get less lift, so Auto doesn't uncover noise the owner then has to fix.
+- Exposure is re-solved once after, as lifting shadows and lowering highlights move the metered
+  mean.
+- **Sunny days push harder** (owner): the scene's range (base layer's 99.5th to 2nd
+  percentile, in stops) drives how far each goes, so a wide-range sunny frame gets more than a
+  soft one. With targets set in the output, that mostly falls out; tuned on the owner's edits.
+- **Local share** follows each slider's strength (A3), so Auto sets only the two sliders.
+- Caps: Highlights −70, Shadows +60. Whites, Blacks, Contrast are **not** touched: the stock
+  owns contrast; changing it would fight the stock the owner picked.
+
+### Saturation (Vibrance)
+
+Auto uses **Vibrance** (protects already-saturated colour), not Saturation.
+
+- **+6 to start** (owner: Neutral lacks colour). Whether Neutral itself should carry more
+  colour instead is part of the stock retune (A7); until then Auto adds it.
+- Then adjusted from C* (CIELAB chroma) of the output, faces and near-neutral pixels excluded:
+  flat light (overcast, haze) up to +25; already-garish down to 0.
+- Solved on Neutral, like everything else (A7 keeps the stocks from needing their own).
+
+### Faces, subject and scene masks
+
+The owner's edits apply nearly the same recipe wherever the region is found (table above), so
+Auto starts from that recipe and scales it, rather than solving each from scratch:
+
+| Region | Auto sets (owner's median) | Scaled by |
+| --- | --- | --- |
+| Faces | Skin 0.20, Eyes 0.29, Teeth 0.36, Lips 0.05; Skin Warmth +0.07 | Face size (small faces less, as for closed eyes) |
+| Subject | Exposure +0.09, Clarity +0.04, Contrast +0.03 | How dark the subject sits against the frame (brighten more when darker) |
+| Sky | Contrast +0.16, Saturation +0.11, Dehaze +0.05; Exposure down when bright | Haze and how close to clipping it is |
+| Mountains | Dehaze +0.08 | Haze (the dark-channel map) |
+| Greenery | Saturation small, if dull | C* |
+
+Needs masks found when Auto runs (today only when the Masks tool opens): Auto finds them, a
+few seconds on the phone, behind a progress state. Global first, then regions, since the
+regions are judged on the globally corrected picture.
+
+### Straightening
+
+Vision's horizon detection (`VNDetectHorizonRequest`) on the preview; apply when it's
+confident and the angle is within ±5° (the owner's were −3.3° to +4.3°), else leave it. The
+editor's crop for straighten stays as it is. Later: vertical lines (buildings) as a second
+cue.
+
+### Bad light (the real gap)
+
+The owner's edits so far are of photos in decent light; that's where they shoot. The gap
+between the X-T1 and an iPhone is **bad light**: harsh midday sun on faces, backlit people
+against a bright sky, half-sun/half-shade faces. There the iPhone makes a usable photo and the
+camera's RAF is often a throwaway. Making something useful of bad light is the point of Auto.
+
+What the iPhone does there, and the single-RAF equivalent:
+
+| iPhone | Keepers, from one RAF |
+| --- | --- |
+| Never lets a face blow; lifts the face's shadow side (a virtual fill light, local tone mapping on the face) | Strong, more local Shadows/Highlights (A3's coupling); People exposure; a **face fill** tool if those aren't enough (new) |
+| Sky and subject toned apart | Sky mask pulled down, subject lifted (A5) |
+| Several frames merged for range | One frame: the RAF's ~2 stops of headroom (more at DR400); Keepers' bracket merge when the photographer bracketed |
+
+So in bad light Auto goes much further than the owner's good-light averages (−0.2 / +0.2):
+the Highlights/Shadows solve scales with the scene's range, and the skin ceiling's "sun may
+blow" relaxation applies only to good sunny scenes, never to rescuing a face.
+
+**Data needed**: 10–15 bad-light throwaways, edited by the owner as far toward usable as
+Keepers allows, with a note where the tools ran out ("wanted to lift just the shadow side of
+her face"). Those notes decide the next tools.
+
+### Light classification (spikes, Dec 1)
+
+- **Scene light**: MobileCLIP2-S2, zero-shot on the whole frame (`tools/scene-light/probe.py`,
+  the owner's labels in `labels.txt`): **21 of 26**; S0 18–19. Misses are mixed light (the
+  beach at a low sun with people in each other's shade; the pool, a sunny day with the kids in
+  shade). Crops around the faces did worse (4 of 8 vs 6 of 8): the model needs the context.
+  ~0.8 s per photo on the Mac's CPU (S2); not yet converted to Core ML.
+- **Content**: Vision's classifier gives fire, snow, indoor, pool, beach reliably (no light).
+- **Sun on a face** (`FaceLightProbeTests`, the owner's labels in `faces.txt`): only the shadow
+  side's blueness separates it (sun leaves shadows to the blue sky): **30 of 34** at ≥ +0.19.
+  Lit-to-shadow ratio, edge hardness and face-vs-scene don't beat chance (soft directional
+  light, like the grandma in the cart or the girl by the fire, is as directional as sun). Fails
+  on front-lit faces (no shadow side) and mixed light. All 9 sunlit faces are from two photos:
+  not to be trusted yet.
+- **Rule until there's more**: the skin ceiling holds unless the scene reads as sun *and* the
+  face shows sun-type blueness; unsure means the ceiling holds (a sunlit face a touch dark is
+  the safe failure).
+
+## Testing
+
+- **Contact sheets**: an `AutoSheetTests` like `StockSheetTests`: every sample as opened, and
+  with Auto, side by side with the camera JPEG, into `build/auto-sheets/`. This is the main way
+  to review it.
+- **More frames**: nine samples aren't enough for white balance. Needed: tungsten interiors,
+  shade, mixed light, sunset, snow/high-key, stage/low-key, backlit faces, overcast landscape.
+  The five high-contrast frames outside the repo help; the owner's card has more.
+- **The owner's own edits as ground truth**: edits saved to Photos carry their settings
+  (adjustment data). For each, compare Auto's values with the owner's (exposure in EV,
+  temperature in mireds, Highlights and Shadows in slider units). The best measure available
+  of "what the owner would have done".
+- **Gates**: (1) Auto never moves a sample by more than its caps; (2) on frames the owner
+  rates as already good, Auto stays in the dead bands; (3) on the owner's edits, Auto's mean
+  error is smaller than the unedited start's for each slider; (4) owner review of the sheets.
+- Unit tests for each estimator on synthetic patches (a grey card under 3000 K must solve to
+  ~3000 K; a uniform mid-grey frame sets Exposure to ~0).
+
+## Milestones
+
+Each ends with a gate, as in the film plan.
+
+- **A0. Harness — done Dec 1.**
+  - `AutoAdjust` (`Editor/AutoAdjust.swift`): `solve(source, settings:) → Result` (settings,
+    the `Values` Auto sets, notes on each decision). Returns the opening values for now. Caps in
+    `AutoTuning`; `Values.limited` enforces them (Gate 1).
+  - The owner's edits (`Tests/…/AutoReference.swift`): beside a RAF in `samples/` or
+    `samples/edits/`, either `<name>.AAE` (Photos' sidecar: on the Mac, File › Export › Export
+    Unmodified Original; on the phone, Share › Save to Files with Options › All Photos Data) or
+    `<name>.json` (the `EditSettings` JSON).
+  - `AutoSheetTests` (`FUJIDROP_SAMPLES=1 swift test --filter AutoSheetTests`, ~6 s for the
+    nine samples): `build/auto-sheets/index.html` with camera JPEG, opened, Auto, and where the
+    owner edited the frame their edit and Auto on their stock; `index.json` with every value;
+    mean error per value against the owner's edits (opened → auto), also printed.
+  - `AutoAdjustTests` (CI): values round-trip through settings, caps, reading an AAE.
+- **A1. Exposure, Highlights, Shadows — done Dec 1** (`AutoAdjust.Scene`). The photo is
+  decoded once (1500 px, for the analysis and the face models' skin) and shrunk to 512 px;
+  each trial goes through the real renderer (`approximate` for exposure, then `finish` on
+  Neutral with nothing else applied) and is measured as the waveform shows it.
+  - **Highlights −0.19, Shadows +0.20**: the owner's style. They set about these on nearly every
+    good-light photo, clipped or not; no measurement predicted their amounts better than the
+    median (Shadows against the dark end: 11.2 vs 11.4 error). The extra for harsh light has to
+    come from the bad-light photos.
+  - **Exposure with a face**: the lightest face's skin (95th percentile) to **79**. Within
+    0.04–0.17 EV of the owner on 6 of 8 portraits. Faces centred in the outer 8 % of the frame
+    don't count (DSCF4431's only faces are cut off at its edges).
+  - **Exposure without one**: halfway between +0.5 (the owner's usual push) and the exposure
+    that puts the bright end at 95. A single brightness target for the frame failed (the
+    owner's pictures range from 18 to 70: tunnel, snow, grassland differ in key).
+  - **Gate met** (`AutoSheetTests`, in-sample: the five constants are medians of the same 17
+    edits): exposure error **0.24 EV** vs 0.45 for the owner's average push and 0.66 opened;
+    Highlights 12, Shadows 11 (from 24 and 23).
+  - **Known miss**: DSCF0765 (beach, low sun on the faces), −1.51 vs the owner's −0.11: skin
+    in sun should be a ceiling, not a target. Needs the scene's light (MobileCLIP) and the
+    face's (blueness): the cautious rule under "Light classification".
+  - **Speed** (Mac, after the Dec 1 cleanup): ~1.4 s per photo without faces, 2–3 s with,
+    9.8 s for the beach's nine faces. The decode and the 512 px trial copy are held as bitmaps
+    (the shared context caches nothing, so every trial was decoding the RAW again), the analysis
+    and face models run side by side, and regula falsi takes a handful of trials where
+    bisection took eleven. What's left is mostly the decode, the analysis and the face models
+    (per face). `solve(faces:)` takes the Masks tool's faces when it has found them. Not yet
+    timed on the phone: A2's first check.
+  - White balance is kept as the edit has it until A4 (the sheets' temperature error of 0 is
+    that, not a result).
+- **A2. The button**: Auto in the Light tool's header; one undo step; re-solve on re-tap. Early,
+  so every later milestone is judged on the phone. Gate: owner use.
+- **A3. Locality follows strength** (core slider behaviour): each slider's local share rises
+  from its default (0.20 / 0.40) as the slider moves past about a quarter, fitted to the
+  owner's edits and tuned on the phone; the Local sliders hidden. Changes how edits render, so
+  it bumps the edit version and older edits keep their stored shares. Gate: owner review.
+- **A4. Colour**: Vibrance (+6 start, then C*); white balance (classical estimators, warm lean,
+  keep the mood, the skin-tone line on portraits). Gate: the owner's edits, the WB frame set.
+- **A5. Regions and faces**: Auto finds the masks and applies the recipes above. Gate: mean
+  error against the owner's region and face values; sheets with masks.
+- **A6. Straighten**: horizon detection. Gate: the owner's four straightened frames within
+  0.5°, and no change on the rest.
+- **A7. Stock urge and retune**: the A1 solver across every stock × sample measures the
+  correction each stock makes you want (Highlights and Shadows needed to bring its ends back to
+  Neutral's); retune the stocks where it's large (mid-tone punch kept, toe and shoulder
+  nearer Neutral's), and decide whether Neutral itself carries Auto's +6 vibrance. Gate: urge
+  within about ±10 on every stock; owner review.
+- **Later**: Auto on open and for unedited saves (if it's good enough); context deciding the
+  recipe (portrait, landscape, interior); a learned WB estimator.
+
+## Ground truth
+
+17 Neutral edits in `samples/edits/` (Dec 1); more to come from the same export. Edits from
+before the film engine, and unedited ones, don't count (`AutoReference`): ten such exports
+are kept aside in `samples/edits-excluded/`.

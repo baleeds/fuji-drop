@@ -24,18 +24,24 @@ final class FilmPathProbeTests: XCTestCase {
     /// minutes on the nine samples, so the everyday run skips them, as CI does), then
     /// FUJIDROP_TEST_RAF.
     static var rafs: [URL] {
-        var urls: [URL] = []
         let env = ProcessInfo.processInfo.environment
-        // …/Packages/FujiDropKit/Tests/FujiDropKitTests/<this file> → repository root.
-        var root = URL(fileURLWithPath: #filePath)
-        for _ in 0..<5 { root = root.deletingLastPathComponent() }
-        let samples = root.appendingPathComponent("samples")
-        if env["FUJIDROP_SAMPLES"] == "1", let files = try? FileManager.default.contentsOfDirectory(at: samples, includingPropertiesForKeys: nil) {
-            urls += files.filter { $0.pathExtension.uppercased() == "RAF" }
-                .sorted { $0.lastPathComponent < $1.lastPathComponent }
-        }
+        var urls = env["FUJIDROP_SAMPLES"] == "1" ? rafs(in: "samples") : []
         if let path = env["FUJIDROP_TEST_RAF"] { urls.append(URL(fileURLWithPath: path)) }
         return urls
+    }
+
+    /// The repository root (…/Packages/FujiDropKit/Tests/FujiDropKitTests/<this file>).
+    static let repoRoot: URL = {
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<5 { root = root.deletingLastPathComponent() }
+        return root
+    }()
+
+    /// The RAFs in `folder` (relative to the repository root), by name.
+    static func rafs(in folder: String) -> [URL] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: repoRoot.appendingPathComponent(folder),
+                                                                  includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.pathExtension.uppercased() == "RAF" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
 
     struct Linear {
