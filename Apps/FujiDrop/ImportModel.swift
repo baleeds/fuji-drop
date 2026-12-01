@@ -141,6 +141,8 @@ final class ImportModel: ObservableObject {
     /// Progress while finding RAFs on the phone (empty until dates are being read); nil when
     /// not scanning.
     @Published private(set) var phoneStatus: String?
+    /// Why the last phone pick didn't open (no RAFs in it); cleared by the next pick.
+    @Published private(set) var phoneMessage: String?
     /// The running phone scan.
     private var phoneScan: (task: Task<Void, Never>, stop: LocalFiles.StopFlag)?
     /// Picked folders or files whose security-scoped access is held for the phone session.
@@ -261,6 +263,7 @@ final class ImportModel: ObservableObject {
     /// The camera's catalog is complete: start a session, or resume the current one.
     func catalogReady() {
         guard let id = camera.cameraID else { return }
+        phoneMessage = nil
         if phoneStatus != nil {
             camera.record("\(id) plugged in: phone import stopped.")
             clearSession()
@@ -340,7 +343,10 @@ final class ImportModel: ObservableObject {
     /// files. Shots pair by folder and basename; other formats are counted as skipped, as on
     /// the card. Ends any session first.
     func importFromPhone(_ urls: [URL], folder: Bool) {
-        endSession()
+        // Replace an open session, but leave a camera search running: a camera plugged in later
+        // still takes over.
+        if connection != .none || phoneStatus != nil { endSession() }
+        phoneMessage = nil
         scopedURLs = urls.filter { $0.startAccessingSecurityScopedResource() }
         let name = folder
             ? (urls.first?.lastPathComponent ?? "Folder")
@@ -370,6 +376,16 @@ final class ImportModel: ObservableObject {
                 taken[base.uppercased()] = n
                 return Shot(id: n == 1 ? base : "\(base) (\(n))", source: .phone(raf.file), size: raf.file.size,
                             date: date, key: Shot.key(camera: Self.phoneID, name: raf.path, size: raf.file.size))
+            }
+            guard !fresh.isEmpty else {
+                // Nothing to show: stay on the Connect sheet and say why, rather than open an
+                // empty session.
+                let other = found.count == 0 ? "no photos"
+                    : (found.count == 1 ? "1 other file" : "\(found.count) other files")
+                self.camera.record("Phone import: no RAFs in \(name) (\(found.count) files).")
+                self.clearSession()
+                self.phoneMessage = "No RAF files in \(name), only \(other)."
+                return
             }
             self.phoneScan = nil
             self.phoneStatus = nil

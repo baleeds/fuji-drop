@@ -92,7 +92,7 @@ private struct RootContent: View {
             .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showConnect) {
-            ConnectView(camera: camera, phoneStatus: model.phoneStatus,
+            ConnectView(camera: camera, phoneStatus: model.phoneStatus, phoneMessage: model.phoneMessage,
                         connect: { Task { await camera.start() } },
                         pickedOnPhone: { urls, folder in model.importFromPhone(urls, folder: folder) },
                         cancelPhone: model.cancelPhoneImport)
@@ -133,6 +133,12 @@ private struct RootContent: View {
             ToolbarItem(placement: .topBarLeading) {
                 Button { showConnect = true } label: { Image(systemName: "square.and.arrow.down") }
                     .accessibilityLabel("Import")
+            }
+        } else if model.source != .camera {
+            // Phone photos: closing goes back to the Library, where Import picks again.
+            ToolbarItem(placement: .topBarLeading) {
+                Button("Close phone photos", systemImage: "xmark") { model.endSession() }
+                    .labelStyle(.iconOnly)
             }
         }
         ToolbarItem(placement: .topBarTrailing) { SettingsButton(showSettings: $showSettings) }
@@ -528,6 +534,8 @@ private struct ConnectView: View {
     @ObservedObject var camera: CameraSession
     /// Progress while finding RAFs on the phone; nil when not scanning.
     let phoneStatus: String?
+    /// Why the last phone pick didn't open.
+    let phoneMessage: String?
     let connect: () -> Void
     /// Picked URLs, and whether they're folders (searched with subfolders) or files.
     let pickedOnPhone: ([URL], Bool) -> Void
@@ -550,7 +558,7 @@ private struct ConnectView: View {
         .padding(.bottom, 8)
         .animation(.default, value: camera.phase)
         .animation(.default, value: phoneStatus)
-        .fileImporter(isPresented: $showPicker, allowedContentTypes: pickFolder ? [.folder] : [.item],
+        .fileImporter(isPresented: $showPicker, allowedContentTypes: pickFolder ? [.folder] : [.rawImage],
                       allowsMultipleSelection: !pickFolder) { result in
             switch result {
             case .success(let urls) where !urls.isEmpty: pickedOnPhone(urls, pickFolder)
@@ -609,7 +617,15 @@ private struct ConnectView: View {
                 Button("Cancel", role: .cancel, action: cancelPhone).buttonStyle(.bordered)
             }
         } else {
-            cameraStatus
+            VStack(spacing: 12) {
+                if let phoneMessage {
+                    Label(phoneMessage, systemImage: "exclamationmark.triangle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                cameraStatus
+            }
         }
     }
 
