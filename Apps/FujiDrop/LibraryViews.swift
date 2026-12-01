@@ -92,7 +92,7 @@ private struct CameraBanner: View {
 
     /// What the banner says, or nil when it's hidden: while the card is read, then once it's ready.
     private var bannerText: String? {
-        if model.connection == .connected, let id = model.cameraID {
+        if model.connection == .connected, model.source == .camera, let id = model.cameraID {
             return closedFor == id ? nil : "\(id) connected"
         }
         if model.connection == .none {

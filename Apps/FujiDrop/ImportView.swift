@@ -2,6 +2,7 @@ import FujiDropKit
 import SwiftUI
 import TipKit
 import UIKit
+import UniformTypeIdentifiers
 
 /// Owns the app's two models for the life of the window.
 @MainActor
@@ -83,6 +84,7 @@ private struct RootContent: View {
         .sheet(isPresented: $showSettings) {
             TuningView(grouper: $model.grouper, camera: model.fujiCamera, cacheUsage: model.cacheUsage, log: camera.log,
                        clearCache: model.clearCache,
+                       disconnectTitle: model.source == .camera ? "Disconnect camera" : "Close phone photos",
                        disconnect: inSession ? {
                            showSettings = false
                            model.endSession()
@@ -90,7 +92,10 @@ private struct RootContent: View {
             .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showConnect) {
-            ConnectView(camera: camera) { Task { await camera.start() } }
+            ConnectView(camera: camera, phoneStatus: model.phoneStatus,
+                        connect: { Task { await camera.start() } },
+                        pickedOnPhone: { urls, folder in model.importFromPhone(urls, folder: folder) },
+                        cancelPhone: model.cancelPhoneImport)
                 .presentationDragIndicator(.visible)
         }
         .onChange(of: model.connection) { old, new in
@@ -116,7 +121,7 @@ private struct RootContent: View {
             if inSession {
                 Picker("Show", selection: $mode) {
                     Text("Library").tag(BrowseMode.library)
-                    Text("Camera").tag(BrowseMode.camera)
+                    Text(model.source == .camera ? "Camera" : "Phone").tag(BrowseMode.camera)
                 }
                 .pickerStyle(.segmented)
                 .frame(width: 200)
@@ -314,6 +319,10 @@ private struct DaysFeed: View {
 
     private var emptyMessage: String {
         let skipped = model.skippedNonRAW
+        if case .phone(let name) = model.source {
+            let other = skipped == 0 ? "" : " It has \(skipped) other \(skipped == 1 ? "photo" : "photos")."
+            return "Keepers works with the RAW (RAF) files Fujifilm cameras make, and \(name) has none.\(other)"
+        }
         let other = skipped == 0 ? "The card has no photos." :
             "The card has \(skipped) other \(skipped == 1 ? "photo" : "photos")."
         return "Keepers works with the RAW (RAF) files Fujifilm cameras make. \(other) Set the camera's image quality to include RAW, and shoot a few."
@@ -512,12 +521,20 @@ struct EditedMark: View {
 
 // MARK: - Connect
 
-/// The Connect sheet: what the app does, how to plug the camera in, and the connect button.
-/// While connecting it shows where things are up to; on failure, what to do next.
+/// The Connect sheet: what the app does, how to plug the camera in, and the connect button,
+/// or RAFs already on the phone. While connecting it shows where things are up to; on failure,
+/// what to do next.
 private struct ConnectView: View {
     @ObservedObject var camera: CameraSession
+    /// Progress while finding RAFs on the phone; nil when not scanning.
+    let phoneStatus: String?
     let connect: () -> Void
+    /// Picked URLs, and whether they're folders (searched with subfolders) or files.
+    let pickedOnPhone: ([URL], Bool) -> Void
+    let cancelPhone: () -> Void
     @Environment(\.openURL) private var openURL
+    @State private var showPicker = false
+    @State private var pickFolder = true
 
     var body: some View {
         VStack(spacing: 0) {
@@ -532,10 +549,36 @@ private struct ConnectView: View {
         .padding(.horizontal, 24)
         .padding(.bottom, 8)
         .animation(.default, value: camera.phase)
+        .animation(.default, value: phoneStatus)
+        .fileImporter(isPresented: $showPicker, allowedContentTypes: pickFolder ? [.folder] : [.item],
+                      allowsMultipleSelection: !pickFolder) { result in
+            switch result {
+            case .success(let urls) where !urls.isEmpty: pickedOnPhone(urls, pickFolder)
+            case .success: break
+            case .failure(let error): camera.record("Phone picker failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// RAFs already on the phone (Files: On My iPhone, iCloud Drive, a card reader or USB
+    /// drive): a whole folder with its subfolders, or individual files.
+    private var phoneMenu: some View {
+        Menu {
+            Button("Folder (with subfolders)", systemImage: "folder") { pick(folder: true) }
+            Button("Individual files", systemImage: "doc.on.doc") { pick(folder: false) }
+        } label: {
+            Text("Choose RAFs on this iPhone").font(.subheadline)
+        }
+    }
+
+    private func pick(folder: Bool) {
+        pickFolder = folder
+        showPicker = true
     }
 
     /// Plugging-in help, until the camera turns up.
     private var showsSteps: Bool {
+        if phoneStatus != nil { return false }
         switch camera.phase {
         case .idle, .waitingForAuthorization, .searching, .failed: return true
         default: return false
@@ -556,13 +599,31 @@ private struct ConnectView: View {
     }
 
     @ViewBuilder private var status: some View {
+        if let phoneStatus {
+            VStack(spacing: 10) {
+                ProgressView()
+                Text("Finding RAFs on this iPhone…").font(.headline)
+                if !phoneStatus.isEmpty {
+                    Text(phoneStatus).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                Button("Cancel", role: .cancel, action: cancelPhone).buttonStyle(.bordered)
+            }
+        } else {
+            cameraStatus
+        }
+    }
+
+    @ViewBuilder private var cameraStatus: some View {
         switch camera.phase {
         case .idle:
-            Button(action: connect) {
-                Text("Connect camera").font(.headline).frame(maxWidth: .infinity)
+            VStack(spacing: 14) {
+                Button(action: connect) {
+                    Text("Connect camera").font(.headline).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                phoneMenu
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
         case .failed(let reason):
             VStack(spacing: 12) {
                 Label(reason, systemImage: "exclamationmark.triangle.fill")
@@ -577,6 +638,7 @@ private struct ConnectView: View {
                     Button("Try again", action: connect).buttonStyle(.borderedProminent)
                 }
                 .controlSize(.large)
+                phoneMenu
             }
         default:
             VStack(spacing: 10) {

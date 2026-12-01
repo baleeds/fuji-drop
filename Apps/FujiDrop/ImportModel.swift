@@ -4,8 +4,8 @@ import ImageCaptureCore
 import SwiftUI
 import UIKit
 
-/// Import pipeline for the main app: camera catalog → shooting days → embedded RAF previews
-/// (cached on disk) → thumbnails + Vision feature prints → moments.
+/// Import pipeline for the main app: camera catalog (or RAFs picked on the phone) → shooting
+/// days → embedded RAF previews (cached on disk) → thumbnails + Vision feature prints → moments.
 ///
 /// Previews load through one serial queue (the camera answers one read at a time). On connect
 /// it loads a few spread-out samples per day for the days list; opening a day moves that day's
@@ -18,16 +18,29 @@ import UIKit
 ///   (matched by `Shot.key`), files gone from the card drop out, new ones are added.
 /// - A different camera starts a fresh session (views return to the day list).
 /// - "Disconnect" ends the session and returns to the connect screen.
+/// - RAFs picked on the phone (a folder with its subfolders, or files) are a session too, with
+///   `phoneID` as its camera: connected until closed, never reconnecting. Plugging in a camera
+///   replaces it.
 ///
 /// Late results are matched by `Shot.key`, so work that finishes after a reconnect or card
 /// change can't land on a different file that reuses the same DSCF number.
 @MainActor
 final class ImportModel: ObservableObject {
     struct Shot: Identifiable {
-        let id: String              // basename, e.g. DSCF3650
-        let raw: ICCameraFile
+        /// Where the shot's RAF lives.
+        enum Source {
+            case camera(ICCameraFile)
+            case phone(LocalFiles.File)
+        }
+
+        /// Basename, e.g. DSCF3650. On the phone, numbered when folders share one
+        /// ("DSCF3650 (2)"): ids name files in the caches, so they stay flat.
+        let id: String
+        let source: Source
+        let size: Int64
         let date: Date?
-        /// Camera + name + size: this exact file, across reconnects, cards and cameras.
+        /// Camera + name + size: this exact file, across reconnects, cards and cameras. On the
+        /// phone the name is the path below the picked folder.
         let key: String
         var previewURL: URL?
         var thumbnail: UIImage?
@@ -40,8 +53,8 @@ final class ImportModel: ObservableObject {
         /// Exposure settings from the preview's EXIF, for finding brackets.
         var exposure: Exposure?
         /// A merged frame: the group's frame ids, in time order. Nil for camera frames.
-        /// Its `raw` is the first frame's file (only for its size); it's never read from the
-        /// camera, and its "RAW" is the merged DNG (`rawURL`).
+        /// Its `source` is the first frame's file; it's never read, and its "RAW" is the merged
+        /// DNG (`rawURL`).
         var mergedFrom: [String]?
         /// A merged frame whose files were cleared from storage: shown dimmed with Merge again.
         /// Merges are never rebuilt without being asked.
@@ -62,7 +75,6 @@ final class ImportModel: ObservableObject {
             return String(file[..<dash])
         }
 
-        var size: Int64 { Int64(raw.fileSize) }
         var isProcessed: Bool { thumbnail != nil || error != nil }
         /// Not yet read from the camera (and not failed).
         var needsPreview: Bool { !isProcessed && previewURL == nil }
@@ -97,6 +109,16 @@ final class ImportModel: ObservableObject {
         case reconnecting
     }
 
+    /// Where a session's shots come from.
+    enum SessionSource: Equatable {
+        case camera
+        /// RAFs picked on the phone: the folder's name, or "3 files".
+        case phone(String)
+    }
+
+    /// `cameraID` of a phone session: its keys and cached previews get their own space.
+    static let phoneID = "Phone"
+
     let camera = CameraSession()
     private let cacheRoot = PreviewCache()
     /// The session camera's previews (its own folder under `cacheRoot`).
@@ -114,6 +136,15 @@ final class ImportModel: ObservableObject {
     /// The session's body: decides whether DNG saves and Merge are offered.
     var fujiCamera: FujiCamera { FujiCamera(name: cameraID) }
     private var cameraObservation: AnyCancellable?
+    /// Where the session's shots come from; nil without a session.
+    @Published private(set) var source: SessionSource?
+    /// Progress while finding RAFs on the phone (empty until dates are being read); nil when
+    /// not scanning.
+    @Published private(set) var phoneStatus: String?
+    /// The running phone scan.
+    private var phoneScan: (task: Task<Void, Never>, stop: LocalFiles.StopFlag)?
+    /// Picked folders or files whose security-scoped access is held for the phone session.
+    private var scopedURLs: [URL] = []
 
     @Published private(set) var days: [Day] = []
     @Published private(set) var selectedDayID: String?
@@ -230,8 +261,13 @@ final class ImportModel: ObservableObject {
     /// The camera's catalog is complete: start a session, or resume the current one.
     func catalogReady() {
         guard let id = camera.cameraID else { return }
+        if phoneStatus != nil {
+            camera.record("\(id) plugged in: phone import stopped.")
+            clearSession()
+        }
         if let current = cameraID, current != id {
-            camera.record("A different camera (\(id)) replaced \(current): starting over.")
+            camera.record(current == Self.phoneID ? "\(id) plugged in: phone photos closed."
+                          : "A different camera (\(id)) replaced \(current): starting over.")
             clearSession()
         }
         let resuming = cameraID == id
@@ -244,7 +280,7 @@ final class ImportModel: ObservableObject {
         let old = shots
         var fresh: [Shot] = pairs.compactMap { pair in
             pair.raw.map { file in
-                Shot(id: pair.basename, raw: file, date: file.creationDate,
+                Shot(id: pair.basename, source: .camera(file), size: Int64(file.fileSize), date: file.creationDate,
                      key: Shot.key(camera: id, name: pair.basename, size: Int64(file.fileSize)))
             }
         }
@@ -256,14 +292,8 @@ final class ImportModel: ObservableObject {
             }
         }
         skippedNonRAW = pairs.count - fresh.count
-        shots = Dictionary(fresh.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-
-        days = DayGrouping.group(fresh, date: \.date).map { group in
-            let sorted = group.items
-                .sorted { ($0.date ?? .distantPast, $0.id) < ($1.date ?? .distantPast, $1.id) }
-            return Day(id: group.id, date: group.day, shotIDs: sorted.map(\.id),
-                       sampleIDs: TimeSampling.spread(sorted, count: DayCollageLayout.samples, date: \.date).map(\.id))
-        }
+        source = .camera
+        load(fresh)
         let undated = fresh.filter { $0.date == nil }.count
         if resuming {
             let gone = old.values.filter { shots[$0.id]?.key != $0.key }.count
@@ -271,7 +301,22 @@ final class ImportModel: ObservableObject {
         } else {
             camera.record("Import: \(fresh.count) RAW shots over \(days.count) days; \(undated) undated, \(skippedNonRAW) non-RAW skipped.")
         }
+        resume()
+    }
 
+    /// Shows `fresh` as the session's shots, grouped into days.
+    private func load(_ fresh: [Shot]) {
+        shots = Dictionary(fresh.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        days = DayGrouping.group(fresh, date: \.date).map { group in
+            let sorted = group.items
+                .sorted { ($0.date ?? .distantPast, $0.id) < ($1.date ?? .distantPast, $1.id) }
+            return Day(id: group.id, date: group.day, shotIDs: sorted.map(\.id),
+                       sampleIDs: TimeSampling.spread(sorted, count: DayCollageLayout.samples, date: \.date).map(\.id))
+        }
+    }
+
+    /// Connected with the shots loaded: back to the open day, and work starts.
+    private func resume() {
         connection = .connected
 
         // Resume the open day (its moments, its queue), if it's still on the card.
@@ -288,9 +333,66 @@ final class ImportModel: ObservableObject {
         saves.save(unsavedSelections())
     }
 
+    // MARK: Phone
+
+    /// Starts a session from RAFs already on the phone (Files: On My iPhone, iCloud Drive, an
+    /// SD card reader or USB drive): a picked folder, searched with its subfolders, or picked
+    /// files. Shots pair by folder and basename; other formats are counted as skipped, as on
+    /// the card. Ends any session first.
+    func importFromPhone(_ urls: [URL], folder: Bool) {
+        endSession()
+        scopedURLs = urls.filter { $0.startAccessingSecurityScopedResource() }
+        let name = folder
+            ? (urls.first?.lastPathComponent ?? "Folder")
+            : (urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) files")
+        phoneStatus = ""
+        camera.record("Phone import: \(folder ? "folder" : "files") \(name)")
+        let stop = LocalFiles.StopFlag()
+        let task = Task { [weak self] in
+            let found = await Background.decode {
+                folder ? urls.flatMap { LocalFiles.scan(folder: $0, stop: stop) } : LocalFiles.files(urls)
+            }
+            guard let self, !Task.isCancelled else { return }
+            let pairs = ShotPairing.pair(found, name: \.relativePath)
+            let rafs = pairs.compactMap { pair in pair.raw.map { (path: pair.basename, file: $0) } }
+            var dates: [Date?] = []
+            let chunkSize = 200
+            for start in stride(from: 0, to: rafs.count, by: chunkSize) {
+                self.phoneStatus = "Reading dates \(start) of \(rafs.count)"
+                let files = rafs[start..<min(start + chunkSize, rafs.count)].map(\.file)
+                dates += await Background.decode { LocalFiles.captureDates(of: files) }
+                guard !Task.isCancelled else { return }
+            }
+            var taken: [String: Int] = [:]
+            let fresh = zip(rafs, dates).map { raf, date in
+                let base = (raf.path as NSString).lastPathComponent
+                let n = taken[base.uppercased(), default: 0] + 1
+                taken[base.uppercased()] = n
+                return Shot(id: n == 1 ? base : "\(base) (\(n))", source: .phone(raf.file), size: raf.file.size,
+                            date: date, key: Shot.key(camera: Self.phoneID, name: raf.path, size: raf.file.size))
+            }
+            self.phoneScan = nil
+            self.phoneStatus = nil
+            self.cameraID = Self.phoneID
+            self.source = .phone(name)
+            self.skippedNonRAW = pairs.count - rafs.count
+            self.load(fresh)
+            let remote = rafs.filter { !$0.file.isDownloaded }.count
+            self.camera.record("Phone import: \(fresh.count) RAFs (\(remote) still in iCloud) over \(self.days.count) days from \(found.count) files; \(self.skippedNonRAW) non-RAW skipped.")
+            self.resume()
+        }
+        phoneScan = (task, stop)
+    }
+
+    /// Stops a phone scan that hasn't finished.
+    func cancelPhoneImport() {
+        guard phoneStatus != nil else { return }
+        clearSession()
+    }
+
     /// The camera went away (unplugged, turned off). Keep the session; stop camera work.
     func cameraDisconnected() {
-        guard connection == .connected else { return }
+        guard connection == .connected, source == .camera else { return }
         connection = .reconnecting
         stopCameraWork()
         camera.record("Camera disconnected: keeping your place until it's back.")
@@ -298,8 +400,9 @@ final class ImportModel: ObservableObject {
 
     /// Ends the session on purpose: back to the Library.
     func endSession() {
+        let phone = cameraID == Self.phoneID
         clearSession()
-        camera.stop()
+        if !phone { camera.stop() }
     }
 
     private func clearSession() {
@@ -308,6 +411,13 @@ final class ImportModel: ObservableObject {
         clearRawCache()
         cameraID = nil
         connection = .none
+        source = nil
+        phoneScan?.task.cancel()
+        phoneScan?.stop.stop()
+        phoneScan = nil
+        phoneStatus = nil
+        scopedURLs.forEach { $0.stopAccessingSecurityScopedResource() }
+        scopedURLs = []
         days = []; selectedDayID = nil; shots = [:]; order = []; moments = []
         previewStart = nil; distanceCache = [:]
         scoreQueue = []; urgentScores = []
@@ -454,13 +564,20 @@ final class ImportModel: ObservableObject {
             if let cached {
                 url = cached
             } else {
-                let preview = try await camera.embeddedPreview(of: shot.raw)
-                read = preview
+                let jpeg: Data
+                switch shot.source {
+                case .camera(let file):
+                    let preview = try await camera.embeddedPreview(of: file)
+                    read = preview
+                    jpeg = preview.jpeg
+                case .phone(let file):
+                    jpeg = try await Background.decode { Result { try LocalFiles.previewJPEG(of: file) } }.get()
+                }
                 // Disconnected or reset while reading: drop it (the shot is queued again on resume).
                 guard isCurrent(generation) else { return nil }
                 let t1 = Date()
                 url = try await Task.detached(priority: .userInitiated) {
-                    try cache.store(preview.jpeg, name: id, size: size)
+                    try cache.store(jpeg, name: id, size: size)
                 }.value
                 store = Date().timeIntervalSince(t1)
             }
@@ -476,7 +593,7 @@ final class ImportModel: ObservableObject {
             }
             guard update(id, key: key, { $0.previewURL = url }) else { return nil }
             analyse(id, key: key, url: url)
-            return read == nil ? .cache : .camera
+            return cached != nil ? .cache : .camera
         } catch {
             // A read cut short by unplugging isn't a problem with the file.
             guard isCurrent(generation) else { return nil }
@@ -671,6 +788,8 @@ final class ImportModel: ObservableObject {
                 for await state in $connection.values where state != .reconnecting { break }
             case .connected:
                 if let url = await download(id) { return url }
+                // On the phone there's nothing to wait for.
+                if source != .camera { return nil }
                 // A read can fail a moment before the unplug is reported: let it settle, then
                 // a failure while still connected is real. Otherwise loop and wait.
                 try? await Task.sleep(for: .seconds(1))
@@ -689,7 +808,15 @@ final class ImportModel: ObservableObject {
             guard let self else { return nil }
             let started = Date()
             do {
-                let downloaded = try await self.camera.download(shot.raw, to: cache.incoming)
+                let downloaded: URL
+                switch shot.source {
+                case .camera(let file):
+                    downloaded = try await self.camera.download(file, to: cache.incoming)
+                case .phone(let file):
+                    downloaded = try await Task.detached(priority: .userInitiated) {
+                        try LocalFiles.copy(file, into: cache.incoming)
+                    }.value
+                }
                 try Task.checkCancellation()
                 let url = try await Task.detached(priority: .userInitiated) {
                     let url = try cache.adopt(downloaded, name: shot.id, size: shot.size)
@@ -864,7 +991,7 @@ final class ImportModel: ObservableObject {
             return id
         }
         let reference = referenceFrame(ids).flatMap { shots[$0] }
-        var shot = Shot(id: id, raw: first.raw, date: first.date, key: key)
+        var shot = Shot(id: id, source: first.source, size: first.size, date: first.date, key: key)
         shot.mergedFrom = ids
         shot.previewURL = entry?.jpeg
         // The reference frame's thumbnail stands in until the merged one decodes (or while

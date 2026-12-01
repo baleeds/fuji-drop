@@ -105,6 +105,21 @@ cooperative thread pool. Commit `10780b0` moved it to GCD queues (`Apps/FujiDrop
   warns it may run out of memory. Not measured.
 - Newer bodies call the USB mode USB CARD READER; check one connects before relying on it.
 
+## Import from the phone (Dec 1, 2026, not yet checked on device)
+
+The Connect sheet also offers **Choose RAFs on this iPhone**: a folder in the Files app (searched
+with all its subfolders: On My iPhone, iCloud Drive, an SD card reader or a USB drive) or
+individual files. It's a session like a camera's (`ImportModel.importFromPhone`, `cameraID` =
+`ImportModel.phoneID`): days, moments, compare, the editor, saves and Merge all work the same.
+- RAFs only, like the card: other formats count as skipped. Shots pair by folder + basename.
+- Dates come from EXIF, else the file's modification date (iCloud files not yet downloaded use
+  that, and download only when their preview or RAF is read).
+- Shot ids stay flat file names (`DSCF0001`, `DSCF0001 (2)` when folders share one); the key
+  carries the path below the picked folder.
+- The RAF is copied into the RAF cache when needed (`LocalFiles.copy`, a coordinated read), so
+  everything downstream reads a local file as it does after a camera download.
+- Plugging in a camera replaces a phone session. Code: `FujiDropKit/Library/LocalFiles.swift`.
+
 ## Gotchas learned the hard way
 
 - Apple's RAW engine renders X-T1 RAFs 1–2 stops dark when the camera used DR200/DR400 (Fuji

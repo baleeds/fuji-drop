@@ -11,6 +11,7 @@ struct TuningView: View {
     let log: [CameraSession.LogLine]
     let clearCache: () -> Void
     /// Ends the camera session; nil when there isn't one.
+    var disconnectTitle = "Disconnect camera"
     let disconnect: (() -> Void)?
     @AppStorage("showGroupingDetails") private var showDetails = false
     @AppStorage(SaveFormat.key) private var saveFormat = SaveFormat.raf
@@ -60,14 +61,14 @@ struct TuningView: View {
                     NavigationLink("Log (\(log.count))") { LogView(log: log) }
                     NavigationLink("Acknowledgements") { AcknowledgementsView() }
                     if let disconnect {
-                        Button("Disconnect camera", role: .destructive, action: disconnect)
+                        Button(disconnectTitle, role: .destructive, action: disconnect)
                     }
                 }
             }
             .confirmationDialog("Clear saved previews?", isPresented: $confirmClear, titleVisibility: .visible) {
                 Button("Clear", role: .destructive, action: clearCache)
             } message: {
-                Text("They'll be read from the camera again next time.")
+                Text("They'll be read again next time.")
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
