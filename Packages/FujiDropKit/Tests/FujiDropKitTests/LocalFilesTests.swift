@@ -34,7 +34,7 @@ final class LocalFilesTests: XCTestCase {
         return Data(b) + jpeg + Data(repeating: 0, count: 64)
     }
 
-    func testScanFindsImagesInSubfoldersOnly() throws {
+    func testScanFindsImagesRecursivelySkippingHiddenAndNonImages() throws {
         try write("100_FUJI/DSCF0001.RAF")
         try write("100_FUJI/DSCF0001.JPG")
         try write("101_FUJI/DSCF0001.RAF")
@@ -55,6 +55,50 @@ final class LocalFilesTests: XCTestCase {
         XCTAssertEqual(pairs.map(\.basename), ["100_FUJI/DSCF0001", "101_FUJI/DSCF0001"])
         XCTAssertTrue(pairs[0].isComplete)
         XCTAssertNil(pairs[1].jpeg)
+    }
+
+    func testScanListsICloudPlaceholdersUnderRealName() throws {
+        let plist = try PropertyListSerialization.data(
+            fromPropertyList: ["NSURLFileSizeKey": 12345], format: .binary, options: 0)
+        try write("100_FUJI/.DSCF0009.RAF.icloud", plist)
+        try write(".hidden/DSCF0010.RAF")
+        let files = LocalFiles.scan(folder: root)
+        XCTAssertEqual(files.map(\.relativePath), ["100_FUJI/DSCF0009.RAF"])
+        XCTAssertEqual(files.first?.size, 12345)
+        XCTAssertEqual(files.first?.isDownloaded, false)
+        XCTAssertNotNil(files.first.flatMap(LocalFiles.captureDate), "falls back to the placeholder's date")
+    }
+
+    func testPickedFilesKeepSameNamesFromDifferentFoldersApart() throws {
+        try write("cardA/100_FUJI/DSCF0001.RAF")
+        try write("cardA/100_FUJI/DSCF0001.JPG")
+        try write("cardB/100_FUJI/DSCF0001.RAF")
+        try write("cardA/100_FUJI/notes.txt")
+        let urls = ["cardA/100_FUJI/DSCF0001.RAF", "cardA/100_FUJI/DSCF0001.JPG",
+                    "cardB/100_FUJI/DSCF0001.RAF", "cardA/100_FUJI/notes.txt"]
+            .map { root.appendingPathComponent($0) }
+        let pairs = ShotPairing.pair(LocalFiles.files(urls), name: \.relativePath)
+        XCTAssertEqual(pairs.map(\.basename), ["100_FUJI/DSCF0001", "100_FUJI~2/DSCF0001"])
+        XCTAssertTrue(pairs[0].isComplete)
+    }
+
+    func testPrefersAnyRAWOverJPEG() throws {
+        try write("DSC0001.ARW")
+        try write("DSC0001.JPG")
+        try write("IMG_0002.JPG")
+        try write("IMG_0002.HEIC")
+        let pairs = ShotPairing.pair(LocalFiles.scan(folder: root), name: \.relativePath)
+        let chosen = pairs.compactMap(LocalFiles.preferred).map(\.relativePath)
+        XCTAssertEqual(chosen, ["DSC0001.ARW", "IMG_0002.JPG"])
+    }
+
+    func testDateFallsBackToModificationDate() throws {
+        try write("plain.PNG")
+        let url = root.appendingPathComponent("plain.PNG")
+        let then = Date(timeIntervalSince1970: 1_700_000_000)
+        try FileManager.default.setAttributes([.modificationDate: then], ofItemAtPath: url.path)
+        let file = try XCTUnwrap(LocalFiles.files([url]).first)
+        XCTAssertEqual(LocalFiles.captureDate(of: file), then)
     }
 
     func testEmbeddedPreviewReadsExactSlice() throws {

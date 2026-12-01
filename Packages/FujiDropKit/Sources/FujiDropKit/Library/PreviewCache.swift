@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// On-disk cache of embedded RAF previews, so reconnecting the camera doesn't re-read them.
@@ -19,11 +20,20 @@ public struct PreviewCache: Sendable {
     }
 
     /// Any name is a valid key: characters other than letters, digits, "-", "_" and "." are
-    /// percent-encoded, so "100_FUJI/DSCF0001" stays a flat file in the cache directory.
+    /// percent-encoded, so "100_FUJI/DSCF0001" stays a flat file in the cache directory. Long
+    /// names (deep folder paths) keep their tail plus a hash of the whole name, so the file
+    /// name stays under the file system's 255-byte limit.
     public func url(name: String, size: Int64) -> URL {
-        let safe = name.addingPercentEncoding(withAllowedCharacters: Self.nameCharacters) ?? name
+        var safe = name.addingPercentEncoding(withAllowedCharacters: Self.nameCharacters) ?? name
+        if safe.utf8.count > Self.maxNameBytes {
+            let hash = SHA256.hash(data: Data(name.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+            safe = String(safe.suffix(Self.maxNameBytes - hash.count - 1)) + "-" + hash
+        }
         return directory.appendingPathComponent("\(safe)-\(size).jpg")
     }
+
+    /// Room left for the name after "-<size>.jpg" within 255 bytes.
+    static let maxNameBytes = 200
 
     private static let nameCharacters = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_."))
 

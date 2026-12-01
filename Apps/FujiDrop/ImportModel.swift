@@ -85,6 +85,8 @@ final class ImportModel: ObservableObject {
     private var distanceCache: [String: Float] = [:]
     /// Picked folders/files whose security-scoped access is held until reset.
     private var scopedURLs: [URL] = []
+    /// The running phone scan, cancelled by reset.
+    private var phoneScan: (task: Task<Void, Never>, stop: LocalFiles.StopFlag)?
 
     init() {
         pruneCache()
@@ -93,6 +95,7 @@ final class ImportModel: ObservableObject {
     // MARK: Catalog → days
 
     func catalogReady() {
+        reset()  // drop any phone photos (or a phone scan still running)
         let pairs = camera.shots
         let rawShots = pairs.compactMap { pair in
             pair.raw.map { Shot(id: pair.basename, source: .camera($0), date: $0.creationDate) }
@@ -107,7 +110,7 @@ final class ImportModel: ObservableObject {
     // MARK: Phone → days
 
     /// Imports photos already on the phone: a picked folder (searched with its subfolders) or
-    /// individually picked files. RAF is preferred when a shot also has a JPEG.
+    /// individually picked files. A RAW (RAF first) is preferred when a shot also has a JPEG.
     func importFromPhone(_ urls: [URL], folder: Bool) {
         reset()
         scopedURLs = urls.filter { $0.startAccessingSecurityScopedResource() }
@@ -116,36 +119,37 @@ final class ImportModel: ObservableObject {
             : (urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) files")
         phoneStatus = ""
         camera.record("Phone import: \(folder ? "folder" : "files") \(name)")
-        let generation = workerGeneration
-        Task {
+        let stop = LocalFiles.StopFlag()
+        let task = Task {
             let found = await Background.decode {
-                folder ? urls.flatMap { LocalFiles.scan(folder: $0) } : LocalFiles.files(urls)
+                folder ? urls.flatMap { LocalFiles.scan(folder: $0, stop: stop) } : LocalFiles.files(urls)
             }
-            guard generation == workerGeneration else { return }
+            guard !Task.isCancelled else { return }
             let pairs = ShotPairing.pair(found, name: \.relativePath)
-            let picked = pairs.compactMap { pair in
-                (pair.raw ?? pair.jpeg ?? pair.others.first).map { (pair.basename, $0) }
-            }
+            let picked = pairs.compactMap { pair in LocalFiles.preferred(pair).map { (pair.basename, $0) } }
             var phoneShots: [Shot] = []
             phoneShots.reserveCapacity(picked.count)
             let chunkSize = 200
             for start in stride(from: 0, to: picked.count, by: chunkSize) {
                 phoneStatus = "Reading dates \(start) of \(picked.count)"
                 let chunk = picked[start..<min(start + chunkSize, picked.count)]
-                let urls = chunk.map(\.1.url)
-                let dates = await Background.decode { LocalFiles.captureDates(of: urls) }
-                guard generation == workerGeneration else { return }
+                let files = chunk.map(\.1)
+                let dates = await Background.decode { LocalFiles.captureDates(of: files) }
+                guard !Task.isCancelled else { return }
                 for ((id, file), date) in zip(chunk, dates) {
                     phoneShots.append(Shot(id: id, source: .phone(file), date: date))
                 }
             }
+            phoneScan = nil
             phoneStatus = nil
             skippedNonRAW = 0
             library = .phone
             load(phoneShots)
-            let raf = picked.filter { $0.1.isRAF }.count
-            camera.record("Phone import: \(phoneShots.count) shots (\(raf) RAF) over \(days.count) days from \(found.count) files.")
+            let raw = picked.filter { $0.1.isRAW }.count
+            let remote = picked.filter { !$0.1.isDownloaded }.count
+            camera.record("Phone import: \(phoneShots.count) shots (\(raw) RAW, \(remote) still in iCloud) over \(days.count) days from \(found.count) files.")
         }
+        phoneScan = (task, stop)
     }
 
     // MARK: Shots → days
@@ -175,6 +179,9 @@ final class ImportModel: ObservableObject {
     func reset() {
         worker?.cancel()
         worker = nil
+        phoneScan?.task.cancel()
+        phoneScan?.stop.stop()
+        phoneScan = nil
         workerGeneration += 1
         queue = []
         days = []; selectedDayID = nil; shots = [:]; order = []; moments = []

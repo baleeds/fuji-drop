@@ -56,6 +56,15 @@ final class PreviewCacheTests: XCTestCase {
         XCTAssertEqual(cache.url(name: "DSCF0001", size: 1).lastPathComponent, "DSCF0001-1.jpg")
     }
 
+    func testLongNamesAreShortenedButStayDistinct() throws {
+        let deep = String(repeating: "Kyoto trip with the whole family/", count: 10)
+        let a = try cache.store(Data([1]), name: deep + "DSCF0001", size: 1)
+        let b = try cache.store(Data([2]), name: deep + "DSCF0002", size: 1)
+        XCTAssertLessThanOrEqual(a.lastPathComponent.utf8.count, 255)
+        XCTAssertNotEqual(a, b)
+        XCTAssertEqual(cache.cachedURL(name: deep + "DSCF0001", size: 1), a)
+    }
+
     func testPruneRemovesStaleThenLeastRecentlyUsed() throws {
         let now = Date()
         try put("old", bytes: 100, daysAgo: 40, now: now)

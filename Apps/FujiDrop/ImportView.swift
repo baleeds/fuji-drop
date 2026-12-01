@@ -28,6 +28,7 @@ private struct ImportContent: View {
             } else {
                 ConnectView(camera: camera, phoneStatus: model.phoneStatus,
                             connect: { Task { await camera.start() } },
+                            cancelPhone: { model.reset() },
                             pickedFromPhone: { urls, folder in model.importFromPhone(urls, folder: folder) })
             }
         }
@@ -48,7 +49,7 @@ private struct ImportContent: View {
         .sheet(isPresented: $showSettings) {
             TuningView(grouper: $model.grouper, cacheUsage: model.cacheUsage, log: camera.log,
                        clearCache: model.clearCache,
-                       disconnectTitle: model.library?.closeTitle ?? "") {
+                       disconnectTitle: model.library?.closeTitle ?? "Close") {
                 showSettings = false
                 model.close()
             }
@@ -234,6 +235,7 @@ private struct ConnectView: View {
     /// Progress while finding photos on the phone.
     let phoneStatus: String?
     let connect: () -> Void
+    let cancelPhone: () -> Void
     /// Picked URLs, and whether they're folders (searched with subfolders) or files.
     let pickedFromPhone: ([URL], Bool) -> Void
 
@@ -249,6 +251,7 @@ private struct ConnectView: View {
                 if !phoneStatus.isEmpty {
                     Text(phoneStatus).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                 }
+                Button("Cancel", role: .cancel, action: cancelPhone).buttonStyle(.bordered)
             } else if camera.phase == .idle {
                 Button("Connect camera", action: connect).buttonStyle(.borderedProminent)
                 phoneMenu
@@ -317,8 +320,9 @@ private struct ConnectView: View {
     }
 
     private var status: String {
+        if phoneStatus != nil { return "Finding photos on the phone…" }
         switch camera.phase {
-        case .idle: return phoneStatus == nil ? "Connect your camera" : "Finding photos on the phone…"
+        case .idle: return "Connect your camera"
         case .waitingForAuthorization: return "Waiting for permission…"
         case .searching: return "Looking for the camera…"
         case .opening(let n): return "Opening \(n)…"
