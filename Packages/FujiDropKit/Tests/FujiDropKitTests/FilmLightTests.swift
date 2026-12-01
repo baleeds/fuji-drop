@@ -120,6 +120,28 @@ final class FilmLightTests: XCTestCase {
         XCTAssertEqual(old.contrast, 0)
     }
 
+    /// Version 12 (`docs/AUTO-PLAN.md`, A3): a new edit's Local shares follow its sliders and
+    /// aren't saved; an edit from 11 keeps its stored shares, or the defaults when it has none.
+    func testLocalFollowsStrength() throws {
+        var s = standard
+        (s.shadows, s.highlights) = (0.10, -0.10)
+        XCTAssertEqual(s.effectiveShadowsLocal, FilmTuning.shadowsLocal, accuracy: 1e-9)
+        XCTAssertEqual(s.effectiveHighlightsLocal, FilmTuning.highlightsLocal, accuracy: 1e-9)
+        (s.shadows, s.highlights) = (0.40, -0.40)
+        XCTAssertEqual(s.effectiveShadowsLocal, 0.20 + 0.8 * 0.25, accuracy: 1e-9)
+        XCTAssertEqual(s.effectiveHighlightsLocal, 0.40 + 0.5 * 0.25, accuracy: 1e-9)
+        s.shadows = 1
+        XCTAssertEqual(s.effectiveShadowsLocal, FilmTuning.localMax, accuracy: 1e-9)
+        let json = String(decoding: try s.encoded(), as: UTF8.self)
+        XCTAssertFalse(json.contains("Local"), "a following share isn't saved")
+        XCTAssertEqual(EditSettings.decode(try s.encoded()), s)
+        let eleven = try XCTUnwrap(EditSettings.decode(Data(#"{"version": 11, "stock": "standard", "shadows": 0.5}"#.utf8)))
+        XCTAssertEqual(eleven.shadowsLocal, FilmTuning.shadowsLocal)
+        XCTAssertEqual(eleven.effectiveShadowsLocal, FilmTuning.shadowsLocal)
+        let stored = try XCTUnwrap(EditSettings.decode(Data(#"{"version": 11, "stock": "standard", "shadowsLocal": 0.6}"#.utf8)))
+        XCTAssertEqual(stored.effectiveShadowsLocal, 0.6)
+    }
+
     // MARK: M5 editor
 
     /// The stock picker's choices: a bundled stock clears any look; a custom stock is Standard

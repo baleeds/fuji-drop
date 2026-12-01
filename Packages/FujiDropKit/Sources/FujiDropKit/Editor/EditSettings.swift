@@ -39,8 +39,15 @@ import Foundation
 /// - 11: the scene model's new masks (`flowers`, `walls`, `windows`, `vehicles`, `animals`).
 ///   Bumped so version-10 apps leave these edits alone; earlier edits open as they are. (With
 ///   the new model, Greenery no longer takes in flowers, nor Buildings walls.)
+/// - 12: Shadows · Local and Highlights · Local follow their sliders' strength
+///   (`FilmTuning.shadowsLocal(for:)`) unless the edit stores them; the editor no longer shows
+///   them. Edits from 11 and earlier keep their stored shares (the defaults when absent), so
+///   they render as they did. Bumped so version-11 apps, which would render a missing share
+///   at the fixed default, leave these edits alone.
 public struct EditSettings: Codable, Equatable, Sendable {
-    public static let currentVersion = 11
+    public static let currentVersion = 12
+    /// The first version whose Local shares follow the sliders when not stored.
+    static let localFollowsVersion = 12
     /// The first version of the film engine: earlier edits open on Standard (`decode`).
     static let filmVersion = 9
 
@@ -139,9 +146,12 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var whites: Double = 0
     public var blacks: Double = 0
     /// How much of Shadows and Highlights acts by region rather than by each pixel's tone, 0…1
-    /// (`FilmLight`); and Contrast, −1…1, steepening or flattening the stock's curve.
-    public var shadowsLocal = FilmTuning.shadowsLocal
-    public var highlightsLocal = FilmTuning.highlightsLocal
+    /// (`FilmLight`): nil (new edits) follows the slider's strength; stored by edits from
+    /// version 11 and earlier. And Contrast, −1…1, steepening or flattening the stock's curve.
+    public var shadowsLocal: Double?
+    public var highlightsLocal: Double?
+    public var effectiveShadowsLocal: Double { shadowsLocal ?? FilmTuning.shadowsLocal(for: shadows) }
+    public var effectiveHighlightsLocal: Double { highlightsLocal ?? FilmTuning.highlightsLocal(for: highlights) }
     public var contrast: Double = 0
 
     /// Colour, −1…1 each.
@@ -339,8 +349,10 @@ public struct EditSettings: Codable, Equatable, Sendable {
         shadows = try c.decodeIfPresent(Double.self, forKey: .shadows) ?? 0
         whites = try c.decodeIfPresent(Double.self, forKey: .whites) ?? 0
         blacks = try c.decodeIfPresent(Double.self, forKey: .blacks) ?? 0
-        shadowsLocal = try c.decodeIfPresent(Double.self, forKey: .shadowsLocal) ?? FilmTuning.shadowsLocal
-        highlightsLocal = try c.decodeIfPresent(Double.self, forKey: .highlightsLocal) ?? FilmTuning.highlightsLocal
+        // Before version 12 a missing share meant the fixed default; since, the slider's strength.
+        let fixed = version < Self.localFollowsVersion
+        shadowsLocal = try c.decodeIfPresent(Double.self, forKey: .shadowsLocal) ?? (fixed ? FilmTuning.shadowsLocal : nil)
+        highlightsLocal = try c.decodeIfPresent(Double.self, forKey: .highlightsLocal) ?? (fixed ? FilmTuning.highlightsLocal : nil)
         contrast = try c.decodeIfPresent(Double.self, forKey: .contrast) ?? 0
         saturation = try c.decodeIfPresent(Double.self, forKey: .saturation) ?? 0
         vibrance = try c.decodeIfPresent(Double.self, forKey: .vibrance) ?? 0

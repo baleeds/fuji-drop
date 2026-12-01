@@ -207,8 +207,6 @@ private struct EditorCanvas: View {
 private struct ToolPanel: View {
     @ObservedObject var model: EditorModel
 
-    private func percent(_ v: Double) -> String { "\(Int((v * 100).rounded()))%" }
-
     var body: some View {
         ScrollView {
             VStack(spacing: 2) {
@@ -218,16 +216,12 @@ private struct ToolPanel: View {
                     // Tone changes the light reaching the stock (FilmLight).
                     EditSlider("Exposure", value: $model.settings.exposure, range: -3...3, format: "%+.2f EV", model: model)
                     EditSlider("Contrast", value: $model.settings.contrast, model: model)
+                    // Their Local share follows their strength (FilmTuning.shadowsLocal(for:)).
                     EditSlider("Highlights", value: $model.settings.highlights, model: model)
-                    EditSlider("Highlights · Local", value: $model.settings.highlightsLocal, range: 0...1,
-                               defaultValue: FilmTuning.highlightsLocal, model: model, display: percent)
                     EditSlider("Shadows", value: $model.settings.shadows, model: model)
-                    EditSlider("Shadows · Local", value: $model.settings.shadowsLocal, range: 0...1,
-                               defaultValue: FilmTuning.shadowsLocal, model: model, display: percent)
                     EditSlider("Whites", value: $model.settings.whites, model: model)
                     EditSlider("Blacks", value: $model.settings.blacks, model: model)
                     EditSlider("Dehaze", value: $model.settings.dehaze, model: model)
-                    Caption("Local: how much of Highlights and Shadows follows each area's brightness rather than each pixel's.")
                 case .color:
                     WhiteBalanceControls(model: model)
                     EditSlider("Vibrance", value: $model.settings.vibrance, model: model)

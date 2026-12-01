@@ -7,6 +7,24 @@ public enum FilmTuning {
     /// (the rest by each pixel's own tone). From the owner's review of the prototype.
     public static let shadowsLocal = 0.20
     public static let highlightsLocal = 0.40
+    /// Since edit version 12 the share follows the slider's strength (`docs/AUTO-PLAN.md`, A3):
+    /// the default up to `localKnee`, then rising by the slope per unit of slider, up to
+    /// `localMax`. Fitted to the owner's edits where they set the share by hand: Shadows
+    /// (rms 0.03), and their recent Highlights (earlier edits left it at the default).
+    static let localKnee = 0.15
+    static let shadowsLocalSlope = 0.8
+    static let highlightsLocalSlope = 0.5
+    static let localMax = 0.8
+
+    /// The share of Shadows (−1…1) that acts by region, from its strength.
+    public static func shadowsLocal(for slider: Double) -> Double {
+        min(shadowsLocal + shadowsLocalSlope * max(abs(slider) - localKnee, 0), localMax)
+    }
+
+    /// The share of Highlights (−1…1) that acts by region, from its strength.
+    public static func highlightsLocal(for slider: Double) -> Double {
+        min(highlightsLocal + highlightsLocalSlope * max(abs(slider) - localKnee, 0), localMax)
+    }
     /// Black protection: Shadows fades out toward the photo's own black (the darkest 1 % of the
     /// base layer), capped at `blackCap` stops below mid-grey, over `blackWidth` stops.
     static let blackCap = -6.0
@@ -102,7 +120,7 @@ enum FilmLight {
         let t = FilmTuning.self
         // Not clamped: the sliders give −1…1, and the gate's calibration goes beyond.
         let shadows = s.shadows * t.toneReach, highlights = s.highlights * t.toneReach
-        let shLocal = min(max(s.shadowsLocal, 0), 1), hiLocal = min(max(s.highlightsLocal, 0), 1)
+        let shLocal = min(max(s.effectiveShadowsLocal, 0), 1), hiLocal = min(max(s.effectiveHighlightsLocal, 0), 1)
         // The base layer was measured from the analysis' decode; light now may be brighter.
         let shift = analysis.map { (s.baseExposure + s.exposure) - ($0.decodedWith.baseExposure + $0.decodedWith.exposure) } ?? 0
         // Stops vs this stock's mid-grey from stops vs 0.18.
