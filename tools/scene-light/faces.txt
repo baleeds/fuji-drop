@@ -1,0 +1,38 @@
+# Direct sun on each face: the answer key for the per-face spike (FaceLightProbeTests).
+# Each face's crop: build/auto-sheets/faces/<sample>-<face>.jpg (open build/auto-sheets/faces/index.html).
+# Flip N to Y where direct sun falls on the face (in vim, `r`). Leave N for shade, overcast,
+# soft directional light, after sunset, indoor. Delete a line for a face that isn't one.
+DSCF1817-0  sun N
+DSCF1817-1  sun N
+DSCF2065-0  sun N
+DSCF2065-1  sun N
+DSCF2065-2  sun N
+DSCF2065-3  sun N
+DSCF2120-0  sun N
+DSCF2120-1  sun N
+DSCF2977-0  sun N
+DSCF2977-1  sun N
+DSCF3478-0  sun N
+DSCF3478-1  sun N
+DSCF0659-0  sun Y
+DSCF0659-1  sun Y
+DSCF0722-0  sun N
+DSCF0722-1  sun N
+DSCF0765-0  sun Y
+DSCF0765-1  sun Y
+DSCF0765-2  sun Y
+DSCF0765-3  sun Y
+DSCF0765-4  sun N
+DSCF0765-5  sun N
+DSCF0765-6  sun Y
+DSCF0765-7  sun Y
+DSCF0765-8  sun Y
+DSCF2828-0  sun N
+DSCF2828-1  sun N
+DSCF4431-0  sun N
+DSCF4431-1  sun N
+DSCF4489-0  sun N
+DSCF4840-0  sun N
+DSCF4840-1  sun N
+DSCF4887-0  sun N
+DSCF4887-1  sun N

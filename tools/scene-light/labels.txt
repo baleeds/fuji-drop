@@ -1,0 +1,92 @@
+# Light labels: the answer key for the MobileCLIP spike (probe.py --labels labels.txt).
+#
+# Each photo starts with MobileCLIP2-S2's pick set to Y. Check every one and flip to match
+# the light ON THE PEOPLE (or the main subject): in vim, `r` on the letter. More than one Y
+# is fine (shade at golden hour: golden Y and shade Y); the model is right if its pick is
+# any of your Ys. All N skips the photo.
+#
+#   sun       bright direct sun
+#   shade     open shade (a sunny day, the subject out of the sun)
+#   overcast  cloudy, soft flat light
+#   golden    golden hour: low, warm sun
+#   dusk      after sunset, blue hour, twilight
+#   indoor    inside, artificial or window light
+#   night     dark, lit by fire, lamps or streetlights
+
+DSCF0176  Snowy mountain valley, pines, blue sky with clouds
+  sun Y  shade N  overcast N  golden N  dusk N  indoor N  night N
+
+DSCF0203  Group in the snow by a red sign, blue sky
+  sun Y  shade N  overcast N  golden N  dusk N  indoor N  night N
+
+DSCF0240  Still mountain lake with reflections
+  sun N  shade N  overcast Y  golden N  dusk N  indoor N  night N
+
+DSCF0272  Train station platform under a canopy
+  sun N  shade N  overcast Y  golden N  dusk N  indoor N  night N
+
+DSCF0659  Two kids sitting on a summit, blue sky
+  sun Y  shade N  overcast N  golden N  dusk N  indoor N  night N
+
+DSCF0722  Two boys hugging on a street
+  sun N  shade N  overcast N  golden Y  dusk N  indoor N  night N
+
+DSCF0765  Family group on a dock by the water
+  sun N  shade N  overcast N  golden Y  dusk N  indoor N  night N
+
+DSCF0934  Kid climbing rocks, blue sky
+  sun Y  shade N  overcast N  golden N  dusk N  indoor N  night N
+
+DSCF1700  Kid on a climbing net, blue sky
+  sun Y  shade N  overcast N  golden N  dusk N  indoor N  night N
+
+DSCF1737  Sandstone cliffs, blue sky with clouds
+  sun Y  shade N  overcast N  golden N  dusk N  indoor N  night N
+
+DSCF1817  Two kids sitting on rocks in the woods
+  sun N  shade Y  overcast N  golden N  dusk N  indoor N  night N
+
+DSCF1945  Grassland with trees and cattle, big clouds
+  sun Y  shade N  overcast N  golden N  dusk N  indoor N  night N
+
+DSCF2063  Hikers on rocks by a lake
+  sun Y  shade N  overcast N  golden N  dusk N  indoor N  night N
+
+DSCF2065  Four kids on a bench by a marsh
+  sun N  shade N  overcast N  golden Y  dusk N  indoor N  night N
+
+DSCF2099  Mountain through a dark tunnel window
+  sun N  shade N  overcast N  golden N  dusk Y  indoor N  night N
+
+DSCF2120  Two musicians on a stage
+  sun N  shade N  overcast N  golden N  dusk N  indoor Y  night N
+
+DSCF2428  Ballroom with a grand piano
+  sun N  shade N  overcast N  golden N  dusk N  indoor Y  night N
+
+DSCF2440  Atrium with a glass ceiling and a fountain
+  sun N  shade N  overcast N  golden N  dusk N  indoor Y  night N
+
+DSCF2828  Couple with two dogs by a lake, autumn
+  sun N  shade N  overcast N  golden Y  dusk N  indoor N  night N
+
+DSCF2977  Couple on a stone wall, autumn trees
+  sun N  shade N  overcast N  golden Y  dusk N  indoor N  night N
+
+DSCF3377  Old windmill tower and trucks, evening sky
+  sun N  shade N  overcast N  golden N  dusk Y  indoor N  night N
+
+DSCF3478  Woman and child in a train carriage
+  sun N  shade N  overcast N  golden N  dusk N  indoor Y  night N
+
+DSCF4431  Kids at a long dinner table, man in a cap
+  sun N  shade N  overcast N  golden N  dusk N  indoor Y  night N
+
+DSCF4489  Girl tending a campfire in the woods
+  sun N  shade Y  overcast N  golden N  dusk N  indoor N  night N
+
+DSCF4840  Grandma with two kids in a cart
+  sun N  shade Y  overcast N  golden N  dusk N  indoor N  night N
+
+DSCF4887  Two kids jumping into a pool
+  sun N  shade Y  overcast N  golden N  dusk N  indoor N  night N

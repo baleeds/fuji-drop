@@ -1,0 +1,4 @@
+torch==2.7.0
+open_clip_torch==4.2.2
+timm
+pillow
