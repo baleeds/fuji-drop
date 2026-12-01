@@ -3,8 +3,8 @@ import ImageCaptureCore
 import SwiftUI
 import UIKit
 
-/// Import pipeline for the main app: camera catalog → shooting days → embedded RAF previews
-/// (cached on disk) → thumbnails + Vision feature prints → moments.
+/// Import pipeline for the main app: camera catalog (or photos on the phone) → shooting days →
+/// previews (cached on disk) → thumbnails + Vision feature prints → moments.
 ///
 /// Previews load through one serial queue (the camera answers one read at a time). On connect
 /// it loads a few spread-out samples per day for the days list; opening a day moves that day's
@@ -12,8 +12,15 @@ import UIKit
 @MainActor
 final class ImportModel: ObservableObject {
     struct Shot: Identifiable {
-        let id: String              // basename, e.g. DSCF3650
-        let raw: ICCameraFile
+        /// Where the shot's file lives.
+        enum Source {
+            case camera(ICCameraFile)
+            case phone(LocalFiles.File)
+        }
+
+        let id: String              // basename, e.g. DSCF3650 (phone: with folder, 100_FUJI/DSCF3650)
+        let source: Source
+        let size: Int64
         let date: Date?
         var previewURL: URL?
         var thumbnail: UIImage?
@@ -37,6 +44,12 @@ final class ImportModel: ObservableObject {
     /// Samples per day collage (one large, two small).
     static let samplesPerRow = 3
 
+    /// Where the loaded shots came from.
+    enum Library: Equatable {
+        case camera
+        case phone(String)
+    }
+
     let camera = CameraSession()
     private let cache = PreviewCache()
 
@@ -48,6 +61,9 @@ final class ImportModel: ObservableObject {
     @Published private(set) var moments: [[String]] = []
     @Published private(set) var cacheUsage = PreviewCache.Usage(files: 0, bytes: 0)
     @Published private(set) var skippedNonRAW = 0
+    @Published private(set) var library: Library?
+    /// Progress text while finding photos on the phone; nil when not scanning.
+    @Published private(set) var phoneStatus: String?
     @Published var grouper = MomentGrouper() {
         didSet { if grouper != oldValue { regroup() } }
     }
@@ -59,6 +75,8 @@ final class ImportModel: ObservableObject {
     /// Bumped on reset so a cancelled worker finishing late can't clear its successor.
     private var workerGeneration = 0
     private var distanceCache: [String: Float] = [:]
+    /// Picked folders/files whose security-scoped access is held until reset.
+    private var scopedURLs: [URL] = []
 
     init() {
         pruneCache()
@@ -69,21 +87,72 @@ final class ImportModel: ObservableObject {
     func catalogReady() {
         let pairs = camera.shots
         let rawShots = pairs.compactMap { pair in
-            pair.raw.map { Shot(id: pair.basename, raw: $0, date: $0.creationDate) }
+            pair.raw.map { Shot(id: pair.basename, source: .camera($0), size: Int64($0.fileSize), date: $0.creationDate) }
         }
         skippedNonRAW = pairs.count - rawShots.count
-        shots = Dictionary(uniqueKeysWithValues: rawShots.map { ($0.id, $0) })
+        library = .camera
+        load(rawShots)
+        let undated = rawShots.filter { $0.date == nil }.count
+        camera.record("Import: \(rawShots.count) RAW shots over \(days.count) days; \(undated) undated, \(skippedNonRAW) non-RAW skipped.")
+    }
 
-        days = DayGrouping.group(rawShots, date: \.date).map { group in
+    // MARK: Phone → days
+
+    /// Imports photos already on the phone: a picked folder (searched with its subfolders) or
+    /// individually picked files. RAF is preferred when a shot also has a JPEG.
+    func importFromPhone(_ urls: [URL], folder: Bool) {
+        reset()
+        scopedURLs = urls.filter { $0.startAccessingSecurityScopedResource() }
+        let name = folder
+            ? (urls.first?.lastPathComponent ?? "Folder")
+            : (urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) files")
+        phoneStatus = "Looking for photos…"
+        camera.record("Phone import: \(folder ? "folder" : "files") \(name)")
+        let generation = workerGeneration
+        Task {
+            let found = await Background.decode {
+                folder ? urls.flatMap { LocalFiles.scan(folder: $0) } : LocalFiles.files(urls)
+            }
+            guard generation == workerGeneration else { return }
+            let pairs = ShotPairing.pair(found, name: \.relativePath)
+            let picked = pairs.compactMap { pair in
+                (pair.raw ?? pair.jpeg ?? pair.others.first).map { (pair.basename, $0) }
+            }
+            var phoneShots: [Shot] = []
+            phoneShots.reserveCapacity(picked.count)
+            for start in stride(from: 0, to: picked.count, by: 50) {
+                phoneStatus = "Reading dates \(start) of \(picked.count)"
+                let chunk = Array(picked[start..<min(start + 50, picked.count)])
+                let dates = await Background.decode { chunk.map { LocalFiles.captureDate(of: $0.1.url) } }
+                guard generation == workerGeneration else { return }
+                for ((id, file), date) in zip(chunk, dates) {
+                    phoneShots.append(Shot(id: id, source: .phone(file), size: file.size, date: date))
+                }
+            }
+            phoneStatus = nil
+            skippedNonRAW = 0
+            library = .phone(name)
+            load(phoneShots)
+            let raf = phoneShots.filter { shot in
+                guard case .phone(let file) = shot.source else { return false }
+                return file.isRAF
+            }.count
+            camera.record("Phone import: \(phoneShots.count) shots (\(raf) RAF) over \(days.count) days from \(found.count) files.")
+        }
+    }
+
+    // MARK: Shots → days
+
+    private func load(_ newShots: [Shot]) {
+        shots = Dictionary(newShots.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+
+        days = DayGrouping.group(newShots, date: \.date).map { group in
             let sorted = group.items
                 .sorted { ($0.date ?? .distantPast, $0.id) < ($1.date ?? .distantPast, $1.id) }
             let key = group.day.map { String(Int($0.timeIntervalSince1970)) } ?? "undated"
             return Day(id: key, date: group.day, shotIDs: sorted.map(\.id),
                        sampleIDs: TimeSampling.spread(sorted, count: Self.samplesPerRow, date: \.date).map(\.id))
         }
-        let undated = rawShots.filter { $0.date == nil }.count
-        camera.record("Import: \(rawShots.count) RAW shots over \(days.count) days; \(undated) undated, \(skippedNonRAW) non-RAW skipped.")
-
         // Day collage samples first, newest day first.
         loadDaySamples()
     }
@@ -95,6 +164,9 @@ final class ImportModel: ObservableObject {
         queue = []
         days = []; selectedDayID = nil; shots = [:]; order = []; moments = []
         previewStart = nil; distanceCache = [:]
+        library = nil; phoneStatus = nil
+        scopedURLs.forEach { $0.stopAccessingSecurityScopedResource() }
+        scopedURLs = []
     }
 
     // MARK: Day → previews
@@ -186,14 +258,22 @@ final class ImportModel: ObservableObject {
 
     private func loadPreview(_ id: String) async {
         guard let shot = shots[id], !shot.isProcessed, shot.previewURL == nil else { return }
-        let size = Int64(shot.raw.fileSize)
+        let size = shot.size
+        // Phone ids include folders ("100_FUJI/DSCF0001"); keep cache names flat.
+        let cacheName = id.replacingOccurrences(of: "/", with: "_")
         do {
             let url: URL
-            if let cached = cache.cachedURL(name: id, size: size) {
+            if let cached = cache.cachedURL(name: cacheName, size: size) {
                 url = cached
             } else {
-                let preview = try await camera.embeddedPreview(of: shot.raw)
-                url = try cache.store(preview.jpeg, name: id, size: size)
+                let jpeg: Data
+                switch shot.source {
+                case .camera(let file):
+                    jpeg = try await camera.embeddedPreview(of: file).jpeg
+                case .phone(let file):
+                    jpeg = try await Background.decode { Result { try LocalFiles.previewJPEG(of: file) } }.get()
+                }
+                url = try cache.store(jpeg, name: cacheName, size: size)
             }
             shots[id]?.previewURL = url
             // Thumbnail first so photos appear quickly, then the Vision print (serial, slower).

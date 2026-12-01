@@ -50,6 +50,16 @@ cooperative thread pool. Commit `10780b0` moved it to GCD queues (`Apps/FujiDrop
 **Verified on device Nov 26, 2026:** cached previews decode in 0.03–0.04 s, Vision prints in
 0.2–0.3 s, and collages fill in. Keep blocking work off the cooperative pool (use `Background`).
 
+## Import from the phone
+
+Besides the camera, the connect screen has **Choose from phone**: pick a folder in the Files app
+(searched with all its subfolders; works for On My iPhone, iCloud Drive, an SD card reader or a USB
+drive) or individual photos. Shots pair by folder + basename (RAF preferred over JPEG; HEIC, DNG and
+other RAWs also accepted), dates come from EXIF, and previews (RAF embedded JPEG, else a 1920 px
+ImageIO render) go into the same cache, so days, moments and detail look exactly like the camera
+path. Code: `FujiDropKit/Library/LocalFiles.swift`, `ImportModel.importFromPhone`. Not yet tried on
+device. Apple Photos library import is not done (would need a PhotoKit-based preview source).
+
 ## Gotchas learned the hard way
 
 - ImageCaptureCore callbacks can fire **more than once** (seen with

@@ -1,5 +1,6 @@
 import FujiDropKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ImportView: View {
     @StateObject private var model = ImportModel()
@@ -22,28 +23,36 @@ private struct ImportContent: View {
 
     var body: some View {
         Group {
-            if camera.catalogComplete {
+            if model.library != nil {
                 DaysFeed(model: model)
             } else {
-                ConnectView(camera: camera) { Task { await camera.start() } }
+                ConnectView(camera: camera, phoneStatus: model.phoneStatus,
+                            connect: { Task { await camera.start() } },
+                            pickedFromPhone: { urls, folder in model.importFromPhone(urls, folder: folder) })
             }
         }
-        .navigationTitle(camera.catalogComplete ? "Fuji Drop" : "")
+        .navigationTitle(model.library != nil ? "Fuji Drop" : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if camera.catalogComplete {
+            if model.library != nil {
                 ToolbarItem(placement: .topBarTrailing) { SettingsButton(showSettings: $showSettings) }
             }
         }
         .onChange(of: camera.catalogComplete) {
-            if camera.catalogComplete { model.catalogReady() }
+            if camera.catalogComplete {
+                model.catalogReady()
+            } else if model.library == .camera {
+                model.reset()
+            }
         }
         .sheet(isPresented: $showSettings) {
             TuningView(grouper: $model.grouper, cacheUsage: model.cacheUsage, log: camera.log,
-                       clearCache: model.clearCache) {
+                       clearCache: model.clearCache,
+                       disconnectTitle: model.library == .camera ? "Disconnect camera" : "Close phone photos") {
                 showSettings = false
+                let wasCamera = model.library == .camera
                 model.reset()
-                camera.stop()
+                if wasCamera { camera.stop() }
             }
             .presentationDetents([.medium, .large])
         }
@@ -224,16 +233,28 @@ private struct MomentTile: View {
 
 private struct ConnectView: View {
     @ObservedObject var camera: CameraSession
+    /// Progress while finding photos on the phone.
+    let phoneStatus: String?
     let connect: () -> Void
+    /// Picked URLs, and whether they're folders (searched with subfolders) or files.
+    let pickedFromPhone: ([URL], Bool) -> Void
+
+    @State private var showPicker = false
+    @State private var pickFolder = true
 
     var body: some View {
         VStack(spacing: 16) {
             Image(systemName: "camera.on.rectangle").font(.system(size: 48)).foregroundStyle(.secondary)
             Text(status).font(.headline).multilineTextAlignment(.center)
-            if camera.phase == .idle {
+            if let phoneStatus {
+                ProgressView()
+                Text(phoneStatus).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+            } else if camera.phase == .idle {
                 Button("Connect camera", action: connect).buttonStyle(.borderedProminent)
+                phoneMenu
             } else if case .failed = camera.phase {
                 Button("Try again", action: connect).buttonStyle(.bordered)
+                phoneMenu
             } else {
                 ProgressView()
                 if case .loadingCatalog = camera.phase {
@@ -244,10 +265,22 @@ private struct ConnectView: View {
                     }
                 }
             }
-            Text("X-T1: USB mode MTP(PTP), connect with a USB-C to micro-USB data cable, turn the camera on.")
+            Text("X-T1: USB mode MTP(PTP), connect with a USB-C to micro-USB data cable, turn the camera on. Or choose photos already on the phone, an SD card reader or iCloud Drive.")
                 .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }
         .padding(32)
+        .fileImporter(isPresented: $showPicker,
+                      allowedContentTypes: pickFolder ? [.folder] : [.image],
+                      allowsMultipleSelection: !pickFolder) { result in
+            switch result {
+            case .success(let urls) where !urls.isEmpty:
+                pickedFromPhone(urls, pickFolder)
+            case .success:
+                break
+            case .failure(let error):
+                camera.record("Phone picker failed: \(error.localizedDescription)")
+            }
+        }
         .onChange(of: camera.phase) {
             if case .loadingCatalog = camera.phase, catalogStart == nil { catalogStart = Date() }
             if camera.phase == .idle { catalogStart = nil }
@@ -255,6 +288,27 @@ private struct ConnectView: View {
     }
 
     @State private var catalogStart: Date?
+
+    /// Photos already on the phone (Files app): a whole folder with its subfolders, or files.
+    private var phoneMenu: some View {
+        Menu {
+            Button {
+                pickFolder = true
+                showPicker = true
+            } label: {
+                Label("Folder (with subfolders)", systemImage: "folder")
+            }
+            Button {
+                pickFolder = false
+                showPicker = true
+            } label: {
+                Label("Individual photos", systemImage: "photo.on.rectangle")
+            }
+        } label: {
+            Label("Choose from phone", systemImage: "iphone")
+        }
+        .buttonStyle(.bordered)
+    }
 
     /// "412 files · 6 s": a running count, since iOS can't tell us the total up front.
     private var catalogProgress: String {
@@ -265,7 +319,7 @@ private struct ConnectView: View {
 
     private var status: String {
         switch camera.phase {
-        case .idle: return "Connect your camera"
+        case .idle: return phoneStatus == nil ? "Connect your camera" : "Finding photos on the phone…"
         case .waitingForAuthorization: return "Waiting for permission…"
         case .searching: return "Looking for the camera…"
         case .opening(let n): return "Opening \(n)…"
