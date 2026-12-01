@@ -20,7 +20,6 @@ final class ImportModel: ObservableObject {
 
         let id: String              // basename, e.g. DSCF3650 (phone: with folder, 100_FUJI/DSCF3650)
         let source: Source
-        let size: Int64
         let date: Date?
         var previewURL: URL?
         var thumbnail: UIImage?
@@ -28,6 +27,13 @@ final class ImportModel: ObservableObject {
         var error: String?
 
         var isProcessed: Bool { thumbnail != nil || error != nil }
+
+        var size: Int64 {
+            switch source {
+            case .camera(let file): Int64(file.fileSize)
+            case .phone(let file): file.size
+            }
+        }
     }
 
     struct Day: Identifiable, Hashable {
@@ -45,9 +51,10 @@ final class ImportModel: ObservableObject {
     static let samplesPerRow = 3
 
     /// Where the loaded shots came from.
-    enum Library: Equatable {
-        case camera
-        case phone(String)
+    enum Library {
+        case camera, phone
+
+        var closeTitle: String { self == .camera ? "Disconnect camera" : "Close phone photos" }
     }
 
     let camera = CameraSession()
@@ -62,7 +69,8 @@ final class ImportModel: ObservableObject {
     @Published private(set) var cacheUsage = PreviewCache.Usage(files: 0, bytes: 0)
     @Published private(set) var skippedNonRAW = 0
     @Published private(set) var library: Library?
-    /// Progress text while finding photos on the phone; nil when not scanning.
+    /// Progress text while finding photos on the phone (empty until dates are being read);
+    /// nil when not scanning.
     @Published private(set) var phoneStatus: String?
     @Published var grouper = MomentGrouper() {
         didSet { if grouper != oldValue { regroup() } }
@@ -87,7 +95,7 @@ final class ImportModel: ObservableObject {
     func catalogReady() {
         let pairs = camera.shots
         let rawShots = pairs.compactMap { pair in
-            pair.raw.map { Shot(id: pair.basename, source: .camera($0), size: Int64($0.fileSize), date: $0.creationDate) }
+            pair.raw.map { Shot(id: pair.basename, source: .camera($0), date: $0.creationDate) }
         }
         skippedNonRAW = pairs.count - rawShots.count
         library = .camera
@@ -106,7 +114,7 @@ final class ImportModel: ObservableObject {
         let name = folder
             ? (urls.first?.lastPathComponent ?? "Folder")
             : (urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) files")
-        phoneStatus = "Looking for photos…"
+        phoneStatus = ""
         camera.record("Phone import: \(folder ? "folder" : "files") \(name)")
         let generation = workerGeneration
         Task {
@@ -120,23 +128,22 @@ final class ImportModel: ObservableObject {
             }
             var phoneShots: [Shot] = []
             phoneShots.reserveCapacity(picked.count)
-            for start in stride(from: 0, to: picked.count, by: 50) {
+            let chunkSize = 200
+            for start in stride(from: 0, to: picked.count, by: chunkSize) {
                 phoneStatus = "Reading dates \(start) of \(picked.count)"
-                let chunk = Array(picked[start..<min(start + 50, picked.count)])
-                let dates = await Background.decode { chunk.map { LocalFiles.captureDate(of: $0.1.url) } }
+                let chunk = picked[start..<min(start + chunkSize, picked.count)]
+                let urls = chunk.map(\.1.url)
+                let dates = await Background.decode { LocalFiles.captureDates(of: urls) }
                 guard generation == workerGeneration else { return }
                 for ((id, file), date) in zip(chunk, dates) {
-                    phoneShots.append(Shot(id: id, source: .phone(file), size: file.size, date: date))
+                    phoneShots.append(Shot(id: id, source: .phone(file), date: date))
                 }
             }
             phoneStatus = nil
             skippedNonRAW = 0
-            library = .phone(name)
+            library = .phone
             load(phoneShots)
-            let raf = phoneShots.filter { shot in
-                guard case .phone(let file) = shot.source else { return false }
-                return file.isRAF
-            }.count
+            let raf = picked.filter { $0.1.isRAF }.count
             camera.record("Phone import: \(phoneShots.count) shots (\(raf) RAF) over \(days.count) days from \(found.count) files.")
         }
     }
@@ -155,6 +162,14 @@ final class ImportModel: ObservableObject {
         }
         // Day collage samples first, newest day first.
         loadDaySamples()
+    }
+
+    /// Ends the current import (stopping the camera if that's the source) and returns to the
+    /// connect screen.
+    func close() {
+        let wasCamera = library == .camera
+        reset()
+        if wasCamera { camera.stop() }
     }
 
     func reset() {
@@ -259,11 +274,9 @@ final class ImportModel: ObservableObject {
     private func loadPreview(_ id: String) async {
         guard let shot = shots[id], !shot.isProcessed, shot.previewURL == nil else { return }
         let size = shot.size
-        // Phone ids include folders ("100_FUJI/DSCF0001"); keep cache names flat.
-        let cacheName = id.replacingOccurrences(of: "/", with: "_")
         do {
             let url: URL
-            if let cached = cache.cachedURL(name: cacheName, size: size) {
+            if let cached = cache.cachedURL(name: id, size: size) {
                 url = cached
             } else {
                 let jpeg: Data
@@ -273,7 +286,7 @@ final class ImportModel: ObservableObject {
                 case .phone(let file):
                     jpeg = try await Background.decode { Result { try LocalFiles.previewJPEG(of: file) } }.get()
                 }
-                url = try cache.store(jpeg, name: cacheName, size: size)
+                url = try cache.store(jpeg, name: id, size: size)
             }
             shots[id]?.previewURL = url
             // Thumbnail first so photos appear quickly, then the Vision print (serial, slower).

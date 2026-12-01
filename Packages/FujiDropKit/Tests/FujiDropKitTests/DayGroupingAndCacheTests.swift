@@ -47,6 +47,15 @@ final class PreviewCacheTests: XCTestCase {
         XCTAssertNil(cache.cachedURL(name: "DSCF0001", size: 101), "different size is a different file")
     }
 
+    func testNamesWithFoldersStayFlatAndDistinct() throws {
+        let nested = try cache.store(Data([1]), name: "100_FUJI/DSCF0001", size: 1)
+        let flat = try cache.store(Data([2]), name: "100_FUJI_DSCF0001", size: 1)
+        XCTAssertEqual(nested.deletingLastPathComponent().standardizedFileURL, dir.standardizedFileURL)
+        XCTAssertNotEqual(nested, flat)
+        XCTAssertEqual(cache.cachedURL(name: "100_FUJI/DSCF0001", size: 1), nested)
+        XCTAssertEqual(cache.url(name: "DSCF0001", size: 1).lastPathComponent, "DSCF0001-1.jpg")
+    }
+
     func testPruneRemovesStaleThenLeastRecentlyUsed() throws {
         let now = Date()
         try put("old", bytes: 100, daysAgo: 40, now: now)

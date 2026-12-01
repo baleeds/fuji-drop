@@ -18,9 +18,14 @@ public struct PreviewCache: Sendable {
             .appendingPathComponent("Previews", isDirectory: true)
     }
 
+    /// Any name is a valid key: characters other than letters, digits, "-", "_" and "." are
+    /// percent-encoded, so "100_FUJI/DSCF0001" stays a flat file in the cache directory.
     public func url(name: String, size: Int64) -> URL {
-        directory.appendingPathComponent("\(name)-\(size).jpg")
+        let safe = name.addingPercentEncoding(withAllowedCharacters: Self.nameCharacters) ?? name
+        return directory.appendingPathComponent("\(safe)-\(size).jpg")
     }
+
+    private static let nameCharacters = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_."))
 
     /// Returns the cached preview, marking it as recently used.
     public func cachedURL(name: String, size: Int64, now: Date = Date()) -> URL? {

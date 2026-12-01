@@ -48,11 +48,9 @@ private struct ImportContent: View {
         .sheet(isPresented: $showSettings) {
             TuningView(grouper: $model.grouper, cacheUsage: model.cacheUsage, log: camera.log,
                        clearCache: model.clearCache,
-                       disconnectTitle: model.library == .camera ? "Disconnect camera" : "Close phone photos") {
+                       disconnectTitle: model.library?.closeTitle ?? "") {
                 showSettings = false
-                let wasCamera = model.library == .camera
-                model.reset()
-                if wasCamera { camera.stop() }
+                model.close()
             }
             .presentationDetents([.medium, .large])
         }
@@ -248,7 +246,9 @@ private struct ConnectView: View {
             Text(status).font(.headline).multilineTextAlignment(.center)
             if let phoneStatus {
                 ProgressView()
-                Text(phoneStatus).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                if !phoneStatus.isEmpty {
+                    Text(phoneStatus).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                }
             } else if camera.phase == .idle {
                 Button("Connect camera", action: connect).buttonStyle(.borderedProminent)
                 phoneMenu
@@ -292,22 +292,21 @@ private struct ConnectView: View {
     /// Photos already on the phone (Files app): a whole folder with its subfolders, or files.
     private var phoneMenu: some View {
         Menu {
-            Button {
-                pickFolder = true
-                showPicker = true
-            } label: {
+            Button { pick(folder: true) } label: {
                 Label("Folder (with subfolders)", systemImage: "folder")
             }
-            Button {
-                pickFolder = false
-                showPicker = true
-            } label: {
+            Button { pick(folder: false) } label: {
                 Label("Individual photos", systemImage: "photo.on.rectangle")
             }
         } label: {
             Label("Choose from phone", systemImage: "iphone")
         }
         .buttonStyle(.bordered)
+    }
+
+    private func pick(folder: Bool) {
+        pickFolder = folder
+        showPicker = true
     }
 
     /// "412 files · 6 s": a running count, since iOS can't tell us the total up front.

@@ -79,13 +79,27 @@ public enum LocalFiles {
         return values?.creationDate ?? values?.contentModificationDate
     }
 
-    /// Parses "2026:11:26 14:03:12" in the current time zone.
-    public static func parseExifDate(_ text: String) -> Date? {
+    /// Capture dates for many files, read in parallel (blocking; call off the main thread).
+    public static func captureDates(of urls: [URL]) -> [Date?] {
+        var dates = [Date?](repeating: nil, count: urls.count)
+        dates.withUnsafeMutableBufferPointer { out in
+            let out = out
+            DispatchQueue.concurrentPerform(iterations: urls.count) { out[$0] = captureDate(of: urls[$0]) }
+        }
+        return dates
+    }
+
+    /// "2026:11:26 14:03:12" in the current time zone. `date(from:)` is thread-safe.
+    private static let exifFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = .current
         formatter.dateFormat = "yyyy:MM:dd HH:mm:ss"
-        return formatter.date(from: String(text.prefix(19)))
+        return formatter
+    }()
+
+    public static func parseExifDate(_ text: String) -> Date? {
+        exifFormatter.date(from: String(text.prefix(19)))
     }
 
     // MARK: Previews
