@@ -76,11 +76,10 @@ final class AutoSheetTests: XCTestCase {
 
         var rows: [[String: Any]] = []
         var totals: [String: (opened: Double, average: Double, auto: Double)] = [:]
-        // The owner's average edit: their style and usual push (+0.5 EV, the median of their
-        // first 17 edits), as one would set them blind.
+        // The owner's average edit: their usual push and style (+0.5 EV, Highlights −0.19,
+        // Shadows +0.20: medians of their first 17 edits), as one would set them blind.
         var average = AutoAdjust.Values()
-        let t = AutoTuning.targets
-        (average.exposure, average.highlights, average.shadows, average.vibrance) = (0.5, t.highlights, t.shadows, AutoTuning.vibranceStart)
+        (average.exposure, average.highlights, average.shadows, average.vibrance) = (0.5, -0.19, 0.20, AutoTuning.vibranceStart)
         var referenced = 0
         for url in urls {
             let source = try EditRenderer.Source(url: url)
@@ -253,7 +252,7 @@ final class AutoFitDataTests: XCTestCase {
                          "iso": source.iso ?? 0, "blackStops": scene.analysis.blackStops,
                          "bias": source.exposureCompensation,
                          "owner": ["exposure": owner.exposure, "highlights": owner.highlights, "shadows": owner.shadows,
-                                   "shadowsLocal": owner.shadowsLocal, "highlightsLocal": owner.highlightsLocal],
+                                   "shadowsLocal": owner.effectiveShadowsLocal, "highlightsLocal": owner.effectiveHighlightsLocal],
                          "ownersPicture": json(scene.stats(AutoAdjust.Values(owner))), "grid": grid])
         }
         try JSONSerialization.data(withJSONObject: rows, options: [.prettyPrinted, .sortedKeys])

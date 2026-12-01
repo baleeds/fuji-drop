@@ -8,11 +8,28 @@ still visible and adjustable.
 with the masked regions (people, sky, greenery, …) each enhanced on their own. Read
 `docs/FILM-PLAN.md` first: Auto works on top of the film engine.
 
-## Status: A0 and A1 done Dec 1 (A1 on the Mac only); A2 (the button) next
+## Status (Dec 1, end of day)
+
+Done and on the phone: A0 (harness), A1/A1b/A1c (Exposure from the subject meter with the skin
+cap; Highlights and Shadows from the subject's dark end), A2 (the Auto button), A3 (Local follows
+strength, edit version 12). **Next: A8, scene rules** ("Scene rules", below): the owner reviews
+the tables, then each rule is tested against their edits, then MobileCLIP goes into the app.
+Ground truth: 23 of the owner's Neutral edits (`samples/edits/`, plus DSCF3478 in `samples/`).
 
 Plan revised Dec 1 after the owner's first 17 edits on Neutral and their notes on them
 ("What the owner's edits say", below): Auto now covers the masks, faces and straightening
 too, from a recipe the edits show is consistent, and solves on Neutral only.
+
+**How to pick this up**: the Mac tools are `AutoSheetTests` (contact sheets and error vs the
+owner, `build/auto-sheets/index.html`), `MeterDataTests` and `AutoFitDataTests` (per-photo data
+into `build/auto-data/` for fitting offline in Python), `AppleAutoTests`, and the probes
+(`SkinLumaProbeTests`, `FaceLightProbeTests`, `EyeWhiteProbeTests`); all need
+`FUJIDROP_SAMPLES=1`. New edits come from the app: Settings › Developer › Export edits for
+Auto, then `xcrun devicectl device copy from … --source Documents/AutoExport` into
+`samples/edits/`. Light labels: `tools/scene-light/labels.txt` (per photo) and `faces.txt`
+(per face); MobileCLIP spike: `tools/scene-light/probe.py` (venv in that folder,
+`requirements.txt`). Build for the phone into `build/release` and check the bundle has `Stocks`
+before installing.
 
 ## Decisions
 
@@ -272,6 +289,75 @@ her face"). Those notes decide the next tools.
   face shows sun-type blueness; unsure means the ceiling holds (a sunlit face a touch dark is
   the safe failure).
 
+### Scene rules (A8)
+
+The meter and the dark-end lines are one person's good-light averages; they don't know dusk
+from noon. Scene rules add the conventions a photographer applies by light and content, on top
+of what Auto already computes. Owner approved the approach Dec 1; the numbers below are the
+starting point for their review.
+
+**How they apply**
+
+- Each rule is an **offset** to Auto's result (Exposure in EV, Highlights/Shadows/Contrast/
+  Vibrance in slider points ×100, white balance in kelvin from as-shot), not a replacement.
+- **Confidence is the multiplier**: MobileCLIP gives a probability per light class; the applied
+  offset is Σ p(class) × offset(class). 60 % golden hour and 30 % shade gets 0.6 of golden
+  hour's offsets plus 0.3 of shade's: no hard switches, no jumps at the boundaries. Content
+  flags (Vision's labels, the scene model) scale the same way by their confidence.
+- **Light and content stack** (sun + snow, golden hour + backlit); the sum is held to Auto's
+  caps.
+- **Every rule earns its place**: tested against the owner's edits on the Mac (their light
+  labels in `tools/scene-light/labels.txt` give the classes without the model, so the rules
+  and the classifier are tested apart). A rule that doesn't reduce the error is shrunk or
+  dropped. The big risk is **double counting**: the meter was fitted on these edits and already
+  absorbs some of this (it pushes the owner's dim indoor frames about a stop), so an indoor
+  +0.3 on top may overshoot.
+- One table in code (`AutoTuning`), so tuning on the phone is changing numbers.
+
+**By light** (one class per photo, blended by probability):
+
+| Light | Exposure | Highlights | Shadows | Contrast | White balance | Colour | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Bright sun | 0 to −0.2 | −15 | +10 | 0 to −5 | as shot, slightly warm | Vibrance 0 (already saturated) | Owner: sunny days need more. Skin may pass 80 on the sunlit side (lifts the skin cap; with the face's sun-type blueness, see "Light classification") |
+| Open shade | +0.2 | — | — | +5 to +10 (flat light) | warm +200 to +400 K (shade is blue) | Vibrance +5 | The owner only ever warmed, by 100–750 K |
+| Overcast | +0.2 to +0.3 | −10 (bright sky) | — | +10 | warm +200 K | Vibrance +10, a little Dehaze | Grey days read dull and flat |
+| Golden hour | 0 to −0.1 | −10 (sun, glare) | small (keep shape) | — | keep the warmth | Vibrance 0 to +5 | Skin at or under 80; mood kept |
+| Dusk / blue hour | −0.5 | — | −10 (let it go dark) | — | keep it blue, don't warm | Vibrance +5 (blues) | Owner's suggestion: mood over detail |
+| Night | −0.7 to −1 | −20 (lamps) | 0, blacks stay black | — | keep mixed light | — | Meters drag night toward grey |
+| Indoor, lamps | +0.3 (check double counting) | — | +10 | +5 | remove about ⅔ of the warm cast | Vibrance 0 (skin) | Indoor skin band 70–80 |
+| Indoor, window light | expose for the face | −20 (window) | +10 | — | as shot | — | The train (DSCF3478): face lit hard, skin allowed brighter |
+
+**By content** (flags, stacked on the light):
+
+| Scene | Exposure | Highlights | Shadows | Other |
+| --- | --- | --- | --- | --- |
+| Snow / beach (high key) | +0.5 to +1 | −15 (keep snow texture) | — | snow neutral white, not blue |
+| Fog / mist | +0.3 (airy) | — | 0 | no Dehaze, no Contrast: keep it soft |
+| Backlit subject | (the meter handles it) | −25 | +15 | local share up (A3 does this) |
+| Firelight / candles | −0.3 | — | 0 | keep all the warmth |
+| Stage / concert | −0.3, blacks kept | −20 (spotlights) | 0 | keep coloured lights |
+
+**Steps**
+
+1. **Owner review** of the two tables (especially the colour and white balance columns).
+2. **The rules in code** (`AutoTuning.sceneRules`), applied in `AutoAdjust.Scene.solve` after the
+   meter and the dark-end lines, then the caps; the skin cap stays last.
+3. **Test on the Mac**, rule by rule, with the owner's light labels standing in for the model:
+   mean error per slider with and without each rule, on the 23 edits (more: the owner's
+   bad-light and landscape batches when they come). Keep, shrink or drop.
+4. **The classifier in the app**: MobileCLIP2-S2's image encoder to Core ML (the seven text
+   prompts' embeddings baked in as constants, so only the image half ships; S0 if S2 is too
+   big or slow: a third the size but it called golden hour "shade"). Content flags from Vision's
+   classifier (snow, fire, beach, indoor, stage) and the scene model (sky, fog). Then the same
+   test with the model's probabilities instead of the labels: the gap is the classifier's cost.
+5. **Sun on faces** comes with it: the scene reads as sun and the face shows sun-type blueness →
+   that face's skin may pass 80 (the beach, the river boys, DSCF3339).
+6. On the phone; the log line names the classes and their weights ("golden 0.62, shade 0.30:
+   exposure −0.06, highlights −7…").
+
+White balance rules need A4's white balance first (Auto keeps the edit's white balance today);
+until then the white balance column is recorded but not applied.
+
 ## Testing
 
 - **Contact sheets**: an `AutoSheetTests` like `StockSheetTests`: every sample as opened, and
@@ -363,12 +449,30 @@ Each ends with a gate, as in the film plan.
     (DSCF3657 +2.49 vs +0.94; now +1.32).
   - Eye whites as the meter were tried first: found on 3 of 27 faces (small faces, people
     looking down), unusable.
-- **A2. The button**: Auto in the Light tool's header; one undo step; re-solve on re-tap. Early,
+- **A1c. Highlights and Shadows from the subject's dark end — Dec 1.** Measured in stops on
+  the linear decode (not display brightness, where the stock's curve hid it), the owner's
+  Highlights and Shadows move together and track how dark the subject's shadows sit (5th
+  percentile of its cells, the whole frame without a subject; correlation ±0.65) and the scene's
+  range (±0.53). Highlights = −0.032 + 0.063 × dark end, Shadows = +0.041 − 0.058 × dark end
+  (dark end at Auto's exposure; −1.5 → −0.13 / +0.13, −4 → −0.28 / +0.27, −8.6 → −0.57 / +0.54).
+  Leave-one-out: Highlights 10.1, Shadows 9.5 (slider ×100) vs 12.9 and 11.7 for the constant
+  style; in-sample 8.6 / 9.1. A second measurement added nothing. Bad light is the real test:
+  the line may need the fuller "scene range vs the stock's latitude" calculation there.
+- **A2. The button — done Dec 1** (1–2 s on the phone): Auto in the Light tool's header; one undo step; re-solve on re-tap. Early,
   so every later milestone is judged on the phone. Gate: owner use.
-- **A3. Locality follows strength** (core slider behaviour): each slider's local share rises
-  from its default (0.20 / 0.40) as the slider moves past about a quarter, fitted to the
-  owner's edits and tuned on the phone; the Local sliders hidden. Changes how edits render, so
-  it bumps the edit version and older edits keep their stored shares. Gate: owner review.
+- **A3. Locality follows strength — done Dec 1** (edit version 12). Shadows · Local and
+  Highlights · Local are computed from their slider (`FilmTuning.shadowsLocal(for:)`): the
+  default (20 % / 40 %) up to a push of 0.15, then +0.8 (Shadows) or +0.5 (Highlights) per
+  unit of slider, capped at 80 %. Fitted to the owner's hand-set shares: Shadows lie on one
+  line (rms 0.03); Highlights follow their recent edits (DSCF3099 48 % vs their 50 %, the beach
+  56 % vs 55 %; early edits left it at 40 % even at −0.56). The sliders are gone from the Light
+  tool; new edits don't store a share. Edits from version 11 and earlier keep theirs (the
+  defaults when absent) and render as before; version 11 apps leave version 12 edits alone.
+  Owner to tune the slopes on the phone.
+- **A8. Scene rules** ("Scene rules", above): light and content offsets, weighted by the
+  classifier's confidence, each tested against the owner's edits; MobileCLIP in the app; sun on
+  faces. Next up. Gate: each kept rule lowers the error on the owner's edits; owner review on
+  the phone.
 - **A4. Colour**: Vibrance (+6 start, then C*); white balance (classical estimators, warm lean,
   keep the mood, the skin-tone line on portraits). Gate: the owner's edits, the WB frame set.
 - **A5. Regions and faces**: Auto finds the masks and applies the recipes above. Gate: mean

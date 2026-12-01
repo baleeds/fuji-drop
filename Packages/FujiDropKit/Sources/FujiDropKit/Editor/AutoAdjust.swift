@@ -16,7 +16,8 @@ public enum AutoTuning {
     public static let vibranceStart = 0.06
     /// From the owner's 23 Neutral edits (`MeterDataTests` and `AutoFitDataTests` dump what they
     /// were fitted on; leave-one-out error 0.38 EV).
-    public static let targets = AutoAdjust.Targets(highlights: -0.19, shadows: 0.20, skinCap: 79,
+    public static let targets = AutoAdjust.Targets(highlights: .init(intercept: -0.032, slope: 0.063),
+                                                   shadows: .init(intercept: 0.041, slope: -0.058), skinCap: 79,
                                                    meter: .init(intercept: 0.711, mean: -0.170, brightEnd: -0.405))
     /// Faces whose centre is this close to the frame's edge (fraction of each side) don't cap
     /// exposure: usually people cut off at the edge, not the subject (DSCF4431).
@@ -38,7 +39,7 @@ public enum AutoTuning {
 /// Highlights, Shadows, white balance, Vibrance), seen through the edit's stock. It writes slider
 /// values, so an Auto edit is an ordinary edit; everything else in the edit is kept.
 ///
-/// A1: Highlights and Shadows at the owner's style; Exposure from a subject meter (`Meter`):
+/// A1: Highlights and Shadows from the subject's dark end; Exposure from a subject meter (`Meter`):
 /// the camera's exposure compensation undone, corrected by Vision's subject (its brightness and
 /// its own bright end), the lightest face's skin capped; Vibrance at its start; white balance
 /// kept as the edit has it.
@@ -109,16 +110,25 @@ public enum AutoAdjust {
     /// What Auto aims for (`docs/AUTO-PLAN.md`, A1), from the owner's Neutral edits. Luma is as
     /// the waveform shows it (Rec.709 of the picture, 0–100).
     public struct Targets: Sendable, Equatable {
-        /// The owner's Highlights and Shadows in good light: their style, not a fix (they set
-        /// about these on nearly every photo, clipped or not; nothing measured predicted more).
-        public var highlights: Double
-        public var shadows: Double
+        /// Highlights and Shadows from how dark the subject's shadows sit at Auto's exposure
+        /// (`Meter.darkEnd`, stops from mid-grey): the deeper, the more of the range needs
+        /// compressing. Leave-one-out against the owner's 23 edits: Highlights 10.1, Shadows 9.5
+        /// (slider ×100), from 12.9 and 11.7 for their constant style (−0.19 / +0.20).
+        public var highlights: ToneFit
+        public var shadows: ToneFit
         /// The lightest face's skin (95th percentile) stays at or under this.
         public var skinCap: Double
         public var meter: MeterFit
-        public init(highlights: Double, shadows: Double, skinCap: Double, meter: MeterFit) {
+        public init(highlights: ToneFit, shadows: ToneFit, skinCap: Double, meter: MeterFit) {
             (self.highlights, self.shadows, self.skinCap, self.meter) = (highlights, shadows, skinCap, meter)
         }
+    }
+
+    /// A slider as a line in the subject's dark end (stops from mid-grey).
+    public struct ToneFit: Sendable, Equatable {
+        public var intercept: Double, slope: Double
+        public init(intercept: Double, slope: Double) { (self.intercept, self.slope) = (intercept, slope) }
+        func value(darkEnd: Double) -> Double { intercept + slope * darkEnd }
     }
 
     /// Exposure's correction, after undoing the camera's compensation: `intercept` plus `mean` ×
@@ -138,6 +148,9 @@ public enum AutoAdjust {
         public let mean: Double
         /// The subject's bright end: the 95th percentile of its cells' brightest pixels.
         public let brightEnd: Double
+        /// The subject's dark end: the 5th percentile of its cells' mean log luminance (of the
+        /// whole frame without a subject), unclamped.
+        public let darkEnd: Double
         /// False: no subject found, the centre was metered.
         public let subject: Bool
         /// The camera's exposure compensation (EXIF), stops.
@@ -223,13 +236,22 @@ public enum AutoAdjust {
             }
             let total = weights.reduce(0, +)
             let mean = zip(means, weights).reduce(0) { $0 + $1.0 * $1.1 } / total
-            // Weighted percentile of the cells' brightest pixels.
-            var acc = 0.0, bright = grid.tops.max() ?? 0
-            for (v, wgt) in zip(grid.tops, weights).filter({ $0.1 > 1e-6 }).sorted(by: { $0.0 < $1.0 }) {
-                acc += wgt
-                if acc >= t.meterBrightEnd * total { bright = v; break }
+            let bright = weightedPercentile(grid.tops, weights, t.meterBrightEnd)
+            // The dark end: the subject's, or the whole frame's (not the centre's) without one.
+            let dark = weightedPercentile(grid.means, found ? weights : [Double](repeating: 1, count: weights.count), 0.05)
+            return Meter(mean: mean, brightEnd: bright, darkEnd: dark, subject: found, compensation: compensation)
+        }
+
+        /// The value at `q` of `values` weighted by `weights` (cells with no weight left out).
+        static func weightedPercentile(_ values: [Double], _ weights: [Double], _ q: Double) -> Double {
+            let pairs = zip(values, weights).filter { $0.1 > 1e-6 }.sorted { $0.0 < $1.0 }
+            let total = pairs.reduce(0) { $0 + $1.1 }
+            var acc = 0.0
+            for (v, w) in pairs {
+                acc += w
+                if acc >= q * total { return v }
             }
-            return Meter(mean: mean, brightEnd: bright, subject: found, compensation: compensation)
+            return pairs.last?.0 ?? 0
         }
     }
 
@@ -405,9 +427,16 @@ public enum AutoAdjust {
         func solve(targets t: Targets, settings: EditSettings) -> Result {
             var v = Values()
             (v.temperature, v.tint) = (settings.temperature, settings.tint)
-            (v.highlights, v.shadows, v.vibrance) = (t.highlights, t.shadows, AutoTuning.vibranceStart)
+            v.vibrance = AutoTuning.vibranceStart
             let cap = AutoTuning.exposureCap
             v.exposure = clamp(meter.exposure(t), -cap...cap)
+            /// Highlights and Shadows from the subject's dark end at exposure `e` (the decode's
+            /// light moves by exactly `e` stops).
+            func tone(at e: Double) {
+                v.highlights = clamp(t.highlights.value(darkEnd: meter.darkEnd + e), AutoTuning.highlightsRange)
+                v.shadows = clamp(t.shadows.value(darkEnd: meter.darkEnd + e), AutoTuning.shadowsRange)
+            }
+            tone(at: v.exposure)
             var notes = [String(format: "exposure %+.2f: compensation %+.2f undone; %@ mean %+.2f, bright end %+.2f stops%@",
                                 v.exposure, meter.compensation, meter.subject ? "subject" : "centre (no subject)",
                                 meter.mean, meter.brightEnd, meter.isBrightEndHeld ? String(format: " (held to %+.1f)", AutoTuning.meterBrightEndMax) : "")]
@@ -415,7 +444,10 @@ public enum AutoAdjust {
             if !faces.isEmpty, let skin = at(v.exposure).brightestSkin, skin > t.skinCap {
                 v.exposure = exposure(reaching: t.skinCap) { at($0).brightestSkin ?? 0 }
                 notes.append(String(format: "lightest face's skin %.0f, capped at %.0f: exposure %+.2f", skin, t.skinCap, v.exposure))
+                tone(at: v.exposure)
             }
+            notes.append(String(format: "highlights %+.2f, shadows %+.2f: %@ dark end %+.2f stops", v.highlights, v.shadows,
+                                meter.subject ? "subject's" : "frame's", meter.darkEnd + v.exposure))
             let limited = v.limited(asShotTemperature: source.asShotTemperature, asShotTint: source.asShotTint)
             return Result(values: limited, notes: notes, edit: settings)
         }
