@@ -39,10 +39,10 @@ enum AutoReference {
         return EditSettings.decodeFilmEdit(adjustment)
     }
 
-    /// RAFs to sheet: `samples/*.RAF` and `samples/edits/*.RAF` (with FUJIDROP_SAMPLES=1), plus
-    /// FUJIDROP_TEST_RAF.
+    /// RAWs to sheet: `samples/*.RAF` and `samples/edits/` (RAFs and merged DNGs; with
+    /// FUJIDROP_SAMPLES=1), plus FUJIDROP_TEST_RAF.
     static var rafs: [URL] {
-        let edits = ProcessInfo.processInfo.environment["FUJIDROP_SAMPLES"] == "1" ? FilmPathProbeTests.rafs(in: "samples/edits") : []
+        let edits = ProcessInfo.processInfo.environment["FUJIDROP_SAMPLES"] == "1" ? FilmPathProbeTests.rafs(in: "samples/edits", extensions: ["RAF", "DNG"]) : []
         return FilmPathProbeTests.rafs + edits
     }
 

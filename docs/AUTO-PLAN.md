@@ -336,6 +336,27 @@ Each ends with a gate, as in the film plan.
     timed on the phone: A2's first check.
   - White balance is kept as the edit has it until A4 (the sheets' temperature error of 0 is
     that, not a result).
+- **A1b. Subject meter — Dec 1** (replaces "lightest face to 79", which pushed darker skin up
+  to 79 and pulled frames down for window-lit faces). Exposure = undo the camera's exposure
+  compensation (EXIF; the owner shoots −2/3 to protect highlights: a capture choice, not a look),
+  then a correction from Vision's subject on a 96-cell grid of the linear decode (stops from
+  mid-grey, compensation undone): **+0.825 − 0.147 × its mean − 0.495 × its own bright end**
+  (95th percentile of its cells' brightest pixels); the centre without a subject. Then the
+  lightest face's skin is **capped** at 79 (never pushed up to it: complexion-safe).
+  - Found by testing (`MeterDataTests`, offline): a full re-meter to one target, any weighting
+    (average, centre, subject ×3/9/30, faces, sky down), did worse than +0.5 EV on every photo
+    (0.79–1.02 vs 0.48): the X-T1's own 256-zone matrix meter already set the exposure, and the
+    owner corrects it, so Auto predicts the correction. The subject's own bright end beat the
+    frame's (sky, lamps); weighting the surround in, or a backlight term, didn't help.
+  - How much compensation to undo can't be learnt from one person (they dial −2/3 in sun, 0
+    indoors): undoing it all is the design choice. The +0.825 is the owner's taste (about 3/4
+    stop over the camera's meter) and needs other people's edits before it's general.
+  - Error on 22 edits: 0.35 EV leave-one-out, 0.28 without the two faces in strong light (beach,
+    train window), which the cap pulls down until sun/window light on faces is detected. Was
+    0.36 in-sample with the face rule, whose new-photo misses were the darker-skinned faces
+    (DSCF3657 +2.49 vs +0.94; now +1.32).
+  - Eye whites as the meter were tried first: found on 3 of 27 faces (small faces, people
+    looking down), unusable.
 - **A2. The button**: Auto in the Light tool's header; one undo step; re-solve on re-tap. Early,
   so every later milestone is judged on the phone. Gate: owner use.
 - **A3. Locality follows strength** (core slider behaviour): each slider's local share rises
