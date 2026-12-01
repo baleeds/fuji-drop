@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 
 /// Renders a full-resolution JPEG from a RAF with Apple's RAW pipeline, so a RAW-only shot
 /// can be saved to Photos as a RAW+JPEG pair (the JPEG is what sharing apps receive).
-/// The default look is Apple's standard render nudged warmer with softer contrast.
+/// The default look, `classic`, is Apple's neutral render nudged warmer with softer contrast.
 public enum RAWRenderer {
     public enum RenderError: LocalizedError {
         case cannotDecode(String)
@@ -42,9 +42,9 @@ public enum RAWRenderer {
         }
 
         /// Apple's default look, untouched.
-        public static let standard = Look(warmth: 0, contrast: 1, shadowLift: 1)
-        /// Standard, but a little warmer with softer contrast, lifted shadows and a touch more saturation.
-        public static let warmSoft = Look(warmth: 250, contrast: 0.85, shadowLift: 1.2, saturation: 1.05)
+        public static let neutral = Look(warmth: 0, contrast: 1, shadowLift: 1)
+        /// Neutral, but a little warmer with softer contrast, lifted shadows and a touch more saturation.
+        public static let classic = Look(warmth: 250, contrast: 0.85, shadowLift: 1.2, saturation: 1.05)
 
         func apply(to filter: CIRAWFilter) {
             if warmth != 0 {
@@ -71,7 +71,7 @@ public enum RAWRenderer {
     /// Writes `<basename>.JPG` next to `raw` (or into `directory`) and returns its URL.
     /// Uses Apple's RAW rendering adjusted by `look`, with the RAF's own EXIF (capture date, camera, lens).
     @discardableResult
-    public static func renderJPEG(from raw: URL, into directory: URL? = nil, look: Look = .warmSoft,
+    public static func renderJPEG(from raw: URL, into directory: URL? = nil, look: Look = .classic,
                                   quality: Double = 0.92) throws -> URL {
         let name = raw.lastPathComponent
         guard let filter = CIRAWFilter(imageURL: raw) else {
