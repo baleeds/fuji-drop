@@ -25,7 +25,7 @@ Measured with numpy 2.5.5, scipy 1.18.1, colour-science 0.4.7, rawpy 0.26.1.
 
 The app's stocks are listed in `stocks.json` (id → name, one-line description, spektrafilm film
 and print profiles, `exposureOffset`, `lab` settings and grain/halation `effects`; or
-`"kind": "standard"`, below) and baked into
+`"kind": "standard"`: Neutral and Classic, below) and baked into
 `Packages/FujiDropKit/Sources/FujiDropKit/Resources/Stocks/`.
 Run from this folder with the venv active:
 
@@ -58,7 +58,7 @@ size³ RGB half floats (LE), red fastest, then green, then blue
 | --- | --- |
 | `format` | 1. The app refuses newer formats. Readers ignore keys they don't know, so new fields don't need a new format; it goes up only when a field the app reads changes meaning. |
 | `id`, `name`, `description` | Picker identity and text. |
-| `kind` | `film` (spektrafilm) or `standard` (Core Image's render, measured). Absent: `film`. |
+| `kind` | `film` (spektrafilm) or `standard` (Core Image's render, measured: Neutral, id `standard`, and Classic). Absent: `film`. |
 | `film`, `print` | spektrafilm profile names; `print` is null for a slide (scanned directly). Standard has neither. |
 | `input` | `encoding` log2, `primaries` sRGB, `middleGrey`, `minStops` −8, `maxStops` 6: code c ↔ linear middleGrey · 2^(−8 + 14c). `middleGrey` is 0.18 / 2^`exposureOffset` (`stocks.json`: the stops more a film needs than Standard to look as bright, measured by the app's `FilmPathProbeTests.testStartingExposureMatchesCameraJPEG`), so every stock looks about as bright at the same exposure. |
 | `output` | `sRGB`: display, gamma-encoded; 0…1 for films. Standard keeps values outside it (headroom, colours outside sRGB, mirrored below 0 as extended sRGB). |
@@ -89,7 +89,16 @@ Each film's `exposureOffset` is measured by the app's
 stock, how much to add when the median is more than 0.1 EV from Standard's start. Add it,
 re-bake, re-run.
 
-### Standard (`filmstocks/standard.py`)
+### Neutral and Classic (`filmstocks/standard.py`)
+
+Neutral is the stock with id `standard` (the id saved edits hold; the docs call it Standard).
+Classic (`classic`) is the same model with a `look` in `stocks.json`: `lean` (stops per
+channel on the scene light, grey's luminance kept), `saturation` (on the scene light) and
+`contrast` (the curve's stops-out scaled by 1 + c about mid-grey's). Unlike the films' lab
+layer it works before any clip, so the table keeps Neutral's headroom. It may carry an
+`exposureOffset`, folded into its input mid-grey as a film's is (Classic −0.11: its softer
+curve reads brighter on the camera-JPEG check).
+
 
 The editor's look before the film engine, as a stock: Core Image's default RAF render measured
 against the film engine's linear decode. On the X-T1 samples it is `boost(x − k · 2^exposure)`:

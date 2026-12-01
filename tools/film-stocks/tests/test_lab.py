@@ -42,7 +42,7 @@ def test_rejects_unknown_or_out_of_range():
         lab.check({"blackLift": 0.2})
 
 
-@pytest.mark.parametrize("stock_id", [k for k in CATALOG if k != "standard"])
+@pytest.mark.parametrize("stock_id", [k for k in CATALOG if CATALOG[k].get("kind", "film") == "film"])
 def test_catalogue_entries_are_complete(stock_id):
     entry = CATALOG[stock_id]
     lab.check(entry.get("lab", {}))

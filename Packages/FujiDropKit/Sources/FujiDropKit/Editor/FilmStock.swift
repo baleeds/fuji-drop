@@ -41,7 +41,8 @@ public struct FilmStock: Sendable, Identifiable {
         public let name: String
         /// One line for the stock picker.
         public let description: String
-        /// "film" (spektrafilm; the default) or "standard" (Core Image's render).
+        /// "film" (spektrafilm; the default) or "standard" (Core Image's render: Standard, shown
+        /// as Neutral, and Classic, a softer, warmer, more colourful take on it).
         public let kind: String?
         /// spektrafilm's profile name; nil for Standard.
         public let film: String?
@@ -308,8 +309,11 @@ extension FilmStock {
     }
 }
 
-/// The stocks shipped with the app, loaded once: Standard first, then the films by name.
+/// The stocks shipped with the app, loaded once: Standard (shown as Neutral) first, then its
+/// variations (Classic), then the films by name.
 public enum StockLibrary {
+    /// Standard: Core Image's render, named Neutral in the picker. The id stays "standard", as
+    /// saved edits have it.
     public static let standardID = "standard"
 
     /// Loaded on first use (the editor warms it off the main thread). A stock that doesn't load
@@ -322,9 +326,9 @@ public enum StockLibrary {
                 return nil
             }
         }
-        return stocks.sorted { a, b in
-            a.header.isStandard != b.header.isStandard ? a.header.isStandard : a.name < b.name
-        }
+        // Standard itself, then the other Core Image stocks, then films; by name within each.
+        let rank = { (s: FilmStock) in s.id == standardID ? 0 : s.header.isStandard ? 1 : 2 }
+        return stocks.sorted { a, b in rank(a) != rank(b) ? rank(a) < rank(b) : a.name < b.name }
     }()
 
     private static let byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })

@@ -358,10 +358,9 @@ private struct SectionHeader: View {
 }
 
 /// Stock (`docs/FILM-PLAN.md`): the first step of an edit. Each stock as a small
-/// picture of this photo through it (`EditorModel.stockThumbnails`): Standard, the films, then
-/// imported `.cube` tables as custom stocks (Standard, then the table), and Import LUT. Then the
-/// stock's one line, Intensity
-/// (mixing with Standard; none on Standard) and its effects.
+/// picture of this photo through it (`EditorModel.stockThumbnails`): Neutral (Standard), Classic,
+/// the films, then imported `.cube` tables as custom stocks (Neutral, then the table), and Import
+/// LUT. Then the stock's one line, Intensity (mixing with Neutral; none on Neutral) and its effects.
 private struct StockControls: View {
     @ObservedObject var model: EditorModel
     @State private var importing = false
@@ -399,11 +398,11 @@ private struct StockControls: View {
     private func caption(_ choice: StockChoice) -> String {
         switch choice {
         case .stock(let id):
-            return StockLibrary.stock(id)?.header.description ?? "Not on this device: shown as Standard."
+            return StockLibrary.stock(id)?.header.description ?? "Not on this device: shown as Neutral."
         case .custom(let ref):
             return model.customLookMissing
                 ? "\(ref.name) isn't on this device (removed, or imported on another one): import it again to see it."
-                : "Imported LUT, after Standard. Made for Rec.709 / sRGB pictures; LUTs for log footage will look wrong. Press and hold to remove."
+                : "Imported LUT, after Neutral. Made for Rec.709 / sRGB pictures; LUTs for log footage will look wrong. Press and hold to remove."
         }
     }
 

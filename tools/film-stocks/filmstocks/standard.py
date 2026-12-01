@@ -121,12 +121,39 @@ def measure(directory):
     }, offsets
 
 
-class Model:
-    """Apple's default render of linear-decode light, from a `standard-curve.json` document."""
+LOOK_KEYS = {"lean", "saturation", "contrast"}
+LUMA = np.array([0.2126, 0.7152, 0.0722])
 
-    def __init__(self, doc):
+
+def check_look(look):
+    unknown = set(look) - LOOK_KEYS
+    if unknown:
+        raise ValueError(f"unknown look settings: {sorted(unknown)}")
+    for k in ("saturation", "contrast"):
+        if not -1 < look.get(k, 0) < 1:
+            raise ValueError(f"{k}: −1…1")
+
+
+class Model:
+    """Apple's default render of linear-decode light, from a `standard-curve.json` document;
+    with a `look` (`stocks.json`), a variation on it (Classic), still unclipped:
+
+    - `lean`: stops per channel (R, G, B) on the scene light, normalised so grey keeps its
+      luminance: warmer or cooler, as a white balance would be, before the curve.
+    - `saturation`: colour away from each pixel's luminance, on the scene light.
+    - `contrast`: the curve's stops-out scaled by 1 + c about mid-grey's: softer (c < 0) or
+      harder, mid-grey and the headroom's smoothness kept.
+    """
+
+    def __init__(self, doc, look=None):
         self.doc = doc
-        self.curve = Curve(doc["stopsIn"], doc["stopsOut"])
+        self.look = look or {}
+        check_look(self.look)
+        stops_out = np.asarray(doc["stopsOut"], dtype=float)
+        if "contrast" in self.look:
+            mid = np.interp(0.0, doc["stopsIn"], stops_out)
+            stops_out = mid + (stops_out - mid) * (1 + self.look["contrast"])
+        self.curve = Curve(doc["stopsIn"], stops_out)
 
     def render(self, linear, exposure=None):
         """Linear sRGB out, for a decode made at `exposure`; None: the boost alone (the table,
@@ -134,6 +161,12 @@ class Model:
         x = np.asarray(linear, dtype=float)
         if exposure is not None:
             x = x - self.doc["blackOffset"] * 2.0 ** exposure
+        if "lean" in self.look:
+            gain = 2.0 ** np.asarray(self.look["lean"], dtype=float)
+            x = x * gain / (gain @ LUMA)
+        if "saturation" in self.look:
+            lum = (x @ LUMA)[..., None]
+            x = lum + (1 + self.look["saturation"]) * (x - lum)
         return self.curve(x @ TO_WIDE.T) @ FROM_WIDE.T
 
     def table(self, n):

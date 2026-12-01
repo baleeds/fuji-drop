@@ -111,7 +111,7 @@ final class StockTests: XCTestCase {
 
     func testLibraryListsStandardFirst() throws {
         let ids = StockLibrary.all.map(\.id)
-        XCTAssertEqual(ids.first, StockLibrary.standardID)
+        XCTAssertEqual(Array(ids.prefix(2)), [StockLibrary.standardID, "classic"])
         XCTAssertTrue(ids.contains("portra400"))
         let standard = try XCTUnwrap(StockLibrary.standard)
         XCTAssertTrue(standard.header.isStandard)
@@ -126,11 +126,12 @@ final class StockTests: XCTestCase {
     /// grain and halation; slides have no paper; Standard has no effects.
     func testFirstSetLoads() throws {
         let ids = Set(StockLibrary.all.map(\.id))
-        let expected: Set = ["standard", "portra160", "portra400", "portra800", "ektar100", "gold200", "ultramax400",
+        let expected: Set = ["standard", "classic", "portra160", "portra400", "portra800", "ektar100", "gold200", "ultramax400",
                              "pro400h", "c200", "superia400", "vision3_250d", "vision3_500t", "kodachrome64",
                              "ektachrome100", "provia100f", "velvia100"]
         XCTAssertEqual(ids, expected)
         XCTAssertNil(try XCTUnwrap(StockLibrary.standard).header.effects)
+        XCTAssertEqual(try XCTUnwrap(StockLibrary.standard).name, "Neutral")
         for stock in StockLibrary.all where !stock.header.isStandard {
             let h = stock.header
             XCTAssertLessThan(h.input.middleGrey, 0.18, h.id)
@@ -147,6 +148,28 @@ final class StockTests: XCTestCase {
                 XCTAssertEqual(grey, 0.18, accuracy: 0.005, h.id)
             }
         }
+    }
+
+    /// Classic: Neutral's render, softer, warmer and more colourful. Neutral's black offset and
+    /// encoding, a slightly brighter input mid-grey (its exposure offset, −0.11: the softer curve
+    /// reads brighter), the same grey at its own mid-grey, no effects, an Intensity of its own.
+    func testClassicIsAWarmerNeutral() throws {
+        let neutral = try XCTUnwrap(StockLibrary.standard), classic = try XCTUnwrap(StockLibrary.stock("classic"))
+        XCTAssertTrue(classic.header.isStandard)
+        XCTAssertFalse(classic.header.isSlide)
+        XCTAssertEqual(classic.header.input.minStops, neutral.header.input.minStops)
+        XCTAssertEqual(classic.header.input.maxStops, neutral.header.input.maxStops)
+        XCTAssertEqual(log2(neutral.header.input.middleGrey / classic.header.input.middleGrey), -0.11, accuracy: 1e-3)
+        XCTAssertEqual(classic.header.blackOffset, neutral.header.blackOffset)
+        XCTAssertNil(classic.header.effects)
+        XCTAssertNil(classic.header.exposureConstant, "edits start at Neutral's")
+        XCTAssertNotNil(StockChoice.stock("classic").intensity)
+        let n = neutral.render(linear: SIMD3(repeating: 0.18))
+        let c = classic.render(linear: SIMD3(repeating: Float(classic.header.input.middleGrey)))
+        XCTAssertEqual(ColourMaths.luminance(c), ColourMaths.luminance(n), accuracy: 0.005)
+        XCTAssertGreaterThan(c.x - c.z, 0.02, "warmer")
+        let shadow = { (s: FilmStock) in ColourMaths.luminance(s.render(linear: SIMD3(repeating: Float(s.header.input.middleGrey / 8)))) }
+        XCTAssertGreaterThan(shadow(classic), shadow(neutral), "softer: shadows lifted")
     }
 
     /// Picking a stock starts its grain and halation at the stock's; picking the one already

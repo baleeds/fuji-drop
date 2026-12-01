@@ -300,7 +300,7 @@ final class FilmPathProbeTests: XCTestCase {
             let close = offsets.filter { abs($0 - constant) <= 0.2 }.count
             report += String(format: "    median (match − DR) %+.2f; within 0.2 EV: %d of %d\n", median, close, offsets.count)
             if reference { XCTAssertGreaterThanOrEqual(Double(close), 0.75 * Double(offsets.count), stock.name) }
-            let fix = stock.header.isStandard
+            let fix = stock.id == StockLibrary.standardID
                 ? String(format: "exposureConstant %.2f", median)
                 : String(format: "exposureOffset %+.2f more than now", median - constant)
             XCTAssertEqual(median, constant, accuracy: 0.1, "\(stock.name): re-bake with \(fix)")

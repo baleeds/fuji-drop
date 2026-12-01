@@ -139,11 +139,11 @@ final class EditorModel: ObservableObject {
             if session.hasOtherEdit { notes.append("Edited in Photos: saving replaces that edit.") }
             if session.hasNewerEdit { notes.append("Edited in a newer Keepers: saving here replaces that edit.") }
             if start.needsBaseExposure {
-                // Made before the film stocks: it opens on Standard, at the exposure a new edit
+                // Made before the film stocks: it opens on Neutral (Standard), at the exposure a new edit
                 // starts at (plus its own Exposure).
                 start.baseExposure = source.filmBaseExposure
                 start.needsBaseExposure = false
-                notes.append("Made before film stocks: it opens on Standard, and Highlights, Shadows, Whites, Blacks and looks start again. Your saved photo stays as it is until you save.")
+                notes.append("Made before film stocks: it opens on Neutral, and Highlights, Shadows, Whites, Blacks and looks start again. Your saved photo stays as it is until you save.")
             }
             if start.madeOnStack {
                 // White balance and noise were set for the stack's DNG: start them again for the

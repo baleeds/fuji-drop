@@ -1,9 +1,24 @@
 {
   "standard": {
     "kind": "standard",
-    "name": "Standard",
+    "name": "Neutral",
     "description": "Keepers' original look: Apple's RAW rendering, no film.",
     "exposureConstant": 1.13
+  },
+  "classic": {
+    "kind": "standard",
+    "name": "Classic",
+    "description": "Neutral, a little softer and warmer, with livelier colour.",
+    "exposureOffset": -0.11,
+    "look": {
+      "lean": [
+        0.06,
+        0.0,
+        -0.08
+      ],
+      "saturation": 0.15,
+      "contrast": -0.1
+    }
   },
   "portra160": {
     "name": "Portra 160",

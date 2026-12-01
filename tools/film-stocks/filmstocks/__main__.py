@@ -86,29 +86,40 @@ class FilmSource:
 
 
 class StandardSource:
-    """Core Image's default render, as measured in `standard-curve.json` (`standard.py`)."""
+    """Core Image's default render, as measured in `standard-curve.json` (`standard.py`): Neutral
+    (id `standard`) as it is, or with a `look` (Classic: `standard.Model`). Only Neutral carries
+    the exposure constant (where every edit starts)."""
     kind = "standard"
 
-    offset = 0.0
-
     def __init__(self, entry):
-        self.model = standard.Model(json.loads(STANDARD_CURVE.read_text()))
-        self.constant = entry["exposureConstant"]
+        # Stops more exposure than Neutral to look as bright (Classic: its softer curve reads
+        # a little brighter), folded into the input's mid-grey as a film's is.
+        self.offset = entry.get("exposureOffset", 0.0)
+        self.look = entry.get("look", {})
+        self.model = standard.Model(json.loads(STANDARD_CURVE.read_text()), self.look)
+        self.constant = entry.get("exposureConstant")
 
     def render(self, linear):
-        return standard.encode(self.model.render(linear))
+        return standard.encode(self.model.render(np.asarray(linear, dtype=float) * 2.0 ** self.offset))
 
     def table(self, n):
         return self.model.table(n)
 
     def header(self):
         doc = self.model.doc
-        return {"attribution": "Measured from Core Image's default RAW render",
-                "exposureConstant": self.constant, "blackOffset": doc["blackOffset"],
-                "bake": {"curve": STANDARD_CURVE.name, "samples": doc["samples"]}}
+        out = {"attribution": "Measured from Core Image's default RAW render",
+               "blackOffset": doc["blackOffset"],
+               "bake": {"curve": STANDARD_CURVE.name, "samples": doc["samples"]}}
+        if self.constant is not None:
+            out["exposureConstant"] = self.constant
+        if self.look:
+            out["bake"]["look"] = self.look
+        if self.offset:
+            out["bake"]["exposureOffset"] = self.offset
+        return out
 
     def summary(self):
-        return f"black offset {self.model.doc['blackOffset']} (applied by the app)"
+        return f"black offset {self.model.doc['blackOffset']} (applied by the app), {self.offset:+.2f} EV over Neutral"
 
 
 class Stock:

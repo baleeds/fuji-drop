@@ -39,3 +39,24 @@ def test_table_keeps_values_outside_display_range():
     assert t.min() < 0  # below black and outside sRGB
     grey = t[4, 4, 4]  # code 0.5 = 1 stop below mid-grey, all channels
     assert np.allclose(grey, grey.mean(), rtol=1e-4)
+
+
+def test_classic_is_warmer_softer_and_more_colourful_at_the_same_brightness():
+    catalog = json.loads((pathlib.Path(__file__).resolve().parent.parent / "stocks.json").read_text())
+    neutral, classic = standard.Model(DOC), standard.Model(DOC, catalog["classic"]["look"])
+    luma = standard.LUMA
+    grey = np.full((1, 3), logspace.MIDDLE_GREY)
+    n, c = neutral.render(grey)[0], classic.render(grey)[0]
+    assert abs(np.log2((c @ luma) / (n @ luma))) < 0.02  # as bright
+    assert c[0] > c[2] and np.allclose(n, n.mean(), rtol=1e-4)  # warmer
+    # Softer: less difference, in stops, between a shadow and a highlight.
+    lo, hi = grey * 2.0 ** -3, grey * 2.0 ** 2
+    spread = lambda m: np.log2((m.render(hi)[0] @ luma) / (m.render(lo)[0] @ luma))
+    assert spread(classic) < spread(neutral)
+    # More colourful: a muted green moves further from its luminance.
+    green = np.array([[0.10, 0.18, 0.08]])
+    chroma = lambda m: np.ptp(m.render(green)[0]) / (m.render(green)[0] @ luma)
+    assert chroma(classic) > chroma(neutral)
+    # Still unclipped: headroom and colours outside sRGB, as Neutral's.
+    t = classic.table(9)
+    assert t.max() > 1 and t.min() < 0

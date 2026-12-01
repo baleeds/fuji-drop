@@ -359,6 +359,15 @@ and `FilmTuning` (every constant), wired in `EditRenderer.filmFinish`:
 - **Contact sheets**: `StockSheetTests` renders every stock on every sample, as a new edit
   opens, into `build/stock-sheets/` (git-ignored; skipped on CI, where the RAFs aren't).
 - Gate: owner review (stocks, lab settings, effects defaults).
+- **Neutral and Classic** (owner request): Standard is shown as **Neutral** (the id stays
+  `standard`, as saved edits and new edits have it). **Classic** is a softer, warmer, more
+  colourful take on it, from the same measured curve (`kind: standard`, `stocks.json` →
+  `look`): a warm lean on the scene light (R +0.06, B −0.08 stops, grey's luminance kept),
+  saturation +0.15, the curve's stops scaled by 0.9 about mid-grey. Applied inside the model,
+  before any clip, so it keeps Neutral's headroom and smoothness (table ΔE2000 max 0.15; a lab
+  layer after the clip tinted blown white and missed by 2.8). The softer curve reads 0.11 EV
+  brighter on the camera-JPEG check, so it carries an exposure offset (−0.11) as a film does.
+  No grain or halation; Intensity mixes it with Neutral.
 
 ### Follow-ups after M7
 
