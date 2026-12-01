@@ -85,7 +85,7 @@ final class FilmLightProbeTests: XCTestCase {
 
     func testBlendsMatchThePrototype() throws {
         let frames = try ["DSCF2065", "DSCF2977", "DSCF3377"].compactMap(frame)
-        guard frames.count == 3 else { throw XCTSkip("Needs DSCF2065, DSCF2977 and DSCF3377 in samples/.") }
+        guard frames.count == 3 else { throw XCTSkip("Needs DSCF2065, DSCF2977 and DSCF3377 in samples/ and FUJIDROP_SAMPLES=1.") }
         // The prototype's table (docs/FILM-PLAN.md): detail kept, mid-tones move, per mix.
         let prototype: [(edit: String, local: Double, detail: Double, spill: Double)] = [
             ("Shadows", 0, 1.05, 6.3), ("Shadows", 0.34, 0.99, 4.2), ("Shadows", 1, 0.87, 0.0),
@@ -128,7 +128,7 @@ final class FilmLightProbeTests: XCTestCase {
 
     func testBlackProtectionMatchesThePrototype() throws {
         let frames = try ["DSCF1700", "DSCF2440", "DSCF2120"].compactMap(frame)
-        guard frames.count == 3 else { throw XCTSkip("Needs DSCF1700, DSCF2440 and DSCF2120 in samples/.") }
+        guard frames.count == 3 else { throw XCTSkip("Needs DSCF1700, DSCF2440 and DSCF2120 in samples/ and FUJIDROP_SAMPLES=1.") }
         let band: (Float) -> Bool = { $0 > -4.5 && $0 < -1.5 }
         var report = "FILM M4 black protection, Shadows +1 at 20 % local (Portra 400), shadow-band lift (L*)\n"
         for f in frames {

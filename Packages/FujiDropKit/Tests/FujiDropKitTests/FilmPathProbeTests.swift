@@ -4,7 +4,8 @@ import simd
 import XCTest
 
 /// The film path's RAW decode on the sample RAFs (`docs/FILM-PLAN.md`). Runs on the repo's
-/// samples/*.RAF and FUJIDROP_TEST_RAF; skipped when there are none (so on CI).
+/// samples/*.RAF when FUJIDROP_SAMPLES=1 (minutes: kept out of the everyday run), and on
+/// FUJIDROP_TEST_RAF (CI's one RAF); skipped when there are none.
 ///
 /// - `testDecodeLinearMatchesRawValues`: the M1 gate, `EditRenderer.decodeLinear` against the
 ///   raw sensor values.
@@ -19,17 +20,21 @@ import XCTest
 final class FilmPathProbeTests: XCTestCase {
     static let factor = 8
 
+    /// The RAFs the sample probes run on: samples/*.RAF with FUJIDROP_SAMPLES=1 (the probes take
+    /// minutes on the nine samples, so the everyday run skips them, as CI does), then
+    /// FUJIDROP_TEST_RAF.
     static var rafs: [URL] {
         var urls: [URL] = []
+        let env = ProcessInfo.processInfo.environment
         // …/Packages/FujiDropKit/Tests/FujiDropKitTests/<this file> → repository root.
         var root = URL(fileURLWithPath: #filePath)
         for _ in 0..<5 { root = root.deletingLastPathComponent() }
         let samples = root.appendingPathComponent("samples")
-        if let files = try? FileManager.default.contentsOfDirectory(at: samples, includingPropertiesForKeys: nil) {
+        if env["FUJIDROP_SAMPLES"] == "1", let files = try? FileManager.default.contentsOfDirectory(at: samples, includingPropertiesForKeys: nil) {
             urls += files.filter { $0.pathExtension.uppercased() == "RAF" }
                 .sorted { $0.lastPathComponent < $1.lastPathComponent }
         }
-        if let path = ProcessInfo.processInfo.environment["FUJIDROP_TEST_RAF"] { urls.append(URL(fileURLWithPath: path)) }
+        if let path = env["FUJIDROP_TEST_RAF"] { urls.append(URL(fileURLWithPath: path)) }
         return urls
     }
 
@@ -158,7 +163,7 @@ final class FilmPathProbeTests: XCTestCase {
     /// `shadowBias` (3) the deep shadows fail by 0.9 stop to several stops.
     func testDecodeLinearMatchesRawValues() throws {
         let urls = Self.rafs
-        guard !urls.isEmpty else { throw XCTSkip("No RAFs in samples/ and FUJIDROP_TEST_RAF unset.") }
+        guard !urls.isEmpty else { throw XCTSkip("Set FUJIDROP_SAMPLES=1 (samples/*.RAF) or FUJIDROP_TEST_RAF.") }
         var measured = 0
         for url in urls {
             let name = url.lastPathComponent
@@ -228,7 +233,7 @@ final class FilmPathProbeTests: XCTestCase {
     /// ~1000 px) under 3 on average.
     func testStandardStockMatchesClassicRender() throws {
         let urls = Self.rafs
-        guard !urls.isEmpty else { throw XCTSkip("No RAFs in samples/ and FUJIDROP_TEST_RAF unset.") }
+        guard !urls.isEmpty else { throw XCTSkip("Set FUJIDROP_SAMPLES=1 (samples/*.RAF) or FUJIDROP_TEST_RAF.") }
         var report = "FILM M2 Standard vs classic render (ΔE2000, display sRGB)\n    file          base EV  +EV | mean | p95\n"
         for url in urls { for brighter in [0.0, 1.0] {
             let source = try EditRenderer.Source(url: url)
@@ -268,7 +273,7 @@ final class FilmPathProbeTests: XCTestCase {
     /// camera's JPEG, its own character, not a wrong offset: Ektar on DSCF2120, M7).
     func testStartingExposureMatchesCameraJPEG() throws {
         let urls = Self.rafs
-        guard !urls.isEmpty else { throw XCTSkip("No RAFs in samples/ and FUJIDROP_TEST_RAF unset.") }
+        guard !urls.isEmpty else { throw XCTSkip("Set FUJIDROP_SAMPLES=1 (samples/*.RAF) or FUJIDROP_TEST_RAF.") }
         struct Frame { let name: String, dr: Double, start: Double, linear: CIImage, target: GrayImage }
         let frames = try urls.map { url -> Frame in
             let source = try EditRenderer.Source(url: url)
@@ -319,7 +324,7 @@ final class FilmPathProbeTests: XCTestCase {
 
     func testAppleLinearDecodeMatchesLibRaw() throws {
         let urls = Self.rafs
-        guard !urls.isEmpty else { throw XCTSkip("No RAFs in samples/ and FUJIDROP_TEST_RAF unset.") }
+        guard !urls.isEmpty else { throw XCTSkip("Set FUJIDROP_SAMPLES=1 (samples/*.RAF) or FUJIDROP_TEST_RAF.") }
         var measured = 0
         for url in urls {
             let ref = try libRaw(url)

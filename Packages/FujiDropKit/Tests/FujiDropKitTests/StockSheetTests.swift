@@ -7,11 +7,11 @@ import XCTest
 /// Film engine M7: every stock on every sample RAF, for the owner's review. Writes
 /// `build/stock-sheets/<sample>/<stock>.jpg` (git-ignored; 480 px, as a new edit opens: the
 /// stock at the deterministic start, its effects off at this size) and `index.json` listing
-/// them. Skipped without the samples (so on CI).
+/// them. Needs FUJIDROP_SAMPLES=1 (`FilmPathProbeTests.rafs`); skipped otherwise (and on CI).
 final class StockSheetTests: XCTestCase {
     func testRenderEveryStockOnTheSamples() throws {
         let urls = FilmPathProbeTests.rafs
-        guard !urls.isEmpty else { throw XCTSkip("No RAFs in samples/ and FUJIDROP_TEST_RAF unset.") }
+        guard !urls.isEmpty else { throw XCTSkip("Set FUJIDROP_SAMPLES=1 (samples/*.RAF) or FUJIDROP_TEST_RAF.") }
         var root = URL(fileURLWithPath: #filePath)
         for _ in 0..<5 { root = root.deletingLastPathComponent() }
         let out = root.appendingPathComponent("build/stock-sheets", isDirectory: true)

@@ -85,7 +85,8 @@ bake put it. Most stocks have none; the Vision3 stocks lean so 2383 prints mid-g
 ### Exposure offsets
 
 Each film's `exposureOffset` is measured by the app's
-`FilmPathProbeTests.testStartingExposureMatchesCameraJPEG` on the sample RAFs: it prints, per
+`FilmPathProbeTests.testStartingExposureMatchesCameraJPEG` on the sample RAFs (run with
+`FUJIDROP_SAMPLES=1`; the everyday `swift test` skips the sample probes): it prints, per
 stock, how much to add when the median is more than 0.1 EV from Standard's start. Add it,
 re-bake, re-run.
 
