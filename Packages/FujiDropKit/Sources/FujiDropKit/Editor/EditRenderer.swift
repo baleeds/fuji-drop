@@ -200,7 +200,14 @@ extension EditRenderer {
         }
         let layers = masks.flatMap { s.usesMasks ? MaskLayers(masks: $0, guide: guide) : nil }
         if let layers, let masks {
-            let tone = s.masksInUse.filter { $0.hasTone && s[$0].usesTone }
+            // Each region's haze removed, then its tone.
+            if let analysis {
+                let hazy = s.masksInUse.filter { s[$0].usesDehaze }
+                light = maskAdjust(light, layers: layers, settings: s, regions: hazy) { image, _, a in
+                    dehaze(image, amount: a.dehaze, analysis: analysis)
+                }
+            }
+            let tone = s.masksInUse.filter { s[$0].usesTone }
             light = maskAdjust(light, layers: layers, settings: s, regions: tone) { image, region, a in
                 FilmLight.regionTone(image, exposure: a.exposure, contrast: a.contrast,
                                      pivot: filmMidtone(masks.tones(region), settings: s))
@@ -217,13 +224,18 @@ extension EditRenderer {
             monochrome = table.isMonochrome
         }
         if let layers {
-            let colour = s.masksInUse.filter { $0.hasColour && s[$0].usesColour }
+            let detail = s.masksInUse.filter { s[$0].usesClarity }
+            picture = maskAdjust(picture, layers: layers, settings: s, regions: detail) { image, _, a in
+                clarity(image, amount: a.clarity)
+            }
+            let colour = s.masksInUse.filter { s[$0].usesColour }
             picture = maskAdjust(picture, layers: layers, settings: s, regions: colour) { image, _, a in
                 Self.colour(image, warmth: a.warmth, saturation: a.saturation, hue: a.hue)
             }
         }
         if let faces = masks?.faces, s.usesFaces {
-            picture = faceEnhance(picture, guide: guide, skin: s.faceSkin, eyes: s.faceEyes, mouth: s.faceMouth, faces: faces)
+            picture = faceEnhance(picture, guide: guide, skin: s.faceSkin, eyes: s.faceEyes, teeth: s.faceTeeth,
+                                  lips: s.faceLips, faces: faces)
         }
         return (colourAndEffects(picture, settings: s, monochrome: monochrome), guide)
     }
@@ -321,7 +333,8 @@ extension EditRenderer {
 
     /// Region masks laid over one picture along its edges. The person mask is upsampled once and
     /// shared: it's a region itself, and it's taken out of every scene region (Vision's mask is
-    /// far finer than the scene model's), so sky edits don't touch someone against the sky.
+    /// far finer than the scene model's), so sky edits don't touch someone against the sky. The
+    /// background is the subject's inverse.
     struct MaskLayers {
         let masks: EditMasks
         let guide: CIImage
@@ -338,6 +351,9 @@ extension EditRenderer {
             switch region {
             case .person: return person
             case .skin: return masks.people.map { EditRenderer.upsample($0.skin, guide: guide) }
+            case .subject: return masks.subject.map { EditRenderer.upsample($0.subject, guide: guide) }
+            case .background:
+                return masks.subject.map { EditRenderer.upsample($0.subject, guide: guide).applyingFilter("CIColorInvert") }
             default:
                 guard let group = region.sceneGroup, let map = masks.scene?.maps[group] else { return nil }
                 let mask = EditRenderer.upsample(map, guide: guide)
@@ -352,6 +368,29 @@ extension EditRenderer {
     /// A region's mask at `guide`'s size (for Show Mask). Nil if the region wasn't found.
     public static func maskImage(_ region: MaskRegion, masks: EditMasks, guide: CIImage) -> CIImage? {
         MaskLayers(masks: masks, guide: guide).mask(region)
+    }
+
+    /// Clarity, −1…1: local contrast at about 1% of the frame's long edge (so preview and output
+    /// match), on the sRGB-encoded picture so it acts evenly from shadows to highlights. Positive
+    /// adds structure (an unsharp mask that wide); negative softens it toward that blur.
+    static func clarity(_ image: CIImage, amount: Double) -> CIImage {
+        let e = image.extent
+        guard abs(amount) > 0.001, !e.isInfinite, e.width >= 1, e.height >= 1 else { return image }
+        let radius = max(e.width, e.height) * 0.01
+        let encoded = image.applyingFilter("CILinearToSRGBToneCurve").clampedToExtent()
+        let adjusted: CIImage
+        if amount > 0 {
+            adjusted = encoded.applyingFilter("CIUnsharpMask", parameters: [
+                kCIInputRadiusKey: radius, kCIInputIntensityKey: 0.9 * min(amount, 1),
+            ])
+        } else {
+            // CIUnsharpMask takes no negative intensity: fade toward the blur instead.
+            let blur = encoded.applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: radius])
+            adjusted = encoded.applyingFilter("CIDissolveTransition", parameters: [
+                kCIInputTargetImageKey: blur, kCIInputTimeKey: 0.7 * min(-amount, 1),
+            ])
+        }
+        return adjusted.applyingFilter("CISRGBToneCurveToLinear").cropped(to: e)
     }
 
     /// Warmth, saturation and hue, −1…1 each.
@@ -374,17 +413,18 @@ extension EditRenderer {
         return adjusted
     }
 
-    /// Face Enhance, three amounts 0…1, each part in its own mask (laid over the picture along its
+    /// Face Enhance, four amounts 0…1, each part in its own mask (laid over the picture along its
     /// edges, like the other masks). `skin`: evened out where blotches and red patches stand out,
     /// keeping pores, relief and the face's shape (`smoothSkin`), in the faces' skin (heads and
     /// necks, `FaceParts.with(skin:)`). `eyes`: whites lose colour (red) and brighten; irises gain
-    /// colour and fine contrast. `mouth`: teeth lose colour (yellow) and brighten; lips gain
+    /// colour and fine contrast. `teeth`: lose colour (yellow) and brighten. `lips`: gain
     /// colour. Sizes follow the faces' median width at this rendering's scale; only the faces'
     /// surroundings are worked on.
-    static func faceEnhance(_ image: CIImage, guide: CIImage, skin: Double, eyes: Double, mouth: Double,
+    static func faceEnhance(_ image: CIImage, guide: CIImage, skin: Double, eyes: Double, teeth: Double, lips: Double,
                             faces: FaceParts) -> CIImage {
-        let skin = min(max(skin, 0), 1), eyes = min(max(eyes, 0), 1), mouth = min(max(mouth, 0), 1)
-        guard skin + eyes + mouth > 0.001, let anyMask = faces.masks.values.first, !faces.faces.isEmpty else { return image }
+        let skin = min(max(skin, 0), 1), eyes = min(max(eyes, 0), 1)
+        let teeth = min(max(teeth, 0), 1), lips = min(max(lips, 0), 1)
+        guard skin + eyes + teeth + lips > 0.001, let anyMask = faces.masks.values.first, !faces.faces.isEmpty else { return image }
         let e = image.extent
         let scale = guide.extent.width / anyMask.extent.width
         let pictureFaceWidth = Double(percentile(faces.faces.map { Float($0.width) }, 0.5))
@@ -415,8 +455,8 @@ extension EditRenderer {
             out = blend(smoothSkin(out, fine: fine, coarse: coarse, wide: wide, amount: skin, skin: m), over: out,
                         mask: upsample(skinCore(small, reach: coarse / scale), guide: guide))
         }
-        if mouth > 0.001, let lips = mask(.lips) {
-            out = blend(saturated(out, 0.35 * mouth), over: out, mask: lips)
+        if lips > 0.001, let lipsMask = mask(.lips) {
+            out = blend(saturated(out, 0.35 * lips), over: out, mask: lipsMask)
         }
         if eyes > 0.001, let iris = mask(.iris) {
             let lively = saturated(out, 0.6 * eyes).applyingFilter("CIUnsharpMask", parameters: [
@@ -427,8 +467,8 @@ extension EditRenderer {
         if eyes > 0.001, let whites = mask(.eyeWhites) {
             out = blend(whitened(out, saturation: 0.8 * eyes, ev: 0.4 * eyes), over: out, mask: whites)
         }
-        if mouth > 0.001, let teeth = mask(.teeth) {
-            out = blend(whitened(out, saturation: 0.85 * mouth, ev: 0.5 * mouth), over: out, mask: teeth)
+        if teeth > 0.001, let teethMask = mask(.teeth) {
+            out = blend(whitened(out, saturation: 0.85 * teeth, ev: 0.5 * teeth), over: out, mask: teethMask)
         }
         return out.cropped(to: region).composited(over: image)
     }
@@ -586,9 +626,10 @@ extension EditRenderer {
         var masks = masks.flatMap { $0.baseExposure == settings.baseExposure ? $0 : nil }
         // Given masks measured without the scene don't do for scene edits.
         if settings.usesScene, masks?.scene == nil, masks?.sceneError == nil { masks = nil }
+        if settings.usesSubject, masks?.subject == nil { masks = nil }
         if masks == nil, settings.needsMasks {
             masks = try EditMasks.measure(source, baseExposure: settings.baseExposure, scene: settings.usesScene,
-                                          faces: settings.needsFaceParts)
+                                          faces: settings.needsFaceParts, subject: settings.usesSubject)
         }
         return finish(try decode(source, settings: settings, scale: scale), settings: settings,
                       analysis: analysis, masks: masks)

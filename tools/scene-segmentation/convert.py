@@ -65,7 +65,7 @@ def main():
 
     mlmodel = ct.models.MLModel(combined, skip_model_load=True)
     mlmodel.short_description = (
-        "Scene masks (sky, vegetation, water, terrain, building, ground, person) from SegFormer-B0 "
+        "Scene masks (sky, vegetation, water, mountain, building, ground, person) from SegFormer-B0 "
         "trained on ADE20K. Output: soft masks at 1/4 input resolution. Functions: "
         + ", ".join(f"{n} {w}x{h}" for n, (h, w) in FUNCTIONS.items()))
     mlmodel.author = f"{MODEL_ID}, converted by tools/scene-segmentation/convert.py"

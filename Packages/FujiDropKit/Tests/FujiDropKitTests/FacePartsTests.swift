@@ -144,7 +144,7 @@ final class FaceEnhanceTests: XCTestCase {
         let cg = try decode(path)
         let picture = CIImage(cgImage: cg)
         let faces = try XCTUnwrap(FaceParts.measure(cg))
-        let after = EditRenderer.faceEnhance(picture, guide: picture, skin: 0, eyes: 1, mouth: 1, faces: faces)
+        let after = EditRenderer.faceEnhance(picture, guide: picture, skin: 0, eyes: 1, teeth: 1, lips: 1, faces: faces)
 
         /// Mean colour (sRGB-encoded) where `mask` is solid.
         func mean(_ img: CIImage, in part: FaceParts.Part) throws -> (luma: Double, chroma: Double) {
@@ -167,7 +167,7 @@ final class FaceEnhanceTests: XCTestCase {
         XCTAssertLessThan(whites1.chroma, whites0.chroma * 0.8)
         // Skin: colour blotchiness goes down, pore-level detail stays (frequency separation).
         let head = try XCTUnwrap(XCTUnwrap(PeopleMask.measure(cg)).refiningSkin(with: faces, picture: cg).headSkin)
-        let smoothed = EditRenderer.faceEnhance(picture, guide: picture, skin: 1, eyes: 0, mouth: 0, faces: faces.with(skin: head))
+        let smoothed = EditRenderer.faceEnhance(picture, guide: picture, skin: 1, eyes: 0, teeth: 0, lips: 0, faces: faces.with(skin: head))
         let e = picture.extent, w = Int(e.width), h = Int(e.height)
         let core = EditRenderer.rgbaFloats(EditRenderer.skinCore(head, reach: 4), bounds: e, colorSpace: nil)
         func stats(_ img: CIImage) -> (redness: Double, detail: Double) {

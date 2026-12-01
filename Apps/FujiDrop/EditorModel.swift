@@ -355,6 +355,8 @@ final class EditorModel: ObservableObject {
                 return
             }
             masks = .found(result)
+            // Land on a mask this photo has.
+            if !availableTargets.contains(maskTarget), let first = availableTargets.first { maskTarget = first }
             let cover = MaskRegion.allCases
                 .map { String(format: "%@ %.0f%%", $0.rawValue, (result.coverage($0) ?? 0) * 100) }
                 .joined(separator: ", ")
@@ -364,10 +366,24 @@ final class EditorModel: ObservableObject {
         }
     }
 
-    /// Whether any of the target's regions was found in this photo.
+    /// Whether any of the target's regions (for People, or a face) was found in this photo.
     func isAvailable(_ target: MaskTarget) -> Bool {
-        if target == .faces { return !(masks.masks?.faces?.faces.isEmpty ?? true) }
+        if target == .people, hasFaces { return true }
         return target.regions.contains { masks.masks?.has($0) ?? false }
+    }
+
+    var hasFaces: Bool { !(masks.masks?.faces?.faces.isEmpty ?? true) }
+
+    /// Whether the edit adjusts anything in the target.
+    func isAdjusted(_ target: MaskTarget) -> Bool {
+        target.regions.contains { !settings[$0].isIdentity } || (target == .people && settings.usesFaces)
+    }
+
+    /// The chips the Masks tool shows: the masks found in this photo, and any the edit already
+    /// adjusts (so they can be undone). None until the masks are found.
+    var availableTargets: [MaskTarget] {
+        guard masks.masks != nil else { return [] }
+        return MaskTarget.allCases.filter { isAvailable($0) || isAdjusted($0) }
     }
 
     // MARK: Zoom
@@ -658,54 +674,69 @@ private final class DecodeCache: @unchecked Sendable {
     }
 }
 
-/// What the Masks tool adjusts: People (person and skin) or one scene region.
+/// What the Masks tool adjusts: People (the person, their skin and faces), or one region.
 enum MaskTarget: String, CaseIterable, Identifiable {
-    case people = "People", sky = "Sky", greenery = "Greenery", water = "Water"
-    /// Face parts (eyes, lips, teeth, hair…): Face Enhance's Skin, Eyes, and Teeth & Lips.
-    case faces = "Faces"
+    case people = "People", subject = "Subject", background = "Background"
+    case sky = "Sky", mountains = "Mountains", greenery = "Greenery", water = "Water"
+    case buildings = "Buildings", ground = "Ground"
     var id: String { rawValue }
 
     var regions: [MaskRegion] {
         switch self {
         case .people: return [.person, .skin]
+        case .subject: return [.subject]
+        case .background: return [.background]
         case .sky: return [.sky]
+        case .mountains: return [.mountains]
         case .greenery: return [.greenery]
         case .water: return [.water]
-        case .faces: return []
+        case .buildings: return [.buildings]
+        case .ground: return [.ground]
         }
     }
 
     var systemImage: String {
         switch self {
         case .people: return "person.2"
+        case .subject: return "viewfinder"
+        case .background: return "person.and.background.dotted"
         case .sky: return "cloud.sun"
+        case .mountains: return "mountain.2"
         case .greenery: return "leaf"
         case .water: return "drop"
-        case .faces: return "face.smiling"
+        case .buildings: return "building.2"
+        case .ground: return "road.lanes"
         }
     }
 
-    /// Show Mask: each region's mask tinted, straight over the picture before geometry.
+    /// Show Mask: each region's mask tinted, straight over the picture before geometry; People
+    /// adds each face's parts on top.
     func tint(_ masks: EditMasks, guide: CIImage) -> CIImage? {
-        if self == .faces { return masks.faces?.overlay(over: guide.extent) }
-        return regions.compactMap { region -> CIImage? in
+        var layers = regions.compactMap { region -> CIImage? in
             guard let mask = EditRenderer.maskImage(region, masks: masks, guide: guide) else { return nil }
             let c = region.tint
             return EditRenderer.maskOverlay(mask, red: c.red, green: c.green, blue: c.blue, alpha: c.alpha)
         }
-        .reduce(CIImage?.none) { below, tint in below.map { tint.composited(over: $0) } ?? tint }
+        if self == .people, let faces = masks.faces?.overlay(over: guide.extent) { layers.append(faces) }
+        return layers.reduce(CIImage?.none) { below, tint in below.map { tint.composited(over: $0) } ?? tint }
     }
 }
 
 extension MaskRegion {
-    /// Show Mask colour: people white, skin warm, sky blue, greenery green, water cyan.
+    /// Show Mask colour: people white, skin warm, the subject yellow, the background violet, sky
+    /// blue, mountains purple, greenery green, water cyan, buildings red, ground brown.
     var tint: (red: Double, green: Double, blue: Double, alpha: Double) {
         switch self {
         case .person: return (1, 1, 1, 0.45)
         case .skin: return (1, 0.45, 0.1, 0.55)
+        case .subject: return (1, 0.9, 0.2, 0.55)
+        case .background: return (0.55, 0.4, 1, 0.55)
         case .sky: return (0.3, 0.6, 1, 0.6)
+        case .mountains: return (0.7, 0.45, 1, 0.6)
         case .greenery: return (0.3, 1, 0.3, 0.6)
         case .water: return (0.1, 0.9, 0.9, 0.6)
+        case .buildings: return (1, 0.3, 0.3, 0.6)
+        case .ground: return (0.85, 0.6, 0.3, 0.6)
         }
     }
 }

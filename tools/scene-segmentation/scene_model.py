@@ -14,9 +14,11 @@ GROUPS = {
     "sky": [2],
     "vegetation": [4, 9, 17, 29, 66, 72],            # tree, grass, plant, field, flower, palm
     "water": [21, 26, 60, 104, 109, 113, 128],       # water, sea, river, fountain, pool, waterfall, lake
-    "terrain": [13, 16, 34, 46, 68, 91, 94],         # earth, mountain, rock, sand, hill, dirt track, land
+    "mountain": [16, 68],                            # mountain, hill
     "building": [0, 1, 25, 48, 61, 79, 84],          # wall, building, house, skyscraper, bridge, hovel, tower
-    "ground": [3, 6, 11, 52, 53, 54, 59, 121],       # floor, road, sidewalk, path, stairs, runway, stairway, step
+    # Natural ground (earth, rock, sand, dirt track, land) and made ground (floor, road,
+    # sidewalk, path, stairs, runway, stairway, step).
+    "ground": [13, 34, 46, 91, 94, 3, 6, 11, 52, 53, 54, 59, 121],
     "person": [12],
 }
 

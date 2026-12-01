@@ -42,7 +42,7 @@ public struct FaceParts: @unchecked Sendable {
     public func mask(_ part: Part) -> CIImage? { masks[part] }
 
     /// The same faces with their skin widened to heads and necks (`PeopleMask.refiningSkin`: up to
-    /// the hairline, chins, necks, ears), which Face Enhance smooths and the Faces chip shows.
+    /// the hairline, chins, necks, ears), which Face Enhance smooths and the People mask shows.
     func with(skin: CIImage) -> FaceParts {
         var m = masks
         m[.skin] = skin

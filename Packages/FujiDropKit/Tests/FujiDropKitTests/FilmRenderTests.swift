@@ -143,7 +143,7 @@ final class FilmRenderTests: XCTestCase {
         XCTAssertEqual(s.cleared.stockAmount, 1)
         XCTAssertEqual(EditSettings().stock, StockLibrary.standardID, "a new edit is on Standard")
         let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: s.encoded()) as? [String: Any])
-        XCTAssertEqual(saved["version"] as? Int, 9)
+        XCTAssertEqual(saved["version"] as? Int, 10)
         XCTAssertNil(saved["classicVersion"])
     }
 

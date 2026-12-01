@@ -151,6 +151,111 @@ final class MaskRegionTests: XCTestCase {
         XCTAssertEqual(old[.person].contrast, 0.4)
         XCTAssertFalse(old.usesScene)
         XCTAssertNil(EditSettings.decode(Data(#"{"version":\#(EditSettings.currentVersion + 1)}"#.utf8)))
+        // Version 9 film edits open as they are (not reset to Standard like pre-film edits).
+        let nine = try XCTUnwrap(EditSettings.decode(Data(#"{"version":9,"stock":"portra400","shadows":0.5,"sky":{"exposure":0.3}}"#.utf8)))
+        XCTAssertEqual(nine.stock, "portra400")
+        XCTAssertEqual(nine.shadows, 0.5)
+        XCTAssertEqual(nine.sky.exposure, 0.3)
+        XCTAssertFalse(nine.needsBaseExposure)
+    }
+
+    /// The new masks, and Dehaze and Clarity inside one, save and load; each region offers its
+    /// own sliders, and only Dehaze needs the analysis.
+    func testNewRegionsAndSliders() throws {
+        var s = EditSettings()
+        s[.mountains].dehaze = 0.5
+        s[.buildings].clarity = 0.4
+        s[.ground].warmth = 0.2
+        s[.subject].exposure = 0.3
+        s[.background].clarity = -0.6
+        XCTAssertEqual(s.masksInUse, [.mountains, .buildings, .ground, .background, .subject])
+        XCTAssertTrue(s.usesScene)
+        XCTAssertTrue(s.usesSubject)
+        XCTAssertFalse(s.usesPeople)
+        XCTAssertTrue(s.usesMaskDehaze)
+        XCTAssertTrue(EditAnalysis.isNeeded(for: s))
+        XCTAssertEqual(EditSettings.decode(try s.encoded()), s)
+        var clarityOnly = EditSettings()
+        clarityOnly[.subject].clarity = 0.5
+        XCTAssertFalse(EditAnalysis.isNeeded(for: clarityOnly))
+        // People keep their tone and skin its colour: other fields don't stick.
+        s[.person].dehaze = 1
+        s[.skin].exposure = 1
+        XCTAssertTrue(s[.person].isIdentity && s[.skin].isIdentity)
+        // Every slider a region offers is one it keeps.
+        for region in MaskRegion.allCases {
+            for slider in region.sliders {
+                var t = EditSettings()
+                t[region][keyPath: slider.keyPath] = 0.5
+                XCTAssertEqual(t[region][keyPath: slider.keyPath], 0.5, "\(region) \(slider)")
+            }
+        }
+        XCTAssertTrue(MaskRegion.sky.sliders.contains(.dehaze))
+        XCTAssertTrue(MaskRegion.mountains.sliders.contains(.dehaze))
+        XCTAssertFalse(MaskRegion.person.sliders.contains(.dehaze))
+    }
+
+    /// Mountains count only with sky in the picture (a portrait's bokeh reads as mountains), and
+    /// small detections not at all.
+    func testMountainsNeedSky() {
+        func scene(_ coverage: [SceneGroup: Double]) -> SceneMask {
+            SceneMask(maps: [:], coverage: coverage, tones: [:], inferenceSeconds: 0)
+        }
+        XCTAssertFalse(scene([.mountain: 0.5]).has(.mountain))
+        XCTAssertTrue(scene([.mountain: 0.3, .sky: 0.2]).has(.mountain))
+        XCTAssertFalse(scene([.water: 0.006]).has(.water), "noise")
+    }
+
+    /// The background is the subject's inverse, with its own coverage and tones.
+    func testBackgroundIsTheSubjectsInverse() throws {
+        let w = 64, h = 32
+        let values = (0..<(w * h)).map { Float($0 % w < w / 4 ? 1 : 0) }
+        let subject = SubjectMask(subject: EditRenderer.lumaImage(values, width: w, height: h), coverage: 0.25,
+                                  subjectTones: .empty, backgroundTones: .empty)
+        var m = EditMasks(people: nil, scene: nil, sceneError: nil, baseExposure: 0)
+        XCTAssertFalse(m.has(.subject) || m.has(.background))
+        m.subject = subject
+        XCTAssertTrue(m.has(.subject) && m.has(.background))
+        XCTAssertEqual(m.coverage(.background) ?? 0, 0.75, accuracy: 1e-9)
+        let guide = CIImage(color: .gray).cropped(to: CGRect(x: 0, y: 0, width: w, height: h))
+        let fg = try XCTUnwrap(EditRenderer.maskImage(.subject, masks: m, guide: guide))
+        let bg = try XCTUnwrap(EditRenderer.maskImage(.background, masks: m, guide: guide))
+        let a = EditRenderer.rgbaFloats(fg, bounds: guide.extent, colorSpace: nil)
+        let b = EditRenderer.rgbaFloats(bg, bounds: guide.extent, colorSpace: nil)
+        for i in stride(from: 0, to: a.count, by: 4) { XCTAssertEqual(a[i] + b[i], 1, accuracy: 0.02) }
+    }
+
+    /// Dehaze in the sky mask clears the sky and leaves the beach alone.
+    func testSkyDehazeActsOnlyInTheSky() throws {
+        let cg = try landscape()
+        let m = try masks(cg)
+        let picture = CIImage(cgImage: cg)
+        var s = EditSettings()
+        s.sky.dehaze = 1
+        let analysis = EditAnalysis.analyze(decoded: picture, settings: s)
+        let plain = EditRenderer.finish(picture, settings: EditSettings())
+        let edited = EditRenderer.finish(picture, settings: s, analysis: analysis, masks: m)
+        let sky = band(edited, from: 0.05, to: 0.25) / band(plain, from: 0.05, to: 0.25)
+        let beach = band(edited, from: 0.8, to: 0.95) / band(plain, from: 0.8, to: 0.95)
+        XCTAssertLessThan(sky, 0.97, "haze taken off the sky darkens it")
+        XCTAssertEqual(beach, 1, accuracy: 0.03, "beach unchanged")
+    }
+
+    /// Clarity adds local contrast (a band's spread grows) and negative Clarity softens it.
+    func testClarityAddsAndSoftensLocalContrast() throws {
+        let picture = CIImage(cgImage: try landscape())
+        func spread(_ image: CIImage) -> Float {
+            let e = image.extent
+            let rect = CGRect(x: e.minX + e.width * 0.25, y: e.minY + e.height * 0.05, width: e.width * 0.5, height: e.height * 0.15).integral
+            let px = EditRenderer.rgbaFloats(image, bounds: rect, colorSpace: SRGB.space)
+            let lumas = stride(from: 0, to: px.count, by: 4).map { 0.2126 * px[$0] + 0.7152 * px[$0 + 1] + 0.0722 * px[$0 + 2] }
+            let mean = lumas.reduce(0, +) / Float(lumas.count)
+            return (lumas.map { ($0 - mean) * ($0 - mean) }.reduce(0, +) / Float(lumas.count)).squareRoot()
+        }
+        let base = spread(picture)
+        XCTAssertGreaterThan(spread(EditRenderer.clarity(picture, amount: 1)), base * 1.05)
+        XCTAssertLessThan(spread(EditRenderer.clarity(picture, amount: -1)), base * 0.95)
+        XCTAssertEqual(EditRenderer.clarity(picture, amount: 1).extent, picture.extent)
     }
 
     /// The full RAW path (decode, measure, finish) runs with mask settings on the grey DNG.

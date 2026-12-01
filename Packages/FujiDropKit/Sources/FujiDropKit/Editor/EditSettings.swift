@@ -32,33 +32,49 @@ import Foundation
 ///   dropped, and its base exposure is set again (`needsBaseExposure`). Its render in Photos
 ///   is untouched until it's saved again. (Some version-9 edits from the film engine's
 ///   developer days carry a `classicVersion`: ignored.)
+/// - 10: more masks (`mountains`, `buildings`, `ground`, `subject`, `background`), Dehaze and
+///   Clarity inside a mask, and Face Enhance's teeth and lips apart (`faceTeeth`, `faceLips`;
+///   an edit's `faceMouth` is read into both). Bumped so version-9 apps, which would drop
+///   these, leave the edits alone; version-9 edits open as they are.
 public struct EditSettings: Codable, Equatable, Sendable {
-    public static let currentVersion = 9
+    public static let currentVersion = 10
+    /// The first version of the film engine: earlier edits open on Standard (`decode`).
+    static let filmVersion = 9
 
     /// Adjustments inside one mask region (`MaskRegion`). Exposure in stops (−2…2), the rest
-    /// −1…1. Hue: − toward red, + toward yellow. A region uses only the fields it has
-    /// (`MaskRegion.hasTone`, `hasColour`).
+    /// −1…1. Hue: − toward red, + toward yellow. A region shows only the sliders that suit it
+    /// (`MaskRegion.sliders`).
     public struct MaskAdjustments: Codable, Equatable, Sendable {
         public var exposure: Double = 0
         public var contrast: Double = 0
+        /// Removes haze (positive) or adds it, as the Light tool's Dehaze.
+        public var dehaze: Double = 0
+        /// Local contrast: brings out structure (positive) or softens it.
+        public var clarity: Double = 0
         public var warmth: Double = 0
         public var saturation: Double = 0
         public var hue: Double = 0
 
-        public init(exposure: Double = 0, contrast: Double = 0, warmth: Double = 0, saturation: Double = 0, hue: Double = 0) {
-            (self.exposure, self.contrast, self.warmth, self.saturation, self.hue) = (exposure, contrast, warmth, saturation, hue)
+        public init(exposure: Double = 0, contrast: Double = 0, dehaze: Double = 0, clarity: Double = 0,
+                    warmth: Double = 0, saturation: Double = 0, hue: Double = 0) {
+            (self.exposure, self.contrast, self.dehaze, self.clarity) = (exposure, contrast, dehaze, clarity)
+            (self.warmth, self.saturation, self.hue) = (warmth, saturation, hue)
         }
 
-        public var isIdentity: Bool { !usesTone && !usesColour }
+        public var isIdentity: Bool { !usesTone && !usesDehaze && !usesClarity && !usesColour }
         var usesTone: Bool { abs(exposure) > 0.001 || abs(contrast) > 0.001 }
+        var usesDehaze: Bool { abs(dehaze) > 0.001 }
+        var usesClarity: Bool { abs(clarity) > 0.001 }
         var usesColour: Bool { abs(warmth) > 0.001 || abs(saturation) > 0.001 || abs(hue) > 0.001 }
 
-        private enum CodingKeys: String, CodingKey { case exposure, contrast, warmth, saturation, hue }
+        private enum CodingKeys: String, CodingKey { case exposure, contrast, dehaze, clarity, warmth, saturation, hue }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             exposure = try c.decodeIfPresent(Double.self, forKey: .exposure) ?? 0
             contrast = try c.decodeIfPresent(Double.self, forKey: .contrast) ?? 0
+            dehaze = try c.decodeIfPresent(Double.self, forKey: .dehaze) ?? 0
+            clarity = try c.decodeIfPresent(Double.self, forKey: .clarity) ?? 0
             warmth = try c.decodeIfPresent(Double.self, forKey: .warmth) ?? 0
             saturation = try c.decodeIfPresent(Double.self, forKey: .saturation) ?? 0
             hue = try c.decodeIfPresent(Double.self, forKey: .hue) ?? 0
@@ -162,20 +178,27 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var skinHue: Double = 0
 
     /// Face Enhance, 0…1 each, from the face parts (`FaceParts`): skin evened out; eyes (whites
-    /// cleaner and brighter, irises livelier); teeth whiter and lips livelier.
+    /// cleaner and brighter, irises livelier); teeth whiter; lips livelier.
     public var faceSkin: Double = 0
     public var faceEyes: Double = 0
-    public var faceMouth: Double = 0
-    public var usesFaces: Bool { faceSkin > 0.001 || faceEyes > 0.001 || faceMouth > 0.001 }
+    public var faceTeeth: Double = 0
+    public var faceLips: Double = 0
+    public var usesFaces: Bool { faceSkin > 0.001 || faceEyes > 0.001 || faceTeeth > 0.001 || faceLips > 0.001 }
     /// Whether rendering needs the masks measured, and with face parts (Face Enhance, and Skin,
     /// which is exact on faces): the editor and the save ask the same.
     public var needsMasks: Bool { usesMasks || usesFaces }
     public var needsFaceParts: Bool { masksInUse.contains(.skin) || usesFaces }
 
-    /// Scene masks (the scene model's sky, greenery and water), each minus the people.
+    /// Scene masks (the scene model's regions), each minus the people.
     public var sky = MaskAdjustments()
+    public var mountains = MaskAdjustments()
     public var greenery = MaskAdjustments()
     public var water = MaskAdjustments()
+    public var buildings = MaskAdjustments()
+    public var ground = MaskAdjustments()
+    /// Vision's foreground subject, and everything else.
+    public var subject = MaskAdjustments()
+    public var background = MaskAdjustments()
 
     /// Every mask region's adjustments. People and skin read and write the People fields above
     /// (kept as they are for saved edits); people have tone only, skin colour only.
@@ -183,8 +206,13 @@ public struct EditSettings: Codable, Equatable, Sendable {
         get {
             switch region {
             case .sky: return sky
+            case .mountains: return mountains
             case .greenery: return greenery
             case .water: return water
+            case .buildings: return buildings
+            case .ground: return ground
+            case .subject: return subject
+            case .background: return background
             case .person: return MaskAdjustments(exposure: peopleExposure, contrast: peopleContrast)
             case .skin: return MaskAdjustments(warmth: skinWarmth, saturation: skinSaturation, hue: skinHue)
             }
@@ -192,8 +220,13 @@ public struct EditSettings: Codable, Equatable, Sendable {
         set {
             switch region {
             case .sky: sky = newValue
+            case .mountains: mountains = newValue
             case .greenery: greenery = newValue
             case .water: water = newValue
+            case .buildings: buildings = newValue
+            case .ground: ground = newValue
+            case .subject: subject = newValue
+            case .background: background = newValue
             case .person: (peopleExposure, peopleContrast) = (newValue.exposure, newValue.contrast)
             case .skin: (skinWarmth, skinSaturation, skinHue) = (newValue.warmth, newValue.saturation, newValue.hue)
             }
@@ -204,7 +237,10 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var masksInUse: [MaskRegion] { MaskRegion.allCases.filter { !self[$0].isIdentity } }
     public var usesMasks: Bool { !masksInUse.isEmpty }
     public var usesScene: Bool { masksInUse.contains { $0.sceneGroup != nil } }
-    public var usesPeople: Bool { masksInUse.contains { $0.sceneGroup == nil } }
+    public var usesSubject: Bool { masksInUse.contains { $0 == .subject || $0 == .background } }
+    public var usesPeople: Bool { masksInUse.contains { $0 == .person || $0 == .skin } }
+    /// Whether a mask uses Dehaze (which needs the analysis's haze map).
+    public var usesMaskDehaze: Bool { masksInUse.contains { self[$0].usesDehaze } }
 
     /// Degrees, −45…45; positive turns the picture counter-clockwise.
     public var straighten: Double = 0
@@ -264,13 +300,13 @@ public struct EditSettings: Codable, Equatable, Sendable {
         case shadowsLocal, highlightsLocal, contrast
         case saturation, vibrance, look, lookAmount, grain, grainSize, halation, vignette, straighten, crop, dehaze
         case peopleExposure, peopleContrast, skinWarmth, skinSaturation, skinHue
-        case sky, greenery, water
-        case noise, faceSkin, faceEyes, faceMouth
+        case sky, mountains, greenery, water, buildings, ground, subject, background
+        case noise, faceSkin, faceEyes, faceTeeth, faceLips
         case stock, stockAmount
     }
 
     private enum RemovedKeys: String, CodingKey {
-        case stack, faceEnhance, customLook
+        case stack, faceEnhance, customLook, faceMouth
     }
 
     public init(from decoder: Decoder) throws {
@@ -305,18 +341,28 @@ public struct EditSettings: Codable, Equatable, Sendable {
         skinSaturation = try c.decodeIfPresent(Double.self, forKey: .skinSaturation) ?? 0
         skinHue = try c.decodeIfPresent(Double.self, forKey: .skinHue) ?? 0
         sky = try c.decodeIfPresent(MaskAdjustments.self, forKey: .sky) ?? MaskAdjustments()
+        mountains = try c.decodeIfPresent(MaskAdjustments.self, forKey: .mountains) ?? MaskAdjustments()
         greenery = try c.decodeIfPresent(MaskAdjustments.self, forKey: .greenery) ?? MaskAdjustments()
         water = try c.decodeIfPresent(MaskAdjustments.self, forKey: .water) ?? MaskAdjustments()
+        buildings = try c.decodeIfPresent(MaskAdjustments.self, forKey: .buildings) ?? MaskAdjustments()
+        ground = try c.decodeIfPresent(MaskAdjustments.self, forKey: .ground) ?? MaskAdjustments()
+        subject = try c.decodeIfPresent(MaskAdjustments.self, forKey: .subject) ?? MaskAdjustments()
+        background = try c.decodeIfPresent(MaskAdjustments.self, forKey: .background) ?? MaskAdjustments()
         noise = try c.decodeIfPresent(Noise.self, forKey: .noise)
         faceSkin = try c.decodeIfPresent(Double.self, forKey: .faceSkin) ?? 0
         faceEyes = try c.decodeIfPresent(Double.self, forKey: .faceEyes) ?? 0
-        faceMouth = try c.decodeIfPresent(Double.self, forKey: .faceMouth) ?? 0
+        faceTeeth = try c.decodeIfPresent(Double.self, forKey: .faceTeeth) ?? 0
+        faceLips = try c.decodeIfPresent(Double.self, forKey: .faceLips) ?? 0
         stock = try c.decodeIfPresent(String.self, forKey: .stock) ?? StockLibrary.standardID
         stockAmount = try c.decodeIfPresent(Double.self, forKey: .stockAmount) ?? 1
         let removed = try decoder.container(keyedBy: RemovedKeys.self)
-        if ![CodingKeys.faceSkin, .faceEyes, .faceMouth].contains(where: c.contains),
+        // Before version 10 teeth and lips were one amount.
+        if let mouth = try removed.decodeIfPresent(Double.self, forKey: .faceMouth) {
+            (faceTeeth, faceLips) = (mouth, mouth)
+        }
+        if !c.contains(.faceSkin), !c.contains(.faceEyes), !removed.contains(.faceMouth),
            let one = try removed.decodeIfPresent(Double.self, forKey: .faceEnhance) {
-            (faceSkin, faceEyes, faceMouth) = (one, one, one)
+            (faceSkin, faceEyes, faceTeeth, faceLips) = (one, one, one, one)
         }
         madeOnStack = removed.contains(.stack)
         // Version-6 film edits kept an imported look under its own key.
@@ -333,18 +379,19 @@ public struct EditSettings: Codable, Equatable, Sendable {
     }
 
     /// Nil when the data isn't ours or comes from a newer app (a newer version, or a stock this
-    /// app doesn't have). Earlier versions open as version 9 (the type's notes).
+    /// app doesn't have). Earlier versions open as the current one; those before the film engine
+    /// (version 9) on Standard (the type's notes).
     public static func decode(_ data: Data) -> EditSettings? {
         guard var s = try? JSONDecoder().decode(EditSettings.self, from: data), s.version <= currentVersion,
               StockLibrary.stock(s.stock) != nil else {
             return nil
         }
-        if s.version < currentVersion {
+        if s.version < filmVersion {
             s.stock = StockLibrary.standardID
             (s.highlights, s.shadows, s.whites, s.blacks) = (0, 0, 0, 0)
             s.needsBaseExposure = true
-            s.version = currentVersion
         }
+        s.version = currentVersion
         return s
     }
 }

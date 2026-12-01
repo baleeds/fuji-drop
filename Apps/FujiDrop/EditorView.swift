@@ -458,75 +458,83 @@ private struct EffectsControls: View {
     }
 }
 
-/// Local adjustments inside a mask: People (Vision's person mask, plus skin), or Sky, Greenery
-/// and Water from the scene model. Scene masks leave people out, so brightening a sky doesn't
-/// brighten the person in front of it.
+/// Local adjustments inside a mask. A chip for each mask found in the photo: People (Vision's
+/// people, their skin, and Face Enhance on each face), the Subject and Background (Vision's
+/// foreground), and the scene model's Sky, Mountains, Greenery, Water, Buildings and Ground.
+/// Scene masks leave people out, so brightening a sky doesn't brighten the person in front of
+/// it. Each mask shows the sliders that suit it (`MaskRegion.sliders`).
 private struct MaskControls: View {
     @ObservedObject var model: EditorModel
 
     var body: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                ForEach(MaskTarget.allCases) { target in
-                    Button {
-                        model.maskTarget = target
-                    } label: {
-                        Label(target.rawValue, systemImage: target.systemImage)
-                            .font(.subheadline)
-                            .overlay(alignment: .topTrailing) {
-                                // A dot on masks that have adjustments.
-                                if target.regions.contains(where: { !model.settings[$0].isIdentity })
-                                    || (target == .faces && model.settings.usesFaces) {
-                                    Circle().fill(Color.accentColor).frame(width: 6, height: 6).offset(x: 6, y: -4)
+        let targets = model.availableTargets
+        if !targets.isEmpty {
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(targets) { target in
+                        Button {
+                            model.maskTarget = target
+                        } label: {
+                            Label(target.rawValue, systemImage: target.systemImage)
+                                .font(.subheadline)
+                                .overlay(alignment: .topTrailing) {
+                                    // A dot on masks that have adjustments.
+                                    if model.isAdjusted(target) {
+                                        Circle().fill(Color.accentColor).frame(width: 6, height: 6).offset(x: 6, y: -4)
+                                    }
                                 }
-                            }
+                        }
+                        .chipStyle(selected: model.maskTarget == target)
                     }
-                    .chipStyle(selected: model.maskTarget == target)
-                    .opacity(model.masks.isFinding || model.isAvailable(target) ? 1 : 0.5)
                 }
+                .padding(.vertical, 4)
             }
-            .padding(.vertical, 4)
+            .scrollIndicators(.hidden)
         }
-        .scrollIndicators(.hidden)
         HStack {
             if model.masks.isFinding { ProgressView().controlSize(.small) }
             Text(status).font(.subheadline).foregroundStyle(.secondary)
             Spacer()
-            Toggle("Show Mask", isOn: $model.showMask)
-                .toggleStyle(.button)
-                .font(.subheadline)
-                .disabled(!model.isAvailable(model.maskTarget))
+            if targets.contains(model.maskTarget) {
+                Toggle("Show Mask", isOn: $model.showMask)
+                    .toggleStyle(.button)
+                    .font(.subheadline)
+                    .disabled(!model.isAvailable(model.maskTarget))
+            }
         }
         .padding(.vertical, 4)
-        ForEach(model.maskTarget.regions, id: \.self) { region in
-            MaskSliders(model: model, region: region)
-        }
-        .disabled(!model.isAvailable(model.maskTarget))
-        if model.maskTarget == .faces {
+        if targets.contains(model.maskTarget) {
             Group {
-                SectionHeader("Enhance")
-                EditSlider("Skin", value: $model.settings.faceSkin, range: 0...1, model: model, display: Self.wholePercent)
-                EditSlider("Eyes", value: $model.settings.faceEyes, range: 0...1, model: model, display: Self.wholePercent)
-                EditSlider("Teeth & Lips", value: $model.settings.faceMouth, range: 0...1, model: model, display: Self.wholePercent)
+                ForEach(model.maskTarget.regions, id: \.self) { region in
+                    MaskSliders(model: model, region: region)
+                        .disabled(!(model.masks.masks?.has(region) ?? false))
+                }
+                if model.maskTarget == .people, model.hasFaces || model.settings.usesFaces {
+                    SectionHeader("Face")
+                    EditSlider("Smooth Skin", value: $model.settings.faceSkin, range: 0...1, model: model, display: Self.wholePercent)
+                    EditSlider("Eyes", value: $model.settings.faceEyes, range: 0...1, model: model, display: Self.wholePercent)
+                    EditSlider("Teeth", value: $model.settings.faceTeeth, range: 0...1, model: model, display: Self.wholePercent)
+                    EditSlider("Lips", value: $model.settings.faceLips, range: 0...1, model: model, display: Self.wholePercent)
+                }
             }
-            .disabled(!model.isAvailable(.faces))
         }
     }
 
     private var status: String {
-        let target = model.maskTarget, name = target.rawValue.lowercased()
+        let target = model.maskTarget
         switch model.masks {
-        case .unknown, .finding: return "Finding \(name)…"
+        case .unknown, .finding: return "Finding masks…"
         case .failed: return "Couldn't find masks"
         case .found(let masks):
-            if target.regions.first?.sceneGroup != nil, masks.scene == nil { return "Couldn't find scene masks" }
-            guard model.isAvailable(target) else { return "No \(name) found in this photo" }
-            if target == .faces, let parts = masks.faces {
-                let found = FaceParts.Part.allCases.filter { parts.mask($0) != nil }
-                return "\(parts.faces.count) face\(parts.faces.count == 1 ? "" : "s"): " + found.map(\.label).joined(separator: ", ")
-            }
+            guard model.availableTargets.contains(target) else { return "No masks found in this photo" }
+            guard model.isAvailable(target) else { return "No \(target.rawValue.lowercased()) found in this photo" }
             if target == .people {
-                return "People: \(percent(masks.coverage(.person))) of the photo, skin \(percent(masks.coverage(.skin)))"
+                var parts: [String] = []
+                if masks.people != nil {
+                    parts.append("\(percent(masks.coverage(.person))) of the photo, skin \(percent(masks.coverage(.skin)))")
+                }
+                if let n = masks.faces?.faces.count, n > 0 { parts.append("\(n) face\(n == 1 ? "" : "s")") }
+                return "People: " + parts.joined(separator: " · ")
             }
             return "\(target.rawValue): \(percent(masks.coverage(target.regions[0]))) of the photo"
         }
@@ -541,30 +549,41 @@ private struct MaskControls: View {
     }
 }
 
-/// One region's sliders: exposure and contrast where it has tone, warmth, saturation and hue
-/// where it has colour.
+/// One region's sliders (`MaskRegion.sliders`): its light (Exposure, Contrast, Dehaze,
+/// Clarity), then its colour (Warmth, Saturation, Hue).
 private struct MaskSliders: View {
     @ObservedObject var model: EditorModel
     let region: MaskRegion
 
+    private static let light: [MaskSlider] = [.exposure, .contrast, .dehaze, .clarity]
+
     var body: some View {
-        if region.hasTone {
-            SectionHeader(region == .person ? "People" : "Light")
-            EditSlider("Exposure", value: binding(\.exposure), range: -2...2, format: "%+.2f EV", model: model)
-            EditSlider("Contrast", value: binding(\.contrast), model: model)
+        let light = region.sliders.filter(Self.light.contains)
+        let colour = region.sliders.filter { !Self.light.contains($0) }
+        if !light.isEmpty {
+            SectionHeader("Light")
+            ForEach(light, id: \.self, content: slider)
         }
-        if region.hasColour {
-            SectionHeader(region == .skin ? "Skin" : "Color")
-            EditSlider("Warmth", value: binding(\.warmth), model: model)
-            EditSlider("Saturation", value: binding(\.saturation), model: model)
-            EditSlider("Hue", value: binding(\.hue), model: model,
-                       display: { v in v == 0 ? "0" : String(format: "%+.0f %@", v * 100, v < 0 ? "red" : "yellow") })
+        if !colour.isEmpty {
+            SectionHeader(region == .skin ? "Skin Tone" : "Color")
+            ForEach(colour, id: \.self, content: slider)
         }
     }
 
-    private func binding(_ field: WritableKeyPath<EditSettings.MaskAdjustments, Double>) -> Binding<Double> {
-        Binding(get: { model.settings[region][keyPath: field] },
-                set: { model.settings[region][keyPath: field] = $0 })
+    @ViewBuilder private func slider(_ kind: MaskSlider) -> some View {
+        let value = Binding(get: { model.settings[region][keyPath: kind.keyPath] },
+                            set: { model.settings[region][keyPath: kind.keyPath] = $0 })
+        switch kind {
+        case .exposure: EditSlider("Exposure", value: value, range: -2...2, format: "%+.2f EV", model: model)
+        case .contrast: EditSlider("Contrast", value: value, model: model)
+        case .dehaze: EditSlider("Dehaze", value: value, model: model)
+        case .clarity: EditSlider("Clarity", value: value, model: model)
+        case .warmth: EditSlider("Warmth", value: value, model: model)
+        case .saturation: EditSlider("Saturation", value: value, model: model)
+        case .hue:
+            EditSlider("Hue", value: value, model: model,
+                       display: { v in v == 0 ? "0" : String(format: "%+.0f %@", v * 100, v < 0 ? "red" : "yellow") })
+        }
     }
 }
 

@@ -5,7 +5,7 @@ import Foundation
 
 /// The mask groups the scene model outputs. Order matches the model's "groups" metadata.
 public enum SceneGroup: String, CaseIterable, Sendable, Identifiable {
-    case sky, vegetation, water, terrain, building, ground, person
+    case sky, vegetation, water, mountain, building, ground, person
     public var id: String { rawValue }
 }
 
@@ -24,7 +24,7 @@ public struct SceneMasks: Sendable {
     }
 }
 
-/// Runs the bundled SegFormer-B0 (ADE20K) scene model: sky, vegetation, water, terrain,
+/// Runs the bundled SegFormer-B0 (ADE20K) scene model: sky, vegetation, water, mountains (and hills),
 /// buildings, ground and people. See tools/scene-segmentation for how the model is made.
 ///
 /// The model is a Core ML multifunction package: one fixed-size function per aspect
