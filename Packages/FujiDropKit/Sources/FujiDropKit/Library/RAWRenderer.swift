@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 
 /// Renders a full-resolution JPEG from a RAF with Apple's RAW pipeline, so a RAW-only shot
 /// can be saved to Photos as a RAW+JPEG pair (the JPEG is what sharing apps receive).
+/// The default look is Apple's standard render nudged warmer with softer contrast.
 public enum RAWRenderer {
     public enum RenderError: LocalizedError {
         case cannotDecode(String)
@@ -21,15 +22,54 @@ public enum RAWRenderer {
         }
     }
 
+    /// Small adjustments on top of Apple's default RAW render, applied relative to the
+    /// camera-derived defaults so each shot keeps its own white balance and tone curve.
+    public struct Look: Sendable {
+        /// Kelvin added to the as-shot white balance (positive = warmer).
+        public var warmth: Float
+        /// Multiplier on the default contrast (below 1 = softer).
+        public var contrast: Float
+        /// Multiplier on the default shadow boost (above 1 = lifted shadows).
+        public var shadowLift: Float
+
+        public init(warmth: Float, contrast: Float, shadowLift: Float) {
+            self.warmth = warmth
+            self.contrast = contrast
+            self.shadowLift = shadowLift
+        }
+
+        /// Apple's default look, untouched.
+        public static let standard = Look(warmth: 0, contrast: 1, shadowLift: 1)
+        /// Standard, but a little warmer with softer contrast and lifted shadows.
+        public static let warmSoft = Look(warmth: 250, contrast: 0.85, shadowLift: 1.2)
+
+        func apply(to filter: CIRAWFilter) {
+            if warmth != 0 {
+                filter.neutralTemperature += warmth
+            }
+            if filter.isContrastSupported, contrast != 1 {
+                filter.contrastAmount *= contrast
+            }
+            if shadowLift != 1 {
+                filter.boostShadowAmount = min(filter.boostShadowAmount * shadowLift, 2)
+            }
+        }
+    }
+
     /// Shared context; creating one per image is expensive.
     nonisolated(unsafe) static let context = CIContext(options: [.cacheIntermediates: false])
 
     /// Writes `<basename>.JPG` next to `raw` (or into `directory`) and returns its URL.
-    /// Uses Apple's default RAW rendering with the RAF's own EXIF (capture date, camera, lens).
+    /// Uses Apple's RAW rendering adjusted by `look`, with the RAF's own EXIF (capture date, camera, lens).
     @discardableResult
-    public static func renderJPEG(from raw: URL, into directory: URL? = nil, quality: Double = 0.92) throws -> URL {
+    public static func renderJPEG(from raw: URL, into directory: URL? = nil, look: Look = .warmSoft,
+                                  quality: Double = 0.92) throws -> URL {
         let name = raw.lastPathComponent
-        guard let filter = CIRAWFilter(imageURL: raw), let image = filter.outputImage else {
+        guard let filter = CIRAWFilter(imageURL: raw) else {
+            throw RenderError.cannotDecode(name)
+        }
+        look.apply(to: filter)
+        guard let image = filter.outputImage else {
             throw RenderError.cannotDecode(name)
         }
         // sRGB: what Instagram and most sharing targets expect.
