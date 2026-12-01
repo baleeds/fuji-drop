@@ -35,7 +35,7 @@ public struct EditAnalysis: @unchecked Sendable {
 
     /// Whether `settings` uses anything that needs an analysis.
     public static func isNeeded(for s: EditSettings) -> Bool {
-        if abs(s.dehaze) > 0.001 { return true }
+        if abs(s.dehaze) > 0.001 || s.usesMaskDehaze { return true }
         return abs(s.highlights) > 0.001 || abs(s.shadows) > 0.001
     }
 

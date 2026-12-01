@@ -39,7 +39,7 @@ Vision has no public sky segmentation, so this spike uses a Core ML model.
   fixture photo (coverage within 2 points, ≥ 97% of cells with the same dominant group), a check
   that the refined mask is sky at the top and not at the bottom, portrait/square grid sizes, and
   timings.
-- Editor: the **Masks** tab (was People) has targets **People, Sky, Greenery, Water**. In the
+- Editor (first version): the **Masks** tab (was People) had targets **People, Sky, Greenery, Water**. In the
   kit every target is made of `MaskRegion`s (sky, greenery, water, person, skin), each with
   `MaskAdjustments` (`EditSettings[region]`; people and skin map onto the existing People keys,
   and scene regions are new in settings version 3). `EditMasks` measures Vision's people and the
@@ -93,3 +93,20 @@ The CI VM says nothing about the iPhone's Neural Engine, which should be much fa
 2. **Edge quality of `CIEdgePreserveUpsampleFilter`** vs the guided filter above, on X-T1
    previews. Tune `spatialSigma` / `lumaSigma`.
 3. Whether a **768-short-side input** (more detail, ~2.25× cost) is worth adding as a function.
+
+## Update, Nov 30: more masks
+
+- The model's groups were regrouped (no retraining, `tools/scene-segmentation/scene_model.py`):
+  **terrain** became **mountain** (ADE20K mountain and hill only), and earth, rock, sand, dirt
+  track and land joined **ground** (natural and made ground together). The groups are now sky,
+  vegetation, water, mountain, building, ground and person.
+- Masks tab chips: **People, Subject, Background, Sky, Mountains, Greenery, Water, Buildings,
+  Ground**, and only those found in the photo (or already adjusted). Subject and Background
+  come from Vision's foreground instance mask (`SubjectMask`), the background its inverse.
+- People is one compound mask: the person's light, skin tone, and Face Enhance (Smooth Skin,
+  Eyes, Teeth, Lips; teeth and lips were one slider).
+- Each mask has the sliders that suit it (`MaskRegion.sliders`), adding **Dehaze** (sky,
+  mountains, water, buildings, background) and **Clarity** (mountains, greenery, buildings,
+  ground, subject, background; negative softens). Settings version 10.
+- Mountains are offered only with sky in the picture (≥ 1%): on sample portraits the model
+  read blurred autumn trees (bokeh) as mountains. Scene groups under 1% coverage are ignored.

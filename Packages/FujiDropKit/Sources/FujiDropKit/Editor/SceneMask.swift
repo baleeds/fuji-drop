@@ -2,7 +2,7 @@ import CoreGraphics
 import CoreImage
 import Foundation
 
-/// Where the sky, greenery and water are, for the Masks tool.
+/// Where the sky, mountains, greenery, water, buildings and ground are, for the Masks tool.
 ///
 /// From the bundled scene model (`SceneSegmenter`, SegFormer-B0 on ADE20K), run on `EditMasks`'
 /// fixed decode. The model's maps are coarse (1/4 of its 768×512 input, so 192×128 for a 3:2
@@ -17,12 +17,18 @@ public struct SceneMask: @unchecked Sendable {
     public let tones: [SceneGroup: RegionTones]
     public let inferenceSeconds: Double
 
-    /// Groups with less than this coverage count as absent.
-    public static let minimumCoverage = 0.005
+    /// Groups with less than this coverage count as absent: the model's small detections are
+    /// mostly noise.
+    public static let minimumCoverage = 0.01
 
-    public func has(_ group: SceneGroup) -> Bool { (coverage[group] ?? 0) >= Self.minimumCoverage }
+    /// Whether the group was found. Mountains only count with sky in the picture: the model reads
+    /// a blurred background (a portrait's bokeh) as mountains, and real ones rarely fill a frame.
+    public func has(_ group: SceneGroup) -> Bool {
+        if group == .mountain, !has(.sky) { return false }
+        return (coverage[group] ?? 0) >= Self.minimumCoverage
+    }
 
-    /// Measures the Masks tool's groups (sky, vegetation, water) in an RGBA8 sRGB picture.
+    /// Measures the Masks tool's groups (`MaskRegion.sceneGroups`) in an RGBA8 sRGB picture.
     /// Throws if the model can't load.
     public static func measure(_ image: CGImage) throws -> SceneMask? {
         let result = try SceneSegmenter.shared().segment(image)

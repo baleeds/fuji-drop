@@ -33,14 +33,14 @@ final class EditSettingsTests: XCTestCase {
     /// Version 8 and earlier open as version 9 on Standard (`docs/FILM-PLAN.md` M6): crop,
     /// straighten, white balance, noise, colour, effects, dehaze, masks, Exposure and an imported
     /// table kept; Highlights, Shadows, Whites, Blacks and built-in looks dropped; base exposure
-    /// to be set again. Saving makes it a plain version-9 edit.
+    /// to be set again. Saving makes it a plain current-version edit.
     func testOlderEditsMigrate() throws {
         let json = #"{"version":8,"baseExposure":1.7,"exposure":0.4,"temperature":4300,"highlights":-0.6,"shadows":0.5,"#
             + #""whites":0.2,"blacks":-0.3,"smartContrast":0.4,"look":"chrome","lookAmount":0.7,"vibrance":0.3,"#
             + #""dehaze":0.2,"straighten":2,"crop":{"x":0.1,"y":0.1,"width":0.5,"height":0.5},"grain":0.3,"#
             + #""sky":{"exposure":-0.5},"noise":{"luminance":0.4,"color":0.5,"sharpness":0.3}}"#
         let s = try XCTUnwrap(EditSettings.decode(Data(json.utf8)))
-        XCTAssertEqual(s.version, 9)
+        XCTAssertEqual(s.version, EditSettings.currentVersion)
         XCTAssertEqual(s.stock, StockLibrary.standardID)
         XCTAssertTrue(s.needsBaseExposure)
         XCTAssertEqual([s.highlights, s.shadows, s.whites, s.blacks], [0, 0, 0, 0])
@@ -363,15 +363,20 @@ final class PeopleTests: XCTestCase {
         XCTAssertLessThan(PeopleMask.skinLikelihood(0.05, 0.03, 0.02), 0.01, "near black")
     }
 
-    /// Face Enhance's amounts round-trip; early version-6 edits had one amount for all three.
+    /// Face Enhance's amounts round-trip; early version-6 edits had one amount for all of them,
+    /// and edits before version 10 one for teeth and lips.
     func testFaceEnhanceSettings() throws {
-        var enhanced = EditSettings(); enhanced.faceSkin = 0.6; enhanced.faceMouth = 0.3
+        var enhanced = EditSettings(); enhanced.faceSkin = 0.6; enhanced.faceTeeth = 0.3; enhanced.faceLips = 0.1
         let round = try XCTUnwrap(EditSettings.decode(try enhanced.encoded()))
-        XCTAssertEqual([round.faceSkin, round.faceEyes, round.faceMouth], [0.6, 0, 0.3])
+        XCTAssertEqual([round.faceSkin, round.faceEyes, round.faceTeeth, round.faceLips], [0.6, 0, 0.3, 0.1])
+        let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: enhanced.encoded()) as? [String: Any])
+        XCTAssertNil(saved["faceMouth"])
+        let mouth = try XCTUnwrap(EditSettings.decode(Data(#"{"version":9,"faceEyes":0.2,"faceMouth":0.4}"#.utf8)))
+        XCTAssertEqual([mouth.faceSkin, mouth.faceEyes, mouth.faceTeeth, mouth.faceLips], [0, 0.2, 0.4, 0.4], "teeth and lips were one")
         let early = try XCTUnwrap(EditSettings.decode(Data(#"{"version":6,"faceEnhance":0.5}"#.utf8)))
-        XCTAssertEqual([early.faceSkin, early.faceEyes, early.faceMouth], [0.5, 0.5, 0.5], "early single amount")
+        XCTAssertEqual([early.faceSkin, early.faceEyes, early.faceTeeth, early.faceLips], [0.5, 0.5, 0.5, 0.5], "early single amount")
         let both = try XCTUnwrap(EditSettings.decode(Data(#"{"version":6,"faceEnhance":0.5,"faceSkin":0.2}"#.utf8)))
-        XCTAssertEqual([both.faceSkin, both.faceEyes, both.faceMouth], [0.2, 0, 0], "the three win over the early amount")
+        XCTAssertEqual([both.faceSkin, both.faceEyes, both.faceTeeth, both.faceLips], [0.2, 0, 0, 0], "the parts win over the early amount")
     }
 
     func testPeopleSettingsRoundTripAndNoPeopleIsHarmless() throws {
