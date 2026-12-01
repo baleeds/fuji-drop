@@ -13,10 +13,14 @@ struct TuningView: View {
     /// Ends the camera session; nil when there isn't one.
     var disconnectTitle = "Disconnect camera"
     let disconnect: (() -> Void)?
+    /// Photos assets Keepers saved, for Developer › Export edits for Auto.
+    var savedAssetIDs: [String] = []
     @AppStorage("showGroupingDetails") private var showDetails = false
     @AppStorage(SaveFormat.key) private var saveFormat = SaveFormat.raf
     @AppStorage(SaveFormat.keepRAFKey) private var keepRAF = false
     @State private var confirmClear = false
+    @State private var exportStatus: String?
+    @State private var exporting = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -58,6 +62,14 @@ struct TuningView: View {
                     Text("Previews and each shot's analysis (grouping, scores, faces) are kept so reconnecting is instant. Clearing them makes everything be read and measured again. Ones unused for 30 days are removed automatically, and the total is capped at 500 MB. iOS may also clear them when storage is low.")
                 }
                 Section {
+                    Button(exporting ? "Exporting…" : "Export edits for Auto", action: exportEdits)
+                        .disabled(exporting || savedAssetIDs.isEmpty)
+                } header: {
+                    Text("Developer")
+                } footer: {
+                    Text(exportStatus ?? "Writes the RAW and settings of every Keepers edit on Neutral into the app's Documents/AutoExport, for Auto's contact sheets on the Mac.")
+                }
+                Section {
                     NavigationLink("Log (\(log.count))") { LogView(log: log) }
                     NavigationLink("Acknowledgements") { AcknowledgementsView() }
                     if let disconnect {
@@ -73,6 +85,22 @@ struct TuningView: View {
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
+        }
+    }
+
+    /// Developer: the owner's Neutral edits as ground truth for Auto (`docs/AUTO-PLAN.md`).
+    private func exportEdits() {
+        exporting = true
+        let ids = savedAssetIDs
+        let folder = URL.documentsDirectory.appendingPathComponent("AutoExport", isDirectory: true)
+        Task {
+            let r = await PhotoEditor.exportEdits(assetIDs: ids, into: folder) { done, total in
+                Task { @MainActor in exportStatus = "Exporting \(done) of \(total)…" }
+            }
+            var status = "Exported \(r.exported) on Neutral; skipped \(r.otherStock) on other stocks, \(r.older) from before the film engine, \(r.notEdited) unedited."
+            if !r.failed.isEmpty { status += " Failed: " + r.failed.joined(separator: "; ") }
+            exportStatus = status
+            exporting = false
         }
     }
 

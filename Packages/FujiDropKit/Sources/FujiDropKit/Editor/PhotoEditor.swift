@@ -7,9 +7,8 @@ import UniformTypeIdentifiers
 /// rendered HEIC becomes the version Photos shows and shares, and the `EditSettings` ride along
 /// as adjustment data so Keepers can reopen the edit. Photos' Revert undoes it.
 public enum PhotoEditor {
-    /// Fixed (not the bundle ID, which differs per developer account) so edits stay readable.
-    public static let formatIdentifier = "fujidrop.keepers.edit"
-    public static let formatVersion = "1"
+    public static let formatIdentifier = EditSettings.photosFormat.identifier
+    public static let formatVersion = EditSettings.photosFormat.version
 
     public enum EditError: LocalizedError {
         case assetMissing
@@ -112,6 +111,71 @@ public enum PhotoEditor {
         try await PHPhotoLibrary.shared().performChanges {
             PHAssetChangeRequest(for: asset).contentEditingOutput = output
         }
+    }
+
+    /// Developer: the owner's Keepers edits as ground truth for Auto (`docs/AUTO-PLAN.md`).
+    /// For each asset with a Keepers edit made on the film engine, on `stock` (nil: any), with
+    /// at least one of the values Auto sets changed, writes its RAW and, beside it,
+    /// `<name>.json` (the edit's `EditSettings` as saved) and `<name>.AAE` (Photos' adjustment-data
+    /// resource as stored, when Photos gives it). `directory` is emptied first.
+    public struct EditExport: Sendable {
+        public var exported = 0
+        public var otherStock = 0
+        public var notEdited = 0
+        /// Edits from before the film engine: they open on Standard, but weren't made on it.
+        public var older = 0
+        public var failed: [String] = []
+    }
+
+    public static func exportEdits(assetIDs: [String], stock: String? = StockLibrary.standardID, into directory: URL,
+                                   progress: @escaping @Sendable (Int, Int) -> Void) async -> EditExport {
+        var result = EditExport()
+        try? FileManager.default.removeItem(at: directory)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let fetched = PHAsset.fetchAssets(withLocalIdentifiers: assetIDs, options: nil)
+        var assets: [PHAsset] = []
+        fetched.enumerateObjects { asset, _, _ in assets.append(asset) }
+        var names = Set<String>()
+        let options = PHAssetResourceRequestOptions()
+        options.isNetworkAccessAllowed = true
+        for (i, asset) in assets.enumerated() {
+            progress(i, assets.count)
+            let resources = PHAssetResource.assetResources(for: asset)
+            guard resources.contains(where: { $0.type == .adjustmentData }), let rawResource = rawResource(in: resources) else {
+                result.notEdited += 1
+                continue
+            }
+            do {
+                let (input, ours, _) = try await editingInput(for: asset)
+                guard ours, let data = input.adjustmentData?.data, EditSettings.decode(data) != nil else {
+                    result.notEdited += 1
+                    continue
+                }
+                guard let settings = EditSettings.decodeFilmEdit(data) else {
+                    result.older += 1
+                    continue
+                }
+                if AutoAdjust.Values(settings) == AutoAdjust.Values() { result.notEdited += 1; continue }
+                if let stock, settings.stock != stock { result.otherStock += 1; continue }
+                // One name per file; a second card's DSCF number gets a suffix.
+                var stem = (rawResource.originalFilename as NSString).deletingPathExtension
+                if names.contains(stem) { stem += "-\(i)" }
+                names.insert(stem)
+                let ext = (rawResource.originalFilename as NSString).pathExtension
+                try await PHAssetResourceManager.default().writeData(
+                    for: rawResource, toFile: directory.appendingPathComponent("\(stem).\(ext)"), options: options)
+                try data.write(to: directory.appendingPathComponent("\(stem).json"))
+                if let aae = resources.first(where: { $0.type == .adjustmentData }) {
+                    try? await PHAssetResourceManager.default().writeData(
+                        for: aae, toFile: directory.appendingPathComponent("\(stem).AAE"), options: options)
+                }
+                result.exported += 1
+            } catch {
+                result.failed.append("\(rawResource.originalFilename): \(error.localizedDescription)")
+            }
+        }
+        progress(assets.count, assets.count)
+        return result
     }
 
     /// Undoes every edit (Keepers' or Photos'), back to the saved RAW+JPEG.

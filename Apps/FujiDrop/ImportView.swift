@@ -88,7 +88,8 @@ private struct RootContent: View {
                        disconnect: inSession ? {
                            showSettings = false
                            model.endSession()
-                       } : nil)
+                       } : nil,
+                       savedAssetIDs: Array(model.saved.values))
             .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showConnect) {
