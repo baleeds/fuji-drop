@@ -131,8 +131,8 @@ private struct RootContent: View {
         }
         if !inSession {
             ToolbarItem(placement: .topBarLeading) {
-                Button { showConnect = true } label: { Image(systemName: "camera") }
-                    .accessibilityLabel("Connect camera")
+                Button { showConnect = true } label: { Image(systemName: "square.and.arrow.down") }
+                    .accessibilityLabel("Import")
             }
         }
         ToolbarItem(placement: .topBarTrailing) { SettingsButton(showSettings: $showSettings) }
@@ -649,6 +649,9 @@ private struct ConnectView: View {
                         .font(.subheadline.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
+                // The search starts at launch once allowed, so with no camera plugged in this
+                // is where the sheet sits: the phone stays an option.
+                if camera.phase == .searching { phoneMenu.padding(.top, 4) }
             }
         }
     }
