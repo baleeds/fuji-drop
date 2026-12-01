@@ -230,7 +230,7 @@ final class AutoSheetTests: XCTestCase {
 
 /// Data for fitting A1 offline: per owner's edit, the measurements (`AutoAdjust.Stats`) over a
 /// grid of exposures, with Highlights/Shadows at 0 and at the owner's, plus the owner's values
-/// and the frame's range. Writes `build/auto-sheets/fit-data.json`. Needs FUJIDROP_SAMPLES=1.
+/// and the frame's range. Writes `build/auto-data/fit-data.json`. Needs FUJIDROP_SAMPLES=1.
 final class AutoFitDataTests: XCTestCase {
     func testDumpFitData() throws {
         let urls = AutoReference.rafs.filter { AutoReference.edit(for: $0) != nil }
@@ -251,12 +251,12 @@ final class AutoFitDataTests: XCTestCase {
             }
             rows.append(["sample": url.deletingPathExtension().lastPathComponent, "dr": source.dynamicRangeStops,
                          "iso": source.iso ?? 0, "blackStops": scene.analysis.blackStops,
-                         "bias": Exposure(contentsOf: url)?.bias ?? 0,
+                         "bias": source.exposureCompensation,
                          "owner": ["exposure": owner.exposure, "highlights": owner.highlights, "shadows": owner.shadows,
                                    "shadowsLocal": owner.shadowsLocal, "highlightsLocal": owner.highlightsLocal],
                          "ownersPicture": json(scene.stats(AutoAdjust.Values(owner))), "grid": grid])
         }
         try JSONSerialization.data(withJSONObject: rows, options: [.prettyPrinted, .sortedKeys])
-            .write(to: FilmPathProbeTests.repoRoot.appendingPathComponent("build/auto-sheets/fit-data.json"))
+            .write(to: try AutoReference.dataFile("fit-data.json"))
     }
 }

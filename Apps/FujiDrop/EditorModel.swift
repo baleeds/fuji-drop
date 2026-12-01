@@ -219,17 +219,18 @@ final class EditorModel: ObservableObject {
 
     /// Auto, or Undo Auto right after it.
     func auto() {
-        if let undo = autoUndo, undo.after == settings {
-            settings = undo.before
+        if canUndoAuto, let before = autoUndo?.before {
+            settings = before
             autoUndo = nil
             return
         }
         guard !autoRunning, phase == .ready, let source else { return }
         autoRunning = true
-        let before = settings, name = self.name
+        // The Masks tool's subject, if it has found it, so Vision doesn't run again.
+        let before = settings, name = self.name, subject = masks.masks?.subject
         Task {
             let t0 = Date()
-            let solved = await Background.raw { Result { try AutoAdjust.solve(source, settings: before) } }
+            let solved = await Background.raw { Result { try AutoAdjust.solve(source, settings: before, subject: subject) } }
             autoRunning = false
             let seconds = Date().timeIntervalSince(t0)
             switch solved {

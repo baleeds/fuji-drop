@@ -14,10 +14,10 @@ public enum AutoTuning {
     public static let tintCap = 30.0
     /// Vibrance Auto starts from (owner: Neutral lacks colour; settled on +6).
     public static let vibranceStart = 0.06
-    /// From the owner's 22 Neutral edits (`MeterDataTests` and `AutoFitDataTests` dump what they
-    /// were fitted on; leave-one-out error 0.35 EV, 0.28 without the two faces in strong light).
+    /// From the owner's 23 Neutral edits (`MeterDataTests` and `AutoFitDataTests` dump what they
+    /// were fitted on; leave-one-out error 0.38 EV).
     public static let targets = AutoAdjust.Targets(highlights: -0.19, shadows: 0.20, skinCap: 79,
-                                                   meter: (intercept: 0.825, mean: -0.147, brightEnd: -0.495))
+                                                   meter: .init(intercept: 0.711, mean: -0.170, brightEnd: -0.405))
     /// Faces whose centre is this close to the frame's edge (fraction of each side) don't cap
     /// exposure: usually people cut off at the edge, not the subject (DSCF4431).
     public static let faceEdgeMargin = 0.08
@@ -27,6 +27,10 @@ public enum AutoTuning {
     static let meterCells = 96
     static let meterRange = -6.0...3.0
     static let meterBrightEnd = 0.95
+    /// The bright end the meter's correction uses (compensation undone) is held at or under
+    /// this: the top of the range it was fitted on. Beyond it the correction would extrapolate;
+    /// readings that high were sky and specks through trees (DSCF3099, +3.7), not highlights.
+    static let meterBrightEndMax = 3.0
     static let meterCentreSigma = 0.3
 }
 
@@ -38,6 +42,8 @@ public enum AutoTuning {
 /// the camera's exposure compensation undone, corrected by Vision's subject (its brightness and
 /// its own bright end), the lightest face's skin capped; Vibrance at its start; white balance
 /// kept as the edit has it.
+private func clamp(_ x: Double, _ r: ClosedRange<Double>) -> Double { min(max(x, r.lowerBound), r.upperBound) }
+
 public enum AutoAdjust {
     /// What Auto sets.
     public struct Values: Equatable, Sendable {
@@ -86,13 +92,13 @@ public enum AutoAdjust {
             return v
         }
 
-        private func clamp(_ x: Double, _ r: ClosedRange<Double>) -> Double { min(max(x, r.lowerBound), r.upperBound) }
     }
 
     /// What Auto chose, and why (for the contact sheets and, later, the editor).
     public struct Result: Sendable {
         public let values: Values
-        /// One line per decision, e.g. "exposure +0.79: lightest face's skin to 79 (2 faces)".
+        /// One line per decision, e.g. "exposure +0.62: compensation −0.67 undone; subject mean
+        /// −1.40, bright end +1.10 stops".
         public let notes: [String]
         /// The edit Auto was run on.
         let edit: EditSettings
@@ -102,20 +108,26 @@ public enum AutoAdjust {
 
     /// What Auto aims for (`docs/AUTO-PLAN.md`, A1), from the owner's Neutral edits. Luma is as
     /// the waveform shows it (Rec.709 of the picture, 0–100).
-    public struct Targets: Sendable {
+    public struct Targets: Sendable, Equatable {
         /// The owner's Highlights and Shadows in good light: their style, not a fix (they set
         /// about these on nearly every photo, clipped or not; nothing measured predicted more).
         public var highlights: Double
         public var shadows: Double
         /// The lightest face's skin (95th percentile) stays at or under this.
         public var skinCap: Double
-        /// Exposure's correction, after undoing the camera's compensation: `intercept` plus
-        /// `mean` × the subject's mean and `brightEnd` × its bright end (stops from mid-grey,
-        /// as if shot without compensation).
-        public var meter: (intercept: Double, mean: Double, brightEnd: Double)
-        public init(highlights: Double, shadows: Double, skinCap: Double,
-                    meter: (intercept: Double, mean: Double, brightEnd: Double)) {
+        public var meter: MeterFit
+        public init(highlights: Double, shadows: Double, skinCap: Double, meter: MeterFit) {
             (self.highlights, self.shadows, self.skinCap, self.meter) = (highlights, shadows, skinCap, meter)
+        }
+    }
+
+    /// Exposure's correction, after undoing the camera's compensation: `intercept` plus `mean` ×
+    /// the subject's mean and `brightEnd` × its bright end (stops from mid-grey, as if shot
+    /// without compensation).
+    public struct MeterFit: Sendable, Equatable {
+        public var intercept: Double, mean: Double, brightEnd: Double
+        public init(intercept: Double, mean: Double, brightEnd: Double) {
+            (self.intercept, self.mean, self.brightEnd) = (intercept, mean, brightEnd)
         }
     }
 
@@ -131,43 +143,74 @@ public enum AutoAdjust {
         /// The camera's exposure compensation (EXIF), stops.
         public let compensation: Double
 
-        /// Exposure Auto sets from this reading (before the skin cap).
+        /// The bright end with the compensation undone, and whether it's past the fitted range.
+        var uncompensatedBrightEnd: Double { brightEnd - compensation }
+        var isBrightEndHeld: Bool { uncompensatedBrightEnd > AutoTuning.meterBrightEndMax }
+
+        /// Exposure Auto sets from this reading (before the skin cap). The bright end is held to
+        /// the fitted range (`AutoTuning.meterBrightEndMax`).
         func exposure(_ t: Targets) -> Double {
             let c = compensation
-            return -c + t.meter.intercept + t.meter.mean * (mean - c) + t.meter.brightEnd * (brightEnd - c)
+            return -c + t.meter.intercept + t.meter.mean * (mean - c)
+                + t.meter.brightEnd * min(uncompensatedBrightEnd, AutoTuning.meterBrightEndMax)
         }
 
-        /// Reads `light` (linear, as decoded) on a grid of `AutoTuning.meterCells` on the long
-        /// edge, weighted by `subject` (a mask over the same extent; nil or empty: the centre).
+        /// The linear light on the meter's grid (`AutoTuning.meterCells` on the long edge, row 0
+        /// at the top): per cell, the mean and the maximum of log luminance in stops from 0.18.
+        struct Grid {
+            let width: Int, height: Int
+            let means: [Double], tops: [Double]
+            private let extent: CGRect, counts: [Double]
+
+            init(_ light: CIImage) {
+                extent = light.extent.integral
+                let w = Int(extent.width), h = Int(extent.height)
+                let k = Double(AutoTuning.meterCells) / Double(max(w, h))
+                width = max(1, Int((Double(w) * k).rounded()))
+                height = max(1, Int((Double(h) * k).rounded()))
+                let rgba = EditRenderer.rgbaFloats(light, bounds: extent, colorSpace: EditRenderer.linearSRGB)
+                var sum = [Double](repeating: 0, count: width * height), count = sum
+                var top = [Double](repeating: -12, count: width * height)
+                for y in 0..<h {
+                    for x in 0..<w {
+                        let i = (y * w + x) * 4
+                        let lum = SRGB.luma(Double(rgba[i]), Double(rgba[i + 1]), Double(rgba[i + 2]))
+                        let stops = log2(max(lum, 0.18 / 4096) / 0.18)
+                        let c = Self.cell(x, y, w, h, width, height)
+                        sum[c] += stops
+                        count[c] += 1
+                        top[c] = max(top[c], stops)
+                    }
+                }
+                means = zip(sum, count).map { $0 / max($1, 1) }
+                tops = top
+                counts = count
+            }
+
+            private static func cell(_ x: Int, _ y: Int, _ w: Int, _ h: Int, _ gw: Int, _ gh: Int) -> Int {
+                min(gh - 1, y * gh / h) * gw + min(gw - 1, x * gw / w)
+            }
+
+            /// `mask` (over the light's extent) averaged per cell; zeros without one.
+            func average(_ mask: CIImage?) -> [Double] {
+                var out = [Double](repeating: 0, count: width * height)
+                guard let mask else { return out }
+                let w = Int(extent.width), h = Int(extent.height)
+                var m = [Float](repeating: 0, count: w * h)
+                EditRenderer.context.render(mask, toBitmap: &m, rowBytes: w * 4, bounds: extent, format: .Rf, colorSpace: nil)
+                for y in 0..<h { for x in 0..<w { out[Self.cell(x, y, w, h, width, height)] += Double(m[y * w + x]) } }
+                return zip(out, counts).map { $0 / max($1, 1) }
+            }
+        }
+
+        /// Reads `light` (linear, as decoded) weighted by `subject` (a mask over the same extent;
+        /// nil or empty: the centre).
         static func read(_ light: CIImage, subject: CIImage?, compensation: Double) -> Meter {
             let t = AutoTuning.self
-            let e = light.extent.integral
-            let w = Int(e.width), h = Int(e.height)
-            let k = Double(t.meterCells) / Double(max(w, h))
-            let gw = max(1, Int((Double(w) * k).rounded())), gh = max(1, Int((Double(h) * k).rounded()))
-            func cell(_ x: Int, _ y: Int) -> Int { min(gh - 1, y * gh / h) * gw + min(gw - 1, x * gw / w) }
-            let rgba = EditRenderer.rgbaFloats(light, bounds: e, colorSpace: EditRenderer.linearSRGB)
-            var sum = [Double](repeating: 0, count: gw * gh), count = sum
-            var top = [Double](repeating: -12, count: gw * gh)
-            for y in 0..<h {
-                for x in 0..<w {
-                    let i = (y * w + x) * 4
-                    let lum = 0.2126 * Double(rgba[i]) + 0.7152 * Double(rgba[i + 1]) + 0.0722 * Double(rgba[i + 2])
-                    let stops = log2(max(lum, 0.18 / 4096) / 0.18)
-                    let c = cell(x, y)
-                    sum[c] += stops
-                    count[c] += 1
-                    top[c] = max(top[c], stops)
-                }
-            }
-            let means = zip(sum, count).map { min(max($0 / max($1, 1), t.meterRange.lowerBound), t.meterRange.upperBound) }
-            var weights = [Double](repeating: 0, count: gw * gh)
-            if let subject {
-                var m = [Float](repeating: 0, count: w * h)
-                EditRenderer.context.render(subject, toBitmap: &m, rowBytes: w * 4, bounds: e, format: .Rf, colorSpace: nil)
-                for y in 0..<h { for x in 0..<w { weights[cell(x, y)] += Double(m[y * w + x]) } }
-                weights = zip(weights, count).map { $0 / max($1, 1) }
-            }
+            let grid = Grid(light)
+            let (gw, gh) = (grid.width, grid.height)
+            let means = grid.means.map { min(max($0, t.meterRange.lowerBound), t.meterRange.upperBound) }
+            var weights = grid.average(subject)
             let found = weights.reduce(0, +) > 0.5
             if !found {
                 let sigma = t.meterCentreSigma
@@ -181,8 +224,8 @@ public enum AutoAdjust {
             let total = weights.reduce(0, +)
             let mean = zip(means, weights).reduce(0) { $0 + $1.0 * $1.1 } / total
             // Weighted percentile of the cells' brightest pixels.
-            var acc = 0.0, bright = top.max() ?? 0
-            for (v, wgt) in zip(top, weights).filter({ $0.1 > 1e-6 }).sorted(by: { $0.0 < $1.0 }) {
+            var acc = 0.0, bright = grid.tops.max() ?? 0
+            for (v, wgt) in zip(grid.tops, weights).filter({ $0.1 > 1e-6 }).sorted(by: { $0.0 < $1.0 }) {
                 acc += wgt
                 if acc >= t.meterBrightEnd * total { bright = v; break }
             }
@@ -199,11 +242,12 @@ public enum AutoAdjust {
     /// Auto for `settings` (its stock, crop, masks and everything Auto doesn't set are kept).
     /// Solved from scratch each time, on Neutral with nothing else applied (`docs/AUTO-PLAN.md`:
     /// stocks shouldn't need their own values); the values Auto sets are ignored as given.
-    /// `faces`: the editor's, if it has already found them (`EditMasks.faces`), so the face
-    /// models don't run twice.
+    /// `faces` and `subject`: the editor's, if it has already found them (`EditMasks`), so the
+    /// models don't run twice. (Auto's skin cap was fitted on the face models' skin on the face
+    /// only; `EditMasks.faces` widens it to heads and necks, so pass faces measured as Auto does.)
     public static func solve(_ source: EditRenderer.Source, settings: EditSettings, faces: FaceParts? = nil,
-                             targets: Targets = AutoTuning.targets) throws -> Result {
-        try Scene(source, settings: settings, faces: faces).solve(targets: targets, settings: settings)
+                             subject: SubjectMask? = nil, targets: Targets = AutoTuning.targets) throws -> Result {
+        try Scene(source, settings: settings, faces: faces, subject: subject).solve(targets: targets, settings: settings)
     }
 
     /// One photo prepared for solving: a small linear decode on Neutral with nothing applied,
@@ -225,30 +269,39 @@ public enum AutoAdjust {
         let skin: [Float]
         let faces: [CGRect]
 
-        /// `faces`: measured at `EditAnalysis.decodeLongEdge`, as `EditMasks` does; nil to measure.
-        public init(_ source: EditRenderer.Source, settings: EditSettings, faces given: FaceParts? = nil) throws {
-            self.source = source
+        /// What Auto decodes for `settings`: Neutral with nothing applied, keeping the edit's base
+        /// exposure, white balance and noise reduction.
+        static func decodeSettings(for settings: EditSettings) -> EditSettings {
             var b = EditSettings()
             b.baseExposure = settings.baseExposure
             (b.temperature, b.tint, b.noise) = (settings.temperature, settings.tint, settings.noise)
+            return b
+        }
+
+        /// `faces` and `subject`: measured at `EditAnalysis.decodeLongEdge`, as `EditMasks` does;
+        /// nil to measure.
+        public init(_ source: EditRenderer.Source, settings: EditSettings, faces given: FaceParts? = nil,
+                    subject givenSubject: SubjectMask? = nil) throws {
+            self.source = source
+            let b = Self.decodeSettings(for: settings)
             base = b
             let full = Self.held(try EditRenderer.decode(source, settings: b,
                                                          scale: source.scale(forLongEdge: EditAnalysis.decodeLongEdge)))
             // The analysis (CPU), the face models and Vision's subject side by side.
             final class Measured: @unchecked Sendable { var analysis: EditAnalysis?; var faces: FaceParts?; var subject: SubjectMask? }
             let measured = Measured()
-            measured.faces = given
-            let cg = EditRenderer.context.createCGImage(full, from: full.extent, format: .RGBA8, colorSpace: SRGB.space)
+            (measured.faces, measured.subject) = (given, givenSubject)
+            let cg = given != nil && givenSubject != nil ? nil
+                : EditRenderer.context.createCGImage(full, from: full.extent, format: .RGBA8, colorSpace: SRGB.space)
             DispatchQueue.concurrentPerform(iterations: 3) { i in
                 switch i {
                 case 0: measured.analysis = EditAnalysis.analyze(decoded: full, settings: b)
                 case 1: if given == nil, let cg { measured.faces = try? FaceParts.measure(cg) }
-                default: if let cg { measured.subject = try? SubjectMask.measure(cg) }
+                default: if givenSubject == nil, let cg { measured.subject = try? SubjectMask.measure(cg) }
                 }
             }
             analysis = measured.analysis!
-            meter = Meter.read(full, subject: measured.subject?.subject,
-                               compensation: Exposure(contentsOf: source.url)?.bias ?? 0)
+            meter = Meter.read(full, subject: measured.subject?.subject, compensation: source.exposureCompensation)
             let k = EditAnalysis.longEdge / max(full.extent.width, full.extent.height)
             decoded = Self.held(full.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: k, kCIInputAspectRatioKey: 1]))
             let e = decoded.extent.integral
@@ -354,10 +407,10 @@ public enum AutoAdjust {
             (v.temperature, v.tint) = (settings.temperature, settings.tint)
             (v.highlights, v.shadows, v.vibrance) = (t.highlights, t.shadows, AutoTuning.vibranceStart)
             let cap = AutoTuning.exposureCap
-            v.exposure = min(max(meter.exposure(t), -cap), cap)
-            var notes = [String(format: "exposure %+.2f: compensation %+.2f undone; %@ mean %+.2f, bright end %+.2f stops",
+            v.exposure = clamp(meter.exposure(t), -cap...cap)
+            var notes = [String(format: "exposure %+.2f: compensation %+.2f undone; %@ mean %+.2f, bright end %+.2f stops%@",
                                 v.exposure, meter.compensation, meter.subject ? "subject" : "centre (no subject)",
-                                meter.mean, meter.brightEnd)]
+                                meter.mean, meter.brightEnd, meter.isBrightEndHeld ? String(format: " (held to %+.1f)", AutoTuning.meterBrightEndMax) : "")]
             func at(_ e: Double) -> Stats { var u = v; u.exposure = e; return stats(u) }
             if !faces.isEmpty, let skin = at(v.exposure).brightestSkin, skin > t.skinCap {
                 v.exposure = exposure(reaching: t.skinCap) { at($0).brightestSkin ?? 0 }

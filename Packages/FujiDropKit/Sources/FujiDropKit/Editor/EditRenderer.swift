@@ -50,6 +50,8 @@ public enum EditRenderer {
         public let hasNoiseControls: Bool
         /// From EXIF, for the starting noise reduction (`NoiseTuning`).
         public let iso: Double?
+        /// The exposure compensation the photographer dialled in (EXIF), stops; 0 if unknown.
+        public let exposureCompensation: Double
 
         public init(url: URL) throws {
             guard let f = CIRAWFilter(imageURL: url), let image = f.outputImage else {
@@ -61,7 +63,9 @@ public enum EditRenderer {
             asShotTint = Double(f.neutralTint)
             hasNoiseControls = f.isLuminanceNoiseReductionSupported || f.isColorNoiseReductionSupported
                 || f.isSharpnessSupported
-            iso = Exposure(contentsOf: url)?.iso
+            let exif = Exposure(contentsOf: url)
+            iso = exif?.iso
+            exposureCompensation = exif?.bias ?? 0
         }
 
         /// Stops the camera underexposed the RAW for its DR mode (DR100/200/400: 0/1/2), from a

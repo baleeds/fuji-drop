@@ -156,7 +156,7 @@ The unedited start (stock constant + DR stops) already matches the camera JPEG's
 
   In sun the ceiling is lifted, not turned into a target: the owner still left DSCF4887 (pool)
   and DSCF0659's lighter-skinned child at 80–81. Measured by `SkinLumaProbeTests` (writes
-  `build/auto-sheets/skin-luma.json`): wherever the light isn't harsh sun, the owner's p95
+  `build/auto-data/skin-luma.json`): wherever the light isn't harsh sun, the owner's p95
   lands at **75–82** on light skin, remarkably consistent.
 
   **The light** is classified from what's cheap: scene brightness from EXIF (EV100 =
@@ -340,8 +340,14 @@ Each ends with a gate, as in the film plan.
   to 79 and pulled frames down for window-lit faces). Exposure = undo the camera's exposure
   compensation (EXIF; the owner shoots −2/3 to protect highlights: a capture choice, not a look),
   then a correction from Vision's subject on a 96-cell grid of the linear decode (stops from
-  mid-grey, compensation undone): **+0.825 − 0.147 × its mean − 0.495 × its own bright end**
-  (95th percentile of its cells' brightest pixels); the centre without a subject. Then the
+  mid-grey, compensation undone): **+0.711 − 0.170 × its mean − 0.405 × its own bright end**
+  (95th percentile of its cells' brightest pixels, **held at or under +3**: the top of the fitted
+  range); the centre without a subject. Refitted on 23 edits with the guard: 0.38 EV
+  leave-one-out. The guard came from DSCF3099 (forest and river, overcast, no subject): sky and
+  specks through the trees read +3.7, past anything fitted, and the correction extrapolated to
+  −0.79 (owner +0.55; −0.46 with the guard). No-subject photos are the weak spot (7 of 23:
+  every rule tried, constant, mean only, sky removed, other percentiles, landed within noise):
+  needs ~10 more landscape edits (under trees, mist, overcast) before a rule of their own. Then the
   lightest face's skin is **capped** at 79 (never pushed up to it: complexion-safe).
   - Found by testing (`MeterDataTests`, offline): a full re-meter to one target, any weighting
     (average, centre, subject ×3/9/30, faces, sky down), did worse than +0.5 EV on every photo

@@ -6,7 +6,7 @@ import XCTest
 /// each of the owner's edits with faces, the face models' skin (widened to heads and necks) in
 /// the owner's render, per face: Rec.709 luma of the displayed picture, 0–100 as the waveform
 /// shows it, at the 50th, 90th, 95th and 99th percentiles. Printed, and written to
-/// `build/auto-sheets/skin-luma.json`. Needs FUJIDROP_SAMPLES=1.
+/// `build/auto-data/skin-luma.json`. Needs FUJIDROP_SAMPLES=1.
 final class SkinLumaProbeTests: XCTestCase {
     func testOwnersSkinLuma() throws {
         let urls = AutoReference.rafs.filter { AutoReference.edit(for: $0) != nil }
@@ -50,10 +50,7 @@ final class SkinLumaProbeTests: XCTestCase {
                              sample, i, Int(face.width), Int(face.bounds.midX), Int(face.bounds.midY), p(0.5), p(0.9), p(0.95), p(0.99)))
             }
         }
-        let root = FilmPathProbeTests.repoRoot
-        let out = root.appendingPathComponent("build/auto-sheets", isDirectory: true)
-        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         try JSONSerialization.data(withJSONObject: rows, options: [.prettyPrinted, .sortedKeys])
-            .write(to: out.appendingPathComponent("skin-luma.json"))
+            .write(to: try AutoReference.dataFile("skin-luma.json"))
     }
 }

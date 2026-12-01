@@ -7,7 +7,7 @@ import XCTest
 /// the owner's edits: the eye whites' and the skin's luma (Rec.709 of the picture, 0–100) in
 /// the owner's global edit on Neutral (Exposure, Highlights, Shadows, white balance, Vibrance:
 /// no masks or Face Enhance, whose Eyes slider whitens them), at 1500 px; the face models'
-/// skin on the face only, as Auto measures it. Writes `build/auto-sheets/eye-whites.json`.
+/// skin on the face only, as Auto measures it. Writes `build/auto-data/eye-whites.json`.
 /// Needs FUJIDROP_SAMPLES=1 and the owner's edits.
 final class EyeWhiteProbeTests: XCTestCase {
     func testEyeWhites() throws {
@@ -18,9 +18,7 @@ final class EyeWhiteProbeTests: XCTestCase {
             let source = try EditRenderer.Source(url: url)
             let owner = try XCTUnwrap(AutoReference.edit(for: url))
             let sample = url.deletingPathExtension().lastPathComponent
-            var base = EditSettings()
-            base.baseExposure = owner.baseExposure
-            (base.temperature, base.tint, base.noise) = (owner.temperature, owner.tint, owner.noise)
+            let base = AutoAdjust.Scene.decodeSettings(for: owner)
             let scale = source.scale(forLongEdge: EditAnalysis.decodeLongEdge)
             let decoded = try EditRenderer.decode(source, settings: base, scale: scale)
             guard let cg = EditRenderer.context.createCGImage(decoded, from: decoded.extent, format: .RGBA8, colorSpace: SRGB.space),
@@ -41,35 +39,23 @@ final class EyeWhiteProbeTests: XCTestCase {
             }
             for (index, face) in parts.faces.enumerated() {
                 let b = face.bounds
-                var skinL: [Float] = [], whiteL: [Float] = []
-                let x0 = max(0, Int(b.minX)), x1 = min(w, Int(b.maxX)), y0 = max(0, Int(b.minY)), y1 = min(h, Int(b.maxY))
-                guard x0 < x1, y0 < y1 else { continue }
-                for y in y0..<y1 {
-                    for x in x0..<x1 {
-                        let i = y * w + x
-                        if skin[i] > 0.5 { skinL.append(luma(i)) }
-                        if whites[i] > 0.5 { whiteL.append(luma(i)) }
-                    }
-                }
+                let skinL = AutoAdjust.Scene.skinIndices(in: b, grid: skin, width: w, height: h).map(luma)
+                let whiteL = AutoAdjust.Scene.skinIndices(in: b, grid: whites, width: w, height: h).map(luma)
                 guard skinL.count > 30 else { continue }
                 let cx = b.midX / Double(w), cy = b.midY / Double(h), m = AutoTuning.faceEdgeMargin
-                let row: [String: Any] = [
-                    "sample": sample, "face": index, "width": Int(face.width), "x": Int(b.midX), "y": Int(b.midY),
-                    "edge": !(cx > m && cx < 1 - m && cy > m && cy < 1 - m),
-                    "skinP50": Double(percentile(skinL, 0.5)), "skinP95": Double(percentile(skinL, 0.95)),
-                    "whitePixels": whiteL.count,
-                    "whiteP50": whiteL.isEmpty ? -1.0 : Double(percentile(whiteL, 0.5)),
-                    "whiteP75": whiteL.isEmpty ? -1.0 : Double(percentile(whiteL, 0.75)),
-                    "ownerExposure": owner.exposure,
-                ]
-                rows.append(row)
+                let edge = !(cx > m && cx < 1 - m && cy > m && cy < 1 - m)
+                let skin50 = Double(percentile(skinL, 0.5)), skin95 = Double(percentile(skinL, 0.95))
+                let white50 = whiteL.isEmpty ? -1.0 : Double(percentile(whiteL, 0.5))
+                let white75 = whiteL.isEmpty ? -1.0 : Double(percentile(whiteL, 0.75))
+                rows.append(["sample": sample, "face": index, "width": Int(face.width), "x": Int(b.midX), "y": Int(b.midY),
+                             "edge": edge, "skinP50": skin50, "skinP95": skin95, "whitePixels": whiteL.count,
+                             "whiteP50": white50, "whiteP75": white75, "ownerExposure": owner.exposure])
                 print(String(format: "%@ face %d (w %3d at %4d,%4d%@): skin p50 %5.1f p95 %5.1f | eye whites %3d px p50 %5.1f p75 %5.1f",
-                             sample, index, Int(face.width), Int(b.midX), Int(b.midY), (row["edge"] as! Bool) ? ", edge" : "",
-                             row["skinP50"] as! Double, row["skinP95"] as! Double, whiteL.count,
-                             row["whiteP50"] as! Double, row["whiteP75"] as! Double))
+                             sample, index, Int(face.width), Int(b.midX), Int(b.midY), edge ? ", edge" : "",
+                             skin50, skin95, whiteL.count, white50, white75))
             }
         }
         try JSONSerialization.data(withJSONObject: rows, options: [.prettyPrinted, .sortedKeys])
-            .write(to: FilmPathProbeTests.repoRoot.appendingPathComponent("build/auto-sheets/eye-whites.json"))
+            .write(to: try AutoReference.dataFile("eye-whites.json"))
     }
 }

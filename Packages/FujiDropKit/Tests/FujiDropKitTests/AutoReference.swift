@@ -39,6 +39,14 @@ enum AutoReference {
         return EditSettings.decodeFilmEdit(adjustment)
     }
 
+    /// A data dump's file in `build/auto-data/` (kept apart from the contact sheets, which
+    /// `AutoSheetTests` clears on every run), the folder made if needed.
+    static func dataFile(_ name: String) throws -> URL {
+        let folder = FilmPathProbeTests.repoRoot.appendingPathComponent("build/auto-data", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.appendingPathComponent(name)
+    }
+
     /// RAWs to sheet: `samples/*.RAF` and `samples/edits/` (RAFs and merged DNGs; with
     /// FUJIDROP_SAMPLES=1), plus FUJIDROP_TEST_RAF.
     static var rafs: [URL] {

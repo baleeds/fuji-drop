@@ -1,6 +1,6 @@
 """Spike, second try: classify the light on the people, from a crop around their faces.
 
-Faces from SkinLumaProbeTests (build/auto-sheets/skin-luma.json: centres and widths in the
+Faces from SkinLumaProbeTests (build/auto-data/skin-luma.json: centres and widths in the
 1500 px masks' frame, top-left origin). Each photo's crop: the union of its faces, widened
 to 3 face widths around each, on camera.jpg. Photos with no faces use the whole frame.
 """
@@ -28,7 +28,7 @@ with torch.no_grad():
         t = model.encode_text(tok(CLASSES[n])); t = t / t.norm(dim=-1, keepdim=True); m = t.mean(0); text.append(m / m.norm())
     text = torch.stack(text)
 faces = {}
-for f in json.loads((ROOT / "build/auto-sheets/skin-luma.json").read_text()):
+for f in json.loads((ROOT / "build/auto-data/skin-luma.json").read_text()):
     faces.setdefault(f["sample"], []).append(f)
 labels = read_labels(pathlib.Path("labels.txt"))
 right = total = 0
