@@ -36,8 +36,11 @@ import Foundation
 ///   Clarity inside a mask, and Face Enhance's teeth and lips apart (`faceTeeth`, `faceLips`;
 ///   an edit's `faceMouth` is read into both). Bumped so version-9 apps, which would drop
 ///   these, leave the edits alone; version-9 edits open as they are.
+/// - 11: the scene model's new masks (`flowers`, `walls`, `windows`, `vehicles`, `animals`).
+///   Bumped so version-10 apps leave these edits alone; earlier edits open as they are. (With
+///   the new model, Greenery no longer takes in flowers, nor Buildings walls.)
 public struct EditSettings: Codable, Equatable, Sendable {
-    public static let currentVersion = 10
+    public static let currentVersion = 11
     /// The first version of the film engine: earlier edits open on Standard (`decode`).
     static let filmVersion = 9
 
@@ -193,9 +196,14 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var sky = MaskAdjustments()
     public var mountains = MaskAdjustments()
     public var greenery = MaskAdjustments()
+    public var flowers = MaskAdjustments()
     public var water = MaskAdjustments()
     public var buildings = MaskAdjustments()
+    public var walls = MaskAdjustments()
+    public var windows = MaskAdjustments()
     public var ground = MaskAdjustments()
+    public var vehicles = MaskAdjustments()
+    public var animals = MaskAdjustments()
     /// Vision's foreground subject, and everything else.
     public var subject = MaskAdjustments()
     public var background = MaskAdjustments()
@@ -210,6 +218,11 @@ public struct EditSettings: Codable, Equatable, Sendable {
             case .greenery: return greenery
             case .water: return water
             case .buildings: return buildings
+            case .flowers: return flowers
+            case .walls: return walls
+            case .windows: return windows
+            case .vehicles: return vehicles
+            case .animals: return animals
             case .ground: return ground
             case .subject: return subject
             case .background: return background
@@ -224,6 +237,11 @@ public struct EditSettings: Codable, Equatable, Sendable {
             case .greenery: greenery = newValue
             case .water: water = newValue
             case .buildings: buildings = newValue
+            case .flowers: flowers = newValue
+            case .walls: walls = newValue
+            case .windows: windows = newValue
+            case .vehicles: vehicles = newValue
+            case .animals: animals = newValue
             case .ground: ground = newValue
             case .subject: subject = newValue
             case .background: background = newValue
@@ -301,6 +319,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         case saturation, vibrance, look, lookAmount, grain, grainSize, halation, vignette, straighten, crop, dehaze
         case peopleExposure, peopleContrast, skinWarmth, skinSaturation, skinHue
         case sky, mountains, greenery, water, buildings, ground, subject, background
+        case flowers, walls, windows, vehicles, animals
         case noise, faceSkin, faceEyes, faceTeeth, faceLips
         case stock, stockAmount
     }
@@ -340,14 +359,12 @@ public struct EditSettings: Codable, Equatable, Sendable {
         skinWarmth = try c.decodeIfPresent(Double.self, forKey: .skinWarmth) ?? 0
         skinSaturation = try c.decodeIfPresent(Double.self, forKey: .skinSaturation) ?? 0
         skinHue = try c.decodeIfPresent(Double.self, forKey: .skinHue) ?? 0
-        sky = try c.decodeIfPresent(MaskAdjustments.self, forKey: .sky) ?? MaskAdjustments()
-        mountains = try c.decodeIfPresent(MaskAdjustments.self, forKey: .mountains) ?? MaskAdjustments()
-        greenery = try c.decodeIfPresent(MaskAdjustments.self, forKey: .greenery) ?? MaskAdjustments()
-        water = try c.decodeIfPresent(MaskAdjustments.self, forKey: .water) ?? MaskAdjustments()
-        buildings = try c.decodeIfPresent(MaskAdjustments.self, forKey: .buildings) ?? MaskAdjustments()
-        ground = try c.decodeIfPresent(MaskAdjustments.self, forKey: .ground) ?? MaskAdjustments()
-        subject = try c.decodeIfPresent(MaskAdjustments.self, forKey: .subject) ?? MaskAdjustments()
-        background = try c.decodeIfPresent(MaskAdjustments.self, forKey: .background) ?? MaskAdjustments()
+        // Each region's own adjustments (people and skin are the People fields above).
+        for region in MaskRegion.allCases where region != .person && region != .skin {
+            if let key = CodingKeys(stringValue: region.rawValue) {
+                self[region] = try c.decodeIfPresent(MaskAdjustments.self, forKey: key) ?? MaskAdjustments()
+            }
+        }
         noise = try c.decodeIfPresent(Noise.self, forKey: .noise)
         faceSkin = try c.decodeIfPresent(Double.self, forKey: .faceSkin) ?? 0
         faceEyes = try c.decodeIfPresent(Double.self, forKey: .faceEyes) ?? 0

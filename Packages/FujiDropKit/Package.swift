@@ -36,6 +36,7 @@ let package = Package(
                 .copy("Resources/FaceBlendshapes.mlpackage"),
                 .copy("Resources/HairSegmenter.mlpackage"),
                 .copy("Resources/Stocks"),
+                .copy("Resources/EFFICIENTVIT_LICENSE.txt"),
             ]
         ),
         .testTarget(

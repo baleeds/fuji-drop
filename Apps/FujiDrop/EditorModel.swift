@@ -362,6 +362,7 @@ final class EditorModel: ObservableObject {
                 .joined(separator: ", ")
             log(String(format: "Edit %@: masks in %.2f s: %@%@", name, Date().timeIntervalSince(t0), cover,
                        result.sceneError.map { " (scene masks failed: \($0))" } ?? ""))
+            log("Edit \(name): mask timings: \(result.timings)")
             pictureChanged()
         }
     }
@@ -677,8 +678,9 @@ private final class DecodeCache: @unchecked Sendable {
 /// What the Masks tool adjusts: People (the person, their skin and faces), or one region.
 enum MaskTarget: String, CaseIterable, Identifiable {
     case people = "People", subject = "Subject", background = "Background"
-    case sky = "Sky", mountains = "Mountains", greenery = "Greenery", water = "Water"
-    case buildings = "Buildings", ground = "Ground"
+    case sky = "Sky", mountains = "Mountains", greenery = "Greenery", flowers = "Flowers", water = "Water"
+    case buildings = "Buildings", walls = "Walls", windows = "Windows", ground = "Ground"
+    case vehicles = "Vehicles", animals = "Animals"
     var id: String { rawValue }
 
     var regions: [MaskRegion] {
@@ -692,6 +694,11 @@ enum MaskTarget: String, CaseIterable, Identifiable {
         case .water: return [.water]
         case .buildings: return [.buildings]
         case .ground: return [.ground]
+        case .flowers: return [.flowers]
+        case .walls: return [.walls]
+        case .windows: return [.windows]
+        case .vehicles: return [.vehicles]
+        case .animals: return [.animals]
         }
     }
 
@@ -706,14 +713,18 @@ enum MaskTarget: String, CaseIterable, Identifiable {
         case .water: return "drop"
         case .buildings: return "building.2"
         case .ground: return "road.lanes"
+        case .flowers: return "camera.macro"
+        case .walls: return "square.split.bottomrightquarter"
+        case .windows: return "window.casement"
+        case .vehicles: return "car"
+        case .animals: return "pawprint"
         }
     }
 
     /// Show Mask: each region's mask tinted, straight over the picture before geometry; People
     /// adds each face's parts on top.
     func tint(_ masks: EditMasks, guide: CIImage) -> CIImage? {
-        var layers = regions.compactMap { region -> CIImage? in
-            guard let mask = EditRenderer.maskImage(region, masks: masks, guide: guide) else { return nil }
+        var layers = EditRenderer.maskImages(regions, masks: masks, guide: guide).map { region, mask -> CIImage in
             let c = region.tint
             return EditRenderer.maskOverlay(mask, red: c.red, green: c.green, blue: c.blue, alpha: c.alpha)
         }
@@ -724,7 +735,8 @@ enum MaskTarget: String, CaseIterable, Identifiable {
 
 extension MaskRegion {
     /// Show Mask colour: people white, skin warm, the subject yellow, the background violet, sky
-    /// blue, mountains purple, greenery green, water cyan, buildings red, ground brown.
+    /// blue, mountains purple, greenery green, flowers pink, water cyan, buildings red, walls
+    /// amber, windows white-blue, ground brown, vehicles orange, animals mint.
     var tint: (red: Double, green: Double, blue: Double, alpha: Double) {
         switch self {
         case .person: return (1, 1, 1, 0.45)
@@ -737,6 +749,11 @@ extension MaskRegion {
         case .water: return (0.1, 0.9, 0.9, 0.6)
         case .buildings: return (1, 0.3, 0.3, 0.6)
         case .ground: return (0.85, 0.6, 0.3, 0.6)
+        case .flowers: return (1, 0.35, 0.8, 0.6)
+        case .walls: return (1, 0.8, 0.25, 0.55)
+        case .windows: return (0.85, 0.95, 1, 0.65)
+        case .vehicles: return (1, 0.5, 0, 0.6)
+        case .animals: return (0.55, 1, 0.8, 0.6)
         }
     }
 }

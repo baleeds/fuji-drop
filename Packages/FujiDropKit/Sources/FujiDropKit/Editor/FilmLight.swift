@@ -43,15 +43,7 @@ public enum FilmTuning {
 enum FilmLight {
     /// Core Image kernels, compiled once from Metal source. Each takes linear light in the
     /// working space and returns it with a gain in stops applied to every channel.
-    private static let kernels: [String: CIColorKernel] = {
-        do {
-            let all = try CIKernel.kernels(withMetalString: source)
-            return Dictionary(uniqueKeysWithValues: all.compactMap { k in (k as? CIColorKernel).map { (k.name, $0) } })
-        } catch {
-            StockLibrary.log.error("Film light kernels didn't compile: \(String(describing: error), privacy: .public)")
-            return [:]
-        }
-    }()
+    private static let kernels = MetalKernels.colorKernels(source, label: "Film light")
 
     private static let source = """
     #include <CoreImage/CoreImage.h>

@@ -14,6 +14,11 @@ public enum Acknowledgements {
             .flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "Licence: CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/"
     }
 
+    static var efficientViTLicence: String {
+        Bundle.module.url(forResource: "EFFICIENTVIT_LICENSE", withExtension: "txt")
+            .flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "Licence: Apache 2.0, https://www.apache.org/licenses/LICENSE-2.0"
+    }
+
     public struct Notice: Identifiable, Sendable {
         public var id: String { title }
         public var title: String
@@ -102,6 +107,15 @@ public enum Acknowledgements {
                 them; none of it is in the app.
 
                 \(spektrafilmLicence)
+                """),
+            Notice(title: "EfficientViT (scene masks)", text: """
+                The Masks tool's scene model is EfficientViT-Seg B2 by MIT Han Lab \
+                (https://github.com/mit-han-lab/efficientvit), trained on ADE20K, converted to \
+                Core ML. Changes: its classes are summed into the Masks tool's groups, its \
+                attention is rescaled to stay within half precision, and its head's bicubic \
+                upsampling is bilinear. Code and weights are under the Apache License 2.0.
+
+                \(efficientViTLicence)
                 """),
         ]
     }

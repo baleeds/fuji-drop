@@ -1,7 +1,7 @@
-"""Converts SegFormer-B0 (ADE20K) into SceneMasksModel.mlpackage for FujiDropKit.
+"""Converts EfficientViT-Seg B2 (ADE20K) into SceneMasksModel.mlpackage for FujiDropKit.
 
-    python3 -m venv .venv && .venv/bin/pip install torch transformers coremltools pillow
-    .venv/bin/python convert.py
+    python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
+    .venv/bin/python convert.py [path/to/efficientvit_seg_b2_ade20k.pt]
 
 Runs on Linux or macOS. Writes the model plus a parity fixture (reference outputs from PyTorch)
 that the Swift tests compare Core ML against.
@@ -19,35 +19,21 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 OUT = os.path.join(ROOT, "Packages/FujiDropKit/Sources/FujiDropKit/Resources/SceneMasksModel.mlpackage")
 FIXTURES = os.path.join(ROOT, "Packages/FujiDropKit/Tests/FujiDropKitTests/Fixtures")
 
-def _interpolate_by_scale():
-    """SegFormer's decode head resizes each stage to the size of stage 1, which traces as a
-    shape-dependent resize that Core ML can't map with enumerated input shapes. The stages are
-    exactly 1x, 2x, 4x and 8x smaller (inputs are multiples of 32), so resize by scale instead."""
-    original = torch.nn.functional.interpolate
-
-    def patched(input, size=None, scale_factor=None, **kw):
-        if size is not None and scale_factor is None:
-            sh, sw = int(size[0]) / input.shape[-2], int(size[1]) / input.shape[-1]
-            if sh == sw and sh == int(sh):
-                return original(input, scale_factor=float(sh), **kw)
-        return original(input, size=size, scale_factor=scale_factor, **kw)
-
-    torch.nn.functional.interpolate = patched
-
-
-# Function name -> (height, width). One fixed-size function per aspect, sharing weights.
+# Function name -> (height, width). One fixed-size function per aspect, sharing weights. 512 px
+# short side, near the scale B2 was trained at (ADE20K, 512 crops): at 768 it read a lakeside
+# portrait's treeline as wall. The colour-guided upsample (`GuidedMask`) makes up the edges.
 # Enumerated input shapes converted fine but crashed Core ML on load (SIGBUS) on macOS 26.
 FUNCTIONS = {"landscape": (512, 768), "portrait": (768, 512), "square": (512, 512)}
 
 
 def main():
     import shutil, tempfile
-    _interpolate_by_scale()
-    model = load()
+    model = load(sys.argv[1] if len(sys.argv) > 1 else None)
     tmp = tempfile.mkdtemp()
     desc = ct.utils.MultiFunctionDescriptor()
     for name, (h, w) in FUNCTIONS.items():
-        traced = torch.jit.trace(model, torch.rand(1, 3, h, w) * 255, check_trace=False)
+        # torch.export: the model reads tensor shapes at run time, which tracing bakes in badly.
+        traced = torch.export.export(model, (torch.rand(1, 3, h, w) * 255,)).run_decompositions({})
         ml = ct.convert(
             traced,
             inputs=[ct.ImageType(name="image", shape=(1, 3, h, w), color_layout=ct.colorlayout.RGB)],
@@ -65,11 +51,11 @@ def main():
 
     mlmodel = ct.models.MLModel(combined, skip_model_load=True)
     mlmodel.short_description = (
-        "Scene masks (sky, vegetation, water, mountain, building, ground, person) from SegFormer-B0 "
-        "trained on ADE20K. Output: soft masks at 1/4 input resolution. Functions: "
+        f"Scene masks ({', '.join(GROUPS)}) from EfficientViT-Seg B2 "
+        "trained on ADE20K. Output: soft masks at 1/8 input resolution. Functions: "
         + ", ".join(f"{n} {w}x{h}" for n, (h, w) in FUNCTIONS.items()))
     mlmodel.author = f"{MODEL_ID}, converted by tools/scene-segmentation/convert.py"
-    mlmodel.license = "NVIDIA Source Code License for SegFormer (non-commercial use only)"
+    mlmodel.license = "Apache-2.0 (EfficientViT code and weights, MIT Han Lab)"
     mlmodel.user_defined_metadata["groups"] = json.dumps(list(GROUPS))
     mlmodel.user_defined_metadata["functions"] = json.dumps(FUNCTIONS)
     shutil.rmtree(OUT, ignore_errors=True)
