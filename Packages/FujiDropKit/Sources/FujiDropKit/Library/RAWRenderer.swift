@@ -31,17 +31,20 @@ public enum RAWRenderer {
         public var contrast: Float
         /// Multiplier on the default shadow boost (above 1 = lifted shadows).
         public var shadowLift: Float
+        /// Saturation multiplier (1 = unchanged; 1.05 is about +5 on a ±100 slider).
+        public var saturation: Float
 
-        public init(warmth: Float, contrast: Float, shadowLift: Float) {
+        public init(warmth: Float, contrast: Float, shadowLift: Float, saturation: Float = 1) {
             self.warmth = warmth
             self.contrast = contrast
             self.shadowLift = shadowLift
+            self.saturation = saturation
         }
 
         /// Apple's default look, untouched.
         public static let standard = Look(warmth: 0, contrast: 1, shadowLift: 1)
-        /// Standard, but a little warmer with softer contrast and lifted shadows.
-        public static let warmSoft = Look(warmth: 250, contrast: 0.85, shadowLift: 1.2)
+        /// Standard, but a little warmer with softer contrast, lifted shadows and a touch more saturation.
+        public static let warmSoft = Look(warmth: 250, contrast: 0.85, shadowLift: 1.2, saturation: 1.05)
 
         func apply(to filter: CIRAWFilter) {
             if warmth != 0 {
@@ -53,6 +56,12 @@ public enum RAWRenderer {
             if shadowLift != 1 {
                 filter.boostShadowAmount = min(filter.boostShadowAmount * shadowLift, 2)
             }
+        }
+
+        /// Adjustments CIRAWFilter has no setting for, applied to its output.
+        func finish(_ image: CIImage) -> CIImage {
+            guard saturation != 1 else { return image }
+            return image.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: saturation])
         }
     }
 
@@ -69,9 +78,10 @@ public enum RAWRenderer {
             throw RenderError.cannotDecode(name)
         }
         look.apply(to: filter)
-        guard let image = filter.outputImage else {
+        guard let decoded = filter.outputImage else {
             throw RenderError.cannotDecode(name)
         }
+        let image = look.finish(decoded)
         // sRGB: what Instagram and most sharing targets expect.
         let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
         guard let cg = context.createCGImage(image, from: image.extent, format: .RGBA8, colorSpace: sRGB) else {

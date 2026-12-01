@@ -27,7 +27,7 @@ With the 1.4 s RAF download, saving a RAW-only pick to Photos takes about 3 s en
 - **Close calls:** for the top 2–3 candidates in a moment, download the full RAF and compare true 100%
   crops (decoded with `CIRAWFilter`). The picked RAF is downloaded anyway for saving.
 - **Saving RAW-only shots (decided):** render a full-resolution JPEG from the RAF on the phone
-  (`RAWRenderer`, Apple's default RAW look nudged warmer with softer contrast (`Look.warmSoft`), sRGB, RAF EXIF copied) and save it paired with the RAF.
+  (`RAWRenderer`, Apple's default RAW look nudged warmer with softer contrast and slightly more saturation (`Look.warmSoft`), sRGB, RAF EXIF copied) and save it paired with the RAF.
   Uses the in-camera JPEG when one exists. Fuji film-simulation looks are not reproduced, which is
   fine: the owner edits from RAW (Capture One / Photos), so the JPEG is only a share fallback.
 - **RAW is the editing base (iOS 27):** saving sets `originalResourceChoice = .raw`. Confirmed in
