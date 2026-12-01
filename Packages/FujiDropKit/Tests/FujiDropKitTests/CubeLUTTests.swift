@@ -98,6 +98,5 @@ final class CubeLUTTests: XCTestCase {
     func testRefsCompareByTable() {
         XCTAssertEqual(CustomLookRef(id: "abc", name: "Teal"), CustomLookRef(id: "abc", name: "Teal Orange"))
         XCTAssertNotEqual(CustomLookRef(id: "abc", name: "Teal"), CustomLookRef(id: "def", name: "Teal"))
-        XCTAssertEqual(Look.imported(CustomLookRef(id: "abc", name: "Teal")), .imported(CustomLookRef(id: "abc", name: "Other")))
     }
 }

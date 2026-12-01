@@ -109,7 +109,7 @@ final class RAWProbe: @unchecked Sendable {
             }
         }
 
-        if let jpeg = try? embeddedJPEG(), let maker = FujiMakerNote(jpeg: jpeg) {
+        if let maker = FujiMakerNote(raf: raw) {
             drStops = maker.dynamicRangeStops
             note("Fuji MakerNote (parsed from embedded JPEG): \(maker.summary)")
             if let dr = maker.effectiveDynamicRange { headlines.append("DR\(dr)") }
@@ -389,24 +389,9 @@ final class RAWProbe: @unchecked Sendable {
 
     // MARK: Rendering helpers
 
-    private func embeddedJPEG() throws -> Data {
-        let handle = try FileHandle(forReadingFrom: raw)
-        defer { try? handle.close() }
-        guard let header = RAFHeader(handle.readData(ofLength: RAFHeader.readLength)) else { throw ProbeError.cannotDecode }
-        try handle.seek(toOffset: UInt64(header.jpegOffset))
-        return handle.readData(ofLength: header.jpegLength)
-    }
-
     private func embeddedCGImage() throws -> CGImage {
-        let data = try embeddedJPEG()
-        // Apply EXIF orientation so it lines up with CIRAWFilter's upright output.
-        guard let src = CGImageSourceCreateWithData(data as CFData, nil),
-              let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, [
-                  kCGImageSourceCreateThumbnailFromImageAlways: true,
-                  kCGImageSourceCreateThumbnailWithTransform: true,
-                  kCGImageSourceThumbnailMaxPixelSize: 4096,
-              ] as CFDictionary)
-        else { throw ProbeError.cannotRender("embedded JPEG") }
+        // Upright (EXIF orientation), to line up with CIRAWFilter's output.
+        guard let cg = ImageLoading.embeddedJPEG(inRAF: raw, maxPixelSize: 4096) else { throw ProbeError.cannotRender("embedded JPEG") }
         return cg
     }
 

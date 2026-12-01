@@ -28,17 +28,20 @@ let package = Package(
             dependencies: ["CLibRaw"],
             // Core ML models: scene masks (tools/scene-segmentation), face landmarks, blendshapes
             // and hair (tools/face-models). Xcode compiles them at build time; `swift test`
-            // copies them and BundledModel compiles them on first use.
+            // copies them and BundledModel compiles them on first use. Film stocks
+            // (tools/film-stocks; CC BY-SA 4.0, licence and changelog alongside).
             resources: [
                 .copy("Resources/SceneMasksModel.mlpackage"),
                 .copy("Resources/FaceLandmarks.mlpackage"),
                 .copy("Resources/FaceBlendshapes.mlpackage"),
                 .copy("Resources/HairSegmenter.mlpackage"),
+                .copy("Resources/Stocks"),
             ]
         ),
         .testTarget(
             name: "FujiDropKitTests",
-            dependencies: ["FujiDropKit"],
+            // CLibRaw: raw sensor values as the reference for decode tests (RawTiles).
+            dependencies: ["FujiDropKit", "CLibRaw"],
             resources: [.copy("Fixtures")]
         ),
     ],

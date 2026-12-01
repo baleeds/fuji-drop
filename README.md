@@ -35,6 +35,14 @@ Run the package's unit tests (pure logic, runs on the Mac):
 cd Packages/FujiDropKit && swift test
 ```
 
+That takes about half a minute. The film probes on the sample RAFs in `samples/` (decode and
+exposure gates, stock contact sheets into `build/stock-sheets/`) take minutes, so they run only
+when asked:
+
+```sh
+FUJIDROP_SAMPLES=1 swift test --filter 'FilmPathProbeTests|FilmLightProbeTests|StockSheetTests'
+```
+
 ## Running the spike
 
 1. On the X-T1: set the USB mode to **MTP(PTP)**

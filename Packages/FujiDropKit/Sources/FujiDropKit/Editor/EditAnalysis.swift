@@ -3,7 +3,7 @@ import CoreImage
 import Foundation
 import simd
 
-/// Measurements of a photo that smart contrast, dehaze and local highlights/shadows depend on,
+/// Measurements of a photo that dehaze and the local part of Highlights/Shadows depend on,
 /// taken from a small decode (`longEdge` px) with the edit's exposure and white balance.
 ///
 /// Always measured at the same size, whatever is being rendered, so the 1500 px preview, a
@@ -11,23 +11,22 @@ import simd
 /// mismatch. The maps are small and laid over the full image with edge-preserving upsampling
 /// (guided by the image itself), which keeps their soft transitions from bleeding over edges.
 public struct EditAnalysis: @unchecked Sendable {
-    /// Size of the maps and histogram.
+    /// Size of the maps.
     public static let longEdge = 512.0
     /// Size of the decode they're measured from. The editor's preview decodes at this size too,
     /// so it can measure from its own decode instead of decoding again.
     public static let decodeLongEdge = 1500.0
 
-    /// Luminance histogram, 1024 bins over sRGB-encoded 0…`ToneCurve.maxValue`, summing to 1.
-    public let histogram: [Double]
     /// Atmospheric light (linear RGB): the colour of the haze.
     public let airlight: SIMD3<Double>
-    /// The brightest linear value (99.95th percentile of each pixel's brightest channel): where
-    /// the exposure shoulder meets white.
-    public let peak: Double
     /// Haze map: per-pixel min over channels of colour / airlight, eroded. 1 = all haze.
     public let darkChannel: CIImage
-    /// Local brightness: linear luminance blurred in the log domain (a "base layer").
+    /// Local brightness: linear luminance blurred in the log domain (a "base layer"). Film edits
+    /// use their own radius and smoothing (`FilmTuning`), as prototyped on the linear decode.
     public let base: CIImage
+    /// The photo's own black: the base layer's 1st percentile, in stops from 0.18 (film edits'
+    /// black protection, `FilmLight`).
+    public let blackStops: Double
     /// The settings it was measured with: valid for any settings with the same decode.
     let decodedWith: EditSettings
 
@@ -36,8 +35,8 @@ public struct EditAnalysis: @unchecked Sendable {
 
     /// Whether `settings` uses anything that needs an analysis.
     public static func isNeeded(for s: EditSettings) -> Bool {
-        s.smartContrast > 0.001 || abs(s.dehaze) > 0.001 || s.exposure > 0.001
-            || (s.usesLocalTone && (abs(s.highlights) > 0.001 || abs(s.shadows) > 0.001))
+        if abs(s.dehaze) > 0.001 { return true }
+        return abs(s.highlights) > 0.001 || abs(s.shadows) > 0.001
     }
 
     /// Decodes at `decodeLongEdge` and measures.
@@ -54,19 +53,13 @@ public struct EditAnalysis: @unchecked Sendable {
         let w = Int(extent.width), h = Int(extent.height)
         let rgba = EditRenderer.rgbaFloats(decoded, bounds: extent, colorSpace: EditRenderer.linearSRGB)
         let n = w * h
-        var lum = [Float](repeating: 0, count: n), dark = lum, brightest = lum
-        var histogram = [Double](repeating: 0, count: 1024)
-        let top = ToneCurve.maxValue
+        var lum = [Float](repeating: 0, count: n), dark = lum
         for i in 0..<n {
             let r = max(rgba[i * 4], 0), g = max(rgba[i * 4 + 1], 0), b = max(rgba[i * 4 + 2], 0)
             let y = Float(SRGB.luma(Double(r), Double(g), Double(b)))
             lum[i] = y
             dark[i] = min(r, g, b)
-            brightest[i] = max(r, g, b)
-            histogram[min(1023, max(0, Int(SRGB.encode(Double(y)) / top * 1023)))] += 1
         }
-        histogram = histogram.map { $0 / Double(max(n, 1)) }
-        let peak = Double(percentile(brightest, 0.9995))
 
         // Atmospheric light: the brightest 0.1 % of the eroded dark channel (haze is bright and
         // colourless there), averaged in the original colours.
@@ -83,16 +76,18 @@ public struct EditAnalysis: @unchecked Sendable {
 
         let hazeMap = Self.hazeMap(full, airlight: airlight)
 
-        // Base layer: log luminance smoothed by a self-guided filter (~2.5 % of the long edge),
-        // which flattens texture but stops at edges, so local tone doesn't halo round them.
+        // Base layer: log luminance smoothed by a self-guided filter (`FilmTuning`: 2 % of the
+        // long edge), which flattens texture but stops at edges, so local tone doesn't halo
+        // round them. ε in (natural log)².
+        let reach = FilmTuning.localRadius, epsilon = Float(FilmTuning.localEpsilon * M_LN2 * M_LN2)
         var logLum = lum.map { log(max($0, 1e-4)) }
-        logLum = guidedSmooth(logLum, width: w, height: h, radius: max(2, Int(Double(max(w, h)) * 0.025)), epsilon: 0.06)
+        logLum = guidedSmooth(logLum, width: w, height: h, radius: max(2, Int(Double(max(w, h)) * reach)), epsilon: epsilon)
         let baseLum = logLum.map { exp($0) }
+        let blackStops = Double(percentile(logLum, 0.01)) / M_LN2 - log2(0.18)
 
-        return EditAnalysis(histogram: histogram, airlight: airlight, peak: peak,
-                            darkChannel: hazeMap,
+        return EditAnalysis(airlight: airlight, darkChannel: hazeMap,
                             base: EditRenderer.lumaImage(baseLum, width: w, height: h),
-                            decodedWith: s)
+                            blackStops: blackStops, decodedWith: s)
     }
 
     /// The haze map: per pixel, the min over channels of colour / airlight, opened (eroded,
@@ -210,68 +205,5 @@ public struct EditAnalysis: @unchecked Sendable {
             }
         }
         return a
-    }
-
-    // MARK: Smart contrast
-
-    /// Smart contrast at `amount` (0…1) after the global tone curve `tone`: a clip-limited
-    /// histogram equalisation, so tones crowded into clusters ("globs") spread apart and sparse
-    /// ranges give up room, blended with the identity. White and black stay put; above white is
-    /// untouched. Samples over 0…`ToneCurve.maxValue` for `CIColorCurves`.
-    public func smartContrastSamples(amount: Double, tone: ToneCurve, count: Int = 1024) -> [Float] {
-        Self.smartContrastSamples(histogram: histogram, over: ToneCurve.maxValue, amount: amount, count: count) {
-            tone.value(at: $0)
-        }
-    }
-
-    /// Smart contrast for any histogram: `histogram`'s bins span 0…`top`, and `map` takes a bin's
-    /// value to where it is now (after the edit's tone changes, 0…1 and above). The masks'
-    /// Contrast uses it with a region's own histogram.
-    static func smartContrastSamples(histogram: [Double], over top: Double, amount: Double, count: Int = 1024,
-                                     map: (Double) -> Double) -> [Float] {
-        let bins = 256
-        // The histogram as it is now, over 0…1.
-        var hist = [Double](repeating: 0, count: bins)
-        for (i, weight) in histogram.enumerated() where weight > 0 {
-            let v = map((Double(i) + 0.5) / Double(histogram.count) * top)
-            hist[min(bins - 1, max(0, Int(v * Double(bins))))] += weight
-        }
-        // Smooth, then clip peaks at 2.2× the mean and give every bin a floor of 0.35× the mean,
-        // which bounds the curve's slope between about 0.3 and 2.
-        hist = smooth(hist, sigma: 3)
-        let mean = hist.reduce(0, +) / Double(bins)
-        guard mean > 0 else { return EditRenderer.curveSamples(count: count) { $0 } }
-        let limit = 2.2 * mean
-        var excess = 0.0
-        hist = hist.map { v in
-            if v > limit { excess += v - limit; return limit }
-            return v
-        }
-        hist = hist.map { $0 + excess / Double(bins) + 0.35 * mean }
-        var cdf = [Double](repeating: 0, count: bins + 1)
-        for i in 0..<bins { cdf[i + 1] = cdf[i] + hist[i] }
-        let total = cdf[bins]
-        let a = min(max(amount, 0), 1) * 0.75
-        return EditRenderer.curveSamples(count: count) { v in
-            guard v < 1 else { return v }
-            let x = v * Double(bins), i = min(bins - 1, Int(x)), f = x - Double(i)
-            let e = (cdf[i] + f * (cdf[i + 1] - cdf[i])) / total
-            return v + a * (e - v)
-        }
-    }
-
-    static func smooth(_ v: [Double], sigma: Double) -> [Double] {
-        let r = Int(sigma * 3)
-        let k = (-r...r).map { exp(-Double($0 * $0) / (2 * sigma * sigma)) }
-        return v.indices.map { i in
-            var s = 0.0, wsum = 0.0
-            for (j, kv) in k.enumerated() {
-                let idx = i + j - r
-                guard idx >= 0, idx < v.count else { continue }
-                s += v[idx] * kv
-                wsum += kv
-            }
-            return s / wsum
-        }
     }
 }

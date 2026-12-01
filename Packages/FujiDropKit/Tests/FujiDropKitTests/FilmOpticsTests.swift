@@ -22,11 +22,11 @@ final class FilmOpticsTests: XCTestCase {
         var s = EditSettings()
         s.halation = 0.4
         s.vignette = -0.6
-        s.look = .imported(CustomLookRef(id: "abc123", name: "My LUT"))
+        s.look = CustomLookRef(id: "abc123", name: "My LUT")
         XCTAssertEqual(EditSettings.decode(try s.encoded()), s)
         // Version-6 film edits kept an imported look under its own key.
         let old = EditSettings.decode(Data(#"{"version":6,"customLook":{"id":"abc123","name":"My LUT"}}"#.utf8))
-        XCTAssertEqual(old?.look, .imported(CustomLookRef(id: "abc123", name: "My LUT")))
+        XCTAssertEqual(old?.look, CustomLookRef(id: "abc123", name: "My LUT"))
         XCTAssertEqual(s.cleared, EditSettings())
     }
 
@@ -75,8 +75,12 @@ final class FilmOpticsTests: XCTestCase {
         s.vignette = -1
         s.crop = .init(x: 0.25, y: 0.25, width: 0.5, height: 0.5)
         let out = EditRenderer.finish(flat(0.3, 0.3, 0.3), settings: s)
+        var plain = s
+        plain.vignette = 0
+        // Through Standard: the centre as without a vignette, the corner far darker.
+        let centre = linearPixel(EditRenderer.finish(flat(0.3, 0.3, 0.3), settings: plain), x: 150, y: 100).y
         XCTAssertEqual(out.extent.size, CGSize(width: 300, height: 200))
-        XCTAssertLessThan(linearPixel(out, x: 0, y: 0).y, 0.15)
-        XCTAssertEqual(linearPixel(out, x: 150, y: 100).y, 0.3, accuracy: 1e-3)
+        XCTAssertLessThan(linearPixel(out, x: 0, y: 0).y, centre * 0.5)
+        XCTAssertEqual(linearPixel(out, x: 150, y: 100).y, centre, accuracy: centre * 0.005)
     }
 }

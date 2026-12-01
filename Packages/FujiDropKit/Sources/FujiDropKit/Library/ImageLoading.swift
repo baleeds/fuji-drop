@@ -10,9 +10,21 @@ public enum ImageLoading {
         return p
     }
 
+    /// The camera's own JPEG embedded in a RAF, downscaled and upright (`thumbnail(at:)` on a
+    /// RAF renders the RAW instead).
+    public static func embeddedJPEG(inRAF url: URL, maxPixelSize: Int) -> CGImage? {
+        guard let data = RAFHeader.embeddedJPEG(in: url),
+              let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return thumbnail(source, maxPixelSize: maxPixelSize)
+    }
+
     /// Decodes a downscaled, correctly oriented image without decoding the full-size bitmap.
     public static func thumbnail(at url: URL, maxPixelSize: Int) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return thumbnail(source, maxPixelSize: maxPixelSize)
+    }
+
+    private static func thumbnail(_ source: CGImageSource, maxPixelSize: Int) -> CGImage? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,

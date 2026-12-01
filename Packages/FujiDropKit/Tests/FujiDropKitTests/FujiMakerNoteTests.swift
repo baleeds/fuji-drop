@@ -54,6 +54,32 @@ final class FujiMakerNoteTests: XCTestCase {
         XCTAssertTrue(note.summary.contains("DevelopmentDynamicRange (0x1403) = 400"), note.summary)
     }
 
+    /// A RAF on disk: the header points at the embedded JPEG, whose MakerNote gives the DR push.
+    func testReadsTheDRFromARAF() throws {
+        let jpeg = self.jpeg(tiff: tiff(makerNote: makerNote(dr: 200)))
+        var raf = [UInt8](repeating: 0, count: 0x100)
+        raf.replaceSubrange(0..<16, with: Array("FUJIFILMCCD-RAW ".utf8))
+        raf.replaceSubrange(0x1C..<0x21, with: Array("X-T1\0".utf8))
+        raf.replaceSubrange(0x54..<0x58, with: be32(0x100))
+        raf.replaceSubrange(0x58..<0x5C, with: be32(jpeg.count))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).RAF")
+        try Data(raf + [UInt8](jpeg) + [1, 2, 3]).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertEqual(RAFHeader.embeddedJPEG(in: url), jpeg)
+        XCTAssertEqual(FujiMakerNote(raf: url)?.dynamicRangeStops, 1)
+        // EXIF behind 200 KB of other segments: past the first read, found by reading it all.
+        let filler = [UInt8](repeating: 0, count: 0xFFF0)
+        var late = [UInt8]([0xFF, 0xD8])
+        for _ in 0..<4 { late += [0xFF, 0xE2] + be16(filler.count + 2) + filler }
+        late += [UInt8](jpeg.dropFirst(2))
+        var lateHeader = raf
+        lateHeader.replaceSubrange(0x58..<0x5C, with: be32(late.count))
+        try Data(lateHeader + late).write(to: url)
+        XCTAssertEqual(FujiMakerNote(raf: url)?.dynamicRangeStops, 1, "EXIF after 256 KB of other segments")
+        try Data(raf.prefix(0x60)).write(to: url)
+        XCTAssertNil(FujiMakerNote(raf: url), "JPEG cut short")
+    }
+
     func testAutoDynamicRangeUsedWhenManualIsZero() throws {
         var tags = try XCTUnwrap(FujiMakerNote(makerNote: Data(makerNote(dr: 0)))).tags
         XCTAssertNil(FujiMakerNote(tags: tags).effectiveDynamicRange)

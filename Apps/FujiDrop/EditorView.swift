@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Full-screen editor for a saved photo: the picture, a vectorscope and luma waveform, and the
-/// Light / Color / Film / Masks / Noise / Crop tools. Saving renders the full-size photo and stores it as a Photos
+/// Stock / Light / Color / Masks / Noise / Crop tools. Saving renders the full-size photo and stores it as a Photos
 /// edit (the RAW stays the original; Photos' Revert undoes it).
 struct EditorView: View {
     @StateObject private var model: EditorModel
@@ -12,8 +12,8 @@ struct EditorView: View {
     @State private var confirmDiscard = false
     @State private var confirmRevert = false
 
-    init(assetID: String, name: String, reference: URL?, log: @escaping (String) -> Void) {
-        _model = StateObject(wrappedValue: EditorModel(assetID: assetID, name: name, reference: reference, log: log))
+    init(assetID: String, name: String, log: @escaping (String) -> Void) {
+        _model = StateObject(wrappedValue: EditorModel(assetID: assetID, name: name, log: log))
     }
 
     var body: some View {
@@ -207,24 +207,32 @@ private struct EditorCanvas: View {
 private struct ToolPanel: View {
     @ObservedObject var model: EditorModel
 
+    private func percent(_ v: Double) -> String { "\(Int((v * 100).rounded()))%" }
+
     var body: some View {
         ScrollView {
             VStack(spacing: 2) {
                 switch model.tool {
                 case .light:
+                    // Tone changes the light reaching the stock (FilmLight).
                     EditSlider("Exposure", value: $model.settings.exposure, range: -3...3, format: "%+.2f EV", model: model)
-                    EditSlider("Smart Contrast", value: $model.settings.smartContrast, range: 0...1, model: model)
+                    EditSlider("Contrast", value: $model.settings.contrast, model: model)
                     EditSlider("Highlights", value: $model.settings.highlights, model: model)
+                    EditSlider("Highlights · Local", value: $model.settings.highlightsLocal, range: 0...1,
+                               defaultValue: FilmTuning.highlightsLocal, model: model, display: percent)
                     EditSlider("Shadows", value: $model.settings.shadows, model: model)
+                    EditSlider("Shadows · Local", value: $model.settings.shadowsLocal, range: 0...1,
+                               defaultValue: FilmTuning.shadowsLocal, model: model, display: percent)
                     EditSlider("Whites", value: $model.settings.whites, model: model)
                     EditSlider("Blacks", value: $model.settings.blacks, model: model)
                     EditSlider("Dehaze", value: $model.settings.dehaze, model: model)
+                    Caption("Local: how much of Highlights and Shadows follows each area's brightness rather than each pixel's.")
                 case .color:
                     WhiteBalanceControls(model: model)
                     EditSlider("Vibrance", value: $model.settings.vibrance, model: model)
                     EditSlider("Saturation", value: $model.settings.saturation, model: model)
-                case .film:
-                    FilmControls(model: model)
+                case .stock:
+                    StockControls(model: model)
                 case .masks:
                     MaskControls(model: model)
                 case .noise:
@@ -349,47 +357,95 @@ private struct SectionHeader: View {
     }
 }
 
-/// Film: a look (built in, or an imported `.cube`) faded in with Intensity, then halation,
-/// vignette and grain, each on its own slider. Switching looks keeps the intensity, so looks
-/// compare at the same strength.
-private struct FilmControls: View {
+/// Stock (`docs/FILM-PLAN.md`): the first step of an edit. Each stock as a small
+/// picture of this photo through it (`EditorModel.stockThumbnails`): Neutral (Standard), Classic,
+/// the films, then imported `.cube` tables as custom stocks (Neutral, then the table), and Import
+/// LUT. Then the stock's one line, Intensity (mixing with Neutral; none on Neutral) and its effects.
+private struct StockControls: View {
     @ObservedObject var model: EditorModel
     @State private var importing = false
 
     var body: some View {
+        let choice = StockChoice(model.settings)
         ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                chip("None", selected: model.settings.look == nil) {
-                    model.settings.lookAmount = 1
-                    model.settings.look = nil
-                }
-                ForEach(FilmLook.allCases) { look in
-                    chip(look.name, look: .film(look))
+            HStack(alignment: .top, spacing: 10) {
+                ForEach(StockLibrary.all) { stock in
+                    card(stock.name, choice: .stock(stock.id), selected: choice == .stock(stock.id))
                 }
                 ForEach(model.customLooks) { ref in
-                    chip(ref.name, look: .imported(ref))
-                    .contextMenu {
-                        Button("Remove Look", systemImage: "trash", role: .destructive) { model.removeLook(ref) }
-                    }
+                    card(ref.name, choice: .custom(ref), selected: choice == .custom(ref))
+                        .contextMenu {
+                            Button("Remove Stock", systemImage: "trash", role: .destructive) { model.removeLook(ref) }
+                        }
                 }
-                Button {
-                    importing = true
-                } label: {
-                    Label("Import LUT", systemImage: "plus").font(.subheadline)
-                }
-                .chipStyle(selected: false)
+                Button { importing = true } label: { tile(systemImage: "plus", title: "Import LUT", selected: false) }
+                    .buttonStyle(.plain)
             }
             .padding(.vertical, 4)
         }
         .scrollIndicators(.hidden)
         .fileImporter(isPresented: $importing, allowedContentTypes: [UTType(filenameExtension: "cube") ?? .data]) { result in
-            if case .success(let url) = result { model.importLook(from: url) }
+            if case .success(let url) = result { model.importStock(from: url) }
         }
-        if model.settings.look != nil {
-            EditSlider("Intensity", value: $model.settings.lookAmount, range: 0...1, defaultValue: 1, model: model,
-                       display: { "\(Int(($0 * 100).rounded()))%" })
+        Caption(caption(choice) + (choice.intensity == nil ? "" : " The pictures show each stock at full Intensity."))
+        if let path = choice.intensity {
+            EditSlider("Intensity", value: Binding(get: { model.settings[keyPath: path] }, set: { model.settings[keyPath: path] = $0 }),
+                       range: 0...1, defaultValue: 1, model: model, display: { "\(Int(($0 * 100).rounded()))%" })
         }
-        Caption(lookCaption)
+        EffectsControls(model: model)
+    }
+
+    private func caption(_ choice: StockChoice) -> String {
+        switch choice {
+        case .stock(let id):
+            return StockLibrary.stock(id)?.header.description ?? "Not on this device: shown as Neutral."
+        case .custom(let ref):
+            return model.customLookMissing
+                ? "\(ref.name) isn't on this device (removed, or imported on another one): import it again to see it."
+                : "Imported LUT, after Neutral. Made for Rec.709 / sRGB pictures; LUTs for log footage will look wrong. Press and hold to remove."
+        }
+    }
+
+    private func card(_ title: String, choice: StockChoice, selected: Bool) -> some View {
+        Button { model.settings = choice.applied(to: model.settings) } label: {
+            VStack(spacing: 4) {
+                Group {
+                    if let image = model.stockThumbnails[choice.id] {
+                        Image(uiImage: image).resizable().scaledToFill()
+                    } else {
+                        Color.gray.opacity(0.25)
+                    }
+                }
+                .frame(width: 64, height: 64)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? Color.accentColor : .clear, lineWidth: 2))
+                label(title, selected: selected)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func tile(systemImage: String, title: String, selected: Bool) -> some View {
+        VStack(spacing: 4) {
+            RoundedRectangle(cornerRadius: 8).fill(Color.gray.opacity(0.18))
+                .overlay(Image(systemName: systemImage).font(.title3).foregroundStyle(.secondary))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? Color.accentColor : .clear, lineWidth: 2))
+                .frame(width: 64, height: 64)
+            label(title, selected: selected)
+        }
+    }
+
+    private func label(_ title: String, selected: Bool) -> some View {
+        Text(title).font(.caption).lineLimit(1).frame(width: 72)
+            .foregroundStyle(selected ? Color.accentColor : .primary)
+    }
+}
+
+/// Halation, vignette and grain: the stock's effects.
+private struct EffectsControls: View {
+    @ObservedObject var model: EditorModel
+
+    var body: some View {
         SectionHeader("Optics")
         EditSlider("Halation", value: $model.settings.halation, range: 0...1, model: model)
         EditSlider("Vignette", value: $model.settings.vignette, model: model)
@@ -399,31 +455,6 @@ private struct FilmControls: View {
                    display: { $0 < 0.34 ? "Fine" : $0 < 0.67 ? "Medium" : "Coarse" })
             .disabled(model.settings.grain <= 0.001)
         Caption("Zoom in to judge grain and halation: like film, they mostly disappear when the whole picture is small.")
-    }
-
-    private var lookCaption: String {
-        switch model.settings.look {
-        case .imported(let ref):
-            return model.customLookMissing
-                ? "\(ref.name) isn't on this device (removed, or imported on another one): import it again to see it."
-                : "Imported look. Made for Rec.709 / sRGB pictures; LUTs for log footage will look wrong. Press and hold a look to remove it."
-        case .film(let look):
-            return look.summary
-        case nil:
-            return "Pick a film look, then fade it in or out with Intensity, or import your own .cube LUT. Light and Color adjustments still apply."
-        }
-    }
-
-    /// A look's chip: picking it keeps the intensity, so looks compare at the same strength.
-    private func chip(_ title: String, look: Look) -> some View {
-        chip(title, selected: model.settings.look == look) { model.settings.look = look }
-    }
-
-    private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title).font(.subheadline).lineLimit(1)
-        }
-        .chipStyle(selected: selected)
     }
 }
 

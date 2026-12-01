@@ -2,8 +2,8 @@ import CoreImage
 import CoreImage.CIFilterBuiltins
 import Foundation
 
-/// A full-strength 3D colour table, as every look is one (built in, `FilmLook`; imported,
-/// `CubeLUT`), applied faded in by an amount after a film-like highlight shoulder.
+/// A full-strength 3D colour table (an imported `.cube`, `CubeLUT`: a custom stock's), applied
+/// faded in by an amount after a film-like highlight shoulder.
 ///
 /// The table is built once and never changes with the amount: trilinear interpolation is linear
 /// in the table's values, so fading the table toward the identity gives exactly what mixing the
@@ -68,10 +68,7 @@ public struct ColorTable: @unchecked Sendable {
         let a = input.matchedFromWorkingSpace(to: colorSpace)?.applyingFilter("CIColorClamp")
         let b = full.matchedFromWorkingSpace(to: colorSpace)
         guard let a, let b else { return full }
-        let mixed = EditRenderer.channelMatrix(a, scale: SIMD3(repeating: 1 - k))
-            .applyingFilter("CIAdditionCompositing", parameters: [
-                kCIInputBackgroundImageKey: EditRenderer.channelMatrix(b, scale: SIMD3(repeating: k)),
-            ]).cropped(to: e).settingAlphaOne(in: e)
+        let mixed = EditRenderer.weightedSum(a.cropped(to: e), 1 - k, b, k)
         return mixed.matchedToWorkingSpace(from: colorSpace)?.cropped(to: e) ?? full
     }
 

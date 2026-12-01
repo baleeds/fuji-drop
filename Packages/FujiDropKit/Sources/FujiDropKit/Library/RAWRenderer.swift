@@ -3,8 +3,9 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-/// Renders a full-resolution JPEG from a RAF with Apple's RAW pipeline, so a RAW-only shot
-/// can be saved to Photos as a RAW+JPEG pair (the JPEG is what sharing apps receive).
+/// Renders a full-resolution JPEG from a RAF as the editor opens it (the Standard stock at the
+/// deterministic starting exposure, `EditSettings.unedited`), so a RAW-only shot can be saved to
+/// Photos as a RAW+JPEG pair (the JPEG is what sharing apps receive) that matches the editor.
 public enum RAWRenderer {
     public enum RenderError: LocalizedError {
         case cannotDecode(String)
@@ -23,20 +24,18 @@ public enum RAWRenderer {
     /// Shared context; creating one per image is expensive.
     nonisolated(unsafe) static let context = CIContext(options: [.cacheIntermediates: false])
 
-    /// Decodes a RAF at full resolution (upright, sRGB) with Apple's default RAW rendering.
-    /// About 1.3 s and ~64 MB per X-T1 frame: call it off the main thread.
-    ///
-    /// Pass the camera's own JPEG (e.g. the embedded preview, any size) as `reference` to
-    /// match its overall brightness: Fuji underexposes the RAW for DR200/DR400 and only the
-    /// in-camera JPEG is lifted, so a plain render looks 1–2 stops dark.
-    public static func renderImage(from raw: URL, matching reference: CGImage? = nil) throws -> CGImage {
+    /// Decodes a RAF at full resolution (upright, sRGB) and renders it as a new edit opens: the
+    /// Standard stock at Standard's exposure constant plus the frame's DR stops (Fuji
+    /// underexposes the RAW for DR200/DR400), with the editor's starting noise reduction.
+    /// About 1.5 s and ~64 MB per X-T1 frame: call it off the main thread.
+    public static func renderImage(from raw: URL) throws -> CGImage {
         let name = raw.lastPathComponent
-        guard let filter = CIRAWFilter(imageURL: raw) else { throw RenderError.cannotDecode(name) }
-        if let reference { matchExposure(filter, to: reference) }
-        guard let image = filter.outputImage else { throw RenderError.cannotDecode(name) }
+        let source: EditRenderer.Source
+        do { source = try EditRenderer.Source(url: raw) } catch { throw RenderError.cannotDecode(name) }
+        guard let image = try? EditRenderer.render(source, settings: .unedited(source)) else { throw RenderError.cannotDecode(name) }
         // sRGB: what Instagram and most sharing targets expect.
         let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
-        guard let cg = context.createCGImage(image, from: image.extent, format: .RGBA8, colorSpace: sRGB) else {
+        guard let cg = EditRenderer.context.createCGImage(image, from: image.extent, format: .RGBA8, colorSpace: sRGB) else {
             throw RenderError.cannotRender(name)
         }
         return cg
@@ -71,14 +70,13 @@ public enum RAWRenderer {
     }
 
     /// Writes `<basename>.JPG` next to `raw` (or into `directory`) and returns its URL.
-    /// Uses Apple's default RAW rendering with the RAF's own EXIF (capture date, camera, lens).
-    /// Pass `image` when the RAF is already decoded at full size (e.g. by compare) to skip
-    /// decoding it again; metadata still comes from `raw`. Otherwise `reference` (the
-    /// camera's JPEG) sets the brightness as in `renderImage`.
+    /// Rendered as `renderImage`, with the RAF's own EXIF (capture date, camera, lens). Pass
+    /// `image` when the RAF is already rendered at full size (by compare, also `renderImage`) to
+    /// skip decoding it again; metadata still comes from `raw`.
     @discardableResult
-    public static func renderJPEG(from raw: URL, image: CGImage? = nil, matching reference: CGImage? = nil,
+    public static func renderJPEG(from raw: URL, image: CGImage? = nil,
                                   into directory: URL? = nil, quality: Double = 0.92) throws -> URL {
-        let cg = try image ?? renderImage(from: raw, matching: reference)
+        let cg = try image ?? renderImage(from: raw)
         let out = (directory ?? raw.deletingLastPathComponent())
             .appendingPathComponent(raw.deletingPathExtension().lastPathComponent)
             .appendingPathExtension("JPG")

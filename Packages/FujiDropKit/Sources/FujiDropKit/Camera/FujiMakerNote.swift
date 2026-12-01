@@ -63,6 +63,21 @@ public struct FujiMakerNote: Equatable, Sendable {
         self.init(makerNote: makerNote)
     }
 
+    /// Parses the MakerNote of a RAF file, from its embedded JPEG: first its start (an EXIF
+    /// segment is at most 64 KB, and usually comes first), then all of it. Nil for anything that
+    /// isn't a RAF.
+    public init?(raf url: URL) {
+        let start = 0x20000
+        guard let head = RAFHeader.embeddedJPEG(in: url, maxBytes: start) else { return nil }
+        if let note = FujiMakerNote(jpeg: head) {
+            self = note
+        } else if head.count == start, let whole = RAFHeader.embeddedJPEG(in: url), let note = FujiMakerNote(jpeg: whole) {
+            self = note
+        } else {
+            return nil
+        }
+    }
+
     /// Parses the raw MakerNote bytes (starting with "FUJIFILM").
     public init?(makerNote data: Data) {
         self.init(makerNote: [UInt8](data))

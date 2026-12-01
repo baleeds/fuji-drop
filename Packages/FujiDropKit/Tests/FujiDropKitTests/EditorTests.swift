@@ -26,6 +26,46 @@ final class EditSettingsTests: XCTestCase {
         XCTAssertNil(EditSettings.decode(Data("not json".utf8)))
     }
 
+    func testUnknownStockIsANewerEdit() {
+        XCTAssertNil(EditSettings.decode(Data(#"{"version":9,"stock":"made-in-a-newer-app"}"#.utf8)))
+    }
+
+    /// Version 8 and earlier open as version 9 on Standard (`docs/FILM-PLAN.md` M6): crop,
+    /// straighten, white balance, noise, colour, effects, dehaze, masks, Exposure and an imported
+    /// table kept; Highlights, Shadows, Whites, Blacks and built-in looks dropped; base exposure
+    /// to be set again. Saving makes it a plain version-9 edit.
+    func testOlderEditsMigrate() throws {
+        let json = #"{"version":8,"baseExposure":1.7,"exposure":0.4,"temperature":4300,"highlights":-0.6,"shadows":0.5,"#
+            + #""whites":0.2,"blacks":-0.3,"smartContrast":0.4,"look":"chrome","lookAmount":0.7,"vibrance":0.3,"#
+            + #""dehaze":0.2,"straighten":2,"crop":{"x":0.1,"y":0.1,"width":0.5,"height":0.5},"grain":0.3,"#
+            + #""sky":{"exposure":-0.5},"noise":{"luminance":0.4,"color":0.5,"sharpness":0.3}}"#
+        let s = try XCTUnwrap(EditSettings.decode(Data(json.utf8)))
+        XCTAssertEqual(s.version, 9)
+        XCTAssertEqual(s.stock, StockLibrary.standardID)
+        XCTAssertTrue(s.needsBaseExposure)
+        XCTAssertEqual([s.highlights, s.shadows, s.whites, s.blacks], [0, 0, 0, 0])
+        XCTAssertNil(s.look, "a built-in look is dropped")
+        XCTAssertEqual(s.exposure, 0.4)
+        XCTAssertEqual(s.temperature, 4300)
+        XCTAssertEqual(s.vibrance, 0.3)
+        XCTAssertEqual(s.dehaze, 0.2)
+        XCTAssertEqual(s.straighten, 2)
+        XCTAssertEqual(s.crop.width, 0.5)
+        XCTAssertEqual(s.grain, 0.3)
+        XCTAssertEqual(s.sky.exposure, -0.5)
+        XCTAssertEqual(s.noise?.luminance, 0.4)
+        let saved = try XCTUnwrap(EditSettings.decode(try s.encoded()))
+        XCTAssertFalse(saved.needsBaseExposure, "never saved")
+        let imported = try XCTUnwrap(EditSettings.decode(Data(#"{"version":8,"look":{"id":"abc","name":"Teal"}}"#.utf8)))
+        XCTAssertEqual(imported.look, CustomLookRef(id: "abc", name: "Teal"), "an imported table becomes a custom stock")
+        XCTAssertEqual(StockChoice(imported), .custom(CustomLookRef(id: "abc", name: "Teal")))
+        // Film edits from the developer days (version 9 with a classicVersion) open as they are.
+        let film = try XCTUnwrap(EditSettings.decode(Data(#"{"version":9,"classicVersion":8,"stock":"portra400","shadows":0.5}"#.utf8)))
+        XCTAssertEqual(film.stock, "portra400")
+        XCTAssertEqual(film.shadows, 0.5)
+        XCTAssertFalse(film.needsBaseExposure)
+    }
+
     func testClearedKeepsBaseExposure() {
         var s = EditSettings()
         s.baseExposure = 1.3
@@ -80,82 +120,6 @@ final class EditSettingsTests: XCTestCase {
         XCTAssertEqual(c.x, 0.5, accuracy: 1e-9)
         XCTAssertEqual(c.y, 0)
         XCTAssertEqual(c.height, 0.05, accuracy: 1e-9)
-    }
-}
-
-final class ToneCurveTests: XCTestCase {
-    /// The measured peak meets white, whatever Highlights and Whites do to it on the way.
-    func testShoulderPeakLandsOnWhiteWithHighlightsAndWhites() {
-        let peak = 4.0
-        for (h, w) in [(-0.5, 0.0), (0.0, 1.0), (0.5, -1.0), (0.0, 0.0)] {
-            let c = ToneCurve(highlights: h, shadows: 0, whites: w, blacks: 0, exposure: 1.5, peak: peak)
-            XCTAssertEqual(c.value(at: SRGB.encode(peak)), 1, accuracy: 1e-6, "h \(h) w \(w)")
-            XCTAssertLessThan(c.value(at: SRGB.encode(peak * 0.8)), 0.999, "h \(h) w \(w)")
-        }
-    }
-
-    func testDefaultIsIdentity() {
-        let c = ToneCurve(EditSettings())
-        XCTAssertTrue(c.isIdentity)
-        for x in stride(from: 0.0, through: ToneCurve.maxValue, by: 0.05) {
-            XCTAssertEqual(c.value(at: x), x, accuracy: 1e-9)
-        }
-    }
-
-    func testAlwaysMonotonic() {
-        for h in [-1.0, 0, 1] { for s in [-1.0, 0, 1] { for w in [-1.0, 0, 1] { for b in [-1.0, 0, 1] {
-            let c = ToneCurve(highlights: h, shadows: s, whites: w, blacks: b)
-            var last = -1.0
-            for i in 0...2000 {
-                let v = c.value(at: Double(i) / 2000 * ToneCurve.maxValue)
-                XCTAssertGreaterThanOrEqual(v, last - 1e-9, "h \(h) s \(s) w \(w) b \(b)")
-                last = v
-            }
-        } } } }
-    }
-
-    func testHighlightsFoldHeadroomUnderWhite() {
-        let c = ToneCurve(highlights: -1, shadows: 0, whites: 0, blacks: 0)
-        XCTAssertLessThanOrEqual(c.value(at: ToneCurve.maxValue), 1.0001)
-        XCTAssertLessThan(c.value(at: 1), 1)
-        XCTAssertEqual(c.value(at: 0.25), 0.25, accuracy: 0.02)
-    }
-
-    func testExposureShoulderRollsOffWithoutALedge() {
-        var s = EditSettings()
-        XCTAssertTrue(ToneCurve(s).isIdentity, "no shoulder at 0 EV")
-        s.exposure = 1.5
-        let c = ToneCurve(s)
-        let end = 1.055 * pow(1.6 * pow(2, 1.5), 1 / 2.4) - 0.055
-        XCTAssertEqual(c.value(at: end), 1, accuracy: 1e-6, "reaches white at the brightest data")
-        XCTAssertEqual(c.value(at: 0.5), 0.5, accuracy: 1e-9)
-        XCTAssertEqual(c.value(at: 0.7), 0.7, accuracy: 1e-9, "below the knee nothing changes")
-        // Old white (1.0) lands well below white, and the range above it keeps a usable slope:
-        // the top 10 % of output carries the headroom, not a 5 % ledge.
-        XCTAssertLessThan(c.value(at: 1.0), 0.92)
-        let mid = (1.0 + end) / 2
-        XCTAssertLessThan(c.value(at: mid), 0.985)
-        for ev in [0.0, 0.3, 1.0, 1.5, 3.0] { for h in [-1.0, 0, 1] { for w in [-1.0, 0, 1] {
-            let curve = ToneCurve(highlights: h, shadows: 0, whites: w, blacks: 0, exposure: ev)
-            var last = -1.0
-            for i in 0...2000 {
-                let v = curve.value(at: Double(i) / 2000 * ToneCurve.maxValue)
-                XCTAssertGreaterThanOrEqual(v, last - 1e-9, "ev \(ev) h \(h) w \(w)")
-                last = v
-            }
-        } } }
-    }
-
-    func testBlacksAndWhites() {
-        XCTAssertEqual(ToneCurve(highlights: 0, shadows: 0, whites: 0, blacks: 1).value(at: 0), 0.1, accuracy: 1e-9)
-        XCTAssertEqual(ToneCurve(highlights: 0, shadows: 0, whites: 0, blacks: -1).value(at: 0.1), 0, accuracy: 1e-9)
-        XCTAssertEqual(ToneCurve(highlights: 0, shadows: 0, whites: 1, blacks: 0).value(at: 0.85), 1, accuracy: 1e-9)
-    }
-
-    func testShadowsLiftMidShadows() {
-        let c = ToneCurve(highlights: 0, shadows: 1, whites: 0, blacks: 0)
-        XCTAssertEqual(c.value(at: 0.25), 0.35, accuracy: 1e-9)
-        XCTAssertEqual(c.value(at: 0.5), 0.5, accuracy: 1e-9)
     }
 }
 
@@ -240,14 +204,6 @@ final class EditRendererTests: XCTestCase {
         return s / n
     }
 
-    func testDefaultFinishChangesNothing() throws {
-        let src = try fixture()
-        let decoded = try EditRenderer.decode(src, settings: EditSettings())
-        let a = leftMean(decoded), b = leftMean(EditRenderer.finish(decoded, settings: EditSettings()))
-        XCTAssertEqual(a.x, b.x, accuracy: 1e-4)
-        XCTAssertEqual(a.y, b.y, accuracy: 1e-4)
-    }
-
     func testExposureBrightensAndApproximationIsClose() throws {
         let src = try fixture()
         var plus = EditSettings()
@@ -318,35 +274,21 @@ final class EditRendererTests: XCTestCase {
 }
 
 final class EditorStage23Tests: XCTestCase {
-    func testVersionOneEditsKeepGlobalHighlightsAndShadows() throws {
-        var old = EditSettings.decode(Data(#"{"version":1,"shadows":1}"#.utf8))!
-        XCTAssertFalse(old.usesLocalTone)
-        XCTAssertEqual(ToneCurve(old).value(at: 0.25), 0.35, accuracy: 1e-9)
-        old.version = 2
-        XCTAssertEqual(ToneCurve(old).value(at: 0.25), 0.25 + 0.10 * ToneCurve.globalShare, accuracy: 1e-9)
-        XCTAssertEqual(EditSettings().version, 8) // 8: face enhance and film looks; still local tone
-        XCTAssertTrue(EditSettings().usesLocalTone)
-        XCTAssertEqual(EditSettings.decode(Data(#"{"version":2,"dehaze":0.5}"#.utf8))?.dehaze, 0.5)
-    }
-
-    func testLocalStopsTargetTheRightTones() {
-        XCTAssertEqual(ToneCurve.localStops(highlights: 0, shadows: 1, at: 0.1), 1.4, accuracy: 1e-9)
-        XCTAssertEqual(ToneCurve.localStops(highlights: 0, shadows: 1, at: 0.9), 0, accuracy: 1e-9)
-        XCTAssertEqual(ToneCurve.localStops(highlights: -1, shadows: 0, at: 0.1), 0, accuracy: 1e-9)
-        XCTAssertLessThan(ToneCurve.localStops(highlights: -1, shadows: 0, at: 1.2), -0.9)
-    }
-
     /// Left third dark, middle mid-grey, right third bright, as a small linear DNG.
-    func fixture() throws -> EditRenderer.Source {
+    func fixture() throws -> EditRenderer.Source { try Self.bandsDNG() }
+
+    /// 600×300 linear DNG (X-T1 colour): thirds at 0.01, 0.1 and 0.6 of white, times `tint` per
+    /// channel, with a fine checker (0 or +10 %, so each band averages 5 % over its level) so
+    /// contrast and scaling have detail to work on.
+    static func bandsDNG(tint: SIMD3<Float> = SIMD3(repeating: 1)) throws -> EditRenderer.Source {
         let w = 600, h = 300
         let wb: [Float] = [1.9, 1.0, 1.6]
         let xt1: [Float] = [8458, -2451, -855, -4597, 12447, 2407, -1475, 2482, 6526].map { $0 / 10000 }
         var px = [Float16](repeating: 0, count: w * h * 3)
         for y in 0..<h { for x in 0..<w {
             let level: Float = x < w / 3 ? 0.01 : x < 2 * w / 3 ? 0.1 : 0.6
-            // A little texture so contrast has something to work on.
             let t: Float = 1 + 0.1 * Float((x / 4 + y / 4) % 2)
-            for c in 0..<3 { px[(y * w + x) * 3 + c] = Float16(level * t / wb[c]) }
+            for c in 0..<3 { px[(y * w + x) * 3 + c] = Float16(level * t * tint[c] / wb[c]) }
         } }
         let image = LinearImage(width: w, height: h, samples: .half(px), crop: (0, 0, w, h), wb: wb, camXYZ: xt1,
                                 make: "FUJIFILM", model: "X-T1", properties: [:])
@@ -374,49 +316,9 @@ final class EditorStage23Tests: XCTestCase {
         return zip(sums, counts).map { $0 / $1 }
     }
 
-    func testAnalysisHistogramAndAirlight() throws {
+    func testAnalysisAirlight() throws {
         let a = try EditAnalysis.analyze(try fixture(), settings: EditSettings())
-        XCTAssertEqual(a.histogram.reduce(0, +), 1, accuracy: 1e-6)
         XCTAssertGreaterThan(a.airlight.y, 0.3, "the bright third is the haze colour")
-    }
-
-    func testLocalShadowsLiftDarkMoreThanBright() throws {
-        let src = try fixture()
-        let plain = thirds(try EditRenderer.render(src, settings: EditSettings()))
-        var s = EditSettings()
-        s.shadows = 1
-        let lifted = thirds(try EditRenderer.render(src, settings: s))
-        XCTAssertGreaterThan(lifted[0] / plain[0], 1.8)
-        XCTAssertLessThan(lifted[2] / plain[2], 1.15)
-    }
-
-    func testLocalHighlightsLowerBrightOnly() throws {
-        let src = try fixture()
-        let plain = thirds(try EditRenderer.render(src, settings: EditSettings()))
-        var s = EditSettings()
-        s.highlights = -1
-        let lowered = thirds(try EditRenderer.render(src, settings: s))
-        XCTAssertLessThan(lowered[2] / plain[2], 0.8)
-        XCTAssertGreaterThan(lowered[0] / plain[0], 0.9)
-    }
-
-    func testSmartContrastCurveIsMonotonicAndPinned() throws {
-        let a = try EditAnalysis.analyze(try fixture(), settings: EditSettings())
-        let tone = ToneCurve(EditSettings())
-        let off = a.smartContrastSamples(amount: 0, tone: tone)
-        for i in stride(from: 0, to: off.count, by: 3) {
-            XCTAssertEqual(Double(off[i]), Double(i / 3) / 1023 * ToneCurve.maxValue, accuracy: 1e-4)
-        }
-        let on = a.smartContrastSamples(amount: 1, tone: tone)
-        XCTAssertEqual(on[0], 0, accuracy: 1e-6)
-        var last: Float = -1
-        for i in stride(from: 0, to: on.count, by: 3) {
-            XCTAssertGreaterThanOrEqual(on[i], last - 1e-6)
-            last = on[i]
-        }
-        // Continuous at white.
-        let white = Int(1023 / ToneCurve.maxValue)
-        XCTAssertEqual(Double(on[white * 3]), Double(white) / 1023 * ToneCurve.maxValue, accuracy: 0.02)
     }
 
     /// A dark head against a lighter, hazy wall: the haze map stays the wall's just outside the
@@ -443,7 +345,6 @@ final class EditorStage23Tests: XCTestCase {
         var s = EditSettings()
         s.dehaze = 1
         s.shadows = 0.5
-        s.smartContrast = 0.5
         let plain = thirds(try EditRenderer.render(src, settings: EditSettings()))
         let full = thirds(try EditRenderer.render(src, settings: s))
         XCTAssertGreaterThan(full[2] / full[1], plain[2] / plain[1] * 0.98)
@@ -462,31 +363,8 @@ final class PeopleTests: XCTestCase {
         XCTAssertLessThan(PeopleMask.skinLikelihood(0.05, 0.03, 0.02), 0.01, "near black")
     }
 
-    /// A region whose tones sit in a narrow band (a face, 0.35…0.5): raising its Contrast
-    /// spreads that band apart far more than the old S-curve around its mid-tone did, and stays
-    /// monotonic. Edits before version 5 keep the S-curve.
-    func testSmartMaskContrastSpreadsTheRegionsOwnTones() throws {
-        let lumas = (0..<1000).map { Float(0.35 + 0.15 * Double($0) / 999) }
-        let tones = RegionTones(lumas: lumas, weights: [])
-        XCTAssertEqual(tones.midtone, 0.425, accuracy: 0.01)
-        let smart = EditAnalysis.smartContrastSamples(histogram: tones.histogram, over: 1, amount: 1) { $0 }
-        let old = PeopleMask.contrastSamples(amount: 1, pivot: tones.midtone)
-        func value(_ s: [Float], at v: Double) -> Double { Double(s[Int(v / ToneCurve.maxValue * 1023) * 3]) }
-        let smartSpread = value(smart, at: 0.5) - value(smart, at: 0.35)
-        let oldSpread = value(old, at: 0.5) - value(old, at: 0.35)
-        XCTAssertGreaterThan(smartSpread, 0.15 * 1.5, "the band spreads")
-        XCTAssertGreaterThan(smartSpread, oldSpread * 1.3)
-        XCTAssertEqual(value(smart, at: 0), 0, accuracy: 0.005, "black stays")
-        var last: Float = -1
-        for i in stride(from: 0, to: smart.count, by: 3) {
-            XCTAssertGreaterThanOrEqual(smart[i], last - 1e-6)
-            last = smart[i]
-        }
-        XCTAssertTrue(EditSettings().usesSmartMaskContrast)
-        XCTAssertFalse(EditSettings.decode(Data(#"{"version":4,"peopleContrast":0.5}"#.utf8))!.usesSmartMaskContrast)
-        XCTAssertTrue(EditSettings.decode(Data(#"{"version":4,"peopleContrast":-0.5}"#.utf8))!.usesSmartMaskContrast,
-                      "nothing raised: opens as the current version")
-        for old in 5...7 { XCTAssertEqual(EditSettings.decode(Data(#"{"version":\#(old)}"#.utf8))?.version, 8) }
+    /// Face Enhance's amounts round-trip; early version-6 edits had one amount for all three.
+    func testFaceEnhanceSettings() throws {
         var enhanced = EditSettings(); enhanced.faceSkin = 0.6; enhanced.faceMouth = 0.3
         let round = try XCTUnwrap(EditSettings.decode(try enhanced.encoded()))
         XCTAssertEqual([round.faceSkin, round.faceEyes, round.faceMouth], [0.6, 0, 0.3])
@@ -494,22 +372,6 @@ final class PeopleTests: XCTestCase {
         XCTAssertEqual([early.faceSkin, early.faceEyes, early.faceMouth], [0.5, 0.5, 0.5], "early single amount")
         let both = try XCTUnwrap(EditSettings.decode(Data(#"{"version":6,"faceEnhance":0.5,"faceSkin":0.2}"#.utf8)))
         XCTAssertEqual([both.faceSkin, both.faceEyes, both.faceMouth], [0.2, 0, 0], "the three win over the early amount")
-    }
-
-    func testContrastCurve() {
-        let pivot = 0.4
-        let up = PeopleMask.contrastSamples(amount: 1, pivot: pivot)
-        let flat = PeopleMask.contrastSamples(amount: 0, pivot: pivot)
-        func value(_ s: [Float], at v: Double) -> Double { Double(s[Int(v / ToneCurve.maxValue * 1023) * 3]) }
-        XCTAssertEqual(value(flat, at: 0.3), 0.3, accuracy: 0.005)
-        XCTAssertLessThan(value(up, at: 0.25), 0.25, "darker below the pivot")
-        XCTAssertGreaterThan(value(up, at: 0.6), 0.6, "brighter above it")
-        XCTAssertEqual(value(up, at: 1.5), 1.5, accuracy: 0.01, "identity above white")
-        var last: Float = -1
-        for i in stride(from: 0, to: up.count, by: 3) {
-            XCTAssertGreaterThanOrEqual(up[i], last - 1e-6)
-            last = up[i]
-        }
     }
 
     func testPeopleSettingsRoundTripAndNoPeopleIsHarmless() throws {

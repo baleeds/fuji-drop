@@ -1,0 +1,16 @@
+# Inputs and outputs of the prototype scripts: never commit RAFs, decodes, LUTs or renders.
+prototype/raws/
+prototype/baked/
+prototype/luts/
+prototype/out/
+prototype/*.cube
+prototype/*.npy
+prototype/*.png
+prototype/*.jpg
+prototype/evs.json
+prototype/__pycache__/
+.venv/
+filmstocks/__pycache__/
+.pytest_cache/
+tests/__pycache__/
+.build/

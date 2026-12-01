@@ -60,9 +60,15 @@ extension EditRenderer {
     /// Per-channel curve; by default over sRGB-encoded 0…`ToneCurve.maxValue` (extended range).
     static func applyCurve(_ samples: [Float], to image: CIImage, domain: Double = ToneCurve.maxValue,
                            colorSpace: CGColorSpace = SRGB.extended) -> CIImage {
+        applyCurve(samples.withUnsafeBufferPointer { Data(buffer: $0) }, to: image, domain: domain, colorSpace: colorSpace)
+    }
+
+    /// As above, with the samples already as `CIColorCurves` data (built once, for curves used
+    /// every frame).
+    static func applyCurve(_ data: Data, to image: CIImage, domain: Double, colorSpace: CGColorSpace) -> CIImage {
         let f = CIFilter.colorCurves()
         f.inputImage = image
-        f.curvesData = samples.withUnsafeBufferPointer { Data(buffer: $0) }
+        f.curvesData = data
         f.curvesDomain = CIVector(x: 0, y: CGFloat(domain))
         f.colorSpace = colorSpace
         return f.outputImage ?? image
@@ -82,6 +88,16 @@ extension EditRenderer {
             "inputBVector": CIVector(x: 0, y: 0, z: s.z, w: 0),
             "inputBiasVector": CIVector(x: b.x, y: b.y, z: b.z, w: 0),
         ])
+    }
+
+    /// a · wa + b · wb + bias, per channel, alpha 1 over `a`'s extent: mixing pictures (Intensity)
+    /// or adding table lookups, on whatever the values are.
+    static func weightedSum(_ a: CIImage, _ wa: Double, _ b: CIImage, _ wb: Double, bias: Double = 0) -> CIImage {
+        let e = a.extent
+        return channelMatrix(a, scale: SIMD3(repeating: wa), bias: SIMD3(repeating: bias))
+            .applyingFilter("CIAdditionCompositing", parameters: [
+                kCIInputBackgroundImageKey: channelMatrix(b, scale: SIMD3(repeating: wb)),
+            ]).cropped(to: e).settingAlphaOne(in: e)
     }
 
     /// `image` rendered over `bounds` as interleaved RGBA floats (row 0 at the top).
@@ -105,30 +121,19 @@ extension EditRenderer {
     }
 }
 
-/// A mask region's tones in `EditMasks`' fixed decode, for its Contrast slider: the median
-/// (the pivot for lowering contrast) and a histogram (what raising it spreads apart, as Smart
-/// Contrast does for the whole picture).
+/// A mask region's mid-tone in `EditMasks`' fixed decode (Apple's render), the pivot for its
+/// Contrast (`EditRenderer.filmMidtone`).
 public struct RegionTones: Sendable {
     /// Median sRGB-encoded luminance, kept within 0.1…0.9 (0.45 when empty).
     public let midtone: Double
-    /// 256 bins over sRGB-encoded 0…1, weighted by how much each pixel is in the region,
-    /// summing to 1 (all zero when empty).
-    public let histogram: [Double]
 
     static let empty = RegionTones(lumas: [], weights: [])
 
     /// `lumas` (sRGB-encoded) of the region's pixels; `weights` how much each is in it (empty:
     /// all 1). The median counts pixels at least half in.
     init(lumas: [Float], weights: [Float]) {
-        var hist = [Double](repeating: 0, count: 256)
         var inside: [Float] = []
-        for (i, luma) in lumas.enumerated() {
-            let w = weights.isEmpty ? 1 : weights[i]
-            hist[min(255, max(0, Int(luma * 256)))] += Double(w)
-            if w > 0.5 { inside.append(luma) }
-        }
-        let total = hist.reduce(0, +)
-        histogram = total > 0 ? hist.map { $0 / total } : hist
+        for (i, luma) in lumas.enumerated() where (weights.isEmpty ? 1 : weights[i]) > 0.5 { inside.append(luma) }
         midtone = inside.isEmpty ? 0.45 : min(max(Double(percentile(inside, 0.5)), 0.1), 0.9)
     }
 }

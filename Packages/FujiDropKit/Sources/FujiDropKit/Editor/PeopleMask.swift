@@ -289,17 +289,4 @@ public struct PeopleMask: @unchecked Sendable {
         let light = ramp(c.y, 0.12, 0.24) * (1 - ramp(c.y, 0.92, 0.98))
         return hue * saturation * light
     }
-
-    /// People Contrast's curve over sRGB-encoded 0…`ToneCurve.maxValue`: steeper (or flatter)
-    /// around `pivot`, with black, the pivot and white held. Identity above white.
-    public static func contrastSamples(amount c: Double, pivot p: Double, count: Int = 1024) -> [Float] {
-        let e = 1 + 0.6 * min(max(c, -1), 1)
-        let p = min(max(p, 0.05), 0.95)
-        return EditRenderer.curveSamples(count: count) { v in
-            if v <= 0 { return 0 }
-            if v < p { return p * pow(v / p, e) }
-            if v < 1 { return 1 - (1 - p) * pow((1 - v) / (1 - p), e) }
-            return v
-        }
-    }
 }

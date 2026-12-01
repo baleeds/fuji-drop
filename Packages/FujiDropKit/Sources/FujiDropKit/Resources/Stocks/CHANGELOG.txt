@@ -1,0 +1,57 @@
+Film stocks in this folder (*.stock)
+====================================
+
+standard.stock (Neutral) and classic.stock are not films and not made with spektrafilm:
+they are Core Image's default RAW rendering, measured (tools/film-stocks/filmstocks/
+standard.py), Classic with a look of its own. What follows is about the others.
+
+Made with spektrafilm by Andrea Volpato (https://github.com/andreavolpato/spektrafilm),
+commit 3bb2c2d2801ff68b92019cf1dbcbb133d60832bc. Like the spektrafilm profiles they are
+derived from, they are licensed under CC BY-SA 4.0: see SPEKTRAFILM_LICENSE.txt.
+
+Each file is a 3D table baked from spektrafilm's simulation of a film (and, for a negative,
+the paper it is printed on), by tools/film-stocks in this repository (`python -m filmstocks
+bake`). Changes from spektrafilm's own output:
+
+- Input: log-encoded scene light, linear sRGB primaries, 8 stops below to 6 above mid-grey
+  (0.18), instead of an image in a colour space.
+- spektrafilm's LUT mode: no grain, halation or other spatial or random effects.
+- A fixed exposure gain per stock, so mid-grey light prints as display mid-grey.
+- Scanner levels per channel: black from the darkest light the input covers, white from the
+  brightest.
+- Output: display sRGB, clipped to 0…1, stored as half floats.
+- A lab layer per stock (header `bake.lab`; tools/film-stocks/filmstocks/lab.py), applied to
+  the output: grey-balance lean, saturation, scan contrast, a softer print's black lift. Empty
+  for most stocks.
+- An exposure offset per stock (header `input.middleGrey` = 0.18 / 2^offset), so every stock
+  looks about as bright as Standard at one exposure.
+
+2026-11-30  portra400: Kodak Portra 400 printed on Kodak Portra Endura. 48³.
+2026-11-30  portra400: re-baked with a `kind` header field; table unchanged.
+2026-11-30  standard: Core Image's default RAF render (not spektrafilm), its tone curve alone;
+            the black offset is in the header (`blackOffset`), applied by the app. 48³.
+2026-11-30  standard: `exposureConstant` header field (+1.13). portra400: input mid-grey
+            0.18 / 2^0.88, so it looks as bright as Standard at one exposure. Tables unchanged.
+2026-11-30  The first set, 48³, each with its exposure offset (measured on the sample RAFs) and
+            grain and halation defaults (header `effects`, applied by the app when a stock is
+            picked). Negatives:
+            portra160, portra400, portra800 (Kodak Portra 160/400/800 on Kodak Portra Endura);
+            ektar100 (Kodak Ektar 100 on Kodak Endura Premier); gold200, ultramax400 (Kodak
+            Gold 200 and UltraMax 400 on Kodak Supra Endura); pro400h, c200, superia400
+            (Fujifilm Pro 400H, C200 and Superia X-TRA 400 on Fujifilm Crystal Archive Type II);
+            vision3_250d, vision3_500t (Kodak Vision3 250D and 500T on Kodak 2383), with a
+            grey-balance lean that prints mid-grey neutral (R +0.18, G +0.02, B −0.17 stops),
+            as a cinema lab times a print. Slides (scanned, no paper): kodachrome64,
+            ektachrome100, provia100f, velvia100. portra400: table unchanged; `effects` added.
+2026-11-30  The slides, re-baked with a lab layer: at Standard's brightness they sat on their
+            highlight shoulder, flatter and less saturated than Standard. Scan contrast (an
+            S-curve about Standard's on-screen mid-grey) and saturation (eased off near the
+            gamut's edge), owner-reviewed: kodachrome64 contrast 0.45, saturation 0.5;
+            velvia100 0.35, 0.6; ektachrome100 0.25, 0.4; provia100f 0.2, 0.35. Exposure
+            offsets re-measured: kodachrome64 1.02, ektachrome100 1.01,
+            provia100f 0.91, velvia100 0.72.
+2026-11-30  velvia100: lab contrast 0.35 → 0.28 (owner review). Exposure offset unchanged.
+2026-11-30  standard: named Neutral (header `name`); table unchanged. classic: Neutral's
+            curve with a look (header `bake.look`): warm lean R +0.06, B −0.08 stops,
+            saturation +0.15, contrast −0.1 (the curve's stops about mid-grey), exposure
+            offset −0.11. Not spektrafilm. 48³.
