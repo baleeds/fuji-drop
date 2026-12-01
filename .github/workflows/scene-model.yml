@@ -18,7 +18,7 @@ jobs:
           python-version: "3.12"
       - name: Install
         run: pip install -r tools/scene-segmentation/requirements.txt
-      - name: Probe Core ML variants
+      - name: Probe the shipped model
         run: |
           set +e
           python -u -X faulthandler tools/scene-segmentation/probe.py > probe.log 2>&1

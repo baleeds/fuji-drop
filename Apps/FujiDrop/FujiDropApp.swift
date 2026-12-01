@@ -8,6 +8,10 @@ import TipKit
 struct FujiDropApp: App {
     init() {
         try? Tips.configure()
+        SceneSegmenter.warmUp()
+        #if DEBUG
+        SceneSegmenter.debugProbeSaved()
+        #endif
     }
 
     var body: some Scene {

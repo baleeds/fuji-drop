@@ -73,7 +73,7 @@ final class SceneSegmenterTests: XCTestCase {
     func testOtherAspects() throws {
         let segmenter = try SceneSegmenter(computeUnits: .cpuOnly)
         let image = try landscape()
-        for (w, h, gw, gh) in [(512, 768, 128, 192), (600, 600, 128, 128)] {
+        for (w, h, gw, gh) in [(512, 768, 64, 96), (600, 600, 64, 64)] {
             let masks = try segmenter.segment(try XCTUnwrap(redraw(image, width: w, height: h)))
             XCTAssertEqual(masks.width, gw)
             XCTAssertEqual(masks.height, gh)
@@ -113,7 +113,7 @@ final class MaskRegionTests: XCTestCase {
         XCTAssertEqual(m.coverage(.sky) ?? 0, 0.40, accuracy: 0.05)
         XCTAssertFalse(m.has(.person), "no people in the fixture")
         XCTAssertGreaterThan(m.midtone(.sky), 0.5, "a light blue sky")
-        XCTAssertEqual(m.scene?.maps[.sky]?.extent.size, CGSize(width: 192, height: 128))
+        XCTAssertEqual(m.scene?.maps[.sky]?.extent.size, CGSize(width: 96, height: 64))
     }
 
     func testSkyExposureBrightensOnlyTheSky() throws {
@@ -195,15 +195,35 @@ final class MaskRegionTests: XCTestCase {
         XCTAssertFalse(MaskRegion.person.sliders.contains(.dehaze))
     }
 
-    /// Mountains count only with sky in the picture (a portrait's bokeh reads as mountains), and
-    /// small detections not at all.
-    func testMountainsNeedSky() {
-        func scene(_ coverage: [SceneGroup: Double]) -> SceneMask {
-            SceneMask(maps: [:], coverage: coverage, tones: [:], inferenceSeconds: 0)
+    /// Mountains count only with sky in the picture (a portrait's bokeh reads as mountains);
+    /// small detections, and vague ones the model is nowhere sure of, not at all.
+    func testMountainsNeedSkyAndGuessesDontCount() {
+        func scene(_ coverage: [SceneGroup: Double], confident: [SceneGroup: Double]? = nil) -> SceneMask {
+            SceneMask(maps: [:], coverage: coverage, confident: confident ?? coverage, tones: [:], inferenceSeconds: 0)
         }
         XCTAssertFalse(scene([.mountain: 0.5]).has(.mountain))
         XCTAssertTrue(scene([.mountain: 0.3, .sky: 0.2]).has(.mountain))
         XCTAssertFalse(scene([.water: 0.006]).has(.water), "noise")
+        XCTAssertFalse(scene([.sky: 0.04], confident: [.sky: 0]).has(.sky), "a vague guess")
+        XCTAssertTrue(scene([.window: 0.02], confident: [.window: 0.006]).has(.window), "a room's windows")
+    }
+
+    /// The new model's regions: each its own scene group, with its own settings key.
+    func testSceneModelRegions() throws {
+        XCTAssertEqual(MaskRegion.sceneGroups.count, SceneGroup.allCases.count - 1, "every group but people")
+        var s = EditSettings()
+        s[.flowers].hue = 0.2
+        s[.walls].warmth = -0.3
+        s[.windows].exposure = -1
+        s[.vehicles].clarity = 0.4
+        s[.animals].saturation = 0.1
+        XCTAssertEqual(s.masksInUse, [.flowers, .walls, .windows, .vehicles, .animals])
+        XCTAssertEqual(s.windows.exposure, -1)
+        XCTAssertEqual(EditSettings.decode(try s.encoded()), s)
+        let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: s.encoded()) as? [String: Any])
+        XCTAssertNotNil(saved["windows"])
+        XCTAssertTrue(MaskRegion.windows.sliders.contains(.exposure), "Windows brings back a bright view")
+        XCTAssertTrue(Acknowledgements.efficientViTLicence.contains("Apache License"), "the model's licence ships")
     }
 
     /// The background is the subject's inverse, with its own coverage and tones.
@@ -256,6 +276,18 @@ final class MaskRegionTests: XCTestCase {
         XCTAssertGreaterThan(spread(EditRenderer.clarity(picture, amount: 1)), base * 1.05)
         XCTAssertLessThan(spread(EditRenderer.clarity(picture, amount: -1)), base * 0.95)
         XCTAssertEqual(EditRenderer.clarity(picture, amount: 1).extent, picture.extent)
+    }
+
+    /// The scene model's input is metered from the RAW: a scene's log-average goes to the
+    /// target, within the range; the RAW path makes one.
+    func testSceneModelInputIsMetered() throws {
+        func flat(_ y: Double) -> CIImage {
+            CIImage(color: CIColor(red: y, green: y, blue: y, colorSpace: EditRenderer.linearSRGB)!).cropped(to: CGRect(x: 0, y: 0, width: 64, height: 64))
+        }
+        XCTAssertEqual(SceneModelInput.stops(flat(0.03)), log2(SceneModelInput.target / 0.03), accuracy: 0.05)
+        XCTAssertEqual(SceneModelInput.stops(flat(0.0005)), SceneModelInput.range.upperBound, "a black frame isn't pushed past the range")
+        let image = try XCTUnwrap(SceneModelInput.make(try EditRendererTests().fixture()))
+        XCTAssertLessThanOrEqual(max(image.width, image.height), Int(SceneModelInput.longEdge) + 1)
     }
 
     /// The full RAW path (decode, measure, finish) runs with mask settings on the grey DNG.

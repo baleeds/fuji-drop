@@ -21,7 +21,7 @@ Vision has no public sky segmentation, so this spike uses a Core ML model.
 - **Don't use enumerated input shapes.** A single model with enumerated 768×512 / 512×768 /
   512×512 inputs converted fine but **crashed Core ML on load** (SIGBUS/SIGSEGV, macOS 26, CPU and
   all units, fp16 and fp32, image or tensor input). Fixed-shape models load fine, hence the
-  multifunction package. `tools/scene-segmentation/probe.py --variants` reproduces this; the
+  multifunction package. `probe.py --variants` reproduced this (removed Dec 1; see git history); the
   "Scene model probe" CI workflow runs the probe whenever `tools/scene-segmentation` changes.
 - **License caveat:** the SegFormer weights are under NVIDIA's Source Code License, which is
   **non-commercial only**. That's fine for a personal app. Before shipping commercially, swap in a
@@ -110,3 +110,78 @@ The CI VM says nothing about the iPhone's Neural Engine, which should be much fa
   ground, subject, background; negative softens). Settings version 10.
 - Mountains are offered only with sky in the picture (≥ 1%): on sample portraits the model
   read blurred autumn trees (bokeh) as mountains. Scene groups under 1% coverage are ignored.
+
+## Update, Dec 1: EfficientViT-Seg B2, and five more masks
+
+- **The model is now EfficientViT-Seg B2** (ADE20K, MIT Han Lab), Apache-2.0 code and weights,
+  so the licence caveat above no longer applies. Credited in Settings › Acknowledgements with
+  the licence shipped (`Resources/EFFICIENTVIT_LICENSE.txt`). The model code is vendored in
+  `tools/scene-segmentation/efficientvit` (model files only); the weights download from Hugging
+  Face (`han-cai/efficientvit-seg`).
+- Conversion needed three changes (`scene_model.py`, `convert.py`):
+  - `torch.export` instead of tracing (the model reads tensor shapes at run time);
+  - the head's bicubic upsamples are bilinear (Core ML has none; about 1% of cells change);
+  - linear attention scales k by 64/tokens (unscaled, fp16 overflowed at 1152 px) and uses
+    eps 1e-4 instead of 1e-15. Where ReLU zeroes a token's query the attention is 0/0, and
+    1e-15 is 0 in fp16: the first build ran on the Mac but returned NaN for every photo on the
+    iPhone (no scene masks at all). 99.98% of cells keep their group. `SceneSegmenter` now
+    throws on NaN, and the Masks tool says when the scene masks failed.
+- Same three functions and sizes. **30 MB** (was 7.5 MB). Output is 1/8 of the input, so a
+  **96×64** grid for 3:2 (was 192×128); B2 places boundaries better, so edges are no worse after
+  the guided upsample. Mac (M2 Max): 21 ms on all units, 83 ms CPU only. Parity with PyTorch:
+  99.0% of cells.
+- **Groups (12):** sky, vegetation, flower, water, mountain, building, wall, window, ground,
+  vehicle, animal, person. Flowers left vegetation and walls left building.
+- **New masks:** Flowers, Walls, Windows (Exposure down on the light before the stock brings
+  back a bright view outside; also Dehaze), Vehicles, Animals. Settings version 11.
+- A group now also needs **0.5% of the picture with probability over 0.5**: the model's vague
+  guesses (a dark stage backdrop as 4% sky, bokeh as 3% buildings) no longer show chips.
+- On the nine samples: the stage's false sky and the boardwalk railing as greenery are gone;
+  portrait bokeh is now read as **wall** (DSCF2977, 41%), so a Walls chip appears there.
+- **Not on the Neural Engine.** On the iPhone 16 (A18) the Neural Engine runs B2 wrongly: for
+  DSCF3621 it gave sky 1%, vehicles 2%, water 6% where the CPU, the GPU and the Mac's Neural
+  Engine (same input, pulled from the phone) give sky 35%, vehicles 12%, water 0%. The app runs
+  the scene model on CPU and GPU (`SceneSegmenter.shared`). iPhone 16 timings: GPU 36 ms a
+  photo, loaded in 0.25 s; CPU 54 ms / 0.49 s; Neural Engine 24 ms / 1.9 s (wrong).
+- **Debugging on the phone:** launch with `DEVICECTL_CHILD_OS_ACTIVITY_DT_MODE=enable xcrun
+  devicectl device process launch --console …` to stream the app's log. In a debug build,
+  `DEVICECTL_CHILD_FUJIDROP_SCENE_PROBE=1` saves the scene model's input to
+  `Documents/scene-input.png` on the next mask measurement and logs each compute unit's
+  coverage and timing; `=saved` re-runs that probe at launch on the saved picture.
+
+## Update, Dec 1 (later): 1152×768 input and colour-guided edges
+
+- **Input 1152×768** (portrait 768×1152, square 768×768): a 144×96 grid for 3:2. iPhone 16 GPU:
+  84 ms a photo (was 36 ms at 768×512); CPU 132–144 ms. The GPU's first load after an install
+  compiles for about 20 s, then takes 10 ms: `SceneSegmenter.warmUp()` loads every function in
+  the background at launch. fp16 stays safe at this size (no NaN, 99.4–99.97% agreement).
+- **Colour-guided upsampling** (`GuidedMask`), for the scene masks. `CIEdgePreserveUpsampleFilter`
+  follows luminance only, so a red car on dark asphalt kept a 30–40 px glow. Now: edge-preserve
+  to 8 px a grid cell; steepen the probabilities ×4 around 0.5 (a guided filter can't place an
+  edge inside a window of one flat colour, so the soft band must be about a window wide); a
+  colour guided filter (radius 8, eps 0.002 on sRGB-encoded colour) at that size; its
+  coefficients enlarged and applied to the full picture; and the result bounded by the model,
+  so colour only decides where the model is unsure (unbounded, red leaves dropped out of a
+  green tree). Test: an edge of colour but equal brightness, 34 px wide before, 8 px after. The
+  picture's part (working copy, window statistics) is built once per render and shared by
+  every region (`MaskLayers.guided`).
+- Look at a photo's masks: `FUJIDROP_MASK_DUMP=<dir> FUJIDROP_MASK_INPUT=<png> swift test
+  --filter GuidedMaskTests` writes each found scene mask, luminance-only and guided.
+- **Back to 768×512 input (same day).** On a lakeside portrait (DSCF2…, two people and two
+  dogs), 1152×768 read the treeline as wall (greenery 32% → 13%, wall 5% → 23%), and the stage
+  photo's false sky came back (3% → 7%); no sample got meaningfully better. B2 was trained on
+  512 px ADE20K crops, so 768 px short side puts things off its scale. Averaging both scales
+  only split the difference. The colour-guided edges keep the masks as sharp at the 96×64 grid.
+  Still wrong on that photo at any scale: the blown-out lake reads as ground (sand), and the
+  dogs merge into person (ADE20K rarely labels animals).
+- **The model's input is the RAW as a finished photo** (`SceneModelInput`). The fixed decode
+  is the film engine's linear light: no tone curve, and as exposed, so photos exposed a stop
+  under on purpose reached the model dark and flat (median 0.22 encoded on the car photo). Now
+  the model gets Core Image's default RAW look (tone curve, local tone mapping, standard range),
+  metered from the RAW alone so the scene's log-average luminance is 0.12 linear (−1…+4 EV),
+  decoded at 1024 px. Tones for each region's Contrast pivot still come from the fixed decode.
+  Compared five inputs (as now; with a highlight shoulder; metered + shoulder; Apple's look;
+  metered + Apple's look) on the nine samples and the lakeside portrait (DSCF2821, on the
+  phone): clear scenes alike; metered + Apple's look best on ambiguous ones (DSCF2821: the
+  whole treeline greenery, no mountain patches, animals 4% → 5%; DSCF2977: some bokeh read as
+  greenery rather than mountains). Apple's look unmetered was the worst: 3 stops too dark.

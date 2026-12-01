@@ -526,7 +526,13 @@ private struct MaskControls: View {
         case .unknown, .finding: return "Finding masks…"
         case .failed: return "Couldn't find masks"
         case .found(let masks):
-            guard model.availableTargets.contains(target) else { return "No masks found in this photo" }
+            // Vision's masks still work when the scene model fails: say so, or its masks just vanish.
+            let available = model.availableTargets.contains(target)
+            let sceneOnly = target.regions.allSatisfy { $0.sceneGroup != nil }
+            if masks.sceneError != nil && sceneOnly {
+                return "Sky, greenery and other scene masks failed on this photo"
+            }
+            guard available else { return "No masks found in this photo" }
             guard model.isAvailable(target) else { return "No \(target.rawValue.lowercased()) found in this photo" }
             if target == .people {
                 var parts: [String] = []

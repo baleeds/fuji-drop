@@ -101,7 +101,7 @@ extension EditRenderer {
 
     /// `CIRAWFilter` for `source` with the edit's exposure, white balance and noise reduction,
     /// highlight headroom kept, at `scale`.
-    private static func rawFilter(_ source: Source, settings: EditSettings, scale: Double) throws -> CIRAWFilter {
+    static func rawFilter(_ source: Source, settings: EditSettings, scale: Double) throws -> CIRAWFilter {
         guard let f = CIRAWFilter(imageURL: source.url) else { throw RenderError.cannotDecode(source.url.lastPathComponent) }
         f.scaleFactor = Float(min(1, max(scale, 0.01)))
         f.extendedDynamicRangeAmount = 1
@@ -177,7 +177,10 @@ extension EditRenderer {
     ///
     /// The maps (local tone, masks, faces) are laid over the light sRGB-encoded, the guide:
     /// display-like contrast, as `upsample`'s edge test expects (linear light has almost none in
-    /// the shadows, so maps would bleed across dark edges). Kept as an intermediate when used.
+    /// the shadows, so maps would bleed across dark edges). It's the decode at the base exposure,
+    /// before Exposure and Dehaze: the edge tests (`upsample`'s luma sigma, `GuidedMask.eps`) are
+    /// absolute contrasts, so a guide that followed those sliders would move the masks' edges as
+    /// they're dragged. Kept as an intermediate when used.
     static func filmFinish(_ decoded: CIImage, settings s: EditSettings, analysis: EditAnalysis?,
                            masks: EditMasks?, keepGuide: Bool = false) -> (picture: CIImage, guide: CIImage) {
         var light = decoded
@@ -185,7 +188,9 @@ extension EditRenderer {
             light = dehaze(light, amount: s.dehaze, analysis: analysis)
         }
         let localTone = abs(s.highlights) > 0.001 || abs(s.shadows) > 0.001
-        var guide = light.applyingFilter("CILinearToSRGBToneCurve")
+        let fixed = abs(s.exposure) > 0.001
+            ? decoded.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: -s.exposure]) : decoded
+        var guide = fixed.applyingFilter("CILinearToSRGBToneCurve")
         if keepGuide || s.needsMasks || (localTone && analysis != nil) { guide = guide.insertingIntermediate() }
 
         let standard = StockLibrary.standard
@@ -339,11 +344,14 @@ extension EditRenderer {
         let masks: EditMasks
         let guide: CIImage
         let person: CIImage?
+        /// The scene maps' colour-guided upsampling, sharing the picture's part across regions.
+        let guided: GuidedMask?
 
         init(masks: EditMasks, guide: CIImage) {
             self.masks = masks
             self.guide = guide
             person = masks.people.map { EditRenderer.upsample($0.person, guide: guide) }
+            guided = masks.scene?.maps.values.first.flatMap { GuidedMask(guide: guide, gridWidth: $0.extent.width) }
         }
 
         func mask(_ region: MaskRegion) -> CIImage? {
@@ -356,7 +364,7 @@ extension EditRenderer {
                 return masks.subject.map { EditRenderer.upsample($0.subject, guide: guide).applyingFilter("CIColorInvert") }
             default:
                 guard let group = region.sceneGroup, let map = masks.scene?.maps[group] else { return nil }
-                let mask = EditRenderer.upsample(map, guide: guide)
+                let mask = guided?.refine(map) ?? EditRenderer.upsample(map, guide: guide)
                 guard let person else { return mask }
                 return mask.applyingFilter("CIMultiplyCompositing", parameters: [
                     kCIInputBackgroundImageKey: person.applyingFilter("CIColorInvert"),
@@ -368,6 +376,12 @@ extension EditRenderer {
     /// A region's mask at `guide`'s size (for Show Mask). Nil if the region wasn't found.
     public static func maskImage(_ region: MaskRegion, masks: EditMasks, guide: CIImage) -> CIImage? {
         MaskLayers(masks: masks, guide: guide).mask(region)
+    }
+
+    /// Several regions' masks, in order, sharing one set of layers. Regions not found are left out.
+    public static func maskImages(_ regions: [MaskRegion], masks: EditMasks, guide: CIImage) -> [(MaskRegion, CIImage)] {
+        let layers = MaskLayers(masks: masks, guide: guide)
+        return regions.compactMap { region in layers.mask(region).map { (region, $0) } }
     }
 
     /// Clarity, −1…1: local contrast at about 1% of the frame's long edge (so preview and output

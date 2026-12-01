@@ -139,7 +139,7 @@ Mask tints people white and skin warm. Masks kept at 1500 px so adjustments don'
 outlines. Known: hair close to skin colour (reddish) counts as skin.
 
 **Masks tab (Nov 29, 2026).** The People tab became **Masks**, with targets People, Sky, Greenery
-and Water. Scene targets come from a bundled Core ML scene model (SegFormer-B0, ADE20K) and get
+and Water. Scene targets come from a bundled Core ML scene model (then SegFormer-B0, since Dec 1 EfficientViT-Seg B2; ADE20K) and get
 Exposure/Contrast/Warmth/Saturation/Hue; the person mask is subtracted from each so the targets
 work together. Settings version 4 (with Noise). Details: [scene-masks-spike.md](scene-masks-spike.md).
 

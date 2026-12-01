@@ -2,17 +2,20 @@ import CoreGraphics
 import CoreImage
 import Foundation
 
-/// Where the sky, mountains, greenery, water, buildings and ground are, for the Masks tool.
+/// Where the scene model's regions (sky, mountains, greenery, flowers, water, buildings, walls,
+/// windows, ground, vehicles, animals) are, for the Masks tool.
 ///
-/// From the bundled scene model (`SceneSegmenter`, SegFormer-B0 on ADE20K), run on `EditMasks`'
-/// fixed decode. The model's maps are coarse (1/4 of its 768×512 input, so 192×128 for a 3:2
-/// photo) and are laid over the picture along its edges, with the people taken out
+/// From the bundled scene model (`SceneSegmenter`, EfficientViT-Seg B2 on ADE20K), run on
+/// `EditMasks`' fixed decode. The model's maps are coarse (1/8 of its 768×512 input, so 96×64
+/// for a 3:2 photo) and are laid over the picture along its edges, with the people taken out
 /// (`EditRenderer.maskImage`).
 public struct SceneMask: @unchecked Sendable {
     /// Soft maps (0…1, one-channel, row 0 at the top) at the model's grid size.
     public let maps: [SceneGroup: CIImage]
     /// Share of the picture each group covers.
     public let coverage: [SceneGroup: Double]
+    /// Share of the picture the model is fairly sure is the group (cells over 0.5).
+    public let confident: [SceneGroup: Double]
     /// Each group's tones, for its Contrast slider.
     public let tones: [SceneGroup: RegionTones]
     public let inferenceSeconds: Double
@@ -20,22 +23,32 @@ public struct SceneMask: @unchecked Sendable {
     /// Groups with less than this coverage count as absent: the model's small detections are
     /// mostly noise.
     public static let minimumCoverage = 0.01
+    /// Nor does a group the model is nowhere fairly sure of: a vague guess spread over a dark
+    /// stage backdrop (sky) or a portrait's bokeh (mountains, buildings). Small enough for a
+    /// room's windows.
+    public static let minimumConfident = 0.005
 
-    /// Whether the group was found. Mountains only count with sky in the picture: the model reads
-    /// a blurred background (a portrait's bokeh) as mountains, and real ones rarely fill a frame.
+    /// Whether the group was found. Mountains only count with sky in the picture: real ones
+    /// rarely fill a frame, and a blurred background is the model's likeliest mistake.
     public func has(_ group: SceneGroup) -> Bool {
         if group == .mountain, !has(.sky) { return false }
-        return (coverage[group] ?? 0) >= Self.minimumCoverage
+        return (coverage[group] ?? 0) >= Self.minimumCoverage && (confident[group] ?? 0) >= Self.minimumConfident
     }
 
-    /// Measures the Masks tool's groups (`MaskRegion.sceneGroups`) in an RGBA8 sRGB picture.
-    /// Throws if the model can't load.
-    public static func measure(_ image: CGImage) throws -> SceneMask? {
+    /// Measures the Masks tool's groups (`MaskRegion.sceneGroups`): the model runs on `image`
+    /// (`SceneModelInput`), each group's tones come from `picture` (the editor's fixed decode, the
+    /// same framing), both RGBA8 sRGB. Throws if the model can't load.
+    public static func measure(_ image: CGImage, tones picture: CGImage? = nil) throws -> SceneMask? {
+        #if DEBUG
+        SceneSegmenter.debugProbe(image)
+        #endif
         let result = try SceneSegmenter.shared().segment(image)
+        let image = picture ?? image
         guard let bytes = EditRenderer.rgba8Bytes(image) else { return nil }
         let row = image.bytesPerRow, gw = result.width, gh = result.height
         let coverage = result.coverage
         var maps: [SceneGroup: CIImage] = [:], tones: [SceneGroup: RegionTones] = [:]
+        var confident: [SceneGroup: Double] = [:]
         for group in MaskRegion.sceneGroups {
             guard let p = result.probabilities[group] else { continue }
             maps[group] = EditRenderer.lumaImage(p, width: gw, height: gh)
@@ -50,8 +63,9 @@ public struct SceneMask: @unchecked Sendable {
                 }
             }
             tones[group] = RegionTones(lumas: lumas, weights: [])
+            confident[group] = Double(lumas.count) / Double(max(p.count, 1))
         }
         return SceneMask(maps: maps, coverage: Dictionary(uniqueKeysWithValues: MaskRegion.sceneGroups.map { ($0, Double(coverage[$0] ?? 0)) }),
-                         tones: tones, inferenceSeconds: result.inferenceSeconds)
+                         confident: confident, tones: tones, inferenceSeconds: result.inferenceSeconds)
     }
 }
