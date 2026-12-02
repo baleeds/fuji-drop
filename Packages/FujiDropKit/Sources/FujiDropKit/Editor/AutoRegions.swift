@@ -10,6 +10,8 @@ import Foundation
 ///   fill enough of the frame (sky 9 of 10 at ≥ 10 %, mountains 4 of 5 at ≥ 20 %).
 public enum AutoRegionTuning {
     public static let faceSkin = 0.21, faceEyes = 0.30, faceTeeth = 0.38, faceLips = 0.06
+    /// Hair: the owner's pick (Dec 2), not from the edits (the slider came after them).
+    public static let faceHair = 0.30
     /// The Skin mask's colour: a touch warmer and richer.
     public static let skin = EditSettings.MaskAdjustments(warmth: 0.08, saturation: 0.04)
     public static let background = EditSettings.MaskAdjustments(exposure: -0.13, clarity: -0.07)
@@ -98,8 +100,9 @@ extension AutoAdjust {
         var s = s, notes: [String] = []
         if found.faces > 0 {
             (s.faceSkin, s.faceEyes, s.faceTeeth, s.faceLips) = (r.faceSkin, r.faceEyes, r.faceTeeth, r.faceLips)
+            s.faceHair = r.faceHair
             s[.skin] = r.skin
-            notes.append("faces (\(found.faces)): Face Enhance and skin warmth")
+            notes.append("faces (\(found.faces)): Face Enhance with hair, and skin warmth")
         }
         if found.portraitFaces > 0 {
             if found.subject {

@@ -634,7 +634,7 @@ Each ends with a gate, as in the film plan.
   the editor's masks (`EditMasks`, alongside its own solve; the Masks tool then reuses them) and
   sets the owner's recipe (medians of 31 edits) where the masks say it belongs. Which regions
   follow where the owner used them, which the masks predict almost exactly:
-  - **Faces** (Face Enhance skin 0.21, eyes 0.30, teeth 0.38, lips 0.06; Skin warmth +0.08,
+  - **Faces** (Face Enhance skin 0.21, eyes 0.30, teeth 0.38, lips 0.06, hair 0.30 (owner's pick, Dec 2); Skin warmth +0.08,
     saturation +0.04): on all 20 photos with faces found, none without. Face size (0.06–0.25 of
     the width) made no difference, so no scaling.
   - **Background** −0.13 EV, Clarity −0.07 with faces: the owner's newer portraits (7). The
