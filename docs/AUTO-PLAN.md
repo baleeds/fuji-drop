@@ -654,9 +654,8 @@ Each ends with a gate, as in the film plan.
     Dehaze +0.08 (the owner added it on 6 of their 10, +0.04 to +0.29) and Saturation +0.05
     (the owner's ask; their edits used Vibrance). The gate now counts global Dehaze and
     Saturation too: 95.0 → 46.3.
-  - Not yet: the global Dehaze the
-    regions judged on the corrected picture
-    (the recipe is constant); greenery, ground, buildings (one or two edits each).
+  - Not yet: the rest of the recipe judged on the corrected picture (only the sky is); greenery,
+    ground, buildings (one or two edits each).
 - **A6. Straighten**: horizon detection. Gate: the owner's four straightened frames within
   0.5°, and no change on the rest.
 - **A7. Stock urge and retune**: the A1 solver across every stock × sample measures the
