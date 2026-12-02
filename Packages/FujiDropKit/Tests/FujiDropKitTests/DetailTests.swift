@@ -132,7 +132,7 @@ final class DetailTests: XCTestCase {
 /// few crops (`build/detail-sheets/`). Needs FUJIDROP_SAMPLES=1.
 final class DetailSheetTests: XCTestCase {
     func testDetailSheets() throws {
-        let photos = ["DSCF0176", "DSCF3099", "DSCF2828", "DSCF1737"]
+        let photos = (ProcessInfo.processInfo.environment["DETAIL_PHOTOS"] ?? "DSCF0176,DSCF3099,DSCF2828,DSCF1737").split(separator: ",").map(String.init)
         let urls = AutoReference.rafs.filter { photos.contains($0.deletingPathExtension().lastPathComponent) }
         try XCTSkipIf(urls.isEmpty, "no samples (FUJIDROP_SAMPLES=1)")
         let folder = FilmPathProbeTests.repoRoot.appendingPathComponent("build/detail-sheets", isDirectory: true)
@@ -146,6 +146,9 @@ final class DetailSheetTests: XCTestCase {
             variant("clarity +50 unsharp") { s in s.unsharpClarity = true; for r in landscape { s[r].clarity = 0.5 } },
             variant("clarity +50 edge-aware") { s in for r in landscape { s[r].clarity = 0.5 } },
             variant("sky texture −60") { s in s[.sky].texture = -0.6 },
+            variant("everywhere texture −60, sharpening −60") { s in
+                for r in MaskRegion.allCases where r.sliders.contains(.texture) { (s[r].texture, s[r].sharpening) = (-0.6, -0.6) }
+            },
             variant("all three +50") { s in for r in landscape { (s[r].texture, s[r].clarity, s[r].sharpening) = (0.5, 0.5, 0.5) } },
         ]
         for url in urls {
@@ -182,5 +185,53 @@ final class DetailSheetTests: XCTestCase {
             }
         }
         print("Columns: " + variants.map(\.0).joined(separator: " | "))
+    }
+}
+
+/// How much noise each sample has after Apple's tuned noise reduction (`NoiseTuning`), by ISO:
+/// in the flattest 32 px blocks of three full-size crops, the spread of encoded luminance less
+/// its 3×3 mean. For per-region noise reduction's threshold. Needs FUJIDROP_SAMPLES=1.
+final class NoiseProbeTests: XCTestCase {
+    func testNoiseByISO() throws {
+        let urls = AutoReference.rafs.filter { $0.pathExtension.uppercased() == "RAF" }
+        try XCTSkipIf(urls.count < 2, "no samples (FUJIDROP_SAMPLES=1)")
+        let rows: [(String, Double, Double, Double)] = try AutoReference.eachPhoto(urls) { url in
+            let source = try EditRenderer.Source(url: url)
+            let s = EditSettings.unedited(source)
+            let image = try EditRenderer.render(source, settings: s)
+            let e = image.extent, side = 768.0
+            let encoded = image.applyingFilter("CILinearToSRGBToneCurve")
+            let residual = encoded.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0])
+            var blocks: [Float] = []
+            for (cx, cy) in [(0.5, 0.25), (0.3, 0.5), (0.7, 0.75)] {
+                let crop = CGRect(x: e.minX + e.width * cx - side / 2, y: e.minY + e.height * cy - side / 2, width: side, height: side).integral
+                let px = EditRenderer.rgbaFloats(residual, bounds: crop, colorSpace: nil)
+                let w = Int(crop.width)
+                func l(_ x: Int, _ y: Int) -> Float { px[(y * w + x) * 4 + 1] }
+                for by in stride(from: 1, to: w - 33, by: 32) {
+                    for bx in stride(from: 1, to: w - 33, by: 32) {
+                        var sum: Float = 0, sq: Float = 0, mean: Float = 0
+                        for y in by..<(by + 32) {
+                            for x in bx..<(bx + 32) {
+                                var m: Float = 0
+                                for dy in -1...1 { for dx in -1...1 { m += l(x + dx, y + dy) } }
+                                let r = l(x, y) - m / 9
+                                (sum, sq, mean) = (sum + r, sq + r * r, mean + l(x, y))
+                            }
+                        }
+                        let n: Float = 1024
+                        // Mid-tones only: clipped blocks have no noise to see.
+                        if mean / n > 0.15, mean / n < 0.9 { blocks.append((sq / n - (sum / n) * (sum / n)).squareRoot()) }
+                    }
+                }
+            }
+            blocks.sort()
+            let flat = blocks.isEmpty ? 0 : Double(blocks[blocks.count / 10])
+            // The residual of a 3×3 mean keeps √(8/9) of white noise's spread.
+            return (url.deletingPathExtension().lastPathComponent, source.iso ?? 0, s.exposure, flat / (8.0 / 9).squareRoot())
+        }
+        for r in rows.sorted(by: { $0.1 < $1.1 }) {
+            print(String(format: "%@ ISO %5.0f: noise σ %.4f (encoded luminance)", r.0, r.1, r.3))
+        }
     }
 }

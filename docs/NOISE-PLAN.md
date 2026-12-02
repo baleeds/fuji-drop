@@ -117,8 +117,21 @@ show plus what it has said about semantic rendering):
   `GuidedMask.radius` (8) therefore gives a window about half the size its comment says (left
   as is: the masks were tuned with it). Cached as intermediates, the encoded picture and its
   Sharpening blur came back swapped across renders, so they aren't cached.
-- **Not yet**: per-region noise reduction (step 4's other half), merged DNGs' tuning (step 5),
-  and Auto's recipe (step 6: from the owner's edits with the new sliders).
+- **Per-region noise reduction is negative Texture and Sharpening** (Dec 2): no slider of its
+  own. `NoiseProbeTests` measured the fine noise left after Apple's tuned NR on all 40 sample
+  RAFs (the flattest 32 px blocks, encoded luminance less its 3×3 mean): σ 0.0013–0.0064 at
+  every ISO from 200 to 2500 (the ISO 2500 frame, DSCF2440: 0.0019). The tuned NR holds fine
+  grain down; what's left at high ISO is coarser mottling, which the edge-aware Texture filter
+  smooths. On DSCF2440 at 2×, Texture −60 and Sharpening −60 clear the grain off the wall and
+  ceiling and leave the pillar's and the figure's edges sharp. Only one sample is over ISO
+  1000: recheck with the owner's night frames. Colour noise stays Apple's (whole-frame).
+- **Merged DNGs** carry the reference frame's ISO (DSCF3339.DNG: 400), so the noise limit
+  treats an N-frame merge as one frame and holds its detail back as hard; averaging N frames
+  takes the noise down by about √N. Needs the frame count written into the DNG (`DNGWriter`)
+  and read back. Apple sharpens nothing on a linear DNG, so a merge's only sharpening is the
+  masks' (a whole-frame start for DNGs is open).
+- **Not yet**: Auto's recipe (step 6: from the owner's edits with the new sliders; sky and
+  walls toward negative Texture as the ISO rises).
 
 **Open questions**
 
