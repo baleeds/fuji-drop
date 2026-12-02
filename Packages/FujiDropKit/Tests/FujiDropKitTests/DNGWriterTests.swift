@@ -57,6 +57,28 @@ final class DNGWriterTests: XCTestCase {
         return (mean(w / 8..<3 * w / 8), mean(5 * w / 8..<7 * w / 8))
     }
 
+    /// A merge's light goes into the DNG and comes back as a cleaner noise ISO.
+    func testAMergesLightComesBackForTheNoiseLimit() throws {
+        var merged = image(level: 0.18)
+        merged.light = 3.2
+        merged.properties = [kCGImagePropertyExifDictionary as String: [
+            kCGImagePropertyExifISOSpeedRatings as String: [3200],
+            kCGImagePropertyExifExposureTime as String: 0.01, kCGImagePropertyExifFNumber as String: 2.8,
+        ] as [String: Any]]
+        let dng = url("merged")
+        try DNGWriter.write(merged, to: dng, baselineExposure: 0, preview: nil)
+        let source = try EditRenderer.Source(url: dng)
+        XCTAssertEqual(source.mergedLight, 3.2, accuracy: 0.01)
+        XCTAssertEqual(source.iso, 3200)
+        XCTAssertEqual(source.noiseISO ?? 0, 1000, accuracy: 5)
+
+        let single = url("single")
+        try DNGWriter.write(image(level: 0.18), to: single, baselineExposure: 0, preview: nil)
+        XCTAssertEqual(try EditRenderer.Source(url: single).mergedLight, 1)
+        XCTAssertEqual(DNGWriter.mergedLight(software: "Lightroom"), 1)
+        XCTAssertEqual(DNGWriter.mergedLight(software: nil), 1)
+    }
+
     func testCoreImageReadsItAsANeutralRAW() throws {
         let dng = url("neutral")
         try DNGWriter.write(image(level: 0.18), to: dng, baselineExposure: 0, preview: nil)

@@ -168,8 +168,9 @@ public enum FrameMerger {
         let range = log2((usedLight.max() ?? 1) / (usedLight.min() ?? 1))
         report.append(String(format: "%d frames, %.2f frames of light on average (noise ÷ %.2f), +%.1f stops range",
                              used, average, average.squareRoot(), range))
-        let image = LinearImage(width: w, height: h, samples: .half(merged), crop: crop, wb: ref.wb, camXYZ: ref.camXYZ,
+        var image = LinearImage(width: w, height: h, samples: .half(merged), crop: crop, wb: ref.wb, camXYZ: ref.camXYZ,
                                 make: ref.make, model: ref.model, properties: ref.properties)
+        image.light = average
         return MergedImage(image: image, scale: scale, report: report, framesUsed: used, averageLight: average,
                            rangeStops: range)
     }

@@ -50,6 +50,11 @@ public enum EditRenderer {
         public let hasNoiseControls: Bool
         /// From EXIF, for the starting noise reduction (`NoiseTuning`).
         public let iso: Double?
+        /// A merged DNG's light in frames (`DNGWriter.mergedLight`; 1 for a single frame).
+        public let mergedLight: Double
+        /// The ISO a single frame with this one's noise would have: a merge of N frames of light
+        /// is about N times cleaner (its noise ÷ √N). For holding detail back (`DetailTuning`).
+        public var noiseISO: Double? { iso.map { $0 / mergedLight } }
         /// The exposure compensation the photographer dialled in (EXIF), stops; 0 if unknown.
         public let exposureCompensation: Double
 
@@ -65,6 +70,9 @@ public enum EditRenderer {
                 || f.isSharpnessSupported
             let exif = Exposure(contentsOf: url)
             iso = exif?.iso
+            let tiff = CGImageSourceCreateWithURL(url as CFURL, nil)
+                .flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [String: Any] }?[kCGImagePropertyTIFFDictionary as String] as? [String: Any]
+            mergedLight = DNGWriter.mergedLight(software: tiff?[kCGImagePropertyTIFFSoftware as String] as? String)
             exposureCompensation = exif?.bias ?? 0
         }
 

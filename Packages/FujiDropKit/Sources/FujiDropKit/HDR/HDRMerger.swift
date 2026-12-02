@@ -27,6 +27,9 @@ public struct LinearImage: @unchecked Sendable {
     public var model: String
     /// ImageIO properties of the source (reference) RAF, for EXIF.
     public var properties: [String: Any]
+    /// A merge's light behind each pixel, in reference frames (1: one frame): its noise is
+    /// the reference's ÷ √ of it. Written into the DNG (`DNGWriter`) for the editor's detail.
+    public var light: Float = 1
 
     public init(width: Int, height: Int, samples: Samples, crop: (x: Int, y: Int, width: Int, height: Int),
                 wb: [Float], camXYZ: [Float], make: String, model: String, properties: [String: Any]) {

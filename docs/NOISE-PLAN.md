@@ -125,11 +125,13 @@ show plus what it has said about semantic rendering):
   smooths. On DSCF2440 at 2×, Texture −60 and Sharpening −60 clear the grain off the wall and
   ceiling and leave the pillar's and the figure's edges sharp. Only one sample is over ISO
   1000: recheck with the owner's night frames. Colour noise stays Apple's (whole-frame).
-- **Merged DNGs** carry the reference frame's ISO (DSCF3339.DNG: 400), so the noise limit
-  treats an N-frame merge as one frame and holds its detail back as hard; averaging N frames
-  takes the noise down by about √N. Needs the frame count written into the DNG (`DNGWriter`)
-  and read back. Apple sharpens nothing on a linear DNG, so a merge's only sharpening is the
-  masks' (a whole-frame start for DNGs is open).
+- **Merged DNGs** (Dec 2): a merge writes its light behind each pixel, in frames
+  (`FrameMerger`'s average, its noise ÷ √ of it), into the DNG's Software tag ("Keepers (merge,
+  3.20 frames of light)"); the editor reads it back (`Source.mergedLight`) and the noise limit
+  uses the ISO divided by it (`Source.noiseISO`), so an ISO 3200 merge of 3.2 frames gets
+  detail as an ISO 1000 frame would. Merges saved before this read as one frame. Apple
+  sharpens nothing on a linear DNG, so a merge's only sharpening is the masks' (a whole-frame
+  start for DNGs is open).
 - **Not yet**: Auto's recipe (step 6: from the owner's edits with the new sliders; sky and
   walls toward negative Texture as the ISO rises).
 

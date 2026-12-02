@@ -44,6 +44,20 @@ public enum DNGWriter {
         case losslessJPEG
     }
 
+    /// The Software tag: "Keepers", and for a merge its light in frames ("Keepers (merge, 3.20
+    /// frames of light)"), which the editor reads back (`mergedLight`) to hold detail back less.
+    static func software(light: Float) -> String {
+        light > 1.01 ? String(format: "Keepers (merge, %.2f frames of light)", light) : "Keepers"
+    }
+
+    /// A merge's light in frames from its Software tag (1 for anything else).
+    public static func mergedLight(software: String?) -> Double {
+        guard let software, software.hasPrefix("Keepers (merge, "),
+              let number = software.dropFirst("Keepers (merge, ".count).split(separator: " ").first,
+              let light = Double(number), light >= 1 else { return 1 }
+        return light
+    }
+
     /// - Parameters:
     ///   - baselineExposure: stops a converter should add by default (BaselineExposure).
     ///   - compression: `.losslessJPEG` for integer images; half floats are stored uncompressed.
@@ -159,7 +173,7 @@ public enum DNGWriter {
         ifd0.long(278, [ph])
         ifd0.long(279, [UInt32(preview?.rgb.count ?? 0)])
         ifd0.short(284, [1])
-        ifd0.ascii(305, "Keepers")
+        ifd0.ascii(305, software(light: image.light))
         if let dateTime { ifd0.ascii(306, dateTime) }
         ifd0.add(50706, type: 1, count: 4, Data([1, 4, 0, 0])) // DNGVersion
         // DNGBackwardVersion: float data needs a 1.4 reader; 16-bit LinearRaw is fine at 1.1.
