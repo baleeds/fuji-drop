@@ -132,7 +132,7 @@ public struct PeopleMask: @unchecked Sendable {
         let request = VNGeneratePersonSegmentationRequest()
         request.qualityLevel = .accurate
         request.outputPixelFormat = kCVPixelFormatType_OneComponent8
-        try VNImageRequestHandler(cgImage: cg, options: [:]).perform([request] + also)
+        try VisionGate.perform([request] + also, on: VNImageRequestHandler(cgImage: cg, options: [:]))
         let w = cg.width, h = cg.height
         guard let buffer = request.results?.first?.pixelBuffer else { return [Float](repeating: 0, count: w * h) }
         let vision = CIImage(cvPixelBuffer: buffer)

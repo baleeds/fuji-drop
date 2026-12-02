@@ -27,7 +27,7 @@ public struct SubjectMask: @unchecked Sendable {
         let w = cg.width, h = cg.height, row = cg.bytesPerRow
         let request = VNGenerateForegroundInstanceMaskRequest()
         let handler = VNImageRequestHandler(cgImage: cg, options: [:])
-        try handler.perform([request])
+        try VisionGate.perform([request], on: handler)
         guard let observation = request.results?.first, !observation.allInstances.isEmpty else { return nil }
         let buffer = try observation.generateScaledMaskForImage(forInstances: observation.allInstances, from: handler)
         guard let values = Self.floats(buffer, width: w, height: h) else { return nil }

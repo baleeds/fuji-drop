@@ -110,7 +110,7 @@ public enum SceneClassifier {
     /// Vision's labels for `picture` and their confidence; nil if Vision failed.
     static func visionLabels(_ picture: CGImage) -> [String: Double]? {
         let request = VNClassifyImageRequest()
-        guard (try? VNImageRequestHandler(cgImage: picture).perform([request])) != nil else { return nil }
+        guard (try? VisionGate.perform([request], on: VNImageRequestHandler(cgImage: picture))) != nil else { return nil }
         return Dictionary((request.results ?? []).map { ($0.identifier, Double($0.confidence)) }) { a, _ in a }
     }
 }

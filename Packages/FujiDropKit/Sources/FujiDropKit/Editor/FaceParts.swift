@@ -99,7 +99,7 @@ public struct FaceParts: @unchecked Sendable {
     static func measure(_ cg: CGImage) throws -> FaceParts? {
         let w = cg.width, h = cg.height
         let request = VNDetectFaceRectanglesRequest()
-        try VNImageRequestHandler(cgImage: cg, options: [:]).perform([request])
+        try VisionGate.perform([request], on: VNImageRequestHandler(cgImage: cg, options: [:]))
         let found = (request.results ?? [])
             .filter { $0.boundingBox.width * Double(w) >= minFaceWidth }
             .sorted { $0.boundingBox.width > $1.boundingBox.width }
