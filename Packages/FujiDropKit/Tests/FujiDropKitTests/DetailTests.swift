@@ -347,3 +347,29 @@ final class AutoDetailSheetTests: XCTestCase {
         }
     }
 }
+
+/// Full-size JPEGs of Auto's edit (`build/detail-sheets/auto-full-*.jpg`), as a save would
+/// render them, for looking at whole. DETAIL_PHOTOS picks the photos. Needs FUJIDROP_SAMPLES=1.
+final class AutoFullSizeTests: XCTestCase {
+    func testAutoFullSize() throws {
+        let photos = (ProcessInfo.processInfo.environment["DETAIL_PHOTOS"]
+            ?? "DSCF0176,DSCF3099,DSCF1945,DSCF4840,DSCF0267,DSCF9535").split(separator: ",").map(String.init)
+        let urls = AutoReference.rafs.filter { photos.contains($0.deletingPathExtension().lastPathComponent) }
+        try XCTSkipIf(urls.isEmpty, "no samples (FUJIDROP_SAMPLES=1)")
+        let folder = FilmPathProbeTests.repoRoot.appendingPathComponent("build/detail-sheets", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // One at a time: each full-size render holds a few hundred MB.
+        for url in urls {
+            let name = url.deletingPathExtension().lastPathComponent
+            let source = try EditRenderer.Source(url: url)
+            let start = EditSettings.unedited(source)
+            let masks = try EditMasks.measure(source, baseExposure: start.baseExposure)
+            let auto = try AutoAdjust.solve(source, settings: start).withRegions(masks)
+            let image = try EditRenderer.render(source, settings: auto.settings, masks: masks)
+            let cg = try XCTUnwrap(EditRenderer.cgImage(image))
+            let out = folder.appendingPathComponent("auto-full-\(name).jpg")
+            try RAWRenderer.writeJPEG(cg, metadataFrom: url, to: out, quality: 0.92)
+            print("\(out.lastPathComponent): \(cg.width)×\(cg.height); " + auto.notes.joined(separator: "; "))
+        }
+    }
+}
