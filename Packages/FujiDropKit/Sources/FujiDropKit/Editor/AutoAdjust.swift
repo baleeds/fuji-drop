@@ -80,7 +80,10 @@ public enum AutoTuning {
         .golden: .init(warmth: 9, skinHeld: 0.5),
         .indoor: .init(skinHeld: 0.3),
         .beach: .init(skinCap: 10),
-        .overcast: .init(exposure: 0.25),
+        // Overcast (Dec 2): flat light has little range, so less shadow lift; the owner lifted
+        // less than Auto on all six (−4 to −20). The +0.25 EV it had came from two no-subject
+        // frames (the meter's weak spot, not the light); the portraits asked for nothing.
+        .overcast: .init(shadows: -0.10),
         .dusk: .init(exposure: -0.40, warmth: 5, skinHeld: 1),
         .night: .init(exposure: -0.85, highlights: -0.20),
         .fog: .init(exposure: 0.30),

@@ -443,7 +443,7 @@ what was kept:
 | --- | --- | --- |
 | Sun | +0.09; +4, +5, −4 | nothing. Sun's deep shadows already get more Highlights and Shadows from the dark-end lines; the owner's "sunny days need more" is that |
 | Shade | −0.02; +7, −8, −1 | nothing |
-| Overcast | +0.36; −7, −14, −3 | exposure +0.25 (the platform +0.71, the lake +0.02: thin) |
+| Overcast | +0.36; −7, −14, −3 | ~~exposure +0.25~~ → **Shadows −0.10, exposure 0** (Dec 2): the +0.25 came from two no-subject frames (the meter's weak spot); on all six overcast photos the owner lifted shadows less than Auto (−4 to −20). Overcast shadows error 11.8 → 3.7; all 33: shadows 9.0 → 7.7, exposure 0.25 unchanged |
 | Golden hour | +0.50; −3, −5, 0 | nothing (the +0.50 is the beach alone, +1.38: sun on faces, step 5) |
 | Dusk | −0.35; +1, −1, −6 | exposure −0.40 (one photo) |
 | Indoor | +0.20; +4, −3, 0 | nothing (the train +0.76, window light on the face; the dinner −0.36) |
