@@ -27,15 +27,42 @@ final class EditorModel: ObservableObject {
     enum Tool: String, CaseIterable, Identifiable {
         case stock = "Stock", light = "Light", color = "Color", masks = "Masks", detail = "Detail", crop = "Crop"
         var id: String { rawValue }
+
+        /// The edit values this tool sets.
+        var part: EditSettings.Part {
+            switch self {
+            case .stock: return .stock
+            case .light: return .light
+            case .color: return .color
+            case .masks: return .masks
+            case .detail: return .detail
+            case .crop: return .geometry
+            }
+        }
+
+        var systemImage: String {
+            switch self {
+            case .stock: return "film"
+            case .light: return "sun.max"
+            case .color: return "paintpalette"
+            case .masks: return "circle.dashed.inset.filled"
+            case .detail: return "triangle.lefthalf.filled"
+            case .crop: return "crop.rotate"
+            }
+        }
     }
 
     @Published private(set) var phase = Phase.loading
     @Published var settings = EditSettings() {
         didSet {
             guard settings != oldValue else { return }
+            let adjusted = Set(Tool.allCases.filter { settings.differs(in: $0.part, from: fresh) })
+            if adjusted != adjustedTools { adjustedTools = adjusted }
             pictureChanged()
         }
     }
+    /// The tools whose values differ from a new edit's (their dots in the tool bar).
+    @Published private(set) var adjustedTools: Set<Tool> = []
     @Published var tool = Tool.stock {
         didSet {
             guard tool != oldValue else { return }
@@ -43,6 +70,10 @@ final class EditorModel: ObservableObject {
             if tool == .stock { scheduleThumbnails() }
             // A slider torn down mid-drag may never report the drag's end.
             dragging = false
+            // The dropper belongs to Color: armed elsewhere, a tap to look closer would set
+            // white balance.
+            pickingNeutral = false
+            stopFlash()
             pictureChanged()
         }
     }
@@ -60,13 +91,51 @@ final class EditorModel: ObservableObject {
     @Published private(set) var masks = MasksState.unknown
     /// Which mask the Masks tool is adjusting.
     @Published var maskTarget = MaskTarget.people {
-        didSet { if maskTarget != oldValue, showMask { pictureChanged() } }
+        didSet { if maskTarget != oldValue, overlay != nil { overlayChanged() } }
     }
-    /// Tints what the selected mask will change (People: people white, skin warm).
-    @Published var showMask = false { didSet { if showMask != oldValue { pictureChanged() } } }
+    /// Tints what the selected mask will change (`MaskTarget.tint`), dimming the rest.
+    @Published var showMask = false {
+        didSet {
+            guard showMask != oldValue else { return }
+            stopFlash()
+            overlayChanged()
+        }
+    }
+    /// A mask chip just picked: its mask shows for a moment, so it's clear what it covers.
+    @Published private(set) var flashingMask = false { didSet { if flashingMask != oldValue { overlayChanged() } } }
+    private var flashTask: Task<Void, Never>?
+
+    /// A mask chip tapped: selects it and shows its mask for a moment (again, if it was
+    /// already selected).
+    func selectMask(_ target: MaskTarget) {
+        maskTarget = target
+        guard !showMask, tool == .masks, isAvailable(target) else { return }
+        flashTask?.cancel()
+        flashingMask = true
+        flashTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.2))
+            guard !Task.isCancelled else { return }
+            self?.flashingMask = false
+        }
+    }
+
+    private func stopFlash() {
+        flashTask?.cancel()
+        flashTask = nil
+        flashingMask = false
+    }
 
     /// The mask tint shown now, if any.
-    private var overlay: MaskTarget? { showMask && tool == .masks ? maskTarget : nil }
+    private var overlay: MaskTarget? { (showMask || flashingMask) && tool == .masks ? maskTarget : nil }
+    /// Whether the picture carries a mask tint (the sharp zoomed area, which has none, hides).
+    var showsMaskOverlay: Bool { overlay != nil }
+
+    /// The mask tint came or went: the picture is redrawn (the edit is the same, so the sharp
+    /// zoomed area stays, hidden while the tint shows).
+    private func overlayChanged() {
+        requestRender()
+        if overlay == nil, detail == nil { scheduleDetail() }
+    }
     /// Shows the photo before this edit (press and hold the picture).
     @Published var showingOriginal = false { didSet { if showingOriginal != oldValue { pictureChanged() } } }
     /// A full-resolution rendering of the zoomed-in area, drawn over the preview.
@@ -79,7 +148,55 @@ final class EditorModel: ObservableObject {
     }
     /// White-balance dropper armed: the next tap on the picture sets white balance.
     @Published var pickingNeutral = false
-    @Published private(set) var message: String?
+
+    /// A line over the top of the picture.
+    struct Message: Equatable {
+        enum Kind {
+            /// Work under way ("Setting white balance…"): stays until it's replaced.
+            case progress
+            /// Something worth knowing: fades after a few seconds, or on a tap.
+            case note
+            /// Something went wrong: stays until tapped.
+            case error
+        }
+        /// What it's about, for clearing it when that's done, without clearing something
+        /// else said since.
+        enum Topic { case whiteBalance, importStock }
+        let text: String
+        let kind: Kind
+        var topic: Topic?
+    }
+    @Published private(set) var message: Message?
+    private var messageTimer: Task<Void, Never>?
+
+    /// Shows `text` over the picture. Notes fade on their own, after time to read them.
+    private func say(_ text: String, _ kind: Message.Kind = .note, about topic: Message.Topic? = nil) {
+        messageTimer?.cancel()
+        message = Message(text: text, kind: kind, topic: topic)
+        guard kind == .note else { return }
+        // About three words a second, never under four seconds.
+        let seconds = max(4, Double(text.split(separator: " ").count) / 3)
+        messageTimer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            self?.message = nil
+        }
+    }
+
+    private func clearMessage() {
+        messageTimer?.cancel()
+        message = nil
+    }
+
+    /// Clears the message if it's (still) about `topic`.
+    private func clearMessage(about topic: Message.Topic) {
+        if message?.topic == topic { clearMessage() }
+    }
+
+    /// A tap on the message: hides it, unless it's work still under way.
+    func dismissMessage() {
+        if message?.kind != .progress { clearMessage() }
+    }
     /// What saving is doing now, and since when, for the saving overlay.
     @Published private(set) var saveStage: (text: String, since: Date)?
 
@@ -89,6 +206,9 @@ final class EditorModel: ObservableObject {
     private var session: PhotoEditor.Session?
     /// Settings when opened, for Cancel's "discard changes?" and Reset.
     private(set) var opened = EditSettings()
+    /// A new edit of this photo (`EditSettings.cleared` at its base exposure, tuned noise
+    /// reduction): what Reset goes back to, and what the tool bar's dots compare with.
+    private var fresh = EditSettings()
     private let folder: URL
 
     /// A slider is being dragged: approximate decode changes instead of decoding.
@@ -133,7 +253,6 @@ final class EditorModel: ObservableObject {
                 }
             }.get()
             self.source = source
-            cropPortrait = source.size.height > source.size.width
             var start = session.settings ?? .unedited(source)
             var notes: [String] = []
             if session.hasOtherEdit { notes.append("Edited in Photos: saving replaces that edit.") }
@@ -155,11 +274,13 @@ final class EditorModel: ObservableObject {
                 notes.append("This edit was made on a burst stack, which Keepers no longer keeps: white balance and noise start again from the single photo.")
             }
             opened = start
+            fresh = start.cleared
+            fresh.noise = source.tunedNoise
             wasEdited = session.settings != nil || session.hasOtherEdit || session.hasNewerEdit
-            message = notes.isEmpty ? nil : notes.joined(separator: " ")
-            aspect = Self.aspect(of: start.crop, imageSize: source.size, portrait: &cropPortrait)
+            if !notes.isEmpty { say(notes.joined(separator: " ")) }
             phase = .ready
             settings = start
+            syncAspect()
             if start.needsMasks { findMasks() }
             requestRender()
         } catch {
@@ -180,30 +301,58 @@ final class EditorModel: ObservableObject {
 
     /// Every slider back to its start (brightness match, tuned noise reduction).
     func reset() {
-        var s = opened.cleared
-        s.noise = tunedNoise
-        settings = s
+        settings = fresh
+        syncAspect()
     }
 
-    func undoChanges() { settings = opened }
+    func undoChanges() {
+        settings = opened
+        syncAspect()
+    }
+
+    /// Whether the tool's Reset would change anything (Masks: the selected mask).
+    var canReset: Bool {
+        tool == .masks ? resettingSelectedMask(settings) != settings : adjustedTools.contains(tool)
+    }
+
+    /// The tool's Reset button: its values back to a new edit's; Masks, the selected mask's only.
+    func resetTool() {
+        if tool == .masks {
+            settings = resettingSelectedMask(settings)
+        } else {
+            settings.copy(tool.part, from: fresh)
+        }
+        if tool == .crop { syncAspect() }
+    }
+
+    /// `s` with the selected mask's regions (and for People, Face Enhance) as a new edit has them.
+    private func resettingSelectedMask(_ s: EditSettings) -> EditSettings {
+        var s = s
+        for region in maskTarget.regions { s[region] = fresh[region] }
+        if maskTarget == .people {
+            (s.faceSkin, s.faceEyes, s.faceTeeth, s.faceLips, s.faceHair) =
+                (fresh.faceSkin, fresh.faceEyes, fresh.faceTeeth, fresh.faceLips, fresh.faceHair)
+        }
+        return s
+    }
 
     /// A tap on the picture with the dropper armed. `point` is normalized in the shown image.
     func pickNeutral(at point: CGPoint) {
         pickingNeutral = false
         guard let source else { return }
-        // The shown image is straightened (and cropped unless the crop tool is open); map back
+        // The shown image is straightened, rotated (and cropped unless the crop tool is open): map back
         // to the decoded image.
         let decodedPoint = EditRenderer.decodedPoint(point, settings: settings, size: source.size, cropShown: tool != .crop)
         let current = settings
-        message = "Setting white balance…"
+        say("Setting white balance…", .progress, about: .whiteBalance)
         Task {
             let wb = await Background.raw { EditRenderer.neutralWhiteBalance(source, at: decodedPoint, settings: current) }
             if let wb {
                 settings.temperature = wb.temperature
                 settings.tint = wb.tint
-                message = nil
+                clearMessage(about: .whiteBalance)
             } else {
-                message = "Too dark or too bright there. Tap something light grey or white."
+                say("Too dark or too bright there. Tap something light grey or white.", about: .whiteBalance)
             }
         }
     }
@@ -288,7 +437,7 @@ final class EditorModel: ObservableObject {
                 autoUndo = (before, result.settings)
                 log(String(format: "Edit %@: Auto in %.2f s: %@", name, seconds, result.notes.joined(separator: "; ")))
             case .failure(let error):
-                message = "Auto didn't work on this photo."
+                say("Auto didn't work on this photo.", .error)
                 log("Edit \(name): Auto failed: \(error.localizedDescription)")
             }
         }
@@ -310,11 +459,11 @@ final class EditorModel: ObservableObject {
         do {
             let ref = try CustomLooks.shared.importCube(from: url)
             customLooksChanged()
-            message = nil
+            clearMessage(about: .importStock)
             log("Imported look \(ref.name) (\(ref.id))")
             return ref
         } catch {
-            message = "Couldn't import \(url.lastPathComponent): \(error.localizedDescription)"
+            say("Couldn't import \(url.lastPathComponent): \(error.localizedDescription)", .error, about: .importStock)
             return nil
         }
     }
@@ -381,24 +530,48 @@ final class EditorModel: ObservableObject {
 
     // MARK: Crop
 
-    @Published var aspect = CropAspect.free
+    /// The crop's aspect: Original (the photo's own) until another is picked.
+    @Published var aspect = CropAspect.original
     /// Fixed aspects run portrait (taller than wide) when true.
     @Published var cropPortrait = false
 
-    /// Picks an aspect and fits the largest crop of it, centred, in the picture.
+    /// Picks an aspect and fits the largest crop of it, centred, in the picture as it shows.
     func setAspect(_ a: CropAspect) {
         aspect = a
-        guard let size = source?.size, let ratio = cropRatio(a, imageSize: size) else { return }
+        guard let source else { return }
+        let size = settings.orientedSize(source.size)
+        guard let ratio = cropRatio(a, imageSize: size) else { return }
         // Normalized width / height that gives `ratio` in pixels.
         let n = ratio * Double(size.height / size.width)
         let (w, h) = n >= 1 ? (1.0, 1 / n) : (n, 1.0)
-        settings.crop = EditSettings.Crop(x: (1 - w) / 2, y: (1 - h) / 2, width: w, height: h)
+        settings.shownCrop = EditSettings.Crop(x: (1 - w) / 2, y: (1 - h) / 2, width: w, height: h)
     }
 
-    /// The aspect a saved crop was made at (within rounding), setting `portrait` to match;
-    /// free if none fits.
+    /// A quarter turn anticlockwise. The crop turns with the picture, so a fixed aspect swaps
+    /// between portrait and landscape.
+    func rotateLeft() {
+        settings.rotateLeft()
+        if aspect.ratio != nil, aspect != .square { cropPortrait.toggle() }
+    }
+
+    /// Flips the picture left to right as it shows.
+    func mirror() { settings.mirrorShown() }
+
+    /// `aspect` and `cropPortrait` worked out from the crop: on opening, and whenever the crop
+    /// or rotation is replaced at once (Reset, Undo Changes), so a locked aspect never runs
+    /// against the crop it locks.
+    private func syncAspect() {
+        guard let source else { return }
+        // Aspects are of the picture as it shows (on its side when rotated).
+        let shown = settings.orientedSize(source.size)
+        cropPortrait = shown.height > shown.width
+        aspect = Self.aspect(of: settings.shownCrop, imageSize: shown, portrait: &cropPortrait)
+    }
+
+    /// The aspect a crop was made at (within rounding), setting `portrait` to match: Original
+    /// for no crop, free if none fits.
     private static func aspect(of crop: EditSettings.Crop, imageSize: CGSize, portrait: inout Bool) -> CropAspect {
-        guard !crop.isFull, imageSize.width > 0, imageSize.height > 0, crop.width > 0, crop.height > 0 else { return .free }
+        guard imageSize.width > 0, imageSize.height > 0, crop.width > 0, crop.height > 0 else { return .original }
         let ratio = crop.width * imageSize.width / (crop.height * imageSize.height)
         func near(_ a: Double, _ b: Double) -> Bool { abs(a / b - 1) < 0.01 }
         if near(ratio, imageSize.width / imageSize.height) { return .original }
@@ -548,8 +721,7 @@ final class EditorModel: ObservableObject {
                                                  region: CGRect, analysis: EditAnalysis?, masks: EditMasks?,
                                                  scopeZoom: Double)
         -> (image: CGImage, rect: CGRect, traces: (CGImage?, CGImage?)?)? {
-        let c = s.crop.clamped
-        let full = CGSize(width: source.size.width * c.width, height: source.size.height * c.height)
+        let full = s.finishedSize(of: source.size)
         let regionLong = max(region.width * full.width, region.height * full.height)
         let scale = min(1, 1600 / max(regionLong, 1))
         guard let finished = try? EditRenderer.render(source, settings: s, scale: scale, analysis: analysis, masks: masks)
@@ -642,7 +814,7 @@ final class EditorModel: ObservableObject {
         } catch {
             log("Edit \(name): save failed at \(saveStage?.text ?? "?"): \(error.localizedDescription)")
             phase = .ready
-            message = "Couldn't save: \(error.localizedDescription)"
+            say("Couldn't save: \(error.localizedDescription)", .error)
             return false
         }
     }
@@ -654,7 +826,7 @@ final class EditorModel: ObservableObject {
             try await PhotoEditor.revert(session)
             return true
         } catch {
-            message = "Couldn't revert: \(error.localizedDescription)"
+            say("Couldn't revert: \(error.localizedDescription)", .error)
             return false
         }
     }
@@ -708,14 +880,16 @@ private final class DecodeCache: @unchecked Sendable {
     private var decodedWith: EditSettings?
     /// Measured from `decoded` when first needed.
     private var analysis: EditAnalysis?
-    /// The last picture, reused when only the scope region or zoom changed (panning, zooming).
-    /// What a picture depends on besides the decode.
+    /// What a picture depends on besides the decode. A picture with the same key is reused when
+    /// only the scope region or zoom changed (panning, zooming).
     private struct Key: Equatable {
         let settings: EditSettings
         let overlay: MaskTarget?
         let hasMasks: Bool
     }
-    private var last: (key: Key, image: CGImage, measured: CIImage)?
+    /// The last two pictures, newest first: with and without a mask tint, so a tint that comes
+    /// and goes (a mask chip's flash) costs one render, not two.
+    private var recent: [(key: Key, image: CGImage, measured: CIImage)] = []
     private let lock = NSLock()
 
     func render(_ source: EditRenderer.Source, settings s: EditSettings, allowDecode: Bool, scopeZoom: Double,
@@ -732,14 +906,14 @@ private final class DecodeCache: @unchecked Sendable {
             decoded = CIImage(cgImage: cg)
             decodedWith = s
             analysis = nil
-            last = nil
+            recent = []
         }
         guard let decoded, let decodedWith else { return nil }
 
         let picture: (image: CGImage, measured: CIImage)
         let key = Key(settings: s, overlay: overlay, hasMasks: masks != nil)
-        if let last, last.key == key {
-            picture = (last.image, last.measured)
+        if let hit = recent.first(where: { $0.key == key }) {
+            picture = (hit.image, hit.measured)
         } else {
             if analysis == nil, EditAnalysis.isNeeded(for: s) {
                 analysis = EditAnalysis.analyze(decoded: decoded, settings: decodedWith)
@@ -757,7 +931,7 @@ private final class DecodeCache: @unchecked Sendable {
             // Scopes read the rendered picture, not a second pass through the chain, unless it
             // carries the mask tint.
             picture = (image, overlay != nil ? finished : CIImage(cgImage: image))
-            last = (key, picture.image, picture.measured)
+            recent = [(key, picture.image, picture.measured)] + recent.prefix(1)
         }
 
         // Scopes of what's on screen only, drawn here rather than on the main actor.
@@ -816,39 +990,56 @@ enum MaskTarget: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Show Mask: each region's mask tinted, straight over the picture before geometry; People
-    /// adds each face's parts on top.
+    /// Show Mask: everything outside the target's masks dimmed, so what it covers stands out
+    /// whatever its colour; each region's mask tinted over that, straight over the picture
+    /// before geometry. People adds each face's parts on top.
     func tint(_ masks: EditMasks, guide: CIImage) -> CIImage? {
-        var layers = EditRenderer.maskImages(regions, masks: masks, guide: guide).map { region, mask -> CIImage in
+        let found = EditRenderer.maskImages(regions, masks: masks, guide: guide)
+        let extent = guide.extent
+        var layers = found.map { region, mask -> CIImage in
             let c = region.tint
             return EditRenderer.maskOverlay(mask, red: c.red, green: c.green, blue: c.blue, alpha: c.alpha)
         }
-        if self == .people, let faces = masks.faces?.overlay(over: guide.extent) { layers.append(faces) }
-        return layers.reduce(CIImage?.none) { below, tint in below.map { tint.composited(over: $0) } ?? tint }
+        // People can have faces with no person or skin mask: their parts still show (undimmed).
+        if self == .people, let faces = masks.faces?.overlay(over: extent) { layers.append(faces) }
+        var below: CIImage?
+        if let first = found.first?.1 {
+            let union = found.dropFirst().reduce(first) {
+                $0.applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: $1.1])
+            }
+            .composited(over: CIImage(color: .black).cropped(to: extent))
+            // Black at `outsideDim` where the masks are empty, clear where they're full.
+            below = EditRenderer.maskOverlay(union.applyingFilter("CIColorInvert"), red: 0, green: 0, blue: 0,
+                                             alpha: Self.outsideDim).cropped(to: extent)
+        }
+        return layers.reduce(below) { below, layer in below.map { layer.composited(over: $0) } ?? layer }
     }
+
+    /// How dark Show Mask makes the picture outside the mask.
+    static let outsideDim = 0.6
 }
 
 extension MaskRegion {
-    /// Show Mask colour: people white, skin warm, the subject yellow, the background violet, sky
-    /// blue, mountains purple, greenery green, flowers pink, water cyan, buildings red, walls
-    /// amber, windows white-blue, ground brown, vehicles orange, animals mint.
+    /// Show Mask colour: saturated, and far from what the region usually holds, so it shows
+    /// against it (greenery magenta, sky and water orange, ground and buildings cyan). People
+    /// are yellow with their skin blue, so the two read apart.
     var tint: (red: Double, green: Double, blue: Double, alpha: Double) {
         switch self {
-        case .person: return (1, 1, 1, 0.45)
-        case .skin: return (1, 0.45, 0.1, 0.55)
-        case .subject: return (1, 0.9, 0.2, 0.55)
-        case .background: return (0.55, 0.4, 1, 0.55)
-        case .sky: return (0.3, 0.6, 1, 0.6)
-        case .mountains: return (0.7, 0.45, 1, 0.6)
-        case .greenery: return (0.3, 1, 0.3, 0.6)
-        case .water: return (0.1, 0.9, 0.9, 0.6)
-        case .buildings: return (1, 0.3, 0.3, 0.6)
-        case .ground: return (0.85, 0.6, 0.3, 0.6)
-        case .flowers: return (1, 0.35, 0.8, 0.6)
-        case .walls: return (1, 0.8, 0.25, 0.55)
-        case .windows: return (0.85, 0.95, 1, 0.65)
-        case .vehicles: return (1, 0.5, 0, 0.6)
-        case .animals: return (0.55, 1, 0.8, 0.6)
+        case .person: return (1, 0.85, 0.1, 0.5)
+        case .skin: return (0.25, 0.5, 1, 0.55)
+        case .subject: return (1, 0.25, 0.4, 0.5)
+        case .background: return (0.25, 0.55, 1, 0.5)
+        case .sky: return (1, 0.5, 0.05, 0.55)
+        case .mountains: return (1, 0.85, 0.1, 0.5)
+        case .greenery: return (1, 0.15, 0.75, 0.55)
+        case .flowers: return (0.15, 1, 0.45, 0.5)
+        case .water: return (1, 0.45, 0.05, 0.55)
+        case .buildings: return (0.1, 0.9, 1, 0.5)
+        case .walls: return (0.35, 0.45, 1, 0.55)
+        case .windows: return (1, 0.25, 0.25, 0.55)
+        case .ground: return (0.1, 0.85, 1, 0.5)
+        case .vehicles: return (0.65, 1, 0.1, 0.5)
+        case .animals: return (1, 0.2, 0.9, 0.5)
         }
     }
 }

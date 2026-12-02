@@ -11,7 +11,8 @@ struct ScopesPanel: View {
                 .aspectRatio(1, contentMode: .fit)
                 .onTapGesture { model.scopeZoom = model.scopeZoom == 1 ? 2 : 1 }
                 .accessibilityLabel("Vectorscope")
-                .accessibilityHint("Double-tap to zoom")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint("Switches between normal and 2× zoom")
             Waveform(trace: model.waveformTrace)
                 .accessibilityLabel("Luma waveform")
         }

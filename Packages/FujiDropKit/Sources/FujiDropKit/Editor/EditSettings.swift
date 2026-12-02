@@ -49,8 +49,13 @@ import Foundation
 ///   (`EditDetail.swift`); Face Enhance's hair (`faceHair`). Edits from 12 and earlier keep the plain unsharp-mask Clarity
 ///   (`unsharpClarity`), so they render as they did. Bumped so version-12 apps, which would drop
 ///   Texture and Sharpening, leave these edits alone.
+/// - 14: quarter turns and a mirror after the crop (`rotation`, `mirrored`). Only edits that
+///   use them are saved as 14 (`encoded`), so version-13 apps, which would drop them, leave
+///   those alone and still open the rest; earlier edits open as they are.
 public struct EditSettings: Codable, Equatable, Sendable {
-    public static let currentVersion = 13
+    public static let currentVersion = 14
+    /// The first version with quarter turns and a mirror; edits without them save as the one before.
+    static let orientationVersion = 14
     /// The first version whose Local shares follow the sliders when not stored.
     static let localFollowsVersion = 12
     /// The first version whose masks' Clarity is edge-aware (`EditDetail.swift`).
@@ -318,7 +323,71 @@ public struct EditSettings: Codable, Equatable, Sendable {
 
     /// Degrees, −45…45; positive turns the picture counter-clockwise.
     public var straighten: Double = 0
+    /// In the straightened picture, before `mirrored` and `rotation` (`shownCrop` is the same
+    /// rectangle in the finished picture).
     public var crop: Crop = .full
+    /// Quarter turns clockwise, 0…3, after the crop (and after `mirrored`).
+    public var rotation: Int = 0 { didSet { rotation = (rotation % 4 + 4) % 4 } }
+    /// Flipped left to right after the crop, before `rotation`.
+    public var mirrored = false
+
+    /// Straighten as it turns the finished picture (positive anticlockwise): the mirror comes
+    /// after the straighten, so mirrored, the stored angle turns it the other way.
+    public var shownStraighten: Double {
+        get { mirrored ? -straighten : straighten }
+        set { straighten = mirrored ? -newValue : newValue }
+    }
+
+    /// Whether the finished picture is turned on its side (its width and height swap).
+    public var turnsSideways: Bool { rotation % 2 == 1 }
+
+    /// A size in the straightened picture as the finished picture has it.
+    public func orientedSize(_ size: CGSize) -> CGSize {
+        turnsSideways ? CGSize(width: size.height, height: size.width) : size
+    }
+
+    /// The finished picture's size (as `EditRenderer.geometry` makes it) from the decoded one's.
+    public func finishedSize(of size: CGSize) -> CGSize {
+        let c = crop.clamped
+        return orientedSize(CGSize(width: size.width * c.width, height: size.height * c.height))
+    }
+
+    /// A normalized point (top-left origin) in the cropped picture, where it lands after
+    /// `mirrored` and `rotation`.
+    public func orientedPoint(_ p: CGPoint) -> CGPoint {
+        var p = mirrored ? CGPoint(x: 1 - p.x, y: p.y) : p
+        for _ in 0..<rotation { p = CGPoint(x: 1 - p.y, y: p.x) }
+        return p
+    }
+
+    /// `orientedPoint` undone: a point in the finished picture, in the cropped one.
+    public func unorientedPoint(_ p: CGPoint) -> CGPoint {
+        var p = p
+        for _ in 0..<rotation { p = CGPoint(x: p.y, y: 1 - p.x) }
+        return mirrored ? CGPoint(x: 1 - p.x, y: p.y) : p
+    }
+
+    /// The crop as it shows in the finished picture's orientation, for drawing and dragging the
+    /// crop frame; set, it's turned back.
+    public var shownCrop: Crop {
+        get { Self.mapped(crop, orientedPoint) }
+        set { crop = Self.mapped(newValue, unorientedPoint) }
+    }
+
+    private static func mapped(_ c: Crop, _ f: (CGPoint) -> CGPoint) -> Crop {
+        let a = f(CGPoint(x: c.x, y: c.y)), b = f(CGPoint(x: c.x + c.width, y: c.y + c.height))
+        return Crop(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
+    }
+
+    /// Turns the finished picture a quarter turn anticlockwise.
+    public mutating func rotateLeft() { rotation = (rotation + 3) % 4 }
+
+    /// Flips the finished picture left to right as it shows (on its side, that's top to
+    /// bottom of the cropped picture: a mirror and a half turn).
+    public mutating func mirrorShown() {
+        mirrored.toggle()
+        if turnsSideways { rotation = (rotation + 2) % 4 }
+    }
 
     /// Nil: Apple's defaults (edits from version 1; DNGs, which Core Image renders without
     /// noise reduction or sharpening).
@@ -342,12 +411,47 @@ public struct EditSettings: Codable, Equatable, Sendable {
         return s
     }
 
-    /// What Before (press and hold) shows: no edits (`cleared`) but the crop and straighten, so
-    /// only the look and light change.
+    /// What Before (press and hold) shows: no edits (`cleared`) but the crop, straighten,
+    /// rotation and mirror, so only the look and light change.
     public var before: EditSettings {
         var s = cleared
-        (s.crop, s.straighten) = (crop, straighten)
+        s.copy(.geometry, from: self)
         return s
+    }
+
+    /// The values each editor tool sets, for resetting one tool or asking whether it changed
+    /// anything. Not the base exposure, nor the stored Local shares and Clarity flag older
+    /// edits carry (they follow their sliders, and at zero do nothing).
+    public enum Part: CaseIterable, Sendable {
+        case stock, light, color, masks, detail, geometry
+    }
+
+    /// Sets one part's values to `other`'s (with `other` a start, that part's reset).
+    public mutating func copy(_ part: Part, from o: EditSettings) {
+        switch part {
+        case .stock:
+            (stock, stockAmount, look, lookAmount) = (o.stock, o.stockAmount, o.look, o.lookAmount)
+            (halation, vignette, grain, grainSize) = (o.halation, o.vignette, o.grain, o.grainSize)
+        case .light:
+            (exposure, contrast, highlights, shadows) = (o.exposure, o.contrast, o.highlights, o.shadows)
+            (whites, blacks, dehaze) = (o.whites, o.blacks, o.dehaze)
+        case .color:
+            (temperature, tint, vibrance, saturation) = (o.temperature, o.tint, o.vibrance, o.saturation)
+        case .masks:
+            for region in MaskRegion.allCases { self[region] = o[region] }
+            (faceSkin, faceEyes, faceTeeth, faceLips, faceHair) = (o.faceSkin, o.faceEyes, o.faceTeeth, o.faceLips, o.faceHair)
+        case .detail:
+            (texture, clarity, sharpening, noise) = (o.texture, o.clarity, o.sharpening, o.noise)
+        case .geometry:
+            (crop, straighten, rotation, mirrored) = (o.crop, o.straighten, o.rotation, o.mirrored)
+        }
+    }
+
+    /// Whether this edit's values for `part` differ from `other`'s.
+    public func differs(in part: Part, from other: EditSettings) -> Bool {
+        var s = self
+        s.copy(part, from: other)
+        return s != self
     }
 
     /// Decoded from a version-8 or earlier edit: its base exposure was matched to the camera's
@@ -373,6 +477,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         case version, baseExposure, exposure, temperature, tint, highlights, shadows, whites, blacks
         case shadowsLocal, highlightsLocal, contrast, unsharpClarity
         case saturation, vibrance, look, lookAmount, grain, grainSize, halation, vignette, straighten, crop, dehaze
+        case rotation, mirrored
         case peopleExposure, peopleContrast, skinWarmth, skinSaturation, skinHue
         case sky, mountains, greenery, water, buildings, ground, subject, background
         case flowers, walls, windows, vehicles, animals
@@ -412,6 +517,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
         vignette = try c.decodeIfPresent(Double.self, forKey: .vignette) ?? 0
         straighten = try c.decodeIfPresent(Double.self, forKey: .straighten) ?? 0
         crop = try c.decodeIfPresent(Crop.self, forKey: .crop) ?? .full
+        rotation = ((try c.decodeIfPresent(Int.self, forKey: .rotation) ?? 0) % 4 + 4) % 4
+        mirrored = try c.decodeIfPresent(Bool.self, forKey: .mirrored) ?? false
         dehaze = try c.decodeIfPresent(Double.self, forKey: .dehaze) ?? 0
         peopleExposure = try c.decodeIfPresent(Double.self, forKey: .peopleExposure) ?? 0
         peopleContrast = try c.decodeIfPresent(Double.self, forKey: .peopleContrast) ?? 0
@@ -452,7 +559,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// JSON for the Photos adjustment data.
     public func encoded() throws -> Data {
         var s = self
-        s.version = Self.currentVersion
+        // The oldest version that renders this edit as it is, so older apps open what they can.
+        s.version = rotation == 0 && !mirrored ? Self.orientationVersion - 1 : Self.currentVersion
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         return try encoder.encode(s)
