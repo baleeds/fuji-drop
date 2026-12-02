@@ -243,23 +243,25 @@ final class EditorModel: ObservableObject {
         autoRunning = true
         // The Masks tool's subject, if it has found it, so Vision doesn't run again. Otherwise the
         // masks (for the regions, A5) are found alongside the solve, which measures its own
-        // subject meanwhile rather than wait for them.
+        // subject meanwhile rather than wait for them. The solve decodes only a preview-sized
+        // RAW, so it runs on the concurrent queue: on the one-at-a-time RAW queue it would wait
+        // behind the masks (and thumbnails) it's meant to run beside.
         let before = settings, name = self.name, subject = masks.masks?.subject
         let finding = masksFound()
-        autoStage = "Starting"
+        autoStage = "Starting"  // until the solve's first stage, a moment
         // Stages arrive from Auto's thread; only while it's still running.
         let progress: AutoAdjust.Progress = { stage in
             Task { @MainActor [weak self] in if self?.autoRunning == true { self?.autoStage = stage } }
         }
         Task {
             let t0 = Date()
-            let solved = await Background.raw {
+            let solved = await Background.decode {
                 Result { try AutoAdjust.solve(source, settings: before, subject: subject, progress: progress) }
             }
-            if case .finding = masks { autoStage = "Finding people, sky and the scene" }
+            if case .finding = masks { autoStage = "Finding masks" }
             let found = await finding?.value
-            // The regions measure the sky in Auto's picture: a render, kept off the main thread.
-            let result = await Background.raw {
+            // The regions measure the sky in Auto's picture: a small render, kept off the main thread.
+            let result = await Background.decode {
                 solved.map { r in found.map { r.withRegions($0, progress: progress) } ?? r }
             }
             autoRunning = false
