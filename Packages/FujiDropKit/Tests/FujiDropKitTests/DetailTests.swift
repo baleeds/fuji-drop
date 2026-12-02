@@ -34,7 +34,6 @@ final class DetailTests: XCTestCase {
     /// The Detail tool's Texture acts on the whole frame through the render, less on a noisy one.
     func testWholeFrameTextureInTheRender() throws {
         let picture = ridge(width: 604)
-        func swing(_ image: CIImage) -> Float { let r = row(image)[40..<200]; return r.max()! - r.min()! }
         var s = EditSettings()
         let plain = swing(EditRenderer.finish(picture, settings: s))
         s.texture = 1
@@ -55,7 +54,7 @@ final class DetailTests: XCTestCase {
         let cancel = EditSettings.MaskAdjustments(texture: -0.08).addingDetail(.init(texture: 0.08))
         XCTAssertFalse(cancel.usesDetail)
         let picture = ridge()
-        XCTAssertEqual(row(try bands(picture, whole).apply(cancel, to: picture)), row(picture))
+        XCTAssertEqual(row(try bands(picture, whole).apply(cancel)), row(picture))
     }
 
     func testTextureAndSharpeningAloneUseTheMasks() {
@@ -92,6 +91,9 @@ final class DetailTests: XCTestCase {
                        format: .RGBAf, colorSpace: EditRenderer.linearSRGB)
     }
 
+    /// The fine texture's swing on the dark side, away from the edge.
+    private func swing(_ image: CIImage) -> Float { let r = row(image)[40..<200]; return r.max()! - r.min()! }
+
     /// Encoded luminance along the middle row.
     private func row(_ image: CIImage) -> [Float] {
         let e = image.extent
@@ -110,7 +112,7 @@ final class DetailTests: XCTestCase {
         let a = EditSettings.MaskAdjustments(clarity: 1)
         let before = row(picture), edge = Int(picture.extent.width) / 2
         let classic = row(EditRenderer.clarity(picture, amount: 1))
-        let aware = row(try bands(picture, a).apply(a, to: picture))
+        let aware = row(try bands(picture, a).apply(a))
         func halo(_ r: [Float]) -> Float { (edge..<(edge + 12)).map { abs(r[$0] - before[$0]) }.max()! }
         print(String(format: "Halo beside the edge: unsharp %.3f, edge-aware %.3f", halo(classic), halo(aware)))
         XCTAssertGreaterThan(halo(classic), 0.02)
@@ -121,16 +123,11 @@ final class DetailTests: XCTestCase {
     /// negative Texture, and grows less on a noisy frame.
     func testTextureCrispsAndSoftens() throws {
         let picture = ridge()
-        func swing(_ image: CIImage) -> Float {
-            let r = row(image)
-            let part = r[40..<200]
-            return part.max()! - part.min()!
-        }
         let base = swing(picture)
         let up = EditSettings.MaskAdjustments(texture: 1), down = EditSettings.MaskAdjustments(texture: -1)
-        let crisp = swing(try bands(picture, up).apply(up, to: picture))
-        let soft = swing(try bands(picture, down).apply(down, to: picture))
-        let noisy = swing(try bands(picture, up, iso: 6400).apply(up, to: picture))
+        let crisp = swing(try bands(picture, up).apply(up))
+        let soft = swing(try bands(picture, down).apply(down))
+        let noisy = swing(try bands(picture, up, iso: 6400).apply(up))
         print(String(format: "Texture swing: %.3f, +1 %.3f, −1 %.3f, +1 at ISO 6400 %.3f", base, crisp, soft, noisy))
         XCTAssertGreaterThan(crisp, base * 1.5)
         XCTAssertLessThan(soft, base * 0.6)
@@ -169,8 +166,8 @@ final class DetailTests: XCTestCase {
         func swing(_ r: [Float]) -> Float { let part = r[60..<240]; return part.max()! - part.min()! }
         let soft = EditSettings.MaskAdjustments(texture: -0.4), crisp = EditSettings.MaskAdjustments(texture: 0.4)
         let before = redBlue(picture)
-        let smoothed = redBlue(try bands(picture, soft).apply(soft, to: picture))
-        let untouched = redBlue(try bands(picture, crisp).apply(crisp, to: picture))
+        let smoothed = redBlue(try bands(picture, soft).apply(soft))
+        let untouched = redBlue(try bands(picture, crisp).apply(crisp))
         print(String(format: "Colour blotches ±%.3f: %.4f, Texture −40 %.4f, +40 %.4f", amplitude, swing(before), swing(smoothed), swing(untouched)))
         if expectSmoothed {
             XCTAssertLessThan(swing(smoothed), swing(before) * 0.5)
@@ -187,7 +184,7 @@ final class DetailTests: XCTestCase {
         // Its own size: Core Image mixes up same-sized images made from memory across tests.
         let picture = ridge(width: 602, textured: false)
         let up = EditSettings.MaskAdjustments(sharpening: 1), down = EditSettings.MaskAdjustments(sharpening: -1)
-        let crisp = try bands(picture, up).apply(up, to: picture), soft = try bands(picture, down).apply(down, to: picture)
+        let crisp = try bands(picture, up).apply(up), soft = try bands(picture, down).apply(down)
         let edge = Int(picture.extent.width) / 2
         // The edge's contrast a pixel either side: overshoot raises it, softening lowers it.
         func step(_ image: CIImage) -> Float { let r = row(image); return r[edge] - r[edge - 1] }
@@ -197,14 +194,12 @@ final class DetailTests: XCTestCase {
         XCTAssertEqual(crisp.extent, picture.extent)
     }
 
-    /// Detail in a mask through the whole render: only inside the region.
+    /// Detail blended by a mask: nothing outside it.
     func testDetailActsInsideItsMaskOnly() throws {
         let picture = ridge()
-        var s = EditSettings()
-        s[.greenery].texture = 1
-        // A mask that's the left (textured) half's top rows only.
-        let a = s[.greenery]
-        let applied = try bands(picture, a).apply(a, to: picture)
+        // A mask that's the top rows only.
+        let a = EditSettings.MaskAdjustments(texture: 1)
+        let applied = try bands(picture, a).apply(a)
         let mask = CIImage(color: .white).cropped(to: CGRect(x: 0, y: 150, width: 600, height: 50))
             .composited(over: CIImage(color: .black).cropped(to: picture.extent))
         let out = EditRenderer.blend(applied, over: picture, mask: mask)
@@ -216,25 +211,21 @@ final class DetailTests: XCTestCase {
 /// few crops (`build/detail-sheets/`). Needs FUJIDROP_SAMPLES=1.
 final class DetailSheetTests: XCTestCase {
     func testDetailSheets() throws {
-        let photos = (ProcessInfo.processInfo.environment["DETAIL_PHOTOS"] ?? "DSCF0176,DSCF3099,DSCF2828,DSCF1737").split(separator: ",").map(String.init)
-        let urls = AutoReference.rafs.filter { photos.contains($0.deletingPathExtension().lastPathComponent) }
+        let urls = DetailSamples.urls(default: "DSCF0176,DSCF3099,DSCF2828,DSCF1737")
         try XCTSkipIf(urls.isEmpty, "no samples (FUJIDROP_SAMPLES=1)")
-        let folder = FilmPathProbeTests.repoRoot.appendingPathComponent("build/detail-sheets", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let landscape: [MaskRegion] = [.greenery, .ground, .mountains, .subject]
-        func variant(_ name: String, _ change: @escaping (inout EditSettings) -> Void) -> (String, (inout EditSettings) -> Void) { (name, change) }
-        let variants = [
-            variant("none") { _ in },
-            variant("texture +60") { s in for r in landscape { s[r].texture = 0.6 } },
-            variant("sharpening +60") { s in for r in landscape { s[r].sharpening = 0.6 } },
-            variant("clarity +50 unsharp") { s in s.unsharpClarity = true; for r in landscape { s[r].clarity = 0.5 } },
-            variant("clarity +50 edge-aware") { s in for r in landscape { s[r].clarity = 0.5 } },
-            variant("sky texture −60") { s in s[.sky].texture = -0.6 },
-            variant("everywhere texture −60, sharpening −60") { s in
-                for r in MaskRegion.allCases where r.sliders.contains(.texture) { (s[r].texture, s[r].sharpening) = (-0.6, -0.6) }
-            },
-            variant("hair 100") { s in s.faceHair = 1 },
-            variant("all three +50") { s in for r in landscape { (s[r].texture, s[r].clarity, s[r].sharpening) = (0.5, 0.5, 0.5) } },
+        let variants: [(String, (inout EditSettings) -> Void)] = [
+            ("none", { _ in }),
+            ("texture +60", { s in for r in landscape { s[r].texture = 0.6 } }),
+            ("sharpening +60", { s in for r in landscape { s[r].sharpening = 0.6 } }),
+            ("clarity +50 unsharp", { s in s.unsharpClarity = true; for r in landscape { s[r].clarity = 0.5 } }),
+            ("clarity +50 edge-aware", { s in for r in landscape { s[r].clarity = 0.5 } }),
+            ("sky texture −60", { s in s[.sky].texture = -0.6 }),
+            ("everywhere texture −60, sharpening −60", { s in
+                for r in MaskRegion.allCases where r.sliders.contains(.texture) { s[r].detail = .init(texture: -0.6, sharpening: -0.6) }
+            }),
+            ("hair 100", { s in s.faceHair = 1 }),
+            ("all three +50", { s in for r in landscape { s[r].detail = .init(clarity: 0.5, texture: 0.5, sharpening: 0.5) } }),
         ]
         for url in urls {
             let source = try EditRenderer.Source(url: url)
@@ -251,28 +242,10 @@ final class DetailSheetTests: XCTestCase {
                 renders.append(image)
                 print(String(format: "  %@: %.2f s", name, Date().timeIntervalSince(t0)))
             }
-            let e = renders[0].extent, side = 200.0, zoom = 2.0
             var centres = [(0.5, 0.39), (0.3, 0.55), (0.7, 0.7)]
-            // The top of the first face (its hair), in the masks' picture (top-left origin).
-            if let parts = masks.faces, let face = parts.faces.first, let any = parts.masks.values.first {
-                let w = Double(any.extent.width), h = Double(any.extent.height)
-                centres.append((Double(face.bounds.midX) / w, Double(face.bounds.minY) / h))
-            }
+            if let hair = DetailSamples.faceTop(masks, down: 0) { centres.append(hair) }
             for (i, centre) in centres.enumerated() {
-                let crop = CGRect(x: e.minX + e.width * centre.0 - side / 2, y: e.minY + e.height * (1 - centre.1) - side / 2,
-                                  width: side, height: side).integral
-                var strip = CIImage.empty()
-                for (j, r) in renders.enumerated() {
-                    // Each crop at 2× (nearest), so single pixels show.
-                    strip = r.cropped(to: crop).transformed(by: CGAffineTransform(translationX: -crop.minX, y: -crop.minY)).samplingNearest()
-                        .transformed(by: CGAffineTransform(scaleX: zoom, y: zoom).concatenating(CGAffineTransform(translationX: CGFloat(j) * (side * zoom + 8), y: 0)))
-                        .composited(over: strip)
-                }
-                let out = folder.appendingPathComponent("\(url.deletingPathExtension().lastPathComponent)-\(i).png")
-                guard let cg = EditRenderer.context.createCGImage(strip, from: strip.extent, format: .RGBA8, colorSpace: SRGB.space),
-                      let dest = CGImageDestinationCreateWithURL(out as CFURL, "public.png" as CFString, 1, nil) else { continue }
-                CGImageDestinationAddImage(dest, cg, nil)
-                CGImageDestinationFinalize(dest)
+                try DetailSamples.writeStrip(renders, at: centre, side: 200, name: "\(url.deletingPathExtension().lastPathComponent)-\(i)")
             }
         }
         print("Columns: " + variants.map(\.0).joined(separator: " | "))
@@ -332,62 +305,25 @@ final class NoiseProbeTests: XCTestCase {
 /// greenery and mountains and at the top of the first face. Needs FUJIDROP_SAMPLES=1.
 final class AutoDetailSheetTests: XCTestCase {
     func testAutoDetailSheets() throws {
-        let photos = (ProcessInfo.processInfo.environment["DETAIL_PHOTOS"]
-            ?? "DSCF0176,DSCF3099,DSCF1945,DSCF4840,DSCF0267,DSCF9535").split(separator: ",").map(String.init)
-        let urls = AutoReference.rafs.filter { photos.contains($0.deletingPathExtension().lastPathComponent) }
+        let urls = DetailSamples.urls(default: DetailSamples.autoPhotos)
         try XCTSkipIf(urls.isEmpty, "no samples (FUJIDROP_SAMPLES=1)")
-        let folder = FilmPathProbeTests.repoRoot.appendingPathComponent("build/detail-sheets", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for url in urls {
             let name = url.deletingPathExtension().lastPathComponent
-            let source = try EditRenderer.Source(url: url)
-            let start = EditSettings.unedited(source)
-            let masks = try EditMasks.measure(source, baseExposure: start.baseExposure)
-            let auto = try AutoAdjust.solve(source, settings: start).withRegions(masks)
+            let (source, start, masks, auto) = try DetailSamples.auto(url)
             var plain = auto.settings
-            (plain.texture, plain.clarity, plain.sharpening, plain.faceHair) = (0, 0, 0, 0)
-            for r in MaskRegion.allCases { (plain[r].texture, plain[r].clarity, plain[r].sharpening) = (0, 0, 0) }
+            (plain.detail, plain.faceHair) = (.init(), 0)
+            for r in MaskRegion.allCases { plain[r].detail = .init() }
             let renders = try [start, plain, auto.settings].map {
                 try EditRenderer.render(source, settings: $0, masks: masks).insertingIntermediate()
             }
             print("\(name): " + (auto.notes.last ?? ""))
-
-            // Crop centres (0…1, top-left origin): the surest cell of each region, and the top of
-            // the first face.
-            var centres: [(String, Double, Double)] = []
+            var centres: [(String, (Double, Double))] = []
             for (label, group) in [("sky", SceneGroup.sky), ("greenery", .vegetation), ("mountains", .mountain)] {
-                guard let map = masks.scene?.maps[group] else { continue }
-                let e = map.extent, w = Int(e.width), h = Int(e.height)
-                let px = EditRenderer.rgbaFloats(map, bounds: e, colorSpace: nil)
-                func p(_ x: Int, _ y: Int) -> Float { px[(y * w + x) * 4] }
-                var best: (Float, Int, Int)?
-                for y in 2..<(h - 2) {
-                    for x in 2..<(w - 2) {
-                        let low = (-2...2).flatMap { dy in (-2...2).map { dx in p(x + dx, y + dy) } }.min()!
-                        if low > 0.8, best == nil || low > best!.0 { best = (low, x, y) }
-                    }
-                }
-                if let b = best { centres.append((label, (Double(b.1) + 0.5) / Double(w), (Double(b.2) + 0.5) / Double(h))) }
+                if let map = masks.scene?.maps[group], let cell = DetailSamples.surestCell(map) { centres.append((label, cell)) }
             }
-            if let parts = masks.faces, let face = parts.faces.first, let any = parts.masks.values.first {
-                centres.append(("hair", Double(face.bounds.midX) / Double(any.extent.width),
-                                Double(face.bounds.minY + face.bounds.height * 0.1) / Double(any.extent.height)))
-            }
-            let e = renders[0].extent, side = 240.0, zoom = 2.0
-            for (label, cx, cy) in centres {
-                let crop = CGRect(x: e.minX + e.width * cx - side / 2, y: e.minY + e.height * (1 - cy) - side / 2,
-                                  width: side, height: side).integral.intersection(e)
-                var strip = CIImage.empty()
-                for (j, r) in renders.enumerated() {
-                    strip = r.cropped(to: crop).transformed(by: CGAffineTransform(translationX: -crop.minX, y: -crop.minY)).samplingNearest()
-                        .transformed(by: CGAffineTransform(scaleX: zoom, y: zoom).concatenating(CGAffineTransform(translationX: CGFloat(j) * (side * zoom + 8), y: 0)))
-                        .composited(over: strip)
-                }
-                let out = folder.appendingPathComponent("auto-\(name)-\(label).png")
-                guard let cg = EditRenderer.context.createCGImage(strip, from: strip.extent, format: .RGBA8, colorSpace: SRGB.space),
-                      let dest = CGImageDestinationCreateWithURL(out as CFURL, "public.png" as CFString, 1, nil) else { continue }
-                CGImageDestinationAddImage(dest, cg, nil)
-                CGImageDestinationFinalize(dest)
+            if let hair = DetailSamples.faceTop(masks, down: 0.1) { centres.append(("hair", hair)) }
+            for (label, centre) in centres {
+                try DetailSamples.writeStrip(renders, at: centre, side: 240, name: "auto-\(name)-\(label)")
             }
         }
     }
@@ -397,22 +333,13 @@ final class AutoDetailSheetTests: XCTestCase {
 /// render them, for looking at whole. DETAIL_PHOTOS picks the photos. Needs FUJIDROP_SAMPLES=1.
 final class AutoFullSizeTests: XCTestCase {
     func testAutoFullSize() throws {
-        let photos = (ProcessInfo.processInfo.environment["DETAIL_PHOTOS"]
-            ?? "DSCF0176,DSCF3099,DSCF1945,DSCF4840,DSCF0267,DSCF9535").split(separator: ",").map(String.init)
-        let urls = AutoReference.rafs.filter { photos.contains($0.deletingPathExtension().lastPathComponent) }
+        let urls = DetailSamples.urls(default: DetailSamples.autoPhotos)
         try XCTSkipIf(urls.isEmpty, "no samples (FUJIDROP_SAMPLES=1)")
-        let folder = FilmPathProbeTests.repoRoot.appendingPathComponent("build/detail-sheets", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         // One at a time: each full-size render holds a few hundred MB.
         for url in urls {
-            let name = url.deletingPathExtension().lastPathComponent
-            let source = try EditRenderer.Source(url: url)
-            let start = EditSettings.unedited(source)
-            let masks = try EditMasks.measure(source, baseExposure: start.baseExposure)
-            let auto = try AutoAdjust.solve(source, settings: start).withRegions(masks)
-            let image = try EditRenderer.render(source, settings: auto.settings, masks: masks)
-            let cg = try XCTUnwrap(EditRenderer.cgImage(image))
-            let out = folder.appendingPathComponent("auto-full-\(name).jpg")
+            let (source, _, masks, auto) = try DetailSamples.auto(url)
+            let cg = try XCTUnwrap(EditRenderer.cgImage(try EditRenderer.render(source, settings: auto.settings, masks: masks)))
+            let out = try DetailSamples.folder().appendingPathComponent("auto-full-\(url.deletingPathExtension().lastPathComponent).jpg")
             try RAWRenderer.writeJPEG(cg, metadataFrom: url, to: out, quality: 0.92)
             print("\(out.lastPathComponent): \(cg.width)×\(cg.height); " + auto.notes.joined(separator: "; "))
         }
@@ -420,55 +347,103 @@ final class AutoFullSizeTests: XCTestCase {
 }
 
 /// The sky's mottling in Auto's picture: brightness vs colour, in the surest sky cell's 240 px
-/// crop at full size: the spread of L* and of a*b* after a 3 px mean (blotches, not grain).
+/// crop at full size: the spread of L* and of a*b* at blotch size (a 3 px mean less a 25 px one).
 /// DETAIL_PHOTOS picks the photos. Needs FUJIDROP_SAMPLES=1.
 final class SkyMottleProbeTests: XCTestCase {
     func testSkyMottle() throws {
-        let photos = (ProcessInfo.processInfo.environment["DETAIL_PHOTOS"] ?? "DSCF0176,DSCF1945").split(separator: ",").map(String.init)
-        let urls = AutoReference.rafs.filter { photos.contains($0.deletingPathExtension().lastPathComponent) }
+        let urls = DetailSamples.urls(default: "DSCF0176,DSCF1945")
         try XCTSkipIf(urls.isEmpty, "no samples (FUJIDROP_SAMPLES=1)")
         for url in urls {
-            let source = try EditRenderer.Source(url: url)
-            let start = EditSettings.unedited(source)
-            let masks = try EditMasks.measure(source, baseExposure: start.baseExposure)
-            let auto = try AutoAdjust.solve(source, settings: start).withRegions(masks).settings
-            guard let map = masks.scene?.maps[.sky] else { continue }
-            let me = map.extent, mw = Int(me.width), mh = Int(me.height)
-            let mp = EditRenderer.rgbaFloats(map, bounds: me, colorSpace: nil)
-            var best: (Float, Int, Int) = (0, 0, 0)
-            for y in 2..<(mh - 2) { for x in 2..<(mw - 2) {
-                let low = (-2...2).flatMap { dy in (-2...2).map { dx in mp[((y + dy) * mw + x + dx) * 4] } }.min()!
-                if low > best.0 { best = (low, x, y) }
-            } }
-            var variants: [(String, EditSettings)] = [("untouched", start)]
-            var plainSky = auto
+            let (source, start, masks, result) = try DetailSamples.auto(url)
+            let auto = result.settings
+            guard let map = masks.scene?.maps[.sky], let (cx, cy) = DetailSamples.surestCell(map, floor: 0) else { continue }
+            var plainSky = auto, noSat = auto, soft = auto
             plainSky.sky = .init()
-            variants.append(("Auto, sky untouched", plainSky))
-            variants.append(("Auto", auto))
-            var noSat = auto
             noSat.sky.saturation = 0
-            variants.append(("Auto, sky saturation 0", noSat))
-            var soft = auto
             soft.sky.texture = -0.4
-            variants.append(("Auto, sky texture -40", soft))
+            let variants = [("untouched", start), ("Auto, sky untouched", plainSky), ("Auto", auto),
+                            ("Auto, sky saturation 0", noSat), ("Auto, sky texture -40", soft)]
             for (label, s) in variants {
                 let image = try EditRenderer.render(source, settings: s, masks: masks)
                 let e = image.extent, side = 240.0
-                let cx = (Double(best.1) + 0.5) / Double(mw), cy = (Double(best.2) + 0.5) / Double(mh)
                 let crop = CGRect(x: e.minX + e.width * cx - side / 2, y: e.minY + e.height * (1 - cy) - side / 2, width: side, height: side).integral
-                // Blotches: a 3 px mean less a 25 px one (the sky's gradient taken out).
                 func lab(_ radius: Double) -> [SIMD3<Double>] {
                     let px = EditRenderer.rgbaFloats(image.clampedToExtent().applyingFilter("CIBoxBlur", parameters: [kCIInputRadiusKey: radius]).cropped(to: e),
                                                      bounds: crop, colorSpace: SRGB.space)
                     return stride(from: 0, to: px.count, by: 4).map { SRGB.lab(Double(px[$0]), Double(px[$0 + 1]), Double(px[$0 + 2])) }
                 }
-                let fine = lab(3), coarse = lab(25)
-                var L: [Double] = [], A: [Double] = [], B: [Double] = []
-                for (f, c) in zip(fine, coarse) { L.append(f.x - c.x); A.append(f.y - c.y); B.append(f.z - c.z) }
+                let blotches = zip(lab(3), lab(25)).map { $0 - $1 }
                 func sd(_ v: [Double]) -> Double { let m = v.reduce(0, +) / Double(v.count); return (v.map { ($0 - m) * ($0 - m) }.reduce(0, +) / Double(v.count)).squareRoot() }
                 print(String(format: "%@ %@: blotches L* ± %.2f, a*b* ± %.2f", url.deletingPathExtension().lastPathComponent, label,
-                             sd(L), hypot(sd(A), sd(B))))
+                             sd(blotches.map(\.x)), hypot(sd(blotches.map(\.y)), sd(blotches.map(\.z)))))
             }
         }
+    }
+}
+
+/// The sample-photo probes' shared parts.
+private enum DetailSamples {
+    static let autoPhotos = "DSCF0176,DSCF3099,DSCF1945,DSCF4840,DSCF0267,DSCF9535"
+
+    /// The samples DETAIL_PHOTOS names (comma-separated), else `names`.
+    static func urls(default names: String) -> [URL] {
+        let photos = (ProcessInfo.processInfo.environment["DETAIL_PHOTOS"] ?? names).split(separator: ",").map(String.init)
+        return AutoReference.rafs.filter { photos.contains($0.deletingPathExtension().lastPathComponent) }
+    }
+
+    /// `build/detail-sheets/`, made if needed.
+    static func folder() throws -> URL {
+        let folder = FilmPathProbeTests.repoRoot.appendingPathComponent("build/detail-sheets", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    /// Auto on the unedited photo, with the masks it used.
+    static func auto(_ url: URL) throws -> (EditRenderer.Source, EditSettings, EditMasks, AutoAdjust.Result) {
+        let source = try EditRenderer.Source(url: url)
+        let start = EditSettings.unedited(source)
+        let masks = try EditMasks.measure(source, baseExposure: start.baseExposure)
+        return (source, start, masks, try AutoAdjust.solve(source, settings: start).withRegions(masks))
+    }
+
+    /// The middle of a scene map's surest area (the cell whose 5×5 neighbourhood's lowest is
+    /// highest), 0…1 with a top-left origin; nil if that's under `floor`.
+    static func surestCell(_ map: CIImage, floor: Float = 0.8) -> (Double, Double)? {
+        let e = map.extent, w = Int(e.width), h = Int(e.height)
+        let px = EditRenderer.rgbaFloats(map, bounds: e, colorSpace: nil)
+        var best: (low: Float, x: Int, y: Int)?
+        for y in 2..<(h - 2) {
+            for x in 2..<(w - 2) {
+                let low = (-2...2).flatMap { dy in (-2...2).map { dx in px[((y + dy) * w + x + dx) * 4] } }.min()!
+                if low >= floor, low > best?.low ?? -1 { best = (low, x, y) }
+            }
+        }
+        return best.map { ((Double($0.x) + 0.5) / Double(w), (Double($0.y) + 0.5) / Double(h)) }
+    }
+
+    /// The top of the first face (`down` of its height below its top), 0…1 with a top-left origin.
+    static func faceTop(_ masks: EditMasks, down: Double) -> (Double, Double)? {
+        guard let parts = masks.faces, let face = parts.faces.first, let any = parts.masks.values.first else { return nil }
+        return (Double(face.bounds.midX) / Double(any.extent.width),
+                Double(face.bounds.minY + face.bounds.height * down) / Double(any.extent.height))
+    }
+
+    /// Each render's `side` px square at `centre` (0…1, top-left origin), side by side at 2×
+    /// (nearest, so single pixels show), as `build/detail-sheets/<name>.png`.
+    static func writeStrip(_ renders: [CIImage], at centre: (Double, Double), side: Double, name: String) throws {
+        let e = renders[0].extent, zoom = 2.0
+        let crop = CGRect(x: e.minX + e.width * centre.0 - side / 2, y: e.minY + e.height * (1 - centre.1) - side / 2,
+                          width: side, height: side).integral.intersection(e)
+        var strip = CIImage.empty()
+        for (j, r) in renders.enumerated() {
+            strip = r.cropped(to: crop).transformed(by: CGAffineTransform(translationX: -crop.minX, y: -crop.minY)).samplingNearest()
+                .transformed(by: CGAffineTransform(scaleX: zoom, y: zoom).concatenating(CGAffineTransform(translationX: CGFloat(j) * (side * zoom + 8), y: 0)))
+                .composited(over: strip)
+        }
+        let out = try folder().appendingPathComponent("\(name).png")
+        let cg = try XCTUnwrap(EditRenderer.context.createCGImage(strip, from: strip.extent, format: .RGBA8, colorSpace: SRGB.space))
+        let dest = try XCTUnwrap(CGImageDestinationCreateWithURL(out as CFURL, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, cg, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest), out.lastPathComponent)
     }
 }

@@ -68,10 +68,10 @@ public enum EditRenderer {
             asShotTint = Double(f.neutralTint)
             hasNoiseControls = f.isLuminanceNoiseReductionSupported || f.isColorNoiseReductionSupported
                 || f.isSharpnessSupported
-            let exif = Exposure(contentsOf: url)
+            let properties = ImageLoading.properties(at: url)
+            let exif = Exposure(properties: properties)
             iso = exif?.iso
-            let tiff = CGImageSourceCreateWithURL(url as CFURL, nil)
-                .flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [String: Any] }?[kCGImagePropertyTIFFDictionary as String] as? [String: Any]
+            let tiff = properties[kCGImagePropertyTIFFDictionary as String] as? [String: Any]
             mergedLight = DNGWriter.mergedLight(software: tiff?[kCGImagePropertyTIFFSoftware as String] as? String)
             exposureCompensation = exif?.bias ?? 0
         }
@@ -249,31 +249,32 @@ extension EditRenderer {
         // then a cut.
         let noiseLimit = DetailTuning.noiseLimit(iso: noiseISO, exposure: s.exposure)
         let whole = s.detail
-        let own = layers == nil || s.unsharpClarity ? [] : s.masksInUse.filter { s[$0].usesDetail }
-        if whole.usesDetail || !own.isEmpty,
-           let bands = DetailBands(picture, using: [whole] + own.map { s[$0].addingDetail(whole) }, noiseLimit: noiseLimit) {
-            let base = picture
-            if whole.usesDetail { picture = bands.apply(whole, to: base) }
+        // A mask's own detail; an edit from version 12 or earlier keeps its masks' Clarity as it
+        // made it (below), the rest goes through the bands like any edit's.
+        func own(_ region: MaskRegion) -> EditSettings.MaskAdjustments {
+            var d = s[region].detail
+            if s.unsharpClarity { d.clarity = 0 }
+            return d
+        }
+        let regions = layers == nil ? [] : s.masksInUse.filter { own($0).usesDetail }
+        if whole.usesDetail || !regions.isEmpty,
+           let bands = DetailBands(picture, using: [whole] + regions.map { own($0).addingDetail(whole) }, noiseLimit: noiseLimit) {
+            if whole.usesDetail { picture = bands.apply(whole) }
             if let layers {
                 // Skin is left to Face Enhance: a mask's detail stops at it (the subject's Texture
                 // for clothes and hair made faces' pores show; owner, Dec 2). It keeps the whole
                 // frame's.
-                let notSkin = layers.mask(.skin)?.applyingFilter("CIColorInvert")
-                for region in own {
-                    guard var mask = layers.mask(region) else { continue }
-                    if let notSkin {
-                        mask = mask.applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: notSkin])
-                            .cropped(to: layers.guide.extent)
-                    }
-                    picture = blend(bands.apply(s[region].addingDetail(whole), to: base), over: picture, mask: mask)
+                let skin = layers.mask(.skin)
+                for region in regions {
+                    guard let mask = layers.mask(region).map({ layers.minus($0, skin) }) else { continue }
+                    picture = blend(bands.apply(own(region).addingDetail(whole)), over: picture, mask: mask)
                 }
             }
         }
         if let layers {
             if s.unsharpClarity {
-                // Edits from version 12 and earlier: the masks' Clarity as they made it.
-                let detail = s.masksInUse.filter { s[$0].usesDetail }
-                picture = maskAdjust(picture, layers: layers, settings: s, regions: detail) { image, _, a in
+                let legacy = s.masksInUse.filter { s[$0].usesClarity }
+                picture = maskAdjust(picture, layers: layers, settings: s, regions: legacy) { image, _, a in
                     clarity(image, amount: a.clarity)
                 }
             }
@@ -408,12 +409,16 @@ extension EditRenderer {
                 return masks.subject.map { EditRenderer.upsample($0.subject, guide: guide).applyingFilter("CIColorInvert") }
             default:
                 guard let group = region.sceneGroup, let map = masks.scene?.maps[group] else { return nil }
-                let mask = guided?.refine(map) ?? EditRenderer.upsample(map, guide: guide)
-                guard let person else { return mask }
-                return mask.applyingFilter("CIMultiplyCompositing", parameters: [
-                    kCIInputBackgroundImageKey: person.applyingFilter("CIColorInvert"),
-                ]).cropped(to: guide.extent)
+                return minus(guided?.refine(map) ?? EditRenderer.upsample(map, guide: guide), person)
             }
+        }
+
+        /// `mask` less `other` (as it is without one).
+        func minus(_ mask: CIImage, _ other: CIImage?) -> CIImage {
+            guard let other else { return mask }
+            return mask.applyingFilter("CIMultiplyCompositing", parameters: [
+                kCIInputBackgroundImageKey: other.applyingFilter("CIColorInvert"),
+            ]).cropped(to: guide.extent)
         }
     }
 
@@ -490,7 +495,7 @@ extension EditRenderer {
             let a = EditSettings.MaskAdjustments(clarity: t.hairClarity * hair, texture: t.hairTexture * hair,
                                                  sharpening: t.hairSharpening * hair)
             if let bands = DetailBands(image, using: [a], noiseLimit: noiseLimit) {
-                let rich = colour(bands.apply(a, to: image), warmth: 0, saturation: t.hairSaturation * hair, hue: 0)
+                let rich = colour(bands.apply(a), warmth: 0, saturation: t.hairSaturation * hair, hue: 0)
                 image = blend(rich, over: image, mask: upsample(small, guide: guide))
             }
         }

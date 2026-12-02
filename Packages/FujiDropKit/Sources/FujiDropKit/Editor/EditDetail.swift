@@ -57,11 +57,23 @@ public enum DetailTuning {
 }
 
 extension EditSettings.MaskAdjustments {
+    var usesTexture: Bool { abs(texture) > 0.001 }
+    var usesClarity: Bool { abs(clarity) > 0.001 }
+    var usesSharpening: Bool { abs(sharpening) > 0.001 }
+    /// Negative Texture: also evens out colour blotches.
+    var softensTexture: Bool { texture < -0.001 }
+
+    /// Its Texture, Clarity and Sharpening alone.
+    var detail: Self {
+        get { Self(clarity: clarity, texture: texture, sharpening: sharpening) }
+        set { (texture, clarity, sharpening) = (newValue.texture, newValue.clarity, newValue.sharpening) }
+    }
+
     /// This region's Texture, Clarity and Sharpening with `other`'s added (the whole frame's,
     /// under a mask's): the detail the region gets.
     func addingDetail(_ other: Self) -> Self {
         var a = self
-        (a.texture, a.clarity, a.sharpening) = (texture + other.texture, clarity + other.clarity, sharpening + other.sharpening)
+        a.detail = Self(clarity: clarity + other.clarity, texture: texture + other.texture, sharpening: sharpening + other.sharpening)
         return a
     }
 }
@@ -72,88 +84,74 @@ extension EditRenderer {
         /// The picture, sRGB-encoded. Only the guided filters' coefficients are cached: cached, the
         /// picture and its slight Sharpening blur came back swapped (Core Image, Dec 2026).
         let encoded: CIImage
-        let extent: CGRect
         /// Positive Texture and Sharpening's share on this frame (`DetailTuning.noiseLimit`).
         let noiseLimit: Double
-        private let kernels: [String: CIColorKernel]
         private var texture: CIImage?
         private var clarity: CIImage?
         private var sharp: CIImage?
         /// The picture's window mean, for negative Texture's colour smoothing.
         private var colourMean: CIImage?
+        var extent: CGRect { encoded.extent }
 
-        /// Bands for the sizes `regions` use; nil if the kernels didn't compile.
+        /// Bands for the sizes `adjustments` use (`apply` takes only those); nil if the kernels
+        /// didn't compile.
         init?(_ picture: CIImage, using adjustments: [EditSettings.MaskAdjustments], noiseLimit: Double) {
             let e = picture.extent
-            guard !e.isInfinite, e.width >= 2, e.height >= 2 else { return nil }
-            kernels = Self.kernels
-            guard kernels.count == 5 else { return nil }
-            extent = e
+            guard !e.isInfinite, e.width >= 2, e.height >= 2, !Self.kernels.isEmpty else { return nil }
             self.noiseLimit = noiseLimit
             encoded = picture.applyingFilter("CILinearToSRGBToneCurve").cropped(to: e)
             let long = Double(max(e.width, e.height))
             let t = DetailTuning.self
-            if adjustments.contains(where: { abs($0.texture) > 0.001 }) {
-                texture = guided(radius: long * t.textureRadius, epsilon: t.textureEpsilon)
-            }
-            if adjustments.contains(where: { $0.texture < -0.001 }) {
-                let width = 2 * max(long * t.chromaRadius, 1.5).rounded() + 1
-                colourMean = encoded.clampedToExtent().applyingFilter("CIBoxBlur", parameters: [kCIInputRadiusKey: width]).cropped(to: e)
-            }
-            if adjustments.contains(where: { abs($0.clarity) > 0.001 }) {
-                clarity = guided(radius: long * t.clarityRadius, epsilon: t.clarityEpsilon)
-            }
-            if adjustments.contains(where: { abs($0.sharpening) > 0.001 }) {
+            func uses(_ test: (EditSettings.MaskAdjustments) -> Bool) -> Bool { adjustments.contains(where: test) }
+            // Luminance less 0.5, and its square: both guided filters' input.
+            let centred = uses(\.usesTexture) || uses(\.usesClarity)
+                ? Self.kernels["dtCentre"]?.apply(extent: e, arguments: [encoded]) : nil
+            if uses(\.usesTexture) { texture = guided(centred, radius: long * t.textureRadius, epsilon: t.textureEpsilon) }
+            if uses(\.usesClarity) { clarity = guided(centred, radius: long * t.clarityRadius, epsilon: t.clarityEpsilon) }
+            if uses(\.softensTexture) { colourMean = box(encoded, radius: long * t.chromaRadius) }
+            if uses(\.usesSharpening) {
                 sharp = encoded.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [
                     kCIInputRadiusKey: max(long * t.sharpeningRadius, t.sharpeningMinRadius),
                 ]).cropped(to: e)
             }
         }
 
-        /// A self-guided filter's averaged coefficients (He, Sun & Tang). It runs on luminance
-        /// less 0.5, so the squares stay small and the variance holds up in half floats.
-        private func guided(radius: Double, epsilon: Double) -> CIImage? {
-            // CIBoxBlur's "radius" is the box's width (2 or less: no blur).
-            let width = 2 * max(radius, 1.5).rounded() + 1
-            func box(_ image: CIImage) -> CIImage {
-                image.clampedToExtent().applyingFilter("CIBoxBlur", parameters: [kCIInputRadiusKey: width]).cropped(to: extent)
-            }
-            guard let centred = kernels["dtCentre"]?.apply(extent: extent, arguments: [encoded]),
-                  let coef = kernels["dtCoef"]?.apply(extent: extent, arguments: [box(centred), epsilon]) else { return nil }
-            return box(coef).insertingIntermediate()
+        /// The window mean, `radius` either side. CIBoxBlur's "radius" is the box's width (2 or
+        /// less: no blur).
+        private func box(_ image: CIImage, radius: Double) -> CIImage {
+            image.clampedToExtent().applyingFilter("CIBoxBlur", parameters: [kCIInputRadiusKey: 2 * max(radius, 1.5).rounded() + 1])
+                .cropped(to: extent)
+        }
+
+        /// A self-guided filter's averaged coefficients (He, Sun & Tang), from `centred`: it runs
+        /// on luminance less 0.5, so the squares stay small and the variance holds up in half floats.
+        private func guided(_ centred: CIImage?, radius: Double, epsilon: Double) -> CIImage? {
+            guard let centred, let coef = Self.kernels["dtCoef"]?.apply(extent: extent, arguments: [box(centred, radius: radius), epsilon])
+            else { return nil }
+            return box(coef, radius: radius).insertingIntermediate()
         }
 
         /// The picture (linear) with one region's detail sliders applied everywhere; the caller
         /// blends it in by the region's mask.
-        func apply(_ a: EditSettings.MaskAdjustments, to picture: CIImage) -> CIImage {
+        func apply(_ a: EditSettings.MaskAdjustments) -> CIImage {
             let t = DetailTuning.self
             func k(_ amount: Double, _ gain: Double, limited: Bool) -> Double {
                 let x = min(max(amount, -1), 1)
                 return x > 0 ? x * gain * (limited ? noiseLimit : 1) : x * t.soften
             }
-            var out = picture.applyingFilter("CILinearToSRGBToneCurve")
-            if let s = sharp, abs(a.sharpening) > 0.001 {
-                out = add(out, plain: s, k(a.sharpening, t.sharpeningGain, limited: true))
+            var out = encoded
+            if let s = sharp, a.usesSharpening { out = run("dtPlain", out, [s, k(a.sharpening, t.sharpeningGain, limited: true)]) }
+            if let b = texture, a.usesTexture { out = run("dtGuided", out, [b, k(a.texture, t.textureGain, limited: true)]) }
+            if let mean = colourMean, a.softensTexture {
+                out = run("dtChroma", out, [mean, min(-a.texture * t.chromaGain, 1), t.chromaThreshold])
             }
-            if let b = texture, abs(a.texture) > 0.001 {
-                out = add(out, band: b, k(a.texture, t.textureGain, limited: true))
-            }
-            if let mean = colourMean, a.texture < -0.001 {
-                let share = min(-a.texture * t.chromaGain, 1)
-                out = kernels["dtChroma"]?.apply(extent: extent, arguments: [out, encoded, mean, share, t.chromaThreshold]) ?? out
-            }
-            if let b = clarity, abs(a.clarity) > 0.001 {
-                out = add(out, band: b, k(a.clarity, t.clarityGain, limited: false))
-            }
+            if let b = clarity, a.usesClarity { out = run("dtGuided", out, [b, k(a.clarity, t.clarityGain, limited: false)]) }
             return out.applyingFilter("CISRGBToneCurveToLinear").cropped(to: extent)
         }
 
-        private func add(_ image: CIImage, band coef: CIImage, _ k: Double) -> CIImage {
-            kernels["dtGuided"]?.apply(extent: extent, arguments: [image, encoded, coef, k]) ?? image
-        }
-
-        private func add(_ image: CIImage, plain blur: CIImage, _ k: Double) -> CIImage {
-            kernels["dtPlain"]?.apply(extent: extent, arguments: [image, encoded, blur, k]) ?? image
+        /// A kernel taking (the picture so far, the original encoded, `arguments`…).
+        private func run(_ name: String, _ image: CIImage, _ arguments: [Any]) -> CIImage {
+            Self.kernels[name]?.apply(extent: extent, arguments: [image, encoded] + arguments) ?? image
         }
 
         private static let kernels = MetalKernels.colorKernels(source, label: "Detail")

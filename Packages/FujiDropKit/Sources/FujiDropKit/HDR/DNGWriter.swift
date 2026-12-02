@@ -47,13 +47,14 @@ public enum DNGWriter {
     /// The Software tag: "Keepers", and for a merge its light in frames ("Keepers (merge, 3.20
     /// frames of light)"), which the editor reads back (`mergedLight`) to hold detail back less.
     static func software(light: Float) -> String {
-        light > 1.01 ? String(format: "Keepers (merge, %.2f frames of light)", light) : "Keepers"
+        light > 1.01 ? String(format: "%@%.2f frames of light)", mergePrefix, light) : "Keepers"
     }
+    private static let mergePrefix = "Keepers (merge, "
 
     /// A merge's light in frames from its Software tag (1 for anything else).
     public static func mergedLight(software: String?) -> Double {
-        guard let software, software.hasPrefix("Keepers (merge, "),
-              let number = software.dropFirst("Keepers (merge, ".count).split(separator: " ").first,
+        guard let software, software.hasPrefix(mergePrefix),
+              let number = software.dropFirst(mergePrefix.count).split(separator: " ").first,
               let light = Double(number), light >= 1 else { return 1 }
         return light
     }

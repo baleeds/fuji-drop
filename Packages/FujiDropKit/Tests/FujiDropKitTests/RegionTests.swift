@@ -39,7 +39,7 @@ final class RegionRecipeTests: XCTestCase {
         let (s, _) = AutoAdjust.regions(.init(subject: true, sky: 0.3, mountains: 0.25), on: EditSettings())
         func noDetail(_ a: EditSettings.MaskAdjustments) -> EditSettings.MaskAdjustments {
             var a = a
-            (a.texture, a.clarity, a.sharpening) = (0, 0, 0)
+            a.detail = .init()
             return a
         }
         XCTAssertEqual(s.subject, AutoRegionTuning.subject)
@@ -104,16 +104,12 @@ final class RegionRecipeTests: XCTestCase {
 
     /// Auto sets detail only through sliders the region shows.
     func testDetailOnlyThroughShownSliders() {
-        for (region, d) in AutoRegionTuning.regionDetail {
-            let shown = region.sliders
-            if abs(d.texture) > 0 { XCTAssertTrue(shown.contains(.texture), "\(region) texture") }
-            if abs(d.clarity) > 0 { XCTAssertTrue(shown.contains(.clarity), "\(region) clarity") }
-            if abs(d.sharpening) > 0 { XCTAssertTrue(shown.contains(.sharpening), "\(region) sharpening") }
-        }
-        for (region, d) in [(MaskRegion.subject, AutoRegionTuning.portraitSubject), (.background, AutoRegionTuning.background)] {
-            if abs(d.texture) > 0 { XCTAssertTrue(region.sliders.contains(.texture)) }
-            if abs(d.clarity) > 0 { XCTAssertTrue(region.sliders.contains(.clarity)) }
-            if abs(d.sharpening) > 0 { XCTAssertTrue(region.sliders.contains(.sharpening)) }
+        let set = AutoRegionTuning.regionDetail
+            + [(.subject, AutoRegionTuning.portraitSubject), (.background, AutoRegionTuning.background)]
+        for (region, d) in set {
+            for slider in [MaskSlider.texture, .clarity, .sharpening] where d[keyPath: slider.keyPath] != 0 {
+                XCTAssertTrue(region.sliders.contains(slider), "\(region) \(slider)")
+            }
         }
     }
 

@@ -88,7 +88,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         var usesTone: Bool { abs(exposure) > 0.001 || abs(contrast) > 0.001 }
         var usesDehaze: Bool { abs(dehaze) > 0.001 }
         /// Clarity, Texture or Sharpening.
-        var usesDetail: Bool { abs(clarity) > 0.001 || abs(texture) > 0.001 || abs(sharpening) > 0.001 }
+        var usesDetail: Bool { usesClarity || usesTexture || usesSharpening }
         var usesColour: Bool { abs(warmth) > 0.001 || abs(saturation) > 0.001 || abs(hue) > 0.001 }
 
         private enum CodingKeys: String, CodingKey { case exposure, contrast, dehaze, clarity, texture, sharpening, warmth, saturation, hue }
@@ -205,8 +205,11 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var texture: Double = 0
     public var clarity: Double = 0
     public var sharpening: Double = 0
-    /// The three as one set of detail sliders, for the renderer.
-    var detail: MaskAdjustments { MaskAdjustments(clarity: clarity, texture: texture, sharpening: sharpening) }
+    /// The three as one set of detail sliders.
+    var detail: MaskAdjustments {
+        get { MaskAdjustments(clarity: clarity, texture: texture, sharpening: sharpening) }
+        set { (texture, clarity, sharpening) = (newValue.texture, newValue.clarity, newValue.sharpening) }
+    }
 
     /// People tool (Vision's person mask): exposure in stops (−2…2) and contrast (−1…1).
     public var peopleExposure: Double = 0

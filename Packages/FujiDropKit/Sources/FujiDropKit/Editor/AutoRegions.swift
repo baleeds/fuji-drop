@@ -112,7 +112,7 @@ extension AutoAdjust {
                     regions: Set<MaskRegion> = []) {
             (self.faces, self.subject, self.sky, self.mountains) = (faces, subject, sky, mountains)
             self.portraitFaces = portraitFaces ?? faces
-            self.regions = regions.union((sky > 0 ? [.sky] : []) + (mountains > 0 ? [.mountains] : []) + (subject ? [.subject, .background] : []))
+            self.regions = regions.union((sky > 0 ? [.sky] : []) + (mountains > 0 ? [.mountains] : []))
         }
 
         /// What `masks` found; every face counts toward a portrait until the `Scene` says otherwise.
@@ -153,10 +153,7 @@ extension AutoAdjust {
             return (s, notes)
         }
         // Only where the edit hasn't set its own.
-        let d = r.landscapeDetail
-        if abs(s.texture) < 0.001, abs(s.clarity) < 0.001, abs(s.sharpening) < 0.001 {
-            (s.texture, s.clarity, s.sharpening) = (d.texture, d.clarity, d.sharpening)
-        }
+        if !s.detail.usesDetail { s.detail = r.landscapeDetail }
         if found.subject {
             s[.subject] = r.subject
             notes.append("subject lifted")
@@ -182,18 +179,15 @@ extension AutoAdjust {
     /// Every photo: each region found gets its Texture, Clarity and Sharpening
     /// (`AutoRegionTuning.regionDetail`), keeping the rest of its recipe.
     private static func detail(_ found: Found, _ s: inout EditSettings, _ notes: inout [String]) {
-        var set: [String] = []
         for (region, d) in AutoRegionTuning.regionDetail where found.regions.contains(region) {
-            (s[region].texture, s[region].clarity, s[region].sharpening) = (d.texture, d.clarity, d.sharpening)
-            set.append(region.rawValue)
+            s[region].detail = d
         }
-        func three(_ t: Double, _ c: Double, _ sh: Double) -> String {
-            String(format: "%+.0f/%+.0f/%+.0f", t * 100, c * 100, sh * 100)
+        func three(_ a: EditSettings.MaskAdjustments) -> String {
+            String(format: "%+.0f/%+.0f/%+.0f", a.texture * 100, a.clarity * 100, a.sharpening * 100)
         }
-        var line = "detail (texture/clarity/sharpening): whole frame " + three(s.texture, s.clarity, s.sharpening)
-        for region in [MaskRegion.subject, .background] + AutoRegionTuning.regionDetail.map(\.0) where s[region].usesDetail {
-            let a = s[region]
-            line += ", \(region.rawValue) " + three(a.texture, a.clarity, a.sharpening)
+        var line = "detail (texture/clarity/sharpening): whole frame " + three(s.detail)
+        for region in MaskRegion.allCases where s[region].usesDetail {
+            line += ", \(region.rawValue) " + three(s[region])
         }
         notes.append(line)
     }
