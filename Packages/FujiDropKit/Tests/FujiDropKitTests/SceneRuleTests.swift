@@ -71,8 +71,7 @@ final class SceneRuleTests: XCTestCase {
 
         struct Photo { let sample: String; let classes: [AutoAdjust.SceneClass]; let errors: [String: [String: Double]]
                        let asks: [String: Double]; let model: [AutoAdjust.SceneClass: Double] }
-        var photos: [Photo] = []
-        for url in urls {
+        let photos = try AutoReference.eachPhoto(urls) { url -> Photo in
             let sample = url.deletingPathExtension().lastPathComponent
             let classes = labels[sample]!
             let source = try EditRenderer.Source(url: url)
@@ -93,11 +92,13 @@ final class SceneRuleTests: XCTestCase {
             for c in classes { errors[c.rawValue] = classes.count == 1 ? errors["all"] : run(weights.filter { $0.key == c }).1 }
             let ownerValues = AutoAdjust.Values(owner)
             let asks = Dictionary(uniqueKeysWithValues: sliders.map { ($0.key, (ownerValues[keyPath: $0.value] - plain[keyPath: $0.value]) * $0.unit) })
-            photos.append(Photo(sample: sample, classes: classes, errors: errors, asks: asks, model: scene.classes))
+            return Photo(sample: sample, classes: classes, errors: errors, asks: asks, model: scene.classes)
+        }
+        for p in photos {
             print(String(format: "%@ [%@] owner − Auto: exposure %+.2f, highlights %+.0f, shadows %+.0f, vibrance %+.0f | error exposure %.2f → %.2f",
-                         sample, classes.map(\.rawValue).joined(separator: ","), asks["exposure"]!, asks["highlights"]!,
-                         asks["shadows"]!, asks["vibrance"]!, e0["exposure"]!, errors["all"]!["exposure"]!))
-            print("    classifier: " + SceneClassifier.describe(scene.classes))
+                         p.sample, p.classes.map(\.rawValue).joined(separator: ","), p.asks["exposure"]!, p.asks["highlights"]!,
+                         p.asks["shadows"]!, p.asks["vibrance"]!, p.errors["none"]!["exposure"]!, p.errors["all"]!["exposure"]!))
+            print("    classifier: " + SceneClassifier.describe(p.model))
         }
 
         func mean(_ xs: [Double]) -> Double { xs.isEmpty ? .nan : xs.reduce(0, +) / Double(xs.count) }

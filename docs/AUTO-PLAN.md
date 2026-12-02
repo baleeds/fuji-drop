@@ -27,7 +27,11 @@ too, from a recipe the edits show is consistent, and solves on Neutral only.
 owner, `build/auto-sheets/index.html`), `MeterDataTests` and `AutoFitDataTests` (per-photo data
 into `build/auto-data/` for fitting offline in Python), `AppleAutoTests`, and the probes
 (`SkinLumaProbeTests`, `FaceLightProbeTests`, `EyeWhiteProbeTests`); all need
-`FUJIDROP_SAMPLES=1`. New edits come from the app: Settings › Developer › Export edits for
+`FUJIDROP_SAMPLES=1`. Run them with `tools/auto-tests.sh <filter>`: an optimised build (debug
+is ~6× slower: 157 s → 24 s for 23 scenes) and, in `AutoSheetTests` and `SceneRuleTests`,
+photos side by side (`AutoReference.eachPhoto`). On 31 samples: sheets 82 s → 35 s, scene rules
+~9 s. The face and subject models then queue for the Neural Engine and GPU, so more
+parallelism doesn't help; a cache of each photo's measurements would be the next step. New edits come from the app: Settings › Developer › Export edits for
 Auto, then `xcrun devicectl device copy from … --source Documents/AutoExport` into
 `samples/edits/`. Light labels: `tools/scene-light/labels.txt` (per photo) and `faces.txt`
 (per face); MobileCLIP spike: `tools/scene-light/probe.py` (venv in that folder,

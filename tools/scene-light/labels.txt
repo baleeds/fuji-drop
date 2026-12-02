@@ -90,3 +90,18 @@ DSCF4840  Grandma with two kids in a cart
 
 DSCF4887  Two kids jumping into a pool
   sun N  shade Y  overcast N  golden N  dusk N  indoor N  night N
+
+DSCF3099  Forest river with a footbridge
+  sun N  shade N  overcast Y  golden N  dusk N  indoor N  night N
+
+DSCF3339  Two boys at the river, sun through the trees
+  sun Y  shade N  overcast N  golden N  dusk N  indoor N  night N
+
+DSCF3641  Kitchen, woman with a bottle, tray of vegetables
+  sun N  shade N  overcast N  golden N  dusk N  indoor Y  night N
+
+DSCF3646  Pumpkin and place card on a table
+  sun N  shade N  overcast N  golden N  dusk N  indoor Y  night N
+
+DSCF3657  Boy playing with a train set
+  sun N  shade N  overcast N  golden N  dusk N  indoor Y  night N

@@ -47,6 +47,23 @@ enum AutoReference {
         return folder.appendingPathComponent(name)
     }
 
+    /// `body` on each of `urls`, several photos at once; the results in the order of `urls`. The
+    /// first error (in that order) is rethrown. For the per-photo loops of the Auto tests.
+    static func eachPhoto<T>(_ urls: [URL], _ body: (URL) throws -> T) throws -> [T] {
+        let results = PhotoResults<T>(urls.count)
+        DispatchQueue.concurrentPerform(iterations: urls.count) { i in
+            let r = Result { try body(urls[i]) }
+            results.lock.withLock { results.items[i] = r }
+        }
+        return try results.items.map { try $0!.get() }
+    }
+
+    private final class PhotoResults<T>: @unchecked Sendable {
+        let lock = NSLock()
+        var items: [Result<T, Error>?]
+        init(_ n: Int) { items = Array(repeating: nil, count: n) }
+    }
+
     /// RAWs to sheet: `samples/*.RAF` and `samples/edits/` (RAFs and merged DNGs; with
     /// FUJIDROP_SAMPLES=1), plus FUJIDROP_TEST_RAF.
     static var rafs: [URL] {

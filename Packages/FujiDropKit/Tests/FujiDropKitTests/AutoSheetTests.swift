@@ -74,14 +74,14 @@ final class AutoSheetTests: XCTestCase {
         try? FileManager.default.removeItem(at: out)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
 
-        var rows: [[String: Any]] = []
         var totals: [String: (opened: Double, average: Double, auto: Double)] = [:]
         // The owner's average edit: their usual push and style (+0.5 EV, Highlights −0.19,
         // Shadows +0.20: medians of their first 17 edits), as one would set them blind.
         var average = AutoAdjust.Values()
         (average.exposure, average.highlights, average.shadows, average.vibrance) = (0.5, -0.19, 0.20, AutoTuning.targets.vibrance)
-        var referenced = 0
-        for url in urls {
+        // Per photo: its row, and its errors (opened, average, auto) where the owner edited it.
+        typealias Errors = (opened: [String: Double], average: [String: Double], auto: [String: Double])
+        let photos = try AutoReference.eachPhoto(urls) { url -> (row: [String: Any], errors: Errors?) in
             let source = try EditRenderer.Source(url: url)
             let sample = url.deletingPathExtension().lastPathComponent
             let folder = out.appendingPathComponent(sample, isDirectory: true)
@@ -93,8 +93,22 @@ final class AutoSheetTests: XCTestCase {
                 try Self.write(camera, to: folder.appendingPathComponent("camera.jpg"))
                 images.append(["file": "\(sample)/camera.jpg", "label": "Camera JPEG"])
             }
+            // The photo's analyses and masks, measured once and shared by its four pictures
+            // (`render` checks they suit each one's settings and measures again if not).
+            var analyses: [EditAnalysis] = []
+            var masks: EditMasks?
             func sheet(_ s: EditSettings, _ name: String, _ label: String) throws {
-                let image = try EditRenderer.render(source, settings: s, scale: scale)
+                var analysis = analyses.first { $0.matches(s) }
+                if analysis == nil, EditAnalysis.isNeeded(for: s) {
+                    let a = try EditAnalysis.analyze(source, settings: s)
+                    analyses.append(a)
+                    analysis = a
+                }
+                if masks == nil, s.needsMasks {
+                    masks = try EditMasks.measure(source, baseExposure: s.baseExposure, scene: s.usesScene,
+                                                  faces: s.needsFaceParts, subject: s.usesSubject)
+                }
+                let image = try EditRenderer.render(source, settings: s, scale: scale, analysis: analysis, masks: masks)
                 let cg = try XCTUnwrap(EditRenderer.context.createCGImage(image, from: image.extent, format: .RGBA8,
                                                                          colorSpace: SRGB.space))
                 try Self.write(cg, to: folder.appendingPathComponent("\(name).jpg"))
@@ -112,8 +126,8 @@ final class AutoSheetTests: XCTestCase {
                                       "asShot": ["temperature": source.asShotTemperature, "tint": source.asShotTint],
                                       "auto": Self.json(auto.values), "notes": auto.notes, "seconds": seconds]
 
+            var errors: Errors?
             if let owner = AutoReference.edit(for: url) {
-                referenced += 1
                 // Auto on the owner's edit: their stock and everything else, Auto's values.
                 let ownersAuto = try AutoAdjust.solve(source, settings: owner)
                 Self.checkCaps(ownersAuto.values, source: source, sample)
@@ -124,17 +138,22 @@ final class AutoSheetTests: XCTestCase {
                 let openedErrors = AutoReference.errors(AutoAdjust.Values(), of: before, against: owner, source: source)
                 let averageErrors = AutoReference.errors(average, of: average.applied(to: owner), against: owner, source: source)
                 let autoErrors = AutoReference.errors(ownersAuto.values, of: ownersAuto.settings, against: owner, source: source)
-                for k in Self.keys {
-                    let t = totals[k] ?? (0, 0, 0)
-                    totals[k] = (t.opened + openedErrors[k]!, t.average + averageErrors[k]!, t.auto + autoErrors[k]!)
-                }
+                errors = (openedErrors, averageErrors, autoErrors)
                 row["owner"] = Self.json(AutoAdjust.Values(owner))
                 row["ownerStock"] = owner.stock
                 row["ownerAuto"] = Self.json(ownersAuto.values)
                 row["errors"] = ["opened": openedErrors, "auto": autoErrors]
             }
             row["images"] = images
-            rows.append(row)
+            return (row, errors)
+        }
+        let rows = photos.map(\.row)
+        let referenced = photos.filter { $0.errors != nil }.count
+        for e in photos.compactMap(\.errors) {
+            for k in Self.keys {
+                let t = totals[k] ?? (0, 0, 0)
+                totals[k] = (t.opened + e.opened[k]!, t.average + e.average[k]!, t.auto + e.auto[k]!)
+            }
         }
 
         var summary: [String: Any] = ["samples": urls.count, "withOwnersEdit": referenced]
