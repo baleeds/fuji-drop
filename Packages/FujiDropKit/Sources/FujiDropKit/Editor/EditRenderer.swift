@@ -646,7 +646,7 @@ extension EditRenderer {
         ]).premultiplyingAlpha()
     }
 
-    /// Straighten, then crop.
+    /// Straighten, crop, then mirror and quarter turns.
     public static func geometry(_ image: CIImage, settings s: EditSettings) -> CIImage {
         var image = image
         let extent = image.extent
@@ -656,6 +656,13 @@ extension EditRenderer {
         let c = s.crop.clamped
         if !c.isFull {
             image = image.cropped(to: c.rect.denormalized(in: image.extent).integral)
+        }
+        if s.mirrored { image = image.oriented(.upMirrored) }
+        switch s.rotation {
+        case 1: image = image.oriented(.right)   // a quarter turn clockwise
+        case 2: image = image.oriented(.down)
+        case 3: image = image.oriented(.left)
+        default: break
         }
         let e = image.extent
         return image.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
@@ -671,10 +678,11 @@ extension EditRenderer {
     }
 
     /// The point in the decoded picture (normalized, top-left origin) that shows at `point` in
-    /// the finished one: undoes the crop (when `cropShown`) and the straighten.
+    /// the finished one: undoes the quarter turns and mirror, the crop (when `cropShown`) and the
+    /// straighten.
     public static func decodedPoint(_ point: CGPoint, settings s: EditSettings, size: CGSize,
                                     cropShown: Bool) -> CGPoint {
-        var p = point
+        var p = s.unorientedPoint(point)
         if cropShown {
             let c = s.crop.clamped
             p = CGPoint(x: c.x + p.x * c.width, y: c.y + p.y * c.height)

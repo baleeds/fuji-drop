@@ -157,6 +157,11 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
         // return to this pane's own viewport (else the group's). The reset is never reported
         // to the group: if it were (mid-pan, finger down), the other pane would jump to fit.
         if bounds.size != laidOutSize, bounds.width > 0, bounds.height > 0 {
+            // The view itself was resized (the editor's scopes shown or hidden): keep looking
+            // at the same spot, at the same zoom, rather than falling back to fit.
+            if keptViewport == nil, laidOutSize != .zero, contentSize.width > 0, zoomScale > minimumZoomScale + 0.01 {
+                keptViewport = viewport(in: laidOutSize)
+            }
             laidOutSize = bounds.size
             let restore = keptViewport ?? group?.viewport
             keptViewport = nil
@@ -248,11 +253,14 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
 
     // MARK: Viewport
 
-    var viewport: Viewport {
+    var viewport: Viewport { viewport(in: bounds.size) }
+
+    /// The viewport as it was with the view at `size` (before a resize, `bounds` is already new).
+    private func viewport(in size: CGSize) -> Viewport {
         guard contentSize.width > 0, contentSize.height > 0 else { return .fit }
         return Viewport(zoom: zoomScale,
-                        center: CGPoint(x: (contentOffset.x + bounds.width / 2) / contentSize.width,
-                                        y: (contentOffset.y + bounds.height / 2) / contentSize.height))
+                        center: CGPoint(x: (contentOffset.x + size.width / 2) / contentSize.width,
+                                        y: (contentOffset.y + size.height / 2) / contentSize.height))
     }
 
     func apply(_ target: Viewport, animated: Bool) {

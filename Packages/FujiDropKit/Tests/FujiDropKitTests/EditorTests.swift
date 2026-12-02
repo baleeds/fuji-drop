@@ -239,6 +239,153 @@ final class EditRendererTests: XCTestCase {
         XCTAssertEqual(out.extent.height, src.size.height / 2, accuracy: 1)
     }
 
+    /// Every rotation and mirror: geometry() moves each pixel to `orientedPoint`, the finished
+    /// size is `orientedSize`, and `shownCrop` and `decodedPoint` turn back.
+    func testRotationAndMirror() throws {
+        // Each pixel's red is its column, green its row (top-left origin), in a 6 × 4 picture.
+        let (w, h) = (6, 4)
+        // Bitmap rows run top-down, as `render(toBitmap:)` writes them.
+        var bytes = [UInt8](repeating: 255, count: w * h * 4)
+        for y in 0..<h { for x in 0..<w {
+            let i = (y * w + x) * 4
+            (bytes[i], bytes[i + 1], bytes[i + 2]) = (UInt8(x * 40), UInt8(y * 60), 0)
+        } }
+        let image = CIImage(bitmapData: Data(bytes), bytesPerRow: w * 4, size: CGSize(width: w, height: h),
+                            format: .RGBA8, colorSpace: nil)
+        for rotation in 0..<4 { for mirrored in [false, true] {
+            var s = EditSettings()
+            (s.rotation, s.mirrored) = (rotation, mirrored)
+            let out = EditRenderer.geometry(image, settings: s)
+            let size = s.orientedSize(CGSize(width: w, height: h))
+            XCTAssertEqual(out.extent, CGRect(origin: .zero, size: size), "\(rotation) \(mirrored)")
+            let (ow, oh) = (Int(size.width), Int(size.height))
+            var px = [UInt8](repeating: 0, count: ow * oh * 4)
+            CIContext(options: [.workingColorSpace: NSNull()])
+                .render(out, toBitmap: &px, rowBytes: ow * 4, bounds: out.extent, format: .RGBA8, colorSpace: nil)
+            for (x, y) in [(0, 0), (5, 0), (2, 3), (4, 1)] {
+                let p = CGPoint(x: (Double(x) + 0.5) / Double(w), y: (Double(y) + 0.5) / Double(h))
+                let q = s.orientedPoint(p)
+                let (qx, qy) = (Int(q.x * Double(ow)), Int(q.y * Double(oh)))
+                let i = (qy * ow + qx) * 4
+                XCTAssertEqual(px[i], UInt8(x * 40), "red at \(x),\(y) rotation \(rotation) mirrored \(mirrored)")
+                XCTAssertEqual(px[i + 1], UInt8(y * 60), "green at \(x),\(y) rotation \(rotation) mirrored \(mirrored)")
+                let back = s.unorientedPoint(q)
+                XCTAssertEqual(back.x, p.x, accuracy: 1e-9)
+                XCTAssertEqual(back.y, p.y, accuracy: 1e-9)
+            }
+            var crop = s
+            crop.crop = .init(x: 0.1, y: 0.2, width: 0.3, height: 0.5)
+            let shown = crop.shownCrop
+            crop.shownCrop = shown
+            XCTAssertEqual(crop.crop.x, 0.1, accuracy: 1e-9)
+            XCTAssertEqual(crop.crop.y, 0.2, accuracy: 1e-9)
+            XCTAssertEqual(crop.crop.width, 0.3, accuracy: 1e-9)
+            XCTAssertEqual(crop.crop.height, 0.5, accuracy: 1e-9)
+            XCTAssertEqual(shown.width, crop.turnsSideways ? 0.5 : 0.3, accuracy: 1e-9)
+        } }
+    }
+
+    /// Rotate left four times, or mirror twice, is where it started; a mirror on its side flips
+    /// the picture left to right as shown.
+    func testRotateLeftAndMirrorShown() {
+        var s = EditSettings()
+        s.rotateLeft()
+        XCTAssertEqual(s.rotation, 3)
+        let p = CGPoint(x: 0.2, y: 0.7)
+        let before = s.orientedPoint(p)
+        s.mirrorShown()
+        let after = s.orientedPoint(p)
+        XCTAssertEqual(after.x, 1 - before.x, accuracy: 1e-9)
+        XCTAssertEqual(after.y, before.y, accuracy: 1e-9)
+        s.mirrorShown()
+        for _ in 0..<4 { s.rotateLeft() }
+        XCTAssertEqual(s.rotation, 3)
+        XCTAssertFalse(s.mirrored)
+    }
+
+    /// Every value an editor tool sets is in one `Part`: a busy edit with every part copied
+    /// from a fresh one is that fresh one. A new field left out of the parts fails here.
+    func testPartsCoverEveryToolValue() throws {
+        var s = EditSettings()
+        s.baseExposure = 0.3
+        // Every coded value except the version, base exposure, Local shares and Clarity flag
+        // (not a tool's), set away from its default through the JSON keys.
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: s.encoded()) as? [String: Any])
+        let region: [String: Any] = ["exposure": 0.5, "contrast": 0.2, "dehaze": 0.1, "warmth": 0.1, "saturation": 0.1,
+                                     "hue": 0.1, "texture": 0.1, "clarity": 0.1, "sharpening": 0.1]
+        let skip: Set = ["version", "baseExposure", "shadowsLocal", "highlightsLocal", "unsharpClarity"]
+        for (key, value) in json where !skip.contains(key) {
+            switch value {
+            case let n as NSNumber where CFGetTypeID(n) == CFBooleanGetTypeID(): json[key] = !n.boolValue
+            case let n as NSNumber where key == "rotation": json[key] = n.intValue + 1
+            case let n as NSNumber: json[key] = n.doubleValue + 0.25
+            case is [String: Any] where key == "crop": json[key] = ["x": 0.1, "y": 0.1, "width": 0.5, "height": 0.5]
+            case is [String: Any] where key == "noise": json[key] = ["luminance": 0.9, "color": 0.9, "sharpness": 0.9]
+            case is [String: Any]: json[key] = region
+            default: break
+            }
+        }
+        for key in ["temperature", "tint"] { json[key] = 5000 }
+        json["stock"] = "portra400"
+        json["noise"] = ["luminance": 0.9, "color": 0.9, "sharpness": 0.9]
+        var busy = try XCTUnwrap(EditSettings.decode(JSONSerialization.data(withJSONObject: json)))
+        let start = s.cleared
+        XCTAssertTrue(EditSettings.Part.allCases.allSatisfy { busy.differs(in: $0, from: start) })
+        for part in EditSettings.Part.allCases { busy.copy(part, from: start) }
+        XCTAssertEqual(busy, start)
+    }
+
+    func testFinishedSizeIsGeometrys() {
+        let image = CIImage(color: .gray).cropped(to: CGRect(x: 0, y: 0, width: 600, height: 400))
+        var s = EditSettings()
+        s.crop = .init(x: 0.1, y: 0.2, width: 0.5, height: 0.25)
+        for rotation in 0..<4 {
+            s.rotation = rotation
+            let size = s.finishedSize(of: image.extent.size)
+            let out = EditRenderer.geometry(image, settings: s).extent.size
+            XCTAssertEqual(size.width, out.width, accuracy: 1)
+            XCTAssertEqual(size.height, out.height, accuracy: 1)
+        }
+        s.rotation = -1
+        XCTAssertEqual(s.rotation, 3)
+    }
+
+    func testRotationRoundTripsAndBeforeKeepsIt() throws {
+        var s = EditSettings()
+        (s.rotation, s.mirrored) = (1, true)
+        let decoded = try XCTUnwrap(EditSettings.decode(try s.encoded()))
+        XCTAssertEqual(decoded.rotation, 1)
+        XCTAssertTrue(decoded.mirrored)
+        XCTAssertEqual(s.before.rotation, 1)
+        XCTAssertTrue(s.before.mirrored)
+        XCTAssertEqual(EditSettings.decode(Data(#"{"version":13}"#.utf8))?.rotation, 0)
+    }
+
+    /// Only an edit that's rotated or mirrored needs a version-14 app to open it.
+    func testUnturnedEditsSaveAsVersion13() throws {
+        func version(_ s: EditSettings) throws -> Int? {
+            try (JSONSerialization.jsonObject(with: s.encoded()) as? [String: Any])?["version"] as? Int
+        }
+        var s = EditSettings()
+        s.straighten = 2
+        XCTAssertEqual(try version(s), 13)
+        s.mirrored = true
+        XCTAssertEqual(try version(s), 14)
+        (s.mirrored, s.rotation) = (false, 2)
+        XCTAssertEqual(try version(s), 14)
+    }
+
+    /// Flipped, the same Straighten drag still turns the picture the same way on screen.
+    func testShownStraightenFollowsTheMirror() {
+        var s = EditSettings()
+        s.shownStraighten = 3
+        XCTAssertEqual(s.straighten, 3)
+        s.mirrorShown()
+        XCTAssertEqual(s.shownStraighten, -3)
+        s.shownStraighten = 3
+        XCTAssertEqual(s.straighten, -3)
+    }
+
     func testDecodedPointUndoesStraightenAndCrop() {
         var s = EditSettings()
         s.straighten = 7

@@ -143,7 +143,8 @@ final class FilmRenderTests: XCTestCase {
         XCTAssertEqual(s.cleared.stockAmount, StockLibrary.defaultAmount)
         XCTAssertEqual(EditSettings().stock, StockLibrary.standardID, "an edit saved without a stock is on Standard")
         let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: s.encoded()) as? [String: Any])
-        XCTAssertEqual(saved["version"] as? Int, EditSettings.currentVersion)
+        // Not rotated or mirrored: saved as the version before those, so older apps open it.
+        XCTAssertEqual(saved["version"] as? Int, EditSettings.orientationVersion - 1)
         XCTAssertNil(saved["classicVersion"])
     }
 
