@@ -242,13 +242,14 @@ private struct ToolPanel: View {
     }
 }
 
-/// Auto (`AutoAdjust`): sets Exposure, Highlights, Shadows and Vibrance for the photo; right
-/// after, the same button undoes it.
+/// Auto (`AutoAdjust`): sets the photo's sliders; right after, the same button undoes it. While
+/// it works, the stage it's at; afterwards, ⓘ shows what it read and set.
 private struct AutoButton: View {
     @ObservedObject var model: EditorModel
+    @State private var showingDetails = false
 
     var body: some View {
-        HStack {
+        HStack(spacing: 10) {
             Button { model.auto() } label: {
                 if model.autoRunning {
                     HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Auto…") }
@@ -260,9 +261,85 @@ private struct AutoButton: View {
             }
             .buttonStyle(.bordered)
             .disabled(model.autoRunning || model.phase != .ready)
+            if model.autoRunning, let stage = model.autoStage {
+                Text(stage)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .contentTransition(.opacity)
+                    .animation(.easeInOut(duration: 0.2), value: stage)
+            } else if model.autoReport != nil {
+                Button { showingDetails = true } label: { Image(systemName: "info.circle") }
+                    .accessibilityLabel("Auto details")
+            }
             Spacer()
         }
         .padding(.vertical, 6)
+        .sheet(isPresented: $showingDetails) {
+            if let report = model.autoReport { AutoDetailsView(report: report) }
+        }
+    }
+}
+
+/// What the last Auto read (the light and content, with confidence), every slider it set (before
+/// → after), and why.
+private struct AutoDetailsView: View {
+    let report: EditorModel.AutoReport
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    LabeledContent("Time", value: String(format: "%.1f s", report.seconds))
+                    if !report.applied {
+                        Text("Not applied: the edit changed while Auto worked.").foregroundStyle(.secondary)
+                    }
+                }
+                if !report.scene.isEmpty {
+                    Section("Scene") {
+                        ForEach(report.scene, id: \.name) { item in
+                            HStack {
+                                Text(item.name)
+                                Spacer()
+                                ProgressView(value: item.weight).frame(width: 80)
+                                Text(String(format: "%.0f%%", item.weight * 100))
+                                    .monospacedDigit().foregroundStyle(.secondary).frame(width: 44, alignment: .trailing)
+                            }
+                        }
+                    }
+                }
+                ForEach(tools, id: \.self) { tool in
+                    Section(tool) {
+                        ForEach(report.changes.filter { $0.tool == tool }) { change in
+                            HStack {
+                                Text(change.name)
+                                Spacer()
+                                Text(change.before).foregroundStyle(.secondary)
+                                Image(systemName: "arrow.right").font(.caption2).foregroundStyle(.tertiary)
+                                Text(change.after)
+                            }
+                            .monospacedDigit()
+                        }
+                    }
+                }
+                if report.changes.isEmpty { Section { Text("Nothing changed.").foregroundStyle(.secondary) } }
+                Section("Why") {
+                    ForEach(Array(report.notes.enumerated()), id: \.offset) { _, note in
+                        Text(note).font(.footnote.monospaced()).textSelection(.enabled)
+                    }
+                }
+            }
+            .navigationTitle("Auto")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    /// The tools with changes, in the order Auto lists them.
+    private var tools: [String] {
+        report.changes.reduce(into: [String]()) { if !$0.contains($1.tool) { $0.append($1.tool) } }
     }
 }
 

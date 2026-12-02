@@ -60,6 +60,21 @@ final class RegionRecipeTests: XCTestCase {
         XCTAssertEqual(s.dehaze, AutoRegionTuning.landscapeDehaze)
     }
 
+    func testChangesListWhatAutoSetAsTheSlidersShowIt() {
+        var after = EditSettings()
+        (after.exposure, after.highlights, after.temperature) = (0.62, -0.25, 5300)
+        after = AutoAdjust.regions(.init(sky: 0.4), on: after).settings
+        let changes = AutoAdjust.changes(from: EditSettings(), to: after, asShot: (5000, 2))
+        func find(_ tool: String, _ name: String) -> AutoAdjust.Change? { changes.first { $0.tool == tool && $0.name == name } }
+        XCTAssertEqual(find("Light", "Exposure")?.after, "+0.62 EV")
+        XCTAssertEqual(find("Light", "Highlights")?.after, "-25")
+        XCTAssertEqual(find("Color", "Temperature")?.before, "5000 K (as shot)")
+        XCTAssertEqual(find("Color", "Temperature")?.after, "5300 K")
+        XCTAssertNil(find("Color", "Tint"))
+        XCTAssertEqual(find("Mask: Sky", "Contrast")?.after, "+15")
+        XCTAssertEqual(changes.first?.tool, "Light")
+    }
+
     func testRegionsItDoesNotSetAreKept() {
         var start = EditSettings()
         start.water = .init(saturation: 0.2)

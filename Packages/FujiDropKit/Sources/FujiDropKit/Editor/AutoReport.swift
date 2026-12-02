@@ -1,0 +1,59 @@
+import Foundation
+
+extension AutoAdjust {
+    /// One slider Auto changed, for its details sheet: the tool it's in, its name, and its value
+    /// before and after as the editor shows it.
+    public struct Change: Sendable, Identifiable, Equatable {
+        public let tool: String
+        public let name: String
+        public let before: String
+        public let after: String
+        public var id: String { tool + "." + name }
+    }
+
+    /// Every slider that differs between `before` and `after`, in the editor's order: Light,
+    /// Color, Face Enhance, then each mask region. −1…1 values shown ×100 as the sliders show
+    /// them; exposure in EV; white balance in kelvin and tint units (nil: `asShot`).
+    public static func changes(from before: EditSettings, to after: EditSettings,
+                               asShot: (temperature: Double, tint: Double)) -> [Change] {
+        var out: [Change] = []
+        func add(_ tool: String, _ name: String, _ a: Double, _ b: Double, _ format: (Double) -> String) {
+            if abs(a - b) > 0.0005 { out.append(Change(tool: tool, name: name, before: format(a), after: format(b))) }
+        }
+        let ev = { (x: Double) in String(format: "%+.2f EV", x) }
+        let slider = { (x: Double) in String(format: "%+.0f", x * 100) }
+        let unit = { (x: Double) in String(format: "%.0f", x * 100) }
+
+        add("Light", "Exposure", before.exposure, after.exposure, ev)
+        add("Light", "Highlights", before.highlights, after.highlights, slider)
+        add("Light", "Shadows", before.shadows, after.shadows, slider)
+        add("Light", "Contrast", before.contrast, after.contrast, slider)
+        add("Light", "Dehaze", before.dehaze, after.dehaze, slider)
+
+        let shot = asShot
+        let kelvin = { (k: Double) in abs(k - shot.temperature) < 0.5 ? String(format: "%.0f K (as shot)", k) : String(format: "%.0f K", k) }
+        let tint = { (t: Double) in abs(t - shot.tint) < 0.05 ? String(format: "%+.0f (as shot)", t) : String(format: "%+.0f", t) }
+        add("Color", "Temperature", before.temperature ?? shot.temperature, after.temperature ?? shot.temperature, kelvin)
+        add("Color", "Tint", before.tint ?? shot.tint, after.tint ?? shot.tint, tint)
+        add("Color", "Vibrance", before.vibrance, after.vibrance, slider)
+        add("Color", "Saturation", before.saturation, after.saturation, slider)
+
+        add("Face Enhance", "Skin", before.faceSkin, after.faceSkin, unit)
+        add("Face Enhance", "Eyes", before.faceEyes, after.faceEyes, unit)
+        add("Face Enhance", "Teeth", before.faceTeeth, after.faceTeeth, unit)
+        add("Face Enhance", "Lips", before.faceLips, after.faceLips, unit)
+
+        for region in MaskRegion.allCases {
+            let (a, b) = (before[region], after[region])
+            let tool = "Mask: " + region.rawValue.capitalized
+            add(tool, "Exposure", a.exposure, b.exposure, ev)
+            add(tool, "Contrast", a.contrast, b.contrast, slider)
+            add(tool, "Dehaze", a.dehaze, b.dehaze, slider)
+            add(tool, "Clarity", a.clarity, b.clarity, slider)
+            add(tool, "Warmth", a.warmth, b.warmth, slider)
+            add(tool, "Saturation", a.saturation, b.saturation, slider)
+            add(tool, "Hue", a.hue, b.hue, slider)
+        }
+        return out
+    }
+}

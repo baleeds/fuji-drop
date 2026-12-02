@@ -212,6 +212,21 @@ final class EditorModel: ObservableObject {
 
     /// Auto is working out its values (`AutoAdjust`, `docs/AUTO-PLAN.md`).
     @Published private(set) var autoRunning = false
+    /// What Auto is doing now ("Reading the light"), while it runs.
+    @Published private(set) var autoStage: String?
+    /// What the last Auto read and set, for its details sheet.
+    @Published private(set) var autoReport: AutoReport?
+
+    struct AutoReport {
+        let seconds: Double
+        /// The light and content read, strongest first, with confidence 0…1.
+        let scene: [(name: String, weight: Double)]
+        let changes: [AutoAdjust.Change]
+        /// Why: one line per decision.
+        let notes: [String]
+        /// False when the edit changed while Auto worked and its values weren't applied.
+        let applied: Bool
+    }
     /// The edit before the last Auto and what Auto made of it: while the settings are still
     /// Auto's, the button undoes it; once anything changes, it solves again.
     private var autoUndo: (before: EditSettings, after: EditSettings)?
@@ -231,21 +246,42 @@ final class EditorModel: ObservableObject {
         // subject meanwhile rather than wait for them.
         let before = settings, name = self.name, subject = masks.masks?.subject
         let finding = masksFound()
+        autoStage = "Starting"
+        // Stages arrive from Auto's thread; only while it's still running.
+        let progress: AutoAdjust.Progress = { stage in
+            Task { @MainActor [weak self] in if self?.autoRunning == true { self?.autoStage = stage } }
+        }
         Task {
             let t0 = Date()
-            let solved = await Background.raw { Result { try AutoAdjust.solve(source, settings: before, subject: subject) } }
+            let solved = await Background.raw {
+                Result { try AutoAdjust.solve(source, settings: before, subject: subject, progress: progress) }
+            }
+            if case .finding = masks { autoStage = "Finding people, sky and the scene" }
             let found = await finding?.value
             // The regions measure the sky in Auto's picture: a render, kept off the main thread.
-            let result = await Background.raw { solved.map { r in found.map(r.withRegions) ?? r } }
+            let result = await Background.raw {
+                solved.map { r in found.map { r.withRegions($0, progress: progress) } ?? r }
+            }
             autoRunning = false
+            autoStage = nil
             let seconds = Date().timeIntervalSince(t0)
             switch result {
             case .success(let result):
+                let report = { (applied: Bool) in
+                    AutoReport(seconds: seconds,
+                               scene: result.classes.filter { $0.value >= 0.05 }.sorted { $0.value > $1.value }
+                                   .map { ($0.key.rawValue.capitalized, $0.value) },
+                               changes: AutoAdjust.changes(from: before, to: result.settings,
+                                                          asShot: (source.asShotTemperature, source.asShotTint)),
+                               notes: result.notes, applied: applied)
+                }
                 // A slider moved while Auto worked: keep the change rather than overwrite it.
                 guard settings == before else {
+                    autoReport = report(false)
                     log(String(format: "Edit %@: Auto (%.2f s) not applied: the edit changed meanwhile", name, seconds))
                     return
                 }
+                autoReport = report(true)
                 settings = result.settings
                 autoUndo = (before, result.settings)
                 log(String(format: "Edit %@: Auto in %.2f s: %@", name, seconds, result.notes.joined(separator: "; ")))

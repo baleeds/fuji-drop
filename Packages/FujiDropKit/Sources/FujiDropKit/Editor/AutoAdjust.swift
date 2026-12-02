@@ -203,6 +203,8 @@ public enum AutoAdjust {
         let scene: Scene?
         /// The edit with Auto's values.
         public var settings: EditSettings { values.applied(to: edit) }
+        /// The light and content Auto read (class → confidence).
+        public var classes: [SceneClass: Double] { scene?.classes ?? [:] }
 
         /// With A5's region recipe (`AutoAdjust.regions`) where `found` says it belongs.
         public func withRegions(_ found: Found) -> Result {
@@ -212,10 +214,13 @@ public enum AutoAdjust {
 
         /// With the region recipe on what `masks` found, the sky's colour measured in the
         /// picture Auto made.
-        public func withRegions(_ masks: EditMasks) -> Result {
+        public func withRegions(_ masks: EditMasks, progress: Progress? = nil) -> Result {
             var found = Found(masks)
             if let scene { found.portraitFaces = scene.faces.count }
-            if found.sky > 0, let map = masks.scene?.maps[.sky] { found.skyColour = scene?.colour(values, in: map) }
+            if found.sky > 0, let map = masks.scene?.maps[.sky] {
+                progress?("Measuring the sky's colour and haze")
+                found.skyColour = scene?.colour(values, in: map)
+            }
             return withRegions(found)
         }
     }
@@ -403,11 +408,16 @@ public enum AutoAdjust {
     /// `faces` and `subject`: the editor's, if it has already found them (`EditMasks`), so the
     /// models don't run twice. (Auto's skin cap was fitted on the face models' skin on the face
     /// only; `EditMasks.faces` widens it to heads and necks, so pass faces measured as Auto does.)
+    /// `progress` hears each stage as it starts ("Reading the light"), on Auto's thread.
     public static func solve(_ source: EditRenderer.Source, settings: EditSettings, faces: FaceParts? = nil,
-                             subject: SubjectMask? = nil, targets: Targets = AutoTuning.targets) throws -> Result {
-        let scene = try Scene(source, settings: settings, faces: faces, subject: subject)
-        return scene.solve(targets: targets.adjusted(for: scene.classes), settings: settings)
+                             subject: SubjectMask? = nil, targets: Targets = AutoTuning.targets,
+                             progress: Progress? = nil) throws -> Result {
+        let scene = try Scene(source, settings: settings, faces: faces, subject: subject, progress: progress)
+        return scene.solve(targets: targets.adjusted(for: scene.classes), settings: settings, progress: progress)
     }
+
+    /// Hears Auto's stages, for showing what it's doing.
+    public typealias Progress = @Sendable (String) -> Void
 
     /// One photo prepared for solving: a small linear decode on Neutral with nothing applied,
     /// its analysis (for Highlights and Shadows' local part) and the face models' skin. Trials
@@ -445,10 +455,11 @@ public enum AutoAdjust {
         /// `faces` and `subject`: measured at `EditAnalysis.decodeLongEdge`, as `EditMasks` does;
         /// nil to measure.
         public init(_ source: EditRenderer.Source, settings: EditSettings, faces given: FaceParts? = nil,
-                    subject givenSubject: SubjectMask? = nil) throws {
+                    subject givenSubject: SubjectMask? = nil, progress: Progress? = nil) throws {
             self.source = source
             let b = Self.decodeSettings(for: settings)
             base = b
+            progress?("Decoding the RAW")
             let full = Self.held(try EditRenderer.decode(source, settings: b,
                                                          scale: source.scale(forLongEdge: EditAnalysis.decodeLongEdge)))
             // The analysis (CPU), the face models and Vision's subject side by side.
@@ -457,6 +468,7 @@ public enum AutoAdjust {
             (measured.faces, measured.subject) = (given, givenSubject)
             let cg = given != nil && givenSubject != nil ? nil
                 : EditRenderer.context.createCGImage(full, from: full.extent, format: .RGBA8, colorSpace: SRGB.space)
+            progress?(given == nil ? "Measuring tones, finding faces and the subject" : "Measuring tones and the subject")
             DispatchQueue.concurrentPerform(iterations: 3) { i in
                 switch i {
                 case 0: measured.analysis = EditAnalysis.analyze(decoded: full, settings: b)
@@ -492,6 +504,7 @@ public enum AutoAdjust {
             faces = boxes
             faceSkin = boxSkin
             // The scene classes from the photo as it opens (the light classifier was tested on that).
+            progress?("Reading the light")
             var plain = Values()
             (plain.temperature, plain.tint) = (b.temperature, b.tint)
             let opened = Self.picture(decoded, base: b, source: source, analysis: analysis, plain)
@@ -622,7 +635,8 @@ public enum AutoAdjust {
         }
 
         /// `t`: with the scene rules for `classes` already in (`Targets.adjusted(for:)`).
-        public func solve(targets t: Targets, settings: EditSettings) -> Result {
+        public func solve(targets t: Targets, settings: EditSettings, progress: Progress? = nil) -> Result {
+            progress?("Metering exposure")
             var v = Values()
             v.vibrance = t.vibrance
             let cap = AutoTuning.exposureCap
@@ -638,11 +652,13 @@ public enum AutoAdjust {
                                 v.exposure, meter.compensation, meter.subject ? "subject" : "centre (no subject)",
                                 meter.mean, meter.brightEnd, meter.isBrightEndHeld ? String(format: " (held to %+.1f)", AutoTuning.meterBrightEndMax) : "")]
             if !classes.isEmpty { notes.append("scene: " + SceneClassifier.describe(classes)) }
+            progress?(faces.isEmpty ? "Balancing white for the light" : "Balancing white against the skin")
             notes.append(whiteBalance(&v, targets: t))
             func at(_ e: Double) -> Stats { var u = v; u.exposure = e; return stats(u) }
             let first = at(v.exposure)
             let skinCap = min(t.skinCap + AutoTuning.skinSpreadShare * first.skinSpread, max(t.skinCap, AutoTuning.skinCapMax))
             if !faces.isEmpty, let skin = first.brightestSkin, skin > skinCap {
+                progress?("Holding the brightest skin under \(Int(skinCap.rounded()))")
                 v.exposure = exposure(reaching: skinCap) { at($0).brightestSkin ?? 0 }
                 notes.append(String(format: "lightest face's skin %.0f, capped at %.0f%@: exposure %+.2f", skin, skinCap,
                                     first.skin.count > 1 ? String(format: " (faces spread %.0f)", first.skinSpread) : "", v.exposure))
