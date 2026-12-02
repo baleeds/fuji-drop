@@ -35,7 +35,9 @@ public enum DetailTuning {
     public static let cleanISO = 800.0, noisyISO = 6400.0, noisyShare = 0.2
     /// Face Enhance's Hair at full: strands defined (Texture, a little Sharpening), a little
     /// shine and body (Clarity), and richer colour (Saturation; grey hair has little to lift).
-    public static let hairTexture = 0.8, hairSharpening = 0.3, hairClarity = 0.25, hairSaturation = 0.15
+    /// Dec 2: scaled back for the subject's own detail, which reaches the hair too (Auto's
+    /// portraits: subject 6/3/6 plus Hair 30 ≈ the 24/8/9 the owner liked from Hair alone).
+    public static let hairTexture = 0.6, hairSharpening = 0.1, hairClarity = 0.15, hairSaturation = 0.15
 
     /// The share of positive Texture and Sharpening a frame shot at `iso` and brightened by
     /// `exposure` stops gets (1 if the ISO is unknown).

@@ -255,8 +255,17 @@ extension EditRenderer {
             let base = picture
             if whole.usesDetail { picture = bands.apply(whole, to: base) }
             if let layers {
-                picture = maskAdjust(picture, layers: layers, settings: s, regions: own) { _, _, a in
-                    bands.apply(a.addingDetail(whole), to: base)
+                // Skin is left to Face Enhance: a mask's detail stops at it (the subject's Texture
+                // for clothes and hair made faces' pores show; owner, Dec 2). It keeps the whole
+                // frame's.
+                let notSkin = layers.mask(.skin)?.applyingFilter("CIColorInvert")
+                for region in own {
+                    guard var mask = layers.mask(region) else { continue }
+                    if let notSkin {
+                        mask = mask.applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: notSkin])
+                            .cropped(to: layers.guide.extent)
+                    }
+                    picture = blend(bands.apply(s[region].addingDetail(whole), to: base), over: picture, mask: mask)
                 }
             }
         }

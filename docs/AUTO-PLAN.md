@@ -664,7 +664,8 @@ Each ends with a gate, as in the film plan.
     Enhance but doesn't make the photo a portrait (DSCF4431: subject lifted, as the owner did):
     46.3 → 45.3.
   - **Detail** (owner's recipe, Dec 2; Texture/Clarity/Sharpening ×100). Portrait: whole
-    frame 0/0/0, subject 8/3/6, background −8/−6/0 (with its −0.13 EV). Not a portrait:
+    frame 0/0/0, subject 6/3/6 (stopping at skin, left to Face Enhance; was 8, which showed
+    forehead pores at 100 %), background −8/−6/0 (with its −0.13 EV). Not a portrait:
     whole frame 8/2/0 (where the edit has none of its own). Every photo, each region found, as
     offsets on the whole frame's: sky −12/3/−5 (the sky now shows Clarity), mountains 0/2/5,
     greenery 3/0/0 (review: sky −5 netted +3 under a landscape's +8; Sharpening on greenery

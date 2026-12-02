@@ -17,8 +17,9 @@ public enum AutoRegionTuning {
     /// A portrait's background: darker (the owner's median), and softer (owner, Dec 2: Texture
     /// −8, Clarity −6, for the owner's −7 Clarity).
     public static let background = EditSettings.MaskAdjustments(exposure: -0.13, clarity: -0.06, texture: -0.08)
-    /// A portrait's subject: its detail only (owner, Dec 2).
-    public static let portraitSubject = EditSettings.MaskAdjustments(clarity: 0.03, texture: 0.08, sharpening: 0.06)
+    /// A portrait's subject: its detail only, for clothes and hair (owner, Dec 2; Texture 8 → 6,
+    /// and it stops at skin).
+    public static let portraitSubject = EditSettings.MaskAdjustments(clarity: 0.03, texture: 0.06, sharpening: 0.06)
     public static let subject = EditSettings.MaskAdjustments(exposure: 0.09, contrast: 0.03, clarity: 0.05)
     /// Sky: contrast and saturation always; warmth with its colour (a warm sky warmer, a blue one
     /// bluer); dehaze with its haze (`sky(colour:)`).

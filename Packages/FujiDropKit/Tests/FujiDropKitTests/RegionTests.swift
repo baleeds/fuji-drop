@@ -13,7 +13,7 @@ final class RegionRecipeTests: XCTestCase {
         XCTAssertEqual(s[.skin], AutoRegionTuning.skin)
         XCTAssertEqual(s.background, AutoRegionTuning.background)
         XCTAssertEqual(s.subject, AutoRegionTuning.portraitSubject)
-        XCTAssertEqual(s.subject.texture, 0.08)
+        XCTAssertEqual(s.subject.texture, 0.06)
         XCTAssertEqual(s.background.texture, -0.08)
         XCTAssertEqual(s.sky, .init(clarity: 0.03, texture: -0.12, sharpening: -0.05), "the sky's detail only")
         XCTAssertEqual(s.mountains, .init(clarity: 0.02, sharpening: 0.05))
