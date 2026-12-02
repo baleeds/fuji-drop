@@ -24,7 +24,7 @@ Measured with numpy 2.5.5, scipy 1.18.1, colour-science 0.4.7, rawpy 0.26.1.
 ## Stocks (`filmstocks/`)
 
 The app's stocks are listed in `stocks.json` (id → name, one-line description, spektrafilm film
-and print profiles, `exposureOffset`, `lab` settings and grain/halation `effects`; or
+and print profiles, `exposureOffset`, `lab` and `ends` settings and grain/halation `effects`; or
 `"kind": "standard"`: Neutral and Classic, below) and baked into
 `Packages/FujiDropKit/Sources/FujiDropKit/Resources/Stocks/`.
 Run from this folder with the venv active:
@@ -66,7 +66,7 @@ size³ RGB half floats (LE), red fastest, then green, then blue
 | `exposureConstant` | Standard only: stops over the app's linear decode (no DR push) that put a photo where the camera's JPEG has it; a film edit starts at this + the frame's DR stops, whatever the stock. |
 | `blackOffset` | Optional: linear light the app subtracts, times 2^(decode exposure), before the log encode (Standard: Core Image's `shadowBias`). |
 | `effects` | Optional: `grain`, `grainSize`, `halation` (0…1, the editor's sliders) a stock starts with when picked. Standard has none. |
-| `bake` | Provenance: spektrafilm commit, input gain (mid-grey match), exposure offset and lab settings; for Standard the curve file and samples. |
+| `bake` | Provenance: spektrafilm commit, input gain (mid-grey match), exposure offset, lab and `ends` settings; for Standard the curve file and samples. |
 | `size` | Points per side (48). |
 
 The bake (`sim.py`): spektrafilm in LUT mode (no grain or halation), a fixed input gain per
@@ -81,6 +81,24 @@ What a lab does after the film, per stock (`stocks.json` → `lab`), baked into 
 `lean` (grey balance, stops per channel, grey's luminance kept), `saturation`, `contrast` (the
 scan's, in stops about mid-grey) and `blackLift` (a softer print). All keep mid-grey where the
 bake put it. Most stocks have none; the Vision3 stocks lean so 2383 prints mid-grey neutral.
+
+### Toe and shoulder (`filmstocks/ends.py`)
+
+`ends` (`stocks.json`: `toe`, `shoulder`, 0…1) is a tone curve on the light before the film:
+each pixel's light, scaled by its luminance's move (colour kept), lands where the film's grey
+gives Neutral's output, for the share set, blending in from 1 to 3 stops below mid-grey (toe)
+and 1 to 2.25 above (shoulder). Mid-tones are untouched, so a stock keeps its punch, and the
+film renders the moved light as it renders anything at that brightness: moving the film's
+output instead carried the bottom of its curve, where the channels part, up into view.
+Where Neutral is black or white (its black offset, its clip) the move is held, not jumped.
+
+Set per stock from the app's `StockUrgeTests` (`tools/auto-tests.sh StockUrgeTests`): Auto
+solved on Neutral, then the Highlights and Shadows each stock needs to bring its bright and
+dark bands back to Neutral's (`docs/AUTO-PLAN.md`, A7). The toe is set so a stock still wants
+about +10 Shadows (a little crunchier than Neutral); the urge isn't linear in `toe`, so a
+secant step or two from runs at 0 and 1. After changing `ends`, re-measure the exposure
+offset (below) and run `check`: a toe moved too far on a stock with a very deep black
+(Velvia) makes the 48³ table miss dark saturated colours.
 
 ### Exposure offsets
 

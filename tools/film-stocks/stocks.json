@@ -40,6 +40,9 @@
     "print": "kodak_portra_endura",
     "exposureOffset": 0.88,
     "lab": {},
+    "ends": {
+      "toe": 0.13
+    },
     "effects": {
       "grain": 0.22,
       "grainSize": 0.4,
@@ -64,8 +67,11 @@
     "description": "Vivid, fine-grained colour negative: saturated colour and crisp contrast.",
     "film": "kodak_ektar_100",
     "print": "kodak_endura_premier",
-    "exposureOffset": 0.4,
+    "exposureOffset": 0.5,
     "lab": {},
+    "ends": {
+      "toe": 0.86
+    },
     "effects": {
       "grain": 0.12,
       "grainSize": 0.2,
@@ -79,6 +85,9 @@
     "print": "kodak_supra_endura",
     "exposureOffset": 0.87,
     "lab": {},
+    "ends": {
+      "toe": 0.57
+    },
     "effects": {
       "grain": 0.22,
       "grainSize": 0.35,
@@ -92,6 +101,9 @@
     "print": "kodak_supra_endura",
     "exposureOffset": 0.9,
     "lab": {},
+    "ends": {
+      "toe": 0.43
+    },
     "effects": {
       "grain": 0.28,
       "grainSize": 0.45,
@@ -105,6 +117,9 @@
     "print": "fujifilm_crystal_archive_typeii",
     "exposureOffset": 0.91,
     "lab": {},
+    "ends": {
+      "toe": 0.55
+    },
     "effects": {
       "grain": 0.22,
       "grainSize": 0.4,
@@ -118,6 +133,9 @@
     "print": "fujifilm_crystal_archive_typeii",
     "exposureOffset": 0.8,
     "lab": {},
+    "ends": {
+      "toe": 0.78
+    },
     "effects": {
       "grain": 0.22,
       "grainSize": 0.35,
@@ -129,8 +147,11 @@
     "description": "Fuji's everyday negative: crisp, cool greens and blues.",
     "film": "fujifilm_xtra_400",
     "print": "fujifilm_crystal_archive_typeii",
-    "exposureOffset": 0.63,
+    "exposureOffset": 0.73,
     "lab": {},
+    "ends": {
+      "toe": 0.82
+    },
     "effects": {
       "grain": 0.28,
       "grainSize": 0.45,
@@ -179,10 +200,18 @@
     "name": "Kodachrome 64",
     "description": "Classic slide film: deep reds, rich contrast.",
     "film": "kodak_kodachrome_64",
-    "exposureOffset": 1.02,
+    "exposureOffset": 1.12,
     "lab": {
+      "lean": [
+        -0.04,
+        0.0,
+        -0.11
+      ],
       "contrast": 0.45,
-      "saturation": 0.5
+      "saturation": 0.3
+    },
+    "ends": {
+      "toe": 0.7
     },
     "effects": {
       "grain": 0.12,
@@ -194,10 +223,13 @@
     "name": "Ektachrome 100",
     "description": "Clean, neutral slide film with clear blues.",
     "film": "kodak_ektachrome_100",
-    "exposureOffset": 1.01,
+    "exposureOffset": 0.89,
     "lab": {
       "contrast": 0.25,
       "saturation": 0.4
+    },
+    "ends": {
+      "toe": 1.0
     },
     "effects": {
       "grain": 0.12,
@@ -214,6 +246,9 @@
       "contrast": 0.2,
       "saturation": 0.35
     },
+    "ends": {
+      "toe": 0.79
+    },
     "effects": {
       "grain": 0.1,
       "grainSize": 0.15,
@@ -224,10 +259,14 @@
     "name": "Velvia 100",
     "description": "Fuji's vivid slide film: saturated colour and deep contrast.",
     "film": "fujifilm_velvia_100",
-    "exposureOffset": 0.72,
+    "exposureOffset": 0.78,
     "lab": {
       "contrast": 0.28,
       "saturation": 0.6
+    },
+    "ends": {
+      "toe": 0.8,
+      "shoulder": 1.0
     },
     "effects": {
       "grain": 0.1,

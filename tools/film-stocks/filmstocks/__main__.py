@@ -18,7 +18,7 @@ import time
 import colour
 import numpy as np
 
-from . import lab, logspace, patches, standard, stockfile
+from . import ends, lab, logspace, patches, standard, stockfile
 from .sim import LUMA, Simulation
 
 TOOLS = pathlib.Path(__file__).resolve().parent.parent
@@ -28,6 +28,7 @@ STOCKS = KIT / "Sources/FujiDropKit/Resources/Stocks"
 FIXTURES = KIT / "Tests/FujiDropKitTests/Fixtures"
 CATALOG = TOOLS / "stocks.json"
 STANDARD_CURVE = TOOLS / "standard-curve.json"
+NEUTRAL = "standard"  # the id of Neutral (Standard)
 SPEKTRAFILM_COMMIT = "3bb2c2d2801ff68b92019cf1dbcbb133d60832bc"
 ATTRIBUTION = ("Made with spektrafilm by Andrea Volpato "
                "(https://github.com/andreavolpato/spektrafilm), CC BY-SA 4.0")
@@ -56,6 +57,16 @@ def spektrafilm_commit():
     return commit
 
 
+def neutral_grey(t):
+    """Neutral's grey (display luminance, linear, clipped to 1) for scene light `t` stops from
+    mid-grey: Core Image's curve, with its black offset at Neutral's starting exposure (the
+    app takes it off before the table), for `ends.Ends`."""
+    entry = catalog()[NEUTRAL]
+    model = standard.Model(json.loads(STANDARD_CURVE.read_text()))
+    light = np.repeat((logspace.MIDDLE_GREY * 2.0 ** np.asarray(t, dtype=float))[:, None], 3, 1)
+    return np.clip(model.render(light, exposure=entry["exposureConstant"]), 0, 1) @ LUMA
+
+
 class FilmSource:
     """A spektrafilm simulation: a film, and the paper a negative is printed on."""
     kind = "film"
@@ -66,17 +77,34 @@ class FilmSource:
         self.lab = entry.get("lab", {})
         lab.check(self.lab)
         self.effects = entry.get("effects")
+        self.ends_settings = entry.get("ends", {})
+        ends.check(self.ends_settings)
+        self.ends = None
+        if self.ends_settings:
+            def grey(t):
+                light = np.repeat((logspace.MIDDLE_GREY * 2.0 ** t)[:, None], 3, 1)
+                return colour.cctf_decoding(self._film(light), function="sRGB") @ LUMA
+            self.ends = ends.Ends(grey, neutral_grey, **self.ends_settings)
 
-    def render(self, linear):
+    def _film(self, linear):
+        """Through the film and the lab: no `ends`."""
         return lab.apply(self.sim.render(np.asarray(linear, dtype=float) * 2.0 ** self.offset), self.lab)
 
+    def render(self, linear):
+        return self._film(self.ends.apply(linear) if self.ends else linear)
+
     def table(self, n):
-        return lab.apply(self.sim.table(n), self.lab)
+        if not self.ends:
+            return lab.apply(self.sim.table(n), self.lab)
+        # The grid's light is the film's (its exposure offset in): back to the app's for `ends`.
+        return self.render(logspace.grid(n) / 2.0 ** self.offset)
 
     def header(self):
         out = {"film": self.sim.film, "print": self.sim.paper, "attribution": ATTRIBUTION,
                "bake": {"spektrafilm": spektrafilm_commit(), "inputGain": round(float(self.sim.gain), 6),
                         "exposureOffset": self.offset, "lab": self.lab}}
+        if self.ends_settings:
+            out["bake"]["ends"] = self.ends_settings
         if self.effects:
             out["effects"] = self.effects
         return out

@@ -23,6 +23,8 @@ bake`). Changes from spektrafilm's own output:
 - A lab layer per stock (header `bake.lab`; tools/film-stocks/filmstocks/lab.py), applied to
   the output: grey-balance lean, saturation, scan contrast, a softer print's black lift. Empty
   for most stocks.
+- `ends` per stock (header `bake.ends`; tools/film-stocks/filmstocks/ends.py): a tone curve on
+  the light before the film, moving the toe (and for Velvia the shoulder) toward Neutral's.
 - An exposure offset per stock (header `input.middleGrey` = 0.18 / 2^offset), so every stock
   looks about as bright as Standard at one exposure.
 
@@ -55,3 +57,24 @@ bake`). Changes from spektrafilm's own output:
             curve with a look (header `bake.look`): warm lean R +0.06, B −0.08 stops,
             saturation +0.15, contrast −0.1 (the curve's stops about mid-grey), exposure
             offset −0.11. Not spektrafilm. 48³.
+2026-12-02  Retune (Auto plan A7): each film's toe moved toward Neutral's, so Auto's values,
+            solved on Neutral, don't need big Shadows of their own on a film. The toes crushed
+            shadows hard (up to 13 L* under Neutral at 3 stops below mid-grey). `ends`: the
+            light is moved before the film, by luminance, colour kept, so it lands higher on
+            the film's curve (as pre-flashing film does), blending in from 1 to 3 stops below
+            mid-grey; mid-tones untouched, so each stock keeps its punch. Set so each still
+            wants about +10 Shadows (a little crunchier than Neutral). Toe: c200 0.78;
+            ektachrome100 1; ektar100 0.86; gold200 0.57; kodachrome64 1; portra400 0.13;
+            pro400h 0.55; provia100f 0.79; superia400 0.82; ultramax400 0.43; velvia100 0.8
+            (more and its 48³ table misses deep saturated colours) and shoulder 1 (1 to 2.25
+            stops above). Exposure offsets re-measured: ektachrome100 1.01 → 0.89, ektar100
+            0.40 → 0.50, superia400 0.63 → 0.73, velvia100 0.72 → 0.78. portra160, portra800,
+            the Vision3 stocks and the standard kind unchanged.
+2026-12-02  kodachrome64: lab saturation 0.5 → 0.3 (owner): with its shadows out of the crush,
+            dark reds (wood) came up too strong. Overall colour about the original's.
+2026-12-02  kodachrome64: lab lean R −0.04, B −0.11 stops (owner): its greys came out red-magenta
+            (a* +2 to +4, b* to −5 from 2 stops under mid-grey to 1 over), a tint the film isn't
+            known for; now neutral to a touch warm (a* within ±0.6, b* +0.3 to +2). Saturated
+            reds keep their strength.
+2026-12-02  kodachrome64: toe 1 → 0.7 (owner: deeper blacks, as it's known for); exposure offset
+            1.02 → 1.12 (the camera-JPEG check).

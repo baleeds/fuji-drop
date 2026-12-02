@@ -678,11 +678,42 @@ Each ends with a gate, as in the film plan.
     ground, buildings (one or two edits each).
 - **A6. Straighten**: horizon detection. Gate: the owner's four straightened frames within
   0.5°, and no change on the rest.
-- **A7. Stock urge and retune**: the A1 solver across every stock × sample measures the
-  correction each stock makes you want (Highlights and Shadows needed to bring its ends back to
-  Neutral's); retune the stocks where it's large (mid-tone punch kept, toe and shoulder
-  nearer Neutral's), and decide whether Neutral itself carries Auto's +6 vibrance. Gate: urge
-  within about ±10 on every stock; owner review.
+- **A7. Stock urge and retune — first pass Dec 2, awaiting owner review.** The A1 solver across
+  every stock × sample measures the correction each stock makes you want (Highlights and
+  Shadows needed to bring its ends back to Neutral's); retune the stocks where it's large
+  (mid-tone punch kept, toe and shoulder nearer Neutral's), and decide whether Neutral itself
+  carries Auto's +6 vibrance. Gate revised by the owner (Dec 2): stocks keep their character,
+  some softer and some harder than Neutral (which is purposely balanced); a residual urge of
+  about ±20 is fine, the old crush was not.
+  - `StockUrgeTests` (`tools/auto-tests.sh StockUrgeTests`, 41 photos, ~100 s): Auto on
+    Neutral, then per stock the Highlights and Shadows (×100, on top of Auto's) that bring the
+    mean luma of Neutral's bright band (90th–97th percentile) and dark band (3rd–13th) back;
+    in from clipped white and protected black, where the sliders act. Also the mid-tones'
+    luma shift and punch (the 35th–45th to 55th–65th percentile spread vs Neutral's). `build/auto-data/stock-urge.json`.
+    The sliders are gentle (a full Shadows moves its band ~10 L, Highlights ~15), so ±10 is
+    1–1.5 L at the ends.
+  - Before: the films crushed shadows (Shadows urge +50 to +75 on the slides, Ektar, Superia,
+    C200; +30 to +40 on Gold, Pro 400H; Portras +4 to +14) and slides ran hot highlights
+    (−17 to −29).
+  - Retune: `ends` (`tools/film-stocks/filmstocks/ends.py`), a tone curve on the light before
+    the film (as pre-flashing film lifts its shadows): light lands higher on the film's curve,
+    so the film renders it with its own colour at that brightness. A first try moved the
+    film's output instead and carried the toe's channel split up into view (Kodachrome's red
+    shadows; owner). The toe blends in from 1 to 3 stops below mid-grey, set per stock so it
+    still wants about +10 Shadows; Velvia also gets its shoulder. After (median urge H / S):
+    C200 −11 / +14, Ektachrome −1 / +13, Ektar −20 / +10, Gold −2 / +9, Kodachrome −16 / +32,
+    Portra 160 +9 / +11, Portra 400 +6 / +10, Portra 800 +20 / +4, Pro 400H −3 / +9,
+    Provia −25 / +10, Superia −12 / +14, UltraMax −2 / +10, Velvia −30 / +46 (from −29 / +74;
+    more toe and its table misses deep saturated colours). Punch kept: 1.03–1.23 of
+    Neutral's. Exposure offsets re-measured for Ektachrome, Ektar, Superia, Velvia.
+  - Classic left as it is (H +57 / S −18: softer by design).
+  - Open: the owner's review (`build/stock-retune-a7.html`: Neutral, before, after, from
+    `StockSheetTests`); shadows lifted out of the crush now show each stock's own colour:
+    Kodachrome's lab saturation lowered 0.5 → 0.3 for it (owner), and its greys' red-magenta
+    tint balanced out (lab lean; owner: K64 had strong reds in red subjects, not a red tint),
+    the other slides' not yet judged; Kodachrome keeps deeper blacks than the rest (its
+    reputation; owner): toe 0.7, offset 1.12, urge −25 / +42; Neutral's +6 vibrance not yet
+    decided.
 - **Colour tools (tabled, owner, Dec 1)**: the editor lacks controls the owner missed while
   editing: reds came in too saturated with nothing to pull them back. Wanted, as editor tools
   first (Auto can set them later): **per-hue saturation/hue/luminance** (HSL: reds and oranges

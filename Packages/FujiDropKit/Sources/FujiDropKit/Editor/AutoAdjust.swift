@@ -588,6 +588,18 @@ public enum AutoAdjust {
             lumaTables[0][Int(px[i * 4])] + lumaTables[1][Int(px[i * 4 + 1])] + lumaTables[2][Int(px[i * 4 + 2])]
         }
 
+        /// Luma (0–100) of every pixel of the picture with `v` (and nothing else) through `stock`
+        /// (Neutral's when nil): for measuring how a stock moves the picture's ends (A7).
+        func lumas(_ v: Values, stock: String? = nil) -> [Float] {
+            var b = base
+            if let stock { b.stock = stock }
+            let picture = Self.picture(decoded, base: b, source: source, analysis: analysis, v)
+            var px = [UInt8](repeating: 0, count: width * height * 4)
+            EditRenderer.context.render(picture, toBitmap: &px, rowBytes: width * 4, bounds: decoded.extent.integral,
+                                        format: .RGBA8, colorSpace: SRGB.space)
+            return (0..<(width * height)).map { Self.luma(px, $0) }
+        }
+
         /// The picture with `v` (and nothing else), measured.
         public func stats(_ v: Values) -> Stats {
             let px = render(v)
