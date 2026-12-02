@@ -133,8 +133,8 @@ struct EditorView: View {
 
     private static let scopesHeight: CGFloat = 156
     private static let scopesTopPadding: CGFloat = 6
-    private static let toolBarHeight: CGFloat = 56
-    private static let minToolHeight: CGFloat = 200
+    private static let toolBarHeight: CGFloat = 44
+    private static let minToolHeight: CGFloat = 210
     /// EditorCanvas's padding on each side.
     private static let canvasPadding: CGFloat = 8
 
@@ -283,7 +283,7 @@ private struct EditorCanvas: View {
 
 // MARK: Tools
 
-/// The tools, icon over name; the selected one in the accent colour, and a dot on any whose
+/// The tools, as icons; the selected one in the accent colour, and a dot on any whose
 /// values the edit changes.
 private struct ToolBar: View {
     @ObservedObject var model: EditorModel
@@ -294,17 +294,14 @@ private struct ToolBar: View {
                 let selected = model.tool == tool
                 let adjusted = model.adjustedTools.contains(tool)
                 Button { model.tool = tool } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: tool.systemImage)
-                            .font(.system(size: 19))
-                            .frame(height: 22)
-                            .overlay(alignment: .topTrailing) {
-                                if adjusted {
-                                    Circle().fill(Color.accentColor).frame(width: 6, height: 6).offset(x: 7, y: -2)
-                                }
+                    Image(systemName: tool.systemImage)
+                        .font(.system(size: 20))
+                        .frame(height: 24)
+                        .overlay(alignment: .topTrailing) {
+                            if adjusted {
+                                Circle().fill(Color.accentColor).frame(width: 6, height: 6).offset(x: 7, y: -2)
                             }
-                        Text(tool.rawValue).font(.caption2.weight(selected ? .semibold : .regular))
-                    }
+                        }
                     .foregroundStyle(selected ? Color.accentColor : Color.white.opacity(0.85))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())

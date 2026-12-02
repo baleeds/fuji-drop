@@ -79,7 +79,6 @@ final class EditorModel: ObservableObject {
             // The dropper belongs to Color: armed elsewhere, a tap to look closer would set
             // white balance.
             pickingNeutral = false
-            stopFlash()
             pictureChanged()
         }
     }
@@ -103,37 +102,17 @@ final class EditorModel: ObservableObject {
     @Published var showMask = false {
         didSet {
             guard showMask != oldValue else { return }
-            stopFlash()
             overlayChanged()
         }
     }
-    /// A mask chip just picked: its mask shows for a moment, so it's clear what it covers.
-    @Published private(set) var flashingMask = false { didSet { if flashingMask != oldValue { overlayChanged() } } }
-    private var flashTask: Task<Void, Never>?
-
-    /// A mask chip tapped: selects it and shows its mask for a moment (again, if it was
-    /// already selected).
+    /// A mask chip tapped: selects it.
     func selectMask(_ target: MaskTarget) {
         if target != maskTarget { Haptics.selection() }
         maskTarget = target
-        guard !showMask, tool == .masks, isAvailable(target) else { return }
-        flashTask?.cancel()
-        flashingMask = true
-        flashTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1.2))
-            guard !Task.isCancelled else { return }
-            self?.flashingMask = false
-        }
-    }
-
-    private func stopFlash() {
-        flashTask?.cancel()
-        flashTask = nil
-        flashingMask = false
     }
 
     /// The mask tint shown now, if any.
-    private var overlay: MaskTarget? { (showMask || flashingMask) && tool == .masks ? maskTarget : nil }
+    private var overlay: MaskTarget? { showMask && tool == .masks ? maskTarget : nil }
     /// Whether the picture carries a mask tint (the sharp zoomed area, which has none, hides).
     var showsMaskOverlay: Bool { overlay != nil }
 
@@ -449,7 +428,7 @@ final class EditorModel: ObservableObject {
             let t0 = Date()
             let solved = await Background.decode {
                 Result { () throws -> AutoAdjust.Result in
-                    progress("Reading the photo")
+                    progress("Analyzing…")
                     let scene = try reading.autoScene
                     return scene.solve(targets: AutoTuning.targets.adjusted(for: scene.classes), settings: before,
                                        progress: progress)
@@ -987,8 +966,8 @@ private final class DecodeCache: @unchecked Sendable {
         let overlay: MaskTarget?
         let hasMasks: Bool
     }
-    /// The last two pictures, newest first: with and without a mask tint, so a tint that comes
-    /// and goes (a mask chip's flash) costs one render, not two.
+    /// The last two pictures, newest first: with and without a mask tint, so Show Mask toggled
+    /// back and forth costs one render, not two.
     private var recent: [(key: Key, image: CGImage, measured: CIImage)] = []
     private let lock = NSLock()
 
