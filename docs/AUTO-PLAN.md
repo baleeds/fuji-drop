@@ -635,11 +635,20 @@ Each ends with a gate, as in the film plan.
     older ones (11) lifted the subject instead (+0.09 EV, Clarity +0.05, Contrast +0.03); that
     choice is most of the error left. Without faces, the subject is lifted (small, distant
     people: 3 of 4).
-  - **Sky** (Contrast +0.15, Saturation +0.10, Dehaze +0.06) and **mountains** (Dehaze +0.08)
-    only without faces (never touched in a portrait) and when they fill enough: sky ≥ 10 %
-    (9 of 10), mountains ≥ 20 % (4 of 5).
+  - **Sky** and **mountains** (Dehaze +0.08) only without faces (never touched in a portrait)
+    and when they fill enough: sky ≥ 10 % (9 of 10), mountains ≥ 20 % (4 of 5).
+  - **Sky by its colour and haze** (owner, Dec 2: "warm sky gets warmer, blue gets bluer;
+    contrast up and hazy gets dehaze"), measured in Auto's own picture once the masks are in
+    (`Scene.colour`; the masks' fixed decode is darker and read DSCF0934's washed sky as deep
+    blue). Contrast +0.15 and Saturation +0.10 always. Warmth 0.005 per unit of L*a*b* along
+    orange–blue beyond ±8, held to ±0.12 (dusk sky +0.11, owner +0.13; clear blue −0.06 to
+    −0.10; grey 0). Dehaze +0.03 on a clear or grey sky up to +0.14 on a pale, washed blue
+    (chroma 28 → 12; DSCF0934 and DSCF0240 +0.14, the owner's most was +0.14 on 0934). Error
+    unchanged (41.7): the owner rarely moved sky warmth, so bluer blues are the owner's new
+    call, not their edits'.
   - Gate: region error (each slider ×100, summed per photo) **91 → 41** on 33 edits.
-  - Not yet: sky exposure down when it's bright (DSCF0934, −0.52, once); the global Dehaze the
+  - Not yet: sky exposure down when it's bright and washed (DSCF0934, −0.52: dehaze alone
+    doesn't deepen it the way the owner's edit does); the global Dehaze the
     owner adds with sky (6 photos, +0.04 to +0.29); regions judged on the corrected picture
     (the recipe is constant); greenery, ground, buildings (one or two edits each).
 - **A6. Straighten**: horizon detection. Gate: the owner's four straightened frames within

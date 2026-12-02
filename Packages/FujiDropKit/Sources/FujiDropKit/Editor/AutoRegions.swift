@@ -14,7 +14,40 @@ public enum AutoRegionTuning {
     public static let skin = EditSettings.MaskAdjustments(warmth: 0.08, saturation: 0.04)
     public static let background = EditSettings.MaskAdjustments(exposure: -0.13, clarity: -0.07)
     public static let subject = EditSettings.MaskAdjustments(exposure: 0.09, contrast: 0.03, clarity: 0.05)
+    /// Sky: contrast and saturation always; warmth with its colour (a warm sky warmer, a blue one
+    /// bluer); dehaze with its haze (`sky(colour:)`).
+    public static let skyContrast = 0.15, skySaturation = 0.10
+    /// Warmth per unit of the sky's warm–cool colour beyond `skyWarmthDeadBand` (L*a*b* along
+    /// the orange–blue axis, `skyWarmness`), held to ±`skyWarmthCap`. The owner's: dusk sky
+    /// (+31) +0.13, deep blue (−20) −0.10.
+    public static let skyWarmthPerUnit = 0.005, skyWarmthDeadBand = 8.0, skyWarmthCap = 0.12
+    /// Dehaze from `skyDehaze` (clear) to `skyDehaze + skyHazeDehaze` (pale, washed blue). Haze
+    /// is the sky's paleness in Auto's picture: blue skies run from chroma ~30 (clear) to ~11
+    /// (hazy: DSCF0934, the owner's most dehazed); a grey sky (chroma under ~4) is cloud, not haze.
+    public static let skyDehaze = 0.03, skyHazeDehaze = 0.11
+    public static let skyClearChroma = 28.0, skyHazyChroma = 12.0, skyGreyChroma = 4.0
+    /// Without the sky's colour: the owner's medians.
     public static let sky = EditSettings.MaskAdjustments(contrast: 0.15, dehaze: 0.06, saturation: 0.10)
+
+    /// The sky's warm–cool colour: L*a*b* along orange (+) to blue (−), hue 60°.
+    public static func skyWarmness(_ lab: SIMD3<Double>) -> Double { 0.5 * lab.y + 0.866 * lab.z }
+
+    /// How hazy the sky looks, 0 (clear or grey) … 1 (pale, washed blue).
+    public static func skyHaze(_ lab: SIMD3<Double>) -> Double {
+        let chroma = hypot(lab.y, lab.z)
+        let blue = min(max((chroma - skyGreyChroma) / skyGreyChroma, 0), 1) * (skyWarmness(lab) < 0 ? 1 : 0)
+        return blue * min(max((skyClearChroma - chroma) / (skyClearChroma - skyHazyChroma), 0), 1)
+    }
+
+    /// The sky's recipe for its colour in Auto's picture (L*a*b*); the medians without one.
+    public static func sky(colour lab: SIMD3<Double>?) -> EditSettings.MaskAdjustments {
+        guard let lab else { return sky }
+        let w = skyWarmness(lab)
+        let beyond = max(abs(w) - skyWarmthDeadBand, 0) * (w < 0 ? -1 : 1)
+        let warmth = min(max(beyond * skyWarmthPerUnit, -skyWarmthCap), skyWarmthCap)
+        return .init(contrast: skyContrast, dehaze: skyDehaze + skyHazeDehaze * skyHaze(lab),
+                     warmth: warmth, saturation: skySaturation)
+    }
     public static let mountains = EditSettings.MaskAdjustments(dehaze: 0.08)
     /// Share of the frame a region must cover to get its recipe.
     public static let skyCoverage = 0.10, mountainsCoverage = 0.20
@@ -27,6 +60,8 @@ extension AutoAdjust {
         public var subject = false
         /// Share of the frame (0 when not found).
         public var sky = 0.0, mountains = 0.0
+        /// The sky's mean L*a*b* in Auto's picture, if measured.
+        public var skyColour: SIMD3<Double>?
 
         public init(faces: Int = 0, subject: Bool = false, sky: Double = 0, mountains: Double = 0) {
             (self.faces, self.subject, self.sky, self.mountains) = (faces, subject, sky, mountains)
@@ -60,8 +95,11 @@ extension AutoAdjust {
             notes.append("subject lifted")
         }
         if found.sky >= r.skyCoverage {
-            s[.sky] = r.sky
-            notes.append(String(format: "sky (%.0f%%): contrast, saturation, dehaze", found.sky * 100))
+            let sky = r.sky(colour: found.skyColour)
+            s[.sky] = sky
+            notes.append(String(format: "sky (%.0f%%%@): contrast %+.2f, saturation %+.2f, warmth %+.2f, dehaze %+.2f", found.sky * 100,
+                                found.skyColour.map { String(format: ", warmness %+.0f, haze %.2f", r.skyWarmness($0), r.skyHaze($0)) } ?? "",
+                                sky.contrast, sky.saturation, sky.warmth, sky.dehaze))
         }
         if found.mountains >= r.mountainsCoverage {
             s[.mountains] = r.mountains

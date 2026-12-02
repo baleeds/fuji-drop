@@ -120,7 +120,7 @@ final class AutoSheetTests: XCTestCase {
             // Auto with its regions (A5), from the masks the editor would find.
             let all = try EditMasks.measure(source, baseExposure: opened.baseExposure)
             masks = all
-            let auto = try AutoAdjust.solve(source, settings: opened).withRegions(.init(all))
+            let auto = try AutoAdjust.solve(source, settings: opened).withRegions(all)
             let seconds = Date().timeIntervalSince(start)
             Self.checkCaps(auto.values, source: source, sample)
             try sheet(opened, "opened", "Opened")

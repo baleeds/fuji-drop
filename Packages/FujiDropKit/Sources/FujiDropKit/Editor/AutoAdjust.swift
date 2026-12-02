@@ -199,13 +199,23 @@ public enum AutoAdjust {
         public let notes: [String]
         /// The edit Auto was run on.
         let edit: EditSettings
+        /// The photo as Auto measured it, for the regions' measurements in Auto's picture.
+        let scene: Scene?
         /// The edit with Auto's values.
         public var settings: EditSettings { values.applied(to: edit) }
 
         /// With A5's region recipe (`AutoAdjust.regions`) where `found` says it belongs.
         public func withRegions(_ found: Found) -> Result {
             let r = AutoAdjust.regions(found, on: edit)
-            return Result(values: values, notes: notes + r.notes, edit: r.settings)
+            return Result(values: values, notes: notes + r.notes, edit: r.settings, scene: scene)
+        }
+
+        /// With the region recipe on what `masks` found, the sky's colour measured in the
+        /// picture Auto made.
+        public func withRegions(_ masks: EditMasks) -> Result {
+            var found = Found(masks)
+            if found.sky > 0, let map = masks.scene?.maps[.sky] { found.skyColour = scene?.colour(values, in: map) }
+            return withRegions(found)
         }
     }
 
@@ -401,7 +411,7 @@ public enum AutoAdjust {
     /// One photo prepared for solving: a small linear decode on Neutral with nothing applied,
     /// its analysis (for Highlights and Shadows' local part) and the face models' skin. Trials
     /// go through the real renderer (`EditRenderer.finish`), exposure by `approximate`.
-    public final class Scene {
+    public final class Scene: @unchecked Sendable {
         /// Faces with fewer skin pixels than this at the trial size don't count.
         static let minSkinPixels = 12
         let source: EditRenderer.Source
@@ -538,6 +548,24 @@ public enum AutoAdjust {
             return px
         }
 
+        /// The mean CIE L*a*b* of the picture with `v` where `map` (a mask over the whole frame,
+        /// any size, row 0 at the top as `EditRenderer.lumaImage` makes it) is over half; nil if
+        /// nowhere.
+        public func colour(_ v: Values, in map: CIImage) -> SIMD3<Double>? {
+            let px = render(v)
+            let e = decoded.extent.integral
+            let fitted = map.transformed(by: CGAffineTransform(scaleX: e.width / map.extent.width, y: e.height / map.extent.height))
+                .transformed(by: CGAffineTransform(translationX: e.minX, y: e.minY))
+            var p = [Float](repeating: 0, count: width * height)
+            EditRenderer.context.render(fitted, toBitmap: &p, rowBytes: width * 4, bounds: e, format: .Rf, colorSpace: nil)
+            var sum = SIMD3<Double>(repeating: 0), n = 0
+            for i in p.indices where p[i] > 0.5 {
+                sum += SRGB.lab(Double(px[i * 4]) / 255, Double(px[i * 4 + 1]) / 255, Double(px[i * 4 + 2]) / 255)
+                n += 1
+            }
+            return n > 0 ? sum / Double(n) : nil
+        }
+
         /// Luma (0–100) of pixel `i` of `px`.
         private static func luma(_ px: [UInt8], _ i: Int) -> Float {
             lumaTables[0][Int(px[i * 4])] + lumaTables[1][Int(px[i * 4 + 1])] + lumaTables[2][Int(px[i * 4 + 2])]
@@ -622,7 +650,7 @@ public enum AutoAdjust {
             notes.append(String(format: "highlights %+.2f, shadows %+.2f: %@ dark end %+.2f stops", v.highlights, v.shadows,
                                 meter.subject ? "subject's" : "frame's", meter.darkEnd + v.exposure))
             let limited = v.limited(asShotTemperature: source.asShotTemperature, asShotTint: source.asShotTint)
-            return Result(values: limited, notes: notes, edit: settings)
+            return Result(values: limited, notes: notes, edit: settings, scene: self)
         }
 
         /// Where the skin's edge, falling in x (set into `v` by `set`) near `x0` where it's

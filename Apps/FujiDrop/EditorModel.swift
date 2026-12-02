@@ -236,7 +236,7 @@ final class EditorModel: ObservableObject {
             let found = await finding?.value
             autoRunning = false
             let seconds = Date().timeIntervalSince(t0)
-            switch solved.map({ r in found.map { r.withRegions(.init($0)) } ?? r }) {
+            switch solved.map({ r in found.map(r.withRegions) ?? r }) {
             case .success(let result):
                 // A slider moved while Auto worked: keep the change rather than overwrite it.
                 guard settings == before else {

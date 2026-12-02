@@ -17,6 +17,17 @@ public enum SRGB {
         0.2126 * r + 0.7152 * g + 0.0722 * b
     }
 
+    /// CIE L*a*b* (D65) of an encoded sRGB colour (each 0…1).
+    public static func lab(_ r: Double, _ g: Double, _ b: Double) -> SIMD3<Double> {
+        let (lr, lg, lb) = (decode(r), decode(g), decode(b))
+        let x = (0.4124 * lr + 0.3576 * lg + 0.1805 * lb) / 0.95047
+        let y = luma(lr, lg, lb)
+        let z = (0.0193 * lr + 0.1192 * lg + 0.9505 * lb) / 1.08883
+        func f(_ t: Double) -> Double { t > 216.0 / 24389 ? cbrt(t) : (24389.0 / 27 * t + 16) / 116 }
+        let (fx, fy, fz) = (f(x), f(y), f(z))
+        return SIMD3(116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz))
+    }
+
     public static let space = CGColorSpace(name: CGColorSpace.sRGB)!
     public static let extended = CGColorSpace(name: CGColorSpace.extendedSRGB)!
 }

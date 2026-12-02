@@ -25,6 +25,18 @@ final class RegionRecipeTests: XCTestCase {
         XCTAssertTrue(notes.isEmpty)
     }
 
+    func testSkyFollowsItsColourAndHaze() {
+        let t = AutoRegionTuning.self
+        let dusk = t.sky(colour: SIMD3(51, 26, 20)), clear = t.sky(colour: SIMD3(64, -2, -30))
+        let hazy = t.sky(colour: SIMD3(94, -6, -10)), grey = t.sky(colour: SIMD3(84, 2, 0))
+        XCTAssertGreaterThan(dusk.warmth, 0.1)
+        XCTAssertLessThan(clear.warmth, -0.05)
+        XCTAssertEqual(grey.warmth, 0)
+        XCTAssertGreaterThan(hazy.dehaze, clear.dehaze + 0.05)
+        XCTAssertEqual(grey.dehaze, t.skyDehaze)
+        XCTAssertEqual(clear.contrast, t.skyContrast)
+    }
+
     func testRegionsItDoesNotSetAreKept() {
         var start = EditSettings()
         start.water = .init(saturation: 0.2)
@@ -62,7 +74,9 @@ final class RegionTests: XCTestCase {
                 found[region.rawValue] = masks.coverage(region) ?? 0
             }
             let width = Double(EditAnalysis.decodeLongEdge)
-            let (auto, notes) = AutoAdjust.regions(.init(masks), on: EditSettings())
+            let solved = try AutoAdjust.solve(source, settings: EditSettings.unedited(source))
+            let r = solved.withRegions(masks)
+            let auto = r.settings, notes = Array(r.notes.dropFirst(solved.notes.count))
             let o = Self.values(owner), a = Self.values(auto), zero = Self.values(EditSettings())
             func error(_ x: [String: Double]) -> Double { o.keys.reduce(0) { $0 + abs(x[$1]! - o[$1]!) } }
             return [
@@ -73,8 +87,11 @@ final class RegionTests: XCTestCase {
             ]
         }
         for r in rows {
-            print(String(format: "%@: error %4.1f (nothing %4.1f) · %@", r["photo"] as! String, r["error"] as! Double,
-                         r["errorNone"] as! Double, (r["notes"] as! [String]).joined(separator: "; ")))
+            let owner = (r["owner"] as! [String: Double]).filter { $0.key.hasPrefix("sky.") }.sorted { $0.key < $1.key }
+                .map { String(format: "%@ %+.0f", String($0.key.dropFirst(4)), $0.value) }.joined(separator: ", ")
+            print(String(format: "%@: error %4.1f (nothing %4.1f) · %@%@", r["photo"] as! String, r["error"] as! Double,
+                         r["errorNone"] as! Double, (r["notes"] as! [String]).joined(separator: "; "),
+                         owner.isEmpty ? "" : " · owner's sky ×100: " + owner))
         }
         let mean = rows.map { $0["error"] as! Double }.reduce(0, +) / Double(rows.count)
         let none = rows.map { $0["errorNone"] as! Double }.reduce(0, +) / Double(rows.count)
