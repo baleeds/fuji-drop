@@ -74,13 +74,22 @@ enum AutoReference {
     /// How far `values` are from the owner's, per value: exposure in EV (on top of the frame's
     /// starting exposure, so an edit re-based elsewhere still compares), temperature in mireds,
     /// tint in units, the sliders ×100.
+    /// White balance `kelvin` as mireds warmer than as shot (nil: as shot).
+    static func warmth(_ kelvin: Double?, source: EditRenderer.Source) -> Double {
+        kelvin.map(source.miredOffset(of:)) ?? 0
+    }
+
+    /// `tint` less the as-shot tint (nil: as shot).
+    static func tintShift(_ tint: Double?, source: EditRenderer.Source) -> Double {
+        tint.map { $0 - source.asShotTint } ?? 0
+    }
+
     static func errors(_ values: AutoAdjust.Values, of auto: EditSettings, against owner: EditSettings,
                        source: EditRenderer.Source) -> [String: Double] {
-        func mireds(_ k: Double?) -> Double { 1e6 / (k ?? source.asShotTemperature) }
         return [
             "exposure": abs((auto.baseExposure + values.exposure) - (owner.baseExposure + owner.exposure)),
-            "temperature": abs(mireds(values.temperature) - mireds(owner.temperature)),
-            "tint": abs((values.tint ?? source.asShotTint) - (owner.tint ?? source.asShotTint)),
+            "temperature": abs(warmth(values.temperature, source: source) - warmth(owner.temperature, source: source)),
+            "tint": abs(tintShift(values.tint, source: source) - tintShift(owner.tint, source: source)),
             "highlights": abs(values.highlights - owner.highlights) * 100,
             "shadows": abs(values.shadows - owner.shadows) * 100,
             "vibrance": abs(values.vibrance - owner.vibrance) * 100,

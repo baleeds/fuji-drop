@@ -170,3 +170,15 @@ func percentile(_ values: [Float], _ fraction: Double) -> Float {
     }
     return a[k]
 }
+
+/// The value at `q` (0…1) of `values` weighted by `weights` (values with no weight left out).
+func weightedPercentile(_ values: [Double], _ weights: [Double], _ q: Double) -> Double {
+    let pairs = zip(values, weights).filter { $0.1 > 1e-6 }.sorted { $0.0 < $1.0 }
+    let total = pairs.reduce(0) { $0 + $1.1 }
+    var acc = 0.0
+    for (v, w) in pairs {
+        acc += w
+        if acc >= q * total { return v }
+    }
+    return pairs.last?.0 ?? 0
+}

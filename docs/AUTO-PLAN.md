@@ -132,6 +132,35 @@ What changes in the plan:
    of the move the skin solve asks for (in mireds and tint, from as shot), and the indoor
    target for testing is 70 % of the owner's own correction, not all of it.
 
+#### Built (Dec 1, first pass; `WhiteBalanceTests`)
+
+Auto now decodes as shot and sets temperature (tint stays as shot):
+1. **The light's lean** (scene rules' `warmth`, mireds, blended by the classifier): sun +3, shade
+   +20, golden +9, dusk +5; overcast and indoor 0.
+2. **Skin only for gross casts**: where the skin's edge is more than **6°** off 127°, secant steps
+   from there put it on 127°, scaled by the light (indoor 70 %, golden 50 %, dusk and fire 0).
+   A full skin solve (dead band 2°) did worse than the camera (9.3 → 10.8 mireds; portraits
+   13.9 → 16.4): the owner moves tint with temperature on portraits (the graduates +15 and +6
+   magenta), so with temperature alone their own edges scatter 109–141°; the line's ±4.4° is
+   worth ±15 mireds, more than the camera's error. Near the line the lean does better.
+   (A bracketing solve over ±150 mireds failed first: far from as shot skin leaves the
+   red–yellow band and the hue stops being monotonic; the secant stays local.)
+
+Result on the owner's 33 (indoor against 70 % of their correction): temperature error **9.3 →
+7.5 mireds** (as shot → Auto); portraits 13.9 → 10.0; skin edge within 2.8° of the owner's. By
+light: shade 15.7 → 10.0, golden 9.0 → 5.2, indoor 13.4 → 9.7, overcast 13.2 → 11.5; sun 2.1 →
+3.3 (the classifier's misreads). Exposure unchanged (0.29 EV) on the as-shot decode.
+**Tint** (owner, Dec 1: "I add tint to offset the warmth when I'm trying to add some life to
+the skin tone and keep it on the tone line"): when the light's lean warms, the edge may move to
+the line but not past it; tint takes back the rest (`holdSkinWithTint`). Rarely needed so far (two
+photos, +1): Auto's leans are small. The missing piece is the **life** itself: the owner warms
+pale, low-chroma skin a lot (graduates, overcast, skin chroma 6–8: +44 and +26 mireds, with +6
+and +15 magenta to hold the line), while Auto, from the light alone, gives them ~+9. Skin chroma
+(`SkinHueProbeTests`) partly converges in the owner's edits (rich indoor skin brought down,
+24.8 → 17.9; pale outdoor skin up, 6.0 → 10.4), but only two overcast portraits ask for it: a
+"warm dead skin, tint to hold the line" rule waits for more pale-skin portraits in flat light.
+Next: that rule; the preset safety net; owner review on the phone.
+
 #### The original plan (Dec 1, before the edits)
 
 The camera's as-shot white balance is the starting point; Auto moves it only when it's confident
@@ -604,6 +633,14 @@ Each ends with a gate, as in the film plan.
   Neutral's); retune the stocks where it's large (mid-tone punch kept, toe and shoulder
   nearer Neutral's), and decide whether Neutral itself carries Auto's +6 vibrance. Gate: urge
   within about ±10 on every stock; owner review.
+- **Colour tools (tabled, owner, Dec 1)**: the editor lacks controls the owner missed while
+  editing: reds came in too saturated with nothing to pull them back. Wanted, as editor tools
+  first (Auto can set them later): **per-hue saturation/hue/luminance** (HSL: reds and oranges
+  down without touching the rest); **split toning / colour grading** (warmth in the highlights,
+  e.g. lamplight, with neutral shadows: tungsten mood without a cast on skin and whites); a
+  **hue-selective neutralise** (greys and whites neutral, the amber glow kept). Until then
+  indoor mood is the 70 % white balance, and with A5's masks "clean people, warm room"
+  (Background warmth) goes on the sheet beside it for the owner to pick.
 - **Later**: Auto on open and for unedited saves (if it's good enough); context deciding the
   recipe (portrait, landscape, interior); a learned WB estimator.
 

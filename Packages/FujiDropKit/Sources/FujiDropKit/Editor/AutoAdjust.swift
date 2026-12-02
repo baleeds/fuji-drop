@@ -25,6 +25,18 @@ public enum AutoTuning {
     public static let faceEdgeMargin = 0.08
     /// The skin cap with its raises (scene rules, faces' spread) is held at or under this.
     public static let skinCapMax = 90.0
+    /// White balance (A4): where the owner's edits put the skin's yellow edge on the vectorscope
+    /// (`Scene.skinHue`, a few degrees over `Scopes.skinToneAngle`): 127° ± 5.0 on 17 portraits
+    /// (not the sunset or the firelight), from 124° ± 7.8 as shot.
+    public static let skinHueEdge = 127.0
+    /// Only skin this far off the edge moves the white balance (a cast the camera missed, like
+    /// stage light): the owner's own edges scatter ±5°, about ±15 mireds, more than the
+    /// camera's error, so near the line the light's lean does better (Dec 1).
+    public static let skinHueDeadBand = 6.0
+    /// What counts as skin colour (`Scene.skinHue`): luma (0–100) away from black and clipping,
+    /// and hues between red and yellow (past those it's lips, eyes or noise), degrees from +Cb.
+    static let skinHueLuma = 15.0...90.0
+    static let skinHueAngles = 45.0...200.0
     /// With several faces, the cap on the lightest rises by this share of the spread between the
     /// lightest and the darkest skin (Dec 1, the owner's 33 edits): where complexions mix, the
     /// owner exposes for the group and the lightest face goes bright (DSCF3478, 1660, 0765, 0831).
@@ -58,13 +70,21 @@ public enum AutoTuning {
     /// white balance wait (Auto doesn't set Contrast; white balance is A4).
     public static let sceneRules: [AutoAdjust.SceneClass: AutoAdjust.Offsets] = [
         // Owner: in bright contrasty sun (and on a beach) blown skin is fine, expected without HDR.
-        .sun: .init(skinCap: 10),
+        // White balance (warmth, mireds warmer than as shot): the owner's edits by light (Dec 1):
+        // sun as shot or a nudge (+3 beats 0: the classifier spreads sun photos onto shade and
+        // golden), shade +19 to +21 every time, golden and dusk warmer still.
+        .sun: .init(skinCap: 10, warmth: 3),
+        .shade: .init(warmth: 20),
+        // The skin's move toward its edge held back (skinHeld): indoor 30 % (owner, Dec 1: keep
+        // some tungsten), golden half, dusk and fire all of it (their mood).
+        .golden: .init(warmth: 9, skinHeld: 0.5),
+        .indoor: .init(skinHeld: 0.3),
         .beach: .init(skinCap: 10),
         .overcast: .init(exposure: 0.25),
-        .dusk: .init(exposure: -0.40),
+        .dusk: .init(exposure: -0.40, warmth: 5, skinHeld: 1),
         .night: .init(exposure: -0.85, highlights: -0.20),
         .fog: .init(exposure: 0.30),
-        .fire: .init(exposure: -0.30),
+        .fire: .init(exposure: -0.30, skinHeld: 1),
         .stage: .init(exposure: -0.30, highlights: -0.20),
     ]
 }
@@ -75,8 +95,8 @@ public enum AutoTuning {
 ///
 /// A1: Highlights and Shadows from the subject's dark end; Exposure from a subject meter (`Meter`):
 /// the camera's exposure compensation undone, corrected by Vision's subject (its brightness and
-/// its own bright end), the lightest face's skin capped; Vibrance at its start; white balance
-/// kept as the edit has it.
+/// its own bright end), the lightest face's skin capped; Vibrance at +6. A4: white balance from
+/// the camera's, leaned by the light, and moved to put skin on its edge where it sits far off.
 private func clamp(_ x: Double, _ r: ClosedRange<Double>) -> Double { min(max(x, r.lowerBound), r.upperBound) }
 
 public enum AutoAdjust {
@@ -144,10 +164,14 @@ public enum AutoAdjust {
         public var exposure = 0.0, highlights = 0.0, shadows = 0.0, vibrance = 0.0
         /// Raises the skin cap (luma, 0–100), held to `AutoTuning.skinCapMax`.
         public var skinCap = 0.0
+        /// White balance warmer than as shot, mireds: the light's lean.
+        public var warmth = 0.0
+        /// The share of the skin's white balance move held back (the light's mood), 0…1.
+        public var skinHeld = 0.0
         public init(exposure: Double = 0, highlights: Double = 0, shadows: Double = 0, vibrance: Double = 0,
-                    skinCap: Double = 0) {
+                    skinCap: Double = 0, warmth: Double = 0, skinHeld: Double = 0) {
             (self.exposure, self.highlights, self.shadows, self.vibrance) = (exposure, highlights, shadows, vibrance)
-            self.skinCap = skinCap
+            (self.skinCap, self.warmth, self.skinHeld) = (skinCap, warmth, skinHeld)
         }
 
         /// The rules for `weights` (class → confidence, 0…1), each scaled by its weight and summed.
@@ -160,6 +184,8 @@ public enum AutoAdjust {
                 sum.shadows += w.value * r.shadows
                 sum.vibrance += w.value * r.vibrance
                 sum.skinCap += w.value * r.skinCap
+                sum.warmth += w.value * r.warmth
+                sum.skinHeld += w.value * r.skinHeld
             }
         }
 
@@ -191,6 +217,10 @@ public enum AutoAdjust {
         public var meter: MeterFit
         /// Vibrance (owner: Neutral lacks colour; settled on +6).
         public var vibrance: Double
+        /// White balance, from the scene rules (`adjusted(for:)`): the light's lean (mireds warmer
+        /// than as shot) and the share of the skin's move to its edge that Auto makes.
+        public var warmth = 0.0
+        public var skinShare = 1.0
         public init(highlights: ToneFit, shadows: ToneFit, skinCap: Double, meter: MeterFit, vibrance: Double) {
             (self.highlights, self.shadows, self.skinCap, self.meter) = (highlights, shadows, skinCap, meter)
             self.vibrance = vibrance
@@ -207,6 +237,8 @@ public enum AutoAdjust {
             t.shadows.intercept += o.shadows
             t.vibrance += o.vibrance
             t.skinCap = min(skinCap + o.skinCap, max(skinCap, AutoTuning.skinCapMax))
+            t.warmth = o.warmth
+            t.skinShare = clamp(1 - o.skinHeld, 0...1)
             return t
         }
     }
@@ -328,18 +360,6 @@ public enum AutoAdjust {
             let dark = weightedPercentile(grid.means, found ? weights : [Double](repeating: 1, count: weights.count), 0.05)
             return Meter(mean: mean, brightEnd: bright, darkEnd: dark, subject: found, compensation: compensation)
         }
-
-        /// The value at `q` of `values` weighted by `weights` (cells with no weight left out).
-        static func weightedPercentile(_ values: [Double], _ weights: [Double], _ q: Double) -> Double {
-            let pairs = zip(values, weights).filter { $0.1 > 1e-6 }.sorted { $0.0 < $1.0 }
-            let total = pairs.reduce(0) { $0 + $1.1 }
-            var acc = 0.0
-            for (v, w) in pairs {
-                acc += w
-                if acc >= q * total { return v }
-            }
-            return pairs.last?.0 ?? 0
-        }
     }
 
     /// One trial's measurements: each face's skin, 95th percentile luma.
@@ -348,6 +368,16 @@ public enum AutoAdjust {
         public var brightestSkin: Double? { skin.max() }
         /// The lightest skin less the darkest, 0 with one face.
         public var skinSpread: Double { (skin.max() ?? 0) - (skin.min() ?? 0) }
+    }
+
+    /// The faces' skin on the vectorscope (`Scopes.ycbcr` of the picture; degrees from +Cb, the
+    /// skin-tone line at `Scopes.skinToneAngle`, yellow the larger angle), over every face's skin
+    /// pixel of skin colour (`AutoTuning.skinHueLuma`, `skinHueAngles`), weighted by chroma.
+    public struct SkinHue: Sendable {
+        /// The edge toward yellow (95th percentile) and the bulk (median).
+        public let edge: Double, median: Double
+        /// The median chroma, ×100 (how much colour the skin has).
+        public let chroma: Double
     }
 
     /// Auto for `settings` (its stock, crop, masks and everything Auto doesn't set are kept).
@@ -369,7 +399,7 @@ public enum AutoAdjust {
         /// Faces with fewer skin pixels than this at the trial size don't count.
         static let minSkinPixels = 12
         let source: EditRenderer.Source
-        /// What was decoded: Neutral, the edit's base exposure, white balance and noise.
+        /// What was decoded: Neutral, as shot, the edit's base exposure and noise.
         let base: EditSettings
         /// At `EditAnalysis.longEdge`, held in memory (the RAW decode is lazy and the shared
         /// context caches nothing: without this every trial would decode the RAW again).
@@ -377,19 +407,21 @@ public enum AutoAdjust {
         let analysis: EditAnalysis
         public let meter: Meter
         let width: Int, height: Int
-        /// Skin (0…1) at the trial size, row 0 at the top, and the faces that count there.
+        /// Skin (0…1) at the trial size, row 0 at the top, the faces that count there, and each
+        /// one's skin pixels (indices into the trial picture).
         let skin: [Float]
         let faces: [CGRect]
+        let faceSkin: [[Int]]
         /// The light and content the photo was taken in, each class weighted by confidence
         /// (`SceneClassifier`); empty without the models.
         public let classes: [SceneClass: Double]
 
-        /// What Auto decodes for `settings`: Neutral with nothing applied, keeping the edit's base
-        /// exposure, white balance and noise reduction.
+        /// What Auto decodes for `settings`: Neutral with nothing applied, as shot (Auto's white
+        /// balance starts from the camera's), keeping the edit's base exposure and noise reduction.
         static func decodeSettings(for settings: EditSettings) -> EditSettings {
             var b = EditSettings()
             b.baseExposure = settings.baseExposure
-            (b.temperature, b.tint, b.noise) = (settings.temperature, settings.tint, settings.noise)
+            b.noise = settings.noise
             return b
         }
 
@@ -422,7 +454,7 @@ public enum AutoAdjust {
             let e = decoded.extent.integral
             (width, height) = (Int(e.width), Int(e.height))
             var grid = [Float](repeating: 0, count: width * height)
-            var boxes: [CGRect] = []
+            var boxes: [CGRect] = [], boxSkin: [[Int]] = []
             if let parts = measured.faces, let mask = parts.mask(.skin) {
                 EditRenderer.context.render(mask.transformed(by: CGAffineTransform(scaleX: k, y: k)), toBitmap: &grid,
                                             rowBytes: width * 4, bounds: e, format: .Rf, colorSpace: nil)
@@ -432,13 +464,16 @@ public enum AutoAdjust {
                     guard cx > m, cx < 1 - m, cy > m, cy < 1 - m else { continue }
                     // Face bounds are top-left origin, as the grid's rows are.
                     let box = CGRect(x: f.bounds.minX * k, y: f.bounds.minY * k, width: f.bounds.width * k, height: f.bounds.height * k)
-                    if Self.skinIndices(in: box, grid: grid, width: width, height: height).count >= Self.minSkinPixels {
+                    let indices = Self.skinIndices(in: box, grid: grid, width: width, height: height)
+                    if indices.count >= Self.minSkinPixels {
                         boxes.append(box)
+                        boxSkin.append(indices)
                     }
                 }
             }
             skin = grid
             faces = boxes
+            faceSkin = boxSkin
             // The scene classes from the photo as it opens (the light classifier was tested on that).
             var plain = Values()
             (plain.temperature, plain.tint) = (b.temperature, b.tint)
@@ -488,19 +523,41 @@ public enum AutoAdjust {
             (0..<256).map { Float(100 * w * Double($0) / 255) }
         }
 
-        /// The picture with `v` (and nothing else), measured.
-        public func stats(_ v: Values) -> Stats {
+        /// The picture with `v` (and nothing else), rendered at the trial size: sRGB, RGBA8.
+        private func render(_ v: Values) -> [UInt8] {
             let picture = Self.picture(decoded, base: base, source: source, analysis: analysis, v)
             var px = [UInt8](repeating: 0, count: width * height * 4)
             EditRenderer.context.render(picture, toBitmap: &px, rowBytes: width * 4, bounds: decoded.extent.integral,
                                         format: .RGBA8, colorSpace: SRGB.space)
-            let (r, g, b) = (Self.lumaTables[0], Self.lumaTables[1], Self.lumaTables[2])
-            var luma = [Float](repeating: 0, count: width * height)
-            for i in 0..<luma.count { luma[i] = r[Int(px[i * 4])] + g[Int(px[i * 4 + 1])] + b[Int(px[i * 4 + 2])] }
-            let skins = faces.map { box in
-                Double(percentile(Self.skinIndices(in: box, grid: skin, width: width, height: height).map { luma[$0] }, 0.95))
+            return px
+        }
+
+        /// Luma (0–100) of pixel `i` of `px`.
+        private static func luma(_ px: [UInt8], _ i: Int) -> Float {
+            lumaTables[0][Int(px[i * 4])] + lumaTables[1][Int(px[i * 4 + 1])] + lumaTables[2][Int(px[i * 4 + 2])]
+        }
+
+        /// The picture with `v` (and nothing else), measured.
+        public func stats(_ v: Values) -> Stats {
+            let px = render(v)
+            return Stats(skin: faceSkin.map { Double(percentile($0.map { Self.luma(px, $0) }, 0.95)) })
+        }
+
+        /// The faces' skin on the vectorscope in the picture with `v`; nil without enough skin.
+        public func skinHue(_ v: Values) -> SkinHue? {
+            guard !faces.isEmpty else { return nil }
+            let px = render(v)
+            var angles: [Double] = [], chromas: [Double] = []
+            for i in faceSkin.joined() where AutoTuning.skinHueLuma.contains(Double(Self.luma(px, i))) {
+                let c = Scopes.ycbcr(Double(px[i * 4]) / 255, Double(px[i * 4 + 1]) / 255, Double(px[i * 4 + 2]) / 255)
+                let angle = atan2(c.cr, c.cb) * 180 / .pi
+                guard AutoTuning.skinHueAngles.contains(angle) else { continue }
+                angles.append(angle)
+                chromas.append(hypot(c.cb, c.cr))
             }
-            return Stats(skin: skins)
+            guard angles.count >= Self.minSkinPixels * 3 else { return nil }
+            return SkinHue(edge: weightedPercentile(angles, chromas, 0.95), median: weightedPercentile(angles, chromas, 0.5),
+                           chroma: 100 * Double(percentile(chromas.map(Float.init), 0.5)))
         }
 
         /// The exposure (within the cap) where `f`, increasing with exposure, reaches `target`:
@@ -532,7 +589,6 @@ public enum AutoAdjust {
         /// `t`: with the scene rules for `classes` already in (`Targets.adjusted(for:)`).
         public func solve(targets t: Targets, settings: EditSettings) -> Result {
             var v = Values()
-            (v.temperature, v.tint) = (settings.temperature, settings.tint)
             v.vibrance = t.vibrance
             let cap = AutoTuning.exposureCap
             v.exposure = clamp(meter.exposure(t), -cap...cap)
@@ -547,6 +603,7 @@ public enum AutoAdjust {
                                 v.exposure, meter.compensation, meter.subject ? "subject" : "centre (no subject)",
                                 meter.mean, meter.brightEnd, meter.isBrightEndHeld ? String(format: " (held to %+.1f)", AutoTuning.meterBrightEndMax) : "")]
             if !classes.isEmpty { notes.append("scene: " + SceneClassifier.describe(classes)) }
+            notes.append(whiteBalance(&v, targets: t))
             func at(_ e: Double) -> Stats { var u = v; u.exposure = e; return stats(u) }
             let first = at(v.exposure)
             let skinCap = min(t.skinCap + AutoTuning.skinSpreadShare * first.skinSpread, max(t.skinCap, AutoTuning.skinCapMax))
@@ -560,6 +617,73 @@ public enum AutoAdjust {
                                 meter.subject ? "subject's" : "frame's", meter.darkEnd + v.exposure))
             let limited = v.limited(asShotTemperature: source.asShotTemperature, asShotTint: source.asShotTint)
             return Result(values: limited, notes: notes, edit: settings)
+        }
+
+        /// Where the skin's edge, falling in x (set into `v` by `set`) near `x0` where it's
+        /// `edge`, reaches `target`: secant steps of `step` within `range`. The edge only falls
+        /// near as shot (far out, skin leaves the red–yellow band), so the steps stop where it
+        /// stops falling or can't be measured.
+        private func skinSolve(_ v: Values, from x0: Double, edge: Double, target: Double, step: Double,
+                               within range: ClosedRange<Double>, _ set: (inout Values, Double) -> Void) -> Double {
+            func f(_ x: Double) -> Double? { var u = v; set(&u, x); return skinHue(u)?.edge }
+            var (x1, f1) = (x0, edge)
+            var x2 = clamp(x0 + (edge > target ? step : -step), range)
+            guard var f2 = f(x2) else { return x0 }
+            for _ in 0..<6 {
+                let slope = (f2 - f1) / (x2 - x1)
+                guard slope < 0 else { break }
+                let next = clamp(x2 + (target - f2) / slope, range)
+                guard let fn = f(next) else { break }
+                (x1, f1, x2, f2) = (x2, f2, next, fn)
+                if abs(f2 - target) < 0.5 || abs(x2 - x1) < 0.05 { break }
+            }
+            return x2
+        }
+
+        /// White balance (A4) into `v`, from the camera's: the light's lean (`t.warmth`). With
+        /// skin far off its edge (`AutoTuning.skinHueDeadBand`), temperature moves it to
+        /// `AutoTuning.skinHueEdge`, `t.skinShare` of the way. Otherwise, where the lean warms,
+        /// tint holds the edge (`holdSkinWithTint`).
+        private func whiteBalance(_ v: inout Values, targets t: Targets) -> String {
+            let asShot = 1e6 / source.asShotTemperature
+            var mireds = asShot - t.warmth
+            var why = abs(t.warmth) < 0.5 ? "as shot" : String(format: "%+.0f mireds warmer (the light)", t.warmth)
+            defer { if abs(mireds - asShot) >= 0.5 { v.temperature = source.kelvin(miredOffset: asShot - mireds) } }
+            var u = v
+            u.temperature = source.kelvin(miredOffset: t.warmth)
+            guard let edge = skinHue(u)?.edge else { return note(mireds, why) }
+            let target = AutoTuning.skinHueEdge
+            if t.skinShare > 0, abs(edge - target) > AutoTuning.skinHueDeadBand {
+                let cap = AutoTuning.temperatureCapMireds
+                let solved = skinSolve(u, from: mireds, edge: edge, target: target, step: 10, within: (asShot - cap)...(asShot + cap)) {
+                    $0.temperature = source.kelvin(miredOffset: asShot - $1)
+                }
+                mireds += t.skinShare * (solved - mireds)
+                why += String(format: "; skin's edge %.0f° to %.0f°%@", edge, target,
+                              t.skinShare < 1 ? String(format: ", %.0f%% of the way (the light)", 100 * t.skinShare) : "")
+            } else if t.warmth > 0.5, let held = holdSkinWithTint(u, edge: edge, shotEdge: skinHue(v)?.edge) {
+                v.tint = held.tint
+                why += String(format: "; tint %+.0f holds the skin's edge at %.0f°", held.tint - source.asShotTint, held.edge)
+            }
+            return note(mireds, why)
+        }
+
+        /// The owner's way: warmth for life in the skin, tint to keep it on the line. The warming
+        /// (`v`, skin's edge `edge`; `shotEdge` before it) may bring the edge to the line, not past
+        /// it; tint takes back the rest. Nil when no tint is needed.
+        private func holdSkinWithTint(_ v: Values, edge: Double, shotEdge: Double?) -> (tint: Double, edge: Double)? {
+            guard let before = shotEdge else { return nil }
+            let line = AutoTuning.skinHueEdge
+            let target = clamp(edge, min(before, line)...max(before, line))
+            guard abs(edge - target) > 0.5 else { return nil }
+            let (shot, cap) = (source.asShotTint, AutoTuning.tintCap)
+            // Magenta (more tint) moves skin toward red: the edge falls as tint rises.
+            let tint = skinSolve(v, from: shot, edge: edge, target: target, step: 3, within: (shot - cap)...(shot + cap)) { $0.tint = $1 }
+            return abs(tint - shot) >= 0.5 ? (tint, target) : nil
+        }
+
+        private func note(_ mireds: Double, _ why: String) -> String {
+            String(format: "white balance %.0f K (as shot %.0f K): %@", 1e6 / mireds, source.asShotTemperature, why)
         }
     }
 }
