@@ -281,3 +281,69 @@ final class NoiseProbeTests: XCTestCase {
         }
     }
 }
+
+/// Auto's detail at 100 %, for judging whether it looks overcooked: untouched | Auto without
+/// its detail | Auto, at 2× (`build/detail-sheets/auto-*.png`), in the middle of the sky,
+/// greenery and mountains and at the top of the first face. Needs FUJIDROP_SAMPLES=1.
+final class AutoDetailSheetTests: XCTestCase {
+    func testAutoDetailSheets() throws {
+        let photos = (ProcessInfo.processInfo.environment["DETAIL_PHOTOS"]
+            ?? "DSCF0176,DSCF3099,DSCF1945,DSCF4840,DSCF0267,DSCF9535").split(separator: ",").map(String.init)
+        let urls = AutoReference.rafs.filter { photos.contains($0.deletingPathExtension().lastPathComponent) }
+        try XCTSkipIf(urls.isEmpty, "no samples (FUJIDROP_SAMPLES=1)")
+        let folder = FilmPathProbeTests.repoRoot.appendingPathComponent("build/detail-sheets", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for url in urls {
+            let name = url.deletingPathExtension().lastPathComponent
+            let source = try EditRenderer.Source(url: url)
+            let start = EditSettings.unedited(source)
+            let masks = try EditMasks.measure(source, baseExposure: start.baseExposure)
+            let auto = try AutoAdjust.solve(source, settings: start).withRegions(masks)
+            var plain = auto.settings
+            (plain.texture, plain.clarity, plain.sharpening, plain.faceHair) = (0, 0, 0, 0)
+            for r in MaskRegion.allCases { (plain[r].texture, plain[r].clarity, plain[r].sharpening) = (0, 0, 0) }
+            let renders = try [start, plain, auto.settings].map {
+                try EditRenderer.render(source, settings: $0, masks: masks).insertingIntermediate()
+            }
+            print("\(name): " + (auto.notes.last ?? ""))
+
+            // Crop centres (0…1, top-left origin): the surest cell of each region, and the top of
+            // the first face.
+            var centres: [(String, Double, Double)] = []
+            for (label, group) in [("sky", SceneGroup.sky), ("greenery", .vegetation), ("mountains", .mountain)] {
+                guard let map = masks.scene?.maps[group] else { continue }
+                let e = map.extent, w = Int(e.width), h = Int(e.height)
+                let px = EditRenderer.rgbaFloats(map, bounds: e, colorSpace: nil)
+                func p(_ x: Int, _ y: Int) -> Float { px[(y * w + x) * 4] }
+                var best: (Float, Int, Int)?
+                for y in 2..<(h - 2) {
+                    for x in 2..<(w - 2) {
+                        let low = (-2...2).flatMap { dy in (-2...2).map { dx in p(x + dx, y + dy) } }.min()!
+                        if low > 0.8, best == nil || low > best!.0 { best = (low, x, y) }
+                    }
+                }
+                if let b = best { centres.append((label, (Double(b.1) + 0.5) / Double(w), (Double(b.2) + 0.5) / Double(h))) }
+            }
+            if let parts = masks.faces, let face = parts.faces.first, let any = parts.masks.values.first {
+                centres.append(("hair", Double(face.bounds.midX) / Double(any.extent.width),
+                                Double(face.bounds.minY + face.bounds.height * 0.1) / Double(any.extent.height)))
+            }
+            let e = renders[0].extent, side = 240.0, zoom = 2.0
+            for (label, cx, cy) in centres {
+                let crop = CGRect(x: e.minX + e.width * cx - side / 2, y: e.minY + e.height * (1 - cy) - side / 2,
+                                  width: side, height: side).integral.intersection(e)
+                var strip = CIImage.empty()
+                for (j, r) in renders.enumerated() {
+                    strip = r.cropped(to: crop).transformed(by: CGAffineTransform(translationX: -crop.minX, y: -crop.minY)).samplingNearest()
+                        .transformed(by: CGAffineTransform(scaleX: zoom, y: zoom).concatenating(CGAffineTransform(translationX: CGFloat(j) * (side * zoom + 8), y: 0)))
+                        .composited(over: strip)
+                }
+                let out = folder.appendingPathComponent("auto-\(name)-\(label).png")
+                guard let cg = EditRenderer.context.createCGImage(strip, from: strip.extent, format: .RGBA8, colorSpace: SRGB.space),
+                      let dest = CGImageDestinationCreateWithURL(out as CFURL, "public.png" as CFString, 1, nil) else { continue }
+                CGImageDestinationAddImage(dest, cg, nil)
+                CGImageDestinationFinalize(dest)
+            }
+        }
+    }
+}

@@ -73,11 +73,13 @@ public enum AutoRegionTuning {
     /// Every photo, in each region found (offsets on the whole frame's: `EditRenderer` adds them;
     /// only sliders the region shows, `MaskRegion.sliders`).
     /// Sky, mountains and greenery the owner's; the rest mild guesses: crisper where there's
-    /// surface to show (ground, buildings, fur), softer on plain walls.
+    /// surface to show (ground, buildings, fur), softer on plain walls. Dec 2 review: the sky's
+    /// Texture −12 (−5 left it +3 under a landscape's +8, crisping its grain), and no Sharpening
+    /// on greenery (on Apple's RAW sharpening, twigs went crunchy).
     public static let regionDetail: [(MaskRegion, EditSettings.MaskAdjustments)] = [
-        (.sky, .init(clarity: 0.03, texture: -0.05, sharpening: -0.05)),
+        (.sky, .init(clarity: 0.03, texture: -0.12, sharpening: -0.05)),
         (.mountains, .init(clarity: 0.02, sharpening: 0.05)),
-        (.greenery, .init(texture: 0.03, sharpening: 0.05)),
+        (.greenery, .init(texture: 0.03)),
         (.flowers, .init(texture: 0.03, sharpening: 0.03)),
         (.water, .init(sharpening: 0.03)),
         (.buildings, .init(clarity: 0.03, texture: 0.03, sharpening: 0.05)),
