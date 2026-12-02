@@ -46,7 +46,7 @@ before installing.
 | Where | **One Auto button** for the whole photo (owner), which sets the groups together because they interact (white balance moves luminance; exposure moves what Highlights has to recover). No per-group Auto. |
 | Undo | Auto is one undoable step; tapping it again re-solves from the current stock (useful after changing stock). Reset still clears to the unedited start. |
 | New edits | **A tap for now** (owner). New edits open as now (stock constant + DR stops). Auto on open and for unedited saves (`SaveQueue`) is decided later, on how good it gets. |
-| Mood | **Keep it** (owner): tungsten interiors, candlelight, sunset and blue hour keep their colour of light; Auto removes casts that are mistakes, not ones that are the scene. |
+| Mood | **Keep it** (owner): candlelight, firelight, sunset and blue hour keep their colour of light (golden and dusk even a little warmer, as the owner's edits are); Auto removes casts that are mistakes, not ones that are the scene. **Indoor lamps are corrected 70 % of the way** (owner, Dec 1): some tungsten tonality stays. |
 | Portraits | White balance by **the owner's method**: set by eye, then put skin on the vectorscope's skin-tone line (below). |
 | Stocks | Auto **solves on Neutral** and the same values go on any stock. The goal (owner): a neutral edit on Neutral, then a stylised stock, should need no more slider changes; the stock just does its job. Where a stock makes you want to correct it, the stock is retuned, not Auto (A7). The owner counters a stock's contrast rather than going with it. |
 | Scope | Beyond the global sliders: **masks, faces and straightening** (owner's notes), each from the recipe the owner's edits show (A4, A5). |
@@ -126,10 +126,11 @@ What changes in the plan:
    weighted as the skin cap is; mixed complexions share one line.
 3. **Per-light lean** on top, from the classifier (Vision-checked): shade +20, golden and dusk
    +10, sun +4, overcast 0 (landscapes) — each tested against the owner's edits like A8's rules.
-4. **Keep the mood only for natural low light and fire**: golden, dusk and fire skip or soften
-   the skin solve. **Indoor is neutralised** (the skin solve, or toward neutral without faces).
-   This reverses the Decisions row ("tungsten interiors keep their colour"): the owner's edits
-   neutralise indoor light further than the camera did. To confirm with the owner.
+4. **Keep the mood for natural low light and fire**: golden, dusk and fire skip or soften the
+   skin solve. **Indoor goes 70 % of the way** (owner, Dec 1: "I might have overdone it a bit;
+   tone back my correction by 30 % so we keep some of that tungsten tonality"): Auto makes 70 %
+   of the move the skin solve asks for (in mireds and tint, from as shot), and the indoor
+   target for testing is 70 % of the owner's own correction, not all of it.
 
 #### The original plan (Dec 1, before the edits)
 
@@ -591,7 +592,7 @@ Each ends with a gate, as in the film plan.
   the phone.
 - **A4. Colour** (revised Dec 1, "White balance" above): Vibrance stays +6. White balance from
   the camera's: the skin's edge to ~127° on portraits, a per-light lean (shade, golden, dusk,
-  sun), indoor neutralised, golden/dusk/fire keep their warmth; classical estimators only as a
+  sun), indoor corrected 70 % of the way (some tungsten kept), golden/dusk/fire keep their warmth; classical estimators only as a
   safety net for presets. Gate: on the owner's portraits, skin edge within a few degrees of
   theirs; temperature error (mireds) below as-shot's 10.7 on all 33; frames shot on a preset.
 - **A5. Regions and faces**: Auto finds the masks and applies the recipes above. Gate: mean
