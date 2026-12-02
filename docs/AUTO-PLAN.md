@@ -647,8 +647,10 @@ Each ends with a gate, as in the film plan.
     unchanged (41.7): the owner rarely moved sky warmth, so bluer blues are the owner's new
     call, not their edits'.
   - Gate: region error (each slider ×100, summed per photo) **91 → 41** on 33 edits.
-  - Not yet: sky exposure down when it's bright and washed (DSCF0934, −0.52: dehaze alone
-    doesn't deepen it the way the owner's edit does); the global Dehaze the
+  - **Washed-out sky** (owner, Dec 2: "a little exposure drop"): exposure down to −0.30 × haze
+    × brightness (L* 85 → 95) in Auto's picture. DSCF0934 (L* 93, haze 1) −0.24 (owner −0.52),
+    DSCF0240 −0.06, the rest 0. Region error 41.7 → 41.2.
+  - Not yet: the global Dehaze the
     owner adds with sky (6 photos, +0.04 to +0.29); regions judged on the corrected picture
     (the recipe is constant); greenery, ground, buildings (one or two edits each).
 - **A6. Straighten**: horizon detection. Gate: the owner's four straightened frames within

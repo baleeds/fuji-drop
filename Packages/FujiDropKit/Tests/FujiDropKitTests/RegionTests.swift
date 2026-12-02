@@ -35,6 +35,10 @@ final class RegionRecipeTests: XCTestCase {
         XCTAssertGreaterThan(hazy.dehaze, clear.dehaze + 0.05)
         XCTAssertEqual(grey.dehaze, t.skyDehaze)
         XCTAssertEqual(clear.contrast, t.skyContrast)
+        XCTAssertLessThan(hazy.exposure, -0.2)
+        XCTAssertEqual(clear.exposure, 0)
+        XCTAssertEqual(grey.exposure, 0)
+        XCTAssertEqual(t.sky(colour: SIMD3(70, -6, -10)).exposure, 0, "hazy but not bright")
     }
 
     func testRegionsItDoesNotSetAreKept() {

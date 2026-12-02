@@ -26,6 +26,10 @@ public enum AutoRegionTuning {
     /// (hazy: DSCF0934, the owner's most dehazed); a grey sky (chroma under ~4) is cloud, not haze.
     public static let skyDehaze = 0.03, skyHazeDehaze = 0.11
     public static let skyClearChroma = 28.0, skyHazyChroma = 12.0, skyGreyChroma = 4.0
+    /// Exposure down to `skyWashedExposure` on a sky that's both hazy and bright (L* from
+    /// `skyBright` up to `skyBright + skyBrightRange`): a washed-out sky. The owner pulled
+    /// DSCF0934's (L* 94) down 0.52; "a little" (owner, Dec 2), so about half that.
+    public static let skyWashedExposure = -0.30, skyBright = 85.0, skyBrightRange = 10.0
     /// Without the sky's colour: the owner's medians.
     public static let sky = EditSettings.MaskAdjustments(contrast: 0.15, dehaze: 0.06, saturation: 0.10)
 
@@ -45,7 +49,9 @@ public enum AutoRegionTuning {
         let w = skyWarmness(lab)
         let beyond = max(abs(w) - skyWarmthDeadBand, 0) * (w < 0 ? -1 : 1)
         let warmth = min(max(beyond * skyWarmthPerUnit, -skyWarmthCap), skyWarmthCap)
-        return .init(contrast: skyContrast, dehaze: skyDehaze + skyHazeDehaze * skyHaze(lab),
+        let haze = skyHaze(lab)
+        let bright = min(max((lab.x - skyBright) / skyBrightRange, 0), 1)
+        return .init(exposure: skyWashedExposure * haze * bright, contrast: skyContrast, dehaze: skyDehaze + skyHazeDehaze * haze,
                      warmth: warmth, saturation: skySaturation)
     }
     public static let mountains = EditSettings.MaskAdjustments(dehaze: 0.08)
@@ -97,9 +103,9 @@ extension AutoAdjust {
         if found.sky >= r.skyCoverage {
             let sky = r.sky(colour: found.skyColour)
             s[.sky] = sky
-            notes.append(String(format: "sky (%.0f%%%@): contrast %+.2f, saturation %+.2f, warmth %+.2f, dehaze %+.2f", found.sky * 100,
-                                found.skyColour.map { String(format: ", warmness %+.0f, haze %.2f", r.skyWarmness($0), r.skyHaze($0)) } ?? "",
-                                sky.contrast, sky.saturation, sky.warmth, sky.dehaze))
+            notes.append(String(format: "sky (%.0f%%%@): exposure %+.2f, contrast %+.2f, saturation %+.2f, warmth %+.2f, dehaze %+.2f", found.sky * 100,
+                                found.skyColour.map { String(format: ", L* %.0f, warmness %+.0f, haze %.2f", $0.x, r.skyWarmness($0), r.skyHaze($0)) } ?? "",
+                                sky.exposure, sky.contrast, sky.saturation, sky.warmth, sky.dehaze))
         }
         if found.mountains >= r.mountainsCoverage {
             s[.mountains] = r.mountains
