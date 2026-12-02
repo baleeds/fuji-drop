@@ -663,6 +663,15 @@ Each ends with a gate, as in the film plan.
   - A face cut off at the frame's edge (one the exposure solve doesn't count) still gets Face
     Enhance but doesn't make the photo a portrait (DSCF4431: subject lifted, as the owner did):
     46.3 → 45.3.
+  - **Detail** (owner's recipe, Dec 2; Texture/Clarity/Sharpening ×100). Portrait: whole
+    frame 0/0/0, subject 8/3/6, background −8/−6/0 (with its −0.13 EV). Not a portrait:
+    whole frame 8/2/0 (where the edit has none of its own). Every photo, each region found, as
+    offsets on the whole frame's: sky −5/3/−5 (the sky now shows Clarity), mountains 0/2/5,
+    greenery 3/0/5; mild guesses for the rest: ground 3/2/3, buildings 3/3/5, walls −3/0/0,
+    flowers 3/0/3, water 0/0/3, vehicles 0/2/5, animals 5/2/5. Hair 30 on faces. Only through
+    sliders each region shows (`testDetailOnlyThroughShownSliders`). `RegionTests` no longer
+    judges detail against the owner's earlier edits (the recipe is theirs now): 38.4 per photo,
+    setting nothing 90.0, on the values it still judges.
   - Not yet: the rest of the recipe judged on the corrected picture (only the sky is); greenery,
     ground, buildings (one or two edits each).
 - **A6. Straighten**: horizon detection. Gate: the owner's four straightened frames within

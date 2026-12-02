@@ -44,6 +44,20 @@ final class DetailTests: XCTestCase {
         XCTAssertLessThan(noisy, crisp)
     }
 
+    /// A mask's detail adds to the whole frame's before the one pass: equal and opposite is none.
+    func testMaskDetailAddsToTheWholeFrames() throws {
+        let whole = EditSettings.MaskAdjustments(clarity: 0.02, texture: 0.08)
+        let sky = EditSettings.MaskAdjustments(clarity: 0.03, texture: -0.05, sharpening: -0.05)
+        let net = sky.addingDetail(whole)
+        XCTAssertEqual(net.texture, 0.03, accuracy: 1e-12)
+        XCTAssertEqual(net.clarity, 0.05, accuracy: 1e-12)
+        XCTAssertEqual(net.sharpening, -0.05, accuracy: 1e-12)
+        let cancel = EditSettings.MaskAdjustments(texture: -0.08).addingDetail(.init(texture: 0.08))
+        XCTAssertFalse(cancel.usesDetail)
+        let picture = ridge()
+        XCTAssertEqual(row(try bands(picture, whole).apply(cancel, to: picture)), row(picture))
+    }
+
     func testTextureAndSharpeningAloneUseTheMasks() {
         var s = EditSettings()
         s[.sky].texture = -0.4

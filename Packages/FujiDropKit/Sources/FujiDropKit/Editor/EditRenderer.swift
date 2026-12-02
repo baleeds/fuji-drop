@@ -243,21 +243,29 @@ extension EditRenderer {
             picture = table.apply(to: picture, amount: s.lookAmount, white: StockLibrary.standardWhite)
             monochrome = table.isMonochrome
         }
+        // Detail: the Detail tool's on the whole frame, and in each mask that has its own, the
+        // two added (a mask's sliders are offsets on the whole frame's) and applied once, all from
+        // the same picture: sky −0.05 under a whole-frame +0.05 is exactly none, not a boost and
+        // then a cut.
         let noiseLimit = DetailTuning.noiseLimit(iso: noiseISO, exposure: s.exposure)
         let whole = s.detail
-        if whole.usesDetail, let bands = DetailBands(picture, using: [whole], noiseLimit: noiseLimit) {
-            picture = bands.apply(whole, to: picture)
+        let own = layers == nil || s.unsharpClarity ? [] : s.masksInUse.filter { s[$0].usesDetail }
+        if whole.usesDetail || !own.isEmpty,
+           let bands = DetailBands(picture, using: [whole] + own.map { s[$0].addingDetail(whole) }, noiseLimit: noiseLimit) {
+            let base = picture
+            if whole.usesDetail { picture = bands.apply(whole, to: base) }
+            if let layers {
+                picture = maskAdjust(picture, layers: layers, settings: s, regions: own) { _, _, a in
+                    bands.apply(a.addingDetail(whole), to: base)
+                }
+            }
         }
         if let layers {
-            let detail = s.masksInUse.filter { s[$0].usesDetail }
             if s.unsharpClarity {
+                // Edits from version 12 and earlier: the masks' Clarity as they made it.
+                let detail = s.masksInUse.filter { s[$0].usesDetail }
                 picture = maskAdjust(picture, layers: layers, settings: s, regions: detail) { image, _, a in
                     clarity(image, amount: a.clarity)
-                }
-            } else if !detail.isEmpty, let bands = DetailBands(picture, using: detail.map { s[$0] }, noiseLimit: noiseLimit) {
-                // Every region's detail from the same picture (the bands are built once).
-                picture = maskAdjust(picture, layers: layers, settings: s, regions: detail) { image, _, a in
-                    bands.apply(a, to: image)
                 }
             }
             let colour = s.masksInUse.filter { s[$0].usesColour }

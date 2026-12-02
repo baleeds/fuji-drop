@@ -29,8 +29,8 @@ public enum MaskRegion: String, CaseIterable, Sendable {
 
     /// The sliders that suit the region, in the order the editor shows them. Dehaze where haze
     /// sits (sky, distant mountains, water, buildings, the view through windows, the
-    /// background); Clarity where there's structure to bring out (mountains, buildings, ground,
-    /// vehicles, animals' fur, the subject) or to soften (the background); Texture and
+    /// background); Clarity where there's structure to bring out (clouds, mountains, buildings,
+    /// ground, vehicles, animals' fur, the subject) or to soften (the background); Texture and
     /// Sharpening (`EditDetail.swift`) on every scene region and the subject and background, to
     /// crisp (foliage, fabric, stone) or soften (sky, walls); Hue where a colour is the point
     /// (sky, foliage, flowers, water, paintwork, skin). Windows' Exposure, on the light before
@@ -38,7 +38,7 @@ public enum MaskRegion: String, CaseIterable, Sendable {
     /// their keys are the People tool's, kept for saved edits.
     public var sliders: [MaskSlider] {
         switch self {
-        case .sky: return [.exposure, .contrast, .dehaze, .texture, .sharpening, .warmth, .saturation, .hue]
+        case .sky: return [.exposure, .contrast, .dehaze, .clarity, .texture, .sharpening, .warmth, .saturation, .hue]
         case .mountains: return [.exposure, .contrast, .dehaze, .clarity, .texture, .sharpening, .warmth, .saturation]
         case .greenery: return [.exposure, .contrast, .clarity, .texture, .sharpening, .warmth, .saturation, .hue]
         case .flowers: return [.exposure, .contrast, .texture, .sharpening, .warmth, .saturation, .hue]

@@ -4,29 +4,55 @@ import XCTest
 
 /// A5's recipe (`AutoAdjust.regions`) on the CI: which regions get it.
 final class RegionRecipeTests: XCTestCase {
+    /// A portrait: faces, the background darker and softer, the subject's detail; the sky and
+    /// mountains only their detail, nothing on the whole frame.
     func testFacesGetTheFaceRecipeAndLeaveSkyAlone() {
         let (s, _) = AutoAdjust.regions(.init(faces: 2, subject: true, sky: 0.4, mountains: 0.3), on: EditSettings())
         XCTAssertEqual(s.faceTeeth, AutoRegionTuning.faceTeeth)
         XCTAssertEqual(s.faceHair, 0.30)
         XCTAssertEqual(s[.skin], AutoRegionTuning.skin)
         XCTAssertEqual(s.background, AutoRegionTuning.background)
-        XCTAssertTrue(s.subject.isIdentity)
-        XCTAssertTrue(s.sky.isIdentity)
-        XCTAssertTrue(s.mountains.isIdentity)
-        XCTAssertEqual(s.dehaze, 0)
+        XCTAssertEqual(s.subject, AutoRegionTuning.portraitSubject)
+        XCTAssertEqual(s.subject.texture, 0.08)
+        XCTAssertEqual(s.background.texture, -0.08)
+        XCTAssertEqual(s.sky, .init(clarity: 0.03, texture: -0.05, sharpening: -0.05), "the sky's detail only")
+        XCTAssertEqual(s.mountains, .init(clarity: 0.02, sharpening: 0.05))
+        XCTAssertEqual([s.dehaze, s.texture, s.clarity, s.sharpening], [0, 0, 0, 0])
+    }
+
+    /// Not a portrait: Texture +8 and Clarity +2 on the whole frame, each region's detail on top.
+    func testLandscapeDetail() {
+        let (s, notes) = AutoAdjust.regions(.init(sky: 0.4, regions: [.greenery, .walls, .windows]), on: EditSettings())
+        XCTAssertEqual([s.texture, s.clarity, s.sharpening], [0.08, 0.02, 0])
+        XCTAssertEqual(s.greenery, .init(texture: 0.03, sharpening: 0.05))
+        XCTAssertEqual(s.walls.texture, -0.03)
+        XCTAssertTrue(s.windows.isIdentity, "no detail sliders")
+        XCTAssertEqual(s.sky.texture, -0.05)
+        XCTAssertEqual(s.sky.contrast, AutoRegionTuning.skyContrast, "and the rest of the sky's recipe")
+        XCTAssertTrue(notes.contains { $0.hasPrefix("detail") && $0.contains("sky -5/+3/-5") }, notes.joined(separator: "; "))
+        var own = EditSettings()
+        own.texture = -0.2
+        XCTAssertEqual(AutoAdjust.regions(.init(sky: 0.4), on: own).settings.texture, -0.2, "the edit's own kept")
     }
 
     func testLandscapeGetsSkyAndMountainsWhenTheyFillEnough() {
         let (s, _) = AutoAdjust.regions(.init(subject: true, sky: 0.3, mountains: 0.25), on: EditSettings())
+        func noDetail(_ a: EditSettings.MaskAdjustments) -> EditSettings.MaskAdjustments {
+            var a = a
+            (a.texture, a.clarity, a.sharpening) = (0, 0, 0)
+            return a
+        }
         XCTAssertEqual(s.subject, AutoRegionTuning.subject)
-        XCTAssertEqual(s.sky, AutoRegionTuning.sky)
-        XCTAssertEqual(s.mountains, AutoRegionTuning.mountains)
+        XCTAssertEqual(noDetail(s.sky), noDetail(AutoRegionTuning.sky))
+        XCTAssertEqual(noDetail(s.mountains), noDetail(AutoRegionTuning.mountains))
         XCTAssertEqual(s.dehaze, AutoRegionTuning.landscapeDehaze)
         XCTAssertEqual(s.saturation, AutoRegionTuning.landscapeSaturation)
         XCTAssertFalse(s.usesFaces)
-        let (small, notes) = AutoAdjust.regions(.init(sky: 0.05, mountains: 0.1), on: EditSettings())
-        XCTAssertFalse(small.usesMasks)
-        XCTAssertTrue(notes.isEmpty)
+        // Too small for the sky's and mountains' recipes: their detail only.
+        let (small, _) = AutoAdjust.regions(.init(sky: 0.05, mountains: 0.1), on: EditSettings())
+        XCTAssertEqual(noDetail(small.sky), .init())
+        XCTAssertEqual(noDetail(small.mountains), .init())
+        XCTAssertEqual(small.sky.texture, -0.05)
     }
 
     func testSkyFollowsItsColourAndHaze() {
@@ -76,6 +102,21 @@ final class RegionRecipeTests: XCTestCase {
         XCTAssertEqual(changes.first?.tool, "Light")
     }
 
+    /// Auto sets detail only through sliders the region shows.
+    func testDetailOnlyThroughShownSliders() {
+        for (region, d) in AutoRegionTuning.regionDetail {
+            let shown = region.sliders
+            if abs(d.texture) > 0 { XCTAssertTrue(shown.contains(.texture), "\(region) texture") }
+            if abs(d.clarity) > 0 { XCTAssertTrue(shown.contains(.clarity), "\(region) clarity") }
+            if abs(d.sharpening) > 0 { XCTAssertTrue(shown.contains(.sharpening), "\(region) sharpening") }
+        }
+        for (region, d) in [(MaskRegion.subject, AutoRegionTuning.portraitSubject), (.background, AutoRegionTuning.background)] {
+            if abs(d.texture) > 0 { XCTAssertTrue(region.sliders.contains(.texture)) }
+            if abs(d.clarity) > 0 { XCTAssertTrue(region.sliders.contains(.clarity)) }
+            if abs(d.sharpening) > 0 { XCTAssertTrue(region.sliders.contains(.sharpening)) }
+        }
+    }
+
     func testRegionsItDoesNotSetAreKept() {
         var start = EditSettings()
         start.water = .init(saturation: 0.2)
@@ -118,7 +159,10 @@ final class RegionTests: XCTestCase {
             let r = solved.withRegions(masks)
             let auto = r.settings, notes = Array(r.notes.dropFirst(solved.notes.count))
             let o = Self.values(owner), a = Self.values(auto), zero = Self.values(EditSettings())
-            func error(_ x: [String: Double]) -> Double { o.keys.reduce(0) { $0 + abs(x[$1]! - o[$1]!) } }
+            // Detail (Texture, Clarity, Sharpening) is the owner's own recipe since Dec 2, set after
+            // these edits: not judged against them.
+            let judged = o.keys.filter { k in ![".texture", ".clarity", ".sharpening"].contains { k.hasSuffix($0) } }
+            func error(_ x: [String: Double]) -> Double { judged.reduce(0) { $0 + abs(x[$1]! - o[$1]!) } }
             return [
                 "photo": url.deletingPathExtension().lastPathComponent,
                 "found": found, "faces": (masks.faces?.faces ?? []).map { $0.width / width },

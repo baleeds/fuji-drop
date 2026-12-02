@@ -123,6 +123,11 @@ show plus what it has said about semantic rendering):
   converter's, under ours). The ISO for the noise limit is passed to the render
   (`noiseISO`), so whole-frame detail is held back too. In the Masks tool, Detail is each
   region's last section (Light, Color, Detail).
+- **Stacking** (Dec 2): a mask's Texture, Clarity and Sharpening are offsets on the whole
+  frame's. The renderer adds the two and applies the sum once, every band built from the same
+  picture (`addingDetail`): sky −8 under whole-frame +8 is exactly none, with no boost-then-cut
+  (which also wouldn't cancel: a positive slider adds at 1.2×, a negative one softens at 0.7×).
+  One set of bands serves the whole frame and every mask.
 - **Face Enhance's Hair** (`faceHair`, 0…1): in the face parts' hair mask, Texture 0.8,
   Sharpening 0.3, Clarity 0.25 (shine and body) and Saturation +0.15 (richer brown and black;
   grey hair has little colour to lift) at full, held back by ISO like the rest. Done on the

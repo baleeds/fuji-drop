@@ -47,6 +47,16 @@ public enum DetailTuning {
     }
 }
 
+extension EditSettings.MaskAdjustments {
+    /// This region's Texture, Clarity and Sharpening with `other`'s added (the whole frame's,
+    /// under a mask's): the detail the region gets.
+    func addingDetail(_ other: Self) -> Self {
+        var a = self
+        (a.texture, a.clarity, a.sharpening) = (texture + other.texture, clarity + other.clarity, sharpening + other.sharpening)
+        return a
+    }
+}
+
 extension EditRenderer {
     /// One picture's detail bands, built once and shared by every region that uses them.
     struct DetailBands {
