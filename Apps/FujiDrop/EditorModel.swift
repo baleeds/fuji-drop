@@ -340,35 +340,45 @@ final class EditorModel: ObservableObject {
 
     private func scheduleThumbnails() {
         guard tool == .stock, !dragging, phase == .ready, let source else { return }
-        // The stock and Intensity aside: what every thumbnail shares.
+        // The stock aside: what every thumbnail shares. Intensity stays, since a stock picked
+        // keeps it: each thumbnail is what tapping it gives.
         var key = settings
-        (key.stock, key.stockAmount, key.look, key.lookAmount) = (StockLibrary.standardID, 1, nil, 1)
+        (key.stock, key.look) = (StockLibrary.standardID, nil)
         guard key != thumbnailsFor else { return }
         let choices = StockLibrary.all.map { StockChoice.stock($0.id) } + customLooks.map { StockChoice.custom($0) }
+        // The first set at once; later ones wait for the sliders to settle.
+        let settle = stockThumbnails.isEmpty ? nil : Duration.milliseconds(300)
+        let cache = self.cache
         thumbnailTask?.cancel()
         thumbnailTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(300))
+            if let settle { try? await Task.sleep(for: settle) }
             guard !Task.isCancelled else { return }
-            let images = await Background.raw { Self.thumbnails(source, settings: key, choices: choices) }
+            let started = Date()
+            let images = await Background.decode {
+                cache.thumbnailLight(source, settings: key, longEdge: 200)
+                    .map { Self.thumbnails($0, source: source, settings: key, choices: choices) } ?? [:]
+            }
             guard let self, !Task.isCancelled else { return }
             thumbnailsFor = key
             stockThumbnails = images
+            log(String(format: "Edit %@: %d stock thumbnails in %.2f s", name, images.count, Date().timeIntervalSince(started)))
         }
     }
 
-    /// One small linear decode, finished through each choice (no masks or local tone: too small
-    /// to matter). Blocking.
-    nonisolated private static func thumbnails(_ source: EditRenderer.Source, settings s: EditSettings,
+    /// The small light (`DecodeCache.thumbnailLight`) finished through each choice, side by side
+    /// (no masks or local tone: too small to matter). Blocking.
+    nonisolated private static func thumbnails(_ light: CIImage, source: EditRenderer.Source, settings s: EditSettings,
                                                choices: [StockChoice]) -> [String: UIImage] {
-        guard let decoded = try? EditRenderer.decode(source, settings: s, scale: source.scale(forLongEdge: 200)),
-              let still = EditRenderer.context.createCGImage(decoded, from: decoded.extent, format: .RGBAh,
-                                                             colorSpace: EditRenderer.linearSRGB) else { return [:] }
-        let light = CIImage(cgImage: still)
+        let images = UnsafeMutableBufferPointer<CGImage?>.allocate(capacity: choices.count)
+        images.initialize(repeating: nil)
+        defer { images.deallocate() }
+        DispatchQueue.concurrentPerform(iterations: choices.count) { i in
+            images[i] = EditRenderer.cgImage(EditRenderer.finish(light, settings: choices[i].applied(to: s),
+                                                                 noiseISO: source.noiseISO))
+        }
         var out: [String: UIImage] = [:]
-        for choice in choices {
-            if let cg = EditRenderer.cgImage(EditRenderer.finish(light, settings: choice.applied(to: s))) {
-                out[choice.id] = UIImage(cgImage: cg)
-            }
+        for (choice, cg) in zip(choices, images) {
+            if let cg { out[choice.id] = UIImage(cgImage: cg) }
         }
         return out
     }
@@ -718,23 +728,43 @@ private final class DecodeCache: @unchecked Sendable {
     private var last: (key: Key, image: CGImage, measured: CIImage)?
     private let lock = NSLock()
 
+    /// Decodes for `s` if the held decode doesn't do for it (and `allowDecode`, or there's none).
+    /// Call with the lock held.
+    private func decodeIfNeeded(_ source: EditRenderer.Source, settings s: EditSettings, allowDecode: Bool) -> Bool {
+        let needsDecode = decodedWith.map { !$0.sameDecode(as: s) } ?? true
+        guard needsDecode, allowDecode || decoded == nil else { return decoded != nil }
+        guard let image = try? EditRenderer.decode(source, settings: s, scale: source.scale(forLongEdge: EditAnalysis.decodeLongEdge)),
+              // Rendered into memory once, so later passes don't re-decode the RAW.
+              let cg = EditRenderer.context.createCGImage(image, from: image.extent, format: .RGBAh,
+                                                          colorSpace: EditRenderer.linearSRGB)
+        else { return false }
+        decoded = CIImage(cgImage: cg)
+        decodedWith = s
+        analysis = nil
+        last = nil
+        return true
+    }
+
+    /// The held decode as `s`'s light, shrunk to `longEdge` and rendered into memory: for the
+    /// Stock tool's thumbnails, so they don't decode the RAW again. Decodes first if nothing has.
+    func thumbnailLight(_ source: EditRenderer.Source, settings s: EditSettings, longEdge: CGFloat) -> CIImage? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard decodeIfNeeded(source, settings: s, allowDecode: false), let decoded, let decodedWith else { return nil }
+        let light = decodedWith.sameDecode(as: s)
+            ? decoded : EditRenderer.approximate(decoded, decodedWith: decodedWith, as: s, source: source)
+        let k = longEdge / max(light.extent.width, light.extent.height)
+        let small = light.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: k, kCIInputAspectRatioKey: 1])
+        guard let cg = EditRenderer.context.createCGImage(small, from: small.extent.integral, format: .RGBAh,
+                                                          colorSpace: EditRenderer.linearSRGB) else { return nil }
+        return CIImage(cgImage: cg)
+    }
+
     func render(_ source: EditRenderer.Source, settings s: EditSettings, allowDecode: Bool, scopeZoom: Double,
                 scopeRegion r: CGRect, masks: EditMasks?, overlay: MaskTarget?) -> Result? {
         lock.lock()
         defer { lock.unlock() }
-        let needsDecode = decodedWith.map { !$0.sameDecode(as: s) } ?? true
-        if needsDecode, allowDecode || decoded == nil {
-            guard let image = try? EditRenderer.decode(source, settings: s, scale: source.scale(forLongEdge: EditAnalysis.decodeLongEdge)),
-                  // Rendered into memory once, so later passes don't re-decode the RAW.
-                  let cg = EditRenderer.context.createCGImage(image, from: image.extent, format: .RGBAh,
-                                                              colorSpace: EditRenderer.linearSRGB)
-            else { return nil }
-            decoded = CIImage(cgImage: cg)
-            decodedWith = s
-            analysis = nil
-            last = nil
-        }
-        guard let decoded, let decodedWith else { return nil }
+        guard decodeIfNeeded(source, settings: s, allowDecode: allowDecode), let decoded, let decodedWith else { return nil }
 
         let picture: (image: CGImage, measured: CIImage)
         let key = Key(settings: s, overlay: overlay, hasMasks: masks != nil)

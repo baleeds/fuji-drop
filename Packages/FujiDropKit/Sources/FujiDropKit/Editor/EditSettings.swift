@@ -326,19 +326,34 @@ public struct EditSettings: Codable, Equatable, Sendable {
 
     public init() {}
 
-    /// A new edit of `source`: Standard at its starting exposure, with its starting noise
-    /// reduction. What the editor opens with and what an unedited save renders (`RAWRenderer`).
+    /// A new edit of `source`: the default stock and Intensity (`StockLibrary.defaultID`, Classic
+    /// at 70 %) at its starting exposure, with its starting noise reduction. What the editor opens
+    /// with and what an unedited save renders (`RAWRenderer`).
     public static func unedited(_ source: EditRenderer.Source) -> EditSettings {
+        neutralStart(source).onDefaultStock
+    }
+
+    /// A new edit of `source` on Neutral at full Intensity: for measurements fitted there.
+    static func neutralStart(_ source: EditRenderer.Source) -> EditSettings {
         var s = EditSettings()
         s.baseExposure = source.filmBaseExposure
         s.noise = source.tunedNoise
         return s
     }
 
-    /// No edits, on Standard, keeping this edit's base exposure (Reset).
+    /// No edits, on the default stock (as a new edit opens), keeping this edit's base exposure
+    /// (Reset).
     public var cleared: EditSettings {
-        var s = EditSettings()
+        var s = EditSettings().onDefaultStock
         s.baseExposure = baseExposure
+        return s
+    }
+
+    /// These settings on the default stock and Intensity. (`EditSettings()` stays on Standard:
+    /// it is what an edit saved without a stock means, and what Auto and the masks measure on.)
+    var onDefaultStock: EditSettings {
+        var s = self
+        (s.stock, s.stockAmount) = (StockLibrary.defaultID, StockLibrary.defaultAmount)
         return s
     }
 

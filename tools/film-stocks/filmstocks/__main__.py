@@ -1,6 +1,6 @@
 """Bake and check the app's film stocks.
 
-    python -m filmstocks bake [id …] [--size 48] [--out DIR]   write <id>.stock (default: all, into the app)
+    python -m filmstocks bake [id …] [--size N] [--out DIR]   write <id>.stock (default: all, into the app)
     python -m filmstocks check [id …]                           baked file vs full simulation, ΔE2000
     python -m filmstocks fixture id                             patch set for the app's StockTests
     python -m filmstocks standard-curve DIR                     measure the Standard stock (README)
@@ -8,6 +8,7 @@
 Run from tools/film-stocks with the venv active (see README).
 """
 import argparse
+import functools
 import json
 import pathlib
 import shutil
@@ -29,6 +30,7 @@ FIXTURES = KIT / "Tests/FujiDropKitTests/Fixtures"
 CATALOG = TOOLS / "stocks.json"
 STANDARD_CURVE = TOOLS / "standard-curve.json"
 NEUTRAL = "standard"  # the id of Neutral (Standard)
+DEFAULT_SIZE = 48  # points per side of a stock's table, unless it sets its own `size`
 SPEKTRAFILM_COMMIT = "3bb2c2d2801ff68b92019cf1dbcbb133d60832bc"
 ATTRIBUTION = ("Made with spektrafilm by Andrea Volpato "
                "(https://github.com/andreavolpato/spektrafilm), CC BY-SA 4.0")
@@ -57,14 +59,15 @@ def spektrafilm_commit():
     return commit
 
 
+@functools.cache
+def _neutral():
+    return StandardSource(catalog()[NEUTRAL])
+
+
 def neutral_grey(t):
-    """Neutral's grey (display luminance, linear, clipped to 1) for scene light `t` stops from
-    mid-grey: Core Image's curve, with its black offset at Neutral's starting exposure (the
-    app takes it off before the table), for `ends.Ends`."""
-    entry = catalog()[NEUTRAL]
-    model = standard.Model(json.loads(STANDARD_CURVE.read_text()))
-    light = np.repeat((logspace.MIDDLE_GREY * 2.0 ** np.asarray(t, dtype=float))[:, None], 3, 1)
-    return np.clip(model.render(light, exposure=entry["exposureConstant"]), 0, 1) @ LUMA
+    """Neutral's grey for scene light `t` stops from mid-grey (`StandardSource.grey`), for
+    `ends.Ends`."""
+    return _neutral().grey(t)
 
 
 class FilmSource:
@@ -82,8 +85,7 @@ class FilmSource:
         self.ends = None
         if self.ends_settings:
             def grey(t):
-                light = np.repeat((logspace.MIDDLE_GREY * 2.0 ** t)[:, None], 3, 1)
-                return colour.cctf_decoding(self._film(light), function="sRGB") @ LUMA
+                return colour.cctf_decoding(self._film(logspace.grey(t)), function="sRGB") @ LUMA
             self.ends = ends.Ends(grey, neutral_grey, **self.ends_settings)
 
     def _film(self, linear):
@@ -94,9 +96,7 @@ class FilmSource:
         return self._film(self.ends.apply(linear) if self.ends else linear)
 
     def table(self, n):
-        if not self.ends:
-            return lab.apply(self.sim.table(n), self.lab)
-        # The grid's light is the film's (its exposure offset in): back to the app's for `ends`.
+        # The grid's light is the film's (its exposure offset in): back to the app's for `render`.
         return self.render(logspace.grid(n) / 2.0 ** self.offset)
 
     def header(self):
@@ -132,6 +132,12 @@ class StandardSource:
 
     def table(self, n):
         return self.model.table(n)
+
+    def grey(self, t):
+        """Grey's display luminance (linear, clipped to 1) for scene light `t` stops from mid-grey:
+        the curve with its black offset at the exposure constant (where edits start; the app
+        takes it off before the table)."""
+        return np.clip(self.model.render(logspace.grey(t), exposure=self.constant), 0, 1) @ LUMA
 
     def header(self):
         doc = self.model.doc
@@ -187,8 +193,11 @@ def bake(ids, size, out):
         stock = Stock(stock_id)
         films |= stock.kind == "film"
         path = out / f"{stock_id}.stock"
-        stockfile.write(path, stock.header(), stock.table(size))
-        print(f"{path}: {size}³, {stock.summary()}, {time.time() - t:.1f} s")
+        # A stock may need a finer table (`size` in stocks.json: Velvia's steep toe); `--size`
+        # overrides it.
+        n = size or stock.entry.get("size", DEFAULT_SIZE)
+        stockfile.write(path, stock.header(), stock.table(n))
+        print(f"{path}: {n}³, {stock.summary()}, {time.time() - t:.1f} s")
     if films:
         shutil.copy(spektrafilm_source() / "SPEKTRAFILM_LICENSE.txt", out / "SPEKTRAFILM_LICENSE.txt")
 
@@ -233,7 +242,7 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     b = sub.add_parser("bake")
     b.add_argument("ids", nargs="*")
-    b.add_argument("--size", type=int, default=48)
+    b.add_argument("--size", type=int, help=f"points per side (default: the stock's, else {DEFAULT_SIZE})")
     b.add_argument("--out", type=pathlib.Path, default=STOCKS)
     c = sub.add_parser("check")
     c.add_argument("ids", nargs="*")

@@ -41,7 +41,7 @@
     "exposureOffset": 0.88,
     "lab": {},
     "ends": {
-      "toe": 0.13
+      "toe": 0.065
     },
     "effects": {
       "grain": 0.22,
@@ -70,7 +70,7 @@
     "exposureOffset": 0.5,
     "lab": {},
     "ends": {
-      "toe": 0.86
+      "toe": 0.43
     },
     "effects": {
       "grain": 0.12,
@@ -86,7 +86,7 @@
     "exposureOffset": 0.87,
     "lab": {},
     "ends": {
-      "toe": 0.57
+      "toe": 0.285
     },
     "effects": {
       "grain": 0.22,
@@ -102,7 +102,7 @@
     "exposureOffset": 0.9,
     "lab": {},
     "ends": {
-      "toe": 0.43
+      "toe": 0.215
     },
     "effects": {
       "grain": 0.28,
@@ -118,7 +118,7 @@
     "exposureOffset": 0.91,
     "lab": {},
     "ends": {
-      "toe": 0.55
+      "toe": 0.275
     },
     "effects": {
       "grain": 0.22,
@@ -134,7 +134,7 @@
     "exposureOffset": 0.8,
     "lab": {},
     "ends": {
-      "toe": 0.78
+      "toe": 0.39
     },
     "effects": {
       "grain": 0.22,
@@ -150,7 +150,7 @@
     "exposureOffset": 0.73,
     "lab": {},
     "ends": {
-      "toe": 0.82
+      "toe": 0.41
     },
     "effects": {
       "grain": 0.28,
@@ -211,7 +211,7 @@
       "saturation": 0.3
     },
     "ends": {
-      "toe": 0.7
+      "toe": 0.35
     },
     "effects": {
       "grain": 0.12,
@@ -223,13 +223,13 @@
     "name": "Ektachrome 100",
     "description": "Clean, neutral slide film with clear blues.",
     "film": "kodak_ektachrome_100",
-    "exposureOffset": 0.89,
+    "exposureOffset": 1.0,
     "lab": {
       "contrast": 0.25,
       "saturation": 0.4
     },
     "ends": {
-      "toe": 1.0
+      "toe": 0.5
     },
     "effects": {
       "grain": 0.12,
@@ -247,7 +247,7 @@
       "saturation": 0.35
     },
     "ends": {
-      "toe": 0.79
+      "toe": 0.395
     },
     "effects": {
       "grain": 0.1,
@@ -265,9 +265,10 @@
       "saturation": 0.6
     },
     "ends": {
-      "toe": 0.8,
-      "shoulder": 1.0
+      "toe": 0.4,
+      "shoulder": 0.5
     },
+    "size": 56,
     "effects": {
       "grain": 0.1,
       "grainSize": 0.15,

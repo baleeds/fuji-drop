@@ -7,6 +7,8 @@ stock's header (`input`), so the two can't drift apart.
 import numpy as np
 
 MIDDLE_GREY = 0.18
+# Rec.709 / sRGB luminance weights.
+LUMA = np.array([0.2126, 0.7152, 0.0722])
 MIN_STOPS = -8.0
 MAX_STOPS = 6.0
 SPAN = MAX_STOPS - MIN_STOPS
@@ -42,3 +44,8 @@ def header(exposure_offset=0.0):
         "minStops": MIN_STOPS,
         "maxStops": MAX_STOPS,
     }
+
+
+def grey(stops):
+    """Scene-linear grey light (…, 3) `stops` from mid-grey."""
+    return np.repeat((MIDDLE_GREY * 2.0 ** np.asarray(stops, dtype=float))[..., None], 3, -1)

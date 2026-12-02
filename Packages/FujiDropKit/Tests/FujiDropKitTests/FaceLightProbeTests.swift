@@ -49,7 +49,8 @@ final class FaceLightProbeTests: XCTestCase {
             all.sort()
             let scene = all[Int(0.95 * Double(all.count))]
 
-            let opened = try EditRenderer.render(source, settings: EditSettings.unedited(source), scale: scale)
+            // On Neutral, as the probe was fitted (new edits open on Classic since Dec 2).
+            let opened = try EditRenderer.render(source, settings: EditSettings.neutralStart(source), scale: scale)
             for (index, face) in parts.faces.enumerated() {
                 let b = face.bounds
                 var ys: [(y: Float, blueRed: Float)] = []

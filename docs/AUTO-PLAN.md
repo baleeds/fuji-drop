@@ -294,8 +294,10 @@ Solved in the stock's output, after Exposure:
 
 Auto uses **Vibrance** (protects already-saturated colour), not Saturation.
 
-- **+6** (owner: Neutral lacks colour). Whether Neutral itself should carry more colour
-  instead is part of the stock retune (A7); until then Auto adds it.
+- **0 since Dec 2** (was +6: owner, "Neutral lacks colour"). New edits open on Classic at
+  70 % Intensity, which carries the colour; films have their own; Neutral stays the plain base
+  (A7). The scene rules' Vibrance offsets still apply. The owner's +6 on Neutral edits isn't
+  counted as Auto's error (`AutoReference.neutralVibrance`).
 - **No C\* rule** (revised Dec 1): every one of the owner's recent edits is at +6, flat light
   included (Auto's error 1.7). The overcast, haze and garish adjustment waits for edits that ask
   for it.
@@ -682,7 +684,7 @@ Each ends with a gate, as in the film plan.
   every stock × sample measures the correction each stock makes you want (Highlights and
   Shadows needed to bring its ends back to Neutral's); retune the stocks where it's large
   (mid-tone punch kept, toe and shoulder nearer Neutral's), and decide whether Neutral itself
-  carries Auto's +6 vibrance. Gate revised by the owner (Dec 2): stocks keep their character,
+  carries Auto's +6 vibrance (no: below). Gate revised by the owner (Dec 2): stocks keep their character,
   some softer and some harder than Neutral (which is purposely balanced); a residual urge of
   about ±20 is fine, the old crush was not.
   - `StockUrgeTests` (`tools/auto-tests.sh StockUrgeTests`, 41 photos, ~100 s): Auto on
@@ -707,13 +709,27 @@ Each ends with a gate, as in the film plan.
     more toe and its table misses deep saturated colours). Punch kept: 1.03–1.23 of
     Neutral's. Exposure offsets re-measured for Ektachrome, Ektar, Superia, Velvia.
   - Classic left as it is (H +57 / S −18: softer by design).
-  - Open: the owner's review (`build/stock-retune-a7.html`: Neutral, before, after, from
-    `StockSheetTests`); shadows lifted out of the crush now show each stock's own colour:
-    Kodachrome's lab saturation lowered 0.5 → 0.3 for it (owner), and its greys' red-magenta
-    tint balanced out (lab lean; owner: K64 had strong reds in red subjects, not a red tint),
-    the other slides' not yet judged; Kodachrome keeps deeper blacks than the rest (its
-    reputation; owner): toe 0.7, offset 1.12, urge −25 / +42; Neutral's +6 vibrance not yet
-    decided.
+  - Kodachrome (owner): lab saturation 0.5 → 0.3 and its greys' red-magenta tint balanced out
+    (lab lean; K64 had strong reds in red subjects, not a red tint); deeper blacks than the
+    rest (its reputation): toe 0.7 at this stage.
+  - **Defaults (owner, Dec 2): the default isn't the base, it's a tasteful default.** New
+    edits (and Reset, Before, unedited saves) open on **Classic at 70 % Intensity**
+    (`StockLibrary.defaultID`, `defaultAmount`; Intensity is kept when the stock is changed, so
+    every stock is first seen at 70 %). **Neutral is the base** Intensity and imported tables
+    fade toward, what an edit saved without a stock means, and what Auto solves on. Auto's +6
+    Vibrance dropped (above). **Half the contrast back**: every `ends` setting halved (each
+    toe's light move is half what it was); Ektachrome's offset 0.89 → 1.00; Velvia baked at 56³
+    (its steep toe needs the finer table at this lift).
+  - Urge now (median H / S at 100 % → at 70 %): C200 −16 / +41 → −5 / +32, Ektachrome
+    −14 / +35 → −5 / +30, Ektar −19 / +61 → −10 / +43, Gold −1 / +29 → +3 / +26, Kodachrome
+    −25 / +61 → −12 / +49, Portra 160 +9 / +11 → +8 / +7, Portra 400 +7 / +13 → +7 / +8,
+    Portra 800 +20 / +5 → +17 / +6, Pro 400H −4 / +24 → +3 / +22, Provia −25 / +31 → −14 / +28,
+    Superia −19 / +49 → −8 / +40, UltraMax −2 / +21 → +4 / +20, Velvia −34 / +68 → −19 / +54,
+    Classic +58 / −18 → +36 / −12. The 70 % mix softens the urge by less than 30 %.
+  - Open: the owner's review on the phone (`build/stock-defaults.html`: Neutral, original,
+    full lift, half lift at 70 %); the other slides' saturation since their shadows opened;
+    Auto's ground truth (the developer export takes only Neutral edits, and new edits open on
+    Classic).
 - **Colour tools (tabled, owner, Dec 1)**: the editor lacks controls the owner missed while
   editing: reds came in too saturated with nothing to pull them back. Wanted, as editor tools
   first (Auto can set them later): **per-hue saturation/hue/luminance** (HSL: reds and oranges

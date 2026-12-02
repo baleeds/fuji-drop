@@ -19,7 +19,7 @@ public enum AutoTuning {
     public static let targets = AutoAdjust.Targets(highlights: .init(intercept: -0.064, slope: 0.056),
                                                    shadows: .init(intercept: 0.010, slope: -0.059), skinCap: 79,
                                                    meter: .init(intercept: 0.711, mean: -0.170, brightEnd: -0.405),
-                                                   vibrance: 0.06)
+                                                   vibrance: 0)
     /// Faces whose centre is this close to the frame's edge (fraction of each side) don't cap
     /// exposure: usually people cut off at the edge, not the subject (DSCF4431).
     public static let faceEdgeMargin = 0.08
@@ -98,8 +98,9 @@ public enum AutoTuning {
 ///
 /// A1: Highlights and Shadows from the subject's dark end; Exposure from a subject meter (`Meter`):
 /// the camera's exposure compensation undone, corrected by Vision's subject (its brightness and
-/// its own bright end), the lightest face's skin capped; Vibrance at +6. A4: white balance from
-/// the camera's, leaned by the light, and moved to put skin on its edge where it sits far off.
+/// its own bright end), the lightest face's skin capped; Vibrance from the scene rules alone.
+/// A4: white balance from the camera's, leaned by the light, and moved to put skin on its edge
+/// where it sits far off.
 private func clamp(_ x: Double, _ r: ClosedRange<Double>) -> Double { min(max(x, r.lowerBound), r.upperBound) }
 
 public enum AutoAdjust {
@@ -240,7 +241,9 @@ public enum AutoAdjust {
         /// The lightest face's skin (95th percentile) stays at or under this.
         public var skinCap: Double
         public var meter: MeterFit
-        /// Vibrance (owner: Neutral lacks colour; settled on +6).
+        /// Vibrance before the scene rules' offsets: 0. The owner set +6 on Neutral because it
+        /// lacks colour; new edits open on Classic, which has its own, and films have theirs
+        /// (Dec 2), so Auto no longer adds it.
         public var vibrance: Double
         /// White balance, from the scene rules (`adjusted(for:)`): the light's lean (mireds warmer
         /// than as shot) and the share of the skin's move to its edge that Auto makes.
@@ -556,9 +559,10 @@ public enum AutoAdjust {
             (0..<256).map { Float(100 * w * Double($0) / 255) }
         }
 
-        /// The picture with `v` (and nothing else), rendered at the trial size: sRGB, RGBA8.
-        private func render(_ v: Values) -> [UInt8] {
-            let picture = Self.picture(decoded, base: base, source: source, analysis: analysis, v)
+        /// The picture with `v` (and nothing else), rendered at the trial size: sRGB, RGBA8. `base`:
+        /// what it's rendered on (this scene's, Neutral, when nil).
+        private func render(_ v: Values, base: EditSettings? = nil) -> [UInt8] {
+            let picture = Self.picture(decoded, base: base ?? self.base, source: source, analysis: analysis, v)
             var px = [UInt8](repeating: 0, count: width * height * 4)
             EditRenderer.context.render(picture, toBitmap: &px, rowBytes: width * 4, bounds: decoded.extent.integral,
                                         format: .RGBA8, colorSpace: SRGB.space)
@@ -589,14 +593,12 @@ public enum AutoAdjust {
         }
 
         /// Luma (0–100) of every pixel of the picture with `v` (and nothing else) through `stock`
-        /// (Neutral's when nil): for measuring how a stock moves the picture's ends (A7).
-        func lumas(_ v: Values, stock: String? = nil) -> [Float] {
+        /// (Neutral's when nil) at Intensity `amount`: for measuring how a stock moves the
+        /// picture's ends (A7).
+        func lumas(_ v: Values, stock: String? = nil, amount: Double = 1) -> [Float] {
             var b = base
-            if let stock { b.stock = stock }
-            let picture = Self.picture(decoded, base: b, source: source, analysis: analysis, v)
-            var px = [UInt8](repeating: 0, count: width * height * 4)
-            EditRenderer.context.render(picture, toBitmap: &px, rowBytes: width * 4, bounds: decoded.extent.integral,
-                                        format: .RGBA8, colorSpace: SRGB.space)
+            if let stock { (b.stock, b.stockAmount) = (stock, amount) }
+            let px = render(v, base: b)
             return (0..<(width * height)).map { Self.luma(px, $0) }
         }
 

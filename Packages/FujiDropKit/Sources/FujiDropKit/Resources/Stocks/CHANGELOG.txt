@@ -78,3 +78,9 @@ bake`). Changes from spektrafilm's own output:
             reds keep their strength.
 2026-12-02  kodachrome64: toe 1 → 0.7 (owner: deeper blacks, as it's known for); exposure offset
             1.02 → 1.12 (the camera-JPEG check).
+2026-12-02  Half the contrast back (owner): every film's `ends` halved (toe c200 0.39,
+            ektachrome100 0.5, ektar100 0.43, gold200 0.285, kodachrome64 0.35, portra400 0.065,
+            pro400h 0.275, provia100f 0.395, superia400 0.41, ultramax400 0.215; velvia100 toe
+            0.4, shoulder 0.5). ektachrome100 exposure offset 0.89 → 1.00. velvia100 baked at 56³
+            (`size` in stocks.json): at this lift its 48³ table missed a dark saturated green
+            (ΔE 1.09; 0.86 at 56³). The app now opens new edits on Classic at 70 % Intensity.

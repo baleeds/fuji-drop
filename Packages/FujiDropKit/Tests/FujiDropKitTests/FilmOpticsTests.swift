@@ -27,7 +27,7 @@ final class FilmOpticsTests: XCTestCase {
         // Version-6 film edits kept an imported look under its own key.
         let old = EditSettings.decode(Data(#"{"version":6,"customLook":{"id":"abc123","name":"My LUT"}}"#.utf8))
         XCTAssertEqual(old?.look, CustomLookRef(id: "abc123", name: "My LUT"))
-        XCTAssertEqual(s.cleared, EditSettings())
+        XCTAssertEqual(s.cleared, EditSettings().onDefaultStock)
     }
 
     /// A bright area against black: a red-orange glow on the dark side of the edge, fading with

@@ -84,6 +84,12 @@ enum AutoReference {
         tint.map { $0 - source.asShotTint } ?? 0
     }
 
+    /// The owner's edits on Neutral all carry +6 Vibrance for Neutral's lack of colour; Auto no
+    /// longer adds it (new edits open on Classic, which has its own: Dec 2), so it isn't an error.
+    static func neutralVibrance(_ owner: EditSettings) -> Double {
+        owner.stock == StockLibrary.standardID ? 0.06 : 0
+    }
+
     static func errors(_ values: AutoAdjust.Values, of auto: EditSettings, against owner: EditSettings,
                        source: EditRenderer.Source) -> [String: Double] {
         return [
@@ -92,7 +98,7 @@ enum AutoReference {
             "tint": abs(tintShift(values.tint, source: source) - tintShift(owner.tint, source: source)),
             "highlights": abs(values.highlights - owner.highlights) * 100,
             "shadows": abs(values.shadows - owner.shadows) * 100,
-            "vibrance": abs(values.vibrance - owner.vibrance) * 100,
+            "vibrance": abs(values.vibrance - (owner.vibrance - neutralVibrance(owner))) * 100,
         ]
     }
 }

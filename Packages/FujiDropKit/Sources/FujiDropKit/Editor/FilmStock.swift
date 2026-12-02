@@ -315,6 +315,12 @@ public enum StockLibrary {
     /// Standard: Core Image's render, named Neutral in the picker. The id stays "standard", as
     /// saved edits have it.
     public static let standardID = "standard"
+    /// What a new edit opens on (owner, Dec 2): Classic, a tasteful default over Neutral, the
+    /// plain base that Intensity and imported tables fade toward. Neutral if Classic is missing.
+    public static var defaultID: String { stock("classic") != nil ? "classic" : standardID }
+    /// Intensity a new edit starts at (kept when the stock is changed, so every stock is first
+    /// seen at it).
+    public static let defaultAmount = 0.7
 
     /// Loaded on first use (the editor warms it off the main thread). A stock that doesn't load
     /// is left out and logged; Standard missing is a build error (`StockTests`).

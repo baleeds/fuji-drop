@@ -5,10 +5,10 @@ import pathlib
 import numpy as np
 import pytest
 
-from filmstocks import ends
+from filmstocks import ends, logspace
 
 CATALOG = json.loads((pathlib.Path(__file__).resolve().parent.parent / "stocks.json").read_text())
-MID = 0.18
+MID = logspace.MIDDLE_GREY
 
 
 def _curves():
@@ -18,13 +18,9 @@ def _curves():
     return stock, neutral
 
 
-def _grey(stops):
-    return np.repeat((MID * 2.0 ** np.asarray(stops, float))[:, None], 3, 1)
-
-
 def test_off_moves_nothing_and_mid_tones_stay():
     stock, neutral = _curves()
-    x = _grey([-4.0, -2.0, -0.5, 0.0, 0.5, 2.0])
+    x = logspace.grey([-4.0, -2.0, -0.5, 0.0, 0.5, 2.0])
     assert np.allclose(ends.Ends(stock, neutral).apply(x), x)
     on = ends.Ends(stock, neutral, toe=1, shoulder=1).apply(x)
     assert np.allclose(on[2:5], x[2:5])  # within ±1 stop: untouched
@@ -34,10 +30,10 @@ def test_full_toe_puts_grey_on_neutrals_output():
     stock, neutral = _curves()
     e = ends.Ends(stock, neutral, toe=1)
     for t in (-3.5, -5.0):  # past the ramp, Neutral still lit
-        moved = np.log2(e.apply(_grey([t]))[0, 0] / MID)
+        moved = np.log2(e.apply(logspace.grey([t]))[0, 0] / MID)
         assert stock(moved) == pytest.approx(neutral(t), rel=1e-3)
-    half = np.log2(ends.Ends(stock, neutral, toe=0.5).apply(_grey([-3.5]))[0, 0] / MID)
-    assert -3.5 < half < np.log2(e.apply(_grey([-3.5]))[0, 0] / MID)
+    half = np.log2(ends.Ends(stock, neutral, toe=0.5).apply(logspace.grey([-3.5]))[0, 0] / MID)
+    assert -3.5 < half < np.log2(e.apply(logspace.grey([-3.5]))[0, 0] / MID)
 
 
 def test_colour_is_kept_and_the_move_is_monotonic():

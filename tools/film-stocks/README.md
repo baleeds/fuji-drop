@@ -30,7 +30,7 @@ and print profiles, `exposureOffset`, `lab` and `ends` settings and grain/halati
 Run from this folder with the venv active:
 
 ```sh
-python -m filmstocks bake [id …]      # all stocks by default; 48³; under a second each
+python -m filmstocks bake [id …]      # all stocks by default; 48³ (a stock's `size` if set, `--size N` over both); under a second each
 python -m filmstocks check [id …]     # baked file vs the full simulation, ΔE2000 on 300 patches
 python -m filmstocks fixture portra400  # patches for the app's StockTests (Tests/…/Fixtures)
 python -m filmstocks fixture standard
@@ -67,7 +67,7 @@ size³ RGB half floats (LE), red fastest, then green, then blue
 | `blackOffset` | Optional: linear light the app subtracts, times 2^(decode exposure), before the log encode (Standard: Core Image's `shadowBias`). |
 | `effects` | Optional: `grain`, `grainSize`, `halation` (0…1, the editor's sliders) a stock starts with when picked. Standard has none. |
 | `bake` | Provenance: spektrafilm commit, input gain (mid-grey match), exposure offset, lab and `ends` settings; for Standard the curve file and samples. |
-| `size` | Points per side (48). |
+| `size` | Points per side: 48, or the stock's `size` in `stocks.json` (Velvia 56, for its steep toe). |
 
 The bake (`sim.py`): spektrafilm in LUT mode (no grain or halation), a fixed input gain per
 stock so mid-grey light prints at display mid-grey (luminance 0.180), and scanner levels per

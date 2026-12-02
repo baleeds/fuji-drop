@@ -15,8 +15,8 @@ channels part (Kodachrome's red falls off slowest), up into view.
 import numpy as np
 
 from . import logspace
+from .logspace import LUMA
 
-LUMA = np.array([0.2126, 0.7152, 0.0722])
 TOE = (-1.0, -3.0)
 SHOULDER = (1.0, 2.25)
 KEYS = {"toe", "shoulder"}

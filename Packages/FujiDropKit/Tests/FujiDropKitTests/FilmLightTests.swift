@@ -169,17 +169,33 @@ final class FilmLightTests: XCTestCase {
         bands.assertClose(a, b, relative: 1e-4, "missing custom stock")
     }
 
-    /// Before on a film edit: Standard with no edits, keeping the crop and straighten.
+    /// Before on a film edit: the default stock with no edits (as a new edit opens), keeping the
+    /// crop and straighten.
     func testBeforeKeepsTheCrop() {
         var s = StockChoice.stock("portra400").applied(to: standard)
         (s.exposure, s.shadows, s.straighten) = (0.7, 0.5, 3)
         s.crop = EditSettings.Crop(x: 0.1, y: 0.2, width: 0.5, height: 0.5)
         let before = s.before
-        XCTAssertEqual(before.stock, StockLibrary.standardID)
+        XCTAssertEqual(before.stock, StockLibrary.defaultID)
+        XCTAssertEqual(before.stockAmount, StockLibrary.defaultAmount)
         XCTAssertEqual(before.baseExposure, s.baseExposure)
         XCTAssertEqual(before.exposure, 0)
         XCTAssertEqual(before.shadows, 0)
         XCTAssertEqual(before.crop, s.crop)
         XCTAssertEqual(before.straighten, 3)
+    }
+
+    /// New edits open on Classic at 70 % (owner, Dec 2); Neutral stays what an edit saved
+    /// without a stock means, and a stock picked later keeps the Intensity.
+    func testNewEditsOpenOnClassicAtSeventyPercent() throws {
+        XCTAssertEqual(StockLibrary.defaultID, "classic")
+        var s = EditSettings().onDefaultStock
+        XCTAssertEqual(s.stock, "classic")
+        XCTAssertEqual(s.stockAmount, 0.7)
+        XCTAssertEqual(EditSettings().stock, StockLibrary.standardID)
+        s = StockChoice.stock("velvia100").applied(to: s)
+        XCTAssertEqual(s.stockAmount, 0.7)
+        let old = try XCTUnwrap(EditSettings.decode(Data(#"{"version":12}"#.utf8)))
+        XCTAssertEqual(old.stock, StockLibrary.standardID)
     }
 }
