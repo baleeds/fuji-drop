@@ -2,9 +2,10 @@ import FujiDropKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Full-screen editor for a saved photo: the picture, a vectorscope and luma waveform, and the
-/// Stock / Light / Color / Masks / Detail / Crop tools. Saving renders the full-size photo and stores it as a Photos
-/// edit (the RAW stays the original; Photos' Revert undoes it).
+/// Full-screen editor for a saved photo: the picture, a vectorscope and luma waveform, Auto and
+/// the selected tool's Reset, and the Stock / Light / Color / Masks / Detail / Crop tools. Saving
+/// renders the full-size photo and stores it as a Photos edit (the RAW stays the original;
+/// Photos' Revert undoes it).
 struct EditorView: View {
     @StateObject private var model: EditorModel
     @Environment(\.dismiss) private var dismiss
@@ -58,6 +59,15 @@ struct EditorView: View {
                         ScopesPanel(model: model).frame(height: Self.scopesHeight).padding(.horizontal, 8)
                             .padding(.top, Self.scopesTopPadding)
                     }
+                    // Auto works across the tools (light, colour, faces, detail), so it sits above
+                    // them, beside the selected tool's Reset.
+                    HStack {
+                        AutoButton(model: model)
+                        Spacer()
+                        ToolResetButton(model: model)
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(height: Self.actionRowHeight)
                     ToolBar(model: model)
                         .frame(height: Self.toolBarHeight)
                     // Whatever the picture doesn't need goes to the sliders.
@@ -109,6 +119,7 @@ struct EditorView: View {
 
     private static let scopesHeight: CGFloat = 156
     private static let scopesTopPadding: CGFloat = 6
+    private static let actionRowHeight: CGFloat = 44
     private static let toolBarHeight: CGFloat = 56
     private static let minToolHeight: CGFloat = 200
     /// EditorCanvas's padding on each side.
@@ -117,7 +128,7 @@ struct EditorView: View {
     /// The picture's height at full width, capped so the tools keep at least `minToolHeight`.
     /// A landscape photo leaves the rest of the screen to the sliders instead of letterboxing.
     private func canvasHeight(in size: CGSize, scopes: Bool) -> CGFloat {
-        let fixed = (scopes ? Self.scopesHeight + Self.scopesTopPadding : 0) + Self.toolBarHeight
+        let fixed = (scopes ? Self.scopesHeight + Self.scopesTopPadding : 0) + Self.actionRowHeight + Self.toolBarHeight
         let available = max(120, size.height - fixed - Self.minToolHeight)
         guard let image = model.preview, image.size.width > 0 else { return available }
         let fitted = (size.width - 2 * Self.canvasPadding) * image.size.height / image.size.width + 2 * Self.canvasPadding
@@ -221,6 +232,24 @@ private struct EditorCanvas: View {
                 ProgressView().tint(.white).frame(width: geo.size.width, height: geo.size.height)
             }
         }
+        .overlay(alignment: .bottomLeading) {
+            // While Auto works, the stage it's at, on the picture it's changing.
+            if model.autoRunning {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text(model.autoStage ?? "Auto…")
+                        .lineLimit(1)
+                        .contentTransition(.opacity)
+                }
+                .font(.footnote)
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(.ultraThinMaterial, in: Capsule())
+                .padding(8)
+                .animation(.easeInOut(duration: 0.2), value: model.autoStage)
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            }
+        }
         .padding(8)
     }
 
@@ -278,7 +307,9 @@ private struct ToolResetButton: View {
         Button {
             model.resetTool()
         } label: {
-            Label(model.tool == .masks ? "Reset \(model.maskTarget.rawValue)" : "Reset", systemImage: "arrow.counterclockwise")
+            // Named, since it sits apart from the tool's sliders.
+            Label("Reset \(model.tool == .masks ? model.maskTarget.rawValue : model.tool.rawValue)",
+                  systemImage: "arrow.counterclockwise")
                 .font(.subheadline)
         }
         .buttonStyle(.borderless)
@@ -292,13 +323,6 @@ private struct ToolPanel: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 2) {
-                // Every tool's first row: Light's Auto, then the tool's Reset.
-                HStack {
-                    if model.tool == .light { AutoButton(model: model) }
-                    Spacer()
-                    ToolResetButton(model: model)
-                }
-                .padding(.top, 6)
                 switch model.tool {
                 case .light:
                     // Tone changes the light reaching the stock (FilmLight).
@@ -330,8 +354,9 @@ private struct ToolPanel: View {
     }
 }
 
-/// Auto (`AutoAdjust`): sets the photo's sliders; right after, the same button undoes it. While
-/// it works, the stage it's at; afterwards, ⓘ shows what it read and set.
+/// Auto (`AutoAdjust`): sets the photo's light, colour, faces and detail; right after, the same
+/// button undoes it. While it works, the picture shows the stage it's at; afterwards, ⓘ shows
+/// what it read and set.
 private struct AutoButton: View {
     @ObservedObject var model: EditorModel
     @State private var showingDetails = false
@@ -349,14 +374,7 @@ private struct AutoButton: View {
             }
             .buttonStyle(.bordered)
             .disabled(model.autoRunning || model.phase != .ready)
-            if model.autoRunning, let stage = model.autoStage {
-                Text(stage)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .contentTransition(.opacity)
-                    .animation(.easeInOut(duration: 0.2), value: stage)
-            } else if model.autoReport != nil {
+            if !model.autoRunning, model.autoReport != nil {
                 Button { showingDetails = true } label: { Image(systemName: "info.circle") }
                     .accessibilityLabel("Auto details")
             }
