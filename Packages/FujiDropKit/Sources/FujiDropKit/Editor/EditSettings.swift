@@ -210,6 +210,13 @@ public struct EditSettings: Codable, Equatable, Sendable {
         get { MaskAdjustments(clarity: clarity, texture: texture, sharpening: sharpening) }
         set { (texture, clarity, sharpening) = (newValue.texture, newValue.clarity, newValue.sharpening) }
     }
+    /// A mask's own detail that goes through the bands: an edit from version 12 or earlier keeps
+    /// its masks' Clarity as it made it (the unsharp one, applied by the renderer separately).
+    func bandDetail(_ region: MaskRegion) -> MaskAdjustments {
+        var d = self[region].detail
+        if unsharpClarity { d.clarity = 0 }
+        return d
+    }
 
     /// People tool (Vision's person mask): exposure in stops (−2…2) and contrast (−1…1).
     public var peopleExposure: Double = 0
@@ -232,9 +239,14 @@ public struct EditSettings: Codable, Equatable, Sendable {
         faceSkin > 0.001 || faceEyes > 0.001 || faceTeeth > 0.001 || faceLips > 0.001 || faceHair > 0.001
     }
     /// Whether rendering needs the masks measured, and with face parts (Face Enhance, and Skin,
-    /// which is exact on faces): the editor and the save ask the same.
+    /// which is exact on faces): the editor and the save ask the same. The Subject's and the
+    /// Background's detail stop at skin, so they need it exact too: without the face parts skin
+    /// is the colour rule, which takes in pale clothes, and the save would differ from the preview.
     public var needsMasks: Bool { usesMasks || usesFaces }
-    public var needsFaceParts: Bool { masksInUse.contains(.skin) || usesFaces }
+    public var needsFaceParts: Bool {
+        masksInUse.contains(.skin) || usesFaces
+            || [MaskRegion.subject, .background].contains { bandDetail($0).usesDetail }
+    }
 
     /// Scene masks (the scene model's regions), each minus the people.
     public var sky = MaskAdjustments()

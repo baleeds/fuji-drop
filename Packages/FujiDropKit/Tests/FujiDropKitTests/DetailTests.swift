@@ -57,6 +57,54 @@ final class DetailTests: XCTestCase {
         XCTAssertEqual(row(try bands(picture, whole).apply(cancel)), row(picture))
     }
 
+    /// The Subject's and the Background's detail stop at skin, so the save measures face parts
+    /// (exact skin) as the editor does; scene masks are already less the people.
+    func testSubjectDetailMeasuresFaceParts() throws {
+        var s = EditSettings()
+        s[.sky].texture = 0.3
+        XCTAssertFalse(s.needsFaceParts)
+        s[.subject].texture = 0.3
+        XCTAssertTrue(s.needsFaceParts)
+        var b = EditSettings()
+        b[.background].sharpening = -0.2
+        XCTAssertTrue(b.needsFaceParts)
+        // An old edit's mask Clarity is the unsharp one, applied without the carve-out.
+        var old = try XCTUnwrap(EditSettings.decode(Data(#"{"version":12,"subject":{"clarity":0.3}}"#.utf8)))
+        XCTAssertFalse(old.needsFaceParts)
+        old[.subject].texture = 0.1
+        XCTAssertTrue(old.needsFaceParts)
+    }
+
+    /// A mask's detail leaves skin alone (Face Enhance's) and acts on the rest of the mask; an old
+    /// edit's mask Texture goes through the same path.
+    func testSubjectDetailStopsAtSkin() throws {
+        let picture = ridge()
+        let (w, h) = (Int(picture.extent.width), Int(picture.extent.height))
+        let whole = EditRenderer.lumaImage([Float](repeating: 1, count: w * h), width: w, height: h)
+        // Skin is the textured left half.
+        let left = EditRenderer.lumaImage((0..<(w * h)).map { Float($0 % w < w / 2 ? 1 : 0) }, width: w, height: h)
+        var masks = EditMasks(people: nil, scene: nil, sceneError: nil, baseExposure: 0)
+        masks.subject = SubjectMask(subject: whole, coverage: 1, subjectTones: .empty, backgroundTones: .empty)
+        let noSkin = EditRenderer.lumaImage([Float](repeating: 0, count: w * h), width: w, height: h)
+        func people(skin: CIImage) -> PeopleMask {
+            PeopleMask(person: whole, skin: skin, personCoverage: 1, skinCoverage: 0.5, personTones: .empty)
+        }
+        var s = EditSettings()
+        let plain = swing(EditRenderer.finish(picture, settings: s, masks: masks))
+        s[.subject].texture = 1
+        masks = EditMasks(people: people(skin: noSkin), scene: nil, sceneError: nil, subject: masks.subject, baseExposure: 0)
+        let crisp = swing(EditRenderer.finish(picture, settings: s, masks: masks))
+        XCTAssertGreaterThan(crisp, plain * 1.3, "Texture acts where there's no skin")
+        masks = EditMasks(people: people(skin: left), scene: nil, sceneError: nil, subject: masks.subject, baseExposure: 0)
+        XCTAssertEqual(swing(EditRenderer.finish(picture, settings: s, masks: masks)), plain, accuracy: 0.002,
+                       "skin is left alone")
+        let old = try XCTUnwrap(EditSettings.decode(Data(#"{"version":12,"subject":{"texture":1}}"#.utf8)))
+        XCTAssertTrue(old.unsharpClarity)
+        masks = EditMasks(people: people(skin: noSkin), scene: nil, sceneError: nil, subject: masks.subject, baseExposure: 0)
+        XCTAssertGreaterThan(swing(EditRenderer.finish(picture, settings: old, masks: masks)), plain * 1.3,
+                             "an old edit's mask Texture goes through the bands")
+    }
+
     func testTextureAndSharpeningAloneUseTheMasks() {
         var s = EditSettings()
         s[.sky].texture = -0.4

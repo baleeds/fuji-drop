@@ -251,11 +251,7 @@ extension EditRenderer {
         let whole = s.detail
         // A mask's own detail; an edit from version 12 or earlier keeps its masks' Clarity as it
         // made it (below), the rest goes through the bands like any edit's.
-        func own(_ region: MaskRegion) -> EditSettings.MaskAdjustments {
-            var d = s[region].detail
-            if s.unsharpClarity { d.clarity = 0 }
-            return d
-        }
+        let own = s.bandDetail
         let regions = layers == nil ? [] : s.masksInUse.filter { own($0).usesDetail }
         if whole.usesDetail || !regions.isEmpty,
            let bands = DetailBands(picture, using: [whole] + regions.map { own($0).addingDetail(whole) }, noiseLimit: noiseLimit) {
