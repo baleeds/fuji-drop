@@ -12,7 +12,7 @@ with the masked regions (people, sky, greenery, …) each enhanced on their own.
 
 Done and on the phone: A0 (harness), A1/A1b/A1c (Exposure from the subject meter with the skin
 cap; Highlights and Shadows from the subject's dark end), A2 (the Auto button), A3 (Local follows
-strength, edit version 12). **In progress: A8, scene rules** ("Scene rules", below): steps 2
+strength, edit version 12), A4 first pass (white balance), A5 first pass (the region recipe on the masks found). **In progress: A8, scene rules** ("Scene rules", below): steps 2
 to 4 done (the rules in code, tested against the owner's labelled edits with `SceneRuleTests`,
 most came out zero; the classifier in the app: ViT-B-32-256 DataComp, MIT, not MobileCLIP2,
 whose weights are research-only; sun and beach raise the skin cap to 90). Next: the owner
@@ -624,8 +624,24 @@ Each ends with a gate, as in the film plan.
   sun), indoor corrected 70 % of the way (some tungsten kept), golden/dusk/fire keep their warmth; classical estimators only as a
   safety net for presets. Gate: on the owner's portraits, skin edge within a few degrees of
   theirs; temperature error (mireds) below as-shot's 10.7 on all 33; frames shot on a preset.
-- **A5. Regions and faces**: Auto finds the masks and applies the recipes above. Gate: mean
-  error against the owner's region and face values; sheets with masks.
+- **A5. Regions and faces — first pass Dec 1** (`AutoRegions.swift`, `RegionTests`). Auto finds
+  the editor's masks (`EditMasks`, alongside its own solve; the Masks tool then reuses them) and
+  sets the owner's recipe (medians of 31 edits) where the masks say it belongs. Which regions
+  follow where the owner used them, which the masks predict almost exactly:
+  - **Faces** (Face Enhance skin 0.21, eyes 0.30, teeth 0.38, lips 0.06; Skin warmth +0.08,
+    saturation +0.04): on all 20 photos with faces found, none without. Face size (0.06–0.25 of
+    the width) made no difference, so no scaling.
+  - **Background** −0.13 EV, Clarity −0.07 with faces: the owner's newer portraits (7). The
+    older ones (11) lifted the subject instead (+0.09 EV, Clarity +0.05, Contrast +0.03); that
+    choice is most of the error left. Without faces, the subject is lifted (small, distant
+    people: 3 of 4).
+  - **Sky** (Contrast +0.15, Saturation +0.10, Dehaze +0.06) and **mountains** (Dehaze +0.08)
+    only without faces (never touched in a portrait) and when they fill enough: sky ≥ 10 %
+    (9 of 10), mountains ≥ 20 % (4 of 5).
+  - Gate: region error (each slider ×100, summed per photo) **91 → 41** on 33 edits.
+  - Not yet: sky exposure down when it's bright (DSCF0934, −0.52, once); the global Dehaze the
+    owner adds with sky (6 photos, +0.04 to +0.29); regions judged on the corrected picture
+    (the recipe is constant); greenery, ground, buildings (one or two edits each).
 - **A6. Straighten**: horizon detection. Gate: the owner's four straightened frames within
   0.5°, and no change on the rest.
 - **A7. Stock urge and retune**: the A1 solver across every stock × sample measures the

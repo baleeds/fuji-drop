@@ -226,14 +226,17 @@ final class EditorModel: ObservableObject {
         }
         guard !autoRunning, phase == .ready, let source else { return }
         autoRunning = true
-        // The Masks tool's subject, if it has found it, so Vision doesn't run again.
+        // The Masks tool's subject, if it has found it, so Vision doesn't run again. The masks
+        // (for the regions, A5) are found alongside the solve if they aren't yet.
         let before = settings, name = self.name, subject = masks.masks?.subject
+        let finding = masksFound()
         Task {
             let t0 = Date()
             let solved = await Background.raw { Result { try AutoAdjust.solve(source, settings: before, subject: subject) } }
+            let found = await finding?.value
             autoRunning = false
             let seconds = Date().timeIntervalSince(t0)
-            switch solved {
+            switch solved.map({ r in found.map { r.withRegions(.init($0)) } ?? r }) {
             case .success(let result):
                 // A slider moved while Auto worked: keep the change rather than overwrite it.
                 guard settings == before else {
@@ -382,11 +385,17 @@ final class EditorModel: ObservableObject {
     // MARK: Masks
 
     /// Measures people (Vision) and the scene (Core ML) once per photo, in the background.
-    func findMasks() {
-        guard case .unknown = masks, let source else { return }
+    func findMasks() { _ = masksFound() }
+
+    /// The masks being found (or found): started on first use, shared by the Masks tool and Auto.
+    private var masksTask: Task<EditMasks?, Never>?
+
+    private func masksFound() -> Task<EditMasks?, Never>? {
+        if let masksTask { return masksTask }
+        guard let source else { return nil }
         masks = .finding
         let base = settings.baseExposure, name = self.name
-        Task {
+        let task = Task { () -> EditMasks? in
             let t0 = Date()
             let measured = await Background.raw { Result { try EditMasks.measure(source, baseExposure: base) } }
             guard case .success(let result) = measured else {
@@ -394,7 +403,7 @@ final class EditorModel: ObservableObject {
                     masks = .failed(error.localizedDescription)
                     log("Edit \(name): masks failed: \(error.localizedDescription)")
                 }
-                return
+                return nil
             }
             masks = .found(result)
             // Land on a mask this photo has.
@@ -406,7 +415,10 @@ final class EditorModel: ObservableObject {
                        result.sceneError.map { " (scene masks failed: \($0))" } ?? ""))
             log("Edit \(name): mask timings: \(result.timings)")
             pictureChanged()
+            return result
         }
+        masksTask = task
+        return task
     }
 
     /// Whether any of the target's regions (for People, or a face) was found in this photo.

@@ -1,0 +1,86 @@
+import Foundation
+@testable import FujiDropKit
+import XCTest
+
+/// A5's recipe (`AutoAdjust.regions`) on the CI: which regions get it.
+final class RegionRecipeTests: XCTestCase {
+    func testFacesGetTheFaceRecipeAndLeaveSkyAlone() {
+        let (s, _) = AutoAdjust.regions(.init(faces: 2, subject: true, sky: 0.4, mountains: 0.3), on: EditSettings())
+        XCTAssertEqual(s.faceTeeth, AutoRegionTuning.faceTeeth)
+        XCTAssertEqual(s[.skin], AutoRegionTuning.skin)
+        XCTAssertEqual(s.background, AutoRegionTuning.background)
+        XCTAssertTrue(s.subject.isIdentity)
+        XCTAssertTrue(s.sky.isIdentity)
+        XCTAssertTrue(s.mountains.isIdentity)
+    }
+
+    func testLandscapeGetsSkyAndMountainsWhenTheyFillEnough() {
+        let (s, _) = AutoAdjust.regions(.init(subject: true, sky: 0.3, mountains: 0.25), on: EditSettings())
+        XCTAssertEqual(s.subject, AutoRegionTuning.subject)
+        XCTAssertEqual(s.sky, AutoRegionTuning.sky)
+        XCTAssertEqual(s.mountains, AutoRegionTuning.mountains)
+        XCTAssertFalse(s.usesFaces)
+        let (small, notes) = AutoAdjust.regions(.init(sky: 0.05, mountains: 0.1), on: EditSettings())
+        XCTAssertFalse(small.usesMasks)
+        XCTAssertTrue(notes.isEmpty)
+    }
+
+    func testRegionsItDoesNotSetAreKept() {
+        var start = EditSettings()
+        start.water = .init(saturation: 0.2)
+        let (s, _) = AutoAdjust.regions(.init(sky: 0.5), on: start)
+        XCTAssertEqual(s.water, start.water)
+    }
+}
+
+/// A5 against the owner's edits: what the editor's masks find (`EditMasks`) beside the owner's
+/// region and face values, and the recipe's error (each slider ×100, summed per photo) against
+/// setting nothing. Writes `build/auto-data/regions.json`. Needs FUJIDROP_SAMPLES=1.
+final class RegionTests: XCTestCase {
+    /// Every value the recipe can set, ×100.
+    static func values(_ s: EditSettings) -> [String: Double] {
+        var out = ["face.skin": s.faceSkin, "face.eyes": s.faceEyes, "face.teeth": s.faceTeeth, "face.lips": s.faceLips]
+        for region in MaskRegion.allCases {
+            let m = s[region]
+            for (k, v) in [("exposure", m.exposure), ("contrast", m.contrast), ("dehaze", m.dehaze), ("clarity", m.clarity),
+                           ("warmth", m.warmth), ("saturation", m.saturation), ("hue", m.hue)] {
+                out["\(region.rawValue).\(k)"] = v
+            }
+        }
+        return out.mapValues { $0 * 100 }
+    }
+
+    func testRecipeAgainstTheOwner() throws {
+        let urls = AutoReference.rafs.filter { AutoReference.edit(for: $0) != nil }
+        try XCTSkipIf(urls.isEmpty, "no edits (FUJIDROP_SAMPLES=1)")
+        let rows: [[String: Any]] = try AutoReference.eachPhoto(urls) { url in
+            let owner = AutoReference.edit(for: url)!
+            let source = try EditRenderer.Source(url: url)
+            let masks = try EditMasks.measure(source, baseExposure: owner.baseExposure)
+            var found: [String: Double] = [:]
+            for region in MaskRegion.allCases where masks.has(region) {
+                found[region.rawValue] = masks.coverage(region) ?? 0
+            }
+            let width = Double(EditAnalysis.decodeLongEdge)
+            let (auto, notes) = AutoAdjust.regions(.init(masks), on: EditSettings())
+            let o = Self.values(owner), a = Self.values(auto), zero = Self.values(EditSettings())
+            func error(_ x: [String: Double]) -> Double { o.keys.reduce(0) { $0 + abs(x[$1]! - o[$1]!) } }
+            return [
+                "photo": url.deletingPathExtension().lastPathComponent,
+                "found": found, "faces": (masks.faces?.faces ?? []).map { $0.width / width },
+                "owner": o.filter { abs($0.value) > 0.1 }, "auto": a.filter { abs($0.value) > 0.1 },
+                "error": error(a), "errorNone": error(zero), "notes": notes, "dehaze": owner.dehaze,
+            ]
+        }
+        for r in rows {
+            print(String(format: "%@: error %4.1f (nothing %4.1f) · %@", r["photo"] as! String, r["error"] as! Double,
+                         r["errorNone"] as! Double, (r["notes"] as! [String]).joined(separator: "; ")))
+        }
+        let mean = rows.map { $0["error"] as! Double }.reduce(0, +) / Double(rows.count)
+        let none = rows.map { $0["errorNone"] as! Double }.reduce(0, +) / Double(rows.count)
+        print(String(format: "Regions on %d edits: error per photo %.1f, setting nothing %.1f", rows.count, mean, none))
+        let data = try JSONSerialization.data(withJSONObject: rows, options: [.prettyPrinted, .sortedKeys])
+        try data.write(to: AutoReference.dataFile("regions.json"))
+        XCTAssertLessThan(mean, none / 2)
+    }
+}

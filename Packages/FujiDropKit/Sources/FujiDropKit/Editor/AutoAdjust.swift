@@ -201,6 +201,12 @@ public enum AutoAdjust {
         let edit: EditSettings
         /// The edit with Auto's values.
         public var settings: EditSettings { values.applied(to: edit) }
+
+        /// With A5's region recipe (`AutoAdjust.regions`) where `found` says it belongs.
+        public func withRegions(_ found: Found) -> Result {
+            let r = AutoAdjust.regions(found, on: edit)
+            return Result(values: values, notes: notes + r.notes, edit: r.settings)
+        }
     }
 
     /// What Auto aims for (`docs/AUTO-PLAN.md`, A1), from the owner's Neutral edits. Luma is as
