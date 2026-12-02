@@ -483,10 +483,11 @@ private struct StockControls: View {
         .fileImporter(isPresented: $importing, allowedContentTypes: [UTType(filenameExtension: "cube") ?? .data]) { result in
             if case .success(let url) = result { model.importStock(from: url) }
         }
-        Caption(caption(choice) + (choice.intensity == nil ? "" : " The pictures show each stock at full Intensity."))
+        Caption(caption(choice))
         if let path = choice.intensity {
             EditSlider("Intensity", value: Binding(get: { model.settings[keyPath: path] }, set: { model.settings[keyPath: path] = $0 }),
-                       range: 0...1, defaultValue: 1, model: model, display: { "\(Int(($0 * 100).rounded()))%" })
+                       range: 0...1, defaultValue: path == \EditSettings.stockAmount ? StockLibrary.defaultAmount : 1,
+                       model: model, display: { "\(Int(($0 * 100).rounded()))%" })
         }
         EffectsControls(model: model)
     }
