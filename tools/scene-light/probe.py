@@ -42,6 +42,18 @@ CLASSES = {
 }
 
 
+def text_embeddings(model, tokenizer, classes):
+    """One unit vector per class: its prompts' embeddings, each normalised, averaged."""
+    with torch.no_grad():
+        text = []
+        for prompts in classes.values():
+            t = model.encode_text(tokenizer(prompts))
+            t = t / t.norm(dim=-1, keepdim=True)
+            m = t.mean(0)
+            text.append(m / m.norm())
+        return torch.stack(text)
+
+
 def read_labels(path):
     """{sample: {classes marked Y}}, photos with no Y left out."""
     labels, sample = {}, None
@@ -72,14 +84,8 @@ def main():
     tokenizer = open_clip.get_tokenizer(a.model)
 
     names = list(CLASSES)
-    with torch.no_grad():
-        text = []
-        for n in names:
-            t = model.encode_text(tokenizer(CLASSES[n]))
-            t = t / t.norm(dim=-1, keepdim=True)
-            m = t.mean(0)
-            text.append(m / m.norm())
-        text = torch.stack(text)
+    text = text_embeddings(model, tokenizer, CLASSES)
+    scale = float(model.logit_scale.exp())  # the model's own (100 for CLIPs, ~110 SigLIP)
 
     sheets = ROOT / "build/auto-sheets"
     files = sorted(p / f"{a.image}.jpg" for p in sheets.iterdir() if (p / f"{a.image}.jpg").exists())
@@ -95,7 +101,7 @@ def main():
             v = model.encode_image(image)
         seconds += time.time() - t0
         v = v / v.norm(dim=-1, keepdim=True)
-        p = (100 * v @ text.T).softmax(-1)[0]
+        p = (scale * v @ text.T).softmax(-1)[0]
         best = names[int(p.argmax())]
         sample = f.parent.name
         mark = ""

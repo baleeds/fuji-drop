@@ -7,7 +7,7 @@ to 3 face widths around each, on camera.jpg. Photos with no faces use the whole 
 import json, pathlib, sys
 import open_clip, torch
 from PIL import Image
-from probe import read_labels, ROOT
+from probe import read_labels, text_embeddings, ROOT
 
 CLASSES = {
     "sun": ["a photo of a person in bright direct sunlight", "a person's face lit by harsh sun with hard shadows"],
@@ -22,11 +22,7 @@ model_name = sys.argv[1] if len(sys.argv) > 1 else "MobileCLIP2-S2"
 model, _, pre = open_clip.create_model_and_transforms(model_name, pretrained=dict(open_clip.list_pretrained())[model_name])
 model.eval(); tok = open_clip.get_tokenizer(model_name)
 names = list(CLASSES)
-with torch.no_grad():
-    text = []
-    for n in names:
-        t = model.encode_text(tok(CLASSES[n])); t = t / t.norm(dim=-1, keepdim=True); m = t.mean(0); text.append(m / m.norm())
-    text = torch.stack(text)
+text = text_embeddings(model, tok, CLASSES)
 faces = {}
 for f in json.loads((ROOT / "build/auto-data/skin-luma.json").read_text()):
     faces.setdefault(f["sample"], []).append(f)

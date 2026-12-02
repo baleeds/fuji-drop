@@ -2,3 +2,8 @@ torch==2.7.0
 open_clip_torch==4.2.2
 timm
 pillow
+# convert.py
+coremltools==9.0
+# probe.py on the SigLIP2 models (their tokenizer)
+transformers
+sentencepiece

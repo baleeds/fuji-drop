@@ -385,7 +385,7 @@ final class FaceModels: @unchecked Sendable {
 
     /// 478 points in the 256-px input (x right, y down) and the face-presence logit.
     func landmarks(_ image: CGImage) throws -> (points: [CGPoint], score: Float) {
-        let out = try landmarkModel.prediction(from: input(image, for: landmarkModel))
+        let out = try landmarkModel.prediction(from: BundledModel.input(image, for: landmarkModel))
         guard let points = out.featureValue(for: "landmarks")?.multiArrayValue,
               let score = out.featureValue(for: "faceScore")?.multiArrayValue else { throw BundledModel.ModelError.missing("landmarks output") }
         let v = Self.floats(points)
@@ -420,17 +420,9 @@ final class FaceModels: @unchecked Sendable {
 
     /// Hair probability, 512×512, rows top-down.
     func hair(_ image: CGImage) throws -> [Float] {
-        let out = try hairModel.prediction(from: input(image, for: hairModel))
+        let out = try hairModel.prediction(from: BundledModel.input(image, for: hairModel))
         guard let hair = out.featureValue(for: "hair")?.multiArrayValue else { throw BundledModel.ModelError.missing("hair output") }
         return Self.floats(hair)
-    }
-
-    private func input(_ image: CGImage, for model: MLModel) throws -> MLFeatureProvider {
-        guard let constraint = model.modelDescription.inputDescriptionsByName["image"]?.imageConstraint else {
-            throw BundledModel.ModelError.missing("image input")
-        }
-        let value = try MLFeatureValue(cgImage: image, constraint: constraint, options: nil)
-        return try MLDictionaryFeatureProvider(dictionary: ["image": value])
     }
 
     /// A multi-array's values as Float, in logical order (shaped arrays follow its strides, which

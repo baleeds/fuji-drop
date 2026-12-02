@@ -12,8 +12,11 @@ with the masked regions (people, sky, greenery, …) each enhanced on their own.
 
 Done and on the phone: A0 (harness), A1/A1b/A1c (Exposure from the subject meter with the skin
 cap; Highlights and Shadows from the subject's dark end), A2 (the Auto button), A3 (Local follows
-strength, edit version 12). **Next: A8, scene rules** ("Scene rules", below): the owner reviews
-the tables, then each rule is tested against their edits, then MobileCLIP goes into the app.
+strength, edit version 12). **In progress: A8, scene rules** ("Scene rules", below): steps 2
+to 4 done (the rules in code, tested against the owner's labelled edits with `SceneRuleTests`,
+most came out zero; the classifier in the app: ViT-B-32-256 DataComp, MIT, not MobileCLIP2,
+whose weights are research-only; sun and beach raise the skin cap to 90). Next: the owner
+tries it on the phone; their bad-light batch to test night and the content rules.
 Ground truth: 23 of the owner's Neutral edits (`samples/edits/`, plus DSCF3478 in `samples/`).
 
 Plan revised Dec 1 after the owner's first 17 edits on Neutral and their notes on them
@@ -333,7 +336,7 @@ starting point for their review.
 | --- | --- | --- | --- | --- |
 | Snow / beach (high key) | +0.5 to +1 | −15 (keep snow texture) | — | snow neutral white, not blue |
 | Fog / mist | +0.3 (airy) | — | 0 | no Dehaze, no Contrast: keep it soft |
-| Backlit subject | (the meter handles it) | −25 | +15 | local share up (A3 does this) |
+| Backlit subject | (the meter handles it) | −25 | +15 | local share up (A3 does this). Not built: no classifier gives it |
 | Firelight / candles | −0.3 | — | 0 | keep all the warmth |
 | Stage / concert | −0.3, blacks kept | −20 (spotlights) | 0 | keep coloured lights |
 
@@ -345,7 +348,7 @@ starting point for their review.
 3. **Test on the Mac**, rule by rule, with the owner's light labels standing in for the model:
    mean error per slider with and without each rule, on the 23 edits (more: the owner's
    bad-light and landscape batches when they come). Keep, shrink or drop.
-4. **The classifier in the app**: MobileCLIP2-S2's image encoder to Core ML (the seven text
+4. **The classifier in the app** (done Dec 1; "Results of step 4" below): MobileCLIP2-S2's image encoder to Core ML (the seven text
    prompts' embeddings baked in as constants, so only the image half ships; S0 if S2 is too
    big or slow: a third the size but it called golden hour "shade"). Content flags from Vision's
    classifier (snow, fire, beach, indoor, stage) and the scene model (sky, fog). Then the same
@@ -354,6 +357,55 @@ starting point for their review.
    that face's skin may pass 80 (the beach, the river boys, DSCF3339).
 6. On the phone; the log line names the classes and their weights ("golden 0.62, shade 0.30:
    exposure −0.06, highlights −7…").
+
+**Results of step 3** (Dec 1; 18 of the owner's edits carry light labels: sun 7, shade 3,
+golden 3, overcast 2, indoor 2, dusk 1, night 0). The plan's table as written made every slider
+worse: exposure 0.30 → 0.32 EV, Highlights 9.6 → 14.7, Shadows 9.0 → 10.6, Vibrance 2.6 → 5.0.
+The double counting was real: the meter and the dark-end lines were fitted on these edits and
+already carry most of it. Per light, what the owner's edits still ask of Auto (owner − Auto) and
+what was kept:
+
+| Light | Asks (exposure; H, S, Vibrance ×100) | Kept |
+| --- | --- | --- |
+| Sun | +0.09; +4, +5, −4 | nothing. Sun's deep shadows already get more Highlights and Shadows from the dark-end lines; the owner's "sunny days need more" is that |
+| Shade | −0.02; +7, −8, −1 | nothing |
+| Overcast | +0.36; −7, −14, −3 | exposure +0.25 (the platform +0.71, the lake +0.02: thin) |
+| Golden hour | +0.50; −3, −5, 0 | nothing (the +0.50 is the beach alone, +1.38: sun on faces, step 5) |
+| Dusk | −0.35; +1, −1, −6 | exposure −0.40 (one photo) |
+| Indoor | +0.20; +4, −3, 0 | nothing (the train +0.76, window light on the face; the dinner −0.36) |
+
+Vibrance never moved with the light (the owner sits at +4 to +8 throughout), so no rule sets it.
+With the kept rules: exposure 0.30 → 0.29, the rest unchanged. Night and the content rules
+(fog, fire, stage) keep the table's values with nothing to test them against:
+these good-light edits have none of them. They wait for the owner's bad-light batch.
+
+**Results of step 4** (Dec 1).
+
+- **Licence**: MobileCLIP2's weights are apple-amlr (research use only), so they can't ship.
+  Shippable models through the same labels test (26 photos; `probe.py` with each model's own
+  logit scale): ViT-B-32-256 DataComp (MIT) 20, ViT-B-32 LAION-2B (MIT) 20, ViT-B-16 SigLIP2
+  (Apache) 20, ViT-B-32 SigLIP2 17, ViT-B-32 DataComp-XL 16, ViT-B-16 DataComp-XL 15;
+  MobileCLIP2-S2 was 21. **ViT-B-32-256 DataComp** went in: 29 ms on the Mac's CPU.
+- **The model** (`tools/scene-light/convert.py` → `Resources/SceneLight.mlpackage`): the image
+  encoder with the seven classes' prompt embeddings baked in as its last layer; out come the
+  seven probabilities, class names in its metadata. 8-bit weights, 84 MB: the same pick as
+  PyTorch on all 31 sheets, probabilities within 0.07. 6-bit (64 MB) moved probabilities by up
+  to 0.39 and 4-bit (42 MB) broke it; since the probabilities are the rules' multipliers, 8-bit.
+- **In Auto** (`SceneClassifier`): the light from the photo as it opens (the centre square),
+  content from Vision's classifier (snow, beach, haze → fog, fire/fireplace/candle, concert/
+  performance/nightclub → stage), its confidence ramped from 0.3. `Scene.classes` holds them;
+  the log names them ("scene: sun 0.98: … skin cap +10").
+- **The classifier's cost**: its pick is one of the owner's on 12 of the 18 edits. With the
+  rules, exposure 0.32 EV against 0.30 with no rules, 0.29 with the owner's labels. The misses
+  that cost: the still lake (overcast) read as dusk 0.93, the dock at golden hour as shade.
+- **Snow, tested after all**: Vision flagged the two snow edits (0.85, 0.73) and the owner took
+  both a little darker; the plan's +0.75 cost 0.6 EV each. No snow rule: the meter's bright end
+  already handles high key. (Still classified, for the log.)
+- **Sun and beach raise the skin cap to 90** (owner, Dec 1: blown skin in bright contrasty sun
+  is fine). The owner's sunny faces sit at p95 90–99 (the beach, DSCF3339, the train's window
+  side), except the summit kid looking into the sun (81), which it now overshoots by 0.47 EV.
+  The beach gains 0.2 EV with the classifier's sun 0.36 (Vision doesn't see beach there);
+  the train, read as sun 0.84, gains 0.57. Net with the classifier: 0.32 → 0.31.
 
 White balance rules need A4's white balance first (Auto keeps the edit's white balance today);
 until then the white balance column is recorded but not applied.
@@ -471,7 +523,8 @@ Each ends with a gate, as in the film plan.
   Owner to tune the slopes on the phone.
 - **A8. Scene rules** ("Scene rules", above): light and content offsets, weighted by the
   classifier's confidence, each tested against the owner's edits; MobileCLIP in the app; sun on
-  faces. Next up. Gate: each kept rule lowers the error on the owner's edits; owner review on
+  faces. In progress: the rules are in `AutoTuning.sceneRules` and tested (most are zero, see
+  "Results of step 3" and "of step 4"); the classifier feeds them on the phone. Gate: each kept rule lowers the error on the owner's edits; owner review on
   the phone.
 - **A4. Colour**: Vibrance (+6 start, then C*); white balance (classical estimators, warm lean,
   keep the mood, the skin-tone line on portraits). Gate: the owner's edits, the WB frame set.

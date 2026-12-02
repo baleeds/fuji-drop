@@ -79,7 +79,7 @@ final class AutoSheetTests: XCTestCase {
         // The owner's average edit: their usual push and style (+0.5 EV, Highlights −0.19,
         // Shadows +0.20: medians of their first 17 edits), as one would set them blind.
         var average = AutoAdjust.Values()
-        (average.exposure, average.highlights, average.shadows, average.vibrance) = (0.5, -0.19, 0.20, AutoTuning.vibranceStart)
+        (average.exposure, average.highlights, average.shadows, average.vibrance) = (0.5, -0.19, 0.20, AutoTuning.targets.vibrance)
         var referenced = 0
         for url in urls {
             let source = try EditRenderer.Source(url: url)

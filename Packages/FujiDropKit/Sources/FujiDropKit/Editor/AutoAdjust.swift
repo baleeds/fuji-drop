@@ -12,16 +12,17 @@ public enum AutoTuning {
     /// White balance: in mireds from as-shot, and tint units.
     public static let temperatureCapMireds = 150.0
     public static let tintCap = 30.0
-    /// Vibrance Auto starts from (owner: Neutral lacks colour; settled on +6).
-    public static let vibranceStart = 0.06
     /// From the owner's 23 Neutral edits (`MeterDataTests` and `AutoFitDataTests` dump what they
     /// were fitted on; leave-one-out error 0.38 EV).
     public static let targets = AutoAdjust.Targets(highlights: .init(intercept: -0.032, slope: 0.063),
                                                    shadows: .init(intercept: 0.041, slope: -0.058), skinCap: 79,
-                                                   meter: .init(intercept: 0.711, mean: -0.170, brightEnd: -0.405))
+                                                   meter: .init(intercept: 0.711, mean: -0.170, brightEnd: -0.405),
+                                                   vibrance: 0.06)
     /// Faces whose centre is this close to the frame's edge (fraction of each side) don't cap
     /// exposure: usually people cut off at the edge, not the subject (DSCF4431).
     public static let faceEdgeMargin = 0.08
+    /// The skin cap with the scene rules' raises (sun, beach) is held at or under this.
+    public static let skinCapMax = 90.0
     /// The meter's grid: cells on the long edge, the range each cell's mean is held to (stops
     /// from mid-grey), the bright end's percentile, and the centre weighting when Vision finds
     /// no subject (Gaussian, sigma as a fraction of each side).
@@ -33,6 +34,30 @@ public enum AutoTuning {
     /// readings that high were sky and specks through trees (DSCF3099, +3.7), not highlights.
     static let meterBrightEndMax = 3.0
     static let meterCentreSigma = 0.3
+
+    /// Scene rules (A8, `docs/AUTO-PLAN.md`): offsets to Auto's result by light and content,
+    /// each weighted by the classifier's confidence, sliders in slider units (−1…1).
+    ///
+    /// Tested against the owner's 18 labelled edits (`SceneRuleTests`): the meter and the
+    /// dark-end lines already carry what sun, shade, golden hour and indoor asked of the plan's
+    /// table (sun's deeper shadows already get more Highlights and Shadows), and Vibrance never
+    /// moved with the light, so those rules are zero. What the edits still asked for: overcast
+    /// brighter (2 photos), dusk darker (1). Snow has no rule: Vision flagged two of the edits as
+    /// snow and the owner took both slightly darker, not the plan's +0.75 (the meter's bright
+    /// end already handles a high-key frame); it's still classified, for the log. Night, fog,
+    /// fire and stage have nothing to test against yet: the plan's values, unproven. Contrast and
+    /// white balance wait (Auto doesn't set Contrast; white balance is A4).
+    public static let sceneRules: [AutoAdjust.SceneClass: AutoAdjust.Offsets] = [
+        // Owner: in bright contrasty sun (and on a beach) blown skin is fine, expected without HDR.
+        .sun: .init(skinCap: 10),
+        .beach: .init(skinCap: 10),
+        .overcast: .init(exposure: 0.25),
+        .dusk: .init(exposure: -0.40),
+        .night: .init(exposure: -0.85, highlights: -0.20),
+        .fog: .init(exposure: 0.30),
+        .fire: .init(exposure: -0.30),
+        .stage: .init(exposure: -0.30, highlights: -0.20),
+    ]
 }
 
 /// Auto (`docs/AUTO-PLAN.md`): solves the editor's own sliders for a photo (Exposure,
@@ -95,6 +120,42 @@ public enum AutoAdjust {
 
     }
 
+    /// What a scene looks like to Auto: the light (sun, shade… one class, blended by
+    /// probability) and content flags (snow, fire… stacked on the light).
+    public enum SceneClass: String, CaseIterable, Sendable {
+        case sun, shade, overcast, golden, dusk, night, indoor
+        case snow, beach, fog, fire, stage
+
+        /// The light classes (one per photo, blended by probability); the rest are content.
+        public static let lights: [SceneClass] = [.sun, .shade, .overcast, .golden, .dusk, .night, .indoor]
+    }
+
+    /// A scene rule's offsets to Auto's result.
+    public struct Offsets: Equatable, Sendable {
+        public var exposure = 0.0, highlights = 0.0, shadows = 0.0, vibrance = 0.0
+        /// Raises the skin cap (luma, 0–100), held to `AutoTuning.skinCapMax`.
+        public var skinCap = 0.0
+        public init(exposure: Double = 0, highlights: Double = 0, shadows: Double = 0, vibrance: Double = 0,
+                    skinCap: Double = 0) {
+            (self.exposure, self.highlights, self.shadows, self.vibrance) = (exposure, highlights, shadows, vibrance)
+            self.skinCap = skinCap
+        }
+
+        /// The rules for `weights` (class → confidence, 0…1), each scaled by its weight and summed.
+        public static func blended(_ weights: [SceneClass: Double],
+                                   rules: [SceneClass: Offsets] = AutoTuning.sceneRules) -> Offsets {
+            weights.reduce(into: Offsets()) { sum, w in
+                guard let r = rules[w.key] else { return }
+                sum.exposure += w.value * r.exposure
+                sum.highlights += w.value * r.highlights
+                sum.shadows += w.value * r.shadows
+                sum.vibrance += w.value * r.vibrance
+                sum.skinCap += w.value * r.skinCap
+            }
+        }
+
+    }
+
     /// What Auto chose, and why (for the contact sheets and, later, the editor).
     public struct Result: Sendable {
         public let values: Values
@@ -119,8 +180,25 @@ public enum AutoAdjust {
         /// The lightest face's skin (95th percentile) stays at or under this.
         public var skinCap: Double
         public var meter: MeterFit
-        public init(highlights: ToneFit, shadows: ToneFit, skinCap: Double, meter: MeterFit) {
+        /// Vibrance (owner: Neutral lacks colour; settled on +6).
+        public var vibrance: Double
+        public init(highlights: ToneFit, shadows: ToneFit, skinCap: Double, meter: MeterFit, vibrance: Double) {
             (self.highlights, self.shadows, self.skinCap, self.meter) = (highlights, shadows, skinCap, meter)
+            self.vibrance = vibrance
+        }
+
+        /// These targets with the scene rules for `classes` (class → confidence) blended in:
+        /// each offset shifts its line's intercept (the meter is linear in its intercept), and
+        /// the skin cap's raise is held to `AutoTuning.skinCapMax`.
+        public func adjusted(for classes: [SceneClass: Double], rules: [SceneClass: Offsets] = AutoTuning.sceneRules) -> Targets {
+            let o = Offsets.blended(classes, rules: rules)
+            var t = self
+            t.meter.intercept += o.exposure
+            t.highlights.intercept += o.highlights
+            t.shadows.intercept += o.shadows
+            t.vibrance += o.vibrance
+            t.skinCap = min(skinCap + o.skinCap, max(skinCap, AutoTuning.skinCapMax))
+            return t
         }
     }
 
@@ -269,7 +347,8 @@ public enum AutoAdjust {
     /// only; `EditMasks.faces` widens it to heads and necks, so pass faces measured as Auto does.)
     public static func solve(_ source: EditRenderer.Source, settings: EditSettings, faces: FaceParts? = nil,
                              subject: SubjectMask? = nil, targets: Targets = AutoTuning.targets) throws -> Result {
-        try Scene(source, settings: settings, faces: faces, subject: subject).solve(targets: targets, settings: settings)
+        let scene = try Scene(source, settings: settings, faces: faces, subject: subject)
+        return scene.solve(targets: targets.adjusted(for: scene.classes), settings: settings)
     }
 
     /// One photo prepared for solving: a small linear decode on Neutral with nothing applied,
@@ -290,6 +369,9 @@ public enum AutoAdjust {
         /// Skin (0…1) at the trial size, row 0 at the top, and the faces that count there.
         let skin: [Float]
         let faces: [CGRect]
+        /// The light and content the photo was taken in, each class weighted by confidence
+        /// (`SceneClassifier`); empty without the models.
+        public let classes: [SceneClass: Double]
 
         /// What Auto decodes for `settings`: Neutral with nothing applied, keeping the edit's base
         /// exposure, white balance and noise reduction.
@@ -346,6 +428,20 @@ public enum AutoAdjust {
             }
             skin = grid
             faces = boxes
+            // The scene classes from the photo as it opens (the light classifier was tested on that).
+            var plain = Values()
+            (plain.temperature, plain.tint) = (b.temperature, b.tint)
+            let opened = Self.picture(decoded, base: b, source: source, analysis: analysis, plain)
+            classes = EditRenderer.context.createCGImage(opened, from: e, format: .RGBA8, colorSpace: SRGB.space)
+                .map(SceneClassifier.classify) ?? [:]
+        }
+
+        /// The trial picture of `decoded` (decoded with `base`) with `v` and nothing else.
+        private static func picture(_ decoded: CIImage, base: EditSettings, source: EditRenderer.Source,
+                                    analysis: EditAnalysis, _ v: Values) -> CIImage {
+            let s = v.applied(to: base)
+            return EditRenderer.finish(EditRenderer.approximate(decoded, decodedWith: base, as: s, source: source),
+                                       settings: s, analysis: analysis)
         }
 
         /// `image` rendered once and held as a bitmap (half floats, linear, as the working space).
@@ -383,9 +479,7 @@ public enum AutoAdjust {
 
         /// The picture with `v` (and nothing else), measured.
         public func stats(_ v: Values) -> Stats {
-            let s = v.applied(to: base)
-            let light = EditRenderer.approximate(decoded, decodedWith: base, as: s, source: source)
-            let picture = EditRenderer.finish(light, settings: s, analysis: analysis)
+            let picture = Self.picture(decoded, base: base, source: source, analysis: analysis, v)
             var px = [UInt8](repeating: 0, count: width * height * 4)
             EditRenderer.context.render(picture, toBitmap: &px, rowBytes: width * 4, bounds: decoded.extent.integral,
                                         format: .RGBA8, colorSpace: SRGB.space)
@@ -424,10 +518,11 @@ public enum AutoAdjust {
             return (a * fb - b * fa) / (fb - fa)
         }
 
-        func solve(targets t: Targets, settings: EditSettings) -> Result {
+        /// `t`: with the scene rules for `classes` already in (`Targets.adjusted(for:)`).
+        public func solve(targets t: Targets, settings: EditSettings) -> Result {
             var v = Values()
             (v.temperature, v.tint) = (settings.temperature, settings.tint)
-            v.vibrance = AutoTuning.vibranceStart
+            v.vibrance = t.vibrance
             let cap = AutoTuning.exposureCap
             v.exposure = clamp(meter.exposure(t), -cap...cap)
             /// Highlights and Shadows from the subject's dark end at exposure `e` (the decode's
@@ -440,6 +535,7 @@ public enum AutoAdjust {
             var notes = [String(format: "exposure %+.2f: compensation %+.2f undone; %@ mean %+.2f, bright end %+.2f stops%@",
                                 v.exposure, meter.compensation, meter.subject ? "subject" : "centre (no subject)",
                                 meter.mean, meter.brightEnd, meter.isBrightEndHeld ? String(format: " (held to %+.1f)", AutoTuning.meterBrightEndMax) : "")]
+            if !classes.isEmpty { notes.append("scene: " + SceneClassifier.describe(classes)) }
             func at(_ e: Double) -> Stats { var u = v; u.exposure = e; return stats(u) }
             if !faces.isEmpty, let skin = at(v.exposure).brightestSkin, skin > t.skinCap {
                 v.exposure = exposure(reaching: t.skinCap) { at($0).brightestSkin ?? 0 }

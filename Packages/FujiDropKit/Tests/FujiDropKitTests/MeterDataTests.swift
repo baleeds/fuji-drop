@@ -1,6 +1,5 @@
 import CoreImage
 @testable import FujiDropKit
-import Vision
 import XCTest
 
 /// Data for designing Auto's matrix meter (`docs/AUTO-PLAN.md`): per owner's edit, the meter's
@@ -22,12 +21,8 @@ final class MeterDataTests: XCTestCase {
             let grid = AutoAdjust.Meter.Grid(decoded)
             let masks = try EditMasks.measure(source, baseExposure: owner.baseExposure)
             // Vision's scene labels, for the scene's key (snow, beach, night…).
-            var labels: [String: Double] = [:]
-            if let cg = EditRenderer.context.createCGImage(decoded, from: e, format: .RGBA8, colorSpace: SRGB.space) {
-                let request = VNClassifyImageRequest()
-                try? VNImageRequestHandler(cgImage: cg).perform([request])
-                for o in request.results ?? [] where o.confidence > 0.1 { labels[o.identifier] = Double(o.confidence) }
-            }
+            let labels = EditRenderer.context.createCGImage(decoded, from: e, format: .RGBA8, colorSpace: SRGB.space)
+                .map { SceneClassifier.visionLabels($0).filter { $0.value > 0.1 } } ?? [:]
             rows.append([
                 "sample": url.deletingPathExtension().lastPathComponent, "gw": grid.width, "gh": grid.height,
                 "logY": grid.means, "maxLogY": grid.tops,

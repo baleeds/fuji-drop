@@ -1,3 +1,4 @@
+import CoreGraphics
 import CoreML
 import Foundation
 
@@ -32,5 +33,14 @@ enum BundledModel {
         config.computeUnits = computeUnits
         if let function { config.functionName = function }
         return try MLModel(contentsOf: compiled(name), configuration: config)
+    }
+
+    /// `image` as the model's "image" input, scaled to its size.
+    static func input(_ image: CGImage, for model: MLModel) throws -> MLFeatureProvider {
+        guard let constraint = model.modelDescription.inputDescriptionsByName["image"]?.imageConstraint else {
+            throw ModelError.missing("image input")
+        }
+        let value = try MLFeatureValue(cgImage: image, constraint: constraint, options: nil)
+        return try MLDictionaryFeatureProvider(dictionary: ["image": value])
     }
 }
