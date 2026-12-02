@@ -782,9 +782,10 @@ extension EditRenderer {
     }
 
     /// Renders the full-resolution edit as a 10-bit Display P3 HEIC carrying `source`'s EXIF,
-    /// TIFF and GPS metadata, orientation 1.
-    public static func writeHEIC(_ source: Source, settings: EditSettings, to out: URL, quality: Double = 0.9) throws {
-        let image = try render(source, settings: settings).settingProperties(RAWRenderer.outputProperties(from: source.url))
+    /// TIFF and GPS metadata, orientation 1. `analysis` and `masks`: as `render` takes them.
+    public static func writeHEIC(_ source: Source, settings: EditSettings, analysis: EditAnalysis? = nil,
+                                 masks: EditMasks? = nil, to out: URL, quality: Double = 0.9) throws {
+        let image = try render(source, settings: settings, analysis: analysis, masks: masks).settingProperties(RAWRenderer.outputProperties(from: source.url))
         try? FileManager.default.removeItem(at: out)
         do {
             try context.writeHEIF10Representation(
@@ -796,8 +797,9 @@ extension EditRenderer {
     }
 
     /// 8-bit Display P3 JPEG of the full edit, for when Photos won't take HEIC.
-    public static func writeJPEG(_ source: Source, settings: EditSettings, to out: URL, quality: Double = 0.92) throws {
-        let image = try render(source, settings: settings)
+    public static func writeJPEG(_ source: Source, settings: EditSettings, analysis: EditAnalysis? = nil,
+                                 masks: EditMasks? = nil, to out: URL, quality: Double = 0.92) throws {
+        let image = try render(source, settings: settings, analysis: analysis, masks: masks)
         guard let cg = cgImage(image) else { throw RenderError.cannotWrite(out.lastPathComponent) }
         try RAWRenderer.writeJPEG(cg, metadataFrom: source.url, to: out, quality: quality)
     }

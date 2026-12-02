@@ -1,9 +1,10 @@
 import FujiDropKit
+import QuartzCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Full-screen editor for a saved photo: the picture, a vectorscope and luma waveform, Auto and
-/// the selected tool's Reset, and the Stock / Light / Color / Masks / Detail / Crop tools. Saving
+/// Full-screen editor for a saved photo: the picture with Auto floating on it, a vectorscope and
+/// luma waveform, and the Stock / Light / Color / Masks / Detail / Crop tools. Saving
 /// renders the full-size photo and stores it as a Photos edit (the RAW stays the original;
 /// Photos' Revert undoes it).
 struct EditorView: View {
@@ -21,17 +22,23 @@ struct EditorView: View {
         NavigationStack {
             content
                 .background(.black)
-                .navigationTitle(model.name)
+                .navigationTitle(model.name)  // for VoiceOver; drawn by the principal item so it can fade
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbarBackground(.black, for: .navigationBar)
                 .toolbarColorScheme(.dark, for: .navigationBar)
                 .toolbar { toolbar }
+                // While a slider drags, only the picture, the scopes and that slider show.
+                .environment(\.activeSlider, model.activeSlider)
         }
         .preferredColorScheme(.dark)
         .task { await model.load() }
         .interactiveDismissDisabled(model.hasChanges || model.phase == .saving)
-        .confirmationDialog("Discard your changes?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+        .confirmationDialog("Leave without saving?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+            Button("Save to Photos") { save() }
             Button("Discard Changes", role: .destructive) { dismiss() }
+            Button("Keep Editing", role: .cancel) {}
+        } message: {
+            Text("Your changes haven't been saved to Photos.")
         }
         .confirmationDialog("Revert to the photo as saved?", isPresented: $confirmRevert, titleVisibility: .visible) {
             Button("Revert to Original", role: .destructive) {
@@ -40,6 +47,11 @@ struct EditorView: View {
         } message: {
             Text("Removes every edit to this photo in Photos, including ones made in the Photos app.")
         }
+    }
+
+    /// Renders the edit full size into Photos, and closes once it's there.
+    private func save() {
+        Task { if await model.save() { dismiss() } }
     }
 
     @ViewBuilder private var content: some View {
@@ -59,20 +71,22 @@ struct EditorView: View {
                         ScopesPanel(model: model).frame(height: Self.scopesHeight).padding(.horizontal, 8)
                             .padding(.top, Self.scopesTopPadding)
                     }
-                    // Auto works across the tools (light, colour, faces, detail), so it sits above
-                    // them, beside the selected tool's Reset.
-                    HStack {
-                        AutoButton(model: model)
-                        Spacer()
-                        ToolResetButton(model: model)
-                    }
-                    .padding(.horizontal, 16)
-                    .frame(height: Self.actionRowHeight)
-                    ToolBar(model: model)
-                        .frame(height: Self.toolBarHeight)
                     // Whatever the picture doesn't need goes to the sliders.
                     ToolPanel(model: model)
                         .frame(maxHeight: .infinity)
+                        // At the bottom, in reach of a thumb: a floating bar of Liquid Glass,
+                        // the sliders scrolling on under it. A bar (not an inset) so the scroll
+                        // view fades its content out beneath, and tinted dark, so sliders
+                        // passing under don't show through as clutter.
+                        .scrollEdgeEffectStyle(.soft, for: .bottom)
+                        .safeAreaBar(edge: .bottom, spacing: 0) {
+                            ToolBar(model: model)
+                                .frame(height: Self.toolBarHeight)
+                                .glassEffect(.regular.tint(.black.opacity(0.35)).interactive(), in: Capsule())
+                                .padding(.horizontal, 12)
+                                .padding(.bottom, 4)
+                                .fadesWhileSliding()
+                        }
                 }
             }
             .overlay(alignment: .top) {
@@ -119,7 +133,6 @@ struct EditorView: View {
 
     private static let scopesHeight: CGFloat = 156
     private static let scopesTopPadding: CGFloat = 6
-    private static let actionRowHeight: CGFloat = 44
     private static let toolBarHeight: CGFloat = 56
     private static let minToolHeight: CGFloat = 200
     /// EditorCanvas's padding on each side.
@@ -128,20 +141,29 @@ struct EditorView: View {
     /// The picture's height at full width, capped so the tools keep at least `minToolHeight`.
     /// A landscape photo leaves the rest of the screen to the sliders instead of letterboxing.
     private func canvasHeight(in size: CGSize, scopes: Bool) -> CGFloat {
-        let fixed = (scopes ? Self.scopesHeight + Self.scopesTopPadding : 0) + Self.actionRowHeight + Self.toolBarHeight
+        let fixed = (scopes ? Self.scopesHeight + Self.scopesTopPadding : 0) + Self.toolBarHeight
         let available = max(120, size.height - fixed - Self.minToolHeight)
         guard let image = model.preview, image.size.width > 0 else { return available }
         let fitted = (size.width - 2 * Self.canvasPadding) * image.size.height / image.size.width + 2 * Self.canvasPadding
         return min(available, fitted)
     }
 
+    /// The top bar's buttons fade (glass and all) while a slider drags.
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        let sliding = model.activeSlider != nil
+        // The photo's name, drawn here (over `navigationTitle`) so it can fade too.
+        ToolbarItem(placement: .principal) {
+            Text(model.name).font(.headline).lineLimit(1).fadesWhileSliding()
+        }
+        // ✕ and ✓.
         ToolbarItem(placement: .cancellationAction) {
-            Button("Cancel") {
+            Button(role: .close) {
                 if model.hasChanges { confirmDiscard = true } else { dismiss() }
             }
             .disabled(model.phase == .saving)
+            .fadesWhileSliding()
         }
+        .sharedBackgroundVisibility(sliding ? .hidden : .visible)
         ToolbarItemGroup(placement: .primaryAction) {
             if model.phase == .ready {
                 Button {
@@ -150,6 +172,7 @@ struct EditorView: View {
                     Image(systemName: showScopes ? "scope" : "circle.dashed")
                 }
                 .accessibilityLabel(showScopes ? "Hide scopes" : "Show scopes")
+                .fadesWhileSliding()
                 Menu {
                     Button("Reset All", systemImage: "arrow.counterclockwise") { model.reset() }
                     if model.hasChanges {
@@ -161,13 +184,20 @@ struct EditorView: View {
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
-                Button("Done") {
-                    Task { if await model.save() { dismiss() } }
-                }
-                .bold()
-                .disabled(!model.hasChanges && !model.wasEdited)
+                .fadesWhileSliding()
             }
         }
+        .sharedBackgroundVisibility(sliding ? .hidden : .visible)
+        ToolbarItem(placement: .confirmationAction) {
+            if model.phase == .ready {
+                // Plain glass like ✕, not the confirm role's accent colour.
+                Button { save() } label: { Image(systemName: "checkmark") }
+                    .accessibilityLabel("Save to Photos")
+                    .disabled(!model.hasChanges && !model.wasEdited)
+                    .fadesWhileSliding()
+            }
+        }
+        .sharedBackgroundVisibility(sliding ? .hidden : .visible)
     }
 }
 
@@ -202,8 +232,8 @@ private struct EditorCanvas: View {
                                   detail: model.showsMaskOverlay ? nil : model.detail)
                         .overlay(alignment: .topLeading) {
                             if model.showingOriginal {
-                                Text("Before").font(.caption.bold()).padding(6)
-                                    .background(.ultraThinMaterial, in: Capsule())
+                                Text("Before").font(.footnote.bold())
+                                    .floatingPill()
                                     .padding(8)
                                     .allowsHitTesting(false)
                             }
@@ -213,8 +243,7 @@ private struct EditorCanvas: View {
                             if model.pickingNeutral {
                                 Label("Tap something grey", systemImage: "eyedropper")
                                     .font(.footnote.bold())
-                                    .padding(.horizontal, 10).padding(.vertical, 6)
-                                    .background(.ultraThinMaterial, in: Capsule())
+                                    .floatingPill()
                                     .padding(8)
                                     .allowsHitTesting(false)
                                     .transition(.opacity)
@@ -232,24 +261,16 @@ private struct EditorCanvas: View {
                 ProgressView().tint(.white).frame(width: geo.size.width, height: geo.size.height)
             }
         }
-        .overlay(alignment: .bottomLeading) {
-            // While Auto works, the stage it's at, on the picture it's changing.
-            if model.autoRunning {
-                HStack(spacing: 6) {
-                    ProgressView().controlSize(.small)
-                    Text(model.autoStage ?? "Auto…")
-                        .lineLimit(1)
-                        .contentTransition(.opacity)
-                }
-                .font(.footnote)
-                .padding(.horizontal, 10).padding(.vertical, 6)
-                .background(.ultraThinMaterial, in: Capsule())
-                .padding(8)
-                .animation(.easeInOut(duration: 0.2), value: model.autoStage)
-                .allowsHitTesting(false)
-                .transition(.opacity)
+        .overlay(alignment: .bottomTrailing) {
+            // Auto works across the tools (light, colour, faces, detail), so it floats on the
+            // picture it changes, stepping aside while that's being judged.
+            if model.showsAutoOnPicture {
+                AutoButton(model: model)
+                    .padding(8)
+                    .transition(.opacity)
             }
         }
+        .animation(.easeInOut(duration: 0.2), value: model.showsAutoOnPicture)
         .padding(8)
     }
 
@@ -284,7 +305,7 @@ private struct ToolBar: View {
                             }
                         Text(tool.rawValue).font(.caption2.weight(selected ? .semibold : .regular))
                     }
-                    .foregroundStyle(selected ? Color.accentColor : .secondary)
+                    .foregroundStyle(selected ? Color.accentColor : Color.white.opacity(0.85))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
                 }
@@ -295,11 +316,11 @@ private struct ToolBar: View {
             }
         }
         .padding(.horizontal, 8)
-        .sensoryFeedback(.selection, trigger: model.tool)
     }
 }
 
-/// A tool's Reset: its sliders back to their start (Masks: the selected mask's).
+/// A tool's Reset, at the bottom of its panel: its sliders back to their start (Masks: the
+/// selected mask's).
 private struct ToolResetButton: View {
     @ObservedObject var model: EditorModel
 
@@ -307,13 +328,15 @@ private struct ToolResetButton: View {
         Button {
             model.resetTool()
         } label: {
-            // Named, since it sits apart from the tool's sliders.
+            // Named: on Masks it resets only the selected mask.
             Label("Reset \(model.tool == .masks ? model.maskTarget.rawValue : model.tool.rawValue)",
                   systemImage: "arrow.counterclockwise")
                 .font(.subheadline)
         }
         .buttonStyle(.borderless)
-        .disabled(!model.canReset)
+        // Faded mid-drag: no need to work out (on Masks, compare whole edits) on every tick.
+        .disabled(!model.dragging && !model.canReset)
+        .fadesWhileSliding()
     }
 }
 
@@ -326,16 +349,20 @@ private struct ToolPanel: View {
                 switch model.tool {
                 case .light:
                     // Tone changes the light reaching the stock (FilmLight).
+                    SectionHeader("Exposure", first: true)
                     EditSlider("Exposure", value: $model.settings.exposure, range: -3...3, format: "%+.2f EV", model: model)
                     EditSlider("Contrast", value: $model.settings.contrast, model: model)
                     // Their Local share follows their strength (FilmTuning.shadowsLocal(for:)).
+                    SectionHeader("Tones")
                     EditSlider("Highlights", value: $model.settings.highlights, model: model)
                     EditSlider("Shadows", value: $model.settings.shadows, model: model)
                     EditSlider("Whites", value: $model.settings.whites, model: model)
                     EditSlider("Blacks", value: $model.settings.blacks, model: model)
+                    SectionHeader("Haze")
                     EditSlider("Dehaze", value: $model.settings.dehaze, model: model)
                 case .color:
                     WhiteBalanceControls(model: model)
+                    SectionHeader("Saturation")
                     EditSlider("Vibrance", value: $model.settings.vibrance, model: model)
                     EditSlider("Saturation", value: $model.settings.saturation, model: model)
                 case .stock:
@@ -347,38 +374,72 @@ private struct ToolPanel: View {
                 case .crop:
                     CropControls(model: model)
                 }
+                // Not while the masks are being found: there's nothing to reset yet.
+                if !(model.tool == .masks && model.masks.isFinding) {
+                    ToolResetButton(model: model)
+                        .padding(.top, 12)
+                        .padding(.bottom, 8)
+                }
             }
             .padding(.horizontal, 16)
+            .padding(.top, 8)
         }
         .scrollIndicators(.hidden)
     }
 }
 
-/// Auto (`AutoAdjust`): sets the photo's light, colour, faces and detail; right after, the same
-/// button undoes it. While it works, the picture shows the stage it's at; afterwards, ⓘ shows
-/// what it read and set.
+/// Auto (`AutoAdjust`), a capsule floating on the picture: sets the photo's light, colour, faces
+/// and detail; right after, the same capsule undoes it. While it works, it shows the stage it's
+/// at. ⓘ beside it (while Auto's values stand), or a long press any time after, shows what it
+/// read and set. Named until first used, then just the wand.
 private struct AutoButton: View {
     @ObservedObject var model: EditorModel
     @State private var showingDetails = false
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 6) {
             Button { model.auto() } label: {
-                if model.autoRunning {
-                    HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Auto…") }
-                } else if model.canUndoAuto {
-                    Label("Undo Auto", systemImage: "arrow.uturn.backward")
-                } else {
-                    Label("Auto", systemImage: "wand.and.stars")
+                Group {
+                    if model.autoRunning {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text(model.autoStage ?? "Auto…").lineLimit(1).contentTransition(.opacity)
+                        }
+                    } else if model.canUndoAuto {
+                        Label("Undo Auto", systemImage: "arrow.uturn.backward")
+                    } else if model.autoReport == nil {
+                        Label("Auto", systemImage: "wand.and.stars")
+                    } else {
+                        Image(systemName: "wand.and.stars").accessibilityLabel("Auto")
+                    }
+                }
+                .font(.subheadline.weight(.medium))
+                .padding(.horizontal, 12).frame(minWidth: 40, minHeight: 36)
+                .background(.ultraThinMaterial, in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(model.autoRunning || model.phase != .ready)
+            // A long press: what the last Auto did, once the capsule no longer offers ⓘ.
+            .contextMenu {
+                if model.autoReport != nil, !model.autoRunning {
+                    Button("What Auto Did", systemImage: "info.circle") { showingDetails = true }
                 }
             }
-            .buttonStyle(.bordered)
-            .disabled(model.autoRunning || model.phase != .ready)
-            if !model.autoRunning, model.autoReport != nil {
-                Button { showingDetails = true } label: { Image(systemName: "info.circle") }
-                    .accessibilityLabel("Auto details")
+            if model.canUndoAuto, !model.autoRunning {
+                Button { showingDetails = true } label: {
+                    Image(systemName: "info").font(.subheadline.weight(.semibold))
+                        .frame(width: 36, height: 36)
+                        .background(.ultraThinMaterial, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Auto details")
+                .transition(.opacity.combined(with: .scale(scale: 0.8)))
             }
         }
+        .animation(.easeInOut(duration: 0.2), value: model.autoStage)
+        .animation(.snappy(duration: 0.25), value: model.canUndoAuto)
+        .animation(.snappy(duration: 0.25), value: model.autoRunning)
         .sheet(isPresented: $showingDetails) {
             if let report = model.autoReport { AutoDetailsView(report: report) }
         }
@@ -477,21 +538,36 @@ private struct EditSlider: View {
                 Text(label).font(.subheadline.monospacedDigit()).foregroundStyle(value == defaultValue ? .secondary : .primary)
             }
             .contentShape(Rectangle())
-            .onTapGesture(count: 2) { value = defaultValue }
+            .onTapGesture(count: 2) { resetToDefault() }
+            .opacity(editing ? 1 : Self.restingOpacity)
             Slider(value: snapping, in: range) { editing in
                 self.editing = editing
-                model.setDragging(editing)
+                model.setDragging(editing ? id : nil)
             }
+            // The fill dims at rest; the handle stays bright, so it's easy to find.
+            .tint(Color.accentColor.opacity(editing ? 1 : Self.restingOpacity))
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-            .simultaneousGesture(TapGesture(count: 2).onEnded { value = defaultValue })
+            .simultaneousGesture(TapGesture(count: 2).onEnded { resetToDefault() })
         }
         .accessibilityElement(children: .combine)
         .accessibilityHint("Double-tap the name or the slider to reset")
-        // A tick as a drag lands on the start value.
-        .sensoryFeedback(trigger: atDefault) { _, now in editing && now ? .impact(weight: .light) : nil }
+        // Name, value and fill dim at rest, so the picture leads; full while dragged. While
+        // another slider drags, this one fades with everything else.
+        .animation(.easeOut(duration: 0.15), value: editing)
+        .fadesWhileSliding(except: id)
     }
 
     @State private var editing = false
+    /// How bright a slider shows when it isn't being dragged.
+    private static let restingOpacity = 0.45
+    /// Which slider this is, for fading the others while it drags.
+    @State private var id = UUID()
+
+    /// A double-tap: back to the start value, with a tick if that changed anything.
+    private func resetToDefault() {
+        if !atDefault { Haptics.tick() }
+        value = defaultValue
+    }
 
     private var atDefault: Bool { abs(value - defaultValue) < 1e-6 }
 
@@ -506,8 +582,32 @@ private struct EditSlider: View {
     private var snapping: Binding<Double> {
         Binding(get: { value }, set: { v in
             let points = abs(v - defaultValue) / (range.upperBound - range.lowerBound) * width
+            let wasAtDefault = atDefault
             value = editing && width > 0 && points <= Self.detent ? defaultValue : v
+            clickIfChanged(landed: !wasAtDefault && atDefault)
         })
+    }
+
+    /// The value shown, and when and where it was, at the drag's last click. A box: written
+    /// on every click, it mustn't redraw the slider.
+    private final class LastClick {
+        var label: String?, value = 0.0, time: CFTimeInterval = 0
+    }
+    @State private var lastClick = LastClick()
+
+    /// A click each time a drag changes the value shown: faint (20 %) moving slowly, stronger
+    /// the faster the drag, up to 60 % at about the whole range a second, as Snapseed does.
+    /// Landing on the start value ticks firmer instead.
+    private func clickIfChanged(landed: Bool) {
+        let last = lastClick
+        guard editing else { last.label = nil; return }
+        let now = CACurrentMediaTime(), shown = label
+        defer { (last.label, last.value, last.time) = (shown, value, now) }
+        guard let previous = last.label, shown != previous else { return }
+        if landed { return Haptics.tick() }
+        let span = range.upperBound - range.lowerBound
+        let speed = abs(value - last.value) / span / max(now - last.time, 0.001)
+        if !atDefault { Haptics.notch(intensity: 0.2 + 0.4 * min(speed, 1)) }
     }
 
     private var label: String {
@@ -524,25 +624,22 @@ private struct WhiteBalanceControls: View {
 
     var body: some View {
         if let source = model.source {
-            HStack(alignment: .lastTextBaseline) {
-                SectionHeader("White Balance")
-                Spacer()
+            SectionHeader("White Balance", first: true)
+            ChipRow {
                 Button {
+                    Haptics.selection()
                     model.pickingNeutral.toggle()
                 } label: {
                     Label(model.pickingNeutral ? "Tap something grey" : "Pick Grey", systemImage: "eyedropper")
-                        .font(.subheadline)
                 }
                 .chipStyle(selected: model.pickingNeutral)
                 Button("As Shot") {
                     model.settings.temperature = nil
                     model.settings.tint = nil
                 }
-                .font(.subheadline)
                 .chipStyle(selected: false)
                 .disabled(model.settings.temperature == nil && model.settings.tint == nil)
             }
-            .padding(.vertical, 4)
             EditSlider("Temperature", value: Binding(
                 get: { Self.position(model.settings.temperature ?? source.asShotTemperature, in: source) },
                 set: { model.settings.temperature = abs($0) < 0.005 ? nil : Self.kelvin($0, in: source) }),
@@ -568,9 +665,16 @@ private struct WhiteBalanceControls: View {
 
 /// A group title in a tool panel: small caps-style, dimmer and spaced well above the sliders so
 /// it doesn't read as another slider's label.
+///
+/// Every tool's panel is laid out the same way: first, if the tool picks something (a stock, a
+/// mask, an aspect), its picker with what goes with the pick (its caption, Intensity, Show
+/// Mask); then the sliders, every group under one of these headers (`first` for a tool with no
+/// picker, which starts with a header); buttons that act on a group in a `ChipRow` under its
+/// header; a group's note in a `Caption` at its end; the tool's Reset last.
 private struct SectionHeader: View {
     let title: String
-    init(_ title: String) { self.title = title }
+    let first: Bool
+    init(_ title: String, first: Bool = false) { (self.title, self.first) = (title, first) }
 
     var body: some View {
         Text(title.uppercased())
@@ -578,8 +682,34 @@ private struct SectionHeader: View {
             .tracking(0.8)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 16)
+            .padding(.top, first ? 4 : 16)
             .padding(.bottom, 2)
+            .fadesWhileSliding()
+    }
+}
+
+/// A row of chips: buttons under a section header (Pick Grey, As Shot; Rotate, Flip), or with
+/// `scrolls`, a tool's picker (masks, aspects) scrolling sideways.
+private struct ChipRow<Content: View>: View {
+    var scrolls = false
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        Group {
+            if scrolls {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) { content }.padding(.vertical, 4)
+                }
+                .scrollIndicators(.hidden)
+            } else {
+                HStack(spacing: 8) {
+                    content
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 4)
+            }
+        }
+        .fadesWhileSliding()
     }
 }
 
@@ -610,6 +740,7 @@ private struct StockControls: View {
             .padding(.vertical, 4)
         }
         .scrollIndicators(.hidden)
+        .fadesWhileSliding()
         .fileImporter(isPresented: $importing, allowedContentTypes: [UTType(filenameExtension: "cube") ?? .data]) { result in
             if case .success(let url) = result { model.importStock(from: url) }
         }
@@ -634,7 +765,10 @@ private struct StockControls: View {
     }
 
     private func card(_ title: String, choice: StockChoice, selected: Bool) -> some View {
-        Button { model.settings = choice.applied(to: model.settings) } label: {
+        Button {
+            if !selected { Haptics.selection() }
+            model.settings = choice.applied(to: model.settings)
+        } label: {
             VStack(spacing: 4) {
                 Group {
                     if let image = model.stockThumbnails[choice.id] {
@@ -696,14 +830,12 @@ private struct MaskControls: View {
     var body: some View {
         let targets = model.availableTargets
         if !targets.isEmpty {
-            ScrollView(.horizontal) {
-                HStack(spacing: 8) {
+            ChipRow(scrolls: true) {
                     ForEach(targets) { target in
                         Button {
                             model.selectMask(target)
                         } label: {
                             Label(target.rawValue, systemImage: target.systemImage)
-                                .font(.subheadline)
                                 .overlay(alignment: .topTrailing) {
                                     // A dot on masks that have adjustments.
                                     if model.isAdjusted(target) {
@@ -713,23 +845,26 @@ private struct MaskControls: View {
                         }
                         .chipStyle(selected: model.maskTarget == target)
                     }
+            }
+        }
+        // What the selected mask covers, with Show Mask as a plain link beside it (a chip would
+        // read as another mask).
+        HStack(spacing: 8) {
+            if model.masks.isFinding { ProgressView().controlSize(.mini) }
+            Text(status).foregroundStyle(.secondary).lineLimit(2)
+            Spacer(minLength: 4)
+            if targets.contains(model.maskTarget), model.isAvailable(model.maskTarget) {
+                Button(model.showMask ? "Hide Mask" : "Show Mask", systemImage: model.showMask ? "eye.slash" : "eye") {
+                    model.showMask.toggle()
                 }
-                .padding(.vertical, 4)
-            }
-            .scrollIndicators(.hidden)
-        }
-        HStack {
-            if model.masks.isFinding { ProgressView().controlSize(.small) }
-            Text(status).font(.subheadline).foregroundStyle(.secondary)
-            Spacer()
-            if targets.contains(model.maskTarget) {
-                Toggle("Show Mask", isOn: $model.showMask)
-                    .toggleStyle(.button)
-                    .font(.subheadline)
-                    .disabled(!model.isAvailable(model.maskTarget))
+                .buttonStyle(.borderless)
             }
         }
+        .font(.footnote)
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
         .padding(.vertical, 4)
+        .fadesWhileSliding()
         if targets.contains(model.maskTarget) {
             Group {
                 ForEach(model.maskTarget.regions, id: \.self) { region in
@@ -761,16 +896,17 @@ private struct MaskControls: View {
                 return "Sky, greenery and other scene masks failed on this photo"
             }
             guard available else { return "No masks found in this photo" }
-            guard model.isAvailable(target) else { return "No \(target.rawValue.lowercased()) found in this photo" }
+            guard model.isAvailable(target) else { return "Not in this photo" }
             if target == .people {
                 var parts: [String] = []
                 if masks.people != nil {
-                    parts.append("\(percent(masks.coverage(.person))) of the photo, skin \(percent(masks.coverage(.skin)))")
+                    parts.append("\(percent(masks.coverage(.person))) of photo")
+                    parts.append("skin \(percent(masks.coverage(.skin)))")
                 }
                 if let n = masks.faces?.faces.count, n > 0 { parts.append("\(n) face\(n == 1 ? "" : "s")") }
-                return "People: " + parts.joined(separator: " · ")
+                return parts.joined(separator: " · ")
             }
-            return "\(target.rawValue): \(percent(masks.coverage(target.regions[0]))) of the photo"
+            return "\(percent(masks.coverage(target.regions[0]))) of photo"
         }
     }
 
@@ -836,8 +972,8 @@ private struct DetailControls: View {
     @ObservedObject var model: EditorModel
 
     var body: some View {
-        VStack(spacing: 2) {
-            SectionHeader("Detail")
+        Group {
+            SectionHeader("Structure", first: true)
             EditSlider("Texture", value: $model.settings.texture, model: model)
             EditSlider("Clarity", value: $model.settings.clarity, model: model)
             EditSlider("Sharpening", value: $model.settings.sharpening, model: model)
@@ -851,7 +987,6 @@ private struct DetailControls: View {
                 Caption("This RAW is a DNG: Core Image has no noise reduction or sharpening for it. A merged photo's noise was already averaged out by Merge.")
             }
         }
-        .padding(.top, 4)
     }
 
     private var caption: String {
@@ -875,16 +1010,15 @@ private struct CropControls: View {
     @ObservedObject var model: EditorModel
 
     var body: some View {
-        VStack(spacing: 10) {
-            ScrollView(.horizontal) {
-                HStack {
+        Group {
+            ChipRow(scrolls: true) {
                     ForEach(CropAspect.allCases) { aspect in
                         Button(aspect.label) { model.setAspect(aspect) }
                             .chipStyle(selected: model.aspect == aspect)
-                            .font(.subheadline)
                     }
                     if model.aspect.ratio != nil, model.aspect != .square {
                         Button {
+                            Haptics.selection()
                             model.cropPortrait.toggle()
                             model.setAspect(model.aspect)
                         } label: {
@@ -893,10 +1027,9 @@ private struct CropControls: View {
                         .chipStyle(selected: false)
                         .accessibilityLabel("Swap crop orientation")
                     }
-                }
             }
-            .scrollIndicators(.hidden)
-            HStack(spacing: 10) {
+            SectionHeader("Rotation")
+            ChipRow {
                 Button { model.rotateLeft() } label: {
                     Label("Rotate", systemImage: "rotate.left")
                 }
@@ -905,14 +1038,11 @@ private struct CropControls: View {
                     Label("Flip", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right")
                 }
                 .accessibilityLabel("Flip horizontally")
-                Spacer()
             }
-            .font(.subheadline)
             .chipStyle(selected: false)
             // As the picture shows: the same drag turns it the same way, flipped or not.
             EditSlider("Straighten", value: $model.settings.shownStraighten, range: -15...15, format: "%+.1f°", model: model)
         }
-        .padding(.top, 4)
     }
 }
 
@@ -933,7 +1063,7 @@ extension FaceParts.Part {
 /// The editor's chips: bordered, accent when selected.
 private extension View {
     func chipStyle(selected: Bool) -> some View {
-        buttonStyle(.bordered).tint(selected ? .accentColor : .gray)
+        buttonStyle(.bordered).tint(selected ? .accentColor : .gray).font(.subheadline)
     }
 }
 
@@ -948,5 +1078,37 @@ private struct Caption: View {
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 2)
+            .fadesWhileSliding()
+    }
+}
+
+extension EnvironmentValues {
+    /// A slider is being dragged: everything but the picture and that slider fades.
+    /// The slider being dragged (`EditorModel.activeSlider`): everything else fades.
+    @Entry var activeSlider: UUID? = nil
+}
+
+private struct FadesWhileSliding: ViewModifier {
+    /// The slider that stays (itself, on a slider).
+    let except: UUID?
+    @Environment(\.activeSlider) private var activeSlider
+
+    func body(content: Content) -> some View {
+        let hidden = activeSlider != nil && activeSlider != except
+        content
+            .opacity(hidden ? 0 : 1)
+            .allowsHitTesting(!hidden)
+            .animation(.easeInOut(duration: 0.2), value: hidden)
+    }
+}
+
+private extension View {
+    /// Fades out while a slider (other than `except`) drags (`EnvironmentValues.activeSlider`).
+    func fadesWhileSliding(except: UUID? = nil) -> some View { modifier(FadesWhileSliding(except: except)) }
+
+    /// A label floating on the picture ("Before", "Tap something grey").
+    func floatingPill() -> some View {
+        padding(.horizontal, 10).padding(.vertical, 6)
+            .background(.ultraThinMaterial, in: Capsule())
     }
 }

@@ -460,37 +460,35 @@ public enum AutoAdjust {
 
         /// `faces` and `subject`: measured at `EditAnalysis.decodeLongEdge`, as `EditMasks` does;
         /// nil to measure.
-        public init(_ source: EditRenderer.Source, settings: EditSettings, faces given: FaceParts? = nil,
-                    subject givenSubject: SubjectMask? = nil, progress: Progress? = nil) throws {
-            self.source = source
+        public convenience init(_ source: EditRenderer.Source, settings: EditSettings, faces: FaceParts? = nil,
+                                subject: SubjectMask? = nil, progress: Progress? = nil) throws {
             let b = Self.decodeSettings(for: settings)
+            try self.init(PhotoReading(source, baseExposure: b.baseExposure, noise: .some(b.noise)),
+                          faces: faces, subject: subject, progress: progress)
+        }
+
+        /// From the reading's decode, analysis, faces and subject (`faces` and `subject` given
+        /// instead, if not nil), measuring what it hasn't yet.
+        public init(_ reading: PhotoReading, faces given: FaceParts? = nil, subject givenSubject: SubjectMask? = nil,
+                    progress: Progress? = nil) throws {
+            source = reading.source
+            let b = reading.settings
             base = b
             progress?("Decoding the RAW")
-            let full = Self.held(try EditRenderer.decode(source, settings: b,
-                                                         scale: source.scale(forLongEdge: EditAnalysis.decodeLongEdge)))
+            let full = try reading.decoded
             // The analysis (CPU), the face models and Vision's subject side by side.
-            final class Measured: @unchecked Sendable { var analysis: EditAnalysis?; var faces: FaceParts?; var subject: SubjectMask? }
-            let measured = Measured()
-            (measured.faces, measured.subject) = (given, givenSubject)
-            let cg = given != nil && givenSubject != nil ? nil
-                : EditRenderer.context.createCGImage(full, from: full.extent, format: .RGBA8, colorSpace: SRGB.space)
             progress?(given == nil ? "Measuring tones, finding faces and the subject" : "Measuring tones and the subject")
-            DispatchQueue.concurrentPerform(iterations: 3) { i in
-                switch i {
-                case 0: measured.analysis = EditAnalysis.analyze(decoded: full, settings: b)
-                case 1: if given == nil, let cg { measured.faces = try? FaceParts.measure(cg) }
-                default: if givenSubject == nil, let cg { measured.subject = try? SubjectMask.measure(cg) }
-                }
-            }
-            analysis = measured.analysis!
-            meter = Meter.read(full, subject: measured.subject?.subject, compensation: source.exposureCompensation)
+            reading.prime([.analysis] + (given == nil ? [.faces] : []) + (givenSubject == nil ? [.subject] : []))
+            let parts = given ?? reading.faces, subject = givenSubject ?? reading.subject
+            analysis = try reading.analysis
+            meter = Meter.read(full, subject: subject?.subject, compensation: source.exposureCompensation)
             let k = EditAnalysis.longEdge / max(full.extent.width, full.extent.height)
             decoded = Self.held(full.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: k, kCIInputAspectRatioKey: 1]))
             let e = decoded.extent.integral
             (width, height) = (Int(e.width), Int(e.height))
             var grid = [Float](repeating: 0, count: width * height)
             var boxes: [CGRect] = [], boxSkin: [[Int]] = []
-            if let parts = measured.faces, let mask = parts.mask(.skin) {
+            if let parts, let mask = parts.mask(.skin) {
                 EditRenderer.context.render(mask.transformed(by: CGAffineTransform(scaleX: k, y: k)), toBitmap: &grid,
                                             rowBytes: width * 4, bounds: e, format: .Rf, colorSpace: nil)
                 let m = AutoTuning.faceEdgeMargin

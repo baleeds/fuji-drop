@@ -1,0 +1,218 @@
+import CoreGraphics
+import CoreImage
+import Foundation
+
+/// What's known about one open photo, measured once and shared by the tools that need it: the
+/// preview decode, the tone analysis, Vision's people and subject, the face models, the scene
+/// model, the Masks tool's masks and Auto's prepared scene.
+///
+/// Everything is read from one decode at fixed settings (`settings`: Neutral, as shot, the base
+/// exposure and noise reduction), at `EditAnalysis.decodeLongEdge`, so it doesn't move while
+/// sliders are dragged. Each piece is measured on first request, on the caller's thread; a
+/// second caller waits for the first rather than measure again. `prime` measures pieces ahead of
+/// need, side by side.
+public final class PhotoReading: @unchecked Sendable {
+    /// The pieces `prime` can measure ahead.
+    public enum Piece: CaseIterable, Sendable {
+        case decoded, analysis, faces, people, subject, scene, masks, autoScene
+    }
+
+    public let source: EditRenderer.Source
+    /// What's decoded: `EditSettings()` with the base exposure and noise reduction.
+    public let settings: EditSettings
+
+    /// `noise`: the photo's tuned noise reduction unless given (`EditSettings.Noise?`).
+    public init(_ source: EditRenderer.Source, baseExposure: Double, noise: EditSettings.Noise?? = nil) {
+        self.source = source
+        var s = EditSettings()
+        s.baseExposure = baseExposure
+        s.noise = noise ?? source.tunedNoise
+        settings = s
+    }
+
+    // MARK: Pieces
+
+    /// The decode, held in memory (linear half floats), at `EditAnalysis.decodeLongEdge`.
+    public var decoded: CIImage {
+        get throws { try _decoded.get { try timed(.decoded) { [self] in
+            AutoAdjust.Scene.held(try EditRenderer.decode(source, settings: settings,
+                                                         scale: source.scale(forLongEdge: EditAnalysis.decodeLongEdge)))
+        } } }
+    }
+
+    /// The decode as an 8-bit sRGB picture, for Vision and the models.
+    public var picture: CGImage {
+        get throws { try _picture.get { [self] in
+            let d = try decoded
+            guard let cg = EditRenderer.context.createCGImage(d, from: d.extent, format: .RGBA8, colorSpace: SRGB.space)
+            else { throw EditRenderer.RenderError.cannotDecode(source.url.lastPathComponent) }
+            return cg
+        } }
+    }
+
+    public var analysis: EditAnalysis {
+        get throws { try _analysis.get { try timed(.analysis) { [self] in
+            EditAnalysis.analyze(decoded: try decoded, settings: settings)
+        } } }
+    }
+
+    /// Each face's parts, skin on the face only (what Auto was fitted on); nil without faces.
+    public var faces: FaceParts? { _faces.get { timed(.faces) { [self] in (try? picture).flatMap { try? FaceParts.measure($0) } } } }
+
+    /// Vision's people (skin not yet refined with the faces); nil without people.
+    public var people: PeopleMask? { _people.get { timed(.people) { [self] in (try? picture).flatMap { try? PeopleMask.measure($0) } } } }
+
+    /// Vision's foreground subject; nil without one.
+    public var subject: SubjectMask? { _subject.get { timed(.subject) { [self] in (try? picture).flatMap { try? SubjectMask.measure($0) } } } }
+
+    /// The scene model's regions, or why there are none.
+    public var scene: (mask: SceneMask?, error: String?) {
+        _scene.get { timed(.scene) { [self] in
+            guard let cg = try? picture else { return (nil, "The photo didn't decode") }
+            // The model sees the RAW as a finished photo; tones come from the fixed decode.
+            let t0 = Date()
+            let input = SceneModelInput.make(source)
+            sceneInputSeconds = Date().timeIntervalSince(t0)
+            if input == nil {
+                // The linear decode reads dark and flat to the model: worse masks, so say so.
+                sceneInputFellBack = true
+                StockLibrary.log.error("Scene model input didn't render; running on the fixed decode instead")
+            }
+            do { return (try SceneMask.measure(input ?? cg, tones: cg), nil) }
+            catch { return (nil, error.localizedDescription) }
+        } }
+    }
+
+    /// The Masks tool's masks: people with skin exact on faces, the face parts' skin widened to
+    /// heads and necks, the subject and the scene.
+    public var masks: EditMasks {
+        get throws { try _masks.get { try timed(.masks) { [self] in
+            let cg = try picture
+            prime([.people, .faces, .subject, .scene])
+            return assembleMasks(picture: cg, scene: true, faces: true, subject: true)
+        } } }
+    }
+
+    /// Auto's prepared photo (`AutoAdjust.Scene`), from this reading's decode, analysis, faces
+    /// and subject.
+    public var autoScene: AutoAdjust.Scene {
+        get throws { try _autoScene.get { try timed(.autoScene) { [self] in try AutoAdjust.Scene(self) } } }
+    }
+
+    /// Masks from the pieces asked for (measuring any not yet measured, one at a time).
+    func assembleMasks(picture cg: CGImage, scene wantsScene: Bool, faces wantsFaces: Bool,
+                       subject wantsSubject: Bool) -> EditMasks {
+        var people = self.people, faces = wantsFaces ? self.faces : nil
+        if let p = people, let f = faces {
+            let refined = p.refiningSkin(with: f, picture: cg)
+            people = refined.people
+            if let head = refined.headSkin { faces = f.with(skin: head) }
+        }
+        let scene: (mask: SceneMask?, error: String?) = wantsScene ? self.scene : (nil, nil)
+        var masks = EditMasks(people: people, scene: scene.mask, sceneError: scene.error,
+                              subject: wantsSubject ? subject : nil, baseExposure: settings.baseExposure, faces: faces)
+        masks.timings = timings
+        return masks
+    }
+
+    // MARK: Priming
+
+    /// Measures `pieces` side by side (any already measured cost nothing) and returns when
+    /// they're done. Pieces not started when `cancel()` is called are skipped.
+    public func prime(_ pieces: [Piece]) {
+        DispatchQueue.concurrentPerform(iterations: pieces.count) { i in
+            guard !isCancelled else { return }
+            switch pieces[i] {
+            case .decoded: _ = try? decoded
+            case .analysis: _ = try? analysis
+            case .faces: _ = faces
+            case .people: _ = people
+            case .subject: _ = subject
+            case .scene: _ = scene
+            case .masks: _ = try? masks
+            case .autoScene: _ = try? autoScene
+            }
+        }
+    }
+
+    /// Stops `prime` starting more (what's under way finishes).
+    public func cancel() { lock.withLock { cancelled = true } }
+
+    private var isCancelled: Bool { lock.withLock { cancelled } }
+
+    /// How long each piece took, for logs ("decoded 0.21 s, faces 0.40 s, …").
+    public var timings: String {
+        let (t, input, fellBack) = lock.withLock { (seconds, _sceneInputSeconds, _sceneInputFellBack) }
+        var line = Piece.allCases.compactMap { p in t[p].map { String(format: "%@ %.2f s", "\(p)", $0) } }
+            .joined(separator: ", ")
+        if t[.scene] != nil {
+            line += String(format: " (scene input %.2f s%@)", input, fellBack ? ", fell back to the fixed decode" : "")
+        }
+        return line
+    }
+
+    // MARK: Storage
+
+    private let lock = NSLock()
+    private var cancelled = false
+    private var seconds: [Piece: Double] = [:]
+    private var sceneInputSeconds: Double {
+        get { lock.withLock { _sceneInputSeconds } }
+        set { lock.withLock { _sceneInputSeconds = newValue } }
+    }
+    private var sceneInputFellBack: Bool {
+        get { lock.withLock { _sceneInputFellBack } }
+        set { lock.withLock { _sceneInputFellBack = newValue } }
+    }
+    private var _sceneInputSeconds = 0.0
+    private var _sceneInputFellBack = false
+
+    private let _decoded = Once<CIImage>(), _picture = Once<CGImage>(), _analysis = Once<EditAnalysis>()
+    private let _faces = Once<FaceParts?>(), _people = Once<PeopleMask?>(), _subject = Once<SubjectMask?>()
+    private let _scene = Once<(mask: SceneMask?, error: String?)>()
+    private let _masks = Once<EditMasks>(), _autoScene = Once<AutoAdjust.Scene>()
+
+    private func timed<T>(_ piece: Piece, _ work: () throws -> T) rethrows -> T {
+        let t0 = Date()
+        defer { let s = Date().timeIntervalSince(t0); lock.withLock { seconds[piece] = s } }
+        return try work()
+    }
+}
+
+/// A value worked out once, by whichever thread asks first; later askers wait for it. A
+/// thrown error is kept too (asking again throws it again).
+final class Once<T>: @unchecked Sendable {
+    private let condition = NSCondition()
+    private var result: Result<T, Error>?
+    private var running = false
+
+    func get(_ make: () throws -> T) throws -> T {
+        condition.lock()
+        while running { condition.wait() }
+        if let result {
+            condition.unlock()
+            return try result.get()
+        }
+        running = true
+        condition.unlock()
+        let made = Result { try make() }
+        condition.lock()
+        result = made
+        running = false
+        condition.broadcast()
+        condition.unlock()
+        return try made.get()
+    }
+
+    func get(_ make: () -> T) -> T {
+        // Can't throw: `make` doesn't.
+        try! get { () throws -> T in make() }
+    }
+
+    /// The value, if worked out (without waiting or working it out).
+    var value: T? {
+        condition.lock()
+        defer { condition.unlock() }
+        return try? result?.get()
+    }
+}

@@ -23,6 +23,9 @@ enum Background {
         }
     }
     static func raw<T>(_ work: @escaping @Sendable () -> T) async -> T { await run(on: rawQueue, work) }
+    /// Measuring ahead of need (`PhotoReading.prime`): below anything on screen.
+    private static let primeQueue = DispatchQueue(label: "FujiDrop.prime", qos: .utility)
+    static func prime<T>(_ work: @escaping @Sendable () -> T) async -> T { await run(on: primeQueue, work) }
 
     private static func run<T>(on queue: DispatchQueue, _ work: @escaping @Sendable () -> T) async -> T {
         await withCheckedContinuation { cont in

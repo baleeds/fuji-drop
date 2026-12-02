@@ -56,20 +56,26 @@ final class EditorModel: ObservableObject {
     @Published var settings = EditSettings() {
         didSet {
             guard settings != oldValue else { return }
-            let adjusted = Set(Tool.allCases.filter { settings.differs(in: $0.part, from: fresh) })
-            if adjusted != adjustedTools { adjustedTools = adjusted }
+            // The tool bar's dots are hidden mid-drag: worked out when it ends.
+            if !dragging { updateAdjustedTools() }
             pictureChanged()
         }
     }
     /// The tools whose values differ from a new edit's (their dots in the tool bar).
     @Published private(set) var adjustedTools: Set<Tool> = []
+
+    private func updateAdjustedTools() {
+        let adjusted = Set(Tool.allCases.filter { settings.differs(in: $0.part, from: fresh) })
+        if adjusted != adjustedTools { adjustedTools = adjusted }
+    }
     @Published var tool = Tool.stock {
         didSet {
             guard tool != oldValue else { return }
             if tool == .masks { findMasks() }
             if tool == .stock { scheduleThumbnails() }
+            Haptics.selection()
             // A slider torn down mid-drag may never report the drag's end.
-            dragging = false
+            if dragging { setDragging(nil) }
             // The dropper belongs to Color: armed elsewhere, a tap to look closer would set
             // white balance.
             pickingNeutral = false
@@ -108,6 +114,7 @@ final class EditorModel: ObservableObject {
     /// A mask chip tapped: selects it and shows its mask for a moment (again, if it was
     /// already selected).
     func selectMask(_ target: MaskTarget) {
+        if target != maskTarget { Haptics.selection() }
         maskTarget = target
         guard !showMask, tool == .masks, isAvailable(target) else { return }
         flashTask?.cancel()
@@ -137,7 +144,13 @@ final class EditorModel: ObservableObject {
         if overlay == nil, detail == nil { scheduleDetail() }
     }
     /// Shows the photo before this edit (press and hold the picture).
-    @Published var showingOriginal = false { didSet { if showingOriginal != oldValue { pictureChanged() } } }
+    @Published var showingOriginal = false {
+        didSet {
+            guard showingOriginal != oldValue else { return }
+            Haptics.peek()
+            pictureChanged()
+        }
+    }
     /// A full-resolution rendering of the zoomed-in area, drawn over the preview.
     @Published private(set) var detail: (image: UIImage, rect: CGRect)?
     @Published private(set) var preview: UIImage?
@@ -212,10 +225,27 @@ final class EditorModel: ObservableObject {
     private let folder: URL
 
     /// A slider is being dragged: approximate decode changes instead of decoding.
-    private var dragging = false
+    /// The slider being dragged, if any (`EditSlider`'s id): everything but the picture, the
+    /// scopes and that slider fades.
+    @Published private(set) var activeSlider: UUID?
+    var dragging: Bool { activeSlider != nil }
+    /// The picture is zoomed in.
+    @Published private(set) var zoomed = false
+    /// Whether Auto floats on the picture: not while a slider drags, Before shows, the picture
+    /// is zoomed or cropped, or the dropper is armed (unless it's running).
+    var showsAutoOnPicture: Bool {
+        preview != nil && (autoRunning
+            || !(tool == .crop || showingOriginal || dragging || zoomed || pickingNeutral))
+    }
     private var pending = false
     private var rendering = false
     private let cache = DecodeCache()
+    /// What's measured of the photo (decode, analysis, faces, people, subject, scene, masks,
+    /// Auto's scene), shared by the preview, the thumbnails, Masks, Auto and saving
+    /// (`PhotoReading`). Set once the source is open.
+    private var reading: PhotoReading?
+    /// Whether the background measuring (`primeReading`) has started.
+    private var primed = false
     /// The latest measurements, reused for the sharp zoomed-in area.
     private var analysis: EditAnalysis?
 
@@ -233,6 +263,7 @@ final class EditorModel: ObservableObject {
 
     deinit {
         try? FileManager.default.removeItem(at: folder)
+        reading?.cancel()
     }
 
     var hasChanges: Bool { settings != opened }
@@ -274,6 +305,9 @@ final class EditorModel: ObservableObject {
                 notes.append("This edit was made on a burst stack, which Keepers no longer keeps: white balance and noise start again from the single photo.")
             }
             opened = start
+            let reading = PhotoReading(source, baseExposure: start.baseExposure)
+            self.reading = reading
+            cache.reading = reading
             fresh = start.cleared
             fresh.noise = source.tunedNoise
             wasEdited = session.settings != nil || session.hasOtherEdit || session.hasNewerEdit
@@ -290,9 +324,13 @@ final class EditorModel: ObservableObject {
 
     // MARK: Editing
 
-    func setDragging(_ on: Bool) {
-        dragging = on
-        if !on {
+    /// A slider's drag starts (`slider`, its id) or ends (nil).
+    func setDragging(_ slider: UUID?) {
+        activeSlider = slider
+        if slider != nil {
+            Haptics.prepareNotch()
+        } else {
+            updateAdjustedTools()
             requestRender()
             scheduleDetail()
             scheduleThumbnails()
@@ -301,11 +339,13 @@ final class EditorModel: ObservableObject {
 
     /// Every slider back to its start (brightness match, tuned noise reduction).
     func reset() {
+        if settings != fresh { Haptics.reset() }
         settings = fresh
         syncAspect()
     }
 
     func undoChanges() {
+        if settings != opened { Haptics.reset() }
         settings = opened
         syncAspect()
     }
@@ -317,6 +357,7 @@ final class EditorModel: ObservableObject {
 
     /// The tool's Reset button: its values back to a new edit's; Masks, the selected mask's only.
     func resetTool() {
+        Haptics.reset()
         if tool == .masks {
             settings = resettingSelectedMask(settings)
         } else {
@@ -348,10 +389,12 @@ final class EditorModel: ObservableObject {
         Task {
             let wb = await Background.raw { EditRenderer.neutralWhiteBalance(source, at: decodedPoint, settings: current) }
             if let wb {
+                Haptics.success()
                 settings.temperature = wb.temperature
                 settings.tint = wb.tint
                 clearMessage(about: .whiteBalance)
             } else {
+                Haptics.warning()
                 say("Too dark or too bright there. Tap something light grey or white.", about: .whiteBalance)
             }
         }
@@ -384,18 +427,18 @@ final class EditorModel: ObservableObject {
     /// Auto, or Undo Auto right after it.
     func auto() {
         if canUndoAuto, let before = autoUndo?.before {
+            Haptics.reset()
             settings = before
             autoUndo = nil
             return
         }
         guard !autoRunning, phase == .ready, let source else { return }
         autoRunning = true
-        // The Masks tool's subject, if it has found it, so Vision doesn't run again. Otherwise the
-        // masks (for the regions, A5) are found alongside the solve, which measures its own
-        // subject meanwhile rather than wait for them. The solve decodes only a preview-sized
-        // RAW, so it runs on the concurrent queue: on the one-at-a-time RAW queue it would wait
-        // behind the masks (and thumbnails) it's meant to run beside.
-        let before = settings, name = self.name, subject = masks.masks?.subject
+        guard let reading else { return }
+        // Auto's scene and the masks (for the regions, A5) come from the shared reading, primed
+        // in the background since the editor opened: with both measured, only the solve and
+        // the regions are left.
+        let before = settings, name = self.name
         let finding = masksFound()
         autoStage = "Starting"  // until the solve's first stage, a moment
         // Stages arrive from Auto's thread; only while it's still running.
@@ -405,7 +448,12 @@ final class EditorModel: ObservableObject {
         Task {
             let t0 = Date()
             let solved = await Background.decode {
-                Result { try AutoAdjust.solve(source, settings: before, subject: subject, progress: progress) }
+                Result { () throws -> AutoAdjust.Result in
+                    progress("Reading the photo")
+                    let scene = try reading.autoScene
+                    return scene.solve(targets: AutoTuning.targets.adjusted(for: scene.classes), settings: before,
+                                       progress: progress)
+                }
             }
             if case .finding = masks { autoStage = "Finding masks" }
             let found = await finding?.value
@@ -433,10 +481,12 @@ final class EditorModel: ObservableObject {
                     return
                 }
                 autoReport = report(true)
+                Haptics.success()
                 settings = result.settings
                 autoUndo = (before, result.settings)
                 log(String(format: "Edit %@: Auto in %.2f s: %@", name, seconds, result.notes.joined(separator: "; ")))
             case .failure(let error):
+                Haptics.warning()
                 say("Auto didn't work on this photo.", .error)
                 log("Edit \(name): Auto failed: \(error.localizedDescription)")
             }
@@ -511,6 +561,7 @@ final class EditorModel: ObservableObject {
             thumbnailsFor = key
             stockThumbnails = images
             log(String(format: "Edit %@: %d stock thumbnails in %.2f s", name, images.count, Date().timeIntervalSince(started)))
+            primeReading()
         }
     }
 
@@ -547,6 +598,7 @@ final class EditorModel: ObservableObject {
 
     /// Picks an aspect and fits the largest crop of it, centred, in the picture as it shows.
     func setAspect(_ a: CropAspect) {
+        if a != aspect { Haptics.selection() }
         aspect = a
         guard let source else { return }
         let size = settings.orientedSize(source.size)
@@ -560,12 +612,16 @@ final class EditorModel: ObservableObject {
     /// A quarter turn anticlockwise. The crop turns with the picture, so a fixed aspect swaps
     /// between portrait and landscape.
     func rotateLeft() {
+        Haptics.tick()
         settings.rotateLeft()
         if aspect.ratio != nil, aspect != .square { cropPortrait.toggle() }
     }
 
     /// Flips the picture left to right as it shows.
-    func mirror() { settings.mirrorShown() }
+    func mirror() {
+        Haptics.tick()
+        settings.mirrorShown()
+    }
 
     /// `aspect` and `cropPortrait` worked out from the crop: on opening, and whenever the crop
     /// or rotation is replaced at once (Reset, Undo Changes), so a locked aspect never runs
@@ -606,6 +662,27 @@ final class EditorModel: ObservableObject {
         return r * Double(imageSize.height / imageSize.width)
     }
 
+    // MARK: Reading
+
+    /// After the first paint (the preview, and the Stock tool's thumbnails if it's open):
+    /// measures the rest of the photo in the background, so Masks and Auto find it ready.
+    /// Skipped in Low Power Mode (each piece is still measured when first needed).
+    private func primeReading() {
+        guard !primed, let reading else { return }
+        primed = true
+        guard !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+        let name = self.name
+        Task {
+            let t0 = Date()
+            await Background.prime {
+                reading.prime([.analysis, .faces, .people, .subject, .scene])
+                reading.prime([.masks, .autoScene])
+            }
+            log(String(format: "Edit %@: photo read in the background in %.2f s: %@", name, Date().timeIntervalSince(t0),
+                       reading.timings))
+        }
+    }
+
     // MARK: Masks
 
     /// Measures people (Vision) and the scene (Core ML) once per photo, in the background.
@@ -616,12 +693,14 @@ final class EditorModel: ObservableObject {
 
     private func masksFound() -> Task<EditMasks?, Never>? {
         if let masksTask { return masksTask }
-        guard let source else { return nil }
+        guard let reading else { return nil }
         masks = .finding
-        let base = settings.baseExposure, name = self.name
+        let name = self.name
         let task = Task { () -> EditMasks? in
             let t0 = Date()
-            let measured = await Background.raw { Result { try EditMasks.measure(source, baseExposure: base) } }
+            // On the concurrent queue: the reading may already be measuring them (`primeReading`),
+            // and waiting for it mustn't hold up the RAW queue's zoomed renders.
+            let measured = await Background.decode { Result { try reading.masks } }
             guard case .success(let result) = measured else {
                 if case .failure(let error) = measured {
                     masks = .failed(error.localizedDescription)
@@ -678,6 +757,8 @@ final class EditorModel: ObservableObject {
     func setVisibleRect(_ rect: CGRect) {
         guard rect != visible else { return }
         visible = rect
+        let isZoomed = rect.width < 0.95 || rect.height < 0.95
+        if isZoomed != zoomed { zoomed = isZoomed }
         requestRender()
         scheduleDetail()
     }
@@ -697,8 +778,8 @@ final class EditorModel: ObservableObject {
     /// the full-resolution RAW (Core Image decodes only that region).
     private func scheduleDetail() {
         detailTask?.cancel()
-        let zoomed = visible.width < 0.85 || visible.height < 0.85
-        guard zoomed, tool != .crop, !showingOriginal, overlay == nil, let source else { return }
+        let wantsDetail = visible.width < 0.85 || visible.height < 0.85
+        guard wantsDetail, tool != .crop, !showingOriginal, overlay == nil, let source else { return }
         detailGeneration += 1
         latestDetail.set(detailGeneration)
         let generation = detailGeneration
@@ -770,6 +851,8 @@ final class EditorModel: ObservableObject {
                              scopeRegion: region, masks: masks, overlay: overlay)
             }
             if let result {
+                // First paint done: with the Stock tool open, its thumbnails come next.
+                if tool != .stock { primeReading() }
                 analysis = result.analysis
                 // Same picture (only the scopes moved, e.g. panning): keep the image view as is.
                 if preview?.cgImage !== result.image { preview = UIImage(cgImage: result.image) }
@@ -790,7 +873,7 @@ final class EditorModel: ObservableObject {
     func save() async -> Bool {
         guard let session, let source else { return false }
         phase = .saving
-        let s = settings
+        let s = settings, analysis = self.analysis, masks = self.masks.masks
         let started = Date()
         var stageStart = started
         func stage(_ text: String) {
@@ -807,9 +890,9 @@ final class EditorModel: ObservableObject {
             let rendered = await Background.raw { () -> Result<Int, Error> in
                 Result {
                     if edit.heic {
-                        try EditRenderer.writeHEIC(source, settings: s, to: edit.url)
+                        try EditRenderer.writeHEIC(source, settings: s, analysis: analysis, masks: masks, to: edit.url)
                     } else {
-                        try EditRenderer.writeJPEG(source, settings: s, to: edit.url)
+                        try EditRenderer.writeJPEG(source, settings: s, analysis: analysis, masks: masks, to: edit.url)
                     }
                     return (try? edit.url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
                 }
@@ -819,6 +902,7 @@ final class EditorModel: ObservableObject {
             stage("Saving to Photos")
             try await PhotoEditor.commit(session, edit)
             stage("Done")
+            Haptics.success()
             log(String(format: "Edit %@: saved in %.1f s", name, Date().timeIntervalSince(started)))
             return true
         } catch {
@@ -886,6 +970,12 @@ private final class DecodeCache: @unchecked Sendable {
         let analysis: EditAnalysis?
     }
 
+    /// The photo's shared reading: its decode serves any settings that decode the same.
+    var reading: PhotoReading? {
+        get { lock.withLock { _reading } }
+        set { lock.withLock { _reading = newValue } }
+    }
+    private var _reading: PhotoReading?
     private var decoded: CIImage?
     private var decodedWith: EditSettings?
     /// Measured from `decoded` when first needed.
@@ -907,6 +997,14 @@ private final class DecodeCache: @unchecked Sendable {
     private func decodeIfNeeded(_ source: EditRenderer.Source, settings s: EditSettings, allowDecode: Bool) -> Bool {
         let needsDecode = decodedWith.map { !$0.sameDecode(as: s) } ?? true
         guard needsDecode, allowDecode || decoded == nil else { return decoded != nil }
+        if let reading = _reading, reading.settings.sameDecode(as: s), let image = try? reading.decoded {
+            // Already held in memory; measured by (and for) everyone sharing the reading.
+            decoded = image
+            decodedWith = reading.settings
+            analysis = nil
+            recent = []
+            return true
+        }
         guard let image = try? EditRenderer.decode(source, settings: s, scale: source.scale(forLongEdge: EditAnalysis.decodeLongEdge)),
               // Rendered into memory once, so later passes don't re-decode the RAW.
               let cg = EditRenderer.context.createCGImage(image, from: image.extent, format: .RGBAh,
@@ -946,7 +1044,10 @@ private final class DecodeCache: @unchecked Sendable {
             picture = (hit.image, hit.measured)
         } else {
             if analysis == nil, EditAnalysis.isNeeded(for: s) {
-                analysis = EditAnalysis.analyze(decoded: decoded, settings: decodedWith)
+                if let reading = _reading, reading.settings.sameDecode(as: decodedWith) {
+                    analysis = try? reading.analysis
+                }
+                analysis = analysis ?? EditAnalysis.analyze(decoded: decoded, settings: decodedWith)
             }
             let base = decodedWith.sameDecode(as: s)
                 ? decoded : EditRenderer.approximate(decoded, decodedWith: decodedWith, as: s, source: source)

@@ -81,8 +81,8 @@ public enum MaskSlider: String, CaseIterable, Sendable {
 
 /// The Masks tool's measurements for one photo: Vision's people and skin and its foreground
 /// subject, and the scene model's regions (sky, mountains, greenery, …). All are
-/// measured from one decode at fixed settings (the base exposure match, as-shot white balance)
-/// at `EditAnalysis.decodeLongEdge`, so they don't move while exposure or white balance are
+/// measured from one decode at fixed settings (`PhotoReading`: the base exposure match, as-shot
+/// white balance, the tuned noise reduction) at `EditAnalysis.decodeLongEdge`, so they don't move while exposure or white balance are
 /// dragged, and the saved photo matches the preview.
 public struct EditMasks: @unchecked Sendable {
     /// Nil when there are no people (or Vision failed).
@@ -96,75 +96,18 @@ public struct EditMasks: @unchecked Sendable {
     /// Each face's parts (eyes, lips, teeth, hair…). Nil when there are no faces or the face
     /// models failed.
     public var faces: FaceParts? = nil
-    /// How long each step took, for the editor's log ("decode 0.21 s, people 0.40 s, …").
+    /// How long each step took, for the editor's log ("decoded 0.21 s, people 0.40 s, …").
     public var timings = ""
 
     /// Measures people (the scene when `scene` is set, face parts when `faces` is, the subject
-    /// when `subject` is) from one decode; Vision, the face models and the scene model run side
-    /// by side.
+    /// when `subject` is) from one decode (`PhotoReading`, at the photo's tuned noise reduction);
+    /// Vision, the face models and the scene model run side by side.
     public static func measure(_ source: EditRenderer.Source, baseExposure: Double, scene wantsScene: Bool = true,
                                faces wantsFaces: Bool = true, subject wantsSubject: Bool = true) throws -> EditMasks {
-        let start = Date()
-        var fixed = EditSettings()
-        fixed.baseExposure = baseExposure
-        let decoded = try EditRenderer.decode(source, settings: fixed, scale: source.scale(forLongEdge: EditAnalysis.decodeLongEdge))
-        guard let cg = EditRenderer.context.createCGImage(decoded, from: decoded.extent, format: .RGBA8, colorSpace: SRGB.space)
-        else { throw EditRenderer.RenderError.cannotDecode(source.url.lastPathComponent) }
-        let decodeSeconds = Date().timeIntervalSince(start)
-        let results = Results()
-        DispatchQueue.concurrentPerform(iterations: 4) { i in
-            let t0 = Date()
-            switch i {
-            case 0: results.people = try? PeopleMask.measure(cg)
-            case 1: if wantsFaces { results.faces = try? FaceParts.measure(cg) }
-            case 2: if wantsSubject { results.subject = try? SubjectMask.measure(cg) }
-            default:
-                guard wantsScene else { return }
-                // The model sees the RAW as a finished photo; tones come from the fixed decode.
-                let input = SceneModelInput.make(source)
-                results.sceneInputSeconds = Date().timeIntervalSince(t0)
-                if input == nil {
-                    // The linear decode reads dark and flat to the model: worse masks, so say so.
-                    results.sceneInputFallback = true
-                    StockLibrary.log.error("Scene model input didn't render; running on the fixed decode instead")
-                }
-                do { results.scene = try SceneMask.measure(input ?? cg, tones: cg) }
-                catch { results.sceneError = error.localizedDescription }
-            }
-            let seconds = Date().timeIntervalSince(t0)
-            switch i {
-            case 0: results.peopleSeconds = seconds
-            case 1: results.facesSeconds = seconds
-            case 2: results.subjectSeconds = seconds
-            default: results.sceneSeconds = seconds
-            }
-        }
-        // Skin exact on faces; the face parts' skin widened to heads and necks.
-        var people = results.people, faces = results.faces
-        if let p = people, let f = faces {
-            let refined = p.refiningSkin(with: f, picture: cg)
-            people = refined.people
-            if let head = refined.headSkin { faces = f.with(skin: head) }
-        }
-        var masks = EditMasks(people: people, scene: results.scene, sceneError: results.sceneError,
-                              subject: results.subject, baseExposure: baseExposure, faces: faces)
-        let r = results
-        masks.timings = String(format: "decode %.2f s, people %.2f s, faces %.2f s, subject %.2f s, scene %.2f s (input %.2f s, model %.2f s), total %.2f s",
-                               decodeSeconds, r.peopleSeconds, r.facesSeconds, r.subjectSeconds, r.sceneSeconds, r.sceneInputSeconds,
-                               results.scene?.inferenceSeconds ?? 0, Date().timeIntervalSince(start))
-        if r.sceneInputFallback { masks.timings += " (scene input fell back to the fixed decode)" }
-        return masks
-    }
-
-    /// Each worker writes its own field.
-    private final class Results: @unchecked Sendable {
-        var people: PeopleMask?
-        var faces: FaceParts?
-        var scene: SceneMask?
-        var sceneError: String?
-        var subject: SubjectMask?
-        var sceneInputFallback = false
-        var peopleSeconds = 0.0, facesSeconds = 0.0, subjectSeconds = 0.0, sceneSeconds = 0.0, sceneInputSeconds = 0.0
+        let reading = PhotoReading(source, baseExposure: baseExposure)
+        let cg = try reading.picture
+        reading.prime([.people] + (wantsFaces ? [.faces] : []) + (wantsSubject ? [.subject] : []) + (wantsScene ? [.scene] : []))
+        return reading.assembleMasks(picture: cg, scene: wantsScene, faces: wantsFaces, subject: wantsSubject)
     }
 
     /// Whether the region was found in this photo.

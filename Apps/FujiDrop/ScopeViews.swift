@@ -9,7 +9,10 @@ struct ScopesPanel: View {
         HStack(spacing: 8) {
             Vectorscope(trace: model.vectorTrace, zoom: model.scopeZoom)
                 .aspectRatio(1, contentMode: .fit)
-                .onTapGesture { model.scopeZoom = model.scopeZoom == 1 ? 2 : 1 }
+                .onTapGesture {
+                    Haptics.selection()
+                    model.scopeZoom = model.scopeZoom == 1 ? 2 : 1
+                }
                 .accessibilityLabel("Vectorscope")
                 .accessibilityAddTraits(.isButton)
                 .accessibilityHint("Switches between normal and 2× zoom")
@@ -29,7 +32,7 @@ struct Vectorscope: View {
             let side = min(size.width, size.height)
             let c = CGPoint(x: size.width / 2, y: size.height / 2)
             let r = side / 2 - 3
-            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(white: 0.04)))
+            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.black))
 
             // Hue ring: each segment coloured by the hue that sits at that angle.
             let segments = 90
@@ -115,7 +118,7 @@ struct Waveform: View {
 
     var body: some View {
         Canvas { ctx, size in
-            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(white: 0.04)))
+            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.black))
             let plot = CGRect(x: 26, y: 4, width: size.width - 30, height: size.height - 8)
             for step in 0...10 {
                 let y = plot.maxY - plot.height * Double(step) / 10
