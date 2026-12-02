@@ -30,25 +30,27 @@ public enum MaskRegion: String, CaseIterable, Sendable {
     /// The sliders that suit the region, in the order the editor shows them. Dehaze where haze
     /// sits (sky, distant mountains, water, buildings, the view through windows, the
     /// background); Clarity where there's structure to bring out (mountains, buildings, ground,
-    /// vehicles, animals' fur, the subject) or to soften (the background); Hue where a colour is
-    /// the point (sky, foliage, flowers, water, paintwork, skin). Windows' Exposure, on the light
-    /// before the stock, brings back a bright view outside. People have tone only and skin
-    /// colour only: their keys are the People tool's, kept for saved edits.
+    /// vehicles, animals' fur, the subject) or to soften (the background); Texture and
+    /// Sharpening (`EditDetail.swift`) on every scene region and the subject and background, to
+    /// crisp (foliage, fabric, stone) or soften (sky, walls); Hue where a colour is the point
+    /// (sky, foliage, flowers, water, paintwork, skin). Windows' Exposure, on the light before
+    /// the stock, brings back a bright view outside. People have tone only and skin colour only:
+    /// their keys are the People tool's, kept for saved edits.
     public var sliders: [MaskSlider] {
         switch self {
-        case .sky: return [.exposure, .contrast, .dehaze, .warmth, .saturation, .hue]
-        case .mountains: return [.exposure, .contrast, .dehaze, .clarity, .warmth, .saturation]
-        case .greenery: return [.exposure, .contrast, .clarity, .warmth, .saturation, .hue]
-        case .flowers: return [.exposure, .contrast, .warmth, .saturation, .hue]
-        case .water: return [.exposure, .contrast, .dehaze, .warmth, .saturation, .hue]
-        case .buildings: return [.exposure, .contrast, .dehaze, .clarity, .warmth, .saturation]
-        case .walls: return [.exposure, .contrast, .warmth, .saturation]
+        case .sky: return [.exposure, .contrast, .dehaze, .texture, .sharpening, .warmth, .saturation, .hue]
+        case .mountains: return [.exposure, .contrast, .dehaze, .clarity, .texture, .sharpening, .warmth, .saturation]
+        case .greenery: return [.exposure, .contrast, .clarity, .texture, .sharpening, .warmth, .saturation, .hue]
+        case .flowers: return [.exposure, .contrast, .texture, .sharpening, .warmth, .saturation, .hue]
+        case .water: return [.exposure, .contrast, .dehaze, .texture, .sharpening, .warmth, .saturation, .hue]
+        case .buildings: return [.exposure, .contrast, .dehaze, .clarity, .texture, .sharpening, .warmth, .saturation]
+        case .walls: return [.exposure, .contrast, .texture, .sharpening, .warmth, .saturation]
         case .windows: return [.exposure, .contrast, .dehaze, .warmth, .saturation]
-        case .ground: return [.exposure, .contrast, .clarity, .warmth, .saturation]
-        case .vehicles: return [.exposure, .contrast, .clarity, .warmth, .saturation, .hue]
-        case .animals: return [.exposure, .contrast, .clarity, .warmth, .saturation]
-        case .background: return [.exposure, .contrast, .dehaze, .clarity, .warmth, .saturation]
-        case .subject: return [.exposure, .contrast, .clarity, .warmth, .saturation]
+        case .ground: return [.exposure, .contrast, .clarity, .texture, .sharpening, .warmth, .saturation]
+        case .vehicles: return [.exposure, .contrast, .clarity, .texture, .sharpening, .warmth, .saturation, .hue]
+        case .animals: return [.exposure, .contrast, .clarity, .texture, .sharpening, .warmth, .saturation]
+        case .background: return [.exposure, .contrast, .dehaze, .clarity, .texture, .sharpening, .warmth, .saturation]
+        case .subject: return [.exposure, .contrast, .clarity, .texture, .sharpening, .warmth, .saturation]
         case .person: return [.exposure, .contrast]
         case .skin: return [.warmth, .saturation, .hue]
         }
@@ -60,7 +62,7 @@ public enum MaskRegion: String, CaseIterable, Sendable {
 /// One slider of a mask region (`MaskRegion.sliders`), and when it acts: Exposure, Contrast
 /// and Dehaze on the light before the stock, the rest on the stock's picture.
 public enum MaskSlider: String, CaseIterable, Sendable {
-    case exposure, contrast, dehaze, clarity, warmth, saturation, hue
+    case exposure, contrast, dehaze, clarity, texture, sharpening, warmth, saturation, hue
 
     public var keyPath: WritableKeyPath<EditSettings.MaskAdjustments, Double> {
         switch self {
@@ -68,6 +70,8 @@ public enum MaskSlider: String, CaseIterable, Sendable {
         case .contrast: return \.contrast
         case .dehaze: return \.dehaze
         case .clarity: return \.clarity
+        case .texture: return \.texture
+        case .sharpening: return \.sharpening
         case .warmth: return \.warmth
         case .saturation: return \.saturation
         case .hue: return \.hue
@@ -89,6 +93,8 @@ public struct EditMasks: @unchecked Sendable {
     /// Nil when not asked for, or when Vision finds no subject.
     public var subject: SubjectMask? = nil
     let baseExposure: Double
+    /// The frame's ISO (EXIF), for holding detail back on noisy frames (`DetailTuning`).
+    public var iso: Double? = nil
     /// Each face's parts (eyes, lips, teeth, hair…). Nil when there are no faces or the face
     /// models failed.
     public var faces: FaceParts? = nil
@@ -144,6 +150,7 @@ public struct EditMasks: @unchecked Sendable {
         }
         var masks = EditMasks(people: people, scene: results.scene, sceneError: results.sceneError,
                               subject: results.subject, baseExposure: baseExposure, faces: faces)
+        masks.iso = source.iso
         let r = results
         masks.timings = String(format: "decode %.2f s, people %.2f s, faces %.2f s, subject %.2f s, scene %.2f s (input %.2f s, model %.2f s), total %.2f s",
                                decodeSeconds, r.peopleSeconds, r.facesSeconds, r.subjectSeconds, r.sceneSeconds, r.sceneInputSeconds,

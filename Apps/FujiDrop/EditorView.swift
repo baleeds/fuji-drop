@@ -651,20 +651,26 @@ private struct MaskControls: View {
     }
 }
 
-/// One region's sliders (`MaskRegion.sliders`): its light (Exposure, Contrast, Dehaze,
-/// Clarity), then its colour (Warmth, Saturation, Hue).
+/// One region's sliders (`MaskRegion.sliders`): its light (Exposure, Contrast, Dehaze), its
+/// detail (Clarity, Texture, Sharpening), then its colour (Warmth, Saturation, Hue).
 private struct MaskSliders: View {
     @ObservedObject var model: EditorModel
     let region: MaskRegion
 
-    private static let light: [MaskSlider] = [.exposure, .contrast, .dehaze, .clarity]
+    private static let light: [MaskSlider] = [.exposure, .contrast, .dehaze]
+    private static let detail: [MaskSlider] = [.clarity, .texture, .sharpening]
 
     var body: some View {
         let light = region.sliders.filter(Self.light.contains)
-        let colour = region.sliders.filter { !Self.light.contains($0) }
+        let detail = region.sliders.filter(Self.detail.contains)
+        let colour = region.sliders.filter { !Self.light.contains($0) && !Self.detail.contains($0) }
         if !light.isEmpty {
             SectionHeader("Light")
             ForEach(light, id: \.self, content: slider)
+        }
+        if !detail.isEmpty {
+            SectionHeader("Detail")
+            ForEach(detail, id: \.self, content: slider)
         }
         if !colour.isEmpty {
             SectionHeader(region == .skin ? "Skin Tone" : "Color")
@@ -680,6 +686,8 @@ private struct MaskSliders: View {
         case .contrast: EditSlider("Contrast", value: value, model: model)
         case .dehaze: EditSlider("Dehaze", value: value, model: model)
         case .clarity: EditSlider("Clarity", value: value, model: model)
+        case .texture: EditSlider("Texture", value: value, model: model)
+        case .sharpening: EditSlider("Sharpening", value: value, model: model)
         case .warmth: EditSlider("Warmth", value: value, model: model)
         case .saturation: EditSlider("Saturation", value: value, model: model)
         case .hue:

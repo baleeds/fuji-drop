@@ -1,0 +1,186 @@
+import CoreImage
+import ImageIO
+@testable import FujiDropKit
+import XCTest
+
+/// Detail by region (`EditDetail.swift`, `docs/NOISE-PLAN.md`): Texture, edge-aware Clarity and
+/// Sharpening in a mask, held back on noisy frames; older edits keep the unsharp Clarity.
+final class DetailTests: XCTestCase {
+    func testOlderEditsKeepTheUnsharpClarity() throws {
+        let old = try XCTUnwrap(EditSettings.decode(Data(#"{"version":12,"sky":{"clarity":0.3}}"#.utf8)))
+        XCTAssertTrue(old.unsharpClarity)
+        XCTAssertFalse(EditSettings().unsharpClarity)
+        var new = EditSettings()
+        new[.greenery] = .init(clarity: 0.2, texture: 0.4, sharpening: -0.3)
+        let back = try XCTUnwrap(EditSettings.decode(try new.encoded()))
+        XCTAssertFalse(back.unsharpClarity)
+        XCTAssertEqual(back[.greenery], new[.greenery])
+        // An old edit saved again keeps rendering as it did.
+        XCTAssertTrue(try XCTUnwrap(EditSettings.decode(try old.encoded())).unsharpClarity)
+    }
+
+    func testTextureAndSharpeningAloneUseTheMasks() {
+        var s = EditSettings()
+        s[.sky].texture = -0.4
+        XCTAssertTrue(s.usesMasks)
+        XCTAssertEqual(s.masksInUse, [.sky])
+    }
+
+    func testNoisyFramesGetLessDetail() {
+        let limit = DetailTuning.noiseLimit
+        XCTAssertEqual(limit(nil, 0), 1)
+        XCTAssertEqual(limit(400, 0), 1)
+        XCTAssertEqual(limit(800, 0), 1)
+        XCTAssertEqual(limit(800, 1), limit(1600, 0), accuracy: 1e-9, "pushing a stop is a stop more ISO")
+        XCTAssertEqual(limit(1600, -1), limit(1600, 0), "darkening doesn't clean it")
+        XCTAssertEqual(limit(6400, 0), DetailTuning.noisyShare, accuracy: 1e-9)
+        XCTAssertEqual(limit(25600, 0), DetailTuning.noisyShare, accuracy: 1e-9)
+        XCTAssertLessThan(limit(3200, 0), limit(1600, 0))
+    }
+
+    /// A strong edge (dark ridge against bright sky) with fine texture on the dark side.
+    private func ridge(width: Int = 600, height: Int = 200, textured: Bool = true) -> CIImage {
+        var px = [Float](repeating: 1, count: width * height * 4)
+        for y in 0..<height {
+            for x in 0..<width {
+                let i = (y * width + x) * 4
+                let v: Float = x < width / 2 ? 0.04 * (1 + (textured ? 0.5 : 0) * Float((x / 2 + y / 2) % 2)) : 0.6
+                (px[i], px[i + 1], px[i + 2]) = (v, v, v)
+            }
+        }
+        let data = px.withUnsafeBufferPointer { Data(buffer: $0) }
+        return CIImage(bitmapData: data, bytesPerRow: width * 16, size: CGSize(width: width, height: height),
+                       format: .RGBAf, colorSpace: EditRenderer.linearSRGB)
+    }
+
+    /// Encoded luminance along the middle row.
+    private func row(_ image: CIImage) -> [Float] {
+        let e = image.extent
+        let px = EditRenderer.rgbaFloats(image, bounds: CGRect(x: e.minX, y: e.midY.rounded(), width: e.width, height: 1), colorSpace: SRGB.space)
+        return stride(from: 0, to: px.count, by: 4).map { 0.2126 * px[$0] + 0.7152 * px[$0 + 1] + 0.0722 * px[$0 + 2] }
+    }
+
+    private func bands(_ picture: CIImage, _ a: EditSettings.MaskAdjustments, iso: Double? = nil) throws -> EditRenderer.DetailBands {
+        try XCTUnwrap(EditRenderer.DetailBands(picture, using: [a], noiseLimit: DetailTuning.noiseLimit(iso: iso, exposure: 0)))
+    }
+
+    /// The bright side next to the edge: the unsharp Clarity lifts it (a halo), the edge-aware
+    /// one hardly does.
+    func testClarityNoLongerHalosAStrongEdge() throws {
+        let picture = ridge()
+        let a = EditSettings.MaskAdjustments(clarity: 1)
+        let before = row(picture), edge = Int(picture.extent.width) / 2
+        let classic = row(EditRenderer.clarity(picture, amount: 1))
+        let aware = row(try bands(picture, a).apply(a, to: picture))
+        func halo(_ r: [Float]) -> Float { (edge..<(edge + 12)).map { abs(r[$0] - before[$0]) }.max()! }
+        print(String(format: "Halo beside the edge: unsharp %.3f, edge-aware %.3f", halo(classic), halo(aware)))
+        XCTAssertGreaterThan(halo(classic), 0.02)
+        XCTAssertLessThan(halo(aware), halo(classic) / 3)
+    }
+
+    /// Fine texture's swing (dark side, away from the edge) grows with Texture, shrinks with
+    /// negative Texture, and grows less on a noisy frame.
+    func testTextureCrispsAndSoftens() throws {
+        let picture = ridge()
+        func swing(_ image: CIImage) -> Float {
+            let r = row(image)
+            let part = r[40..<200]
+            return part.max()! - part.min()!
+        }
+        let base = swing(picture)
+        let up = EditSettings.MaskAdjustments(texture: 1), down = EditSettings.MaskAdjustments(texture: -1)
+        let crisp = swing(try bands(picture, up).apply(up, to: picture))
+        let soft = swing(try bands(picture, down).apply(down, to: picture))
+        let noisy = swing(try bands(picture, up, iso: 6400).apply(up, to: picture))
+        print(String(format: "Texture swing: %.3f, +1 %.3f, −1 %.3f, +1 at ISO 6400 %.3f", base, crisp, soft, noisy))
+        XCTAssertGreaterThan(crisp, base * 1.5)
+        XCTAssertLessThan(soft, base * 0.6)
+        XCTAssertLessThan(noisy, crisp)
+        XCTAssertGreaterThan(noisy, base)
+    }
+
+    func testSharpeningCrispsAndSoftensAndKeepsTheExtent() throws {
+        // Its own size: Core Image mixes up same-sized images made from memory across tests.
+        let picture = ridge(width: 602, textured: false)
+        let up = EditSettings.MaskAdjustments(sharpening: 1), down = EditSettings.MaskAdjustments(sharpening: -1)
+        let crisp = try bands(picture, up).apply(up, to: picture), soft = try bands(picture, down).apply(down, to: picture)
+        let edge = Int(picture.extent.width) / 2
+        // The edge's contrast a pixel either side: overshoot raises it, softening lowers it.
+        func step(_ image: CIImage) -> Float { let r = row(image); return r[edge] - r[edge - 1] }
+        print(String(format: "Edge step: %.3f, sharpened %.3f, softened %.3f", step(picture), step(crisp), step(soft)))
+        XCTAssertGreaterThan(step(crisp), step(picture))
+        XCTAssertLessThan(step(soft), step(picture))
+        XCTAssertEqual(crisp.extent, picture.extent)
+    }
+
+    /// Detail in a mask through the whole render: only inside the region.
+    func testDetailActsInsideItsMaskOnly() throws {
+        let picture = ridge()
+        var s = EditSettings()
+        s[.greenery].texture = 1
+        // A mask that's the left (textured) half's top rows only.
+        let a = s[.greenery]
+        let applied = try bands(picture, a).apply(a, to: picture)
+        let mask = CIImage(color: .white).cropped(to: CGRect(x: 0, y: 150, width: 600, height: 50))
+            .composited(over: CIImage(color: .black).cropped(to: picture.extent))
+        let out = EditRenderer.blend(applied, over: picture, mask: mask)
+        XCTAssertEqual(row(out), row(picture), "untouched outside the mask")
+    }
+}
+
+/// Detail at 100 % on the owner's landscapes, for looking at: each variant side by side in a
+/// few crops (`build/detail-sheets/`). Needs FUJIDROP_SAMPLES=1.
+final class DetailSheetTests: XCTestCase {
+    func testDetailSheets() throws {
+        let photos = ["DSCF0176", "DSCF3099", "DSCF2828", "DSCF1737"]
+        let urls = AutoReference.rafs.filter { photos.contains($0.deletingPathExtension().lastPathComponent) }
+        try XCTSkipIf(urls.isEmpty, "no samples (FUJIDROP_SAMPLES=1)")
+        let folder = FilmPathProbeTests.repoRoot.appendingPathComponent("build/detail-sheets", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let landscape: [MaskRegion] = [.greenery, .ground, .mountains, .subject]
+        func variant(_ name: String, _ change: @escaping (inout EditSettings) -> Void) -> (String, (inout EditSettings) -> Void) { (name, change) }
+        let variants = [
+            variant("none") { _ in },
+            variant("texture +60") { s in for r in landscape { s[r].texture = 0.6 } },
+            variant("sharpening +60") { s in for r in landscape { s[r].sharpening = 0.6 } },
+            variant("clarity +50 unsharp") { s in s.unsharpClarity = true; for r in landscape { s[r].clarity = 0.5 } },
+            variant("clarity +50 edge-aware") { s in for r in landscape { s[r].clarity = 0.5 } },
+            variant("sky texture −60") { s in s[.sky].texture = -0.6 },
+            variant("all three +50") { s in for r in landscape { (s[r].texture, s[r].clarity, s[r].sharpening) = (0.5, 0.5, 0.5) } },
+        ]
+        for url in urls {
+            let source = try EditRenderer.Source(url: url)
+            let start = AutoReference.edit(for: url) ?? EditSettings.unedited(source)
+            let masks = try EditMasks.measure(source, baseExposure: start.baseExposure)
+            print("\(url.lastPathComponent): ISO \(source.iso ?? 0), noise limit \(DetailTuning.noiseLimit(iso: source.iso, exposure: start.exposure))")
+            var renders: [CIImage] = []
+            for (name, change) in variants {
+                var s = start
+                change(&s)
+                let t0 = Date()
+                let image = try EditRenderer.render(source, settings: s, masks: masks).insertingIntermediate()
+                _ = EditRenderer.cgImage(image)  // the whole frame, for its time
+                renders.append(image)
+                print(String(format: "  %@: %.2f s", name, Date().timeIntervalSince(t0)))
+            }
+            let e = renders[0].extent, side = 200.0, zoom = 2.0
+            for (i, centre) in [(0.5, 0.39), (0.3, 0.55), (0.7, 0.7)].enumerated() {
+                let crop = CGRect(x: e.minX + e.width * centre.0 - side / 2, y: e.minY + e.height * (1 - centre.1) - side / 2,
+                                  width: side, height: side).integral
+                var strip = CIImage.empty()
+                for (j, r) in renders.enumerated() {
+                    // Each crop at 2× (nearest), so single pixels show.
+                    strip = r.cropped(to: crop).transformed(by: CGAffineTransform(translationX: -crop.minX, y: -crop.minY)).samplingNearest()
+                        .transformed(by: CGAffineTransform(scaleX: zoom, y: zoom).concatenating(CGAffineTransform(translationX: CGFloat(j) * (side * zoom + 8), y: 0)))
+                        .composited(over: strip)
+                }
+                let out = folder.appendingPathComponent("\(url.deletingPathExtension().lastPathComponent)-\(i).png")
+                guard let cg = EditRenderer.context.createCGImage(strip, from: strip.extent, format: .RGBA8, colorSpace: SRGB.space),
+                      let dest = CGImageDestinationCreateWithURL(out as CFURL, "public.png" as CFString, 1, nil) else { continue }
+                CGImageDestinationAddImage(dest, cg, nil)
+                CGImageDestinationFinalize(dest)
+            }
+        }
+        print("Columns: " + variants.map(\.0).joined(separator: " | "))
+    }
+}

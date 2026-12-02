@@ -315,8 +315,8 @@ Auto starts from that recipe and scales it, rather than solving each from scratc
 | Greenery | Saturation small, if dull | C* |
 
 Detail by region (Texture, edge-aware Clarity, Sharpening per mask, held back by ISO) is
-planned in `docs/NOISE-PLAN.md` ("Revised plan: detail by region"); its recipe joins this
-table once the sliders exist.
+built (Dec 2, edit version 13; `docs/NOISE-PLAN.md`, "Revised plan: detail by region"); its
+recipe joins this table from the owner's edits with the new sliders.
 
 Needs masks found when Auto runs (today only when the Masks tool opens): Auto finds them, a
 few seconds on the phone, behind a progress state. Global first, then regions, since the

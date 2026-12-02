@@ -86,6 +86,40 @@ show plus what it has said about semantic rendering):
    greenery and ground up; skin and sky down; everything held back by ISO. Starting amounts
    from the owner's edits once the sliders exist.
 
+**Built (Dec 2, 2026; steps 1–4, edit version 13; `EditDetail.swift`, `DetailTests`)**
+
+- **Texture and Sharpening** on every scene mask and the subject and background (not
+  People or Skin; Windows has no detail sliders), under a new **Detail** heading with Clarity
+  in the Masks tool.
+- **One mechanism for all three**: a mask's detail is the sRGB-encoded luminance minus a smoothed
+  copy, added back (positive) or taken away (negative, up to 70 % of the way to the smoothed
+  copy), on luminance only. Texture (window ~0.25 % of the long edge, ε 0.01) and Clarity
+  (~1 %, ε 0.015) smooth with a self-guided filter in Core Image (box means, He et al.);
+  Sharpening is an unsharp mask (Gaussian ~0.025 % of the long edge, at least 0.5 px). The bands
+  are built once per render and shared by every region; only the guided coefficients are
+  cached.
+- **Haloes**: beside a strong edge, the edge-aware Clarity moves the bright side by 0.06
+  (encoded) against the unsharp mask's 0.23 (`testClarityNoLongerHalosAStrongEdge`). On
+  DSCF0176's ridge at 100 % the unsharp Clarity draws a dark band under the snow and darkens
+  the forest; the edge-aware one doesn't.
+- **Older edits**: decoded with `unsharpClarity` set, so their Clarity renders as it did;
+  new edits use the edge-aware one.
+- **Noise limit**: positive Texture and Sharpening × `DetailTuning.noiseLimit`: full to
+  effective ISO 800 (EXIF ISO × 2^Exposure when brightened), 0.2 at 6400, linear in stops. The
+  ISO comes with the masks (`EditMasks.iso`). **First guesses**: check at 100 % on high-ISO
+  frames.
+- **Cost**: a full 16 MP frame on the Mac, all three in four masks, 0.48 s against 0.16 s with
+  none; the edge-aware Clarity costs what the unsharp one did.
+- **Look at it**: `tools/auto-tests.sh DetailSheetTests` writes 2× crops of four landscapes
+  (none, Texture, Sharpening, both Clarities, sky Texture −60, all three) to
+  `build/detail-sheets/`.
+- **Gotchas**: Core Image's `CIBoxBlur` radius is the box's *width* (2 or less: no blur);
+  `GuidedMask.radius` (8) therefore gives a window about half the size its comment says (left
+  as is: the masks were tuned with it). Cached as intermediates, the encoded picture and its
+  Sharpening blur came back swapped across renders, so they aren't cached.
+- **Not yet**: per-region noise reduction (step 4's other half), merged DNGs' tuning (step 5),
+  and Auto's recipe (step 6: from the owner's edits with the new sliders).
+
 **Open questions**
 
 - Our own per-region noise reduction: an edge-aware smoothing of the luminance detail band
@@ -93,8 +127,6 @@ show plus what it has said about semantic rendering):
 - Apple's default sharpening (0.9) looks crunchy and shows false colour on twigs
   (`HDR-PLAN.md`'s demosaic test). Once Texture exists, a lower global start with Texture per
   region may look better than the current default.
-- Storage: Texture and Sharpening are new `MaskAdjustments` fields, so an `EditSettings`
-  version bump (13), with older edits opening as they are.
 
 **Gate**: on the owner's samples at 100 %, foliage and fabric crisper with Texture than with
 Clarity alone, no haloes at sky edges with the edge-aware Clarity, and no visible grain boost

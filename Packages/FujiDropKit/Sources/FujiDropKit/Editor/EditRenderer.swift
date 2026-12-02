@@ -233,9 +233,17 @@ extension EditRenderer {
             monochrome = table.isMonochrome
         }
         if let layers {
-            let detail = s.masksInUse.filter { s[$0].usesClarity }
-            picture = maskAdjust(picture, layers: layers, settings: s, regions: detail) { image, _, a in
-                clarity(image, amount: a.clarity)
+            let detail = s.masksInUse.filter { s[$0].usesDetail }
+            if s.unsharpClarity {
+                picture = maskAdjust(picture, layers: layers, settings: s, regions: detail) { image, _, a in
+                    clarity(image, amount: a.clarity)
+                }
+            } else if !detail.isEmpty, let bands = DetailBands(picture, using: detail.map { s[$0] },
+                                                               noiseLimit: DetailTuning.noiseLimit(iso: masks?.iso, exposure: s.exposure)) {
+                // Every region's detail from the same picture (the bands are built once).
+                picture = maskAdjust(picture, layers: layers, settings: s, regions: detail) { image, _, a in
+                    bands.apply(a, to: image)
+                }
             }
             let colour = s.masksInUse.filter { s[$0].usesColour }
             picture = maskAdjust(picture, layers: layers, settings: s, regions: colour) { image, _, a in
@@ -388,7 +396,8 @@ extension EditRenderer {
         return regions.compactMap { region in layers.mask(region).map { (region, $0) } }
     }
 
-    /// Clarity, −1…1: local contrast at about 1% of the frame's long edge (so preview and output
+    /// Clarity as edits up to version 12 made it (`EditSettings.unsharpClarity`; since, `DetailBands`).
+    /// −1…1: local contrast at about 1% of the frame's long edge (so preview and output
     /// match), on the sRGB-encoded picture so it acts evenly from shadows to highlights. Positive
     /// adds structure (an unsharp mask that wide); negative softens it toward that blur.
     static func clarity(_ image: CIImage, amount: Double) -> CIImage {

@@ -44,10 +44,16 @@ import Foundation
 ///   them. Edits from 11 and earlier keep their stored shares (the defaults when absent), so
 ///   they render as they did. Bumped so version-11 apps, which would render a missing share
 ///   at the fixed default, leave these edits alone.
+/// - 13: detail by region (`docs/NOISE-PLAN.md`): a mask's Texture and Sharpening, and Clarity
+///   edge-aware (`EditDetail.swift`). Edits from 12 and earlier keep the plain unsharp-mask Clarity
+///   (`unsharpClarity`), so they render as they did. Bumped so version-12 apps, which would drop
+///   Texture and Sharpening, leave these edits alone.
 public struct EditSettings: Codable, Equatable, Sendable {
-    public static let currentVersion = 12
+    public static let currentVersion = 13
     /// The first version whose Local shares follow the sliders when not stored.
     static let localFollowsVersion = 12
+    /// The first version whose masks' Clarity is edge-aware (`EditDetail.swift`).
+    static let edgeAwareClarityVersion = 13
     /// The first version of the film engine: earlier edits open on Standard (`decode`).
     static let filmVersion = 9
 
@@ -61,23 +67,30 @@ public struct EditSettings: Codable, Equatable, Sendable {
         public var dehaze: Double = 0
         /// Local contrast: brings out structure (positive) or softens it.
         public var clarity: Double = 0
+        /// Fine detail (leaves, fabric, bark): brought out (positive) or softened (`EditDetail.swift`).
+        public var texture: Double = 0
+        /// Edges at about a pixel, on top of Apple's sharpening: crisper (positive) or softer.
+        public var sharpening: Double = 0
         public var warmth: Double = 0
         public var saturation: Double = 0
         public var hue: Double = 0
 
         public init(exposure: Double = 0, contrast: Double = 0, dehaze: Double = 0, clarity: Double = 0,
+                    texture: Double = 0, sharpening: Double = 0,
                     warmth: Double = 0, saturation: Double = 0, hue: Double = 0) {
             (self.exposure, self.contrast, self.dehaze, self.clarity) = (exposure, contrast, dehaze, clarity)
+            (self.texture, self.sharpening) = (texture, sharpening)
             (self.warmth, self.saturation, self.hue) = (warmth, saturation, hue)
         }
 
-        public var isIdentity: Bool { !usesTone && !usesDehaze && !usesClarity && !usesColour }
+        public var isIdentity: Bool { !usesTone && !usesDehaze && !usesDetail && !usesColour }
         var usesTone: Bool { abs(exposure) > 0.001 || abs(contrast) > 0.001 }
         var usesDehaze: Bool { abs(dehaze) > 0.001 }
-        var usesClarity: Bool { abs(clarity) > 0.001 }
+        /// Clarity, Texture or Sharpening.
+        var usesDetail: Bool { abs(clarity) > 0.001 || abs(texture) > 0.001 || abs(sharpening) > 0.001 }
         var usesColour: Bool { abs(warmth) > 0.001 || abs(saturation) > 0.001 || abs(hue) > 0.001 }
 
-        private enum CodingKeys: String, CodingKey { case exposure, contrast, dehaze, clarity, warmth, saturation, hue }
+        private enum CodingKeys: String, CodingKey { case exposure, contrast, dehaze, clarity, texture, sharpening, warmth, saturation, hue }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -85,6 +98,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
             contrast = try c.decodeIfPresent(Double.self, forKey: .contrast) ?? 0
             dehaze = try c.decodeIfPresent(Double.self, forKey: .dehaze) ?? 0
             clarity = try c.decodeIfPresent(Double.self, forKey: .clarity) ?? 0
+            texture = try c.decodeIfPresent(Double.self, forKey: .texture) ?? 0
+            sharpening = try c.decodeIfPresent(Double.self, forKey: .sharpening) ?? 0
             warmth = try c.decodeIfPresent(Double.self, forKey: .warmth) ?? 0
             saturation = try c.decodeIfPresent(Double.self, forKey: .saturation) ?? 0
             hue = try c.decodeIfPresent(Double.self, forKey: .hue) ?? 0
@@ -153,6 +168,9 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var effectiveShadowsLocal: Double { shadowsLocal ?? FilmTuning.shadowsLocal(for: shadows) }
     public var effectiveHighlightsLocal: Double { highlightsLocal ?? FilmTuning.highlightsLocal(for: highlights) }
     public var contrast: Double = 0
+    /// The masks' Clarity as a plain unsharp mask (`EditRenderer.clarity`), as edits from version
+    /// 12 and earlier made it; new edits' is edge-aware (`EditDetail.swift`).
+    public var unsharpClarity = false
 
     /// Colour, −1…1 each.
     public var saturation: Double = 0
@@ -325,7 +343,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case version, baseExposure, exposure, temperature, tint, highlights, shadows, whites, blacks
-        case shadowsLocal, highlightsLocal, contrast
+        case shadowsLocal, highlightsLocal, contrast, unsharpClarity
         case saturation, vibrance, look, lookAmount, grain, grainSize, halation, vignette, straighten, crop, dehaze
         case peopleExposure, peopleContrast, skinWarmth, skinSaturation, skinHue
         case sky, mountains, greenery, water, buildings, ground, subject, background
@@ -353,6 +371,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         let fixed = version < Self.localFollowsVersion
         shadowsLocal = try c.decodeIfPresent(Double.self, forKey: .shadowsLocal) ?? (fixed ? FilmTuning.shadowsLocal : nil)
         highlightsLocal = try c.decodeIfPresent(Double.self, forKey: .highlightsLocal) ?? (fixed ? FilmTuning.highlightsLocal : nil)
+        unsharpClarity = try c.decodeIfPresent(Bool.self, forKey: .unsharpClarity) ?? (version < Self.edgeAwareClarityVersion)
         contrast = try c.decodeIfPresent(Double.self, forKey: .contrast) ?? 0
         saturation = try c.decodeIfPresent(Double.self, forKey: .saturation) ?? 0
         vibrance = try c.decodeIfPresent(Double.self, forKey: .vibrance) ?? 0

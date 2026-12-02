@@ -93,6 +93,7 @@ final class RegionTests: XCTestCase {
         for region in MaskRegion.allCases {
             let m = s[region]
             for (k, v) in [("exposure", m.exposure), ("contrast", m.contrast), ("dehaze", m.dehaze), ("clarity", m.clarity),
+                           ("texture", m.texture), ("sharpening", m.sharpening),
                            ("warmth", m.warmth), ("saturation", m.saturation), ("hue", m.hue)] {
                 out["\(region.rawValue).\(k)"] = v
             }
