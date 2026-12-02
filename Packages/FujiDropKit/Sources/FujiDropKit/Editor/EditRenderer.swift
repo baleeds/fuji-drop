@@ -166,26 +166,29 @@ extension EditRenderer {
 
     /// Step 2 (`filmFinish`): `analysis` (from `EditAnalysis.analyze`) is needed for dehaze and
     /// the local part of Highlights and Shadows, `masks` for the Masks tool and Face Enhance;
-    /// without them those are skipped.
+    /// without them those are skipped. `noiseISO` (`Source.noiseISO`) holds positive Texture and
+    /// Sharpening back on noisy frames (nil: not at all).
     public static func finish(_ decoded: CIImage, settings s: EditSettings, analysis: EditAnalysis? = nil,
-                              masks: EditMasks? = nil) -> CIImage {
-        finishWithGuide(decoded, settings: s, analysis: analysis, masks: masks).picture
+                              masks: EditMasks? = nil, noiseISO: Double? = nil) -> CIImage {
+        finishWithGuide(decoded, settings: s, analysis: analysis, masks: masks, noiseISO: noiseISO).picture
     }
 
     /// `finish`, and what the masks were laid over (Show Mask lays its tint over the same, so it
     /// lines up with what the masks change): the light sRGB-encoded (kept as an intermediate
     /// when `keepGuide`).
     public static func finishWithGuide(_ decoded: CIImage, settings s: EditSettings, analysis: EditAnalysis? = nil,
-                                       masks: EditMasks? = nil, keepGuide: Bool = false) -> (picture: CIImage, guide: CIImage) {
-        filmFinish(decoded, settings: s, analysis: analysis, masks: masks, keepGuide: keepGuide)
+                                       masks: EditMasks? = nil, noiseISO: Double? = nil,
+                                       keepGuide: Bool = false) -> (picture: CIImage, guide: CIImage) {
+        filmFinish(decoded, settings: s, analysis: analysis, masks: masks, noiseISO: noiseISO, keepGuide: keepGuide)
     }
 
     /// The film engine's step 2 (`docs/FILM-PLAN.md`): `decoded` is scene-linear light with the
     /// exposure in it (`decodeLinear`). On the light: dehaze, Highlights and Shadows, the masks'
     /// exposure and contrast (`FilmLight`), so they move light along the stock's curve. Then the
     /// stock with Contrast, mixed with Standard by Intensity; Whites and Blacks as paper levels;
-    /// an imported table for a custom stock (`StockChoice.custom`); the masks' colour and Face
-    /// Enhance on the picture; colour, effects and geometry.
+    /// an imported table for a custom stock (`StockChoice.custom`); the Detail tool's Texture,
+    /// Clarity and Sharpening, then the masks' detail and colour and Face Enhance on the picture;
+    /// colour, effects and geometry.
     ///
     /// The maps (local tone, masks, faces) are laid over the light sRGB-encoded, the guide:
     /// display-like contrast, as `upsample`'s edge test expects (linear light has almost none in
@@ -194,7 +197,7 @@ extension EditRenderer {
     /// absolute contrasts, so a guide that followed those sliders would move the masks' edges as
     /// they're dragged. Kept as an intermediate when used.
     static func filmFinish(_ decoded: CIImage, settings s: EditSettings, analysis: EditAnalysis?,
-                           masks: EditMasks?, keepGuide: Bool = false) -> (picture: CIImage, guide: CIImage) {
+                           masks: EditMasks?, noiseISO: Double? = nil, keepGuide: Bool = false) -> (picture: CIImage, guide: CIImage) {
         var light = decoded
         if let analysis, abs(s.dehaze) > 0.001 {
             light = dehaze(light, amount: s.dehaze, analysis: analysis)
@@ -240,14 +243,18 @@ extension EditRenderer {
             picture = table.apply(to: picture, amount: s.lookAmount, white: StockLibrary.standardWhite)
             monochrome = table.isMonochrome
         }
+        let noiseLimit = DetailTuning.noiseLimit(iso: noiseISO, exposure: s.exposure)
+        let whole = s.detail
+        if whole.usesDetail, let bands = DetailBands(picture, using: [whole], noiseLimit: noiseLimit) {
+            picture = bands.apply(whole, to: picture)
+        }
         if let layers {
             let detail = s.masksInUse.filter { s[$0].usesDetail }
             if s.unsharpClarity {
                 picture = maskAdjust(picture, layers: layers, settings: s, regions: detail) { image, _, a in
                     clarity(image, amount: a.clarity)
                 }
-            } else if !detail.isEmpty, let bands = DetailBands(picture, using: detail.map { s[$0] },
-                                                               noiseLimit: DetailTuning.noiseLimit(iso: masks?.iso, exposure: s.exposure)) {
+            } else if !detail.isEmpty, let bands = DetailBands(picture, using: detail.map { s[$0] }, noiseLimit: noiseLimit) {
                 // Every region's detail from the same picture (the bands are built once).
                 picture = maskAdjust(picture, layers: layers, settings: s, regions: detail) { image, _, a in
                     bands.apply(a, to: image)
@@ -260,7 +267,7 @@ extension EditRenderer {
         }
         if let faces = masks?.faces, s.usesFaces {
             picture = faceEnhance(picture, guide: guide, skin: s.faceSkin, eyes: s.faceEyes, teeth: s.faceTeeth,
-                                  lips: s.faceLips, faces: faces)
+                                  lips: s.faceLips, hair: s.faceHair, faces: faces, noiseLimit: noiseLimit)
         }
         return (colourAndEffects(picture, settings: s, monochrome: monochrome), guide)
     }
@@ -456,9 +463,20 @@ extension EditRenderer {
     /// colour. Sizes follow the faces' median width at this rendering's scale; only the faces'
     /// surroundings are worked on.
     static func faceEnhance(_ image: CIImage, guide: CIImage, skin: Double, eyes: Double, teeth: Double, lips: Double,
-                            faces: FaceParts) -> CIImage {
+                            hair: Double = 0, faces: FaceParts, noiseLimit: Double = 1) -> CIImage {
         let skin = min(max(skin, 0), 1), eyes = min(max(eyes, 0), 1)
-        let teeth = min(max(teeth, 0), 1), lips = min(max(lips, 0), 1)
+        let teeth = min(max(teeth, 0), 1), lips = min(max(lips, 0), 1), hair = min(max(hair, 0), 1)
+        // Hair reaches past the faces' surroundings (long hair), so it's done on the whole picture.
+        var image = image
+        if hair > 0.001, let small = faces.mask(.hair) {
+            let t = DetailTuning.self
+            let a = EditSettings.MaskAdjustments(clarity: t.hairClarity * hair, texture: t.hairTexture * hair,
+                                                 sharpening: t.hairSharpening * hair)
+            if let bands = DetailBands(image, using: [a], noiseLimit: noiseLimit) {
+                let rich = colour(bands.apply(a, to: image), warmth: 0, saturation: t.hairSaturation * hair, hue: 0)
+                image = blend(rich, over: image, mask: upsample(small, guide: guide))
+            }
+        }
         guard skin + eyes + teeth + lips > 0.001, let anyMask = faces.masks.values.first, !faces.faces.isEmpty else { return image }
         let e = image.extent
         let scale = guide.extent.width / anyMask.extent.width
@@ -667,7 +685,7 @@ extension EditRenderer {
                                           faces: settings.needsFaceParts, subject: settings.usesSubject)
         }
         return finish(try decode(source, settings: settings, scale: scale), settings: settings,
-                      analysis: analysis, masks: masks)
+                      analysis: analysis, masks: masks, noiseISO: source.noiseISO)
     }
 
     // MARK: Helpers

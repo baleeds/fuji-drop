@@ -25,7 +25,7 @@ final class EditorModel: ObservableObject {
 
     /// Picking the stock is an edit's first step.
     enum Tool: String, CaseIterable, Identifiable {
-        case stock = "Stock", light = "Light", color = "Color", masks = "Masks", noise = "Noise", crop = "Crop"
+        case stock = "Stock", light = "Light", color = "Color", masks = "Masks", detail = "Detail", crop = "Crop"
         var id: String { rawValue }
     }
 
@@ -745,7 +745,7 @@ private final class DecodeCache: @unchecked Sendable {
             let base = decodedWith.sameDecode(as: s)
                 ? decoded : EditRenderer.approximate(decoded, decodedWith: decodedWith, as: s, source: source)
             let (finished, guide) = EditRenderer.finishWithGuide(base, settings: s, analysis: analysis, masks: masks,
-                                                                 keepGuide: overlay != nil)
+                                                                 noiseISO: source.noiseISO, keepGuide: overlay != nil)
             var shown = finished
             if let overlay, let masks, let tint = overlay.tint(masks, guide: guide) {
                 // Straightened and cropped like the picture so it lines up.

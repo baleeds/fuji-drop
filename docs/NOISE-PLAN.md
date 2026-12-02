@@ -117,6 +117,17 @@ show plus what it has said about semantic rendering):
   `GuidedMask.radius` (8) therefore gives a window about half the size its comment says (left
   as is: the masks were tuned with it). Cached as intermediates, the encoded picture and its
   Sharpening blur came back swapped across renders, so they aren't cached.
+- **The Detail tool** (was Noise; Dec 2): Texture, Clarity and Sharpening on the whole frame
+  (`EditSettings.texture`, `clarity`, `sharpening`; before the masks' own), then Apple's
+  Noise Reduction, Color Noise and **RAW Sharpening** (renamed from Sharpening: the RAW
+  converter's, under ours). The ISO for the noise limit is passed to the render
+  (`noiseISO`), so whole-frame detail is held back too. In the Masks tool, Detail is each
+  region's last section (Light, Color, Detail).
+- **Face Enhance's Hair** (`faceHair`, 0…1): in the face parts' hair mask, Texture 0.8,
+  Sharpening 0.3, Clarity 0.25 (shine and body) and Saturation +0.15 (richer brown and black;
+  grey hair has little colour to lift) at full, held back by ISO like the rest. Done on the
+  whole picture, not the faces' surroundings, so long hair has no seam. First amounts: the
+  owner judges on the phone.
 - **Per-region noise reduction is negative Texture and Sharpening** (Dec 2): no slider of its
   own. `NoiseProbeTests` measured the fine noise left after Apple's tuned NR on all 40 sample
   RAFs (the flattest 32 px blocks, encoded luminance less its 3×3 mean): σ 0.0013–0.0064 at

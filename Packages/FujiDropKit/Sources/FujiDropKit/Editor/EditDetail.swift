@@ -33,6 +33,9 @@ public enum DetailTuning {
     /// by Exposure), falling in stops to `noisyShare` at `noisyISO`. First guesses: tune at 100 %
     /// on the owner's high-ISO frames.
     public static let cleanISO = 800.0, noisyISO = 6400.0, noisyShare = 0.2
+    /// Face Enhance's Hair at full: strands defined (Texture, a little Sharpening), a little
+    /// shine and body (Clarity), and richer colour (Saturation; grey hair has little to lift).
+    public static let hairTexture = 0.8, hairSharpening = 0.3, hairClarity = 0.25, hairSaturation = 0.15
 
     /// The share of positive Texture and Sharpening a frame shot at `iso` and brightened by
     /// `exposure` stops gets (1 if the ISO is unknown).

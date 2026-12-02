@@ -44,8 +44,9 @@ import Foundation
 ///   them. Edits from 11 and earlier keep their stored shares (the defaults when absent), so
 ///   they render as they did. Bumped so version-11 apps, which would render a missing share
 ///   at the fixed default, leave these edits alone.
-/// - 13: detail by region (`docs/NOISE-PLAN.md`): a mask's Texture and Sharpening, and Clarity
-///   edge-aware (`EditDetail.swift`). Edits from 12 and earlier keep the plain unsharp-mask Clarity
+/// - 13: detail (`docs/NOISE-PLAN.md`): Texture, Clarity and Sharpening on the whole frame
+///   (`texture`, `clarity`, `sharpening`) and in each mask, Clarity edge-aware
+///   (`EditDetail.swift`); Face Enhance's hair (`faceHair`). Edits from 12 and earlier keep the plain unsharp-mask Clarity
 ///   (`unsharpClarity`), so they render as they did. Bumped so version-12 apps, which would drop
 ///   Texture and Sharpening, leave these edits alone.
 public struct EditSettings: Codable, Equatable, Sendable {
@@ -199,6 +200,14 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// −1…1: removes haze (positive) or adds it.
     public var dehaze: Double = 0
 
+    /// The Detail tool's, on the whole frame, −1…1 each (`EditDetail.swift`): fine detail,
+    /// edge-aware local contrast, and edges at about a pixel on top of the RAW's sharpening.
+    public var texture: Double = 0
+    public var clarity: Double = 0
+    public var sharpening: Double = 0
+    /// The three as one set of detail sliders, for the renderer.
+    var detail: MaskAdjustments { MaskAdjustments(clarity: clarity, texture: texture, sharpening: sharpening) }
+
     /// People tool (Vision's person mask): exposure in stops (−2…2) and contrast (−1…1).
     public var peopleExposure: Double = 0
     public var peopleContrast: Double = 0
@@ -214,7 +223,11 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var faceEyes: Double = 0
     public var faceTeeth: Double = 0
     public var faceLips: Double = 0
-    public var usesFaces: Bool { faceSkin > 0.001 || faceEyes > 0.001 || faceTeeth > 0.001 || faceLips > 0.001 }
+    /// Hair: its strands brought out (Texture and a little Sharpening in the hair mask), 0…1.
+    public var faceHair: Double = 0
+    public var usesFaces: Bool {
+        faceSkin > 0.001 || faceEyes > 0.001 || faceTeeth > 0.001 || faceLips > 0.001 || faceHair > 0.001
+    }
     /// Whether rendering needs the masks measured, and with face parts (Face Enhance, and Skin,
     /// which is exact on faces): the editor and the save ask the same.
     public var needsMasks: Bool { usesMasks || usesFaces }
@@ -348,7 +361,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         case peopleExposure, peopleContrast, skinWarmth, skinSaturation, skinHue
         case sky, mountains, greenery, water, buildings, ground, subject, background
         case flowers, walls, windows, vehicles, animals
-        case noise, faceSkin, faceEyes, faceTeeth, faceLips
+        case noise, faceSkin, faceEyes, faceTeeth, faceLips, faceHair, texture, clarity, sharpening
         case stock, stockAmount
     }
 
@@ -401,6 +414,10 @@ public struct EditSettings: Codable, Equatable, Sendable {
         faceEyes = try c.decodeIfPresent(Double.self, forKey: .faceEyes) ?? 0
         faceTeeth = try c.decodeIfPresent(Double.self, forKey: .faceTeeth) ?? 0
         faceLips = try c.decodeIfPresent(Double.self, forKey: .faceLips) ?? 0
+        faceHair = try c.decodeIfPresent(Double.self, forKey: .faceHair) ?? 0
+        texture = try c.decodeIfPresent(Double.self, forKey: .texture) ?? 0
+        clarity = try c.decodeIfPresent(Double.self, forKey: .clarity) ?? 0
+        sharpening = try c.decodeIfPresent(Double.self, forKey: .sharpening) ?? 0
         stock = try c.decodeIfPresent(String.self, forKey: .stock) ?? StockLibrary.standardID
         stockAmount = try c.decodeIfPresent(Double.self, forKey: .stockAmount) ?? 1
         let removed = try decoder.container(keyedBy: RemovedKeys.self)

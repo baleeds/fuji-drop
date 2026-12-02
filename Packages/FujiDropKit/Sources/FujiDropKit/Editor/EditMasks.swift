@@ -93,9 +93,6 @@ public struct EditMasks: @unchecked Sendable {
     /// Nil when not asked for, or when Vision finds no subject.
     public var subject: SubjectMask? = nil
     let baseExposure: Double
-    /// The frame's ISO for its noise (`Source.noiseISO`: a merge's divided by its frames of
-    /// light), for holding detail back on noisy frames (`DetailTuning`).
-    public var iso: Double? = nil
     /// Each face's parts (eyes, lips, teeth, hair…). Nil when there are no faces or the face
     /// models failed.
     public var faces: FaceParts? = nil
@@ -151,7 +148,6 @@ public struct EditMasks: @unchecked Sendable {
         }
         var masks = EditMasks(people: people, scene: results.scene, sceneError: results.sceneError,
                               subject: results.subject, baseExposure: baseExposure, faces: faces)
-        masks.iso = source.noiseISO
         let r = results
         masks.timings = String(format: "decode %.2f s, people %.2f s, faces %.2f s, subject %.2f s, scene %.2f s (input %.2f s, model %.2f s), total %.2f s",
                                decodeSeconds, r.peopleSeconds, r.facesSeconds, r.subjectSeconds, r.sceneSeconds, r.sceneInputSeconds,

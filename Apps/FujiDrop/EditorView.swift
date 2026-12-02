@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Full-screen editor for a saved photo: the picture, a vectorscope and luma waveform, and the
-/// Stock / Light / Color / Masks / Noise / Crop tools. Saving renders the full-size photo and stores it as a Photos
+/// Stock / Light / Color / Masks / Detail / Crop tools. Saving renders the full-size photo and stores it as a Photos
 /// edit (the RAW stays the original; Photos' Revert undoes it).
 struct EditorView: View {
     @StateObject private var model: EditorModel
@@ -230,8 +230,8 @@ private struct ToolPanel: View {
                     StockControls(model: model)
                 case .masks:
                     MaskControls(model: model)
-                case .noise:
-                    NoiseControls(model: model)
+                case .detail:
+                    DetailControls(model: model)
                 case .crop:
                     CropControls(model: model)
                 }
@@ -611,6 +611,7 @@ private struct MaskControls: View {
                     EditSlider("Eyes", value: $model.settings.faceEyes, range: 0...1, model: model, display: Self.wholePercent)
                     EditSlider("Teeth", value: $model.settings.faceTeeth, range: 0...1, model: model, display: Self.wholePercent)
                     EditSlider("Lips", value: $model.settings.faceLips, range: 0...1, model: model, display: Self.wholePercent)
+                    EditSlider("Hair", value: $model.settings.faceHair, range: 0...1, model: model, display: Self.wholePercent)
                 }
             }
         }
@@ -652,29 +653,29 @@ private struct MaskControls: View {
 }
 
 /// One region's sliders (`MaskRegion.sliders`): its light (Exposure, Contrast, Dehaze), its
-/// detail (Clarity, Texture, Sharpening), then its colour (Warmth, Saturation, Hue).
+/// colour (Warmth, Saturation, Hue), then its detail (Texture, Clarity, Sharpening).
 private struct MaskSliders: View {
     @ObservedObject var model: EditorModel
     let region: MaskRegion
 
     private static let light: [MaskSlider] = [.exposure, .contrast, .dehaze]
-    private static let detail: [MaskSlider] = [.clarity, .texture, .sharpening]
+    private static let detail: [MaskSlider] = [.texture, .clarity, .sharpening]
 
     var body: some View {
         let light = region.sliders.filter(Self.light.contains)
-        let detail = region.sliders.filter(Self.detail.contains)
+        let detail = Self.detail.filter(region.sliders.contains)
         let colour = region.sliders.filter { !Self.light.contains($0) && !Self.detail.contains($0) }
         if !light.isEmpty {
             SectionHeader("Light")
             ForEach(light, id: \.self, content: slider)
         }
-        if !detail.isEmpty {
-            SectionHeader("Detail")
-            ForEach(detail, id: \.self, content: slider)
-        }
         if !colour.isEmpty {
             SectionHeader(region == .skin ? "Skin Tone" : "Color")
             ForEach(colour, id: \.self, content: slider)
+        }
+        if !detail.isEmpty {
+            SectionHeader("Detail")
+            ForEach(detail, id: \.self, content: slider)
         }
     }
 
@@ -697,19 +698,26 @@ private struct MaskSliders: View {
     }
 }
 
-/// Apple's noise reduction and sharpening (RAFs, starting from values tuned for the ISO).
-private struct NoiseControls: View {
+/// The Detail tool: Texture, Clarity and Sharpening on the whole frame (`EditDetail.swift`;
+/// each mask has its own), then Apple's noise reduction and RAW sharpening (RAFs, starting from
+/// values tuned for the ISO).
+private struct DetailControls: View {
     @ObservedObject var model: EditorModel
 
     var body: some View {
         VStack(spacing: 2) {
+            SectionHeader("Detail")
+            EditSlider("Texture", value: $model.settings.texture, model: model)
+            EditSlider("Clarity", value: $model.settings.clarity, model: model)
+            EditSlider("Sharpening", value: $model.settings.sharpening, model: model)
+            SectionHeader("Noise")
             if let tuned = model.tunedNoise {
                 slider("Noise Reduction", \.luminance, tuned)
                 slider("Color Noise", \.color, tuned)
-                slider("Sharpening", \.sharpness, tuned)
+                slider("RAW Sharpening", \.sharpness, tuned)
                 Caption(caption)
             } else {
-                Caption("This RAW is a DNG: Core Image has no noise reduction for it. A merged photo's noise was already averaged out by Merge.")
+                Caption("This RAW is a DNG: Core Image has no noise reduction or sharpening for it. A merged photo's noise was already averaged out by Merge.")
             }
         }
         .padding(.top, 4)
@@ -717,7 +725,7 @@ private struct NoiseControls: View {
 
     private var caption: String {
         let iso = model.source?.iso.map { "ISO \(Int($0))" } ?? "this ISO"
-        return "Starts tuned for \(iso). Zoom in to judge: the full picture is too small to show noise."
+        return "Starts tuned for \(iso). Texture and Sharpening hold back on noisy frames. Zoom in to judge: the full picture is too small to show noise."
     }
 
     private func slider(_ title: String, _ path: WritableKeyPath<EditSettings.Noise, Double>,

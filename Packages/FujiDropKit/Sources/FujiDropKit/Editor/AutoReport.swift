@@ -12,7 +12,7 @@ extension AutoAdjust {
     }
 
     /// Every slider that differs between `before` and `after`, in the editor's order: Light,
-    /// Color, Face Enhance, then each mask region. −1…1 values shown ×100 as the sliders show
+    /// Color, Face Enhance, Detail, then each mask region. −1…1 values shown ×100 as the sliders show
     /// them; exposure in EV; white balance in kelvin and tint units (nil: `asShot`).
     public static func changes(from before: EditSettings, to after: EditSettings,
                                asShot: (temperature: Double, tint: Double)) -> [Change] {
@@ -42,6 +42,11 @@ extension AutoAdjust {
         add("Face Enhance", "Eyes", before.faceEyes, after.faceEyes, unit)
         add("Face Enhance", "Teeth", before.faceTeeth, after.faceTeeth, unit)
         add("Face Enhance", "Lips", before.faceLips, after.faceLips, unit)
+        add("Face Enhance", "Hair", before.faceHair, after.faceHair, unit)
+
+        add("Detail", "Texture", before.texture, after.texture, slider)
+        add("Detail", "Clarity", before.clarity, after.clarity, slider)
+        add("Detail", "Sharpening", before.sharpening, after.sharpening, slider)
 
         for region in MaskRegion.allCases {
             let (a, b) = (before[region], after[region])

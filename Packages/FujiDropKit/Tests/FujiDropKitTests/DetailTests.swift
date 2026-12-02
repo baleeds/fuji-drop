@@ -19,6 +19,31 @@ final class DetailTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(EditSettings.decode(try old.encoded())).unsharpClarity)
     }
 
+    func testWholeFrameDetailAndHairAreSavedAndListed() throws {
+        var s = EditSettings()
+        (s.texture, s.clarity, s.sharpening, s.faceHair) = (0.3, -0.2, 0.4, 0.5)
+        let back = try XCTUnwrap(EditSettings.decode(try s.encoded()))
+        XCTAssertEqual([back.texture, back.clarity, back.sharpening, back.faceHair], [0.3, -0.2, 0.4, 0.5])
+        XCTAssertTrue(s.usesFaces, "Hair needs the face parts")
+        XCTAssertFalse(s.usesMasks, "the whole frame's detail needs no masks")
+        let changes = AutoAdjust.changes(from: EditSettings(), to: s, asShot: (5000, 0))
+        XCTAssertEqual(changes.first { $0.tool == "Detail" && $0.name == "Texture" }?.after, "+30")
+        XCTAssertEqual(changes.first { $0.tool == "Face Enhance" && $0.name == "Hair" }?.after, "50")
+    }
+
+    /// The Detail tool's Texture acts on the whole frame through the render, less on a noisy one.
+    func testWholeFrameTextureInTheRender() throws {
+        let picture = ridge(width: 604)
+        func swing(_ image: CIImage) -> Float { let r = row(image)[40..<200]; return r.max()! - r.min()! }
+        var s = EditSettings()
+        let plain = swing(EditRenderer.finish(picture, settings: s))
+        s.texture = 1
+        let crisp = swing(EditRenderer.finish(picture, settings: s))
+        let noisy = swing(EditRenderer.finish(picture, settings: s, noiseISO: 6400))
+        XCTAssertGreaterThan(crisp, plain * 1.3)
+        XCTAssertLessThan(noisy, crisp)
+    }
+
     func testTextureAndSharpeningAloneUseTheMasks() {
         var s = EditSettings()
         s[.sky].texture = -0.4
@@ -149,6 +174,7 @@ final class DetailSheetTests: XCTestCase {
             variant("everywhere texture −60, sharpening −60") { s in
                 for r in MaskRegion.allCases where r.sliders.contains(.texture) { (s[r].texture, s[r].sharpening) = (-0.6, -0.6) }
             },
+            variant("hair 100") { s in s.faceHair = 1 },
             variant("all three +50") { s in for r in landscape { (s[r].texture, s[r].clarity, s[r].sharpening) = (0.5, 0.5, 0.5) } },
         ]
         for url in urls {
@@ -167,7 +193,13 @@ final class DetailSheetTests: XCTestCase {
                 print(String(format: "  %@: %.2f s", name, Date().timeIntervalSince(t0)))
             }
             let e = renders[0].extent, side = 200.0, zoom = 2.0
-            for (i, centre) in [(0.5, 0.39), (0.3, 0.55), (0.7, 0.7)].enumerated() {
+            var centres = [(0.5, 0.39), (0.3, 0.55), (0.7, 0.7)]
+            // The top of the first face (its hair), in the masks' picture (top-left origin).
+            if let parts = masks.faces, let face = parts.faces.first, let any = parts.masks.values.first {
+                let w = Double(any.extent.width), h = Double(any.extent.height)
+                centres.append((Double(face.bounds.midX) / w, Double(face.bounds.minY) / h))
+            }
+            for (i, centre) in centres.enumerated() {
                 let crop = CGRect(x: e.minX + e.width * centre.0 - side / 2, y: e.minY + e.height * (1 - centre.1) - side / 2,
                                   width: side, height: side).integral
                 var strip = CIImage.empty()
