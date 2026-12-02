@@ -96,6 +96,43 @@ one more exposure/highlights/shadows pass because they interact.
 
 ### White balance
 
+#### Revised Dec 1 from the owner's 33 edits (supersedes the steps below where they differ)
+
+What the owner did, by the light they labelled (mireds: + is warmer):
+
+| Light | Edits | What the owner did |
+| --- | --- | --- |
+| Sun | 11 | As shot (7) or a nudge warmer, +2 to +8. The camera's Auto WB is right in sun. |
+| Shade | 3 | **+19 to +21 every time**: the camera leaves open shade blue. |
+| Overcast | 6 | Landscapes as shot (4); the two graduate portraits +26 and +44 (skin). |
+| Golden, dusk | 5 | As shot or **warmer still**, +9 to +18: the mood is enhanced, not just kept. |
+| Indoor | 8 | **Toward neutral, past the camera**: stage −70 and −29, tungsten −6 to −21. |
+| Tint | | Mostly 0; +2 to +5 (magenta) indoors; two larger (+12, +15). |
+
+The skin-tone line holds (`SkinHueProbeTests`, 18 portraits): as shot, the skin's yellow edge
+sits at 124° ± 7.8°; in the owner's edits at **127° ± 4.4°**, bulk (median) at **117°**. Shade
+portraits move toward yellow, indoor and stage ones back from it: both converge. Exceptions
+are mood: the sunset portrait (DSCF2828, 116°) and the firelight (DSCF4489, 111°).
+
+What changes in the plan:
+1. **The camera's Auto WB is the estimate**, not grey-edge and bright neutrals: on these
+   edits it was right wherever the owner left it, and every correction follows the light
+   (shade, golden, indoor) or the skin. The classical estimators become a **safety net** for
+   presets the camera got wrong (WB mode from the maker note not Auto: Daylight under lamps),
+   which general users will hit and the owner's set doesn't have; test them on frames shot
+   that way.
+2. **Portraits: solve for the skin's edge at ~127°** (the owner's median, a few degrees over
+   the 123° line), bulk near 117°, the smallest temperature/tint move that gets there. Faces
+   weighted as the skin cap is; mixed complexions share one line.
+3. **Per-light lean** on top, from the classifier (Vision-checked): shade +20, golden and dusk
+   +10, sun +4, overcast 0 (landscapes) — each tested against the owner's edits like A8's rules.
+4. **Keep the mood only for natural low light and fire**: golden, dusk and fire skip or soften
+   the skin solve. **Indoor is neutralised** (the skin solve, or toward neutral without faces).
+   This reverses the Decisions row ("tungsten interiors keep their colour"): the owner's edits
+   neutralise indoor light further than the camera did. To confirm with the owner.
+
+#### The original plan (Dec 1, before the edits)
+
 The camera's as-shot white balance is the starting point; Auto moves it only when it's confident
 the camera got it wrong. The owner kept as-shot on about half their edits and otherwise warmed
 it (100–750 K, never cooler): Auto's scene estimate leans the same way.
@@ -225,10 +262,11 @@ Solved in the stock's output, after Exposure:
 
 Auto uses **Vibrance** (protects already-saturated colour), not Saturation.
 
-- **+6 to start** (owner: Neutral lacks colour). Whether Neutral itself should carry more
-  colour instead is part of the stock retune (A7); until then Auto adds it.
-- Then adjusted from C* (CIELAB chroma) of the output, faces and near-neutral pixels excluded:
-  flat light (overcast, haze) up to +25; already-garish down to 0.
+- **+6** (owner: Neutral lacks colour). Whether Neutral itself should carry more colour
+  instead is part of the stock retune (A7); until then Auto adds it.
+- **No C\* rule** (revised Dec 1): every one of the owner's recent edits is at +6, flat light
+  included (Auto's error 1.7). The overcast, haze and garish adjustment waits for edits that ask
+  for it.
 - Solved on Neutral, like everything else (A7 keeps the stocks from needing their own).
 
 ### Faces, subject and scene masks
@@ -551,8 +589,11 @@ Each ends with a gate, as in the film plan.
   faces. In progress: the rules are in `AutoTuning.sceneRules` and tested (most are zero, see
   "Results of step 3" and "of step 4"); the classifier feeds them on the phone. Gate: each kept rule lowers the error on the owner's edits; owner review on
   the phone.
-- **A4. Colour**: Vibrance (+6 start, then C*); white balance (classical estimators, warm lean,
-  keep the mood, the skin-tone line on portraits). Gate: the owner's edits, the WB frame set.
+- **A4. Colour** (revised Dec 1, "White balance" above): Vibrance stays +6. White balance from
+  the camera's: the skin's edge to ~127° on portraits, a per-light lean (shade, golden, dusk,
+  sun), indoor neutralised, golden/dusk/fire keep their warmth; classical estimators only as a
+  safety net for presets. Gate: on the owner's portraits, skin edge within a few degrees of
+  theirs; temperature error (mireds) below as-shot's 10.7 on all 33; frames shot on a preset.
 - **A5. Regions and faces**: Auto finds the masks and applies the recipes above. Gate: mean
   error against the owner's region and face values; sheets with masks.
 - **A6. Straighten**: horizon detection. Gate: the owner's four straightened frames within

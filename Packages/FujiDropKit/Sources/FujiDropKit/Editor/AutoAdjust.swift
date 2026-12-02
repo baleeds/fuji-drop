@@ -448,7 +448,7 @@ public enum AutoAdjust {
         }
 
         /// The trial picture of `decoded` (decoded with `base`) with `v` and nothing else.
-        private static func picture(_ decoded: CIImage, base: EditSettings, source: EditRenderer.Source,
+        static func picture(_ decoded: CIImage, base: EditSettings, source: EditRenderer.Source,
                                     analysis: EditAnalysis, _ v: Values) -> CIImage {
             let s = v.applied(to: base)
             return EditRenderer.finish(EditRenderer.approximate(decoded, decodedWith: base, as: s, source: source),
