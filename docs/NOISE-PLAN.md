@@ -7,7 +7,9 @@ per ISO for RAFs, and stacking a burst. Read `docs/HANDOFF.md` and `docs/HDR-PLA
 
 Nothing has been run on the phone or on real bursts yet. The ISO table is a first guess.
 
-## 1. RAF noise reduction tuned per ISO
+## 1. Detail: noise reduction, sharpening and texture
+
+### What's built: RAF noise reduction tuned per ISO
 
 Apple's RAW engine uses the same settings for X-T1 RAFs at every ISO (spike check 5: luminance
 NR 0, colour NR 0.5, sharpening 0.9), so luminance noise at ISO 3200 is left alone and then
@@ -30,6 +32,73 @@ sharpened.
 - DNG sources get no sliders: Core Image offers no NR for linear DNGs (`HDR-PLAN.md`).
 - Not applied to the JPEG that `SaveQueue` saves for unedited RAFs. Do that once the table
   is calibrated, if wanted.
+
+### Revised plan: detail by region (Dec 2, 2026)
+
+Sharpening, texture, clarity and local tone mapping are one operation at different sizes:
+blur the picture, subtract the blur to get the detail, add some of it back. The blur's width
+decides what's brought out, and whether the blur stops at edges decides whether it halos.
+
+| Band | Blur width | Brings out | Today |
+| --- | --- | --- | --- |
+| Sharpening | ~0.5–2 px | Edges, eyelashes, hair strands | Whole frame only: Apple's `CIRAWFilter` sharpness, start from `NoiseTuning` |
+| Texture | a few px to ~0.3 % of the long edge | Leaves, fabric, bark, pores | **None** |
+| Clarity | ~1 % of the long edge | Structure: ridges, folds, solidity | Inside masks only: `EditRenderer.clarity`, a plain `CIUnsharpMask` |
+| Local tone | ~2 % and up, edge-stopping | Light and shadow by region | The local share of Highlights and Shadows (`FilmLight`'s guided-filter base layer) |
+
+Face Enhance's Eyes already adds a small-radius unsharp mask to the irises: per-region detail,
+but a one-off.
+
+**What the iPhone appears to do** (Apple doesn't publish the recipe; this is what its photos
+show plus what it has said about semantic rendering):
+
+1. Fuses several frames before enhancing (Deep Fusion), so real fine detail goes up and noise
+   goes down before any boost. One RAF can't do this; Merge can for bursts and brackets.
+2. Sets detail per region from segmentation: hair, lashes, fabric and foliage get strong
+   sharpening and texture; skin gets little or negative texture; the sky gets heavy noise
+   reduction and no boost. Most of the "iPhone look" is this.
+3. Sets detail and noise reduction together per region: texture boosted where there's noise
+   only enlarges the noise.
+
+**The plan**
+
+1. **Texture per mask** (new): the fine band, −1…1 like the other mask sliders. Positive
+   crisps (greenery, ground, subject, hair, clothing); negative softens (sky, walls, skin
+   outside Face Enhance). The band missing between Apple's sharpening and Clarity, and the
+   one that makes the iPhone's foliage and fabric look crisp.
+2. **Clarity made edge-aware**: take the detail as *picture minus guided-filter base* (the
+   self-guided filter `FilmLight` already builds) instead of *picture minus Gaussian blur*.
+   The plain unsharp mask halos at strong edges, and the worst case is exactly where Auto adds
+   Clarity: a bright sky against a dark ridge, along the mountain mask's edge. Existing edits'
+   Clarity would render slightly differently: decide whether that needs a version bump or the
+   old path kept for older edits.
+3. **Sharpening per mask**: Apple's global sharpening stays as the base; a per-mask adjustment
+   on top (more on subject, hair, foliage; less on skin and sky), done as a small-radius
+   unsharp mask on the encoded picture, as Eyes does.
+4. **Noise limits detail**: every positive Texture and Sharpening amount is scaled down by
+   `NoiseTuning`'s effective ISO, as Auto does for Shadows, so a high-ISO frame doesn't get its
+   grain sharpened. Per-region noise reduction (heavy on sky, light on foliage) is the other
+   half; Apple's NR is whole-frame, so it needs our own, see below.
+5. **Merged DNGs**: Apple applies no NR or sharpening to linear DNGs at all (`HDR-PLAN.md`).
+   Our own detail bands work on any source, so they are also the DNG path's only sharpening.
+   Merged frames have less noise, so they can take more detail.
+6. **Auto** (`AUTO-PLAN.md`, A5): a recipe per region, like the other mask recipes: subject,
+   greenery and ground up; skin and sky down; everything held back by ISO. Starting amounts
+   from the owner's edits once the sliders exist.
+
+**Open questions**
+
+- Our own per-region noise reduction: an edge-aware smoothing of the luminance detail band
+  inside the sky and skin masks may be enough, without a full denoiser.
+- Apple's default sharpening (0.9) looks crunchy and shows false colour on twigs
+  (`HDR-PLAN.md`'s demosaic test). Once Texture exists, a lower global start with Texture per
+  region may look better than the current default.
+- Storage: Texture and Sharpening are new `MaskAdjustments` fields, so an `EditSettings`
+  version bump (13), with older edits opening as they are.
+
+**Gate**: on the owner's samples at 100 %, foliage and fabric crisper with Texture than with
+Clarity alone, no haloes at sky edges with the edge-aware Clarity, and no visible grain boost
+at ISO 3200 with the ISO limit on. Owner review on the phone.
 
 ## 2. Burst stacking: replaced by Merge
 
