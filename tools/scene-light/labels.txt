@@ -105,3 +105,33 @@ DSCF3646  Pumpkin and place card on a table
 
 DSCF3657  Boy playing with a train set
   sun N  shade N  overcast N  golden N  dusk N  indoor Y  night N
+
+DSCF0003  Woman in sunglasses drinking from a cup, street cafe
+  sun N  shade N  overcast Y  golden N  dusk N  indoor N  night N
+
+DSCF0255  Harbour with boats, turquoise water, blue sky
+  sun Y  shade N  overcast N  golden N  dusk N  indoor N  night N
+
+DSCF0267  Woman on a beach, sea behind
+  sun Y  shade Y  overcast N  golden N  dusk N  indoor N  night N
+
+DSCF0575  Group of kids in red and white uniforms, stage backdrop
+  sun N  shade N  overcast N  golden N  dusk N  indoor Y  night N
+
+DSCF0831  Woman and boy with a medal on a stage, at a microphone
+  sun N  shade N  overcast N  golden N  dusk N  indoor Y  night N
+
+DSCF1660  Two kids with Santa
+  sun N  shade N  overcast N  golden N  dusk N  indoor Y  night N
+
+DSCF2784  Sunset over the sea
+  sun N  shade N  overcast N  golden N  dusk Y  indoor N  night N
+
+DSCF6313  Graduate in red gown sitting on a ledge, trees behind
+  sun N  shade N  overcast Y  golden N  dusk N  indoor N  night N
+
+DSCF6405  Graduate in red cap and gown, stone wall behind
+  sun N  shade N  overcast Y  golden N  dusk N  indoor N  night N
+
+DSCF9535  Toddler in a snowsuit in the snow
+  sun Y  shade N  overcast N  golden N  dusk N  indoor N  night N

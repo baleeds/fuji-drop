@@ -411,6 +411,27 @@ these good-light edits have none of them. They wait for the owner's bad-light ba
   The beach gains 0.2 EV with the classifier's sun 0.36 (Vision doesn't see beach there);
   the train, read as sun 0.84, gains 0.57. Net with the classifier: 0.32 → 0.31.
 
+**The second batch (Dec 1, 10 more edits, 33 in all; out of sample for every fit):**
+- **Exposure held**: 0.30 EV on the new ten before any change (0.35 on the first 23).
+- **Sun misread**: the classifier called the café, both graduates and the pool sun (0.88–0.98);
+  the owner labelled them overcast and shade. Prompts couldn't fix it (30 → 32 of 41 at best,
+  same false alarms), nor could an adapter trained on the labels (held out: 28–29 of 41).
+  Vision could: every sun false alarm lacked an outdoor label and every photo in sun had one
+  ("blue_sky" appears on no overcast, shade or indoor photo). Now CLIP's sun counts only as far
+  as Vision sees outdoors, and where Vision sees an interior or a performance the outdoor
+  lights give way to indoor (`SceneClassifier.combine`); the stage with the medal now reads
+  indoor. Picks 21 → 23 of 33. The uniformed group still reads golden: Vision sees nothing there.
+- **The skin cap follows the faces' spread**: with several faces, the cap on the lightest rises
+  by half the spread between the lightest and darkest skin (held at 90): where complexions mix,
+  the owner exposes for the group. 0.33 → 0.28 EV on all 33, 0.41 → 0.24 on the ten with
+  several faces. The summit kids (one face in shadow) lose 0.4 EV.
+- **The sun rule stays**: with the labels it helps the sun photos (0.32 → 0.28); with the
+  classifier it's neutral (0.28 vs 0.29 without).
+- **Highlights and Shadows refitted on 33**: the newer edits pull highlights harder (median
+  −0.31 vs −0.21) and lift shadows less (0.11 vs 0.23).
+- **Totals** (sheets, all 33): exposure 0.33 → **0.29** EV (0.24 with the labels), Highlights
+  10.5, Shadows 9.1. New ten: exposure 0.15, Highlights 13.5 (still the weak spot).
+
 White balance rules need A4's white balance first (Auto keeps the edit's white balance today);
 until then the white balance column is recorded but not applied.
 

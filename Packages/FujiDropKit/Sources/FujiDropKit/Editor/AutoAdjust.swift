@@ -12,17 +12,26 @@ public enum AutoTuning {
     /// White balance: in mireds from as-shot, and tint units.
     public static let temperatureCapMireds = 150.0
     public static let tintCap = 30.0
-    /// From the owner's 23 Neutral edits (`MeterDataTests` and `AutoFitDataTests` dump what they
-    /// were fitted on; leave-one-out error 0.38 EV).
-    public static let targets = AutoAdjust.Targets(highlights: .init(intercept: -0.032, slope: 0.063),
-                                                   shadows: .init(intercept: 0.041, slope: -0.058), skinCap: 79,
+    /// The meter from the owner's 23 Neutral edits (`MeterDataTests` and `AutoFitDataTests` dump
+    /// what it was fitted on; leave-one-out error 0.38 EV). Highlights and Shadows refitted on 33
+    /// (Dec 1: the newer edits pull highlights harder and lift shadows less; leave-one-out 10.7
+    /// and 9.5).
+    public static let targets = AutoAdjust.Targets(highlights: .init(intercept: -0.064, slope: 0.056),
+                                                   shadows: .init(intercept: 0.010, slope: -0.059), skinCap: 79,
                                                    meter: .init(intercept: 0.711, mean: -0.170, brightEnd: -0.405),
                                                    vibrance: 0.06)
     /// Faces whose centre is this close to the frame's edge (fraction of each side) don't cap
     /// exposure: usually people cut off at the edge, not the subject (DSCF4431).
     public static let faceEdgeMargin = 0.08
-    /// The skin cap with the scene rules' raises (sun, beach) is held at or under this.
+    /// The skin cap with its raises (scene rules, faces' spread) is held at or under this.
     public static let skinCapMax = 90.0
+    /// With several faces, the cap on the lightest rises by this share of the spread between the
+    /// lightest and the darkest skin (Dec 1, the owner's 33 edits): where complexions mix, the
+    /// owner exposes for the group and the lightest face goes bright (DSCF3478, 1660, 0765, 0831).
+    /// 0.33 → 0.28 EV on all 33, 0.41 → 0.24 on the ten with several faces; the cap on the
+    /// lightest, the largest or the median face did worse. It can't tell complexion from a face
+    /// in shadow (DSCF0659, 0.18 → 0.57).
+    public static let skinSpreadShare = 0.5
     /// The meter's grid: cells on the long edge, the range each cell's mean is held to (stops
     /// from mid-grey), the bright end's percentile, and the centre weighting when Vision finds
     /// no subject (Gaussian, sigma as a fraction of each side).
@@ -337,6 +346,8 @@ public enum AutoAdjust {
     public struct Stats: Sendable {
         public let skin: [Double]
         public var brightestSkin: Double? { skin.max() }
+        /// The lightest skin less the darkest, 0 with one face.
+        public var skinSpread: Double { (skin.max() ?? 0) - (skin.min() ?? 0) }
     }
 
     /// Auto for `settings` (its stock, crop, masks and everything Auto doesn't set are kept).
@@ -537,9 +548,12 @@ public enum AutoAdjust {
                                 meter.mean, meter.brightEnd, meter.isBrightEndHeld ? String(format: " (held to %+.1f)", AutoTuning.meterBrightEndMax) : "")]
             if !classes.isEmpty { notes.append("scene: " + SceneClassifier.describe(classes)) }
             func at(_ e: Double) -> Stats { var u = v; u.exposure = e; return stats(u) }
-            if !faces.isEmpty, let skin = at(v.exposure).brightestSkin, skin > t.skinCap {
-                v.exposure = exposure(reaching: t.skinCap) { at($0).brightestSkin ?? 0 }
-                notes.append(String(format: "lightest face's skin %.0f, capped at %.0f: exposure %+.2f", skin, t.skinCap, v.exposure))
+            let first = at(v.exposure)
+            let skinCap = min(t.skinCap + AutoTuning.skinSpreadShare * first.skinSpread, max(t.skinCap, AutoTuning.skinCapMax))
+            if !faces.isEmpty, let skin = first.brightestSkin, skin > skinCap {
+                v.exposure = exposure(reaching: skinCap) { at($0).brightestSkin ?? 0 }
+                notes.append(String(format: "lightest face's skin %.0f, capped at %.0f%@: exposure %+.2f", skin, skinCap,
+                                    first.skin.count > 1 ? String(format: " (faces spread %.0f)", first.skinSpread) : "", v.exposure))
                 tone(at: v.exposure)
             }
             notes.append(String(format: "highlights %+.2f, shadows %+.2f: %@ dark end %+.2f stops", v.highlights, v.shadows,

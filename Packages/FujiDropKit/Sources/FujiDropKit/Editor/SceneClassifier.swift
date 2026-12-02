@@ -16,6 +16,17 @@ public enum SceneClassifier {
         .fire: ["fire", "fireplace", "candle"],
         .stage: ["concert", "performance", "nightclub"],
     ]
+    /// Vision's labels that say the photo is outdoors. CLIP's sun only counts as far as Vision
+    /// sees one of these: on the owner's labels, every sun false alarm (a bright café, graduates
+    /// against pale stone, a pool) had none, and every photo in sun had one (Dec 1).
+    static let outdoorLabels = ["outdoor", "sky", "blue_sky", "snow", "beach", "sunbathing"]
+    /// Vision's labels that say the photo is inside or on a stage: where it sees one, the
+    /// outdoor lights give way to indoor by its confidence (CLIP read stage light as golden).
+    static let indoorLabels = ["interior_room", "interior_shop", "kitchen", "kitchen_room", "living_room", "dining_room",
+                               "bedroom", "bathroom_room", "restaurant", "bar", "museum", "classroom", "auditorium",
+                               "theater", "performance", "concert", "nightclub", "singer", "microphone"]
+    /// The light classes that only happen outdoors.
+    static let outdoorLights: [AutoAdjust.SceneClass] = [.sun, .shade, .overcast, .golden, .dusk]
     /// Vision's confidence counts from `contentFloor` (weight 0) up to 1 (weight 1): its low
     /// confidences are noise ("snow" at 0.1 on a grey sky).
     static let contentFloor = 0.3
@@ -39,12 +50,35 @@ public enum SceneClassifier {
     /// The light and content weights for `picture` (the photo as opened, sRGB), side by side.
     /// Empty when neither model can run.
     public static func classify(_ picture: CGImage) -> [AutoAdjust.SceneClass: Double] {
-        final class Found: @unchecked Sendable { var light: [AutoAdjust.SceneClass: Double] = [:], content: [AutoAdjust.SceneClass: Double] = [:] }
+        final class Found: @unchecked Sendable { var light: [AutoAdjust.SceneClass: Double] = [:], seen: [String: Double] = [:] }
         let found = Found()
         DispatchQueue.concurrentPerform(iterations: 2) { i in
-            if i == 0 { found.light = light(picture) } else { found.content = content(picture) }
+            if i == 0 { found.light = light(picture) } else { found.seen = visionLabels(picture) }
         }
-        return found.light.merging(found.content) { $1 }
+        return combine(light: found.light, seen: found.seen)
+    }
+
+    /// CLIP's light checked against what Vision sees (`outdoorLabels`, `indoorLabels`), and
+    /// Vision's content classes.
+    static func combine(light: [AutoAdjust.SceneClass: Double], seen: [String: Double]) -> [AutoAdjust.SceneClass: Double] {
+        var out = light
+        if let sun = out[.sun] { out[.sun] = sun * evidence(outdoorLabels, in: seen) }
+        let inside = evidence(indoorLabels, in: seen)
+        if inside > 0, !light.isEmpty {
+            var moved = 0.0
+            for c in outdoorLights { if let w = out[c] { out[c] = w * (1 - inside); moved += w * inside } }
+            out[.indoor, default: 0] += moved
+        }
+        return out.merging(contentLabels.compactMapValues { labels in
+            let w = evidence(labels, in: seen)
+            return w > 0 ? w : nil
+        }) { $1 }
+    }
+
+    /// How surely Vision sees any of `labels`: its highest confidence among them, counted from
+    /// `contentFloor` (0) to 1.
+    static func evidence(_ labels: [String], in seen: [String: Double]) -> Double {
+        max(0, ((labels.compactMap { seen[$0] }.max() ?? 0) - contentFloor) / (1 - contentFloor))
     }
 
     /// The classes over `describeFloor`, strongest first, and the rules they add up to: "sun
@@ -76,14 +110,5 @@ public enum SceneClassifier {
         let request = VNClassifyImageRequest()
         guard (try? VNImageRequestHandler(cgImage: picture).perform([request])) != nil else { return [:] }
         return Dictionary((request.results ?? []).map { ($0.identifier, Double($0.confidence)) }) { a, _ in a }
-    }
-
-    /// Content classes Vision sees, weighted by its confidence over `contentFloor`.
-    static func content(_ picture: CGImage) -> [AutoAdjust.SceneClass: Double] {
-        let seen = visionLabels(picture)
-        return contentLabels.compactMapValues { labels in
-            let w = ((labels.compactMap { seen[$0] }.max() ?? 0) - contentFloor) / (1 - contentFloor)
-            return w > 0 ? w : nil
-        }
     }
 }
