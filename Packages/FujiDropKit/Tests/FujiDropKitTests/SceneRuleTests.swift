@@ -146,6 +146,7 @@ final class SceneEvidenceTests: XCTestCase {
         // Nothing seen: no sun; seen outdoors surely: all of it.
         XCTAssertEqual(SceneClassifier.combine(light: light, seen: [:])[.sun], 0)
         XCTAssertEqual(SceneClassifier.combine(light: light, seen: ["blue_sky": 1])[.sun], 0.8)
+        XCTAssertEqual(SceneClassifier.combine(light: light, seen: nil), light, "Vision failed: CLIP's light as it is")
         // On a stage at 0.65 (half way from the floor): outdoor lights halve, indoor gets the rest.
         let staged = SceneClassifier.combine(light: [.golden: 0.6, .indoor: 0.4], seen: ["performance": 0.65])
         XCTAssertEqual(staged[.golden]!, 0.3, accuracy: 1e-9)

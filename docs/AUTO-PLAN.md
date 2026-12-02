@@ -149,7 +149,9 @@ Auto now decodes as shot and sets temperature (tint stays as shot):
 Result on the owner's 33 (indoor against 70 % of their correction): temperature error **9.3 →
 7.5 mireds** (as shot → Auto); portraits 13.9 → 10.0; skin edge within 2.8° of the owner's. By
 light: shade 15.7 → 10.0, golden 9.0 → 5.2, indoor 13.4 → 9.7, overcast 13.2 → 11.5; sun 2.1 →
-3.3 (the classifier's misreads). Exposure unchanged (0.29 EV) on the as-shot decode.
+3.3 (the classifier's misreads). Exposure unchanged (0.29 EV) on the as-shot decode. After the
+Dec 2 review fixes (a trial step that doesn't bring the skin nearer its edge is no longer kept;
+dusk and fire get no tint hold): 7.7 mireds, portraits 10.2, skin edge within 2.2°.
 **Tint** (owner, Dec 1: "I add tint to offset the warmth when I'm trying to add some life to
 the skin tone and keep it on the tone line"): when the light's lean warms, the edge may move to
 the line but not past it; tint takes back the rest (`holdSkinWithTint`). Rarely needed so far (two
@@ -653,7 +655,10 @@ Each ends with a gate, as in the film plan.
   - **Landscapes pop a little more** (owner, Dec 2): with no faces and sky ≥ 10 %, overall
     Dehaze +0.08 (the owner added it on 6 of their 10, +0.04 to +0.29) and Saturation +0.05
     (the owner's ask; their edits used Vibrance). The gate now counts global Dehaze and
-    Saturation too: 95.0 → 46.3.
+    Saturation too: 95.0 → 46.3. The edit's own Dehaze and Saturation are kept.
+  - A face cut off at the frame's edge (one the exposure solve doesn't count) still gets Face
+    Enhance but doesn't make the photo a portrait (DSCF4431: subject lifted, as the owner did):
+    46.3 → 45.3.
   - Not yet: the rest of the recipe judged on the corrected picture (only the sky is); greenery,
     ground, buildings (one or two edits each).
 - **A6. Straighten**: horizon detection. Gate: the owner's four straightened frames within

@@ -214,6 +214,7 @@ public enum AutoAdjust {
         /// picture Auto made.
         public func withRegions(_ masks: EditMasks) -> Result {
             var found = Found(masks)
+            if let scene { found.portraitFaces = scene.faces.count }
             if found.sky > 0, let map = masks.scene?.maps[.sky] { found.skyColour = scene?.colour(values, in: map) }
             return withRegions(found)
         }
@@ -656,22 +657,26 @@ public enum AutoAdjust {
         /// Where the skin's edge, falling in x (set into `v` by `set`) near `x0` where it's
         /// `edge`, reaches `target`: secant steps of `step` within `range`. The edge only falls
         /// near as shot (far out, skin leaves the red–yellow band), so the steps stop where it
-        /// stops falling or can't be measured.
+        /// stops falling or can't be measured, and the trial nearest `target` (perhaps `x0`) wins.
         private func skinSolve(_ v: Values, from x0: Double, edge: Double, target: Double, step: Double,
                                within range: ClosedRange<Double>, _ set: (inout Values, Double) -> Void) -> Double {
             func f(_ x: Double) -> Double? { var u = v; set(&u, x); return skinHue(u)?.edge }
             var (x1, f1) = (x0, edge)
             var x2 = clamp(x0 + (edge > target ? step : -step), range)
             guard var f2 = f(x2) else { return x0 }
+            var best = (x: x0, miss: abs(edge - target))
+            func keep(_ x: Double, _ fx: Double) { if abs(fx - target) < best.miss { best = (x, abs(fx - target)) } }
+            keep(x2, f2)
             for _ in 0..<6 {
                 let slope = (f2 - f1) / (x2 - x1)
                 guard slope < 0 else { break }
                 let next = clamp(x2 + (target - f2) / slope, range)
                 guard let fn = f(next) else { break }
                 (x1, f1, x2, f2) = (x2, f2, next, fn)
+                keep(x2, f2)
                 if abs(f2 - target) < 0.5 || abs(x2 - x1) < 0.05 { break }
             }
-            return x2
+            return best.x
         }
 
         /// White balance (A4) into `v`, from the camera's: the light's lean (`t.warmth`). With
@@ -692,10 +697,12 @@ public enum AutoAdjust {
                 let solved = skinSolve(u, from: mireds, edge: edge, target: target, step: 10, within: (asShot - cap)...(asShot + cap)) {
                     $0.temperature = source.kelvin(miredOffset: asShot - $1)
                 }
-                mireds += t.skinShare * (solved - mireds)
-                why += String(format: "; skin's edge %.0f° to %.0f°%@", edge, target,
-                              t.skinShare < 1 ? String(format: ", %.0f%% of the way (the light)", 100 * t.skinShare) : "")
-            } else if t.warmth > 0.5, let held = holdSkinWithTint(u, edge: edge, shotEdge: skinHue(v)?.edge) {
+                if abs(solved - mireds) >= 0.5 {
+                    mireds += t.skinShare * (solved - mireds)
+                    why += String(format: "; skin's edge %.0f° toward %.0f°%@", edge, target,
+                                  t.skinShare < 1 ? String(format: ", %.0f%% of the way (the light)", 100 * t.skinShare) : "")
+                }
+            } else if t.skinShare > 0, t.warmth > 0.5, let held = holdSkinWithTint(u, edge: edge, shotEdge: skinHue(v)?.edge) {
                 v.tint = held.tint
                 why += String(format: "; tint %+.0f holds the skin's edge at %.0f°", held.tint - source.asShotTint, held.edge)
             }

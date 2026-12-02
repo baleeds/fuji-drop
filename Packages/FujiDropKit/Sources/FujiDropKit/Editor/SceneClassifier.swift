@@ -50,7 +50,7 @@ public enum SceneClassifier {
     /// The light and content weights for `picture` (the photo as opened, sRGB), side by side.
     /// Empty when neither model can run.
     public static func classify(_ picture: CGImage) -> [AutoAdjust.SceneClass: Double] {
-        final class Found: @unchecked Sendable { var light: [AutoAdjust.SceneClass: Double] = [:], seen: [String: Double] = [:] }
+        final class Found: @unchecked Sendable { var light: [AutoAdjust.SceneClass: Double] = [:], seen: [String: Double]? }
         let found = Found()
         DispatchQueue.concurrentPerform(iterations: 2) { i in
             if i == 0 { found.light = light(picture) } else { found.seen = visionLabels(picture) }
@@ -60,7 +60,9 @@ public enum SceneClassifier {
 
     /// CLIP's light checked against what Vision sees (`outdoorLabels`, `indoorLabels`), and
     /// Vision's content classes.
-    static func combine(light: [AutoAdjust.SceneClass: Double], seen: [String: Double]) -> [AutoAdjust.SceneClass: Double] {
+    /// Without Vision (`seen` nil: it failed), CLIP's light as it is and no content.
+    static func combine(light: [AutoAdjust.SceneClass: Double], seen: [String: Double]?) -> [AutoAdjust.SceneClass: Double] {
+        guard let seen else { return light }
         var out = light
         if let sun = out[.sun] { out[.sun] = sun * evidence(outdoorLabels, in: seen) }
         let inside = evidence(indoorLabels, in: seen)
@@ -88,8 +90,8 @@ public enum SceneClassifier {
             .map { String(format: "%@ %.2f", $0.key.rawValue, $0.value) }.joined(separator: ", ")
         let o = AutoAdjust.Offsets.blended(classes)
         return o == AutoAdjust.Offsets() ? named + ": no rule applies" : named + String(
-            format: ": exposure %+.2f, highlights %+.2f, shadows %+.2f, vibrance %+.2f, skin cap %+.0f",
-            o.exposure, o.highlights, o.shadows, o.vibrance, o.skinCap)
+            format: ": exposure %+.2f, highlights %+.2f, shadows %+.2f, vibrance %+.2f, skin cap %+.0f, warmth %+.0f mireds, skin held %.0f%%",
+            o.exposure, o.highlights, o.shadows, o.vibrance, o.skinCap, o.warmth, 100 * o.skinHeld)
     }
 
     /// One probability per light class (they sum to 1), from the centre square, as the model was
@@ -105,10 +107,10 @@ public enum SceneClassifier {
         return Dictionary(uniqueKeysWithValues: zip(classes, values.map(Double.init)))
     }
 
-    /// Vision's labels for `picture` and their confidence.
-    static func visionLabels(_ picture: CGImage) -> [String: Double] {
+    /// Vision's labels for `picture` and their confidence; nil if Vision failed.
+    static func visionLabels(_ picture: CGImage) -> [String: Double]? {
         let request = VNClassifyImageRequest()
-        guard (try? VNImageRequestHandler(cgImage: picture).perform([request])) != nil else { return [:] }
+        guard (try? VNImageRequestHandler(cgImage: picture).perform([request])) != nil else { return nil }
         return Dictionary((request.results ?? []).map { ($0.identifier, Double($0.confidence)) }) { a, _ in a }
     }
 }

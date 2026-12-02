@@ -65,19 +65,26 @@ public enum AutoRegionTuning {
 extension AutoAdjust {
     /// What the masks found, as the region recipe reads it.
     public struct Found: Sendable, Equatable {
+        /// Faces found: each gets Face Enhance, even one cut off at the edge (DSCF4431).
         public var faces = 0
+        /// The faces Auto's exposure counts (`Scene`: not at the frame's edge, enough skin):
+        /// with any, it's a portrait (background darkened, no sky or landscape recipe).
+        public var portraitFaces = 0
         public var subject = false
         /// Share of the frame (0 when not found).
         public var sky = 0.0, mountains = 0.0
         /// The sky's mean L*a*b* in Auto's picture, if measured.
         public var skyColour: SIMD3<Double>?
 
-        public init(faces: Int = 0, subject: Bool = false, sky: Double = 0, mountains: Double = 0) {
+        public init(faces: Int = 0, portraitFaces: Int? = nil, subject: Bool = false, sky: Double = 0, mountains: Double = 0) {
             (self.faces, self.subject, self.sky, self.mountains) = (faces, subject, sky, mountains)
+            self.portraitFaces = portraitFaces ?? faces
         }
 
+        /// What `masks` found; every face counts toward a portrait until the `Scene` says otherwise.
         public init(_ masks: EditMasks) {
             faces = masks.faces?.faces.count ?? 0
+            portraitFaces = faces
             subject = masks.has(.subject)
             sky = masks.has(.sky) ? masks.coverage(.sky) ?? 0 : 0
             mountains = masks.has(.mountains) ? masks.coverage(.mountains) ?? 0 : 0
@@ -93,6 +100,8 @@ extension AutoAdjust {
             (s.faceSkin, s.faceEyes, s.faceTeeth, s.faceLips) = (r.faceSkin, r.faceEyes, r.faceTeeth, r.faceLips)
             s[.skin] = r.skin
             notes.append("faces (\(found.faces)): Face Enhance and skin warmth")
+        }
+        if found.portraitFaces > 0 {
             if found.subject {
                 s[.background] = r.background
                 notes.append("background darkened")
@@ -104,8 +113,10 @@ extension AutoAdjust {
             notes.append("subject lifted")
         }
         if found.sky >= r.skyCoverage {
-            (s.dehaze, s.saturation) = (r.landscapeDehaze, r.landscapeSaturation)
-            notes.append(String(format: "landscape: dehaze %+.2f, saturation %+.2f", r.landscapeDehaze, r.landscapeSaturation))
+            // Only where the edit hasn't set its own.
+            if abs(s.dehaze) < 0.001 { s.dehaze = r.landscapeDehaze }
+            if abs(s.saturation) < 0.001 { s.saturation = r.landscapeSaturation }
+            notes.append(String(format: "landscape: dehaze %+.2f, saturation %+.2f", s.dehaze, s.saturation))
             let sky = r.sky(colour: found.skyColour)
             s[.sky] = sky
             notes.append(String(format: "sky (%.0f%%%@): exposure %+.2f, contrast %+.2f, saturation %+.2f, warmth %+.2f, dehaze %+.2f", found.sky * 100,

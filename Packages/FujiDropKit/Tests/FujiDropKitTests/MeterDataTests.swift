@@ -22,7 +22,7 @@ final class MeterDataTests: XCTestCase {
             let masks = try EditMasks.measure(source, baseExposure: owner.baseExposure)
             // Vision's scene labels, for the scene's key (snow, beach, night…).
             let labels = EditRenderer.context.createCGImage(decoded, from: e, format: .RGBA8, colorSpace: SRGB.space)
-                .map { SceneClassifier.visionLabels($0).filter { $0.value > 0.1 } } ?? [:]
+                .map { (SceneClassifier.visionLabels($0) ?? [:]).filter { $0.value > 0.1 } } ?? [:]
             rows.append([
                 "sample": url.deletingPathExtension().lastPathComponent, "gw": grid.width, "gh": grid.height,
                 "logY": grid.means, "maxLogY": grid.tops,

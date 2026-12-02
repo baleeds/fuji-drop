@@ -226,17 +226,20 @@ final class EditorModel: ObservableObject {
         }
         guard !autoRunning, phase == .ready, let source else { return }
         autoRunning = true
-        // The Masks tool's subject, if it has found it, so Vision doesn't run again. The masks
-        // (for the regions, A5) are found alongside the solve if they aren't yet.
+        // The Masks tool's subject, if it has found it, so Vision doesn't run again. Otherwise the
+        // masks (for the regions, A5) are found alongside the solve, which measures its own
+        // subject meanwhile rather than wait for them.
         let before = settings, name = self.name, subject = masks.masks?.subject
         let finding = masksFound()
         Task {
             let t0 = Date()
             let solved = await Background.raw { Result { try AutoAdjust.solve(source, settings: before, subject: subject) } }
             let found = await finding?.value
+            // The regions measure the sky in Auto's picture: a render, kept off the main thread.
+            let result = await Background.raw { solved.map { r in found.map(r.withRegions) ?? r } }
             autoRunning = false
             let seconds = Date().timeIntervalSince(t0)
-            switch solved.map({ r in found.map(r.withRegions) ?? r }) {
+            switch result {
             case .success(let result):
                 // A slider moved while Auto worked: keep the change rather than overwrite it.
                 guard settings == before else {

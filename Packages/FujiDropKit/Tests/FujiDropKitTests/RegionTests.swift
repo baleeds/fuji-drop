@@ -44,6 +44,22 @@ final class RegionRecipeTests: XCTestCase {
         XCTAssertEqual(t.sky(colour: SIMD3(70, -6, -10)).exposure, 0, "hazy but not bright")
     }
 
+    func testAFaceAtTheEdgeIsEnhancedButLeavesTheLandscape() {
+        let (s, _) = AutoAdjust.regions(.init(faces: 1, portraitFaces: 0, subject: true, sky: 0.4), on: EditSettings())
+        XCTAssertEqual(s.faceTeeth, AutoRegionTuning.faceTeeth)
+        XCTAssertEqual(s.sky.contrast, AutoRegionTuning.skyContrast)
+        XCTAssertEqual(s.subject, AutoRegionTuning.subject)
+        XCTAssertTrue(s.background.isIdentity)
+    }
+
+    func testLandscapeKeepsTheEditsOwnDehazeAndSaturation() {
+        var start = EditSettings()
+        start.saturation = -0.5
+        let (s, _) = AutoAdjust.regions(.init(sky: 0.4), on: start)
+        XCTAssertEqual(s.saturation, -0.5)
+        XCTAssertEqual(s.dehaze, AutoRegionTuning.landscapeDehaze)
+    }
+
     func testRegionsItDoesNotSetAreKept() {
         var start = EditSettings()
         start.water = .init(saturation: 0.2)
