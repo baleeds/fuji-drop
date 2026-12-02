@@ -128,6 +128,14 @@ show plus what it has said about semantic rendering):
   picture (`addingDetail`): sky −8 under whole-frame +8 is exactly none, with no boost-then-cut
   (which also wouldn't cancel: a positive slider adds at 1.2×, a negative one softens at 0.7×).
   One set of bands serves the whole frame and every mask.
+- **Negative Texture evens out colour blotches too** (Dec 2): a sky's mottling (3–25 px) is
+  ~3× more colour than brightness (DSCF0176: a*b* ±0.92 against L* ±0.31), and Auto's
+  saturation added ~20 %. Each pixel's colour moves toward its window mean (~25 px on a full
+  frame) by −Texture × 2.5 (at most all the way), fully where they differ little and not at all
+  past ~0.02 encoded (a few ΔE), so real colour detail and edges stay
+  (`testNegativeTextureEvensOutColourBlotches`). Positive Texture leaves colour alone. Auto's
+  sky Texture −25 (net −17 under a landscape's +8): colour blotches 1.12 → 0.94 on DSCF0176
+  (untouched 0.92), 0.64 → 0.47 on DSCF1945 (`SkyMottleProbeTests`).
 - **Skin is left out of every mask's detail** (Dec 2): the skin mask is cut from each
   region's before its detail is blended, so the subject's Texture crisps clothes and hair but
   not pores; skin keeps the whole frame's detail and Face Enhance's smoothing.

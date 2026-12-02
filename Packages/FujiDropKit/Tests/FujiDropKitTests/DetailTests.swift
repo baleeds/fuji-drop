@@ -138,6 +138,51 @@ final class DetailTests: XCTestCase {
         XCTAssertGreaterThan(noisy, base)
     }
 
+    /// Negative Texture evens out small colour blotches but keeps a real colour edge; positive
+    /// Texture leaves colour alone.
+    func testNegativeTextureEvensOutColourBlotches() throws {
+        try blotches(0.004, smoothed: true)
+        // Five times stronger: real colour detail, kept.
+        try blotches(0.02, smoothed: false)
+    }
+
+    private func blotches(_ amplitude: Float, smoothed expectSmoothed: Bool) throws {
+        let w = 606 + Int(amplitude * 1000), h = 120
+        var px = [Float](repeating: 1, count: w * h * 4)
+        for y in 0..<h {
+            for x in 0..<w {
+                let i = (y * w + x) * 4
+                // Left: blue sky with faint colour blotches (2 px cells: the window here is 7 px);
+                // right: red.
+                let blotch: Float = ((x / 2 + y / 2) % 2 == 0) ? amplitude : -amplitude
+                let c: (Float, Float, Float) = x < w / 2 ? (0.20 + blotch, 0.35, 0.60 - blotch) : (0.60, 0.15, 0.12)
+                (px[i], px[i + 1], px[i + 2]) = c
+            }
+        }
+        let picture = CIImage(bitmapData: px.withUnsafeBufferPointer { Data(buffer: $0) }, bytesPerRow: w * 16,
+                              size: CGSize(width: w, height: h), format: .RGBAf, colorSpace: EditRenderer.linearSRGB)
+        func redBlue(_ image: CIImage) -> [Float] {
+            let e = image.extent
+            let p = EditRenderer.rgbaFloats(image, bounds: CGRect(x: e.minX, y: e.midY.rounded(), width: e.width, height: 1), colorSpace: SRGB.space)
+            return stride(from: 0, to: p.count, by: 4).map { p[$0] - p[$0 + 2] }
+        }
+        func swing(_ r: [Float]) -> Float { let part = r[60..<240]; return part.max()! - part.min()! }
+        let soft = EditSettings.MaskAdjustments(texture: -0.4), crisp = EditSettings.MaskAdjustments(texture: 0.4)
+        let before = redBlue(picture)
+        let smoothed = redBlue(try bands(picture, soft).apply(soft, to: picture))
+        let untouched = redBlue(try bands(picture, crisp).apply(crisp, to: picture))
+        print(String(format: "Colour blotches ±%.3f: %.4f, Texture −40 %.4f, +40 %.4f", amplitude, swing(before), swing(smoothed), swing(untouched)))
+        if expectSmoothed {
+            XCTAssertLessThan(swing(smoothed), swing(before) * 0.5)
+        } else {
+            XCTAssertGreaterThan(swing(smoothed), swing(before) * 0.8)
+        }
+        XCTAssertEqual(swing(untouched), swing(before), accuracy: swing(before) * 0.1)
+        // The edge between blue and red stays where it was, as sharp.
+        let edge = w / 2
+        XCTAssertEqual(smoothed[edge] - smoothed[edge - 1], before[edge] - before[edge - 1], accuracy: 0.05)
+    }
+
     func testSharpeningCrispsAndSoftensAndKeepsTheExtent() throws {
         // Its own size: Core Image mixes up same-sized images made from memory across tests.
         let picture = ridge(width: 602, textured: false)
@@ -370,6 +415,60 @@ final class AutoFullSizeTests: XCTestCase {
             let out = folder.appendingPathComponent("auto-full-\(name).jpg")
             try RAWRenderer.writeJPEG(cg, metadataFrom: url, to: out, quality: 0.92)
             print("\(out.lastPathComponent): \(cg.width)×\(cg.height); " + auto.notes.joined(separator: "; "))
+        }
+    }
+}
+
+/// The sky's mottling in Auto's picture: brightness vs colour, in the surest sky cell's 240 px
+/// crop at full size: the spread of L* and of a*b* after a 3 px mean (blotches, not grain).
+/// DETAIL_PHOTOS picks the photos. Needs FUJIDROP_SAMPLES=1.
+final class SkyMottleProbeTests: XCTestCase {
+    func testSkyMottle() throws {
+        let photos = (ProcessInfo.processInfo.environment["DETAIL_PHOTOS"] ?? "DSCF0176,DSCF1945").split(separator: ",").map(String.init)
+        let urls = AutoReference.rafs.filter { photos.contains($0.deletingPathExtension().lastPathComponent) }
+        try XCTSkipIf(urls.isEmpty, "no samples (FUJIDROP_SAMPLES=1)")
+        for url in urls {
+            let source = try EditRenderer.Source(url: url)
+            let start = EditSettings.unedited(source)
+            let masks = try EditMasks.measure(source, baseExposure: start.baseExposure)
+            let auto = try AutoAdjust.solve(source, settings: start).withRegions(masks).settings
+            guard let map = masks.scene?.maps[.sky] else { continue }
+            let me = map.extent, mw = Int(me.width), mh = Int(me.height)
+            let mp = EditRenderer.rgbaFloats(map, bounds: me, colorSpace: nil)
+            var best: (Float, Int, Int) = (0, 0, 0)
+            for y in 2..<(mh - 2) { for x in 2..<(mw - 2) {
+                let low = (-2...2).flatMap { dy in (-2...2).map { dx in mp[((y + dy) * mw + x + dx) * 4] } }.min()!
+                if low > best.0 { best = (low, x, y) }
+            } }
+            var variants: [(String, EditSettings)] = [("untouched", start)]
+            var plainSky = auto
+            plainSky.sky = .init()
+            variants.append(("Auto, sky untouched", plainSky))
+            variants.append(("Auto", auto))
+            var noSat = auto
+            noSat.sky.saturation = 0
+            variants.append(("Auto, sky saturation 0", noSat))
+            var soft = auto
+            soft.sky.texture = -0.4
+            variants.append(("Auto, sky texture -40", soft))
+            for (label, s) in variants {
+                let image = try EditRenderer.render(source, settings: s, masks: masks)
+                let e = image.extent, side = 240.0
+                let cx = (Double(best.1) + 0.5) / Double(mw), cy = (Double(best.2) + 0.5) / Double(mh)
+                let crop = CGRect(x: e.minX + e.width * cx - side / 2, y: e.minY + e.height * (1 - cy) - side / 2, width: side, height: side).integral
+                // Blotches: a 3 px mean less a 25 px one (the sky's gradient taken out).
+                func lab(_ radius: Double) -> [SIMD3<Double>] {
+                    let px = EditRenderer.rgbaFloats(image.clampedToExtent().applyingFilter("CIBoxBlur", parameters: [kCIInputRadiusKey: radius]).cropped(to: e),
+                                                     bounds: crop, colorSpace: SRGB.space)
+                    return stride(from: 0, to: px.count, by: 4).map { SRGB.lab(Double(px[$0]), Double(px[$0 + 1]), Double(px[$0 + 2])) }
+                }
+                let fine = lab(3), coarse = lab(25)
+                var L: [Double] = [], A: [Double] = [], B: [Double] = []
+                for (f, c) in zip(fine, coarse) { L.append(f.x - c.x); A.append(f.y - c.y); B.append(f.z - c.z) }
+                func sd(_ v: [Double]) -> Double { let m = v.reduce(0, +) / Double(v.count); return (v.map { ($0 - m) * ($0 - m) }.reduce(0, +) / Double(v.count)).squareRoot() }
+                print(String(format: "%@ %@: blotches L* ± %.2f, a*b* ± %.2f", url.deletingPathExtension().lastPathComponent, label,
+                             sd(L), hypot(sd(A), sd(B))))
+            }
         }
     }
 }

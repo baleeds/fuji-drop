@@ -29,6 +29,13 @@ public enum DetailTuning {
     public static let sharpeningGain = 1.5
     /// Negative sliders: how far toward the smoothed copy at −1.
     public static let soften = 0.7
+    /// Negative Texture also evens out colour blotches (Dec 2: a sky's mottling is ~3× more
+    /// colour than brightness, and Auto's saturation adds ~20 %): each pixel's colour moves
+    /// toward its window's mean (radius `chromaRadius` of the long edge, ~25 px on a full frame),
+    /// fully where they differ little, not at all past `chromaThreshold` (encoded RGB, about 4
+    /// ΔE): blotches go, real colour detail and edges stay. The share is −Texture ×
+    /// `chromaGain`, at most 1. Positive Texture leaves colour alone (it would lift colour noise).
+    public static let chromaRadius = 0.005, chromaThreshold = 0.02, chromaGain = 2.5
     /// Positive Texture and Sharpening at full strength up to `cleanISO` (effective: ISO pushed
     /// by Exposure), falling in stops to `noisyShare` at `noisyISO`. First guesses: tune at 100 %
     /// on the owner's high-ISO frames.
@@ -72,13 +79,15 @@ extension EditRenderer {
         private var texture: CIImage?
         private var clarity: CIImage?
         private var sharp: CIImage?
+        /// The picture's window mean, for negative Texture's colour smoothing.
+        private var colourMean: CIImage?
 
         /// Bands for the sizes `regions` use; nil if the kernels didn't compile.
         init?(_ picture: CIImage, using adjustments: [EditSettings.MaskAdjustments], noiseLimit: Double) {
             let e = picture.extent
             guard !e.isInfinite, e.width >= 2, e.height >= 2 else { return nil }
             kernels = Self.kernels
-            guard kernels.count == 4 else { return nil }
+            guard kernels.count == 5 else { return nil }
             extent = e
             self.noiseLimit = noiseLimit
             encoded = picture.applyingFilter("CILinearToSRGBToneCurve").cropped(to: e)
@@ -86,6 +95,10 @@ extension EditRenderer {
             let t = DetailTuning.self
             if adjustments.contains(where: { abs($0.texture) > 0.001 }) {
                 texture = guided(radius: long * t.textureRadius, epsilon: t.textureEpsilon)
+            }
+            if adjustments.contains(where: { $0.texture < -0.001 }) {
+                let width = 2 * max(long * t.chromaRadius, 1.5).rounded() + 1
+                colourMean = encoded.clampedToExtent().applyingFilter("CIBoxBlur", parameters: [kCIInputRadiusKey: width]).cropped(to: e)
             }
             if adjustments.contains(where: { abs($0.clarity) > 0.001 }) {
                 clarity = guided(radius: long * t.clarityRadius, epsilon: t.clarityEpsilon)
@@ -125,6 +138,10 @@ extension EditRenderer {
             if let b = texture, abs(a.texture) > 0.001 {
                 out = add(out, band: b, k(a.texture, t.textureGain, limited: true))
             }
+            if let mean = colourMean, a.texture < -0.001 {
+                let share = min(-a.texture * t.chromaGain, 1)
+                out = kernels["dtChroma"]?.apply(extent: extent, arguments: [out, encoded, mean, share, t.chromaThreshold]) ?? out
+            }
             if let b = clarity, abs(a.clarity) > 0.001 {
                 out = add(out, band: b, k(a.clarity, t.clarityGain, limited: false))
             }
@@ -163,6 +180,14 @@ extension EditRenderer {
             float d = luma(px.rgb) - 0.5;
             float detail = d - (coef.r * d + coef.g);
             return float4(image.rgb + k * detail, image.a);
+        }
+        // Colour (less luminance) toward its window mean by `share`, where they differ by less
+        // than `limit`: blotches even out, edges and real colour detail don't move.
+        [[stitchable]] float4 dtChroma(coreimage::sample_t image, coreimage::sample_t px, coreimage::sample_t mean,
+                                       float share, float limit) {
+            float3 c = px.rgb - luma(px.rgb), m = mean.rgb - luma(mean.rgb), d = m - c;
+            float w = clamp(1.0 - length(d) / limit, 0.0, 1.0);
+            return float4(image.rgb + share * w * d, image.a);
         }
         // image + k × (luminance − its blur).
         [[stitchable]] float4 dtPlain(coreimage::sample_t image, coreimage::sample_t px, coreimage::sample_t blur, float k) {
