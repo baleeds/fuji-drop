@@ -55,6 +55,9 @@ public enum AutoRegionTuning {
                      warmth: warmth, saturation: skySaturation)
     }
     public static let mountains = EditSettings.MaskAdjustments(dehaze: 0.08)
+    /// A landscape (no faces, sky over `skyCoverage`) pops a little more overall (owner, Dec 2):
+    /// the owner added Dehaze on 6 of their 10 (+0.04 to +0.29); Saturation is the owner's ask.
+    public static let landscapeDehaze = 0.08, landscapeSaturation = 0.05
     /// Share of the frame a region must cover to get its recipe.
     public static let skyCoverage = 0.10, mountainsCoverage = 0.20
 }
@@ -101,6 +104,8 @@ extension AutoAdjust {
             notes.append("subject lifted")
         }
         if found.sky >= r.skyCoverage {
+            (s.dehaze, s.saturation) = (r.landscapeDehaze, r.landscapeSaturation)
+            notes.append(String(format: "landscape: dehaze %+.2f, saturation %+.2f", r.landscapeDehaze, r.landscapeSaturation))
             let sky = r.sky(colour: found.skyColour)
             s[.sky] = sky
             notes.append(String(format: "sky (%.0f%%%@): exposure %+.2f, contrast %+.2f, saturation %+.2f, warmth %+.2f, dehaze %+.2f", found.sky * 100,

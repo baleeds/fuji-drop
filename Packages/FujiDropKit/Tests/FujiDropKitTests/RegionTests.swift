@@ -12,6 +12,7 @@ final class RegionRecipeTests: XCTestCase {
         XCTAssertTrue(s.subject.isIdentity)
         XCTAssertTrue(s.sky.isIdentity)
         XCTAssertTrue(s.mountains.isIdentity)
+        XCTAssertEqual(s.dehaze, 0)
     }
 
     func testLandscapeGetsSkyAndMountainsWhenTheyFillEnough() {
@@ -19,6 +20,8 @@ final class RegionRecipeTests: XCTestCase {
         XCTAssertEqual(s.subject, AutoRegionTuning.subject)
         XCTAssertEqual(s.sky, AutoRegionTuning.sky)
         XCTAssertEqual(s.mountains, AutoRegionTuning.mountains)
+        XCTAssertEqual(s.dehaze, AutoRegionTuning.landscapeDehaze)
+        XCTAssertEqual(s.saturation, AutoRegionTuning.landscapeSaturation)
         XCTAssertFalse(s.usesFaces)
         let (small, notes) = AutoAdjust.regions(.init(sky: 0.05, mountains: 0.1), on: EditSettings())
         XCTAssertFalse(small.usesMasks)
@@ -55,7 +58,7 @@ final class RegionRecipeTests: XCTestCase {
 final class RegionTests: XCTestCase {
     /// Every value the recipe can set, ×100.
     static func values(_ s: EditSettings) -> [String: Double] {
-        var out = ["face.skin": s.faceSkin, "face.eyes": s.faceEyes, "face.teeth": s.faceTeeth, "face.lips": s.faceLips]
+        var out = ["dehaze": s.dehaze, "saturation": s.saturation, "face.skin": s.faceSkin, "face.eyes": s.faceEyes, "face.teeth": s.faceTeeth, "face.lips": s.faceLips]
         for region in MaskRegion.allCases {
             let m = s[region]
             for (k, v) in [("exposure", m.exposure), ("contrast", m.contrast), ("dehaze", m.dehaze), ("clarity", m.clarity),

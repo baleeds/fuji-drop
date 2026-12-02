@@ -650,8 +650,12 @@ Each ends with a gate, as in the film plan.
   - **Washed-out sky** (owner, Dec 2: "a little exposure drop"): exposure down to −0.30 × haze
     × brightness (L* 85 → 95) in Auto's picture. DSCF0934 (L* 93, haze 1) −0.24 (owner −0.52),
     DSCF0240 −0.06, the rest 0. Region error 41.7 → 41.2.
+  - **Landscapes pop a little more** (owner, Dec 2): with no faces and sky ≥ 10 %, overall
+    Dehaze +0.08 (the owner added it on 6 of their 10, +0.04 to +0.29) and Saturation +0.05
+    (the owner's ask; their edits used Vibrance). The gate now counts global Dehaze and
+    Saturation too: 95.0 → 46.3.
   - Not yet: the global Dehaze the
-    owner adds with sky (6 photos, +0.04 to +0.29); regions judged on the corrected picture
+    regions judged on the corrected picture
     (the recipe is constant); greenery, ground, buildings (one or two edits each).
 - **A6. Straighten**: horizon detection. Gate: the owner's four straightened frames within
   0.5°, and no change on the rest.
