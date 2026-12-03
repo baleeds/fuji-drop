@@ -2,7 +2,7 @@ import Foundation
 
 /// Full RAF files downloaded for 100 % comparison and for saving picks. On the phone, small:
 /// only the most recent few files are kept (about 33 MB each), and it's cleared when a session
-/// ends. On the Mac it holds the open day (`ImportConfiguration.rawCacheMaxAge`).
+/// ends. On the Mac it holds the open day for a week (`Policy`).
 ///
 /// Each file lives in a folder named by its key (name plus size, like `PreviewCache`, so a
 /// reused DSCF number on another card is a different entry) under its own camera file name:
@@ -10,6 +10,15 @@ import Foundation
 /// resources saved to Photos) gets the real name without renaming.
 public struct RawCache: Sendable {
     public static let defaultKeep = 6
+
+    /// How long downloaded RAFs stay (`ImportConfiguration.rawCache`).
+    public enum Policy: Sendable {
+        /// The phone: only the `keep` most recently used, cleared at launch and when a session ends.
+        case recent(keep: Int)
+        /// The Mac: every RAF, across launches, until the session ends on purpose (the card is
+        /// ejected) or one goes `maxAge` unused, so a half-culled day picks up where it was.
+        case retained(maxAge: TimeInterval)
+    }
 
     public let directory: URL
 
@@ -29,6 +38,11 @@ public struct RawCache: Sendable {
     /// Keeps the .RAF extension: Core Image picks the RAW decoder from it.
     public func url(name: String, size: Int64) -> URL {
         folder(name: name, size: size).appendingPathComponent("\(name).RAF")
+    }
+
+    /// Whether the RAF is here, without marking it as used.
+    public func contains(name: String, size: Int64) -> Bool {
+        FileManager.default.fileExists(atPath: url(name: name, size: size).path)
     }
 
     /// Returns the cached RAF, marking it as recently used.
@@ -62,6 +76,11 @@ public struct RawCache: Sendable {
                 return (url, v.contentModificationDate ?? .distantPast)
             }
             .sorted { $0.1 > $1.1 }
+    }
+
+    /// After a download: the phone keeps only the most recent few; the Mac keeps them all.
+    public func trim(_ policy: Policy) {
+        if case .recent(let keep) = policy { prune(keep: keep) }
     }
 
     /// Removes all but the `keep` most recently used files.

@@ -4,7 +4,8 @@ import Foundation
 /// RAFs (or merged DNGs) rendered at full resolution, as the editor opens them (`RAWRenderer`:
 /// Standard stock, DR200/DR400 brightened by their DR stops), for compare at 100 % and reused
 /// when keeping. About 64 MB each for the X-T1's 16 MP, so the cache is bounded by bytes;
-/// two callers asking for the same file share one render.
+/// two callers asking for the same file share one render. Not an `ImagePipeline`: keeping
+/// looks a render up synchronously (`cached`), which the pipeline's actor can't offer.
 public final class FullResolutionCache: @unchecked Sendable {
     public static let shared = FullResolutionCache()
 
@@ -12,7 +13,8 @@ public final class FullResolutionCache: @unchecked Sendable {
     private let lock = NSLock()
     private var running: [NSString: Task<CGImage?, Never>] = [:]
 
-    /// Bytes of decoded bitmaps to keep: the phone's 300 MB holds about four; the Mac raises it.
+    /// Bytes of decoded bitmaps to keep (`ImportConfiguration.fullResolutionCacheBytes`, set by
+    /// the culling model): the phone's 300 MB holds about four, the Mac's 1 GB about fifteen.
     public var costLimit: Int {
         get { cache.totalCostLimit }
         set { cache.totalCostLimit = newValue }

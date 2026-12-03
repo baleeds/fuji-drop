@@ -12,7 +12,7 @@ import Foundation
 ///   order; jumping ahead moves the copy with you.
 /// - Unplugging stops it and keeps its place; it carries on when the camera is back.
 /// Copies land in the RAF cache, which on the Mac keeps them until the card is ejected or for
-/// a week (`ImportConfiguration.rawCacheMaxAge`).
+/// a week (`RawCache.Policy.retained`).
 extension CullingModel {
     /// How far the open day's copy has got.
     public struct DayCopyProgress: Equatable, Sendable {
@@ -20,22 +20,28 @@ extension CullingModel {
         public var total = 0
     }
 
-    /// Queues the open day's RAFs in time order. Called by `select(dayID:)`.
+    /// Queues the open day's RAFs not here yet, in time order. Called by `select(dayID:)`.
     func startDayCopy() {
         guard configuration.copiesOpenDay else { return }
-        copyQueue = order.filter { shots[$0]?.isMerged == false }
-        copiedIDs = []
-        dayCopy = DayCopyProgress(copied: 0, total: copyQueue.count)
+        let raws = order.filter { shots[$0]?.isMerged == false }
+        copyQueue = raws.filter { !isCopied($0) }
+        dayCopy = DayCopyProgress(copied: raws.count - copyQueue.count, total: raws.count)
         startCopying()
     }
 
-    /// The moment on screen: it's scored first (instead of the last one shown), and it and
-    /// `next` (the moments after it) are copied first.
+    /// The shot's RAF is in the cache (checked without marking it as used).
+    private func isCopied(_ id: String) -> Bool {
+        shots[id].map { rawCache.contains(name: id, size: $0.size) } ?? false
+    }
+
+    /// The moment on screen, for both kinds of background work: it's scored first (instead of
+    /// the last one shown), and it and `next` (the moments after it) are copied first.
     public func focus(on moment: [String], next: [[String]] = []) {
         endScoringPriority(focusedMoment)
         focusedMoment = moment
         prioritizeScoring(moment)
-        let wanted = (moment + next.flatMap { $0 }).filter(copyQueue.contains)
+        let queued = Set(copyQueue)
+        let wanted = (moment + next.flatMap { $0 }).filter(queued.contains)
         guard !wanted.isEmpty else { return }
         let set = Set(wanted)
         copyQueue.removeAll { set.contains($0) }
@@ -43,8 +49,10 @@ extension CullingModel {
         startCopying()
     }
 
-    /// Runs the copy while there's a queue and a connection. RAFs already here count at once;
-    /// the next to fetch waits until the preview queue is idle (its worker calls this again).
+    /// Runs the copy while there's a queue and a connection. RAFs already here (fetched by a
+    /// keep or compare meanwhile) count at once; the next to fetch waits until the preview queue
+    /// is idle (its worker calls this again). One that can't be fetched while connected (gone
+    /// from the card, unreadable) counts as done; an unplug leaves it first in line.
     func startCopying() {
         guard copyWorker == nil, connection == .connected, !copyQueue.isEmpty else { return }
         let generation = workerGeneration
@@ -53,20 +61,13 @@ extension CullingModel {
             let started = Date()
             while !Task.isCancelled {
                 guard let self, self.isCurrent(generation), let id = self.copyQueue.first else { break }
-                if self.cachedRawURL(id) == nil {
-                    // Previews first: stop here; the preview worker restarts the copy when idle.
-                    guard self.worker == nil else { break }
-                    guard await self.rawURL(id) != nil else {
-                        // Cut off by an unplug: it stays first in line for when the camera's back.
-                        if self.isCurrent(generation) { self.copyQueue.removeFirst() }
-                        continue
-                    }
-                    fetched += 1
+                if !self.isCopied(id), self.shots[id] != nil {
+                    guard self.worker == nil else { break } // previews first
+                    if await self.rawURL(id) != nil { fetched += 1 }
                 }
                 guard self.isCurrent(generation) else { break }
-                self.copyQueue.removeAll { $0 == id }
-                self.copiedIDs.insert(id)
-                self.dayCopy.copied = self.copiedIDs.count
+                if self.copyQueue.first == id { self.copyQueue.removeFirst() } else { self.copyQueue.removeAll { $0 == id } }
+                self.dayCopy.copied = self.dayCopy.total - self.copyQueue.count
             }
             guard let self, self.workerGeneration == generation else { return }
             if fetched > 0 {

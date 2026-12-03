@@ -272,8 +272,7 @@ private struct MomentStrip: View {
                                 }
                             }
                         HStack(spacing: 3) {
-                            if ranking?.suggested == id { Image(systemName: "star.fill").foregroundStyle(.yellow) }
-                            if let total = breakdown?.total { Text("\(Int((total * 100).rounded()))").monospacedDigit() }
+                            ScoreLabel(breakdown: breakdown, best: ranking?.suggested == id, flaws: false)
                             if model.shots[id]?.isMerged == true { Text("merged") }
                         }
                         .font(.caption)
@@ -337,9 +336,26 @@ private struct FacesPanel: View {
     }
 }
 
+/// A frame's ranking in words: ★ if it's the best, its score, and (`flaws`) what's wrong with it.
+private struct ScoreLabel: View {
+    let breakdown: BestShot.Breakdown?
+    let best: Bool
+    var flaws = true
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if best { Image(systemName: "star.fill").foregroundStyle(.yellow) }
+            if let total = breakdown?.total { Text("\(Int((total * 100).rounded()))").monospacedDigit() }
+            if flaws, let list = breakdown?.flaws, !list.isEmpty {
+                Text(list.map(\.title).joined(separator: ", ")).foregroundStyle(.orange)
+            }
+        }
+    }
+}
+
 /// Compare (C): two frames side by side, zoomed together (Z or the button: fit, or 100 % of
-/// the full RAW, dragged together), for deciding a burst on focus. Each side shows its preview
-/// at once and its full RAW once rendered (the RAF copied first if the day copy hasn't yet).
+/// the full RAW, dragged together), for deciding a burst on focus. Each side shows its full RAW
+/// once rendered (its preview until then; the RAF copied first if the day copy hasn't yet).
 /// Space keeps the left, ⇧Space the right, ↵ keeps the left and moves on, ← → change the right
 /// frame, Esc closes. Every action has a button too.
 private struct CompareView: View {
@@ -350,8 +366,9 @@ private struct CompareView: View {
     let swapRight: (Int) -> Void
     let close: () -> Void
     @State private var zoomed = false
-    @State private var offset: CGSize = .zero
-    @State private var dragStart: CGSize = .zero
+    /// The spot both sides show at 100 %, as a fraction of the photo (0.5, 0.5: its centre), so
+    /// it's the same spot whatever each side's pixel size (a preview, or the RAW).
+    @State private var center = CGPoint(x: 0.5, y: 0.5)
 
     var body: some View {
         VStack(spacing: 0) {
@@ -361,7 +378,7 @@ private struct CompareView: View {
             }
             .padding(8)
             HStack(spacing: 10) {
-                Button(zoomed ? "Fit" : "Zoom to 100 %") { zoomed.toggle(); offset = .zero; dragStart = .zero }
+                Button(zoomed ? "Fit" : "Zoom to 100 %") { zoomed.toggle(); center = CGPoint(x: 0.5, y: 0.5) }
                     .keyboardShortcut("z", modifiers: [])
                 Spacer()
                 Button("Keep Left") { keep(compare.left) }
@@ -375,16 +392,12 @@ private struct CompareView: View {
     }
 
     private func pane(_ id: String, side: String) -> some View {
-        let shot = model.shots[id]
-        let breakdown = ranking?.breakdowns[id]
-        return VStack(spacing: 4) {
-            ComparePane(model: model, id: id, zoomed: zoomed, offset: $offset, dragStart: $dragStart)
+        VStack(spacing: 4) {
+            ComparePane(model: model, id: id, zoomed: zoomed, center: $center)
             HStack(spacing: 6) {
                 Text(side).fontWeight(.semibold)
-                Text(shot?.id ?? "")
-                if ranking?.suggested == id { Image(systemName: "star.fill").foregroundStyle(.yellow) }
-                if let total = breakdown?.total { Text("score \(Int((total * 100).rounded()))") }
-                if let flaws = breakdown?.flaws, !flaws.isEmpty { Text(flaws.map(\.title).joined(separator: ", ")).foregroundStyle(.orange) }
+                Text(model.shots[id]?.id ?? "")
+                ScoreLabel(breakdown: ranking?.breakdowns[id], best: ranking?.suggested == id)
             }
             .font(.callout)
             .foregroundStyle(.secondary)
@@ -392,24 +405,27 @@ private struct CompareView: View {
     }
 }
 
-/// One side of compare: the preview at once, then the full RAW rendered as the editor opens it
-/// (`FullResolutionCache`, reused when the frame is kept). At 100 % each of its pixels is one
-/// screen pixel; dragging moves both sides together.
+/// One side of compare: the full RAW rendered as the editor opens it (`fullResolution`, reused
+/// when the frame is kept), its preview until then. At 100 % each of its pixels is one screen
+/// pixel, centred on the shared `center`; dragging either side moves both.
 private struct ComparePane: View {
     @ObservedObject var model: CullingModel
     let id: String
     let zoomed: Bool
-    @Binding var offset: CGSize
-    @Binding var dragStart: CGSize
+    @Binding var center: CGPoint
     @State private var full: CGImage?
     @State private var loading = false
+    /// `center` when a drag began.
+    @State private var dragFrom: CGPoint?
 
     var body: some View {
         let shot = model.shots[id]
         GeometryReader { geo in
+            // The picture's size in points at 100 %: the RAW (X-T1, about 4900 × 3260), or the
+            // 1920 × 1280 preview until it's rendered.
             let scale = NSScreen.main?.backingScaleFactor ?? 2
-            // The preview is 1920 × 1280; the RAW (X-T1) about 4900 × 3260.
-            let pixels = full.map { CGSize(width: $0.width, height: $0.height) } ?? CGSize(width: 1920, height: 1280)
+            let size = full.map { CGSize(width: CGFloat($0.width) / scale, height: CGFloat($0.height) / scale) }
+                ?? CGSize(width: 1920 / scale, height: 1280 / scale)
             Group {
                 if let full {
                     Image(decorative: full, scale: 1).resizable().aspectRatio(contentMode: zoomed ? .fill : .fit)
@@ -417,16 +433,18 @@ private struct ComparePane: View {
                     ShotImage(shot: shot, pixels: 1920, contentMode: zoomed ? .fill : .fit)
                 }
             }
-            .frame(width: zoomed ? pixels.width / scale : geo.size.width,
-                   height: zoomed ? pixels.height / scale : geo.size.height)
-            .offset(offset)
+            .frame(width: zoomed ? size.width : geo.size.width, height: zoomed ? size.height : geo.size.height)
+            .offset(zoomed ? CGSize(width: (0.5 - center.x) * size.width, height: (0.5 - center.y) * size.height) : .zero)
             .frame(width: geo.size.width, height: geo.size.height)
             .clipped()
             .contentShape(Rectangle())
             .gesture(DragGesture().onChanged { v in
                 guard zoomed else { return }
-                offset = CGSize(width: dragStart.width + v.translation.width, height: dragStart.height + v.translation.height)
-            }.onEnded { _ in dragStart = offset })
+                let from = dragFrom ?? center
+                dragFrom = from
+                center = CGPoint(x: min(max(from.x - v.translation.width / size.width, 0), 1),
+                                 y: min(max(from.y - v.translation.height / size.height, 0), 1))
+            }.onEnded { _ in dragFrom = nil })
         }
         .overlay(alignment: .topLeading) {
             if loading {
@@ -441,12 +459,12 @@ private struct ComparePane: View {
             }
         }
         .task(id: shot?.key) {
-            full = nil
+            // A render already made shows at once; otherwise the preview, then the RAW.
+            full = model.cachedFullResolution(of: id)
+            guard full == nil else { return }
             loading = true
             defer { loading = false }
-            // The day copy usually has it already; otherwise this copies it now.
-            guard let raw = await model.rawURL(id), !Task.isCancelled else { return }
-            let image = await FullResolutionCache.shared.load(raw: raw)
+            let image = await model.fullResolution(of: id)
             guard !Task.isCancelled else { return }
             full = image
         }

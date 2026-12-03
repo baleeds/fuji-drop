@@ -189,7 +189,7 @@ extension CullingModel: KeepQueueHost {
             // The RAF, with a full-size JPEG as the editor opens it (Standard stock, see
             // RAWRenderer), reusing compare's render if any.
             let rafLink = try local(cached)
-            let decoded = cachedFullResolution(cached)
+            let decoded = FullResolutionCache.shared.cached(raw: cached)
             jpeg = try await Background.raw { () -> Result<URL, Error> in
                 Result { try RAWRenderer.renderJPEG(from: rafLink, image: decoded, into: folder) }
             }.get()

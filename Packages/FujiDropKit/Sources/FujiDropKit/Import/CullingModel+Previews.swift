@@ -313,11 +313,24 @@ extension CullingModel {
         return nil
     }
 
+    /// The shot's RAW rendered at full resolution if it's already made (compare's), without
+    /// waiting.
+    public func cachedFullResolution(of id: String) -> CGImage? {
+        cachedRawURL(id).flatMap { FullResolutionCache.shared.cached(raw: $0) }
+    }
+
+    /// The shot's RAW rendered at full resolution as the editor opens it (`FullResolutionCache`,
+    /// reused when keeping): its RAF from the cache or fetched now (as `rawURL`), then rendered.
+    public func fullResolution(of id: String) async -> CGImage? {
+        guard let raw = await rawURL(id) else { return nil }
+        return await FullResolutionCache.shared.load(raw: raw)
+    }
+
     /// One RAF download, shared by concurrent callers.
     private func download(_ id: String) async -> URL? {
         guard let shot = shots[id] else { return nil }
         if let running = rawDownloads[id] { return await running.value }
-        let cache = rawCache, keep = configuration.rawCacheKeep
+        let cache = rawCache, policy = configuration.rawCache
         let task = Task { [weak self] () -> URL? in
             guard let self else { return nil }
             let started = Date()
@@ -326,7 +339,7 @@ extension CullingModel {
                 try Task.checkCancellation()
                 let url = try await Task.detached(priority: .userInitiated) {
                     let url = try cache.adopt(downloaded, name: shot.id, size: shot.size)
-                    cache.prune(keep: keep)
+                    cache.trim(policy)
                     return url
                 }.value
                 self.camera.record(String(format: "RAF %@: %.1f MB in %.2f s", shot.id,

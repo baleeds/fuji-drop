@@ -10,8 +10,11 @@ public struct ImportConfiguration: Sendable {
     public var featurePrintPixels: Int
     /// Long side of the image best-shot scoring measures: the whole 1920 px preview.
     public var scorePixels: Int
-    /// Downloaded RAFs kept at once (compare, saves, merges). About 33 MB each on the X-T1.
-    public var rawCacheKeep: Int
+    /// How long downloaded RAFs stay (compare, saves, merges; about 33 MB each on the X-T1).
+    public var rawCache: RawCache.Policy
+    /// Bytes of full-resolution renders kept (`FullResolutionCache`, ~64 MB each): compare's,
+    /// reused when keeping. Process-wide, like `visionRequestsAtOnce`.
+    public var fullResolutionCacheBytes: Int
     /// Vision requests allowed at once across the app (`VisionGate`). Process-wide: the model
     /// applies it when it's created.
     public var visionRequestsAtOnce: Int
@@ -20,30 +23,26 @@ public struct ImportConfiguration: Sendable {
     /// Where "Also keep RAF files" puts originals. On the phone, Documents/RAF, which the
     /// Files app shows.
     public var keptRAFFolder: URL
-    /// How long downloaded RAFs stay. Nil (the phone): cleared at launch and when a session
-    /// ends. Set (the Mac): they outlive a launch, so a half-culled day picks up where it was,
-    /// and go when the card is ejected (`endSession`) or once they're this old.
-    public var rawCacheMaxAge: TimeInterval?
     /// Copy the open day's RAFs ahead of culling (`startDayCopy`), as the Mac does.
     public var copiesOpenDay: Bool
 
     public init(thumbnailPixels: Int = 360,
                 featurePrintPixels: Int = 512,
                 scorePixels: Int = 1920,
-                rawCacheKeep: Int = RawCache.defaultKeep,
+                rawCache: RawCache.Policy = .recent(keep: RawCache.defaultKeep),
+                fullResolutionCacheBytes: Int = 300_000_000,
                 visionRequestsAtOnce: Int = 2,
                 daySamples: Int = 3,
                 keptRAFFolder: URL = ImportConfiguration.documentsRAFFolder,
-                rawCacheMaxAge: TimeInterval? = nil,
                 copiesOpenDay: Bool = false) {
         self.thumbnailPixels = thumbnailPixels
         self.featurePrintPixels = featurePrintPixels
         self.scorePixels = scorePixels
-        self.rawCacheKeep = rawCacheKeep
+        self.rawCache = rawCache
+        self.fullResolutionCacheBytes = fullResolutionCacheBytes
         self.visionRequestsAtOnce = visionRequestsAtOnce
         self.daySamples = daySamples
         self.keptRAFFolder = keptRAFFolder
-        self.rawCacheMaxAge = rawCacheMaxAge
         self.copiesOpenDay = copiesOpenDay
     }
 
@@ -51,15 +50,15 @@ public struct ImportConfiguration: Sendable {
     public static let iPhone = ImportConfiguration()
 
     /// The Mac's (docs/DESKTOP-PLAN.md › Import and culling): bigger thumbnails, twice the
-    /// Vision requests, and the open day's RAFs copied ahead and kept for a week (no count
-    /// limit: a 212-frame day is about 7 GB).
+    /// Vision requests, the open day's RAFs copied ahead and kept for a week (no count limit:
+    /// a 212-frame day is about 7 GB), and about fifteen full-resolution renders.
     public static let mac = ImportConfiguration(thumbnailPixels: 512,
-                                                rawCacheKeep: .max,
+                                                rawCache: .retained(maxAge: 7 * 24 * 3600),
+                                                fullResolutionCacheBytes: 1_000_000_000,
                                                 visionRequestsAtOnce: 4,
                                                 daySamples: 4,
                                                 keptRAFFolder: URL.applicationSupportDirectory
                                                     .appendingPathComponent("Kept RAF", isDirectory: true),
-                                                rawCacheMaxAge: 7 * 24 * 3600,
                                                 copiesOpenDay: true)
 
     /// Documents/RAF, the phone's "Also keep RAF files" folder.

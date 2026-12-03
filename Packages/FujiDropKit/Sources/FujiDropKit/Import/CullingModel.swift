@@ -133,8 +133,6 @@ public final class CullingModel: ObservableObject {
     /// Where kept frames go (Photos on the iPhone).
     public let destination: KeepDestination
     let store: CullingStore
-    /// A full-resolution decode the app already made of a RAF (compare's), reused when saving.
-    let cachedFullResolution: @MainActor (URL) -> CGImage?
 
     let cacheRoot = PreviewCache()
     /// The session camera's previews (its own folder under `cacheRoot`).
@@ -233,11 +231,10 @@ public final class CullingModel: ObservableObject {
     var decodeLogCount = 0
     /// Bumped whenever camera work stops, so a worker or read finishing late is ignored.
     var workerGeneration = 0
-    /// The open day's RAFs still to copy, in order (`+DayCopy`), the copy running, the day's
-    /// shots already here, and how far it's got (published as a count, not per shot).
+    /// The open day's RAFs still to copy, in order (`+DayCopy`), the copy running, and how far
+    /// it's got (published as a count, not per shot).
     var copyQueue: [String] = []
     var copyWorker: Task<Void, Never>?
-    var copiedIDs: Set<String> = []
     @Published public internal(set) var dayCopy = DayCopyProgress()
     /// The moment on screen (`focus`), scored first.
     var focusedMoment: [String] = []
@@ -249,27 +246,26 @@ public final class CullingModel: ObservableObject {
     ///   - destination: where kept frames go.
     ///   - store: picks, keeps and settings across launches.
     ///   - configuration: the platform's limits (`.iPhone`).
-    ///   - cachedFullResolution: a full-size decode of a RAF the app already holds, if any.
     public init(destination: KeepDestination,
                 store: CullingStore = UserDefaultsCullingStore(),
-                configuration: ImportConfiguration = .iPhone,
-                cachedFullResolution: @escaping @MainActor (URL) -> CGImage? = { _ in nil }) {
+                configuration: ImportConfiguration = .iPhone) {
         self.destination = destination
         self.store = store
         self.configuration = configuration
-        self.cachedFullResolution = cachedFullResolution
         book = PickBook(store: store)
         grouper = store.grouper
         knownMerges = store.merges
         VisionGate.limit = configuration.visionRequestsAtOnce
+        FullResolutionCache.shared.costLimit = configuration.fullResolutionCacheBytes
 
         pruneCache()
-        if let age = configuration.rawCacheMaxAge {
-            // The Mac keeps a day's RAFs across launches, until ejected or a week old.
+        switch configuration.rawCache {
+        case .recent:
+            clearRawCache() // left over from a previous session
+        case .retained(let age):
+            // The Mac keeps a day's RAFs across launches, until ejected or unused this long.
             let raws = rawCache
             Task.detached(priority: .utility) { raws.prune(olderThan: age) }
-        } else {
-            clearRawCache() // left over from a previous session
         }
         // Editor burst stacks (removed: Merge does both now) kept their DNGs here.
         Task.detached(priority: .utility) {
@@ -464,7 +460,7 @@ public final class CullingModel: ObservableObject {
         scopedURLs.forEach { $0.stopAccessingSecurityScopedResource() }
         scopedURLs = []
         days = []; selectedDayID = nil; shots = [:]; order = []; moments = []
-        copyQueue = []; copiedIDs = []; dayCopy = DayCopyProgress(); focusedMoment = []
+        copyQueue = []; dayCopy = DayCopyProgress(); focusedMoment = []
         previewStart = nil; distanceCache = [:]
         scoreQueue = []; urgentScores = []
         brackets = []; bracketOf = [:]; groups = []; groupOf = [:]
