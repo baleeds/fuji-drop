@@ -21,3 +21,6 @@ __pycache__/
 
 # Sample photos for the probe tests: local only, kept out of git history.
 samples/
+
+# Local secrets and IDs (e.g. the Google OAuth client ID for the spike)
+.env
