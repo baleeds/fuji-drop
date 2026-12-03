@@ -549,11 +549,14 @@ Dec 2 findings: they're what moved the plan to direct stores). Spike 8 runs from
    the sync engine and `LibraryStore` (`Library/LibraryStore.swift`), with `MemoryStore` for
    tests and previews and `FolderStore` for Local folder. The culling model and keep queue are
    extracted from `ImportModel`/`SaveQueue` into the kit, with no behaviour change.
-3. `DriveStore`: sign-in, background original uploads, records, change feed, snapshot.
-4. iPhone: keep new frames into the library, migration, Library and editor reading files,
-   autosave of one variant. Export to Photos and Share at a fixed preset so nothing regresses.
+3. **Done (Dec 2):** `DriveStore`: sign-in, background original uploads, records, change feed,
+   snapshot.
+4. **Done (Dec 2):** iPhone: keep new frames into the library, migration, Library and editor
+   reading files, autosave of one variant. Export to Photos and Share at a fixed preset so
+   nothing regresses.
 5. `CloudKitStore`, and Move library.
-6. Export sheet: sizes, formats, RAW, location, batch, export records and ● dots.
+6. **Done (Dec 3):** Export sheet: sizes, formats, RAW, location, batch, export records.
+   (The ● dots come with the variant strip in 7.)
 7. Variants: duplicate, strip, rename, main, the "Changed on…" bar.
 8. Original states: missing, relink, preview editing, store reconnect and full, open an
    existing library, staging cleanup.

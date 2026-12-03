@@ -339,6 +339,35 @@ public struct ExportPreset: Codable, Hashable, Sendable {
     }
 }
 
+extension ExportPreset {
+    /// The file extension the format writes.
+    public var fileExtension: String { format == .heic ? "heic" : "jpg" }
+
+    /// Lossy compression for the format and quality: what the editor saves at for High.
+    public var compression: Double {
+        switch (format, quality) {
+        case (.heic, .standard): return 0.75
+        case (.heic, _): return 0.9
+        case (_, .standard): return 0.8
+        default: return 0.92
+        }
+    }
+
+    /// Where this device remembers the sheet's last settings.
+    public static let defaultsKey = "library.exportPreset"
+
+    /// The settings last used on this device, else `standard`.
+    public static func lastUsed(in defaults: UserDefaults = .standard) -> ExportPreset {
+        guard let data = defaults.data(forKey: defaultsKey),
+              let preset = try? JSONDecoder().decode(ExportPreset.self, from: data) else { return .standard }
+        return preset
+    }
+
+    public func remember(in defaults: UserDefaults = .standard) {
+        if let data = try? JSONEncoder().encode(self) { defaults.set(data, forKey: Self.defaultsKey) }
+    }
+}
+
 public enum LibraryError: Error, Equatable, Sendable {
     /// A record or recipe from a newer app, which this one must not write.
     case readOnly

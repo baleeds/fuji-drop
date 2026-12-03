@@ -431,10 +431,8 @@ enum LibraryKeeping {
     }
 }
 
-/// Export from the Keepers library at one fixed preset for now (full size, JPEG, location
-/// kept), to Photos or the share sheet; the export sheet with sizes and formats comes later
-/// (docs/KEEPERS-LIBRARY-PLAN.md, "Export"). Each export is recorded on the variant (✓, or ●
-/// once it changes).
+/// Export records from the Keepers library (the export itself is `LibraryExportQueue`). Each
+/// export is recorded on the variant (✓, or ● once it changes).
 @MainActor
 enum LibraryExporting {
     enum ExportError: LocalizedError {
@@ -447,49 +445,20 @@ enum LibraryExporting {
         }
     }
 
-    /// A full-size JPEG of the keeper's main variant, named after the keeper, in a temporary
-    /// folder (the caller removes it). Takes a few seconds.
-    static func render(_ key: String, downloading: @escaping @Sendable (Double) -> Void = { _ in })
-        async throws -> (jpeg: URL, original: URL, item: KeeperItem, variant: Variant) {
-        guard let library = AppLibrary.shared.library, let item = await library.item(key),
-              let variant = await library.mainVariant(of: key) else { throw ExportError.notInLibrary }
-        let original = try await AppLibrary.shared.originalFile(for: key, progress: downloading)
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Export-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let jpeg = folder.appendingPathComponent("\(item.name).jpg")
-        let settings = variant.isUnedited ? nil : variant.settings
-        try await Background.raw { () -> Result<Void, Error> in
-            Result { try RecipeRender.writeJPEG(original: original, settings: settings, to: jpeg) }
-        }.get()
-        return (jpeg, original, item, variant)
-    }
-
-    /// Saves the edit to Photos as RAW+JPEG, the JPEG (with the edit) as what Photos shows.
-    static func toPhotos(_ key: String, downloading: @escaping @Sendable (Double) -> Void = { _ in }) async throws {
-        let r = try await render(key, downloading: downloading)
-        defer { try? FileManager.default.removeItem(at: r.jpeg.deletingLastPathComponent()) }
-        // Photos names the RAW after the file: link it under the keeper's name.
-        let raw = r.jpeg.deletingLastPathComponent().appendingPathComponent(r.item.original.fileName)
-        try FileManager.default.linkOrCopy(r.original, to: raw)
-        let assetID = try await PhotoSaver.savePair(jpeg: r.jpeg, raw: raw, creationDate: r.item.captureDate,
-                                                    rawIsEditingBase: false)
-        try await record(key, variant: r.variant.id, destination: .photos(localIdentifier: assetID))
-    }
-
-    static func record(_ key: String, variant: UUID, destination: Destination) async throws {
+    static func record(_ key: String, variant: UUID, destination: Destination, preset: ExportPreset) async throws {
         guard let library = AppLibrary.shared.library else { return }
-        try await library.recordExport(of: key, variant: variant, destination: destination, preset: .standard)
+        try await library.recordExport(of: key, variant: variant, destination: destination, preset: preset)
         AppLibrary.shared.changed()
     }
 }
 
-/// The share sheet for an exported file; records the export when it's actually shared.
+/// The share sheet for exported files; reports whether they were actually shared.
 struct ShareSheet: UIViewControllerRepresentable {
-    let url: URL
+    let urls: [URL]
     let completed: (Bool) -> Void
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        let controller = UIActivityViewController(activityItems: urls, applicationActivities: nil)
         controller.completionWithItemsHandler = { _, done, _, _ in completed(done) }
         return controller
     }

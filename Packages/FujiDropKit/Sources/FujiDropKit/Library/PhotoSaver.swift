@@ -4,7 +4,7 @@ import Foundation
 import Photos
 import UniformTypeIdentifiers
 
-/// Saves a shot to Apple Photos as one RAW+JPEG asset: JPEG as `.photo`, RAF as
+/// Saves a shot to Apple Photos as one RAW+JPEG asset: JPEG (or HEIC) as `.photo`, RAF as
 /// `.alternatePhoto` (the shape Photos uses for external-camera imports).
 public enum PhotoSaver {
     public struct SavedResource: Sendable, CustomStringConvertible {
@@ -32,7 +32,8 @@ public enum PhotoSaver {
     }
 
     /// Saves the pair. RAW must be a file URL (in-memory data is unreliable for pairing).
-    /// Returns the new asset's local identifier.
+    /// `jpeg` may be a HEIC: its type comes from its extension. Returns the new asset's local
+    /// identifier.
     public static func savePair(
         jpeg: URL,
         raw: URL?,
@@ -51,7 +52,7 @@ public enum PhotoSaver {
 
             let jpegOptions = PHAssetResourceCreationOptions()
             jpegOptions.originalFilename = jpeg.lastPathComponent
-            jpegOptions.uniformTypeIdentifier = UTType.jpeg.identifier
+            jpegOptions.uniformTypeIdentifier = (UTType(filenameExtension: jpeg.pathExtension) ?? .jpeg).identifier
             request.addResource(with: .photo, fileURL: jpeg, options: jpegOptions)
 
             if let raw {
@@ -83,7 +84,12 @@ public enum PhotoSaver {
     /// Deletes a saved asset. iOS asks the user to confirm. Returns true if it's gone (also
     /// when it was already deleted in Photos), false if the user kept it or it failed.
     public static func delete(assetID: String) async -> Bool {
-        let assets = PHAsset.fetchAssets(withLocalIdentifiers: [assetID], options: nil)
+        await delete(assetIDs: [assetID])
+    }
+
+    /// Deletes several assets with one confirmation. True if they're gone.
+    public static func delete(assetIDs: [String]) async -> Bool {
+        let assets = PHAsset.fetchAssets(withLocalIdentifiers: assetIDs, options: nil)
         guard assets.count > 0 else { return true }
         do {
             try await PHPhotoLibrary.shared().performChanges {

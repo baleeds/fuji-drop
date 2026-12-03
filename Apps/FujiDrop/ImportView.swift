@@ -81,6 +81,7 @@ private struct RootContent: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             SaveBar(saves: model.saves, waitingForCamera: model.connection == .reconnecting)
         }
+        .libraryExports()
         .sheet(isPresented: $showSettings) {
             TuningView(grouper: $model.grouper, camera: model.fujiCamera, cacheUsage: model.cacheUsage, log: camera.log,
                        clearCache: model.clearCache,
@@ -214,6 +215,8 @@ struct SelectionCircle: View {
 
     let state: Kind
     var count = 0
+    /// What VoiceOver says instead of the save wording (the Library's select mode).
+    var label: String?
     let toggle: () -> Void
 
     // Split into pieces: as one expression it times out Xcode 26.6's type checker.
@@ -222,7 +225,7 @@ struct SelectionCircle: View {
             .buttonStyle(.plain)
             // A tick when you keep or un-keep a photo; saving finishing in the background is silent.
             .sensoryFeedback(trigger: state, Self.feedback)
-            .accessibilityLabel(label)
+            .accessibilityLabel(label ?? saveLabel)
             .accessibilityAddTraits(traits)
     }
 
@@ -251,7 +254,7 @@ struct SelectionCircle: View {
 
     private var traits: AccessibilityTraits { state == .unselected ? [] : .isSelected }
 
-    private var label: String {
+    private var saveLabel: String {
         switch state {
         case .unselected: return "Save to Photos"
         case .selected: return count > 1 ? "\(count) saved, still saving" : "Saving to Photos"

@@ -188,34 +188,97 @@ struct KeepersIntro: View {
 
 // MARK: - One day
 
-/// A day's keepers: one full-width photo per moment.
+/// A day's keepers: one full-width photo per moment. Select picks moments (each with all its
+/// keepers) to export together.
 struct LibraryMomentsFeed: View {
     @ObservedObject var library: LibraryModel
     let dayID: String
+    @State private var selecting = false
+    @State private var selected: Set<String> = []
+    @State private var exporting: ExportRequest?
 
     var body: some View {
         if let day = library.day(dayID) {
             ScrollView {
                 LazyVStack(spacing: 3) {
                     ForEach(day.moments, id: \.first) { ids in
-                        NavigationLink(value: LibraryMomentRef(ids: ids)) {
-                            let hero = library.keepers[ids[0]]
-                            MomentTile(aspect: hero?.picture.aspect,
-                                       title: library.timeLabel(ids[0]), count: ids.count,
-                                       edited: hero?.isEdited == true) {
-                                KeeperImage(picture: hero?.picture)
-                            }
+                        if selecting {
+                            Button { toggle(ids) } label: { tile(ids) }
+                                .buttonStyle(.plain)
+                                .overlay(alignment: .topLeading) {
+                                    let count = ids.filter(selected.contains).count
+                                    SelectionCircle(state: count > 0 ? .selected : .unselected, count: count,
+                                                    label: count > 0 ? "Selected" : "Select") { toggle(ids) }
+                                }
+                        } else {
+                            NavigationLink(value: LibraryMomentRef(ids: ids)) { tile(ids) }
+                                .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }
-            .navigationTitle(day.title)
+            .navigationTitle(selecting ? selectionTitle : day.title)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if library.keepers.values.contains(where: \.isInLibrary) {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button(selecting ? "Done" : "Select") {
+                            selecting.toggle()
+                            selected = []
+                        }
+                    }
+                }
+                if selecting {
+                    ToolbarItem(placement: .bottomBar) {
+                        Button(selected.isEmpty ? "Export" : "Export \(selected.count)") {
+                            exporting = ExportRequest(keys: orderedSelection(day), variant: nil)
+                        }
+                        .disabled(selected.isEmpty)
+                    }
+                }
+            }
+            .sheet(item: $exporting) { request in
+                ExportSheet(keys: request.keys, variant: request.variant)
+                    .presentationDetents([.medium, .large])
+            }
+            .onChange(of: exporting == nil) {
+                // Sent off: leave select mode.
+                if exporting != nil { selecting = false; selected = [] }
+            }
         } else {
             ContentUnavailableView("Nothing kept from this day", systemImage: "photo.on.rectangle")
         }
     }
+
+    private func tile(_ ids: [String]) -> some View {
+        let hero = library.keepers[ids[0]]
+        return MomentTile(aspect: hero?.picture.aspect,
+                          title: library.timeLabel(ids[0]), count: ids.count,
+                          edited: hero?.isEdited == true) {
+            KeeperImage(picture: hero?.picture)
+        }
+    }
+
+    private var selectionTitle: String {
+        selected.isEmpty ? "Select moments" : selected.count == 1 ? "1 keeper" : "\(selected.count) keepers"
+    }
+
+    /// Selects the moment's library keepers, or clears them if all were selected.
+    private func toggle(_ ids: [String]) {
+        let keys = ids.filter { library.keepers[$0]?.isInLibrary == true }
+        if keys.allSatisfy(selected.contains) { selected.subtract(keys) } else { selected.formUnion(keys) }
+    }
+
+    private func orderedSelection(_ day: LibraryModel.Day) -> [String] {
+        day.moments.flatMap { $0 }.filter(selected.contains)
+    }
+}
+
+/// Keepers (and, for one, the variant shown) for the export sheet.
+struct ExportRequest: Identifiable {
+    let id = UUID()
+    let keys: [String]
+    let variant: UUID?
 }
 
 // MARK: - Viewer
@@ -229,10 +292,10 @@ struct LibraryViewer: View {
     @State private var editing: LibraryEditRef?
     @State private var confirmRemove: String?
     @State private var confirmDelete: String?
-    /// Export under way or just done, shown over the photo.
-    @State private var exportStatus: String?
-    @State private var exporting = false
-    @State private var sharing: SharedExport?
+    @State private var exporting: ExportRequest?
+    /// Select mode: frames picked in the strip, to export together.
+    @State private var selecting = false
+    @State private var selected: Set<String> = []
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -242,7 +305,14 @@ struct LibraryViewer: View {
             if let shown, let keeper = library.keepers[shown] {
                 LibraryPane(keeper: keeper) { step($0, in: frames, from: shown) }
                 if frames.count > 1 {
-                    FrameStrip(ids: frames, current: shown, select: { current = $0 },
+                    FrameStrip(ids: frames, current: shown,
+                               selection: { selected.contains($0) ? .selected : .unselected },
+                               select: { id in
+                                   if selecting, library.keepers[id]?.isInLibrary == true {
+                                       if selected.contains(id) { selected.remove(id) } else { selected.insert(id) }
+                                   }
+                                   current = id
+                               },
                                detail: { library.keepers[$0]?.isEdited == true ? ["edited"] : [] }) { id in
                         KeeperImage(picture: library.keepers[id]?.picture)
                             .frame(width: 64, height: 64)
@@ -272,10 +342,17 @@ struct LibraryViewer: View {
                 }
                 .accessibilityHint("Edits the photo, with scopes")
                 Menu {
-                    Button("Export to Photos", systemImage: "photo.badge.plus") { exportToPhotos(shown) }
-                        .disabled(exporting)
-                    Button("Share…", systemImage: "square.and.arrow.up") { share(shown) }
-                        .disabled(exporting)
+                    Button("Export…", systemImage: "square.and.arrow.up") {
+                        if case .library(let picture) = keeper.picture {
+                            exporting = ExportRequest(keys: [shown], variant: picture.variant)
+                        }
+                    }
+                    if frames.count > 1 {
+                        Button("Select…", systemImage: "checkmark.circle") {
+                            selecting = true
+                            selected = [shown]
+                        }
+                    }
                     Button("Delete keeper", systemImage: "trash", role: .destructive) { confirmDelete = shown }
                 } label: {
                     Label("More", systemImage: "ellipsis.circle")
@@ -301,6 +378,23 @@ struct LibraryViewer: View {
                 }
             }
         }
+        .toolbar {
+            if selecting {
+                ToolbarItem(placement: .bottomBar) {
+                    Button("Cancel") { selecting = false; selected = [] }
+                }
+                ToolbarItem(placement: .bottomBar) {
+                    Button(selected.isEmpty ? "Export" : "Export \(selected.count)") {
+                        exporting = ExportRequest(keys: frames.filter(selected.contains), variant: nil)
+                        selecting = false
+                        selected = []
+                    }
+                    .disabled(selected.isEmpty)
+                }
+            }
+        }
+        .toolbarBackground(.black, for: .bottomBar)
+        .toolbarColorScheme(.dark, for: .bottomBar)
         .confirmationDialog("Remove from Keepers?", isPresented: removing, titleVisibility: .visible,
                             presenting: confirmRemove) { id in
             Button("Remove", role: .destructive) {
@@ -322,67 +416,15 @@ struct LibraryViewer: View {
         } message: { _ in
             Text("The original and every version of it leave the Keepers library. Photos you exported stay where they are.")
         }
-        .overlay(alignment: .top) {
-            if let exportStatus {
-                HStack(spacing: 8) {
-                    if exporting { ProgressView().tint(.white) }
-                    Text(exportStatus)
-                }
-                .font(.footnote)
-                .padding(.horizontal, 12).padding(.vertical, 6)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
-                .padding(.top, 8)
-                .onTapGesture { if !exporting { self.exportStatus = nil } }
-            }
-        }
-        .sheet(item: $sharing, onDismiss: { sharing.map { try? FileManager.default.removeItem(at: $0.url.deletingLastPathComponent()) } }) { shared in
-            ShareSheet(url: shared.url) { done in
-                guard done else { return }
-                Task { try? await LibraryExporting.record(shared.key, variant: shared.variant, destination: .share) }
-            }
-            .presentationDetents([.medium, .large])
+        .sheet(item: $exporting) { request in
+            ExportSheet(keys: request.keys, variant: request.variant)
+                .presentationDetents([.medium, .large])
         }
         .fullScreenCover(item: $editing) { ref in
             EditorView(target: ref.target, name: ref.name) { library.model.camera.record($0) }
         }
         // The last photo of the moment went: nothing left to show.
         .onChange(of: frames.isEmpty) { if frames.isEmpty { dismiss() } }
-    }
-
-    private func exportToPhotos(_ id: String) {
-        exporting = true
-        exportStatus = "Exporting to Photos…"
-        Task {
-            do {
-                try await LibraryExporting.toPhotos(id) { fraction in
-                    Task { @MainActor in exportStatus = fraction < 1 ? "Getting the original · \(Int(fraction * 100)) %" : "Exporting…" }
-                }
-                exportStatus = "Exported to Photos"
-                Haptics.success()
-            } catch {
-                exportStatus = "Couldn't export: \(error.localizedDescription)"
-            }
-            exporting = false
-            try? await Task.sleep(for: .seconds(3))
-            if !exporting { exportStatus = nil }
-        }
-    }
-
-    private func share(_ id: String) {
-        exporting = true
-        exportStatus = "Preparing…"
-        Task {
-            do {
-                let r = try await LibraryExporting.render(id) { fraction in
-                    Task { @MainActor in exportStatus = fraction < 1 ? "Getting the original · \(Int(fraction * 100)) %" : "Exporting…" }
-                }
-                exportStatus = nil
-                sharing = SharedExport(url: r.jpeg, key: id, variant: r.variant.id)
-            } catch {
-                exportStatus = "Couldn't export: \(error.localizedDescription)"
-            }
-            exporting = false
-        }
     }
 
     private var deleting: Binding<Bool> {
@@ -410,14 +452,6 @@ struct LibraryViewer: View {
         guard frames.count > 1 else { return time }
         return "\(time) · \((frames.firstIndex(of: shown) ?? 0) + 1) of \(frames.count)"
     }
-}
-
-/// A rendered export waiting in the share sheet.
-private struct SharedExport: Identifiable {
-    let url: URL
-    let key: String
-    let variant: UUID
-    var id: URL { url }
 }
 
 private struct LibraryEditRef: Identifiable {

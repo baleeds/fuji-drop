@@ -785,23 +785,61 @@ extension EditRenderer {
     /// TIFF and GPS metadata, orientation 1. `analysis` and `masks`: as `render` takes them.
     public static func writeHEIC(_ source: Source, settings: EditSettings, analysis: EditAnalysis? = nil,
                                  masks: EditMasks? = nil, to out: URL, quality: Double = 0.9) throws {
-        let image = try render(source, settings: settings, analysis: analysis, masks: masks).settingProperties(RAWRenderer.outputProperties(from: source.url))
-        try? FileManager.default.removeItem(at: out)
-        do {
-            try context.writeHEIF10Representation(
-                of: image, to: out, colorSpace: displayP3,
-                options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): quality])
-        } catch {
-            throw RenderError.cannotWrite("\(out.lastPathComponent): \(error.localizedDescription)")
-        }
+        let image = try render(source, settings: settings, analysis: analysis, masks: masks)
+        try writeExport(image, metadataFrom: source.url, to: out, format: .heic, quality: quality)
     }
 
     /// 8-bit Display P3 JPEG of the full edit, for when Photos won't take HEIC.
     public static func writeJPEG(_ source: Source, settings: EditSettings, analysis: EditAnalysis? = nil,
                                  masks: EditMasks? = nil, to out: URL, quality: Double = 0.92) throws {
         let image = try render(source, settings: settings, analysis: analysis, masks: masks)
-        guard let cg = cgImage(image) else { throw RenderError.cannotWrite(out.lastPathComponent) }
-        try RAWRenderer.writeJPEG(cg, metadataFrom: source.url, to: out, quality: quality)
+        try writeExport(image, metadataFrom: source.url, to: out, format: .jpeg, quality: quality)
+    }
+
+    /// Writes a finished image as a file: JPEG as 8-bit Display P3, HEIC as 10-bit, with
+    /// `source`'s metadata (orientation 1; GPS only with `keepLocation`). `longEdge` scales it
+    /// down (Lanczos) to that many pixels on its long side; never up.
+    public static func writeExport(_ image: CIImage, metadataFrom source: URL, to out: URL,
+                                   format: ExportPreset.Format, quality: Double,
+                                   longEdge: Int? = nil, keepLocation: Bool = true) throws {
+        let sized = scaled(image, longEdge: longEdge)
+        var props = RAWRenderer.outputProperties(from: source, keepLocation: keepLocation)
+        if var exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any] {
+            exif[kCGImagePropertyExifPixelXDimension] = Int(sized.extent.width)
+            exif[kCGImagePropertyExifPixelYDimension] = Int(sized.extent.height)
+            props[kCGImagePropertyExifDictionary] = exif
+        }
+        try? FileManager.default.removeItem(at: out)
+        if format == .heic {
+            do {
+                try context.writeHEIF10Representation(
+                    of: sized.settingProperties(props), to: out, colorSpace: displayP3,
+                    options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): quality])
+            } catch {
+                throw RenderError.cannotWrite("\(out.lastPathComponent): \(error.localizedDescription)")
+            }
+        } else {
+            guard let cg = cgImage(sized) else { throw RenderError.cannotWrite(out.lastPathComponent) }
+            try RAWRenderer.writeJPEG(cg, properties: props, to: out, quality: quality)
+        }
+    }
+
+    /// `image` moved to the origin and, if `longEdge` is smaller than its long side, scaled
+    /// down to it (whole pixels).
+    static func scaled(_ image: CIImage, longEdge: Int?) -> CIImage {
+        let e = image.extent
+        let placed = image.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
+        let long = max(e.width, e.height)
+        guard let longEdge, longEdge > 0, CGFloat(longEdge) < long else { return placed }
+        let scale = CGFloat(longEdge) / long
+        let filter = CIFilter(name: "CILanczosScaleTransform")!
+        // Clamped, so the edges don't fade in from transparent.
+        filter.setValue(placed.clampedToExtent(), forKey: kCIInputImageKey)
+        filter.setValue(scale, forKey: kCIInputScaleKey)
+        filter.setValue(1.0, forKey: kCIInputAspectRatioKey)
+        let out = filter.outputImage ?? placed.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let size = CGSize(width: (e.width * scale).rounded(), height: (e.height * scale).rounded())
+        return out.cropped(to: CGRect(origin: .zero, size: size))
     }
 
 }
