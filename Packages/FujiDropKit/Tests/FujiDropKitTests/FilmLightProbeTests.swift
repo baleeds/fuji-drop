@@ -39,7 +39,11 @@ final class FilmLightProbeTests: XCTestCase {
         let mid = Float(stock.header.input.middleGrey)
         let px = EditRenderer.rgbaFloats(light, bounds: e, colorSpace: EditRenderer.linearSRGB)
         let n = Int(e.width) * Int(e.height)
-        let stops = (0..<n).map { i in log2(max(0.2126 * px[i * 4] + 0.7152 * px[i * 4 + 1] + 0.0722 * px[i * 4 + 2], 1e-6) / mid) }
+        let stops: [Float] = (0..<n).map { (i: Int) -> Float in
+            let r: Float = px[i * 4], g: Float = px[i * 4 + 1], b: Float = px[i * 4 + 2]
+            let y: Float = 0.2126 * r + 0.7152 * g + 0.0722 * b
+            return log2(max(y, 1e-6) / mid)
+        }
         let analysis = EditAnalysis.analyze(decoded: light, settings: s)
         let guide = light.applyingFilter("CILinearToSRGBToneCurve")
         var f = Frame(name: name, settings: s, light: light, analysis: analysis,
