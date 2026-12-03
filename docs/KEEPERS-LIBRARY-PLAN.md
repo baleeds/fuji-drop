@@ -1,4 +1,4 @@
-# Keepers owns the library (draft, Dec 3, 2026)
+# Keepers owns the library (draft, Dec 3, 2026; storage reworked Dec 2)
 
 Today a keeper *is* a Photos asset: RAW+JPEG saved as one asset (`PhotoSaver.savePair`), edits
 written back as a Photos edit (`PhotoEditor.commit`: `PHAdjustmentData` plus a full-size render).
@@ -8,19 +8,29 @@ for variants.
 
 This plan moves the library into Keepers:
 
-- Originals and edit recipes live in a **library folder** the owner chooses.
-- When that folder is synced (iCloud Drive, Google Drive, Dropbox…), the **iPhone app and the
-  coming Mac app share one library**.
+- Originals and edit recipes live in a **library store** the owner chooses: a **local folder**,
+  **iCloud**, or **Google Drive**. Keepers talks to iCloud and Google Drive directly, with its
+  own sync engine, not through a synced folder in Files.
+- With iCloud or Google Drive, the **iPhone app and the coming Mac app share one library**.
 - Finished images leave the app only by **exporting**, to Photos or the share sheet, with export
   settings.
 
 ## Decisions so far (from the owner)
 
 - The library lives in Keepers. Photos becomes an export destination, not storage.
-- Originals go in a **folder visible in Files** (option B).
-- **No particular cloud is required.** Any synced folder works, and so does a local one (no
-  sharing). Google Drive is the owner's own setup, so it gets tested first, but Keepers has no
-  Google-specific code.
+- **The owner picks one of three stores per library: Local folder, iCloud or Google Drive.**
+  Everything in a library (originals, records, previews) goes to that one store; there's no
+  splitting originals and records across services. (Dec 2, replacing "any synced folder,
+  no Google-specific code", after the findings below.)
+  - **Local folder:** a folder on this device (On My iPhone, or any folder on the Mac). Not
+    shared between devices.
+  - **iCloud:** CloudKit, in the owner's private database. Counts against their iCloud
+    storage.
+  - **Google Drive:** the Drive API with a Google sign-in. The library is a visible
+    `Keepers Library` folder in My Drive. Counts against their Google storage.
+- Google Drive is the owner's own setup (their iCloud has about 20 GB free, roughly 580
+  keepers at ~34 MB each), so it gets built and proven first.
+- A library can be **moved** between the three stores later.
 - **Previews and edit recipes are always on the device** and included in the device's backup.
   Originals can be off the device, or missing, and the Library still works. It just shows
   that state.
@@ -33,6 +43,23 @@ This plan moves the library into Keepers:
 - Existing keepers are migrated from Photos.
 - The editor and Library load from files instead of `PHAsset`.
 
+## Findings that changed the plan (Dec 2, owner's work iPhone)
+
+- **Google Drive through Files doesn't work for this.** Files couldn't open Drive at all at
+  first ("Content Unavailable"). Once Drive listed in Files, it was still **greyed out in the
+  folder picker** (`UIDocumentPickerViewController(forOpeningContentTypes: [.folder])`), in
+  both the spike and Keepers. The Drive app seems to let other apps open single files but not
+  folders. The owner's other app that syncs to Drive "basically never fails"; it presumably
+  uses the Drive API, which is what the Google Drive store now does.
+- **iCloud Drive through Files is slow for many small files.** "Make 2,000 .keepers folders"
+  (about 6,000 items) took a very long time to upload, and a 34 MB original queued behind them.
+  A library of one folder plus two or three files per keeper would sync this slowly on a new
+  device or after a move. CloudKit batches records instead (hundreds per request).
+- **Storage:** the owner has ~20 GB of iCloud left. Each keeper costs about 34.4 MB
+  (RAF + preview), so the store has to be a choice, with clear "store is full" handling.
+- The work phone has a device-management profile. Nothing in its restrictions blocks Files or
+  the Drive app, so it wasn't the cause above, but managed phones are worth keeping in mind.
+
 ## The shape
 
 ```
@@ -42,9 +69,9 @@ This plan moves the library into Keepers:
 │  index, previews, thumbnails │                   │  index, larger previews      │
 │  analysis, pending writes    │                   │  analysis, pending writes    │
 └──────────────┬───────────────┘                   └───────────────┬──────────────┘
-               │  coordinated read/write (security-scoped bookmark) │
+               │   sync engine: outbox, change feed, merge by Stamp  │
                ▼                                                   ▼
-┌──────────────── Library folder: the truth (iCloud / Drive / Dropbox / local) ────┐
+┌──────── Library store: the truth (Local folder / iCloud / Google Drive) ─────────┐
 │ Keepers Library/2026/2026-12-03/                                                 │
 │   DSCF1234.RAF                       original, never rewritten                   │
 │   DSCF1234.keepers/                                                              │
@@ -62,38 +89,48 @@ This plan moves the library into Keepers:
 
 Rules:
 
-1. **The folder is the truth, and each device's catalog is a cache.** The catalog makes the
-   app fast and lets it work offline. It's rebuilt from the folder on first run, on a new
+The diagram shows the local folder layout. iCloud and Google Drive hold the same things in
+their own shape (see Technical › Stores).
+
+1. **The store is the truth, and each device's catalog is a cache.** The catalog makes the
+   app fast and lets it work offline. It's rebuilt from the store on first run, on a new
    device, and on a second device. Edits land in the local catalog first, then go to the
-   folder.
+   store.
 2. **The Library never needs the original to *show* anything.** The local catalog holds
-   previews, and the folder holds a shared preview of the main variant, so a new device can
+   previews, and the store holds a shared preview of the main variant, so a new device can
    browse at once without downloading any RAWs. Originals are only needed to edit at full
    quality and to export at full size.
 3. **Originals are never rewritten.** Edits change small JSON files only, so a cloud folder
    stores one copy of each original forever.
-4. **Files are small and separate so syncs rarely collide.** One file per variant. Two
-   devices only conflict when both change the *same* variant, and then the newest change wins.
+4. **Merging is per variant.** Every variant carries its own `Stamp`. Two devices only
+   conflict when both change the *same* variant, and then the newest change wins. The sync
+   engine merges; no store is trusted to resolve conflicts on its own.
 5. **Recipes, not pixels or masks.** A recipe stores settings. Each device rebuilds masks and
    analysis itself from the original, so nothing generated by one device is trusted by
    another.
 
 ## UX (iPhone; the Mac gets its own UI on the same model)
 
-### First run and the library folder
+### First run and the library store
 
 A setup sheet asks **Where should your library live?**
 
-- **iCloud Drive** (suggested for iPhone + Mac): syncs with the Mac app, with nothing to
-  install.
-- **Another cloud folder…** opens the folder picker: Google Drive, Dropbox, OneDrive. These
-  sync with the Mac app if that service is on the Mac too.
-- **On this iPhone**: no sharing, and the folder's only backup is the phone's backup.
+- **iCloud**: shares with the Mac app signed in to the same Apple Account. Nothing to sign
+  in to. Shows the iCloud space left ("About 580 keepers fit in your 20 GB free").
+- **Google Drive**: **Sign in with Google**, then shares with the Mac app signed in to the same
+  Google account. The library appears in My Drive as `Keepers Library`. Shows the Drive space
+  left.
+- **On this iPhone** (Local folder): no sharing, and its only backup is the phone's backup.
 
-Each option has one line on backup and phone space. Settings › Library shows the folder and
-offers **Move library…** and **Open existing library…** (pick a folder that already has
-Keepers in it, such as from the Mac or an old phone). The Mac app has the same choices,
-with a Finder folder picker.
+Each option has one line on backup and phone space. Settings › Library shows the store and
+account and offers **Move library…** (to another store, with progress, resumable) and
+**Open existing library…** (a Google account or iCloud that already has one, or a folder with
+Keepers in it from the Mac or an old phone). The Mac app has the same choices, with a Finder
+folder picker for Local folder.
+
+**Store full:** new keeps still go into staging on the device and count as kept. A Library
+banner reads "Google Drive is full · 12 originals waiting" with **Manage storage** (the
+service's own page) and **Move library…**.
 
 ### Keeping (the old "Save")
 
@@ -101,7 +138,7 @@ with a Finder folder picker.
   saving to Photos. Photos access is no longer needed to keep anything. It's asked for on the
   first export to Photos.
 - The SaveBar reads "Keeping 4 of 12". When a photo's original is still uploading, it counts as
-  kept: it's safe on the device in staging (see Technical) until the folder confirms the upload.
+  kept: it's safe on the device in staging (see Technical) until the store confirms the upload.
 - **Kept anywhere counts.** Plug the same card into the Mac after culling on the iPhone, and
   the frames already kept show as kept, with the same moments. Kept is matched by `Shot.key`
   (name + size), which is the same on every device.
@@ -116,7 +153,7 @@ Mostly unchanged: days → moments → viewer, with the edited look shown. New t
   Mac, edits, new variants). This happens quietly, with no banner.
 - **Variant strip** under the photo in the viewer, shown only when a keeper has 2 or more
   variants. Tap to switch, long-press to rename, delete or **Make main**. The main variant is
-  the one shown in the feeds, and its preview is the shared one in the folder.
+  the one shown in the feeds, and its preview is the shared one in the store.
 - **Status dot** per variant: none = never exported, ✓ = exported (from any device),
   ● = changed since its last export.
 - **Original status** appears in the viewer's info line, never as a badge in the feeds unless
@@ -129,7 +166,7 @@ Mostly unchanged: days → moments → viewer, with the edited look shown. New t
 | Waiting to upload | ↑ in info line; Library header "3 originals waiting to upload" | everything (staging copy is used) |
 | Not arrived yet (sidecar synced, original still on its way from the other device) | ☁︎ with "Uploading from another device" | view and preview-size export |
 | Missing (file gone or renamed) | ⚠︎ on tile and viewer: "Original missing" | view, export up to preview size, **edit on the preview** (banner: "Editing the preview, export limited to 1920 px"), **Find original…** (pick the file, relinks) |
-| Folder unavailable (signed out, bookmark broken, offline and not cached) | one Library-wide banner with **Reconnect** | browsing, preview-size export |
+| Store unavailable (signed out, token expired, bookmark broken, offline and not cached) | one Library-wide banner with **Reconnect** / **Sign in again** | browsing, preview-size export |
 
 ### Editing, drafts and variants
 
@@ -171,7 +208,7 @@ Mostly unchanged: days → moments → viewer, with the edited look shown. New t
 
 ### Removing
 
-- **Delete keeper** removes the original and its `.keepers` folder from the library folder, so
+- **Delete keeper** removes the original and its records from the store, so
   it's gone on every device. It also removes local previews. Exports already in Photos or
   Google Photos aren't touched.
 - *Open:* is the provider's trash enough, or do we want a Keepers "Recently deleted"
@@ -183,12 +220,13 @@ Mostly unchanged: days → moments → viewer, with the edited look shown. New t
 
 | What | Where | Backup / sync |
 |---|---|---|
-| Originals | library folder | the folder's provider |
-| `item.json`, `variant-*.json`, `preview.heic` | library folder, `<name>.keepers/` | the folder's provider (shared between devices) |
+| Originals | the store | the store (iCloud, Google Drive) or the device backup (Local folder) |
+| Item and variant records, `preview.heic` | the store (shape per store, below) | as above, shared between devices |
 | Local index + copies of the records | `Application Support/Library/` | device backup |
 | Local previews (base + each variant) | `Application Support/Library/Previews/` | device backup (~1 GB per 1,000 keepers) |
 | Thumbnails, analysis, masks | `Caches/Library/` | excluded; regenerated per device |
-| Pending writes (records not yet in the folder) | `Application Support/Library/Outbox/` | device backup |
+| Pending writes (records not yet in the store) | `Application Support/Library/Outbox/` | device backup |
+| Sync state (CloudKit engine state, Drive page token and file IDs) | `Application Support/Library/Sync/` | device backup |
 | Staging (new originals until uploaded) | `Application Support/Library/Staging/` | excluded (`isExcludedFromBackup`) |
 
 The existing caches (`RawCache`, `PreviewCache`, `MergeCache`) stay as they are: Caches,
@@ -236,59 +274,108 @@ struct ExportRecord: Codable {
 `DeviceID` is a UUID made on first launch, with a display name ("iPhone", "MacBook") for the
 "Changed on…" bar. These records replace `saved.v1`, `savedFormats` and `keepers.v1`.
 
-### Sync
+### Sync engine
 
-There's no sync server. The folder's provider moves the files; Keepers reconciles.
+There's no Keepers server. One engine in `FujiDropKit` does the bookkeeping, and a **store**
+protocol does the moving. Each store implements the same small interface:
 
-- **Write:** save the record to the local catalog and the Outbox, then do a coordinated
-  write into the folder (write to a temporary file, then replace, so the other device never
-  reads half a file). The Outbox entry is cleared once the write succeeds. Offline, or with
-  the folder unavailable, the Outbox drains later.
-- **Read and reconcile:** when the app launches, comes to the foreground, and (on the Mac) when
-  the folder changes:
-  - List the `.keepers` folders and compare each JSON's modification date with the catalog's.
-  - Parse only the files that changed.
-  - Newer `Stamp` wins. A variant marked deleted removes it locally.
-  - Changed variants re-render their local previews in the background.
+```swift
+protocol LibraryStore {
+    /// Changes since `token`, and a new token: records written, records deleted.
+    func changes(since token: SyncToken?) async throws -> (StoreChanges, SyncToken)
+    func write(_ records: [StoreRecord]) async throws -> [WriteResult]   // batched
+    func delete(_ ids: [RecordID]) async throws
+    /// Originals are written once and never changed. The store moves the bytes; this
+    /// returns once the transfer is handed off, and `originalStatus` reports when it lands.
+    func putOriginal(_ file: URL, for key: String) async throws
+    func originalStatus(for key: String) async -> OriginalStatus
+    func fetchOriginal(for key: String, progress: (Double) -> Void) async throws -> URL
+    func space() async throws -> StoreSpace?                 // used / limit, when known
+}
+```
 
-  Watching for changes: `NSMetadataQuery` for iCloud Drive and `NSFilePresenter` elsewhere,
-  falling back to a rescan when the app comes to the foreground (listing a few thousand small
-  folders: measure it).
-- **Conflict copies:** Google Drive and Dropbox write `variant-7F3A… (1).json` or
-  `… (conflicted copy).json`; iCloud keeps them as `NSFileVersion` conflicts. Keepers reads
-  them, keeps the newest `Stamp`, deletes the copies and marks the iCloud versions resolved.
-  The owner never sees them.
-- **Order of arrival:** a record can sync before its original (a small file versus 34 MB).
-  That's the "Not arrived yet" state. When the original appears, the variant renders.
-- **Previews in the folder:** only the device that changes the main variant writes
-  `preview.heic`, at the next quiet moment. If two devices race, the newer one simply wins.
-- **Locking:** none, since it's one person on two devices. If simultaneous editing turns out to
-  happen, the "Changed on…" bar covers it.
-- **The same frame kept on both devices** before either has synced: both write `DSCF1234.RAF`
-  and `item.json`, and the provider makes a conflict copy (`DSCF1234 (1).RAF`). Keepers keeps
-  one original when the sizes match and the key is the same, deletes the copy, and merges the
-  records by key: variants from both survive, since their IDs differ. Keeping is idempotent:
-  a key that already has an `item.json` in the folder is adopted, not written again.
+- **Write:** save the record to the local catalog and the Outbox. The engine drains the Outbox
+  in batches; an entry is cleared once the store confirms it. Offline, signed out or full,
+  the Outbox waits.
+- **Read:** on launch, on foreground, on a push (CloudKit) and every so often while open, ask
+  the store for changes since the saved token. Apply them to the catalog: newer `Stamp` wins
+  per variant, a variant marked deleted removes it locally, changed variants re-render their
+  local previews in the background.
+- **Conflicts:** the engine always merges a record it's about to overwrite with the store's
+  current copy (by variant, by `Stamp`), so two devices adding different variants to one
+  keeper both survive. How each store detects "changed since I read it" is below.
+- **Order of arrival:** a record can arrive before its original. That's the "Not arrived yet"
+  state. When the original lands, the variant renders.
+- **Previews in the store:** only the device that changes the main variant writes the
+  shared `preview.heic`, at the next quiet moment. If two devices race, the newer one wins.
+- **The same frame kept on both devices** before either has synced: records merge by key and
+  variants from both survive, since their IDs differ. Originals are matched by key (name +
+  size) and only one is kept. Keeping is idempotent: a key the store already has is adopted.
+- **Staging:** a new keep is written to `Staging` first, and the staged copy is deleted once the
+  store reports the original stored. For Local folder that's immediate.
 
-### The library folder
+### Stores
 
-- Picked with the folder picker (`UIDocumentPickerViewController` on iPhone, `NSOpenPanel` on
-  Mac) and stored as a security-scoped bookmark. All reads and writes go through
-  `NSFileCoordinator`. For a file that isn't downloaded, a coordinated read makes the provider
-  fetch it. `LocalFiles` already handles iCloud placeholders and download status for phone
-  imports, so we'll reuse that.
-- **On-demand originals:** through Files, iCloud Drive and Google Drive (including Drive for
-  desktop on the Mac, which uses the same File Provider system) download the whole file when
-  it's read. That isn't byte-range streaming, but it's enough here, because only editing and
-  full-size export need the original. For iCloud we can also evict files
-  (`evictUbiquitousItem`), so Settings can offer "Remove downloaded originals". Third-party
-  providers manage their own caches.
-- **Real streaming** would need each service's own API (Drive REST, Google sign-in, OAuth).
-  It isn't planned, because it would make one service special.
-- **Staging:** a new keep is written to Staging first, then copied into the folder. The staged
-  copy is deleted once the provider reports the file uploaded (`ubiquitousItemIsUploaded`, if
-  the provider sets it — spike), or after N days if it never reports. In a local folder it's
-  deleted straight away.
+**Local folder** (On My iPhone; any folder on the Mac)
+
+- The layout in the diagram: `<name>.keepers/` beside each original, with `item.json`,
+  `variant-*.json` and `preview.heic`. Picked with the folder picker (`NSOpenPanel` on the
+  Mac), kept as a security-scoped bookmark, read and written with `NSFileCoordinator`, writes
+  as temporary file + replace.
+- Changes: no feed. The catalog compares modification dates on launch and foreground, and uses
+  `NSFilePresenter` on the Mac. Only one device uses it, so conflicts don't arise.
+- Nothing to upload. If the owner points it at a folder that some other app syncs, it works as
+  a folder, but sharing isn't supported (the Dec 2 findings are why).
+
+**iCloud** (CloudKit, private database, one custom zone `Library`, `CKSyncEngine`)
+
+- Record types: `Item` (the `LibraryItem` fields, plus the original and `preview.heic` as
+  `CKAsset`s) and `Variant` (a reference to its `Item`, settings as JSON). One CloudKit record
+  per variant keeps the per-variant merge natural.
+- `CKSyncEngine` schedules sends and fetches, batches them, retries, receives pushes, and
+  keeps its own state, which the engine saves in `Sync/`. Keepers handles what it reports
+  back: `serverRecordChanged` (merge and resend), `quotaExceeded` (store full),
+  `zoneNotFound` / account changes (reconnect).
+- Originals upload through iOS's CloudKit daemon, so they continue after Keepers is
+  suspended. Force-quitting stops them until next launch.
+- Same container on the Mac (`iCloud.<prefix>.fujidrop`, same team), so both apps share it with
+  no setup. The data isn't visible in Files or Finder: getting files out is Export.
+- Needs the iCloud capability and a CloudKit schema deployed to production before release.
+
+**Google Drive** (Drive API v3, `drive.file` scope)
+
+- **Sign-in:** OAuth with PKCE through `ASWebAuthenticationSession` (or Google's sign-in
+  library), refresh token in the Keychain. `drive.file` only lets Keepers see files it made
+  (or the owner opened with it), which keeps Google's app review light. The OAuth app must be
+  **published**: in "testing" status, refresh tokens can expire after 7 days (spike 8 checks).
+- **Layout in My Drive:** `Keepers Library/` with `Originals/` (the RAF/DNG files, flat,
+  `appProperties.key` = `Shot.key`), `Records/` (one JSON per keeper holding the item and all
+  its variants: a few thousand small files, not three per keeper), `Previews/`, and
+  `snapshot.json`. The owner can see and download originals in Drive. Files added to the folder
+  by hand aren't seen (`drive.file`).
+- **Changes:** the Drive change feed (`changes.list` with a saved page token) returns only what
+  changed, so a launch doesn't list the library. A **new device** downloads `snapshot.json`
+  (every record in one file, rewritten by whichever device has been quiet for a while, with the
+  page token it was made at), then applies changes since. That avoids downloading thousands of
+  record files one by one.
+- **Conflicts:** Drive has no reliable compare-and-swap on writes. Before rewriting a record,
+  the engine checks the file's `headRevisionId` against the one it last read; if it moved, it
+  downloads, merges and writes. A race in the gap is caught by the next change-feed pass (the
+  other device's change shows up and is merged back). Drive keeps revisions, so nothing is lost
+  outright. Spike 8 measures how often this matters.
+- **Originals:** Keepers manages these uploads. A resumable upload session is started with
+  Google, the bytes go through a background `URLSession` (so they continue while Keepers is
+  suspended, and iOS relaunches it in the background when they finish), and the session URI is
+  saved. After a failure, a quit or a reboot, Keepers asks Google how much arrived and sends the
+  rest from the staged file. Session URIs last about a week. Force-quitting stops transfers
+  until next launch.
+- **Downloads:** `files.get?alt=media`, with HTTP range requests available, so an original
+  can be fetched with real progress (and resumed).
+- **Rate limits:** batched writes, 4 in flight, exponential backoff on 403/429.
+
+**Moving a library** between stores copies every original and record through the engine
+(new store's `putOriginal` and `write`), resumable, with the old store left untouched until the
+owner deletes it.
 
 ### One engine on iPhone and Mac
 
@@ -302,8 +389,10 @@ the current save. So:
 
 - **Shared, in `FujiDropKit`, with no UIKit (images as `CGImage`):**
   - **Library:**
-    - `KeepersLibrary`: catalog, index, records, reconcile, conflict copies.
-    - `LibraryFolder`: bookmark, coordinated I/O, original status, staging.
+    - `KeepersLibrary`: catalog, index, records, the sync engine (outbox, change
+      feed, merge), staging.
+    - `LibraryStore` and its three stores: `FolderStore`, `CloudKitStore`, `DriveStore`
+      (Drive sign-in, REST calls, background uploads). All three build for iOS and macOS.
   - **Import:**
     - `CameraSession`: ImageCaptureCore exists on macOS, so lift its `#if os(iOS)` (spike 7).
     - The camera, card and folder sources behind one shot-source type (`LocalFiles` already
@@ -315,8 +404,9 @@ the current save. So:
     - The variant preview renderer.
     - `Exporter`: render at a size and format, write files.
 
-  All of it is testable with `swift test` on the Mac, including a reconcile test with two
-  simulated devices writing one folder.
+  All of it is testable with `swift test` on the Mac, including merge tests with two
+  simulated devices against an in-memory store. Each real store gets a small integration
+  test run by hand.
 - **Per app:** UI, platform image wrappers, folder picking, the share sheet, Settings storage,
   haptics. Export to Photos also lives here: PhotoKit exists on macOS too, so `PhotoSaver`
   could drop its `#if os(iOS)` when the Mac wants it.
@@ -338,7 +428,7 @@ the current save. So:
 
 - `SaveQueue.save`: the RAF/DNG/merge branches stay. `PhotoSaver.savePair` becomes
   `library.keep(original:, keptRAF:, previewJPEG:)`. The "Also keep RAF files" copy into
-  `Documents/RAF` becomes `Original.keptRAF` in the folder.
+  `Documents/RAF` becomes `Original.keptRAF` in the store.
 - `PhotoEditor.Session` is replaced by an edit source made of the original's URL, or the base
   preview when the original is missing, plus the variant's `EditSettings`.
   `EditorModel.save/revert` (around lines 852–899) write the variant and re-render previews,
@@ -352,24 +442,25 @@ the current save. So:
 ### Migration from Photos (iPhone)
 
 - When the update first launches, a Library banner reads **"Move your library into Keepers"**.
-  It opens the folder setup, then runs in the background, can be resumed, and shows progress.
+  It opens the library setup, then runs in the background, can be resumed, and shows progress.
 - For each asset in `saved.v1`:
   1. Copy the RAW resource out (as `PhotoEditor.open` does, with network allowed for iCloud
-     Photos' optimized storage) into the folder.
+     Photos' optimized storage) into the store.
   2. Read our adjustment data and make it variant "Edit". With no edit, the variant is plain
      Auto.
-  3. Render the previews, and write the records and the folder preview.
+  3. Render the previews, and write the records and the shared preview.
   4. Add an `ExportRecord(.photos(assetID))` for this device with the current hash, so the
      photo already in Photos counts as exported, not ● (changed since export).
 - Photos is left untouched. An Apple Photos edit on top of ours (`hasOtherEdit`) is skipped and
   logged. A keeper without a RAW in Photos imports its JPEG as the original.
 - Migration ships **with** the switch, so the Library never has to read from two sources.
-  Once it's done, a Mac pointed at the same folder sees the whole library.
+  Once it's done, a Mac signed in to the same iCloud or Google Drive sees the whole library.
 
 ## Spikes before building
 
-Spikes 1, 2 and 6 run from the X-T1 Spike app's **6. Library folder** section (no camera
-needed) with `tools/folder-probe/mac-probe.sh` on the Mac; see the README.
+Spikes 1, 2 and 6 ran from the X-T1 Spike app's **6. Library folder** section (see the
+Dec 2 findings: they're what moved the plan to direct stores). Spike 8 runs from its
+**7. Google Drive direct** section. See the README for both. No camera needed.
 
 1. **Folders through Files**, with Google Drive and iCloud Drive, on iPhone and Mac:
    - Pick a folder and keep the bookmark across launches and reboots.
@@ -395,28 +486,47 @@ needed) with `tools/folder-probe/mac-probe.sh` on the Mac; see the README.
      macOS?
    - Do the PTP pass-through checks behave as on the phone?
    - Does the card reader path work through `LocalFiles`?
+8. **Google Drive direct**, on the owner's work iPhone (spike app section 7):
+   - Sign in with an iOS OAuth client and `drive.file`. Does the refresh token survive more
+     than 7 days while the OAuth app is in testing?
+   - Upload a 34 MB original through a background `URLSession`: does it finish with the app
+     in the background or the phone locked? How long?
+   - Cancel partway, and force-quit once: does resuming from Google's reported offset work?
+   - Write 1,000 small records 4 at a time: time per record, any rate-limit refusals. List
+     them: how long?
+   - Change feed: how quickly do changes show, and what does a check cost?
+   - Download an original: speed.
+   - Later, with the Mac app: the same on macOS, and two devices racing on one record.
+9. **CloudKit**, once the iCloud capability is set up: `CKSyncEngine` with 2,000 `Item` and
+   `Variant` records and a few 34 MB assets. Upload time, behaviour in the background and
+   after force-quit, fetch on a second device, `quotaExceeded` handling.
 
 ## Order
 
-1. Spikes 1, 2 and 6. Spikes 3 and 7 can run on the Mac at any point.
-2. In `FujiDropKit`: `KeepersLibrary`, `LibraryFolder` and records, with reconcile and
-   conflict handling tested on the Mac. In parallel, on its own branch: extract the culling
-   model and keep queue from `ImportModel`/`SaveQueue` into the kit, with no behaviour
+1. Spike 8 (Google Drive direct). Spikes 3 and 7 can run on the Mac at any point; spike 9
+   (CloudKit) before the iCloud store is built.
+2. In `FujiDropKit`: `KeepersLibrary`, records, the sync engine and `LibraryStore`, with an
+   in-memory store for tests, then `FolderStore`. In parallel, on its own branch: extract the
+   culling model and keep queue from `ImportModel`/`SaveQueue` into the kit, with no behaviour
    change.
-3. iPhone: keep new frames into the library, migration, Library and editor reading files,
+3. `DriveStore`: sign-in, background original uploads, records, change feed, snapshot.
+4. iPhone: keep new frames into the library, migration, Library and editor reading files,
    autosave of one variant. Export to Photos and Share at a fixed preset so nothing regresses.
-4. Export sheet: sizes, formats, RAW, location, batch, export records and ● dots.
-5. Variants: duplicate, strip, rename, main, the "Changed on…" bar.
-6. Original states: missing, relink, preview editing, folder reconnect, open an existing
-   library, staging cleanup.
-7. The Mac app on the shared engine: library, editor, import and culling. Its UI is a
+5. `CloudKitStore`, and Move library.
+6. Export sheet: sizes, formats, RAW, location, batch, export records and ● dots.
+7. Variants: duplicate, strip, rename, main, the "Changed on…" bar.
+8. Original states: missing, relink, preview editing, store reconnect and full, open an
+   existing library, staging cleanup.
+9. The Mac app on the shared engine: library, editor, import and culling. Its UI is a
    separate plan.
 
 ## Open questions for the owner
 
-- Delete: is the provider's trash enough, or do we want a Keepers "Recently deleted"?
+- Delete: is the store's own trash enough (Drive has one; CloudKit doesn't), or do we want a
+  Keepers "Recently deleted"?
 - Re-export to Photos: should the default be **Add as new** or **Replace**?
-- Should the folder be organised by year/day (proposed) or flat?
+- Local folder: organised by year/day (proposed) or flat? (Google Drive's `Originals/` is flat;
+  Keepers finds files by ID, and the owner browses in the app.)
 - Keep the camera's in-camera JPEG as well? (Today's saves render their own JPEG from the RAF.
   The plan keeps only the RAW and regenerates everything else.)
 - Merges: keep only the merged DNG (proposed), or also the source frames?

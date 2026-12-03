@@ -5,10 +5,11 @@ import SwiftUI
 struct SpikeView: View {
     @StateObject private var model = SpikeModel()
     @StateObject private var folder = FolderProbe()
+    @StateObject private var drive = DriveProbe.shared
 
     var body: some View {
         NavigationStack {
-            SpikeContent(model: model, camera: model.camera, folder: folder)
+            SpikeContent(model: model, camera: model.camera, folder: folder, drive: drive)
                 .navigationTitle("X-T1 Spike")
         }
     }
@@ -19,6 +20,7 @@ private struct SpikeContent: View {
     @ObservedObject var model: SpikeModel
     @ObservedObject var camera: CameraSession
     let folder: FolderProbe
+    let drive: DriveProbe
     @State private var zoomed: SpikeModel.Thumb?
     @State private var comparing: RAWProbe.Comparison?
     @State private var confirmSetClock = false
@@ -33,6 +35,7 @@ private struct SpikeContent: View {
             clockSection
             rawSection
             FolderProbeSection(probe: folder)
+            DriveProbeSection(probe: drive)
             reportSection
             logSection
         }
@@ -228,7 +231,7 @@ private struct SpikeContent: View {
         }
     }
 
-    private var fullReport: String { model.report + "\n\n" + folder.report }
+    private var fullReport: String { model.report + "\n\n" + folder.report + "\n\n" + drive.report }
 
     private var phaseText: String {
         switch camera.phase {

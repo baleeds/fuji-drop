@@ -84,6 +84,22 @@ FUJIDROP_SAMPLES=1 swift test --filter 'FilmPathProbeTests|FilmLightProbeTests|S
      - *Make 2,000 .keepers folders*, let them sync, then *Time listing them*.
      - Quit and relaunch (and reboot once): the folder should come back by itself. Try airplane
        mode once.
+   - **7. Google Drive direct** (no camera needed): checks Keepers can use Google Drive through
+     its API instead of Files ([docs/KEEPERS-LIBRARY-PLAN.md](docs/KEEPERS-LIBRARY-PLAN.md),
+     spike 8). Everything goes in a `Keepers Probe` folder in My Drive.
+     - One-time setup at console.cloud.google.com: make a project, enable the **Google Drive
+       API**, set up the OAuth consent screen (External, add yourself as a test user, add the
+       `drive.file` scope), then create an **OAuth client ID** of type **iOS** with bundle ID
+       `<your prefix>.fujidrop.spike` (`com.example.fujidrop.spike` with the default prefix).
+       Paste the client ID into the section and sign in.
+     - *Upload a 34 MB original*, then leave the app and lock the phone. The log says when it
+       finished and whether the app was in the background.
+     - *Cancel transfer* partway, then *Resume*. Once, force-quit mid-upload, reopen, *Resume*.
+     - *Write 1,000 small records*, then *Time listing records*.
+     - *Mark change feed*, *Write 100 small records*, *Check for changes*.
+     - *Download newest original*.
+     - Open the app again after 8 days: if the token refresh fails, the OAuth app has to be
+       published rather than left in testing.
 5. Tap **Copy report** and paste it back into the Claude Code session.
 
 If check 1 fails outright, the fallback is an SD card reader through the Files picker; the rest
