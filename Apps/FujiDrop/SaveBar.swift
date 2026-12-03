@@ -19,21 +19,13 @@ struct SaveBar: View {
 
     var body: some View {
         if let p = saves.progress {
-            HStack(spacing: 12) {
+            BottomBar(title: title(p)) {
                 thumbnail(p)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title(p)).font(.subheadline.weight(.semibold))
-                    detail(p)
-                }
-                Spacer(minLength: 0)
+            } detail: {
+                detail(p)
+            } actions: {
                 actions(p)
             }
-            .padding(10)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-            .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
-            .padding(.horizontal, 8)
-            .padding(.bottom, 4)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
             .animation(.default, value: p)
             .onChange(of: p.done) { old, new in
                 if new < old || new == 0 { runStarted = Date() }
@@ -52,18 +44,13 @@ struct SaveBar: View {
         }
     }
 
-    private func thumbnail(_ p: KeepQueue.Progress) -> some View {
-        let (symbol, color) = icon(p.phase)
-        return Group {
-            if let image = p.current {
-                Image(uiImage: UIImage(cgImage: image)).resizable().scaledToFill()
-            } else {
-                Image(systemName: symbol).font(.title3).foregroundStyle(color)
-            }
+    @ViewBuilder private func thumbnail(_ p: KeepQueue.Progress) -> some View {
+        if let image = p.current {
+            Image(uiImage: UIImage(cgImage: image)).resizable().scaledToFill()
+        } else {
+            let (symbol, color) = icon(p.phase)
+            Image(systemName: symbol).font(.title3).foregroundStyle(color)
         }
-        .frame(width: 40, height: 40)
-        .background(Color(white: 0.12))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 
     private func title(_ p: KeepQueue.Progress) -> String {
@@ -133,5 +120,35 @@ struct SaveBar: View {
         case .partial, .blocked: return ("exclamationmark.triangle.fill", .orange)
         case .stopped: return ("stop.circle", .secondary)
         }
+    }
+}
+
+/// The bar at the bottom of every screen while work runs in the background (saving, keeping,
+/// exporting): a 40 pt thumbnail, a title over its detail, and actions on the right.
+struct BottomBar<Thumbnail: View, Detail: View, Actions: View>: View {
+    let title: String
+    @ViewBuilder let thumbnail: () -> Thumbnail
+    @ViewBuilder let detail: () -> Detail
+    @ViewBuilder let actions: () -> Actions
+
+    var body: some View {
+        HStack(spacing: 12) {
+            thumbnail()
+                .frame(width: 40, height: 40)
+                .background(Color(white: 0.12))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.subheadline.weight(.semibold))
+                detail()
+            }
+            Spacer(minLength: 0)
+            actions()
+        }
+        .padding(10)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
+        .padding(.horizontal, 8)
+        .padding(.bottom, 4)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 }

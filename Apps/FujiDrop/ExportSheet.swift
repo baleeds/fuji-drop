@@ -12,7 +12,7 @@ struct ExportSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var to = LibraryExportQueue.To.lastUsed
     @State private var preset = ExportPreset.lastUsed()
-    @State private var which = Which.main
+    @State private var allVariants = false
     @State private var replace = false
     @State private var showMore = false
     @State private var choices: Choices?
@@ -20,15 +20,12 @@ struct ExportSheet: View {
     init(keys: [String], variant: UUID? = nil) {
         self.keys = keys
         self.variant = variant
-        _which = State(initialValue: variant == nil ? .main : .this)
     }
-
-    enum Which: Hashable { case this, main, all }
 
     /// The jobs for each choice of Which, and the earlier Photos exports from this iPhone.
     struct Choices {
-        var this: [LibraryExportQueue.Job] = []
-        var main: [LibraryExportQueue.Job] = []
+        /// The variant shown (one keeper), or each keeper's main variant.
+        var shown: [LibraryExportQueue.Job] = []
         var all: [LibraryExportQueue.Job] = []
         /// Variant → the Photos asset its last export from this iPhone made.
         var inPhotos: [UUID: String] = [:]
@@ -62,15 +59,11 @@ struct ExportSheet: View {
                 } footer: {
                     Text(rawNote)
                 }
-                if let choices, whichOffered(choices) {
+                if let choices, choices.all.count > choices.shown.count {
                     Section {
-                        Picker("Which", selection: $which) {
-                            if variant != nil {
-                                Text("This variant").tag(Which.this)
-                            } else {
-                                Text("Main variants").tag(Which.main)
-                            }
-                            Text("All variants (\(choices.all.count))").tag(Which.all)
+                        Picker("Which", selection: $allVariants) {
+                            Text(variant != nil ? "This variant" : "Main variants").tag(false)
+                            Text("All variants (\(choices.all.count))").tag(true)
                         }
                     }
                 }
@@ -94,8 +87,9 @@ struct ExportSheet: View {
                     }
                 }
                 if let choices, choices.previewOnly > 0 {
-                    Text(keys.count == 1 ? "The original isn't available, so this exports at preview size (1920 px)."
-                         : "\(choices.previewOnly) without their original export at preview size (1920 px).")
+                    let size = "preview size (\(LibraryKeeping.previewPixels) px)"
+                    Text(keys.count == 1 ? "The original isn't available, so this exports at \(size)."
+                         : "\(choices.previewOnly) without their original export at \(size).")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 if queue.isRunning {
@@ -128,18 +122,9 @@ struct ExportSheet: View {
         return to == .photos ? "Photos gets one RAW+\(format) photo." : "The RAW goes along as a second file."
     }
 
-    private func whichOffered(_ choices: Choices) -> Bool {
-        choices.all.count > (variant != nil ? choices.this.count : choices.main.count)
-    }
-
     private var jobs: [LibraryExportQueue.Job] {
         guard let choices else { return [] }
-        let picked: [LibraryExportQueue.Job]
-        switch which {
-        case .this: picked = choices.this
-        case .main: picked = choices.main
-        case .all: picked = choices.all
-        }
+        let picked = allVariants ? choices.all : choices.shown
         guard to == .photos, replace else { return picked }
         return picked.map { job in
             var job = job
@@ -166,14 +151,9 @@ struct ExportSheet: View {
         for key in keys {
             guard let main = await library.mainVariant(of: key) else { continue }
             let variants = await library.variants(of: key)
-            switch await library.originalStatus(of: key) {
-            case .missing, .notArrivedYet: choices.previewOnly += 1
-            default: break
-            }
-            choices.main.append(.init(key: key, variant: main.id))
-            if let shown, variants.contains(where: { $0.id == shown }) {
-                choices.this.append(.init(key: key, variant: shown))
-            }
+            if await !library.originalStatus(of: key).isAvailable { choices.previewOnly += 1 }
+            let shownID = shown.flatMap { id in variants.contains { $0.id == id } ? id : nil } ?? main.id
+            choices.shown.append(.init(key: key, variant: shownID))
             for v in variants {
                 // The main variant keeps the keeper's name; the others add theirs.
                 choices.all.append(.init(key: key, variant: v.id, suffix: v.id == main.id ? nil : v.name))

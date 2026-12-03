@@ -210,7 +210,7 @@ struct LibraryMomentsFeed: View {
                                 .overlay(alignment: .topLeading) {
                                     let count = ids.filter(selected.contains).count
                                     SelectionCircle(state: count > 0 ? .selected : .unselected, count: count,
-                                                    label: count > 0 ? "Selected" : "Select") { toggle(ids) }
+                                                    label: count > 0 ? "\(count) selected" : "Select") { toggle(ids) }
                                 }
                         } else {
                             NavigationLink(value: LibraryMomentRef(ids: ids)) { tile(ids) }
@@ -239,10 +239,7 @@ struct LibraryMomentsFeed: View {
                     }
                 }
             }
-            .sheet(item: $exporting) { request in
-                ExportSheet(keys: request.keys, variant: request.variant)
-                    .presentationDetents([.medium, .large])
-            }
+            .exportSheet(item: $exporting)
             .onChange(of: exporting == nil) {
                 // Sent off: leave select mode.
                 if exporting != nil { selecting = false; selected = [] }
@@ -283,6 +280,16 @@ struct ExportRequest: Identifiable {
     let id = UUID()
     let keys: [String]
     let variant: UUID?
+}
+
+extension View {
+    /// The export sheet for a request, from the viewer or a selection.
+    func exportSheet(item: Binding<ExportRequest?>) -> some View {
+        sheet(item: item) { request in
+            ExportSheet(keys: request.keys, variant: request.variant)
+                .presentationDetents([.medium, .large])
+        }
+    }
 }
 
 // MARK: - Viewer
@@ -374,10 +381,7 @@ struct LibraryViewer: View {
         .modifier(VariantDialogs(renaming: $renaming, newName: $newName, confirmDelete: $confirmDeleteVariant,
                                  shownVariants: $shownVariants, change: variantChange))
         .modifier(FindOriginal(library: library, findingOriginal: $findingOriginal, cantEdit: $cantEdit))
-        .sheet(item: $exporting) { request in
-            ExportSheet(keys: request.keys, variant: request.variant)
-                .presentationDetents([.medium, .large])
-        }
+        .exportSheet(item: $exporting)
         .fullScreenCover(item: $editing) { ref in
             EditorView(target: ref.target, name: ref.name) { library.model.camera.record($0) }
         }
@@ -390,9 +394,9 @@ struct LibraryViewer: View {
         ToolbarItemGroup(placement: .primaryAction) {
             if let shown, let keeper = library.keepers[shown], keeper.isInLibrary {
                 Button {
-                    switch keeper.originalStatus {
-                    case .missing?, .notArrivedYet?: cantEdit = keeper.id
-                    default:
+                    if keeper.originalStatus?.isAvailable == false {
+                        cantEdit = keeper.id
+                    } else {
                         editing = LibraryEditRef(target: .library(key: keeper.id, variant: shownVariant(of: keeper)?.id),
                                                  name: keeper.name)
                     }
@@ -453,7 +457,7 @@ struct LibraryViewer: View {
                    selection: { selected.contains($0) ? .selected : .unselected },
                    select: { id in
                        if selecting, library.keepers[id]?.isInLibrary == true {
-                           if selected.contains(id) { selected.remove(id) } else { selected.insert(id) }
+                           selected.formSymmetricDifference([id])
                        }
                        current = id
                    },
@@ -611,16 +615,6 @@ private struct FindOriginal: ViewModifier {
     }
 }
 
-extension View {
-    /// `photoCapsule` without its outer padding, for capsules stacked in the viewer.
-    fileprivate func infoCapsule() -> some View {
-        foregroundStyle(.white)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(.black.opacity(0.5), in: Capsule())
-    }
-}
-
 /// A variant to rename or delete.
 private struct VariantAction {
     let key: String
@@ -720,7 +714,7 @@ private struct LibraryPane: View {
     let keeper: LibraryModel.Keeper
     /// The library variant shown (nil: from Photos).
     let variant: LibraryModel.VariantInfo?
-    var findOriginal: () -> Void = {}
+    let findOriginal: () -> Void
     let step: (Int) -> Void
 
     private var picture: KeeperPicture { variant.map { .library($0.picture) } ?? keeper.picture }

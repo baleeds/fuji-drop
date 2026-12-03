@@ -185,8 +185,7 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
             var variants: [VariantInfo] = []
             for variant in await library.variants(of: item.key) {
                 let url = await library.previewURL(for: VariantRef(key: item.key, id: variant.id))
-                let picture = LibraryPicture(key: item.key, variant: variant.id, url: url,
-                                             version: "\(variant.id.uuidString)|\(variant.modified.date.timeIntervalSince1970)")
+                let picture = LibraryPicture(key: item.key, variant: variant, url: url)
                 variants.append(VariantInfo(id: variant.id, name: variant.name, picture: picture, state: variant.exportState,
                                             isMain: variant.id == main.id, isEdited: !variant.isUnedited))
             }
@@ -249,7 +248,7 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
             do {
                 try await library.deleteKeeper(id)
                 model.forgetKeepers([id])
-                AppLibrary.shared.changed()
+                AppLibrary.shared.changed(originals: true)
             } catch {
                 model.camera.record("Library: deleting \(keeper.name) failed: \(error.localizedDescription)")
             }
@@ -286,6 +285,14 @@ struct LibraryPicture {
     /// The local preview (~1920 px); may not be rendered yet.
     let url: URL
     let version: String
+
+    /// `variant`'s preview at `url`, versioned by its last change.
+    init(key: String, variant: Variant, url: URL) {
+        self.key = key
+        self.variant = variant.id
+        self.url = url
+        version = "\(variant.id.uuidString)|\(variant.modified.date.timeIntervalSince1970)"
+    }
 }
 
 extension Variant {

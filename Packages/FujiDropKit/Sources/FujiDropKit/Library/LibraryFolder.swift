@@ -202,6 +202,16 @@ struct LibraryStaging {
 
     func remove(key: String) { try? FileManager.default.removeItem(at: folder(for: key)) }
 
+    /// How many files are staged (without reading each keeper's `.key` and `.item`).
+    func fileCount() -> Int {
+        let fm = FileManager.default
+        guard let dirs = try? fm.contentsOfDirectory(atPath: directory.path) else { return 0 }
+        return dirs.reduce(0) { count, dir in
+            let files = (try? fm.contentsOfDirectory(atPath: directory.appendingPathComponent(dir).path)) ?? []
+            return count + files.filter { !$0.hasPrefix(".") }.count
+        }
+    }
+
     func all() -> [Staged] {
         let fm = FileManager.default
         guard let dirs = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return [] }

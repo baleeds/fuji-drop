@@ -907,8 +907,10 @@ final class EditorModel: ObservableObject {
     private var remoteWatch: AnyCancellable?
 
     private func watchOtherDevices(key: String) {
+        // Only syncs that touched this keeper.
         remoteWatch = AppLibrary.shared.$remoteChanges
             .dropFirst()
+            .filter { $0.keys.contains(key) }
             .sink { [weak self] changes in
                 MainActor.assumeIsolated { self?.otherDevicesChanged(changes, key: key) }
             }
@@ -993,7 +995,7 @@ final class EditorModel: ObservableObject {
 
     private func storePreview(of id: UUID, key: String, library: KeepersLibrary) async {
         guard let image = preview?.cgImage else { return }
-        let data = await Background.decode { () -> Data? in EditorModel.heic(image) }
+        let data = await Background.decode { () -> Data? in LibraryKeeping.heic(image) }
         if let data { try? await library.storePreview(data, for: VariantRef(key: key, id: id)) }
     }
 
@@ -1034,17 +1036,6 @@ final class EditorModel: ObservableObject {
         guard edited else { return }
         await storePreview(of: id, key: key, library: library)
         AppLibrary.shared.changed()
-    }
-
-    nonisolated private static func heic(_ image: CGImage) -> Data? {
-        let data = NSMutableData()
-        for type in [UTType.heic, .jpeg] {
-            guard let dest = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil) else { continue }
-            CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
-            if CGImageDestinationFinalize(dest) { return data as Data }
-            data.length = 0
-        }
-        return nil
     }
 
     /// Renders the full-size photo and saves it as a Photos edit. Returns true when saved.

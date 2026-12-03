@@ -1,6 +1,6 @@
 import FujiDropKit
+import CoreImage
 import Foundation
-import ImageIO
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -44,6 +44,11 @@ final class LibraryExportQueue: ObservableObject {
         var suffix: String?
         /// A Photos asset made by an earlier export on this iPhone, deleted once this one is saved.
         var replacing: String?
+
+        /// The exported file's name: the keeper's, then the suffix.
+        func fileName(_ keeperName: String) -> String {
+            [keeperName, suffix].compactMap { $0 }.joined(separator: " ")
+        }
     }
 
     struct Failure: Equatable {
@@ -73,8 +78,7 @@ final class LibraryExportQueue: ObservableObject {
     }
 
     /// Rendered files waiting for the share sheet or the Files picker.
-    struct Ready: Identifiable {
-        let id = UUID()
+    struct Ready {
         let to: To
         let files: [URL]
         /// What to record once they're shared or saved.
@@ -84,7 +88,9 @@ final class LibraryExportQueue: ObservableObject {
     }
 
     @Published private(set) var progress: Progress?
-    @Published var ready: Ready?
+    /// Files waiting for the share sheet or Files picker, and whether it's showing.
+    @Published private(set) var ready: Ready?
+    @Published var presenting = false
     private var jobs: [Job] = []
     private var preset = ExportPreset.standard
     private var failedJobs: [Job] = []
@@ -127,30 +133,33 @@ final class LibraryExportQueue: ObservableObject {
     }
 
     /// The share sheet or Files picker closed: record what went out, remove the files.
-    func finishReady(_ ready: Ready, completed: Bool) {
-        if completed {
-            Task {
-                for job in ready.exported {
-                    try? await LibraryExporting.record(job.key, variant: job.variant,
-                                                       destination: ready.to.destination, preset: ready.preset)
-                }
+    /// The share sheet or Files picker answered. Shared or saved: record what went out and
+    /// remove the files. Cancelled: the files stay, and the bar offers them again.
+    func finishReady(completed: Bool) {
+        presenting = false
+        guard completed, let ready else { return }
+        Task {
+            for job in ready.exported {
+                try? await LibraryExporting.record(job.key, variant: job.variant,
+                                                   destination: ready.to.destination, preset: ready.preset)
             }
+            AppLibrary.shared.changed()
         }
-        try? FileManager.default.removeItem(at: ready.folder)
-        if self.ready?.id == ready.id { self.ready = nil }
+        discardReady()
         if progress?.phase != .running { progress = nil }
     }
 
     /// Opens the share sheet or Files picker again for the files waiting (it was closed, or
     /// another sheet was open).
     func presentAgain() {
-        guard let r = ready else { return }
-        ready = Ready(to: r.to, files: r.files, exported: r.exported, preset: r.preset, folder: r.folder)
+        if ready != nil { presenting = true }
     }
 
-    private func discardReady() {
+    /// Drops the files waiting (Close on the bar, or a new export).
+    func discardReady() {
         if let ready { try? FileManager.default.removeItem(at: ready.folder) }
         ready = nil
+        presenting = false
     }
 
     // MARK: Work
@@ -164,11 +173,19 @@ final class LibraryExportQueue: ObservableObject {
         var names = Set<String>()
         for job in jobs {
             guard !Task.isCancelled, generation == run else { break }
-            let name = await displayName(job)
-            progress?.current = await picture(job)
+            let library = AppLibrary.shared.library
+            let item = await library?.item(job.key)
+            let variant = await library?.variant(job.variant, of: job.key)
+            let name = job.fileName(item?.name ?? CullingModel.Shot.name(fromKey: job.key))
+            if let library, let variant {
+                let url = await library.previewURL(for: VariantRef(key: job.key, id: job.variant))
+                progress?.current = LibraryPicture(key: job.key, variant: variant, url: url)
+            }
             progress?.status = nil
             do {
-                let made = try await export(job, to: to, preset: preset, into: folder, names: &names)
+                guard let library, let item, let variant, !variant.deleted else { throw LibraryExporting.ExportError.notInLibrary }
+                let made = try await export(job, item: item, variant: variant, library: library, to: to, preset: preset,
+                                            into: folder, base: unique(name, in: &names))
                 guard generation == run else { break }
                 switch to {
                 case .photos:
@@ -186,6 +203,8 @@ final class LibraryExportQueue: ObservableObject {
             }
             progress?.done += 1
         }
+        // Photos exports were recorded as they went: refresh the Library once.
+        if to == .photos { AppLibrary.shared.changed() }
         let current = generation == run
         if current {
             progress?.current = nil
@@ -199,73 +218,53 @@ final class LibraryExportQueue: ObservableObject {
         if !replaced.isEmpty { _ = await PhotoSaver.delete(assetIDs: replaced) }
         if current, !files.isEmpty {
             ready = Ready(to: to, files: files, exported: exported, preset: preset, folder: folder)
+            presenting = true
         } else {
             try? FileManager.default.removeItem(at: folder)
         }
     }
 
-    /// Renders one variant into `folder`; to Photos, saves it there and records it. Returns
-    /// the files made (the picture, then the RAW when included).
-    private func export(_ job: Job, to: To, preset: ExportPreset, into folder: URL,
-                        names: inout Set<String>) async throws -> [URL] {
-        guard let library = AppLibrary.shared.library, let item = await library.item(job.key),
-              let variant = await library.variant(job.variant, of: job.key), !variant.deleted
-        else { throw LibraryExporting.ExportError.notInLibrary }
-        // No original to render from: the variant's preview, at its size.
-        switch await library.originalStatus(of: job.key) {
-        case .missing, .notArrivedYet:
-            let base = unique([item.name, job.suffix].compactMap { $0 }.joined(separator: " "), in: &names)
-            let picture = folder.appendingPathComponent(base).appendingPathExtension(preset.fileExtension)
-            let preview = await library.previewURL(for: VariantRef(key: job.key, id: job.variant))
-            try await Self.convert(preview, to: picture, preset: preset)
-            if to == .photos {
-                let assetID = try await PhotoSaver.savePair(jpeg: picture, raw: nil, creationDate: item.captureDate)
-                try await LibraryExporting.record(job.key, variant: job.variant,
-                                                  destination: .photos(localIdentifier: assetID), preset: preset)
-            }
-            return [picture]
-        default:
-            break
-        }
-        let original = try await AppLibrary.shared.originalFile(for: job.key) { fraction in
-            Task { @MainActor in
-                LibraryExportQueue.shared.progress?.status = fraction < 1 ? "Getting the original · \(Int(fraction * 100)) %" : nil
-            }
-        }
-        progress?.status = nil
-        let base = unique([item.name, job.suffix].compactMap { $0 }.joined(separator: " "), in: &names)
+    /// Writes one variant into `folder` as `base`: rendered from the original, or, without
+    /// one, its preview at the preview's size. To Photos, saves it there and records it.
+    /// Returns the files made (the picture, then the RAW when included).
+    private func export(_ job: Job, item: KeeperItem, variant: Variant, library: KeepersLibrary, to: To,
+                        preset: ExportPreset, into folder: URL, base: String) async throws -> [URL] {
         let picture = folder.appendingPathComponent(base).appendingPathExtension(preset.fileExtension)
-        let settings = variant.isUnedited ? nil : variant.settings
-        try await Background.raw { () -> Result<Void, Error> in
-            Result { try RecipeRender.write(original: original, settings: settings, to: picture, preset: preset) }
-        }.get()
-        var made = [picture]
-        if preset.includeRAW {
-            // Named after the keeper, as Photos and the share sheet show the file's name.
-            let raw = folder.appendingPathComponent(base).appendingPathExtension(original.pathExtension)
-            try FileManager.default.linkOrCopy(original, to: raw)
-            made.append(raw)
+        var raw: URL?
+        if await library.originalStatus(of: job.key).isAvailable {
+            let original = try await AppLibrary.shared.originalFile(for: job.key) { fraction in
+                Task { @MainActor in
+                    LibraryExportQueue.shared.progress?.status = fraction < 1 ? "Getting the original · \(Int(fraction * 100)) %" : nil
+                }
+            }
+            progress?.status = nil
+            let settings = variant.isUnedited ? nil : variant.settings
+            try await Background.raw { () -> Result<Void, Error> in
+                Result { try RecipeRender.write(original: original, settings: settings, to: picture, preset: preset) }
+            }.get()
+            if preset.includeRAW {
+                // Named after the keeper, as Photos and the share sheet show the file's name.
+                let link = folder.appendingPathComponent(base).appendingPathExtension(original.pathExtension)
+                try FileManager.default.linkOrCopy(original, to: link)
+                raw = link
+            }
+        } else {
+            let preview = await library.previewURL(for: VariantRef(key: job.key, id: job.variant))
+            try await Background.decode { () -> Result<Void, Error> in
+                Result {
+                    guard let image = CIImage(contentsOf: preview) else { throw LibraryExporting.ExportError.originalMissing }
+                    try EditRenderer.writeExport(image, metadataFrom: preview, to: picture, format: preset.format,
+                                                 quality: preset.compression, keepLocation: false)
+                }
+            }.get()
         }
         if to == .photos {
-            let assetID = try await PhotoSaver.savePair(jpeg: picture, raw: preset.includeRAW ? made[1] : nil,
-                                                        creationDate: item.captureDate, rawIsEditingBase: false)
+            let assetID = try await PhotoSaver.savePair(jpeg: picture, raw: raw, creationDate: item.captureDate,
+                                                        rawIsEditingBase: false)
             try await LibraryExporting.record(job.key, variant: job.variant,
                                               destination: .photos(localIdentifier: assetID), preset: preset)
         }
-        return made
-    }
-
-    /// The preview as the preset's format (its own size; no location, which previews don't carry).
-    private static func convert(_ preview: URL, to out: URL, preset: ExportPreset) async throws {
-        let ok = await Background.decode { () -> Bool in
-            guard let source = CGImageSourceCreateWithURL(preview as CFURL, nil),
-                  let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return false }
-            let type = preset.format == .heic ? UTType.heic : UTType.jpeg
-            guard let dest = CGImageDestinationCreateWithURL(out as CFURL, type.identifier as CFString, 1, nil) else { return false }
-            CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: preset.compression] as CFDictionary)
-            return CGImageDestinationFinalize(dest)
-        }
-        guard ok else { throw LibraryExporting.ExportError.originalMissing }
+        return [picture] + (raw.map { [$0] } ?? [])
     }
 
     /// `name`, or "name 2", "name 3"… if a file in this export already has it.
@@ -278,19 +277,6 @@ final class LibraryExportQueue: ObservableObject {
         }
         names.insert(candidate)
         return candidate
-    }
-
-    private func displayName(_ job: Job) async -> String {
-        let name = await AppLibrary.shared.library?.item(job.key)?.name ?? CullingModel.Shot.name(fromKey: job.key)
-        return [name, job.suffix].compactMap { $0 }.joined(separator: " ")
-    }
-
-    private func picture(_ job: Job) async -> LibraryPicture? {
-        guard let library = AppLibrary.shared.library, let variant = await library.variant(job.variant, of: job.key)
-        else { return nil }
-        let url = await library.previewURL(for: VariantRef(key: job.key, id: job.variant))
-        return LibraryPicture(key: job.key, variant: job.variant, url: url,
-                              version: "\(job.variant.uuidString)|\(variant.modified.date.timeIntervalSince1970)")
     }
 }
 
@@ -306,21 +292,13 @@ struct ExportBar: View {
 
     var body: some View {
         if let p = queue.progress {
-            HStack(spacing: 12) {
+            BottomBar(title: title(p)) {
                 thumbnail(p)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title(p)).font(.subheadline.weight(.semibold))
-                    detail(p)
-                }
-                Spacer(minLength: 0)
+            } detail: {
+                detail(p)
+            } actions: {
                 actions(p)
             }
-            .padding(10)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-            .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
-            .padding(.horizontal, 8)
-            .padding(.bottom, 4)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
             .animation(.default, value: p)
             .task(id: p.current?.version) {
                 guard let current = p.current else { return }
@@ -335,18 +313,13 @@ struct ExportBar: View {
         }
     }
 
-    private func thumbnail(_ p: LibraryExportQueue.Progress) -> some View {
-        Group {
-            if p.phase == .running, let image {
-                Image(uiImage: image).resizable().scaledToFill()
-            } else {
-                let (symbol, color) = icon(p.phase)
-                Image(systemName: symbol).font(.title3).foregroundStyle(color)
-            }
+    @ViewBuilder private func thumbnail(_ p: LibraryExportQueue.Progress) -> some View {
+        if p.phase == .running, let image {
+            Image(uiImage: image).resizable().scaledToFill()
+        } else {
+            let (symbol, color) = icon(p.phase)
+            Image(systemName: symbol).font(.title3).foregroundStyle(color)
         }
-        .frame(width: 40, height: 40)
-        .background(Color(white: 0.12))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 
     private func title(_ p: LibraryExportQueue.Progress) -> String {
@@ -394,7 +367,7 @@ struct ExportBar: View {
                 Button("Retry", action: queue.retryFailed).buttonStyle(.bordered)
             }
             Button("Close", systemImage: "xmark") {
-                if let ready = queue.ready { queue.finishReady(ready, completed: false) }
+                queue.discardReady()
                 queue.dismiss()
             }
             .labelStyle(.iconOnly)
@@ -423,40 +396,25 @@ extension View {
 
 private struct LibraryExportsModifier: ViewModifier {
     @ObservedObject private var queue = LibraryExportQueue.shared
-    /// Set when the sheet reports back, so dismissing it afterwards doesn't count as cancelled.
-    @State private var answered: UUID?
 
     func body(content: Content) -> some View {
         content
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 ExportBar(queue: queue)
             }
-            .sheet(item: presented, onDismiss: dismissed) { ready in
-                Group {
+            // Closed without sharing: the files stay, and the bar offers them again.
+            .sheet(isPresented: $queue.presenting) {
+                if let ready = queue.ready {
                     if ready.to == .files {
-                        FilesExporter(urls: ready.files) { done in finish(ready, done) }
+                        FilesExporter(urls: ready.files, completed: queue.finishReady)
                             .ignoresSafeArea()
                     } else {
-                        ShareSheet(urls: ready.files) { done in finish(ready, done) }
+                        ShareSheet(urls: ready.files, completed: queue.finishReady)
                             .presentationDetents([.medium, .large])
                     }
                 }
             }
     }
-
-    /// Shown while files wait, until the sheet answers.
-    private var presented: Binding<LibraryExportQueue.Ready?> {
-        Binding(get: { queue.ready.flatMap { $0.id == answered ? nil : $0 } },
-                set: { if $0 == nil, let ready = queue.ready, ready.id != answered { answered = ready.id } })
-    }
-
-    private func finish(_ ready: LibraryExportQueue.Ready, _ done: Bool) {
-        answered = ready.id
-        if done { queue.finishReady(ready, completed: true) }
-    }
-
-    /// Closed without sharing: the files stay, and the bar offers Share… again.
-    private func dismissed() {}
 }
 
 /// The Files picker for exported files (copies them where the owner picks).

@@ -53,8 +53,9 @@ final class AppLibrary: ObservableObject {
     /// What the last sync brought from other devices, for an open editor.
     struct RemoteChanges: Equatable {
         var serial = 0
+        /// Keepers changed or removed.
+        var keys: Set<String> = []
         var variants: Set<VariantRef> = []
-        var removed: Set<String> = []
     }
     @Published private(set) var remoteChanges = RemoteChanges()
 
@@ -257,24 +258,29 @@ final class AppLibrary: ObservableObject {
         defer { syncing = false }
         // Only while on screen: in the background, iOS's transfers carry the uploads.
         if let driveStore, UIApplication.shared.applicationState == .active { await driveStore.resumeUploads() }
+        // The Library reloads only when something changed (a poll that found nothing doesn't).
+        var changed = lastSync == nil
         do {
             let report = try await library.reconcile()
-            openError = nil
-            if !(report.changedVariants.isEmpty && report.removed.isEmpty && report.updated.isEmpty) {
-                remoteChanges = RemoteChanges(serial: remoteChanges.serial + 1, variants: Set(report.changedVariants),
-                                              removed: Set(report.removed))
+            if openError != nil { openError = nil; changed = true }
+            if !(report.added.isEmpty && report.updated.isEmpty && report.removed.isEmpty) {
+                changed = true
+                remoteChanges = RemoteChanges(serial: remoteChanges.serial + 1,
+                                              keys: Set(report.updated + report.removed),
+                                              variants: Set(report.changedVariants))
+                if let driveStore { _ = try? await driveStore.writeSnapshot() }
             }
             renderDuePreviews(library)
-            if let driveStore, !(report.added.isEmpty && report.updated.isEmpty && report.removed.isEmpty) {
-                _ = try? await driveStore.writeSnapshot()
-            }
             lastSync = Date()
         } catch {
             openError = error.localizedDescription
+            changed = true
         }
+        let waiting = originalsWaiting
         await updateDriveStatus()
         await updateStoreState()
-        revision += 1
+        // Uploads that finished change the viewer's original status too.
+        if changed || originalsWaiting != waiting { revision += 1 }
     }
 
     /// Works out the banner's problem and the waiting count from the last errors.
@@ -319,9 +325,10 @@ final class AppLibrary: ObservableObject {
         revision += 1
     }
 
-    func changed() {
+    /// The library changed here. `originals`: a keep or delete, which changes what waits to upload.
+    func changed(originals: Bool = false) {
         revision += 1
-        Task { await updateStoreState() }
+        if originals { Task { await updateStoreState() } }
     }
 
     /// Renders previews for variants other devices changed, one at a time in the background,
@@ -450,7 +457,7 @@ struct AppKeepDestination: KeepDestination {
             // While the library is on, a keeper in it is removed there (Photos keeps any copy).
             do {
                 try await library.deleteKeeper(key)
-                await AppLibrary.shared.changed()
+                await AppLibrary.shared.changed(originals: true)
                 return true
             } catch {
                 return false
@@ -487,7 +494,7 @@ enum LibraryKeeping {
         if let preview = await Background.decode({ () -> Data? in previewHEIC(from: frame.jpeg) }) {
             try? await library.storePreview(preview, for: VariantRef(key: item.key, id: item.mainVariant))
         }
-        await AppLibrary.shared.changed()
+        await AppLibrary.shared.changed(originals: true)
         return item.key
     }
 
@@ -525,10 +532,10 @@ enum LibraryExporting {
         }
     }
 
+    /// Records one export; the caller refreshes the Library (`AppLibrary.changed`) once for a batch.
     static func record(_ key: String, variant: UUID, destination: Destination, preset: ExportPreset) async throws {
         guard let library = AppLibrary.shared.library else { return }
         try await library.recordExport(of: key, variant: variant, destination: destination, preset: preset)
-        AppLibrary.shared.changed()
     }
 }
 
@@ -650,7 +657,7 @@ final class LibraryMigration: ObservableObject {
                     failures.append("\(current ?? key): \(error.localizedDescription)")
                 }
                 done += 1
-                AppLibrary.shared.changed()
+                AppLibrary.shared.changed(originals: true)
             }
             var parts = ["Moved \(edits + unedited + leftBehind) of \(total)", "\(edits) with edits"]
             if leftBehind > 0 { parts.append("\(leftBehind) whose edit Keepers can't read came in unedited") }

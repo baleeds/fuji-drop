@@ -5,20 +5,9 @@ import Foundation
 /// (the analysis always; masks only if it uses them), and writes the picture the editor would
 /// save. Blocking and memory-heavy: run it on `Background.raw`, one at a time.
 public enum RecipeRender {
-    /// `settings` nil: a new edit's start (`EditSettings.unedited`), as the editor opens an
-    /// unedited photo.
-    public static func writeJPEG(original: URL, settings: EditSettings?, to out: URL, quality: Double = 0.92) throws {
-        try write(original: original, settings: settings, to: out,
-                  preset: ExportPreset(format: .jpeg), quality: quality)
-    }
-
-    public static func writeHEIC(original: URL, settings: EditSettings?, to out: URL, quality: Double = 0.9) throws {
-        try write(original: original, settings: settings, to: out,
-                  preset: ExportPreset(format: .heic), quality: quality)
-    }
-
     /// Writes the recipe as the export sheet's `preset` asks: format, quality, long edge and
-    /// location (`includeRAW` is the caller's). `quality` overrides the preset's.
+    /// location (`includeRAW` is the caller's). `quality` overrides the preset's. `settings`
+    /// nil: a new edit's start (`EditSettings.unedited`), as the editor opens an unedited photo.
     public static func write(original: URL, settings: EditSettings?, to out: URL, preset: ExportPreset,
                              quality: Double? = nil) throws {
         let (source, s, analysis, masks) = try prepare(original: original, settings: settings)

@@ -187,11 +187,15 @@ extension OpenURLAction {
 extension View {
     /// The dark capsule used for every label laid over a photo.
     func photoCapsule() -> some View {
+        infoCapsule().padding(10)
+    }
+
+    /// `photoCapsule` without its outer padding, for capsules stacked together.
+    func infoCapsule() -> some View {
         foregroundStyle(.white)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(.black.opacity(0.5), in: Capsule())
-            .padding(10)
     }
 }
 

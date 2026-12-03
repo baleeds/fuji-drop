@@ -27,6 +27,9 @@ public enum OriginalStatus: Sendable, Equatable {
     /// Gone or renamed: view, preview-size export, Find original…. (The editor works on the
     /// original only, so editing waits for Find original.)
     case missing
+
+    /// The original can be had (here, or downloaded first), so edit and full-size export work.
+    public var isAvailable: Bool { self != .missing && self != .notArrivedYet }
 }
 
 /// What `keep` stores for a new keeper.
@@ -218,7 +221,7 @@ public actor KeepersLibrary {
 
     /// Originals kept here that the store hasn't confirmed ("3 originals waiting to upload").
     public var originalsWaitingToUpload: Int {
-        staging.all().reduce(0) { $0 + $1.files.count }
+        staging.fileCount()
     }
 
     /// The original to read: the staged copy while it's uploading, else the store's.
