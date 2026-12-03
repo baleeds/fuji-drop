@@ -1,0 +1,179 @@
+import Foundation
+
+/// One record of a keeper: its item, or one of its variants.
+public enum RecordName: Hashable, Sendable, Codable, CustomStringConvertible {
+    case item
+    case variant(UUID)
+
+    public var description: String {
+        switch self {
+        case .item: return "item"
+        case .variant(let id): return "variant-\(id.uuidString)"
+        }
+    }
+}
+
+/// A keeper as a store holds it: its records' bytes (kept exactly, so a newer app's record is
+/// never re-encoded) and a tag for its shared preview.
+public struct StoredKeeper: Sendable, Equatable {
+    public var item: KeeperItem
+    public var itemData: Data
+    public var variants: [UUID: Data]
+    /// Changes whenever the shared preview does; nil while there's none.
+    public var previewTag: String?
+
+    public init(item: KeeperItem, itemData: Data, variants: [UUID: Data], previewTag: String? = nil) {
+        self.item = item
+        self.itemData = itemData
+        self.variants = variants
+        self.previewTag = previewTag
+    }
+}
+
+/// What a store reports from `changes()`.
+public struct StoreChanges: Sendable {
+    /// Keepers new or changed since the last call, with whatever the store settled itself
+    /// (a folder's conflict copies, for one) already folded in.
+    public var changed: [StoredKeeper] = []
+    /// Keys gone from the store (deleted on another device).
+    public var removed: [String] = []
+    /// For the reconcile report: places looked at, records read, store-level conflicts settled
+    /// and duplicate originals removed.
+    public var looked = 0
+    public var recordsRead = 0
+    public var conflictsResolved = 0
+    public var duplicateOriginalsRemoved = 0
+
+    public init() {}
+}
+
+/// What a store says about one original.
+public struct OriginalState: Sendable, Equatable {
+    public var exists: Bool
+    public var size: Int64
+    /// Readable on this device without fetching it first.
+    public var isDownloaded: Bool
+    /// Safe in the store: uploaded, or a local folder, so the staged copy can go.
+    public var isStored: Bool
+
+    public init(exists: Bool, size: Int64 = 0, isDownloaded: Bool = true, isStored: Bool = true) {
+        self.exists = exists
+        self.size = size
+        self.isDownloaded = isDownloaded
+        self.isStored = isStored
+    }
+
+    public static let absent = OriginalState(exists: false, isDownloaded: false, isStored: false)
+}
+
+/// The result of claiming a name for a new keeper.
+public enum StoreClaim: Sendable {
+    /// Free: keep it under this name (the request's, or "DSCF1234-2" when that one is taken).
+    case new(name: String)
+    /// The store already holds this key (kept on another device): adopt it.
+    case existing(StoredKeeper)
+}
+
+/// Where a library lives: a local folder, iCloud (CloudKit) or Google Drive
+/// (docs/KEEPERS-LIBRARY-PLAN.md, "Stores"). `KeepersLibrary` keeps the catalog, the outbox
+/// and the merge rules; a store only moves records and originals and reports what changed.
+/// Each store keeps its own sync state (a folder's index, CloudKit's engine state, Drive's
+/// page token) and saves it in `saveState()`.
+///
+/// Stores never decide between two versions of a record: writes go read → merge → write
+/// through the library, which uses the same rules (`LibraryMerge`) on every device.
+public protocol LibraryStore: Sendable {
+    /// A name for a new keeper (unique in the store), or the keeper itself if the store
+    /// already has `key`. `date` is the capture date (or when it was kept), for stores that
+    /// file by day.
+    func claim(key: String, name: String, date: Date, fileExtension: String) async throws -> StoreClaim
+
+    /// What changed since the last call (everything, the first time). Throws
+    /// `LibraryError.folderUnavailable` when the store can't be reached, so an unreachable
+    /// store never reads as an empty library.
+    func changes() async throws -> StoreChanges
+
+    /// A record's bytes as the store has them now; nil if it has none.
+    func read(_ record: RecordName, of item: KeeperItem) async throws -> Data?
+    func write(_ data: Data, as record: RecordName, of item: KeeperItem) async throws
+
+    /// Stores an original (written once, never changed). A copy of the same size already
+    /// there (the same frame kept on another device) is left as it is.
+    func putOriginal(_ file: URL, named fileName: String, of item: KeeperItem) async throws
+    func originalState(named fileName: String, of item: KeeperItem) async -> OriginalState
+    /// Where to read the original from on this device (a coordinated read downloads it when
+    /// needed); nil when the store has to fetch it first.
+    func originalURL(named fileName: String, of item: KeeperItem) async -> URL?
+
+    /// The keeper's shared preview (`preview.heic`, the main variant's).
+    func putPreview(_ data: Data, of item: KeeperItem) async throws
+
+    /// Removes the keeper: records, preview and originals.
+    func remove(_ item: KeeperItem) async throws
+
+    /// Saves the store's sync state (called when the library saves its catalog).
+    func saveState() async throws
+}
+
+/// The rules every device applies the same way when two copies of a record meet.
+public enum LibraryMerge {
+    public struct Candidate: Sendable, Equatable {
+        public var variant: Variant
+        public var data: Data
+
+        public init(variant: Variant, data: Data) {
+            self.variant = variant
+            self.data = data
+        }
+    }
+
+    static func exportOrder(_ a: ExportRecord, _ b: ExportRecord) -> Bool {
+        (a.date, a.device.id.uuidString) < (b.date, b.device.id.uuidString)
+    }
+
+    /// One variant from several copies of it: the newest wins, and the export histories are
+    /// merged, so an export on one device survives an edit on another. A newer app's recipe
+    /// wins over any this app wrote, and is kept byte for byte.
+    public static func merge(_ candidates: [Candidate]) -> Candidate {
+        let readOnly = candidates.filter(\.variant.isReadOnly)
+        if let newest = readOnly.max(by: { $0.variant.modified < $1.variant.modified }) { return newest }
+        guard let winner = candidates.max(by: { $0.variant.modified < $1.variant.modified }) else {
+            preconditionFailure("merge needs a candidate")
+        }
+        var seen = Set<ExportRecord>()
+        var exports: [ExportRecord] = []
+        for candidate in candidates {
+            for record in candidate.variant.exports where seen.insert(record).inserted { exports.append(record) }
+        }
+        exports.sort(by: exportOrder)
+        guard exports != winner.variant.exports else { return winner }
+        var merged = winner.variant
+        merged.exports = exports
+        guard let data = try? LibraryCoding.encoder().encode(merged) else { return winner }
+        return Candidate(variant: merged, data: data)
+    }
+
+    /// One item from several copies: a newer app's wins, else the newest.
+    public static func pickItem(_ candidates: [(item: KeeperItem, data: Data)]) -> (item: KeeperItem, data: Data) {
+        let readOnly = candidates.filter(\.item.isReadOnly)
+        let pool = readOnly.isEmpty ? candidates : readOnly
+        guard let winner = pool.max(by: { $0.item.modified < $1.item.modified }) else { preconditionFailure("pickItem needs a candidate") }
+        return winner
+    }
+
+    /// The record to keep when ours meets theirs: the bytes of whichever wins (or a merge).
+    public static func settle(ours: Data, theirs: Data, record: RecordName) -> Data {
+        guard ours != theirs else { return theirs }
+        let decoder = LibraryCoding.decoder()
+        switch record {
+        case .item:
+            guard let a = try? decoder.decode(KeeperItem.self, from: ours) else { return theirs }
+            guard let b = try? decoder.decode(KeeperItem.self, from: theirs) else { return ours }
+            return pickItem([(a, ours), (b, theirs)]).data
+        case .variant:
+            guard let a = try? decoder.decode(Variant.self, from: ours) else { return theirs }
+            guard let b = try? decoder.decode(Variant.self, from: theirs) else { return ours }
+            return merge([Candidate(variant: a, data: ours), Candidate(variant: b, data: theirs)]).data
+        }
+    }
+}

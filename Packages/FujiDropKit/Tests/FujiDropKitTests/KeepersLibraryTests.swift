@@ -533,7 +533,7 @@ final class KeepersLibraryTests: XCTestCase {
         let ref = VariantRef(key: request.key, id: item.mainVariant)
         let due = await phone.library.previewsDue
         XCTAssertEqual(due, [ref])
-        let owed = await phone.library.folderPreviewsDue
+        let owed = await phone.library.sharedPreviewsDue
         XCTAssertEqual(owed, [request.key])
 
         await phone.library.renderDuePreviews(with: StubRenderer())
@@ -549,7 +549,7 @@ final class KeepersLibraryTests: XCTestCase {
         // A variant from elsewhere needs a local preview here, but the shared one isn't owed.
         let macDue = await mac.library.previewsDue
         XCTAssertEqual(macDue, [ref])
-        let macOwed = await mac.library.folderPreviewsDue
+        let macOwed = await mac.library.sharedPreviewsDue
         XCTAssertTrue(macOwed.isEmpty)
     }
 
@@ -592,7 +592,7 @@ final class KeepersLibraryTests: XCTestCase {
         started = Date()
         let third = try await mac.library.reconcile()
         let one = Date().timeIntervalSince(started)
-        XCTAssertEqual(third.filesRead, 1)
+        XCTAssertEqual(third.filesRead, 2)   // the changed folder's item and variant
         XCTAssertEqual(third.updated, [key])
 
         started = Date()

@@ -1,0 +1,210 @@
+import Foundation
+
+/// A store in memory, shared by every library given it: for tests (two libraries on one
+/// `MemoryStore` play two devices on one iCloud or Google Drive account) and SwiftUI previews.
+/// Like the direct stores, it never makes conflict copies: the last write wins, and the
+/// library's read → merge → write keeps that safe.
+public actor MemoryStore {
+    private struct Keeper {
+        var item: KeeperItem
+        var itemData: Data
+        var variants: [UUID: Data] = [:]
+        var preview: Data?
+        var previewVersion = 0
+        var version = 0
+    }
+
+    private var keepers: [String: Keeper] = [:]
+    private var names: [String: String] = [:]        // name → key
+    private var claims: [String: String] = [:]       // key → claimed name, before its item is written
+    private var originals: [String: Data] = [:]      // "key/fileName" → bytes
+    private var removed: [String: Int] = [:]         // key → change number
+    private var change = 0
+    private let directory: URL
+
+    /// When set, every write and upload throws (offline, signed out, full).
+    public var failWrites = false
+    /// When set, originals arrive but aren't reported stored yet (an upload in progress).
+    public var holdUploads = false
+
+    public init() {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent("MemoryStore-\(UUID().uuidString)")
+    }
+
+    public func setFailWrites(_ fail: Bool) { failWrites = fail }
+    public func setHoldUploads(_ hold: Bool) { holdUploads = hold }
+
+    /// A view of the store for one device: its own change cursor, as each device has its own
+    /// page token or sync engine state.
+    public nonisolated func device() -> MemoryStoreDevice { MemoryStoreDevice(store: self) }
+
+    private func check() throws {
+        if failWrites { throw CocoaError(.fileWriteNoPermission) }
+    }
+
+    private func bump(_ key: String) {
+        change += 1
+        keepers[key]?.version = change
+    }
+
+    func claim(key: String, name base: String) -> StoreClaim {
+        if let k = keepers[key] {
+            return .existing(StoredKeeper(item: k.item, itemData: k.itemData, variants: k.variants,
+                                          previewTag: k.preview.map { _ in String(k.previewVersion) }))
+        }
+        if let name = claims[key] { return .new(name: name) }
+        var name = base
+        var attempt = 1
+        while names[name] != nil || claims.values.contains(name) {
+            attempt += 1
+            name = "\(base)-\(attempt)"
+        }
+        claims[key] = name
+        return .new(name: name)
+    }
+
+    func changes(since cursor: Int) -> (StoreChanges, Int) {
+        var out = StoreChanges()
+        for (key, k) in keepers where k.version > cursor {
+            out.changed.append(StoredKeeper(item: k.item, itemData: k.itemData, variants: k.variants,
+                                            previewTag: k.preview.map { _ in String(k.previewVersion) }))
+            out.recordsRead += 1 + k.variants.count
+            _ = key
+        }
+        out.removed = removed.filter { $0.value > cursor }.map(\.key)
+        out.looked = keepers.count
+        return (out, change)
+    }
+
+    func read(_ record: RecordName, key: String) -> Data? {
+        guard let k = keepers[key] else { return nil }
+        switch record {
+        case .item: return k.itemData
+        case .variant(let id): return k.variants[id]
+        }
+    }
+
+    func write(_ data: Data, as record: RecordName, of item: KeeperItem) throws {
+        try check()
+        switch record {
+        case .item:
+            if var k = keepers[item.key] {
+                k.item = item
+                k.itemData = data
+                keepers[item.key] = k
+            } else {
+                keepers[item.key] = Keeper(item: item, itemData: data)
+                names[item.name] = item.key
+                claims[item.key] = nil
+                removed[item.key] = nil
+            }
+        case .variant(let id):
+            if keepers[item.key] == nil {
+                // A variant can arrive first; the item follows in the same flush.
+                keepers[item.key] = Keeper(item: item, itemData: (try? LibraryCoding.encoder().encode(item)) ?? Data())
+                names[item.name] = item.key
+                claims[item.key] = nil
+                removed[item.key] = nil
+            }
+            keepers[item.key]!.variants[id] = data
+        }
+        bump(item.key)
+    }
+
+    func putOriginal(_ file: URL, named fileName: String, key: String) throws {
+        try check()
+        let slot = "\(key)/\(fileName)"
+        if originals[slot] == nil { originals[slot] = try Data(contentsOf: file) }
+    }
+
+    func originalState(named fileName: String, key: String) -> OriginalState {
+        guard let data = originals["\(key)/\(fileName)"] else { return .absent }
+        return OriginalState(exists: true, size: Int64(data.count), isDownloaded: true, isStored: !holdUploads)
+    }
+
+    /// A file to read the original from (written out on demand, as a download would).
+    func originalURL(named fileName: String, key: String) -> URL? {
+        guard let data = originals["\(key)/\(fileName)"] else { return nil }
+        let url = directory.appendingPathComponent(LibraryCoding.digest(key)).appendingPathComponent(fileName)
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: url)
+        return url
+    }
+
+    /// Takes an original away, as if it were deleted in the store by hand.
+    public func dropOriginal(named fileName: String, key: String) {
+        originals["\(key)/\(fileName)"] = nil
+    }
+
+    func putPreview(_ data: Data, key: String) throws {
+        try check()
+        guard keepers[key] != nil else { return }
+        keepers[key]!.preview = data
+        keepers[key]!.previewVersion += 1
+        bump(key)
+    }
+
+    func remove(_ item: KeeperItem) throws {
+        try check()
+        if let k = keepers[item.key] { names[k.item.name] = nil }
+        keepers[item.key] = nil
+        claims[item.key] = nil
+        for name in [item.original.fileName, item.original.keptRAF].compactMap({ $0 }) {
+            originals["\(item.key)/\(name)"] = nil
+        }
+        change += 1
+        removed[item.key] = change
+    }
+
+    public var keeperCount: Int { keepers.count }
+}
+
+/// One device's view of a `MemoryStore`: the store's contents, with its own change cursor.
+public actor MemoryStoreDevice: LibraryStore {
+    public nonisolated let store: MemoryStore
+    private var cursor = 0
+
+    init(store: MemoryStore) {
+        self.store = store
+    }
+
+    public func claim(key: String, name: String, date: Date, fileExtension: String) async throws -> StoreClaim {
+        await store.claim(key: key, name: name)
+    }
+
+    public func changes() async throws -> StoreChanges {
+        let (changes, next) = await store.changes(since: cursor)
+        cursor = next
+        return changes
+    }
+
+    public func read(_ record: RecordName, of item: KeeperItem) async throws -> Data? {
+        await store.read(record, key: item.key)
+    }
+
+    public func write(_ data: Data, as record: RecordName, of item: KeeperItem) async throws {
+        try await store.write(data, as: record, of: item)
+    }
+
+    public func putOriginal(_ file: URL, named fileName: String, of item: KeeperItem) async throws {
+        try await store.putOriginal(file, named: fileName, key: item.key)
+    }
+
+    public func originalState(named fileName: String, of item: KeeperItem) async -> OriginalState {
+        await store.originalState(named: fileName, key: item.key)
+    }
+
+    public func originalURL(named fileName: String, of item: KeeperItem) async -> URL? {
+        await store.originalURL(named: fileName, key: item.key)
+    }
+
+    public func putPreview(_ data: Data, of item: KeeperItem) async throws {
+        try await store.putPreview(data, key: item.key)
+    }
+
+    public func remove(_ item: KeeperItem) async throws {
+        try await store.remove(item)
+    }
+
+    public func saveState() async throws {}
+}

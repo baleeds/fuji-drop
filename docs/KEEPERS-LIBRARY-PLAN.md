@@ -505,10 +505,10 @@ Dec 2 findings: they're what moved the plan to direct stores). Spike 8 runs from
 
 1. Spike 8 (Google Drive direct). Spikes 3 and 7 can run on the Mac at any point; spike 9
    (CloudKit) before the iCloud store is built.
-2. In `FujiDropKit`: `KeepersLibrary`, records, the sync engine and `LibraryStore`, with an
-   in-memory store for tests, then `FolderStore`. In parallel, on its own branch: extract the
-   culling model and keep queue from `ImportModel`/`SaveQueue` into the kit, with no behaviour
-   change.
+2. **Done (Dec 2, `claude/library-integration`):** in `FujiDropKit`, `KeepersLibrary`, records,
+   the sync engine and `LibraryStore` (`Library/LibraryStore.swift`), with `MemoryStore` for
+   tests and previews and `FolderStore` for Local folder. The culling model and keep queue are
+   extracted from `ImportModel`/`SaveQueue` into the kit, with no behaviour change.
 3. `DriveStore`: sign-in, background original uploads, records, change feed, snapshot.
 4. iPhone: keep new frames into the library, migration, Library and editor reading files,
    autosave of one variant. Export to Photos and Share at a fixed preset so nothing regresses.
@@ -537,7 +537,9 @@ Dec 2 findings: they're what moved the plan to direct stores). Spike 8 runs from
 The library engine (`Packages/FujiDropKit/Sources/FujiDropKit/Library/KeepersLibrary.swift` and
 friends, merged from `claude/library-engine`) had to settle some things the plan left open.
 Each is easy to change. It was built for the earlier "one synced folder" plan, so it reads and
-writes a folder directly; the store layer (`LibraryStore`) still has to go in between. Items
+wrote a folder directly. Since Dec 2 the folder parts live in `FolderStore` behind
+`LibraryStore`, and the engine only talks to the store (`LibraryStoreTests` run it against
+`MemoryStore` as two devices on one account). Items
 marked *(folder)* only matter to the Local folder store now; the rest apply to every store.
 
 - **Exports don't count as edits.** Recording an export doesn't move the variant's `Stamp`, and

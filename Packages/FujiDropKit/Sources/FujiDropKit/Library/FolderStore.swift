@@ -1,0 +1,503 @@
+import Foundation
+import os
+
+/// The Local folder store: a library in a folder (On My iPhone, or any folder on the Mac),
+/// in the layout `LibraryFolder` describes. Settles what a sync provider leaves behind if the
+/// folder happens to be synced by something else (conflict copies, iCloud conflict versions,
+/// one frame filed under two days, second copies of originals), though sharing a folder
+/// between devices isn't a supported setup (docs/KEEPERS-LIBRARY-PLAN.md, "Stores").
+///
+/// Its sync state is an index of each keeper's location and its files' modification dates, so
+/// `changes()` only reads the folders that changed. It's saved in `stateDirectory`.
+public actor FolderStore: LibraryStore {
+    public nonisolated let folder: LibraryFolder
+    private let stateURL: URL?
+
+    struct IndexEntry: Codable {
+        var location: String
+        /// Record files and the preview, with their modification dates when last read or written.
+        var dates: [String: Date]
+        var original: Original?
+
+        var day: String { (location as NSString).deletingLastPathComponent }
+    }
+
+    private var index: [String: IndexEntry] = [:]
+    private var keyByLocation: [String: String] = [:]
+    /// What the `changes()` under way has found.
+    private var tally = StoreChanges()
+
+    static let log = Logger(subsystem: "FujiDropKit", category: "FolderStore")
+
+    /// `stateDirectory` holds the index; nil keeps it in memory only.
+    public init(folder: LibraryFolder, stateDirectory: URL?) {
+        self.folder = folder
+        stateURL = stateDirectory?.appendingPathComponent("folder-index.json")
+        if let stateURL, let data = try? Data(contentsOf: stateURL),
+           let loaded = try? JSONDecoder().decode([String: IndexEntry].self, from: data) {
+            index = loaded
+            keyByLocation = Dictionary(loaded.map { ($0.value.location, $0.key) }, uniquingKeysWith: { a, _ in a })
+        }
+    }
+
+    public func saveState() throws {
+        guard let stateURL else { return }
+        try FileManager.default.createDirectory(at: stateURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(index).write(to: stateURL, options: .atomic)
+    }
+
+    // MARK: Layout
+
+    /// The keeper's `.keepers` folder: where the index has it, else where a keep files it.
+    private func location(of item: KeeperItem) -> String {
+        if let entry = index[item.key] { return entry.location }
+        let day = LibraryFolder.dayFolder(for: item.captureDate ?? item.modified.date)
+        return "\(day)/\(item.name).\(LibraryFolder.keepersExtension)"
+    }
+
+    private static func fileName(_ record: RecordName) -> String {
+        switch record {
+        case .item: return LibraryFolder.itemFileName
+        case .variant(let id): return LibraryFolder.variantFileName(id)
+        }
+    }
+
+    private func originalPath(_ fileName: String, of item: KeeperItem) -> String {
+        "\((location(of: item) as NSString).deletingLastPathComponent)/\(fileName)"
+    }
+
+    /// Makes sure the index has the keeper (a write after the index was lost, say).
+    private func ensureIndexed(_ item: KeeperItem) -> String {
+        let location = location(of: item)
+        if index[item.key] == nil {
+            index[item.key] = IndexEntry(location: location, dates: [:], original: item.original)
+            keyByLocation[location] = item.key
+        }
+        return location
+    }
+
+    private func noteDate(_ name: String, key: String, url: URL) {
+        guard var entry = index[key] else { return }
+        entry.dates[name] = folder.fileSystem.state(of: url).modified
+        index[key] = entry
+    }
+
+    // MARK: LibraryStore
+
+    public func claim(key: String, name base: String, date: Date, fileExtension ext: String) throws -> StoreClaim {
+        let fs = folder.fileSystem
+        let day = LibraryFolder.dayFolder(for: date)
+        var name = base
+        var attempt = 1
+        while true {
+            let location = "\(day)/\(name).\(LibraryFolder.keepersExtension)"
+            let itemURL = folder.url("\(location)/\(LibraryFolder.itemFileName)")
+            let holder = keyByLocation[location]
+            if holder == nil || holder == key {
+                if fs.exists(itemURL) {
+                    if let data = try? fs.read(itemURL), let item = try? LibraryCoding.decoder().decode(KeeperItem.self, from: data),
+                       item.key == key,
+                       let result = readFolder(location, files: (try? fs.list(folder.url(location))) ?? []) {
+                        // Kept before (on another device, or with a lost catalog): adopt it.
+                        register(result)
+                        return .existing(stored(result))
+                    }
+                } else if holder == key || !fs.exists(folder.url("\(day)/\(ext.isEmpty ? name : "\(name).\(ext)")")) {
+                    index[key] = IndexEntry(location: location, dates: [:], original: nil)
+                    keyByLocation[location] = key
+                    return .new(name: name)
+                }
+            }
+            // Another frame has it (a second camera, or the counter wrapped).
+            attempt += 1
+            name = "\(base)-\(attempt)"
+        }
+    }
+
+    public func read(_ record: RecordName, of item: KeeperItem) throws -> Data? {
+        let url = folder.url("\(location(of: item))/\(Self.fileName(record))")
+        guard folder.fileSystem.exists(url) else { return nil }
+        return try folder.fileSystem.read(url)
+    }
+
+    public func write(_ data: Data, as record: RecordName, of item: KeeperItem) throws {
+        let location = ensureIndexed(item)
+        let name = Self.fileName(record)
+        let url = folder.url("\(location)/\(name)")
+        try folder.fileSystem.write(data, to: url)
+        noteDate(name, key: item.key, url: url)
+        if record == .item { index[item.key]?.original = item.original }
+    }
+
+    public func putOriginal(_ file: URL, named fileName: String, of item: KeeperItem) throws {
+        _ = ensureIndexed(item)
+        let fs = folder.fileSystem
+        let url = folder.url(originalPath(fileName, of: item))
+        let size = ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value ?? -1
+        let state = fs.state(of: url)
+        // The same frame kept on another device and synced already: one copy is enough.
+        if !(state.exists && state.size == size) { try fs.copy(file, to: url) }
+    }
+
+    public func originalState(named fileName: String, of item: KeeperItem) -> OriginalState {
+        let state = folder.fileSystem.state(of: folder.url(originalPath(fileName, of: item)))
+        guard state.exists else { return .absent }
+        return OriginalState(exists: true, size: state.size, isDownloaded: state.isDownloaded,
+                             isStored: !state.isUbiquitous || state.isUploaded)
+    }
+
+    public func originalURL(named fileName: String, of item: KeeperItem) -> URL? {
+        folder.url(originalPath(fileName, of: item))
+    }
+
+    public func putPreview(_ data: Data, of item: KeeperItem) throws {
+        let location = ensureIndexed(item)
+        let url = folder.url("\(location)/\(LibraryFolder.previewFileName)")
+        try folder.fileSystem.write(data, to: url)
+        noteDate(LibraryFolder.previewFileName, key: item.key, url: url)
+    }
+
+    public func remove(_ item: KeeperItem) throws {
+        let fs = folder.fileSystem
+        let location = location(of: item)
+        try fs.remove(folder.url(location))
+        for name in [item.original.fileName, item.original.keptRAF].compactMap({ $0 }) {
+            try fs.remove(folder.url(originalPath(name, of: item)))
+        }
+        if index[item.key]?.location == location { index[item.key] = nil }
+        keyByLocation[location] = nil
+    }
+
+    /// Lists every `.keepers` folder, reads the ones whose files changed, settles conflicts
+    /// (provider copies merged and deleted, one frame under two days made one), reports
+    /// keepers whose folder is gone, and tidies second copies of originals.
+    public func changes() throws -> StoreChanges {
+        tally = StoreChanges()
+        let days = try folder.scan()
+
+        // 1. Each changed folder on its own.
+        var results: [FolderResult] = []
+        var unchanged: [String: String] = [:]   // location → key
+        for day in days {
+            for (dirName, files) in day.keepers {
+                let location = "\(day.path)/\(dirName)"
+                tally.looked += 1
+                if let key = keyByLocation[location], let entry = index[key], entry.location == location,
+                   isUnchanged(entry, files) {
+                    unchanged[location] = key
+                    continue
+                }
+                if let result = readFolder(location, files: files) { results.append(result) }
+            }
+        }
+
+        // 2. One folder per key: a frame kept on two devices before they synced (different
+        // day folders, or a provider's "DSCF1234 (1).keepers") becomes one.
+        var byKey: [String: [FolderResult]] = [:]
+        for result in results { byKey[result.key, default: []].append(result) }
+        for (location, key) in unchanged where byKey[key] != nil {
+            if let result = readFolder(location, files: (try? folder.fileSystem.list(folder.url(location))) ?? []) {
+                byKey[key]!.append(result)
+            }
+        }
+        let dayFiles = Dictionary(days.map { ($0.path, $0.files) }, uniquingKeysWith: { a, _ in a })
+        var mergedAway = Set<String>()
+        var finals: [FolderResult] = []
+        for (_, group) in byKey {
+            finals.append(group.count == 1 ? group[0] : mergeLocations(group, dayFiles: dayFiles, mergedAway: &mergedAway))
+        }
+
+        // 3. Into the index; keepers whose folder is gone were deleted elsewhere.
+        var live = Set(unchanged.keys)
+        for result in finals { live.insert(result.location) }
+        live.subtract(mergedAway)
+        for result in finals {
+            register(result)
+            tally.changed.append(stored(result))
+        }
+        for (key, entry) in index where !live.contains(entry.location) {
+            index[key] = nil
+            keyByLocation[entry.location] = nil
+            tally.removed.append(key)
+        }
+
+        // 4. Second copies of originals from a provider.
+        tidyOriginals(days)
+        return tally
+    }
+
+    // MARK: Reading folders
+
+    /// A keepers folder as read from the folder.
+    struct FolderResult {
+        var location: String
+        var key: String
+        var item: KeeperItem
+        var itemData: Data
+        var variants: [UUID: LibraryMerge.Candidate]
+        /// Modification dates of the record files and preview, as last listed.
+        var dates: [String: Date?]
+    }
+
+    private func register(_ result: FolderResult) {
+        if let old = index[result.key], old.location != result.location, keyByLocation[old.location] == result.key {
+            keyByLocation[old.location] = nil
+        }
+        index[result.key] = IndexEntry(location: result.location, dates: result.dates.compactMapValues { $0 },
+                                       original: result.item.original)
+        keyByLocation[result.location] = result.key
+    }
+
+    private func stored(_ result: FolderResult) -> StoredKeeper {
+        var tag: String?
+        if let date = result.dates[LibraryFolder.previewFileName] {
+            tag = date.map { String(LibraryCoding.millis($0)) } ?? "present"
+        }
+        return StoredKeeper(item: result.item, itemData: result.itemData, variants: result.variants.mapValues(\.data),
+                            previewTag: tag)
+    }
+
+    private static func isRelevant(_ name: String) -> Bool {
+        name == LibraryFolder.itemFileName || name == LibraryFolder.previewFileName || LibraryFolder.isVariantFile(name)
+    }
+
+    /// Nothing changed since the index saw it: the same files with the same dates.
+    private func isUnchanged(_ entry: IndexEntry, _ files: [LibraryFileEntry]) -> Bool {
+        var count = 0
+        for file in files where Self.isRelevant(file.name) {
+            guard let seen = entry.dates[file.name], seen == file.modified else { return false }
+            count += 1
+        }
+        return count == entry.dates.count
+    }
+
+    /// The ID in a canonical variant file name.
+    static func variantID(_ name: String) -> UUID? {
+        guard name.hasPrefix("variant-"), name.hasSuffix(".json") else { return nil }
+        return UUID(uuidString: String(name.dropFirst("variant-".count).dropLast(".json".count)))
+    }
+
+    /// Reads one `.keepers` folder, folding conflict copies and versions into its records
+    /// and writing the settled ones back. Nil until its `item.json` has arrived.
+    private func readFolder(_ location: String, files: [LibraryFileEntry]) -> FolderResult? {
+        let fs = folder.fileSystem
+        let decoder = LibraryCoding.decoder()
+        let known = keyByLocation[location].flatMap { index[$0] }.flatMap { $0.location == location ? $0 : nil }
+        func data(_ file: LibraryFileEntry) -> Data? {
+            tally.recordsRead += 1
+            return try? fs.read(folder.url("\(location)/\(file.name)"))
+        }
+        func changed(_ file: LibraryFileEntry) -> Bool {
+            guard let seen = known?.dates[file.name] else { return true }
+            return seen != file.modified
+        }
+        var wrote = false
+
+        // The item: item.json, its copies and any iCloud conflict versions.
+        let itemName = LibraryFolder.itemFileName
+        let itemURL = folder.url("\(location)/\(itemName)")
+        var items: [(name: String?, item: KeeperItem, data: Data)] = []
+        var itemVersions = 0
+        for file in files where LibraryFolder.isItemFile(file.name) {
+            guard let d = data(file) else { continue }
+            guard let item = try? decoder.decode(KeeperItem.self, from: d) else {
+                Self.log.error("Unreadable \(location, privacy: .public)/\(file.name, privacy: .public)")
+                continue
+            }
+            items.append((file.name, item, d))
+            if file.name == itemName, changed(file) {
+                for v in fs.conflictVersions(of: itemURL) {
+                    if let item = try? decoder.decode(KeeperItem.self, from: v) { items.append((nil, item, v)) }
+                    itemVersions += 1
+                }
+            }
+        }
+        guard !items.isEmpty else { return nil }
+        let canonicalItem = items.first { $0.name == itemName }
+        let key = canonicalItem?.item.key ?? LibraryMerge.pickItem(items.map { ($0.item, $0.data) }).item.key
+        let same = items.filter { $0.item.key == key }
+        let winner = LibraryMerge.pickItem(same.map { ($0.item, $0.data) })
+        if winner.data != canonicalItem?.data {
+            do {
+                try fs.write(winner.data, to: itemURL)
+                wrote = true
+            } catch {
+                Self.log.error("Writing \(location, privacy: .public)/item.json failed: \(error.localizedDescription, privacy: .public)")
+                return nil
+            }
+        }
+        for candidate in same {
+            guard let name = candidate.name, name != itemName else { continue }
+            try? fs.remove(folder.url("\(location)/\(name)"))
+            tally.conflictsResolved += 1
+            wrote = true
+        }
+        if itemVersions > 0 {
+            fs.resolveConflicts(of: itemURL)
+            tally.conflictsResolved += itemVersions
+        }
+        for candidate in items where candidate.item.key != key {
+            // Two different frames' records under one name: not expected, since names are
+            // made unique when kept. Left alone for the owner to sort out.
+            Self.log.error("\(location, privacy: .public) holds another keeper's record (\(candidate.item.key, privacy: .public))")
+        }
+
+        // The variants, grouped by the ID inside (a copy's name says little).
+        var groups: [UUID: [LibraryMerge.Candidate]] = [:]
+        var copies: [UUID: [String]] = [:]
+        var inFolder: [UUID: Data] = [:]
+        var versions: [UUID: Int] = [:]
+        for file in files where LibraryFolder.isVariantFile(file.name) {
+            guard let d = data(file), let variant = try? decoder.decode(Variant.self, from: d) else {
+                Self.log.error("Unreadable \(location, privacy: .public)/\(file.name, privacy: .public)")
+                continue
+            }
+            let canonical = LibraryFolder.variantFileName(variant.id)
+            groups[variant.id, default: []].append(LibraryMerge.Candidate(variant: variant, data: d))
+            if file.name == canonical {
+                inFolder[variant.id] = d
+                if changed(file) {
+                    for v in fs.conflictVersions(of: folder.url("\(location)/\(canonical)")) {
+                        if let other = try? decoder.decode(Variant.self, from: v), other.id == variant.id {
+                            groups[variant.id]!.append(LibraryMerge.Candidate(variant: other, data: v))
+                        }
+                        versions[variant.id, default: 0] += 1
+                    }
+                }
+            } else if LibraryFolder.originalName(ofCopy: file.name) != nil {
+                copies[variant.id, default: []].append(file.name)
+            }
+        }
+        var variants: [UUID: LibraryMerge.Candidate] = [:]
+        for (id, group) in groups {
+            let final = LibraryMerge.merge(group)
+            let canonicalURL = folder.url("\(location)/\(LibraryFolder.variantFileName(id))")
+            if final.data != inFolder[id] {
+                do {
+                    try fs.write(final.data, to: canonicalURL)
+                    wrote = true
+                } catch {
+                    Self.log.error("Writing \(canonicalURL.lastPathComponent, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+                    if let d = inFolder[id], let v = try? decoder.decode(Variant.self, from: d) {
+                        variants[id] = LibraryMerge.Candidate(variant: v, data: d)
+                    }
+                    continue
+                }
+            }
+            for name in copies[id] ?? [] {
+                try? fs.remove(folder.url("\(location)/\(name)"))
+                tally.conflictsResolved += 1
+                wrote = true
+            }
+            if let n = versions[id], n > 0 {
+                fs.resolveConflicts(of: canonicalURL)
+                tally.conflictsResolved += n
+            }
+            variants[id] = final
+        }
+
+        let listed = wrote ? ((try? fs.list(folder.url(location))) ?? files) : files
+        var dates: [String: Date?] = [:]
+        for file in listed where file.name == itemName || file.name == LibraryFolder.previewFileName {
+            dates[file.name] = file.modified
+        }
+        for file in listed where LibraryFolder.isVariantFile(file.name) {
+            if let id = Self.variantID(file.name), variants[id] != nil { dates[file.name] = file.modified }
+        }
+        return FolderResult(location: location, key: key, item: winner.item, itemData: winner.data,
+                            variants: variants, dates: dates)
+    }
+
+    /// Merges the folders that hold the same key into one: a folder that isn't a provider's
+    /// copy first, then the first by path, so every device picks the same one.
+    private func mergeLocations(_ group: [FolderResult], dayFiles: [String: [String: LibraryFileEntry]],
+                                mergedAway: inout Set<String>) -> FolderResult {
+        let fs = folder.fileSystem
+        func isCopy(_ location: String) -> Bool {
+            LibraryFolder.originalName(ofCopy: (location as NSString).lastPathComponent) != nil
+        }
+        let ordered = group.sorted { a, b in
+            let (ca, cb) = (isCopy(a.location), isCopy(b.location))
+            return ca != cb ? !ca : a.location < b.location
+        }
+        var winner = ordered[0]
+        let winnerDay = (winner.location as NSString).deletingLastPathComponent
+        for loser in ordered.dropFirst() where loser.location != winner.location {
+            for (id, candidate) in loser.variants {
+                let merged = winner.variants[id].map { LibraryMerge.merge([$0, candidate]) } ?? candidate
+                if merged.data != winner.variants[id]?.data {
+                    do {
+                        try fs.write(merged.data, to: folder.url("\(winner.location)/\(LibraryFolder.variantFileName(id))"))
+                        winner.variants[id] = merged
+                    } catch {
+                        Self.log.error("Merging \(loser.location, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+                        continue
+                    }
+                }
+            }
+            // The newest item, but with the original as the winning folder has it.
+            let picked = LibraryMerge.pickItem([(winner.item, winner.itemData), (loser.item, loser.itemData)])
+            if picked.data != winner.itemData, !picked.item.isReadOnly, !winner.item.isReadOnly {
+                var item = picked.item
+                item.original = winner.item.original
+                if let data = try? LibraryCoding.encoder().encode(item),
+                   (try? fs.write(data, to: folder.url("\(winner.location)/\(LibraryFolder.itemFileName)"))) != nil {
+                    winner.item = item
+                    winner.itemData = data
+                }
+            }
+            // The loser's original goes, or moves in if the winner's is missing.
+            let loserDay = (loser.location as NSString).deletingLastPathComponent
+            let pairs = [(winner.item.original.fileName, loser.item.original.fileName)]
+                + (winner.item.original.keptRAF.flatMap { w in loser.item.original.keptRAF.map { (w, $0) } }.map { [$0] } ?? [])
+            for (w, l) in pairs where "\(winnerDay)/\(w)" != "\(loserDay)/\(l)" {
+                guard let lFile = dayFiles[loserDay]?[l] else { continue }
+                let wFile = dayFiles[winnerDay]?[w]
+                if wFile == nil { try? fs.copy(folder.url("\(loserDay)/\(l)"), to: folder.url("\(winnerDay)/\(w)")) }
+                if wFile == nil || wFile?.size == lFile.size {
+                    try? fs.remove(folder.url("\(loserDay)/\(l)"))
+                    tally.duplicateOriginalsRemoved += 1
+                }
+            }
+            try? fs.remove(folder.url(loser.location))
+            mergedAway.insert(loser.location)
+            tally.conflictsResolved += 1
+        }
+        let listed = (try? fs.list(folder.url(winner.location))) ?? []
+        winner.dates = [:]
+        for file in listed where Self.isRelevant(file.name) {
+            if let id = Self.variantID(file.name), winner.variants[id] == nil { continue }
+            winner.dates[file.name] = file.modified
+        }
+        return winner
+    }
+
+    /// Provider copies of originals ("DSCF1234 (1).RAF", when both devices kept a frame before
+    /// syncing): the copy goes when it's the same size as the original; if only the copy is
+    /// there, it becomes the original.
+    private func tidyOriginals(_ days: [LibraryFolder.Day]) {
+        let fs = folder.fileSystem
+        var expected: [String: [String: Int64]] = [:]   // day → file name → size (-1: unknown)
+        for entry in index.values {
+            guard let original = entry.original else { continue }
+            expected[entry.day, default: [:]][original.fileName] = original.size
+            if let raw = original.keptRAF { expected[entry.day, default: [:]][raw] = -1 }
+        }
+        for day in days {
+            guard let names = expected[day.path] else { continue }
+            for (name, file) in day.files {
+                guard let base = LibraryFolder.originalName(ofCopy: name), let size = names[base] else { continue }
+                if let original = day.files[base] {
+                    guard original.size == file.size else {
+                        Self.log.error("\(day.path, privacy: .public)/\(name, privacy: .public) differs from \(base, privacy: .public): left alone")
+                        continue
+                    }
+                } else {
+                    guard size < 0 || size == file.size else { continue }
+                    try? fs.copy(folder.url("\(day.path)/\(name)"), to: folder.url("\(day.path)/\(base)"))
+                }
+                if (try? fs.remove(folder.url("\(day.path)/\(name)"))) != nil { tally.duplicateOriginalsRemoved += 1 }
+            }
+        }
+    }
+}
