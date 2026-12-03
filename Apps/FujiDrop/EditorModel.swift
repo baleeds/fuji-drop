@@ -55,6 +55,15 @@ final class EditorModel: ObservableObject {
         }
     }
 
+    /// The Color tool's pages: white balance, vibrance and saturation; the colour mixer; the wheels.
+    enum ColorPage: String, CaseIterable, Identifiable {
+        case basic = "Basic", mixer = "Mixer", wheels = "Wheels"
+        var id: String { rawValue }
+    }
+    @Published var colorPage = ColorPage.basic
+    /// The mixer's selected colour.
+    @Published var mixerColor = MixerColor.red
+
     @Published private(set) var phase = Phase.loading
     @Published var settings = EditSettings() {
         didSet {
@@ -362,18 +371,48 @@ final class EditorModel: ObservableObject {
 
     /// Whether the tool's Reset would change anything (Masks: the selected mask).
     var canReset: Bool {
-        tool == .masks ? resettingSelectedMask(settings) != settings : adjustedTools.contains(tool)
+        switch tool {
+        case .masks: return resettingSelectedMask(settings) != settings
+        case .color: return isAdjusted(colorPage)
+        default: return adjustedTools.contains(tool)
+        }
     }
 
-    /// The tool's Reset button: its values back to a new edit's; Masks, the selected mask's only.
+    /// What the tool's Reset names: Masks, the selected mask; Color, the page shown.
+    var resetName: String {
+        switch tool {
+        case .masks: return maskTarget.rawValue
+        case .color: return colorPage.rawValue
+        default: return tool.rawValue
+        }
+    }
+
+    /// Whether a Color page's values differ from a new edit's (its chip's dot).
+    func isAdjusted(_ page: ColorPage) -> Bool { resetting(page, settings) != settings }
+
+    /// The tool's Reset button: its values back to a new edit's; Masks, the selected mask's only; Color, the page shown.
     func resetTool() {
         Haptics.reset()
         if tool == .masks {
             settings = resettingSelectedMask(settings)
+        } else if tool == .color {
+            settings = resetting(colorPage, settings)
         } else {
             settings.copy(tool.part, from: fresh)
         }
         if tool == .crop { syncAspect() }
+    }
+
+    /// `s` with one Color page's values as a new edit has them.
+    private func resetting(_ page: ColorPage, _ s: EditSettings) -> EditSettings {
+        var s = s
+        switch page {
+        case .basic:
+            (s.temperature, s.tint, s.vibrance, s.saturation) = (fresh.temperature, fresh.tint, fresh.vibrance, fresh.saturation)
+        case .mixer: s.colorMixer = fresh.colorMixer
+        case .wheels: s.colorGrading = fresh.colorGrading
+        }
+        return s
     }
 
     /// `s` with the selected mask's regions (and for People, Face Enhance) as a new edit has them.

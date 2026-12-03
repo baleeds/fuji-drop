@@ -10,8 +10,8 @@ import UniformTypeIdentifiers
 /// 1. RAW decode (`CIRAWFilter`), scene-linear (`decode`): exposure, white balance and (RAFs)
 ///    noise reduction and sharpening, Apple's tone steps off, highlight headroom kept.
 /// 2. `finish`: dehaze, Highlights/Shadows and the masks' tone on the light, the stock,
-///    Whites/Blacks, the masks' colour, Face Enhance, colour, halation, grain, straighten,
-///    crop, vignette. Global, or driven by maps measured at a fixed size (`EditAnalysis`,
+///    Whites/Blacks, the masks' colour, Face Enhance, colour (Vibrance, Saturation, the mixer
+///    and wheels), halation, grain, straighten, crop, vignette. Global, or driven by maps measured at a fixed size (`EditAnalysis`,
 ///    `EditMasks`), so the 1500 px preview and the 16 MP output match.
 ///
 /// Decoding takes ~50 ms at screen size on an iPhone 16 and the rest 2–4 ms (spike check 5),
@@ -306,7 +306,8 @@ extension EditRenderer {
         return linear * pow(2, s.exposure)
     }
 
-    /// Vibrance, Saturation, halation, grain, straighten and crop, vignette.
+    /// Vibrance, Saturation, the colour mixer and wheels, halation, grain, straighten and crop,
+    /// vignette.
     static func colourAndEffects(_ image: CIImage, settings s: EditSettings, monochrome: Bool) -> CIImage {
         var image = image
         if abs(s.vibrance) > 0.001 {
@@ -315,6 +316,7 @@ extension EditRenderer {
         if abs(s.saturation) > 0.001 {
             image = image.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1 + s.saturation])
         }
+        image = ColorTools.apply(image, mixer: s.mixer, grading: s.grading)
         // Last, on the finished tones, and before straighten and crop so its size is a fraction
         // of the whole frame at every render scale.
         if s.halation > 0.001 {

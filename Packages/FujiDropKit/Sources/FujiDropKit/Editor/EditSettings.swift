@@ -52,8 +52,12 @@ import Foundation
 /// - 14: quarter turns and a mirror after the crop (`rotation`, `mirrored`). Only edits that
 ///   use them are saved as 14 (`encoded`), so version-13 apps, which would drop them, leave
 ///   those alone and still open the rest; earlier edits open as they are.
+/// - 15: the Color tool's mixer and wheels (`mixer`, `grading`; `ColorTools.swift`). Only edits
+///   that use them are saved as 15, so older apps, which would drop them, leave those alone.
 public struct EditSettings: Codable, Equatable, Sendable {
-    public static let currentVersion = 14
+    public static let currentVersion = 15
+    /// The first version with the colour mixer and wheels; edits without them save as an earlier one.
+    static let colorToolsVersion = 15
     /// The first version with quarter turns and a mirror; edits without them save as the one before.
     static let orientationVersion = 14
     /// The first version whose Local shares follow the sliders when not stored.
@@ -181,6 +185,20 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// Colour, −1…1 each.
     public var saturation: Double = 0
     public var vibrance: Double = 0
+    /// The colour mixer and the colour wheels (`ColorTools.swift`). Nil when unused, so they're
+    /// saved only by edits that use them: set through `colorMixer` and `colorGrading`, which
+    /// keep nothing for an untouched one.
+    public private(set) var mixer: ColorMixer?
+    public private(set) var grading: ColorGrading?
+    public var colorMixer: ColorMixer {
+        get { mixer ?? ColorMixer() }
+        set { mixer = newValue.isIdentity ? nil : newValue }
+    }
+    public var colorGrading: ColorGrading {
+        get { grading ?? ColorGrading() }
+        set { grading = newValue.isIdentity ? nil : newValue }
+    }
+    var usesColorTools: Bool { mixer != nil || grading != nil }
 
     /// The film stock's id (`StockLibrary`). The decode is linear and the stock does all the tone
     /// mapping. An edit with a stock this app doesn't have comes from a newer app (`decode`);
@@ -452,6 +470,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
             (whites, blacks, dehaze) = (o.whites, o.blacks, o.dehaze)
         case .color:
             (temperature, tint, vibrance, saturation) = (o.temperature, o.tint, o.vibrance, o.saturation)
+            (mixer, grading) = (o.mixer, o.grading)
         case .masks:
             for region in MaskRegion.allCases { self[region] = o[region] }
             (faceSkin, faceEyes, faceTeeth, faceLips, faceHair) = (o.faceSkin, o.faceEyes, o.faceTeeth, o.faceLips, o.faceHair)
@@ -498,6 +517,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         case flowers, walls, windows, vehicles, animals
         case noise, faceSkin, faceEyes, faceTeeth, faceLips, faceHair, texture, clarity, sharpening
         case stock, stockAmount
+        case mixer, grading
     }
 
     private enum RemovedKeys: String, CodingKey {
@@ -557,6 +577,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
         sharpening = try c.decodeIfPresent(Double.self, forKey: .sharpening) ?? 0
         stock = try c.decodeIfPresent(String.self, forKey: .stock) ?? StockLibrary.standardID
         stockAmount = try c.decodeIfPresent(Double.self, forKey: .stockAmount) ?? 1
+        colorMixer = try c.decodeIfPresent(ColorMixer.self, forKey: .mixer) ?? ColorMixer()
+        colorGrading = try c.decodeIfPresent(ColorGrading.self, forKey: .grading) ?? ColorGrading()
         let removed = try decoder.container(keyedBy: RemovedKeys.self)
         // Before version 10 teeth and lips were one amount.
         if let mouth = try removed.decodeIfPresent(Double.self, forKey: .faceMouth) {
@@ -582,7 +604,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// what they can. Used for the Photos adjustment data and the library's variant files alike.
     var forStorage: EditSettings {
         var s = self
-        s.version = rotation == 0 && !mirrored ? Self.orientationVersion - 1 : Self.currentVersion
+        s.version = usesColorTools ? Self.colorToolsVersion
+            : rotation != 0 || mirrored ? Self.orientationVersion : Self.orientationVersion - 1
         return s
     }
 

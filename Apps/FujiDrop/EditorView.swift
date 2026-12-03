@@ -354,8 +354,8 @@ private struct ToolResetButton: View {
         Button {
             model.resetTool()
         } label: {
-            // Named: on Masks it resets only the selected mask.
-            Label("Reset \(model.tool == .masks ? model.maskTarget.rawValue : model.tool.rawValue)",
+            // Named: on Masks it resets only the selected mask, on Color the page shown.
+            Label("Reset \(model.resetName)",
                   systemImage: "arrow.counterclockwise")
                 .font(.subheadline)
         }
@@ -387,10 +387,7 @@ private struct ToolPanel: View {
                     SectionHeader("Haze")
                     EditSlider("Dehaze", value: $model.settings.dehaze, model: model)
                 case .color:
-                    WhiteBalanceControls(model: model)
-                    SectionHeader("Saturation")
-                    EditSlider("Vibrance", value: $model.settings.vibrance, model: model)
-                    EditSlider("Saturation", value: $model.settings.saturation, model: model)
+                    ColorControls(model: model)
                 case .stock:
                     StockControls(model: model)
                 case .masks:
@@ -640,6 +637,224 @@ private struct EditSlider: View {
         if let display { return display(value) }
         if let format { return String(format: format, value) }
         return String(Int((value * 100).rounded()))
+    }
+}
+
+/// The Color tool: a chip for each page (a dot on pages with edits), then the page: white balance,
+/// Vibrance and Saturation; the colour mixer; the colour wheels.
+private struct ColorControls: View {
+    @ObservedObject var model: EditorModel
+
+    var body: some View {
+        ChipRow {
+            ForEach(EditorModel.ColorPage.allCases) { page in
+                Button {
+                    if page != model.colorPage { Haptics.selection() }
+                    model.colorPage = page
+                } label: {
+                    Text(page.rawValue)
+                        .overlay(alignment: .topTrailing) {
+                            if model.isAdjusted(page) {
+                                Circle().fill(Color.accentColor).frame(width: 6, height: 6).offset(x: 6, y: -4)
+                            }
+                        }
+                }
+                .chipStyle(selected: model.colorPage == page)
+            }
+        }
+        switch model.colorPage {
+        case .basic:
+            WhiteBalanceControls(model: model)
+            SectionHeader("Saturation")
+            EditSlider("Vibrance", value: $model.settings.vibrance, model: model)
+            EditSlider("Saturation", value: $model.settings.saturation, model: model)
+        case .mixer:
+            MixerControls(model: model)
+        case .wheels:
+            WheelControls(model: model)
+        }
+    }
+}
+
+/// The colour mixer (`ColorMixer`): a swatch for each of the eight colours (a dot on those
+/// changed), and the selected one's Hue, Saturation and Luminance.
+private struct MixerControls: View {
+    @ObservedObject var model: EditorModel
+
+    var body: some View {
+        let selected = model.mixerColor
+        HStack(spacing: 0) {
+            ForEach(MixerColor.allCases) { color in
+                Button {
+                    if color != model.mixerColor { Haptics.selection() }
+                    model.mixerColor = color
+                } label: {
+                    Circle()
+                        .fill(color.swatch)
+                        .frame(width: 26, height: 26)
+                        .padding(4)
+                        .overlay {
+                            if selected == color { Circle().strokeBorder(Color.primary, lineWidth: 2) }
+                        }
+                        .overlay(alignment: .topTrailing) {
+                            if !model.settings.colorMixer[color].isIdentity {
+                                Circle().fill(Color.accentColor).frame(width: 6, height: 6)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(color.name)
+                .accessibilityAddTraits(selected == color ? .isSelected : [])
+            }
+        }
+        .padding(.vertical, 6)
+        .fadesWhileSliding()
+        SectionHeader(selected.name)
+        EditSlider("Hue", value: binding(\.hue), model: model, display: { v in
+            let n = Int((v * 100).rounded())
+            return n == 0 ? "0" : String(format: "%+d %@", n, (v < 0 ? selected.previous : selected.next).name.lowercased())
+        })
+        EditSlider("Saturation", value: binding(\.saturation), model: model)
+        EditSlider("Luminance", value: binding(\.luminance), model: model)
+    }
+
+    private func binding(_ path: WritableKeyPath<ColorMixer.Channel, Double>) -> Binding<Double> {
+        let color = model.mixerColor
+        return Binding(get: { model.settings.colorMixer[color][keyPath: path] },
+                       set: { model.settings.colorMixer[color][keyPath: path] = $0 })
+    }
+}
+
+extension MixerColor {
+    /// The colour as its swatch shows it.
+    var swatch: Color { Color(hue: hue / 360, saturation: 0.8, brightness: 0.9) }
+}
+
+/// The colour wheels (`ColorGrading`): Shadows, Midtones and Highlights side by side, each a wheel
+/// to drag its tint on and its Luminance under it; then Balance.
+private struct WheelControls: View {
+    @ObservedObject var model: EditorModel
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            ForEach(ColorGrading.Range.allCases) { range in
+                ColorWheel(title: range.name,
+                           wheel: Binding(get: { model.settings.colorGrading[range] },
+                                          set: { model.settings.colorGrading[range] = $0 }),
+                           model: model)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .padding(.top, 8)
+        SectionHeader("Luminance")
+        ForEach(ColorGrading.Range.allCases) { range in
+            EditSlider(range.name, value: Binding(get: { model.settings.colorGrading[range].luminance },
+                                                  set: { model.settings.colorGrading[range].luminance = $0 }),
+                       model: model)
+        }
+        EditSlider("Balance", value: Binding(get: { model.settings.colorGrading.balance },
+                                             set: { model.settings.colorGrading.balance = $0 }),
+                   model: model, display: { v in
+            let n = Int((v * 100).rounded())
+            return n == 0 ? "0" : String(format: "%+d", n)
+        })
+        Caption("Drag a wheel's dot to tint those tones; double-tap a wheel to clear its tint. Balance moves where shadows end and highlights begin.")
+    }
+}
+
+/// One colour wheel: hue round it, strength out from the centre. Dragging moves the dot by half
+/// the finger's travel from where it was (no jump on touch, and finer than the wheel's size), so
+/// small tints are easy to set; double-tap clears the tint. Its name above and its hue and
+/// strength below; while it drags, everything else fades, as for a slider.
+private struct ColorWheel: View {
+    let title: String
+    @Binding var wheel: ColorGrading.Wheel
+    let model: EditorModel
+    @State private var start: CGPoint?
+    /// Which control this is, for fading the others while it drags.
+    @State private var id = UUID()
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Text(title).font(.subheadline)
+            disc
+            Text(wheel.hasTint ? "\(Int(wheel.hue.rounded()))° · \(Int((wheel.saturation * 100).rounded()))" : "—")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
+        .fadesWhileSliding(except: id)
+    }
+
+    /// The wheel's hue order matches the mixer's: red to the right, yellow up from it, then
+    /// green, blue (counter-clockwise, as a vectorscope).
+    private var disc: some View {
+        GeometryReader { geo in
+            let size = min(geo.size.width, geo.size.height)
+            let radius = size / 2
+            ZStack {
+                Circle().fill(AngularGradient(
+                    colors: stride(from: 0.0, through: 360, by: 30).map { Color(hue: (360 - $0).truncatingRemainder(dividingBy: 360) / 360, saturation: 0.75, brightness: 0.85) },
+                    center: .center))
+                Circle().fill(RadialGradient(colors: [Color(white: 0.55), Color(white: 0.55).opacity(0)],
+                                             center: .center, startRadius: 0, endRadius: radius))
+                Circle().strokeBorder(Color.primary.opacity(0.25), lineWidth: 1)
+                Path { p in
+                    p.move(to: CGPoint(x: radius - 4, y: radius)); p.addLine(to: CGPoint(x: radius + 4, y: radius))
+                    p.move(to: CGPoint(x: radius, y: radius - 4)); p.addLine(to: CGPoint(x: radius, y: radius + 4))
+                }
+                .stroke(Color.white.opacity(0.6), lineWidth: 1)
+                let dot = point(wheel, radius: radius)
+                Circle()
+                    .strokeBorder(Color.white, lineWidth: 2)
+                    .background(Circle().fill(Color.black.opacity(0.25)))
+                    .frame(width: 18, height: 18)
+                    .shadow(radius: 1)
+                    .position(x: radius + dot.x, y: radius + dot.y)
+            }
+            .frame(width: size, height: size)
+            .contentShape(Circle())
+            .gesture(DragGesture(minimumDistance: 2)
+                .onChanged { g in
+                    if start == nil {
+                        start = point(wheel, radius: radius)
+                        model.setDragging(id)
+                    }
+                    guard let start else { return }
+                    let p = CGPoint(x: start.x + g.translation.width / 2, y: start.y + g.translation.height / 2)
+                    var w = wheel
+                    let r = min(hypot(p.x, p.y) / radius, 1)
+                    w.saturation = r
+                    if r > 0.001 {
+                        let a = atan2(-p.y, p.x) * 180 / .pi
+                        w.hue = a < 0 ? a + 360 : a
+                    }
+                    wheel = w
+                }
+                .onEnded { _ in
+                    start = nil
+                    model.setDragging(nil)
+                })
+            .simultaneousGesture(TapGesture(count: 2).onEnded {
+                if wheel.hasTint { Haptics.tick() }
+                wheel.saturation = 0
+            })
+        }
+        .aspectRatio(1, contentMode: .fit)
+        .frame(maxWidth: 120)
+        .accessibilityElement()
+        .accessibilityLabel("\(title) color wheel")
+        .accessibilityValue(wheel.hasTint ? "Hue \(Int(wheel.hue)) degrees, strength \(Int(wheel.saturation * 100))" : "No tint")
+        .accessibilityAdjustableAction { direction in
+            wheel.saturation = min(max(wheel.saturation + (direction == .increment ? 0.05 : -0.05), 0), 1)
+        }
+    }
+
+    /// The dot's offset from the centre (y down).
+    private func point(_ w: ColorGrading.Wheel, radius: CGFloat) -> CGPoint {
+        let a = w.hue * .pi / 180, r = w.saturation * radius
+        return CGPoint(x: cos(a) * r, y: -sin(a) * r)
     }
 }
 
