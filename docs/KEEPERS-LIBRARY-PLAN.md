@@ -123,12 +123,13 @@ their own shape (see Technical › Stores).
   background, and it **keeps going with the phone locked**. Resuming works. A clean upload
   takes roughly 200 s (the owner's estimate: the 217 s run less about 20 s of pause), only
   ~0.17 MB/s against 15.8 MB/s down. **A foreground upload** (a normal `URLSession`, app open)
-  took 111.9 s, 0.30 MB/s: about 1.8× the background session, but still slow, so this
-  network's upstream is the main limit and iOS's background pacing adds to it. Decision:
+  took 111.9 s, 0.30 MB/s: about 1.8× the background session. A speed test on the same phone
+  and network (the owner's home Wi-Fi) measured ~4 Mbps (0.5 MB/s) up, so the foreground
+  upload used about 60% of it: the connection is the main limit, and iOS's background pacing
+  roughly halves it again. Decision:
   the Drive store uploads originals in the foreground while Keepers is open and hands any
   unfinished upload to the background session (resuming from Google's offset) when it
-  leaves. Still worth one run on another network (home Wi-Fi, cellular), and two uploads at
-  once, to see whether a single connection is being held back.
+  leaves.
 - **Sign-in lasting a week** can only be checked by waiting: open the spike after Dec 10. If
   refresh fails, the OAuth app needs publishing (`drive.file` should keep review light).
 - **Download is fast:** 34 MB in 2.2 s (15.8 MB/s).
