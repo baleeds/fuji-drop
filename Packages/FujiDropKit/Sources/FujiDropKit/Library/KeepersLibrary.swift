@@ -565,8 +565,16 @@ public actor KeepersLibrary {
     /// on another device, which sends its own preview with the change.
     public func shouldRenderFromOriginal(_ ref: VariantRef) -> Bool {
         guard let entry = entries[ref.key], entry.originalSeen, let variant = entry.variants[ref.id] else { return false }
-        if variant.modified.device != device, now().timeIntervalSince(variant.modified.date) < Self.previewWait { return false }
-        return true
+        return variant.modified.device == device || now().timeIntervalSince(variant.modified.date) >= Self.previewWait
+    }
+
+    /// Those of `refs` this device should make from the original (`shouldRenderFromOriginal`),
+    /// with their variants as they are.
+    public func renderableFromOriginal(_ refs: [VariantRef]) -> [(ref: VariantRef, variant: Variant)] {
+        refs.compactMap { ref in
+            guard shouldRenderFromOriginal(ref), let variant = entries[ref.key]?.variants[ref.id] else { return nil }
+            return (ref, variant)
+        }
     }
 
     /// How long another device's change waits for its preview before this device makes one.

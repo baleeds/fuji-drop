@@ -47,6 +47,8 @@ final class AppLibrary: ObservableObject {
     static let storeKey = "library.store"
     static let clientIDKey = "library.driveClientID"
     static let cellularKey = "library.cellular"
+    /// "Use Cellular Data", read from any thread (the Drive store asks per chunk).
+    nonisolated static var usesCellular: Bool { UserDefaults.standard.bool(forKey: cellularKey) }
     /// Read from any thread (the keep destination checks it per keep).
     nonisolated static var isEnabled: Bool { UserDefaults.standard.bool(forKey: enabledKey) }
 
@@ -60,16 +62,24 @@ final class AppLibrary: ObservableObject {
     @Published private(set) var driveSignedIn = false
     /// "Use Cellular Data": originals go up and down on cellular too. Off: they wait for
     /// Wi-Fi (records and previews always sync). Low Data Mode always waits.
-    @Published var useCellular = UserDefaults.standard.bool(forKey: AppLibrary.cellularKey) {
+    @Published var useCellular = AppLibrary.usesCellular {
         didSet {
             UserDefaults.standard.set(useCellular, forKey: Self.cellularKey)
             if useCellular { Task { await sync() } }
         }
     }
-    /// Originals are waiting because the network is cellular (or in Low Data Mode).
-    @Published private(set) var waitingForWiFi = false
+    /// The network as iOS describes it, for whether originals may go now.
+    struct NetworkState: Equatable {
+        var expensive = false
+        var constrained = false
+    }
+    @Published private(set) var network = NetworkState()
     private let pathMonitor = NWPathMonitor()
-    private var onWiFi: Bool?
+    /// Originals are waiting because of the network: cellular with the setting off, or Low
+    /// Data Mode.
+    var waitingForWiFi: Bool {
+        originalsWaiting > 0 && storeKind == .drive && (network.constrained || (network.expensive && !useCellular))
+    }
     @Published private(set) var driveStatus: String?
     @Published var driveClientID: String {
         didSet { UserDefaults.standard.set(driveClientID, forKey: Self.clientIDKey); makeAuth() }
@@ -169,12 +179,14 @@ final class AppLibrary: ObservableObject {
     /// Back on Wi-Fi (or out of Low Data Mode): sync now, so waiting originals go at once
     /// rather than at the next poll.
     private func watchNetwork() {
-        pathMonitor.pathUpdateHandler = { path in
-            let free = path.status == .satisfied && !path.isExpensive && !path.isConstrained
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            let now = NetworkState(expensive: path.isExpensive, constrained: path.isConstrained)
+            let up = path.status == .satisfied
             Task { @MainActor in
-                let was = AppLibrary.shared.onWiFi
-                AppLibrary.shared.onWiFi = free
-                if free, was == false, UIApplication.shared.applicationState == .active { await AppLibrary.shared.sync() }
+                guard let self, self.network != now else { return }
+                let freed = (self.network.expensive || self.network.constrained) && !now.expensive && !now.constrained
+                self.network = now
+                if up, freed, UIApplication.shared.applicationState == .active { await self.sync() }
             }
         }
         pathMonitor.start(queue: DispatchQueue(label: "Keepers network"))
@@ -253,7 +265,7 @@ final class AppLibrary: ObservableObject {
                 }
                 let drive = DriveStore(auth: auth, stateDirectory: KeepersLibrary.syncDirectory(in: catalog),
                                        cacheDirectory: Self.driveCacheURL,
-                                       cellular: { UserDefaults.standard.bool(forKey: AppLibrary.cellularKey) })
+                                       cellular: { AppLibrary.usesCellular })
                 driveStore = drive
                 store = drive
             }
@@ -387,8 +399,6 @@ final class AppLibrary: ObservableObject {
     func updateStoreState() async {
         let waiting = await library?.originalsWaitingToUpload ?? 0
         if originalsWaiting != waiting { originalsWaiting = waiting }
-        let wifi = (await driveStore?.lastUploadError as? DriveError) == .waitingForWiFi
-        if waitingForWiFi != wifi { waitingForWiFi = wifi }
         let problem = await currentProblem()
         // Clearing (or changing) shows at once. A new problem waits a few seconds and must still
         // be there: coming back to the app, the last error is often from requests iOS cut off
@@ -459,28 +469,11 @@ final class AppLibrary: ObservableObject {
         Task {
             // Previews this iPhone has but the store never got (a lost send): send them.
             await library.sendMissingSharedPreviews()
-            let keys = await library.missingPreviews()
-            var arrived = 0
-            await withTaskGroup(of: Bool.self) { group in
-                var next = keys.makeIterator()
-                for _ in 0..<4 { if let key = next.next() { group.addTask { await library.fetchSharedPreview(of: key) } } }
-                for await ok in group {
-                    if ok { arrived += 1 }
-                    // Show them in batches rather than reloading the Library for each.
-                    if ok, arrived % 8 == 0 { revision += 1 }
-                    if let key = next.next() { group.addTask { await library.fetchSharedPreview(of: key) } }
-                }
-            }
-            if arrived % 8 != 0 { revision += 1 }
+            _ = await fetchFew(await library.missingPreviews()) { await library.fetchSharedPreview(of: $0) }
             // Variants besides the main one: their own previews from the store when the feed
             // says it has them for their recipe as it is (no request otherwise); the rest are
             // made here (below).
-            var refs: [VariantRef] = []
-            var fetched = 0
-            for ref in await library.variantsMissingPreviews() {
-                if await library.fetchVariantPreview(ref) { fetched += 1 } else { refs.append(ref) }
-            }
-            if fetched > 0 { revision += 1 }
+            var refs = await fetchFew(await library.variantsMissingPreviews()) { await library.fetchVariantPreview($0) }
             // Previews only this iPhone can make, from the original (downloaded once per keeper),
             // sent up for other devices: keepers with none anywhere, and those variants.
             for key in await library.previewlessKeepers() {
@@ -488,13 +481,8 @@ final class AppLibrary: ObservableObject {
             }
             // Only once the original has reached the store, and not for a change another device
             // just made (its preview comes with it); never again this run for one that failed.
-            var renderable: [VariantRef] = []
-            for ref in refs where await library.shouldRenderFromOriginal(ref) {
-                if let variant = await library.variant(ref.id, of: ref.key), !failedRenders.contains(Self.renderSlot(ref, variant)) {
-                    renderable.append(ref)
-                }
-            }
-            render: for (key, group) in Dictionary(grouping: renderable, by: \.key) {
+            let renderable = await library.renderableFromOriginal(refs).filter { !failedRenders.contains(Self.renderSlot($0.ref, $0.variant)) }
+            render: for (key, group) in Dictionary(grouping: renderable, by: \.ref.key) {
                 guard self.library === library, let item = await library.item(key) else { continue }
                 let original: URL
                 do {
@@ -504,8 +492,7 @@ final class AppLibrary: ObservableObject {
                 } catch {
                     continue
                 }
-                for ref in group {
-                    guard let variant = await library.variant(ref.id, of: key) else { continue }
+                for (ref, variant) in group {
                     guard let data = try? await AppPreviewRenderer().preview(of: variant, item: item, original: original) else {
                         failedRenders.insert(Self.renderSlot(ref, variant))
                         continue
@@ -516,6 +503,25 @@ final class AppLibrary: ObservableObject {
             }
             fetchingPreviews = false
         }
+    }
+
+    /// Runs `fetch` on each, four at once, refreshing the Library every eight that arrive
+    /// rather than for each. Returns the ones that didn't.
+    private func fetchFew<T: Sendable>(_ items: [T], _ fetch: @escaping @Sendable (T) async -> Bool) async -> [T] {
+        var arrived = 0
+        var missed: [T] = []
+        await withTaskGroup(of: (T, Bool).self) { group in
+            var next = items.makeIterator()
+            func start() { if let item = next.next() { group.addTask { (item, await fetch(item)) } } }
+            for _ in 0..<4 { start() }
+            for await (item, ok) in group {
+                if ok { arrived += 1 } else { missed.append(item) }
+                if ok, arrived % 8 == 0 { revision += 1 }
+                start()
+            }
+        }
+        if arrived % 8 != 0 { revision += 1 }
+        return missed
     }
 
     /// Renders previews for variants other devices changed, one at a time in the background,

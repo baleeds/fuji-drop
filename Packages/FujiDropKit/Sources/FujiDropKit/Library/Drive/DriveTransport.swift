@@ -7,10 +7,9 @@ public struct DriveRequest: Sendable {
     public var url: URL
     public var headers: [String: String]
     public var body: Data?
-    /// An original's bytes (a chunk up or down), as opposed to records and previews: it may wait
-    /// for Wi-Fi (`allowsCellular` false) and always waits out Low Data Mode.
-    public var isBulk = false
-    public var allowsCellular = true
+    /// Set for an original's bytes (a chunk up or down), as opposed to records and previews:
+    /// whether it may go on cellular. Such a request always waits out Low Data Mode.
+    public var bulkOnCellular: Bool?
 
     public init(method: String = "GET", url: URL, headers: [String: String] = [:], body: Data? = nil) {
         self.method = method
@@ -22,8 +21,7 @@ public struct DriveRequest: Sendable {
     /// Marks it as an original's bytes, allowed on cellular only if `cellular`.
     func bulk(cellular: Bool) -> DriveRequest {
         var r = self
-        r.isBulk = true
-        r.allowsCellular = cellular
+        r.bulkOnCellular = cellular
         return r
     }
 
@@ -34,6 +32,15 @@ public struct DriveRequest: Sendable {
 
     public func header(_ name: String) -> String? {
         headers.first { $0.key.caseInsensitiveCompare(name) == .orderedSame }?.value
+    }
+}
+
+extension URLRequest {
+    /// An original's bytes: iOS refuses it at once (no data spent) on cellular unless
+    /// `cellular`, and always in Low Data Mode.
+    mutating func applyBulk(cellular: Bool) {
+        allowsExpensiveNetworkAccess = cellular
+        allowsConstrainedNetworkAccess = false
     }
 }
 
@@ -74,11 +81,7 @@ public struct URLSessionDriveTransport: DriveTransport {
         var req = URLRequest(url: request.url)
         req.httpMethod = request.method
         for (name, value) in request.headers { req.setValue(value, forHTTPHeaderField: name) }
-        if request.isBulk {
-            // iOS refuses them on such networks at once (no data spent), with a reason.
-            req.allowsExpensiveNetworkAccess = request.allowsCellular
-            req.allowsConstrainedNetworkAccess = false
-        }
+        if let cellular = request.bulkOnCellular { req.applyBulk(cellular: cellular) }
         let (data, response): (Data, URLResponse)
         do {
             if let body = request.body {
@@ -86,7 +89,7 @@ public struct URLSessionDriveTransport: DriveTransport {
             } else {
                 (data, response) = try await session.data(for: req)
             }
-        } catch let error as URLError where request.isBulk && error.networkUnavailableReason != nil {
+        } catch let error as URLError where request.bulkOnCellular != nil && error.networkUnavailableReason != nil {
             throw DriveError.waitingForWiFi
         }
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
@@ -125,8 +128,6 @@ extension DriveError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .waitingForWiFi: return "Waiting for Wi-Fi"
-        case .storageFull: return "Google Drive is full"
-        case .signedOut: return "Signed out of Google"
         default: return nil
         }
     }

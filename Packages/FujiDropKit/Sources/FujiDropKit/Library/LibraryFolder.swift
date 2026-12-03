@@ -64,9 +64,12 @@ public struct LibraryFolder: Sendable {
     static func variantPreviewVersionName(_ id: UUID) -> String { "preview-\(id.uuidString).version" }
 
     /// The variant a `preview-<id>.version` file is for.
-    static func variantPreviewID(versionFile name: String) -> UUID? {
-        guard name.hasPrefix("preview-"), name.hasSuffix(".version") else { return nil }
-        return UUID(uuidString: String(name.dropFirst("preview-".count).dropLast(".version".count)))
+    static func variantPreviewID(versionFile name: String) -> UUID? { uuid(in: name, between: "preview-", and: ".version") }
+
+    /// The variant ID in a file name like "variant-<id>.json".
+    static func uuid(in name: String, between prefix: String, and suffix: String) -> UUID? {
+        guard name.hasPrefix(prefix), name.hasSuffix(suffix) else { return nil }
+        return UUID(uuidString: String(name.dropFirst(prefix.count).dropLast(suffix.count)))
     }
 
     /// A variant record's name, or a conflict copy of one.

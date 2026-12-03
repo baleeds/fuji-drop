@@ -1003,8 +1003,7 @@ struct LibraryStoreBanner: View {
             }
             .bannerCard()
         } else if showsWaiting, appLibrary.isEnabled, appLibrary.originalsWaiting > 0 {
-            let n = appLibrary.originalsWaiting
-            let what = n == 1 ? "1 original" : "\(n) originals"
+            let what = originals(appLibrary.originalsWaiting)
             Label(appLibrary.waitingForWiFi ? "\(what) waiting for Wi-Fi to upload" : "\(what) waiting to upload",
                   systemImage: appLibrary.waitingForWiFi ? "wifi" : "arrow.up.circle")
                 .font(.footnote)
@@ -1014,6 +1013,8 @@ struct LibraryStoreBanner: View {
                 .padding(.top, 8)
         }
     }
+
+    private func originals(_ n: Int) -> String { n == 1 ? "1 original" : "\(n) originals" }
 
     private func symbol(_ problem: AppLibrary.StoreProblem) -> String {
         switch problem {
@@ -1028,7 +1029,7 @@ struct LibraryStoreBanner: View {
         case .signedOut: return "Signed out of Google Drive"
         case .full:
             let n = appLibrary.originalsWaiting
-            return n > 0 ? "Google Drive is full · \(n == 1 ? "1 original" : "\(n) originals") waiting" : "Google Drive is full"
+            return n > 0 ? "Google Drive is full · \(originals(n)) waiting" : "Google Drive is full"
         case .unavailable: return "Can't reach the Keepers Library"
         }
     }

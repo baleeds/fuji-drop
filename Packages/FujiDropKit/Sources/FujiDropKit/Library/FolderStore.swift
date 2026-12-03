@@ -331,10 +331,7 @@ public actor FolderStore: LibraryStore {
     }
 
     /// The ID in a canonical variant file name.
-    static func variantID(_ name: String) -> UUID? {
-        guard name.hasPrefix("variant-"), name.hasSuffix(".json") else { return nil }
-        return UUID(uuidString: String(name.dropFirst("variant-".count).dropLast(".json".count)))
-    }
+    static func variantID(_ name: String) -> UUID? { LibraryFolder.uuid(in: name, between: "variant-", and: ".json") }
 
     enum ReadOutcome {
         case read(FolderResult)

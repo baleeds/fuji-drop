@@ -143,7 +143,7 @@ final class FakeDrive: DriveTransport, @unchecked Sendable {
 
     func send(_ request: DriveRequest) async throws -> DriveResponse {
         if let hook = beforeRequest { await hook(request) }
-        if onCellular, request.isBulk, !request.allowsCellular { throw DriveError.waitingForWiFi }
+        if onCellular, request.bulkOnCellular == false { throw DriveError.waitingForWiFi }
         return try lock.withLock { try handle(request) }
     }
 
@@ -205,15 +205,13 @@ final class FakeDrive: DriveTransport, @unchecked Sendable {
         if path.hasPrefix("/upload/drive/v3/files/"), r.method == "PATCH" {
             let id = r.url.lastPathComponent
             guard files[id] != nil else { return error(404, reason: "notFound") }
+            var content = r.body ?? Data()
             if r.query("uploadType") == "multipart" {
-                guard let (meta, content) = multipartParts(r) else { return error(400, reason: "badRequest") }
-                for (k, v) in meta["appProperties"] as? [String: Any] ?? [:] { files[id]!.appProperties[k] = v as? String }
-                files[id]!.content = content
-                files[id]!.revision = takeRevision()
-                logChange(id)
-                return reply(200, json(files[id]!))
+                guard let parts = multipartParts(r) else { return error(400, reason: "badRequest") }
+                for (k, v) in parts.meta["appProperties"] as? [String: Any] ?? [:] { files[id]!.appProperties[k] = v as? String }
+                content = parts.content
             }
-            files[id]!.content = r.body ?? Data()
+            files[id]!.content = content
             files[id]!.revision = takeRevision()
             logChange(id)
             return reply(200, json(files[id]!))

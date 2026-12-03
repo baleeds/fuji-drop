@@ -109,9 +109,10 @@ public actor DriveStore: LibraryStore {
         var previewFiles: [String: FileRef] = [:]
         /// "key/fileName" → the original in `Originals/` (only complete uploads are files).
         var originalFiles: [String: OriginalRef] = [:]
-        /// "key/variant" → its preview in `Variant Previews/`. Nil until the folder has been
-        /// listed once (state from before variant previews were followed).
-        var variantPreviewFiles: [String: VariantPreviewRef]?
+        /// Key → variant → its preview in `Variant Previews/`. Nil until the folder has been
+        /// listed once (state from before variant previews were followed, or with the older
+        /// shape this replaced); use the helpers below.
+        var variantPreviewsByKey: [String: [UUID: VariantPreviewRef]]?
     }
 
     /// A keeper's record file as last read or written here.
@@ -233,26 +234,37 @@ public actor DriveStore: LibraryStore {
             Self.log.error("Unreadable record file for \(key, privacy: .public)")
             return nil
         }
-        for ref in (state.variantPreviewFiles ?? [:]).values where ref.key == key { stored.variantPreviews[ref.variant] = ref.version }
+        stored.variantPreviews = (state.variantPreviewsByKey?[key] ?? [:]).mapValues(\.version)
         return stored
+    }
+
+    private func setVariantPreview(_ ref: VariantPreviewRef) {
+        if state.variantPreviewsByKey == nil { state.variantPreviewsByKey = [:] }
+        state.variantPreviewsByKey![ref.key, default: [:]][ref.variant] = ref
+    }
+
+    /// The variant preview that is file `id`, if any.
+    private func variantPreview(file id: String) -> VariantPreviewRef? {
+        state.variantPreviewsByKey?.values.lazy.compactMap { $0.values.first { $0.id == id } }.first
     }
 
     /// A file in `Variant Previews/`, from the feed or a listing.
     private func noteVariantPreview(_ file: DriveFile, _ pass: inout Pass) {
         guard let key = file.appProperties["key"], let variant = file.appProperties["variant"].flatMap(UUID.init),
               let version = file.appProperties["version"] else { return }
-        let slot = Self.slot(key, variant.uuidString)
-        // Two for one variant (made on two devices at once): the lowest ID, as everywhere.
-        if let known = state.variantPreviewFiles?[slot], known.id != file.id, known.id < file.id { return }
-        state.variantPreviewFiles = state.variantPreviewFiles ?? [:]
-        state.variantPreviewFiles![slot] = VariantPreviewRef(id: file.id, key: key, variant: variant, version: version)
+        let ref = VariantPreviewRef(id: file.id, key: key, variant: variant, version: version)
         pass.goneFiles.remove(file.id)
+        let known = state.variantPreviewsByKey?[key]?[variant]
+        // Already known (this device's own upload coming back), or a second one for the variant
+        // (made on two devices at once; the lowest ID stays, as everywhere): nothing changed.
+        if let known, known == ref || known.id < file.id { return }
+        setVariantPreview(ref)
         pass.touched.insert(key)
     }
 
     /// Lists `Variant Previews/` (a first sync, or state from before they were followed).
     private func listVariantPreviews(_ pass: inout Pass) async throws {
-        state.variantPreviewFiles = [:]
+        state.variantPreviewsByKey = [:]
         for file in try await client.list(DriveQuery().inParent(state.variantPreviews!).notTrashed()) {
             noteVariantPreview(file, &pass)
         }
@@ -553,7 +565,7 @@ public actor DriveStore: LibraryStore {
             }
         }
         // Never listed here (a snapshot or state from before they were followed): once.
-        if state.variantPreviewFiles == nil { try await listVariantPreviews(&pass) }
+        if state.variantPreviewsByKey == nil { try await listVariantPreviews(&pass) }
         while true {
             let page = try await client.changes(since: token)
             for change in page.changes { apply(change, &pass) }
@@ -576,7 +588,7 @@ public actor DriveStore: LibraryStore {
         for id in pass.goneFiles {
             for (key, ref) in state.previewFiles where ref.id == id { state.previewFiles[key] = nil }
             for (slot, ref) in state.originalFiles where ref.id == id { state.originalFiles[slot] = nil }
-            for (slot, ref) in state.variantPreviewFiles ?? [:] where ref.id == id { state.variantPreviewFiles?[slot] = nil }
+            if let ref = variantPreview(file: id) { state.variantPreviewsByKey?[ref.key]?[ref.variant] = nil }
         }
         state.pageToken = token
 
@@ -659,7 +671,7 @@ public actor DriveStore: LibraryStore {
             if pass.known(key, in: mirror) != nil { pass.touched.insert(key) }
         }
         if state.originalFiles.values.contains(where: { $0.id == fileId }) { pass.goneFiles.insert(fileId) }
-        if let ref = state.variantPreviewFiles?.values.first(where: { $0.id == fileId }) {
+        if let ref = variantPreview(file: fileId) {
             pass.goneFiles.insert(fileId)
             if pass.known(ref.key, in: mirror) != nil { pass.touched.insert(ref.key) }
         }
@@ -785,16 +797,15 @@ public actor DriveStore: LibraryStore {
             state.originalFiles[Self.slot(key, name)] = OriginalRef(id: id, key: key, fileName: name, size: size)
         }
         // Absent from older snapshots: then nil, and listed.
-        state.variantPreviewFiles = nil
+        state.variantPreviewsByKey = nil
         if let list = snapshot["variantPreviews"] as? [[String: Any]] {
-            var files: [String: VariantPreviewRef] = [:]
+            state.variantPreviewsByKey = [:]
             for p in list {
                 guard let key = p["key"] as? String, let id = p["fileId"] as? String,
                       let variant = (p["variant"] as? String).flatMap(UUID.init), let version = p["version"] as? String
                 else { continue }
-                files[Self.slot(key, variant.uuidString)] = VariantPreviewRef(id: id, key: key, variant: variant, version: version)
+                setVariantPreview(VariantPreviewRef(id: id, key: key, variant: variant, version: version))
             }
-            state.variantPreviewFiles = files
         }
         return token
     }
@@ -823,7 +834,7 @@ public actor DriveStore: LibraryStore {
         let originals: [[String: Any]] = state.originalFiles.values.sorted { ($0.key, $0.fileName) < ($1.key, $1.fileName) }.map {
             ["key": $0.key, "fileName": $0.fileName, "fileId": $0.id, "size": $0.size]
         }
-        let variantPreviews: [[String: Any]] = (state.variantPreviewFiles ?? [:]).values
+        let variantPreviews: [[String: Any]] = (state.variantPreviewsByKey ?? [:]).values.flatMap(\.values)
             .sorted { ($0.key, $0.variant.uuidString) < ($1.key, $1.variant.uuidString) }
             .map { ["key": $0.key, "variant": $0.variant.uuidString, "fileId": $0.id, "version": $0.version] }
         let snapshot: [String: Any] = ["format": 1, "pageToken": token, "made": LibraryCoding.string(from: Date()),
@@ -852,21 +863,27 @@ public actor DriveStore: LibraryStore {
 
     public func putPreview(_ data: Data, of item: KeeperItem) async throws {
         try await ensureFolders()
-        var id = state.previewFiles[item.key]?.id
-        if id == nil {
-            id = try await client.list(DriveQuery().inParent(state.previews!).property("key", item.key).notTrashed())
-                .min(by: { $0.id < $1.id })?.id
-        }
+        let file = try await updateOrCreate(
+            known: state.previewFiles[item.key]?.id,
+            find: DriveQuery().inParent(state.previews!).property("key", item.key),
+            update: { try await self.client.update($0, data: data, mimeType: "image/heic") },
+            create: {
+                try await self.client.create("\(item.name).heic", parent: self.state.previews!, appProperties: ["key": item.key],
+                                             data: data, mimeType: "image/heic")
+            })
+        state.previewFiles[item.key] = FileRef(id: file.id, revision: file.headRevisionId)
+    }
+
+    /// Updates the file (`known`, else the first `find` matches), or creates it if there's none
+    /// or it went meanwhile.
+    private func updateOrCreate(known: String?, find: DriveQuery, update: (String) async throws -> DriveFile,
+                                create: () async throws -> DriveFile) async throws -> DriveFile {
+        var id = known
+        if id == nil { id = try await client.list(find.notTrashed()).min(by: { $0.id < $1.id })?.id }
         if let id {
-            do {
-                let updated = try await client.update(id, data: data, mimeType: "image/heic")
-                state.previewFiles[item.key] = FileRef(id: updated.id, revision: updated.headRevisionId)
-                return
-            } catch DriveError.notFound {}
+            do { return try await update(id) } catch DriveError.notFound {}
         }
-        let made = try await client.create("\(item.name).heic", parent: state.previews!, appProperties: ["key": item.key],
-                                           data: data, mimeType: "image/heic")
-        state.previewFiles[item.key] = FileRef(id: made.id, revision: made.headRevisionId)
+        return try await create()
     }
 
     /// The keeper's shared preview (`preview.heic`, the main variant's), if it has one.
@@ -885,40 +902,23 @@ public actor DriveStore: LibraryStore {
     /// its properties.
     public func putVariantPreview(_ data: Data, variant: UUID, version: String, of item: KeeperItem) async throws {
         try await ensureFolders()
-        let slot = Self.slot(item.key, variant.uuidString)
-        var id = state.variantPreviewFiles?[slot]?.id
-        if id == nil {
-            let query = DriveQuery().inParent(state.variantPreviews!).property("key", item.key)
-                .property("variant", variant.uuidString).notTrashed()
-            id = try await client.list(query).min(by: { $0.id < $1.id })?.id
-        }
-        let ref: VariantPreviewRef
-        if let existing = id {
-            do {
-                _ = try await client.update(existing, data: data, mimeType: "image/heic", appProperties: ["version": version])
-                ref = VariantPreviewRef(id: existing, key: item.key, variant: variant, version: version)
-                state.variantPreviewFiles = state.variantPreviewFiles ?? [:]
-                state.variantPreviewFiles![slot] = ref
-                return
-            } catch DriveError.notFound {}
-        }
-        let made = try await client.create("\(item.name)-\(variant.uuidString).heic", parent: state.variantPreviews!,
-                                           appProperties: ["key": item.key, "variant": variant.uuidString, "version": version],
-                                           data: data, mimeType: "image/heic")
-        ref = VariantPreviewRef(id: made.id, key: item.key, variant: variant, version: version)
-        state.variantPreviewFiles = state.variantPreviewFiles ?? [:]
-        state.variantPreviewFiles![slot] = ref
+        let file = try await updateOrCreate(
+            known: state.variantPreviewsByKey?[item.key]?[variant]?.id,
+            find: DriveQuery().inParent(state.variantPreviews!).property("key", item.key).property("variant", variant.uuidString),
+            // Content and recipe in one request, so they never disagree.
+            update: { try await self.client.update($0, data: data, mimeType: "image/heic", appProperties: ["version": version]) },
+            create: {
+                try await self.client.create("\(item.name)-\(variant.uuidString).heic", parent: self.state.variantPreviews!,
+                                             appProperties: ["key": item.key, "variant": variant.uuidString, "version": version],
+                                             data: data, mimeType: "image/heic")
+            })
+        setVariantPreview(VariantPreviewRef(id: file.id, key: item.key, variant: variant, version: version))
     }
 
     public func readVariantPreview(variant: UUID, version: String, of item: KeeperItem) async throws -> Data? {
-        // What the feed said is there: no request unless it's for this recipe.
-        guard let ref = state.variantPreviewFiles?[Self.slot(item.key, variant.uuidString)], ref.version == version
-        else { return nil }
-        do {
-            // Changed since the feed said (another device's newer recipe): not this one's.
-            guard try await client.get(ref.id).appProperties["version"] == version else { return nil }
-            return try await client.download(ref.id)
-        } catch DriveError.notFound { return nil }
+        // As of the last sync: no request unless the feed said there's one for this recipe.
+        guard let ref = state.variantPreviewsByKey?[item.key]?[variant], ref.version == version else { return nil }
+        do { return try await client.download(ref.id) } catch DriveError.notFound { return nil }
     }
 
     // MARK: Removing
@@ -939,7 +939,7 @@ public actor DriveStore: LibraryStore {
         dropMirror(key)
         state.previewFiles[key] = nil
         for (slot, ref) in state.originalFiles where ref.key == key { state.originalFiles[slot] = nil }
-        for (slot, ref) in state.variantPreviewFiles ?? [:] where ref.key == key { state.variantPreviewFiles?[slot] = nil }
+        state.variantPreviewsByKey?[key] = nil
         for (id, upload) in uploads where upload.key == key { uploads[id] = nil }
         saveUploads()
         claims[key] = nil
@@ -1002,7 +1002,7 @@ public actor DriveStore: LibraryStore {
         while offset < ref.size {
             try Task.checkCancellation()
             let end = min(offset + Int64(options.downloadChunkSize), ref.size)
-            let data = try await client.download(ref.id, range: offset..<end, bulk: true, cellular: asked || cellular())
+            let data = try await client.download(ref.id, range: offset..<end, bulkOnCellular: asked || cellular())
             guard !data.isEmpty else { throw DriveError.malformed("empty download range") }
             try handle.write(contentsOf: data)
             offset += Int64(data.count)

@@ -67,7 +67,6 @@ public actor MemoryStore {
         for (key, k) in keepers where k.version > cursor {
             out.changed.append(stored(key, k))
             out.recordsRead += 1 + k.variants.count
-            _ = key
         }
         out.removed = removed.filter { $0.value > cursor }.map(\.key)
         out.looked = keepers.count
@@ -77,24 +76,22 @@ public actor MemoryStore {
     func preview(key: String) -> Data? { keepers[key]?.preview }
 
     private func stored(_ key: String, _ k: Keeper) -> StoredKeeper {
-        var versions: [UUID: String] = [:]
-        for (slot, stored) in variantPreviews where slot.hasPrefix("\(key)/") {
-            if let id = UUID(uuidString: String(slot.dropFirst(key.count + 1))) { versions[id] = stored.version }
-        }
-        return StoredKeeper(item: k.item, itemData: k.itemData, variants: k.variants,
-                            previewTag: k.preview.map { _ in String(k.previewVersion) }, variantPreviews: versions)
+        StoredKeeper(item: k.item, itemData: k.itemData, variants: k.variants,
+                     previewTag: k.preview.map { _ in String(k.previewVersion) },
+                     variantPreviews: (variantPreviews[key] ?? [:]).mapValues(\.version))
     }
 
-    private var variantPreviews: [String: (data: Data, version: String)] = [:]
+    /// Key → variant → its preview and recipe.
+    private var variantPreviews: [String: [UUID: (data: Data, version: String)]] = [:]
 
     func putVariantPreview(_ data: Data, key: String, variant: UUID, version: String) throws {
         try check()
-        variantPreviews["\(key)/\(variant)"] = (data, version)
+        variantPreviews[key, default: [:]][variant] = (data, version)
         bump(key)
     }
 
     func variantPreview(key: String, variant: UUID, version: String) -> Data? {
-        guard let stored = variantPreviews["\(key)/\(variant)"], stored.version == version else { return nil }
+        guard let stored = variantPreviews[key]?[variant], stored.version == version else { return nil }
         return stored.data
     }
 
@@ -171,7 +168,7 @@ public actor MemoryStore {
         if let k = keepers[item.key] { names[k.item.name] = nil }
         keepers[item.key] = nil
         claims[item.key] = nil
-        variantPreviews = variantPreviews.filter { !$0.key.hasPrefix("\(item.key)/") }
+        variantPreviews[item.key] = nil
         for name in [item.original.fileName, item.original.keptRAF].compactMap({ $0 }) {
             originals["\(item.key)/\(name)"] = nil
         }

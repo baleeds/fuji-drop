@@ -156,10 +156,10 @@ public struct DriveClient: Sendable {
     }
 
     /// A file's bytes, or a range of them.
-    /// `bulk`: an original's bytes (see `DriveRequest.isBulk`), allowed on cellular if `cellular`.
-    public func download(_ id: String, range: Range<Int64>? = nil, bulk: Bool = false, cellular: Bool = true) async throws -> Data {
+    /// `bulkOnCellular`: an original's bytes (see `DriveRequest.bulkOnCellular`).
+    public func download(_ id: String, range: Range<Int64>? = nil, bulkOnCellular: Bool? = nil) async throws -> Data {
         var req = DriveRequest(url: url(api, "files/\(id)", ["alt": "media"]))
-        if bulk { req = req.bulk(cellular: cellular) }
+        req.bulkOnCellular = bulkOnCellular
         if let range { req.headers["Range"] = "bytes=\(range.lowerBound)-\(range.upperBound - 1)" }
         return try await send(req).body
     }
@@ -289,8 +289,7 @@ public struct DriveClient: Sendable {
     /// take over (its body must come from a file).
     public func uploadRequest(_ session: URL, offset: Int64, size: Int64, cellular: Bool = true) -> URLRequest {
         var req = URLRequest(url: session)
-        req.allowsExpensiveNetworkAccess = cellular
-        req.allowsConstrainedNetworkAccess = false
+        req.applyBulk(cellular: cellular)
         req.httpMethod = "PUT"
         req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         if offset > 0 { req.setValue("bytes \(offset)-\(size - 1)/\(size)", forHTTPHeaderField: "Content-Range") }
