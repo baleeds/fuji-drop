@@ -732,8 +732,8 @@ extension MixerColor {
     var swatch: Color { Color(hue: hue / 360, saturation: 0.8, brightness: 0.9) }
 }
 
-/// The colour wheels (`ColorGrading`): Shadows, Midtones and Highlights side by side, each a wheel
-/// to drag its tint on and its Luminance under it; then Balance.
+/// The colour wheels (`ColorGrading`): Shadows, Midtones and Highlights side by side, each a
+/// close-up of the wheel round its tint (`ColorWheel`); then each range's Luminance, and Balance.
 private struct WheelControls: View {
     @ObservedObject var model: EditorModel
 
@@ -760,101 +760,170 @@ private struct WheelControls: View {
             let n = Int((v * 100).rounded())
             return n == 0 ? "0" : String(format: "%+d", n)
         })
-        Caption("Drag a wheel's dot to tint those tones; double-tap a wheel to clear its tint. Balance moves where shadows end and highlights begin.")
+        Caption("Press a wheel's dot and drag to move the wheel under it; back to the middle clears it. Balance moves where shadows end and highlights begin.")
     }
 }
 
-/// One colour wheel: hue round it, strength out from the centre. Dragging moves the dot by half
-/// the finger's travel from where it was (no jump on touch, and finer than the wheel's size), so
-/// small tints are easy to set; double-tap clears the tint. Its name above and its hue and
-/// strength below; while it drags, everything else fades, as for a slider.
+/// The colour wheel's picture, `radius` points: hue round it (red to the right, yellow up from
+/// it, then green, blue: counter-clockwise, as a vectorscope), grey at the centre.
+private struct WheelArt: View {
+    let radius: CGFloat
+
+    var body: some View {
+        ZStack {
+            Circle().fill(AngularGradient(
+                colors: stride(from: 0.0, through: 360, by: 30).map {
+                    Color(hue: (360 - $0).truncatingRemainder(dividingBy: 360) / 360, saturation: 0.75, brightness: 0.85)
+                },
+                center: .center))
+            Circle().fill(RadialGradient(colors: [Color(white: 0.55), Color(white: 0.55).opacity(0)],
+                                         center: .center, startRadius: 0, endRadius: radius))
+            Circle().strokeBorder(Color.primary.opacity(0.35), lineWidth: 1)
+        }
+        .frame(width: radius * 2, height: radius * 2)
+    }
+
+    /// A tint's place on the wheel, in its radii from the centre (y down).
+    static func offset(_ w: ColorGrading.Wheel) -> CGPoint {
+        let a = w.hue * .pi / 180
+        return CGPoint(x: cos(a) * w.saturation, y: -sin(a) * w.saturation)
+    }
+
+    /// The wheel `radius` points wide, moved so `w`'s tint sits at the centre of a frame.
+    static func centred(on w: ColorGrading.Wheel, radius: CGFloat) -> some View {
+        let p = offset(w)
+        return WheelArt(radius: radius).offset(x: -p.x * radius, y: -p.y * radius)
+    }
+}
+
+/// The fixed dot over a wheel's centre: the tint it's set to.
+private struct WheelDot: View {
+    var size: CGFloat = 18
+
+    var body: some View {
+        Circle()
+            .strokeBorder(Color.white, lineWidth: 2)
+            .background(Circle().fill(Color.black.opacity(0.2)))
+            .frame(width: size, height: size)
+            .shadow(radius: 1)
+            .allowsHitTesting(false)
+    }
+}
+
+/// One colour wheel. At rest, a close-up of the wheel round its tint under a fixed dot; only the
+/// dot takes a touch, so a swipe elsewhere scrolls the panel. Pressed, the whole wheel opens round
+/// the dot, larger than the close-up, and moves with the finger (as a map pans) so the tint under
+/// the dot changes: it holds at the centre (no tint) with a tick, like a slider at its start, and
+/// stops at the rim. Released, it closes back to the close-up. Its name above, its hue and strength
+/// below; while it drags, everything else fades, as for a slider.
 private struct ColorWheel: View {
     let title: String
     @Binding var wheel: ColorGrading.Wheel
     let model: EditorModel
+    /// The tint's place (in radii) when the drag began; set while the wheel is open.
     @State private var start: CGPoint?
     /// Which control this is, for fading the others while it drags.
     @State private var id = UUID()
 
+    /// How much bigger than the circle the wheel is drawn at rest: close enough to see the colours
+    /// round the tint, far enough to see which way the rim is.
+    private static let zoom: CGFloat = 2.5
+    /// The open wheel's radius and the round window it shows in: the wheel larger than the window,
+    /// for precision (a point of travel is under 1 % strength), so it shows the part round the tint.
+    private static let openRadius: CGFloat = 110
+    private static let window: CGFloat = 160
+    /// How near the centre, in points, the tint holds at none.
+    private static let detent: CGFloat = 5
+
     var body: some View {
         VStack(spacing: 6) {
             Text(title).font(.subheadline)
-            disc
+            GeometryReader { geo in
+                let r = min(geo.size.width, geo.size.height) / 2
+                ZStack {
+                    WheelArt.centred(on: wheel, radius: r * Self.zoom)
+                    WheelDot(size: 16)
+                }
+                .frame(width: r * 2, height: r * 2)
+                .clipShape(Circle())
+                .overlay(Circle().strokeBorder(Color.primary.opacity(0.25), lineWidth: 1))
+                .overlay {
+                    // The handle: a finger-sized area over the dot.
+                    Circle().fill(Color.clear).frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                        .gesture(drag)
+                }
+                .overlay {
+                    if start != nil {
+                        ZStack {
+                            WheelArt.centred(on: wheel, radius: Self.openRadius)
+                            WheelDot(size: 20)
+                        }
+                        .frame(width: Self.window, height: Self.window)
+                        .background(Color(white: 0.12))
+                        .clipShape(Circle())
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.3), lineWidth: 1))
+                        .shadow(color: .black.opacity(0.5), radius: 10)
+                        .allowsHitTesting(false)
+                        .transition(.scale(scale: 0.55).combined(with: .opacity))
+                    }
+                }
+                .animation(.spring(duration: 0.25), value: start != nil)
+            }
+            .aspectRatio(1, contentMode: .fit)
+            .frame(maxWidth: 96)
+            .accessibilityElement()
+            .accessibilityLabel("\(title) color wheel")
+            .accessibilityValue(wheel.hasTint ? "Hue \(Int(wheel.hue.rounded())) degrees, strength \(Int((wheel.saturation * 100).rounded()))" : "No tint")
+            .accessibilityAdjustableAction { direction in
+                wheel.saturation = min(max(wheel.saturation + (direction == .increment ? 0.05 : -0.05), 0), 1)
+            }
             Text(wheel.hasTint ? "\(Int(wheel.hue.rounded()))° · \(Int((wheel.saturation * 100).rounded()))" : "—")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
         }
+        .zIndex(start != nil ? 1 : 0)
         .fadesWhileSliding(except: id)
     }
 
-    /// The wheel's hue order matches the mixer's: red to the right, yellow up from it, then
-    /// green, blue (counter-clockwise, as a vectorscope).
-    private var disc: some View {
-        GeometryReader { geo in
-            let size = min(geo.size.width, geo.size.height)
-            let radius = size / 2
-            ZStack {
-                Circle().fill(AngularGradient(
-                    colors: stride(from: 0.0, through: 360, by: 30).map { Color(hue: (360 - $0).truncatingRemainder(dividingBy: 360) / 360, saturation: 0.75, brightness: 0.85) },
-                    center: .center))
-                Circle().fill(RadialGradient(colors: [Color(white: 0.55), Color(white: 0.55).opacity(0)],
-                                             center: .center, startRadius: 0, endRadius: radius))
-                Circle().strokeBorder(Color.primary.opacity(0.25), lineWidth: 1)
-                Path { p in
-                    p.move(to: CGPoint(x: radius - 4, y: radius)); p.addLine(to: CGPoint(x: radius + 4, y: radius))
-                    p.move(to: CGPoint(x: radius, y: radius - 4)); p.addLine(to: CGPoint(x: radius, y: radius + 4))
+    private var drag: some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { g in
+                if start == nil {
+                    // Where the finger's path puts the current tint: past the centre's hold.
+                    let d = Self.detent / Self.openRadius
+                    let p = WheelArt.offset(wheel), s = wheel.saturation
+                    let k = s > 0.001 ? (d + s * (1 - d)) / s : 0
+                    start = CGPoint(x: p.x * k, y: p.y * k)
+                    model.setDragging(id)
+                    Haptics.selection()
                 }
-                .stroke(Color.white.opacity(0.6), lineWidth: 1)
-                let dot = point(wheel, radius: radius)
-                Circle()
-                    .strokeBorder(Color.white, lineWidth: 2)
-                    .background(Circle().fill(Color.black.opacity(0.25)))
-                    .frame(width: 18, height: 18)
-                    .shadow(radius: 1)
-                    .position(x: radius + dot.x, y: radius + dot.y)
+                guard let start else { return }
+                let r0 = Self.openRadius
+                // The wheel follows the finger, so the point under the dot moves the other way.
+                var p = CGPoint(x: start.x - g.translation.width / r0, y: start.y - g.translation.height / r0)
+                var r = hypot(p.x, p.y)
+                if r > 1 { p = CGPoint(x: p.x / r, y: p.y / r); r = 1 }
+                var w = wheel
+                // Held at the centre for the first few points, then from none (no jump to the
+                // detent's strength): the wheel stays put a moment, then follows.
+                let d = Self.detent / r0
+                if r <= d {
+                    w.saturation = 0
+                } else {
+                    w.saturation = (r - d) / (1 - d)
+                    let a = atan2(-p.y, p.x) * 180 / .pi
+                    w.hue = a < 0 ? a + 360 : a
+                }
+                // A tick landing on the centre or reaching the rim.
+                if w.hasTint != wheel.hasTint, !w.hasTint { Haptics.tick() }
+                if w.saturation >= 1, wheel.saturation < 1 { Haptics.tick() }
+                wheel = w
             }
-            .frame(width: size, height: size)
-            .contentShape(Circle())
-            .gesture(DragGesture(minimumDistance: 2)
-                .onChanged { g in
-                    if start == nil {
-                        start = point(wheel, radius: radius)
-                        model.setDragging(id)
-                    }
-                    guard let start else { return }
-                    let p = CGPoint(x: start.x + g.translation.width / 2, y: start.y + g.translation.height / 2)
-                    var w = wheel
-                    let r = min(hypot(p.x, p.y) / radius, 1)
-                    w.saturation = r
-                    if r > 0.001 {
-                        let a = atan2(-p.y, p.x) * 180 / .pi
-                        w.hue = a < 0 ? a + 360 : a
-                    }
-                    wheel = w
-                }
-                .onEnded { _ in
-                    start = nil
-                    model.setDragging(nil)
-                })
-            .simultaneousGesture(TapGesture(count: 2).onEnded {
-                if wheel.hasTint { Haptics.tick() }
-                wheel.saturation = 0
-            })
-        }
-        .aspectRatio(1, contentMode: .fit)
-        .frame(maxWidth: 120)
-        .accessibilityElement()
-        .accessibilityLabel("\(title) color wheel")
-        .accessibilityValue(wheel.hasTint ? "Hue \(Int(wheel.hue)) degrees, strength \(Int(wheel.saturation * 100))" : "No tint")
-        .accessibilityAdjustableAction { direction in
-            wheel.saturation = min(max(wheel.saturation + (direction == .increment ? 0.05 : -0.05), 0), 1)
-        }
-    }
-
-    /// The dot's offset from the centre (y down).
-    private func point(_ w: ColorGrading.Wheel, radius: CGFloat) -> CGPoint {
-        let a = w.hue * .pi / 180, r = w.saturation * radius
-        return CGPoint(x: cos(a) * r, y: -sin(a) * r)
+            .onEnded { _ in
+                start = nil
+                model.setDragging(nil)
+            }
     }
 }
 
