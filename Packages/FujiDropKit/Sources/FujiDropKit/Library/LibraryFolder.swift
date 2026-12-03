@@ -59,6 +59,15 @@ public struct LibraryFolder: Sendable {
     public static let previewFileName = "preview.heic"
 
     public static func variantFileName(_ id: UUID) -> String { "variant-\(id.uuidString).json" }
+    /// A variant's own preview, and the recipe it was made from beside it.
+    static func variantPreviewName(_ id: UUID) -> String { "preview-\(id.uuidString).heic" }
+    static func variantPreviewVersionName(_ id: UUID) -> String { "preview-\(id.uuidString).version" }
+
+    /// The variant a `preview-<id>.version` file is for.
+    static func variantPreviewID(versionFile name: String) -> UUID? {
+        guard name.hasPrefix("preview-"), name.hasSuffix(".version") else { return nil }
+        return UUID(uuidString: String(name.dropFirst("preview-".count).dropLast(".version".count)))
+    }
 
     /// A variant record's name, or a conflict copy of one.
     static func isVariantFile(_ name: String) -> Bool {

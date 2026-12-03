@@ -203,6 +203,15 @@ Mostly unchanged: days → moments → viewer, with the edited look shown. New t
   variant's), each variant's own preview is in the store, tagged with its recipe's hash
   (Drive: `Variant Previews/`; folder: `preview-<variant>.heic` beside its record). A device
   without the original shows any variant, and takes a preview only for the recipe as it is now.
+  Which variants have one, and for which recipe, comes with each keeper from the store's change
+  feed, so nothing is asked for that isn't there. A missing preview is made here from the
+  original only once the original has reached the store, and not for a change another device
+  made in the last 10 minutes (its preview comes with it).
+- **Use Cellular Data (Dec 3).** Settings › Keepers Library, off by default. Off, originals'
+  bytes (uploads, and downloads for making previews) wait for Wi-Fi; records and previews
+  always sync, and an original the owner opens, edits or exports downloads on cellular too.
+  Low Data Mode always waits. iOS refuses those requests at once on such networks
+  (`allowsExpensiveNetworkAccess`), and coming back to Wi-Fi syncs straight away.
 - **Status dot** per variant: none = never exported, ✓ = exported (from any device),
   ● = changed since its last export.
 - **Original status** appears in the viewer's info line, never as a badge in the feeds unless

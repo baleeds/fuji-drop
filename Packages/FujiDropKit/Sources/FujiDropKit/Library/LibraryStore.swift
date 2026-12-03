@@ -21,12 +21,17 @@ public struct StoredKeeper: Sendable, Equatable {
     public var variants: [UUID: Data]
     /// Changes whenever the shared preview does; nil while there's none.
     public var previewTag: String?
+    /// The variants whose own preview the store has, and the recipe (`settingsHash`) each was
+    /// made from, so a device knows what it can fetch without asking.
+    public var variantPreviews: [UUID: String]
 
-    public init(item: KeeperItem, itemData: Data, variants: [UUID: Data], previewTag: String? = nil) {
+    public init(item: KeeperItem, itemData: Data, variants: [UUID: Data], previewTag: String? = nil,
+                variantPreviews: [UUID: String] = [:]) {
         self.item = item
         self.itemData = itemData
         self.variants = variants
         self.previewTag = previewTag
+        self.variantPreviews = variantPreviews
     }
 }
 

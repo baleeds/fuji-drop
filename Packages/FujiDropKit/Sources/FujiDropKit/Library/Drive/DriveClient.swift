@@ -156,8 +156,10 @@ public struct DriveClient: Sendable {
     }
 
     /// A file's bytes, or a range of them.
-    public func download(_ id: String, range: Range<Int64>? = nil) async throws -> Data {
+    /// `bulk`: an original's bytes (see `DriveRequest.isBulk`), allowed on cellular if `cellular`.
+    public func download(_ id: String, range: Range<Int64>? = nil, bulk: Bool = false, cellular: Bool = true) async throws -> Data {
         var req = DriveRequest(url: url(api, "files/\(id)", ["alt": "media"]))
+        if bulk { req = req.bulk(cellular: cellular) }
         if let range { req.headers["Range"] = "bytes=\(range.lowerBound)-\(range.upperBound - 1)" }
         return try await send(req).body
     }
@@ -176,23 +178,37 @@ public struct DriveClient: Sendable {
     public func create(_ name: String, parent: String, appProperties: [String: String], data: Data,
                        mimeType: String) async throws -> DriveFile {
         let meta: [String: Any] = ["name": name, "parents": [parent], "appProperties": appProperties, "mimeType": mimeType]
-        let boundary = "keepers-\(UUID().uuidString)"
-        var body = Data()
-        body.append(Data("--\(boundary)\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n".utf8))
-        body.append(try Self.jsonBody(meta))
-        body.append(Data("\r\n--\(boundary)\r\nContent-Type: \(mimeType)\r\n\r\n".utf8))
-        body.append(data)
-        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        let (type, body) = try Self.multipart(meta, data: data, mimeType: mimeType)
         let req = DriveRequest(method: "POST", url: url(upload, "", ["uploadType": "multipart", "fields": Self.fileFields]),
-                               headers: ["Content-Type": "multipart/related; boundary=\(boundary)"], body: body)
+                               headers: ["Content-Type": type], body: body)
         return try Self.file(try await send(req))
     }
 
-    /// Replaces a file's content (a new head revision).
-    public func update(_ id: String, data: Data, mimeType: String) async throws -> DriveFile {
-        let req = DriveRequest(method: "PATCH", url: url(upload, id, ["uploadType": "media", "fields": Self.fileFields]),
+    /// Replaces a file's content (a new head revision), and with `appProperties`, those too,
+    /// in the same request, so the two never disagree.
+    public func update(_ id: String, data: Data, mimeType: String, appProperties: [String: String]? = nil) async throws -> DriveFile {
+        let req: DriveRequest
+        if let appProperties {
+            let (type, body) = try Self.multipart(["appProperties": appProperties], data: data, mimeType: mimeType)
+            req = DriveRequest(method: "PATCH", url: url(upload, id, ["uploadType": "multipart", "fields": Self.fileFields]),
+                               headers: ["Content-Type": type], body: body)
+        } else {
+            req = DriveRequest(method: "PATCH", url: url(upload, id, ["uploadType": "media", "fields": Self.fileFields]),
                                headers: ["Content-Type": mimeType], body: data)
+        }
         return try Self.file(try await send(req))
+    }
+
+    /// A `multipart/related` body: the metadata, then the content.
+    static func multipart(_ meta: [String: Any], data: Data, mimeType: String) throws -> (contentType: String, body: Data) {
+        let boundary = "keepers-\(UUID().uuidString)"
+        var body = Data()
+        body.append(Data("--\(boundary)\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n".utf8))
+        body.append(try jsonBody(meta))
+        body.append(Data("\r\n--\(boundary)\r\nContent-Type: \(mimeType)\r\n\r\n".utf8))
+        body.append(data)
+        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        return ("multipart/related; boundary=\(boundary)", body)
     }
 
     /// Changes a file's metadata (`["trashed": true]`, say).
@@ -261,18 +277,20 @@ public struct DriveClient: Sendable {
 
     /// Sends `data` as the bytes from `offset` on. Not retried here: after a failure the store
     /// asks for the status first, as Google recommends, and sends from there.
-    public func uploadChunk(_ session: URL, data: Data, offset: Int64, size: Int64) async throws -> DriveUploadStatus {
+    public func uploadChunk(_ session: URL, data: Data, offset: Int64, size: Int64, cellular: Bool = true) async throws -> DriveUploadStatus {
         let last = offset + Int64(data.count) - 1
         let req = DriveRequest(method: "PUT", url: session,
                                headers: ["Content-Range": "bytes \(offset)-\(last)/\(size)", "Content-Type": "application/octet-stream"],
-                               body: data)
+                               body: data).bulk(cellular: cellular)
         return try Self.uploadStatus(try await send(req, authorized: false, accept: [308, 404, 410], retries: false))
     }
 
     /// A request that sends the rest of an upload from `offset`, for a background session to
     /// take over (its body must come from a file).
-    public func uploadRequest(_ session: URL, offset: Int64, size: Int64) -> URLRequest {
+    public func uploadRequest(_ session: URL, offset: Int64, size: Int64, cellular: Bool = true) -> URLRequest {
         var req = URLRequest(url: session)
+        req.allowsExpensiveNetworkAccess = cellular
+        req.allowsConstrainedNetworkAccess = false
         req.httpMethod = "PUT"
         req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         if offset > 0 { req.setValue("bytes \(offset)-\(size - 1)/\(size)", forHTTPHeaderField: "Content-Range") }

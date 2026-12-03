@@ -529,8 +529,10 @@ public actor KeepersLibrary {
     /// arrived (it's then this device's preview, and no longer due).
     @discardableResult
     public func fetchVariantPreview(_ ref: VariantRef) async -> Bool {
-        guard let item = entries[ref.key]?.item, let variant = entries[ref.key]?.variants[ref.id], !variant.deleted,
-              let data = try? await store.readVariantPreview(variant: ref.id, version: variant.settingsHash, of: item),
+        // Only when the store has one for this recipe (the feed says so): no request otherwise.
+        guard let entry = entries[ref.key], let variant = entry.variants[ref.id], !variant.deleted,
+              entry.variantPreviews[ref.id] == variant.settingsHash,
+              let data = try? await store.readVariantPreview(variant: ref.id, version: variant.settingsHash, of: entry.item),
               entries[ref.key]?.variants[ref.id] == variant else { return false }
         return (try? await storePreview(data, for: ref, share: false)) != nil
     }
@@ -557,6 +559,18 @@ public actor KeepersLibrary {
                 .filter { !FileManager.default.fileExists(atPath: previewURL(for: $0).path) }
         }
     }
+
+    /// Whether a missing preview of `ref` is this device's to make from the original: the
+    /// original has reached the store (or was kept here), and the variant wasn't just changed
+    /// on another device, which sends its own preview with the change.
+    public func shouldRenderFromOriginal(_ ref: VariantRef) -> Bool {
+        guard let entry = entries[ref.key], entry.originalSeen, let variant = entry.variants[ref.id] else { return false }
+        if variant.modified.device != device, now().timeIntervalSince(variant.modified.date) < Self.previewWait { return false }
+        return true
+    }
+
+    /// How long another device's change waits for its preview before this device makes one.
+    static let previewWait: TimeInterval = 10 * 60
 
     /// Keepers with no preview anywhere (none here, none in the store: kept somewhere that never
     /// sent one). They're marked as owing the store its shared preview, so the first one
@@ -638,7 +652,8 @@ public actor KeepersLibrary {
         let stored = StoredCatalog(entries: entries.values.map {
             StoredEntry(itemData: $0.itemData,
                         variantData: Dictionary(uniqueKeysWithValues: $0.variantData.map { ($0.key.uuidString, $0.value) }),
-                        previewTag: $0.previewTag, originalSeen: $0.originalSeen, firstSeen: $0.firstSeen)
+                        previewTag: $0.previewTag, originalSeen: $0.originalSeen, firstSeen: $0.firstSeen,
+                        variantPreviews: Dictionary(uniqueKeysWithValues: $0.variantPreviews.map { ($0.key.uuidString, $0.value) }))
         }, sharedPreviewsDue: sharedPreviewsDue.sorted())
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
@@ -662,8 +677,11 @@ public actor KeepersLibrary {
                     variantData[uuid] = data
                 }
             }
+            var previews: [UUID: String] = [:]
+            for (id, version) in s.variantPreviews ?? [:] { if let uuid = UUID(uuidString: id) { previews[uuid] = version } }
             entries[item.key] = Entry(item: item, itemData: s.itemData, variants: variants, variantData: variantData,
-                                      previewTag: s.previewTag, originalSeen: s.originalSeen, firstSeen: s.firstSeen)
+                                      previewTag: s.previewTag, originalSeen: s.originalSeen, firstSeen: s.firstSeen,
+                                      variantPreviews: previews)
         }
         return (entries, Set(stored.sharedPreviewsDue ?? []).intersection(entries.keys))
     }
@@ -816,6 +834,7 @@ public actor KeepersLibrary {
             guard let item = entries[key]?.item ?? queuedItem,
                   entries[key]?.variants[variant].map({ !$0.deleted }) ?? false else { return }
             try await store.putVariantPreview(data, variant: variant, version: version, of: item)
+            entries[key]?.variantPreviews[variant] = version
         case .remove(let itemData):
             guard let item = try? decoder.decode(KeeperItem.self, from: itemData) else { return }
             try await store.remove(item)
@@ -991,7 +1010,7 @@ public actor KeepersLibrary {
 
         let entry = Entry(item: item, itemData: itemData, variants: variants, variantData: variantData,
                           previewTag: stored.previewTag, originalSeen: old?.originalSeen ?? false,
-                          firstSeen: old?.firstSeen ?? now())
+                          firstSeen: old?.firstSeen ?? now(), variantPreviews: stored.variantPreviews)
         entries[key] = entry
 
         var changed = false
@@ -1029,6 +1048,8 @@ public actor KeepersLibrary {
         var originalSeen: Bool
         /// When this device first had the record.
         var firstSeen: Date
+        /// Variants whose own preview the store has, and the recipe each was made from.
+        var variantPreviews: [UUID: String] = [:]
     }
 
     struct StoredEntry: Codable {
@@ -1037,6 +1058,8 @@ public actor KeepersLibrary {
         var previewTag: String?
         var originalSeen: Bool
         var firstSeen: Date
+        /// Added later, so optional.
+        var variantPreviews: [String: String]?
     }
 
     struct StoredCatalog: Codable {

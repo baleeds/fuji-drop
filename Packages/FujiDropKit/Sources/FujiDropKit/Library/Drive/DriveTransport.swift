@@ -7,12 +7,24 @@ public struct DriveRequest: Sendable {
     public var url: URL
     public var headers: [String: String]
     public var body: Data?
+    /// An original's bytes (a chunk up or down), as opposed to records and previews: it may wait
+    /// for Wi-Fi (`allowsCellular` false) and always waits out Low Data Mode.
+    public var isBulk = false
+    public var allowsCellular = true
 
     public init(method: String = "GET", url: URL, headers: [String: String] = [:], body: Data? = nil) {
         self.method = method
         self.url = url
         self.headers = headers
         self.body = body
+    }
+
+    /// Marks it as an original's bytes, allowed on cellular only if `cellular`.
+    func bulk(cellular: Bool) -> DriveRequest {
+        var r = self
+        r.isBulk = true
+        r.allowsCellular = cellular
+        return r
     }
 
     /// A query parameter's value.
@@ -62,11 +74,20 @@ public struct URLSessionDriveTransport: DriveTransport {
         var req = URLRequest(url: request.url)
         req.httpMethod = request.method
         for (name, value) in request.headers { req.setValue(value, forHTTPHeaderField: name) }
+        if request.isBulk {
+            // iOS refuses them on such networks at once (no data spent), with a reason.
+            req.allowsExpensiveNetworkAccess = request.allowsCellular
+            req.allowsConstrainedNetworkAccess = false
+        }
         let (data, response): (Data, URLResponse)
-        if let body = request.body {
-            (data, response) = try await session.upload(for: req, from: body)
-        } else {
-            (data, response) = try await session.data(for: req)
+        do {
+            if let body = request.body {
+                (data, response) = try await session.upload(for: req, from: body)
+            } else {
+                (data, response) = try await session.data(for: req)
+            }
+        } catch let error as URLError where request.isBulk && error.networkUnavailableReason != nil {
+            throw DriveError.waitingForWiFi
         }
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         var headers: [String: String] = [:]
@@ -95,6 +116,20 @@ public enum DriveError: Error, Equatable, Sendable {
     case notSynced
     /// A keeper's record file kept moving under a write (other devices writing it too).
     case busy
+    /// An original's bytes not sent or fetched: on cellular with "Use Cellular Data" off, or
+    /// in Low Data Mode.
+    case waitingForWiFi
+}
+
+extension DriveError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .waitingForWiFi: return "Waiting for Wi-Fi"
+        case .storageFull: return "Google Drive is full"
+        case .signedOut: return "Signed out of Google"
+        default: return nil
+        }
+    }
 }
 
 /// A file as Drive describes it (the fields `DriveClient.fileFields` asks for).

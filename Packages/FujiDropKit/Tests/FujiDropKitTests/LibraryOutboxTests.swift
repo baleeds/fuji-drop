@@ -398,6 +398,40 @@ final class LibraryOutboxTests: XCTestCase {
         XCTAssertFalse(got, "the 0.5 recipe mustn't get the 0.9 picture")
     }
 
+    func testAVariantJustMadeElsewhereWaitsForItsOwnPreview() async throws {
+        let (phone, _) = try library("iPhone")
+        let request = try keepRequest(1)
+        _ = try await phone.keep(request)
+        let bw = try await phone.createVariant(of: request.key, name: "B&W", settings: exposure(0.5))
+        let ref = VariantRef(key: request.key, id: bw.id)
+
+        let (mac, _) = try library("MacBook")
+        try await mac.reconcile()
+        let soon = await mac.shouldRenderFromOriginal(ref)
+        XCTAssertFalse(soon, "the phone sends its preview with the change")
+        clock.advance(KeepersLibrary.previewWait + 1)
+        let later = await mac.shouldRenderFromOriginal(ref)
+        XCTAssertTrue(later, "none came: the Mac makes it")
+        let own = await phone.shouldRenderFromOriginal(ref)
+        XCTAssertTrue(own)
+    }
+
+    func testAVariantPreviewTheStoreHasIsKnownWithoutAsking() async throws {
+        let (phone, _) = try library("iPhone")
+        let request = try keepRequest(1)
+        _ = try await phone.keep(request)
+        let bw = try await phone.createVariant(of: request.key, name: "B&W", settings: exposure(0.5))
+        let ref = VariantRef(key: request.key, id: bw.id)
+        let (mac, macStore) = try library("MacBook")
+        try await mac.reconcile()
+        // Nothing sent yet: not asked for.
+        let before = await macStore.variantPreviewReads
+        let none = await mac.fetchVariantPreview(ref)
+        XCTAssertFalse(none)
+        let after = await macStore.variantPreviewReads
+        XCTAssertEqual(after, before, "no request when the store has none")
+    }
+
     // MARK: Variants
 
     func testDuplicateCopiesTheRecipeUnderTheLooksName() async throws {
@@ -543,8 +577,11 @@ actor GatedStore: LibraryStore {
         try await base.putVariantPreview(data, variant: variant, version: version, of: item)
     }
 
+    private(set) var variantPreviewReads = 0
+
     func readVariantPreview(variant: UUID, version: String, of item: KeeperItem) async throws -> Data? {
-        try await base.readVariantPreview(variant: variant, version: version, of: item)
+        variantPreviewReads += 1
+        return try await base.readVariantPreview(variant: variant, version: version, of: item)
     }
 
     func putPreview(_ data: Data, of item: KeeperItem) async throws {

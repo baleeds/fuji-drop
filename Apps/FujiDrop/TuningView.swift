@@ -275,6 +275,13 @@ private struct LibrarySettingsSection: View {
         if appLibrary.driveSignedIn {
             LabeledContent("Google", value: "Signed in")
             if let status = appLibrary.driveStatus { LabeledContent("Sync", value: status) }
+            Toggle(isOn: $appLibrary.useCellular) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Use Cellular Data")
+                    Text("Upload and download originals on cellular too. Off, they wait for Wi-Fi; edits and previews always sync.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
             Button("Sign Out of Google", role: .destructive) {
                 // Originals still uploading: say what happens to them first.
                 if appLibrary.originalsWaiting > 0 { confirmSignOut = true } else {

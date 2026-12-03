@@ -168,6 +168,36 @@ final class DriveStoreTests: XCTestCase {
         XCTAssertEqual(fromMac.name, "DSCF1-3")
     }
 
+    func testOriginalsWaitForWiFiButRecordsDoNot() async throws {
+        let phone = try library("iPhone", cellular: false), mac = try library("MacBook", cellular: false)
+        let phoneStore = stores["iPhone"]!
+        drive.onCellular = true
+        let request = try keepRequest(1)
+        let item = try await phone.keep(request)
+        await phoneStore.waitForUploads()
+        let waiting = await phone.originalStatus(of: request.key)
+        XCTAssertEqual(waiting, .waitingToUpload)
+        let error = await phoneStore.lastUploadError
+        XCTAssertEqual(error as? DriveError, .waitingForWiFi)
+        try await mac.reconcile()
+        let arrived = await mac.item(request.key)
+        XCTAssertEqual(arrived, item, "the record went on cellular")
+
+        // On Wi-Fi it goes; back on cellular, the Mac fetches it only when asked.
+        drive.onCellular = false
+        await phoneStore.resumeUploads()
+        await phoneStore.waitForUploads()
+        drive.onCellular = true
+        try await mac.reconcile()
+        let macStore = stores["MacBook"]!
+        do {
+            _ = try await macStore.downloadOriginal(named: item.original.fileName, of: item, asked: false)
+            XCTFail("a preview's download waits for Wi-Fi")
+        } catch DriveError.waitingForWiFi {}
+        let asked = try await macStore.downloadOriginal(named: item.original.fileName, of: item)
+        XCTAssertEqual(try Data(contentsOf: asked), try Data(contentsOf: request.original))
+    }
+
     func testStagedUntilTheStoreHasIt() async throws {
         let phone = try library("iPhone"), mac = try library("MacBook")
         let phoneStore = stores["iPhone"]!
@@ -547,13 +577,15 @@ final class DriveStoreTests: XCTestCase {
 
     // MARK: Helpers
 
-    func library(_ name: String, sleep: (@Sendable (TimeInterval) async throws -> Void)? = nil) throws -> KeepersLibrary {
+    func library(_ name: String, cellular: Bool = true,
+                 sleep: (@Sendable (TimeInterval) async throws -> Void)? = nil) throws -> KeepersLibrary {
         let catalog = temp.appendingPathComponent("\(name)-catalog")
         let client = DriveClient(transport: drive, tokens: FakeTokens(),
                                  retry: DriveRetryPolicy(maxAttempts: 4, baseDelay: 0.01, sleep: sleep ?? { _ in }))
         let store = DriveStore(client: client, stateDirectory: KeepersLibrary.syncDirectory(in: catalog),
                                cacheDirectory: temp.appendingPathComponent("\(name)-cache"),
-                               options: DriveStore.Options(uploadChunkSize: 300, downloadChunkSize: 256))
+                               options: DriveStore.Options(uploadChunkSize: 300, downloadChunkSize: 256),
+                               cellular: { cellular })
         stores[name] = store
         return try KeepersLibrary(store: store, catalogDirectory: catalog, device: DeviceID(name: name), now: clock.read)
     }

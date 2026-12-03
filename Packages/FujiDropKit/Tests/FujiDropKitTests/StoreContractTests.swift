@@ -150,11 +150,16 @@ final class StoreContractTests: XCTestCase {
             let (item, _) = try await keep(1, on: phone)
             try await phone.putVariantPreview(Data("v1".utf8), variant: item.mainVariant, version: "a", of: item)
             try await settleUploads(phone)
+            // The feed says which variants have a preview, and for which recipe.
+            let changes = try await mac.changes()
+            XCTAssertEqual(changes.changed.first { $0.item.key == item.key }?.variantPreviews, [item.mainVariant: "a"], rig.name)
             let first = try await mac.readVariantPreview(variant: item.mainVariant, version: "a", of: item)
             XCTAssertEqual(first, Data("v1".utf8), rig.name)
             try await phone.putVariantPreview(Data("v2".utf8), variant: item.mainVariant, version: "b", of: item)
+            // Not synced yet: still never the newer picture under the older recipe.
             let stale = try await mac.readVariantPreview(variant: item.mainVariant, version: "a", of: item)
             XCTAssertNil(stale, "\(rig.name): an older recipe's preview")
+            _ = try await mac.changes()
             let second = try await mac.readVariantPreview(variant: item.mainVariant, version: "b", of: item)
             XCTAssertEqual(second, Data("v2".utf8), rig.name)
             // Not mistaken for the keeper's shared preview.

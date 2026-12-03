@@ -74,10 +74,19 @@ public actor DriveStore: LibraryStore {
     private let uploadsURL: URL?
     private let mirrorDirectory: URL?
     private let cacheDirectory: URL
+    private let cellular: @Sendable () -> Bool
 
     struct FileRef: Codable, Equatable {
         var id: String
         var revision: String?
+    }
+
+    /// A variant's own preview in `Variant Previews/`, and the recipe it was made from.
+    struct VariantPreviewRef: Codable, Equatable {
+        var id: String
+        var key: String
+        var variant: UUID
+        var version: String
     }
 
     struct OriginalRef: Codable, Equatable {
@@ -100,6 +109,9 @@ public actor DriveStore: LibraryStore {
         var previewFiles: [String: FileRef] = [:]
         /// "key/fileName" → the original in `Originals/` (only complete uploads are files).
         var originalFiles: [String: OriginalRef] = [:]
+        /// "key/variant" → its preview in `Variant Previews/`. Nil until the folder has been
+        /// listed once (state from before variant previews were followed).
+        var variantPreviewFiles: [String: VariantPreviewRef]?
     }
 
     /// A keeper's record file as last read or written here.
@@ -134,8 +146,12 @@ public actor DriveStore: LibraryStore {
 
     /// `stateDirectory` holds the sync state (nil: memory only, for tests);
     /// `cacheDirectory` holds downloaded originals (purgeable).
-    public init(client: DriveClient, stateDirectory: URL?, cacheDirectory: URL, options: Options = Options()) {
+    /// `cellular`: whether originals may go up and down on cellular now (the owner's setting);
+    /// records and previews always may.
+    public init(client: DriveClient, stateDirectory: URL?, cacheDirectory: URL, options: Options = Options(),
+                cellular: @escaping @Sendable () -> Bool = { true }) {
         self.client = client
+        self.cellular = cellular
         self.options = options
         self.cacheDirectory = cacheDirectory
         stateURL = stateDirectory?.appendingPathComponent("drive-state.json")
@@ -161,9 +177,10 @@ public actor DriveStore: LibraryStore {
     }
 
     /// A store signed in with `auth`, over a foreground `URLSession`.
-    public init(auth: DriveAuth, stateDirectory: URL?, cacheDirectory: URL, options: Options = Options()) {
+    public init(auth: DriveAuth, stateDirectory: URL?, cacheDirectory: URL, options: Options = Options(),
+                cellular: @escaping @Sendable () -> Bool = { true }) {
         self.init(client: DriveClient(transport: URLSessionDriveTransport(), tokens: auth),
-                  stateDirectory: stateDirectory, cacheDirectory: cacheDirectory, options: options)
+                  stateDirectory: stateDirectory, cacheDirectory: cacheDirectory, options: options, cellular: cellular)
     }
 
     public func saveState() throws {
@@ -212,11 +229,33 @@ public actor DriveStore: LibraryStore {
 
     private func stored(_ key: String) -> StoredKeeper? {
         guard let entry = mirror[key] else { return nil }
-        guard let file = try? DriveRecordFile(data: entry.file), let stored = file.stored(previewTag: previewTag(key)) else {
+        guard let file = try? DriveRecordFile(data: entry.file), var stored = file.stored(previewTag: previewTag(key)) else {
             Self.log.error("Unreadable record file for \(key, privacy: .public)")
             return nil
         }
+        for ref in (state.variantPreviewFiles ?? [:]).values where ref.key == key { stored.variantPreviews[ref.variant] = ref.version }
         return stored
+    }
+
+    /// A file in `Variant Previews/`, from the feed or a listing.
+    private func noteVariantPreview(_ file: DriveFile, _ pass: inout Pass) {
+        guard let key = file.appProperties["key"], let variant = file.appProperties["variant"].flatMap(UUID.init),
+              let version = file.appProperties["version"] else { return }
+        let slot = Self.slot(key, variant.uuidString)
+        // Two for one variant (made on two devices at once): the lowest ID, as everywhere.
+        if let known = state.variantPreviewFiles?[slot], known.id != file.id, known.id < file.id { return }
+        state.variantPreviewFiles = state.variantPreviewFiles ?? [:]
+        state.variantPreviewFiles![slot] = VariantPreviewRef(id: file.id, key: key, variant: variant, version: version)
+        pass.goneFiles.remove(file.id)
+        pass.touched.insert(key)
+    }
+
+    /// Lists `Variant Previews/` (a first sync, or state from before they were followed).
+    private func listVariantPreviews(_ pass: inout Pass) async throws {
+        state.variantPreviewFiles = [:]
+        for file in try await client.list(DriveQuery().inParent(state.variantPreviews!).notTrashed()) {
+            noteVariantPreview(file, &pass)
+        }
     }
 
     private func previewTag(_ key: String) -> String? {
@@ -513,6 +552,8 @@ public actor DriveStore: LibraryStore {
                 token = start
             }
         }
+        // Never listed here (a snapshot or state from before they were followed): once.
+        if state.variantPreviewFiles == nil { try await listVariantPreviews(&pass) }
         while true {
             let page = try await client.changes(since: token)
             for change in page.changes { apply(change, &pass) }
@@ -535,6 +576,7 @@ public actor DriveStore: LibraryStore {
         for id in pass.goneFiles {
             for (key, ref) in state.previewFiles where ref.id == id { state.previewFiles[key] = nil }
             for (slot, ref) in state.originalFiles where ref.id == id { state.originalFiles[slot] = nil }
+            for (slot, ref) in state.variantPreviewFiles ?? [:] where ref.id == id { state.variantPreviewFiles?[slot] = nil }
         }
         state.pageToken = token
 
@@ -569,6 +611,8 @@ public actor DriveStore: LibraryStore {
             pass.touched.insert(key)
         } else if let originals = state.originals, parents.contains(originals) {
             noteOriginal(file, &pass)
+        } else if let folder = state.variantPreviews, parents.contains(folder) {
+            noteVariantPreview(file, &pass)
         }
     }
 
@@ -615,6 +659,10 @@ public actor DriveStore: LibraryStore {
             if pass.known(key, in: mirror) != nil { pass.touched.insert(key) }
         }
         if state.originalFiles.values.contains(where: { $0.id == fileId }) { pass.goneFiles.insert(fileId) }
+        if let ref = state.variantPreviewFiles?.values.first(where: { $0.id == fileId }) {
+            pass.goneFiles.insert(fileId)
+            if pass.known(ref.key, in: mirror) != nil { pass.touched.insert(ref.key) }
+        }
     }
 
     private func fetchRecords(_ pass: inout Pass) async throws {
@@ -692,6 +740,7 @@ public actor DriveStore: LibraryStore {
         }
         state.originalFiles = [:]
         for file in try await client.list(DriveQuery().inParent(state.originals!).notTrashed()) { noteOriginal(file, &pass) }
+        try await listVariantPreviews(&pass)
     }
 
     // MARK: Snapshot
@@ -735,6 +784,18 @@ public actor DriveStore: LibraryStore {
             let size = (original["size"] as? NSNumber)?.int64Value ?? 0
             state.originalFiles[Self.slot(key, name)] = OriginalRef(id: id, key: key, fileName: name, size: size)
         }
+        // Absent from older snapshots: then nil, and listed.
+        state.variantPreviewFiles = nil
+        if let list = snapshot["variantPreviews"] as? [[String: Any]] {
+            var files: [String: VariantPreviewRef] = [:]
+            for p in list {
+                guard let key = p["key"] as? String, let id = p["fileId"] as? String,
+                      let variant = (p["variant"] as? String).flatMap(UUID.init), let version = p["version"] as? String
+                else { continue }
+                files[Self.slot(key, variant.uuidString)] = VariantPreviewRef(id: id, key: key, variant: variant, version: version)
+            }
+            state.variantPreviewFiles = files
+        }
         return token
     }
 
@@ -762,8 +823,12 @@ public actor DriveStore: LibraryStore {
         let originals: [[String: Any]] = state.originalFiles.values.sorted { ($0.key, $0.fileName) < ($1.key, $1.fileName) }.map {
             ["key": $0.key, "fileName": $0.fileName, "fileId": $0.id, "size": $0.size]
         }
+        let variantPreviews: [[String: Any]] = (state.variantPreviewFiles ?? [:]).values
+            .sorted { ($0.key, $0.variant.uuidString) < ($1.key, $1.variant.uuidString) }
+            .map { ["key": $0.key, "variant": $0.variant.uuidString, "fileId": $0.id, "version": $0.version] }
         let snapshot: [String: Any] = ["format": 1, "pageToken": token, "made": LibraryCoding.string(from: Date()),
-                                       "records": records, "previews": previews, "originals": originals]
+                                       "records": records, "previews": previews, "originals": originals,
+                                       "variantPreviews": variantPreviews]
         let data = try JSONSerialization.data(withJSONObject: snapshot, options: [.sortedKeys, .withoutEscapingSlashes])
         var id = state.snapshot
         if id == nil {
@@ -820,26 +885,40 @@ public actor DriveStore: LibraryStore {
     /// its properties.
     public func putVariantPreview(_ data: Data, variant: UUID, version: String, of item: KeeperItem) async throws {
         try await ensureFolders()
-        let query = DriveQuery().inParent(state.variantPreviews!).property("key", item.key)
-            .property("variant", variant.uuidString).notTrashed()
-        if let existing = try await client.list(query).min(by: { $0.id < $1.id }) {
+        let slot = Self.slot(item.key, variant.uuidString)
+        var id = state.variantPreviewFiles?[slot]?.id
+        if id == nil {
+            let query = DriveQuery().inParent(state.variantPreviews!).property("key", item.key)
+                .property("variant", variant.uuidString).notTrashed()
+            id = try await client.list(query).min(by: { $0.id < $1.id })?.id
+        }
+        let ref: VariantPreviewRef
+        if let existing = id {
             do {
-                _ = try await client.update(existing.id, data: data, mimeType: "image/heic")
-                _ = try await client.updateMetadata(existing.id, ["appProperties": ["version": version]])
+                _ = try await client.update(existing, data: data, mimeType: "image/heic", appProperties: ["version": version])
+                ref = VariantPreviewRef(id: existing, key: item.key, variant: variant, version: version)
+                state.variantPreviewFiles = state.variantPreviewFiles ?? [:]
+                state.variantPreviewFiles![slot] = ref
                 return
             } catch DriveError.notFound {}
         }
-        _ = try await client.create("\(item.name)-\(variant.uuidString).heic", parent: state.variantPreviews!,
-                                    appProperties: ["key": item.key, "variant": variant.uuidString, "version": version],
-                                    data: data, mimeType: "image/heic")
+        let made = try await client.create("\(item.name)-\(variant.uuidString).heic", parent: state.variantPreviews!,
+                                           appProperties: ["key": item.key, "variant": variant.uuidString, "version": version],
+                                           data: data, mimeType: "image/heic")
+        ref = VariantPreviewRef(id: made.id, key: item.key, variant: variant, version: version)
+        state.variantPreviewFiles = state.variantPreviewFiles ?? [:]
+        state.variantPreviewFiles![slot] = ref
     }
 
     public func readVariantPreview(variant: UUID, version: String, of item: KeeperItem) async throws -> Data? {
-        try await ensureFolders()
-        let query = DriveQuery().inParent(state.variantPreviews!).property("key", item.key)
-            .property("variant", variant.uuidString).property("version", version).notTrashed()
-        guard let file = try await client.list(query).min(by: { $0.id < $1.id }) else { return nil }
-        do { return try await client.download(file.id) } catch DriveError.notFound { return nil }
+        // What the feed said is there: no request unless it's for this recipe.
+        guard let ref = state.variantPreviewFiles?[Self.slot(item.key, variant.uuidString)], ref.version == version
+        else { return nil }
+        do {
+            // Changed since the feed said (another device's newer recipe): not this one's.
+            guard try await client.get(ref.id).appProperties["version"] == version else { return nil }
+            return try await client.download(ref.id)
+        } catch DriveError.notFound { return nil }
     }
 
     // MARK: Removing
@@ -860,6 +939,7 @@ public actor DriveStore: LibraryStore {
         dropMirror(key)
         state.previewFiles[key] = nil
         for (slot, ref) in state.originalFiles where ref.key == key { state.originalFiles[slot] = nil }
+        for (slot, ref) in state.variantPreviewFiles ?? [:] where ref.key == key { state.variantPreviewFiles?[slot] = nil }
         for (id, upload) in uploads where upload.key == key { uploads[id] = nil }
         saveUploads()
         claims[key] = nil
@@ -883,18 +963,20 @@ public actor DriveStore: LibraryStore {
 
     /// Downloads an original into the cache, in ranged requests, reporting progress (0…1). A
     /// download cut short continues from what arrived.
-    public func downloadOriginal(named fileName: String, of item: KeeperItem,
+    /// `asked`: the owner is waiting for it (open, edit, export), so it comes over cellular too;
+    /// otherwise (making a missing preview) it follows the cellular setting.
+    public func downloadOriginal(named fileName: String, of item: KeeperItem, asked: Bool = true,
                                  progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> URL {
         // Asked twice at once (the viewer and an export, say): one download, both wait for it.
         let slot = Self.slot(item.key, fileName)
         if let running = downloads[slot] { return try await running.value }
-        let task = Task { try await self.fetchOriginal(named: fileName, of: item, progress: progress) }
+        let task = Task { try await self.fetchOriginal(named: fileName, of: item, asked: asked, progress: progress) }
         downloads[slot] = task
         defer { downloads[slot] = nil }
         return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
 
-    private func fetchOriginal(named fileName: String, of item: KeeperItem,
+    private func fetchOriginal(named fileName: String, of item: KeeperItem, asked: Bool,
                                progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         let destination = cachedOriginalURL(item.key, fileName)
         let fm = FileManager.default
@@ -920,7 +1002,7 @@ public actor DriveStore: LibraryStore {
         while offset < ref.size {
             try Task.checkCancellation()
             let end = min(offset + Int64(options.downloadChunkSize), ref.size)
-            let data = try await client.download(ref.id, range: offset..<end)
+            let data = try await client.download(ref.id, range: offset..<end, bulk: true, cellular: asked || cellular())
             guard !data.isEmpty else { throw DriveError.malformed("empty download range") }
             try handle.write(contentsOf: data)
             offset += Int64(data.count)
@@ -1030,7 +1112,7 @@ public actor DriveStore: LibraryStore {
         let body = Self.backgroundBodyURL(for: id, in: cacheDirectory)
         try FileManager.default.createDirectory(at: body.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Self.copyTail(of: pending.source, from: pending.confirmed, to: body)
-        return (client.uploadRequest(pending.sessionURI!, offset: pending.confirmed, size: pending.size), body)
+        return (client.uploadRequest(pending.sessionURI!, offset: pending.confirmed, size: pending.size, cellular: cellular()), body)
     }
 
     /// The file a background transfer of upload `id` sends from (`Uploads/` in the cache).
@@ -1078,6 +1160,10 @@ public actor DriveStore: LibraryStore {
             } catch is CancellationError {
                 break
             } catch let error as URLError where error.code == .cancelled {
+                break
+            } catch DriveError.waitingForWiFi {
+                // The same for every upload: they all wait.
+                lastUploadError = DriveError.waitingForWiFi
                 break
             } catch {
                 lastUploadError = error
@@ -1152,7 +1238,8 @@ public actor DriveStore: LibraryStore {
                 } else {
                     let count = Int(min(Int64(options.uploadChunkSize), pending.size - pending.confirmed))
                     let chunk = try Self.read(pending.source, offset: pending.confirmed, count: count)
-                    status = try await client.uploadChunk(session, data: chunk, offset: pending.confirmed, size: pending.size)
+                    status = try await client.uploadChunk(session, data: chunk, offset: pending.confirmed, size: pending.size,
+                                                          cellular: cellular())
                 }
             } catch let error where Self.isOffline(error) {
                 failures += 1

@@ -72,6 +72,12 @@ final class FakeDrive: DriveTransport, @unchecked Sendable {
     private var _before: (@Sendable (DriveRequest) async -> Void)?
     /// Changes per page of the feed.
     var changePageSize = 1000
+    /// On cellular: an original's bytes not allowed on it are refused, as iOS does.
+    var onCellular: Bool {
+        get { lock.withLock { _onCellular } }
+        set { lock.withLock { _onCellular = newValue } }
+    }
+    private var _onCellular = false
 
     var requests: [DriveRequest] { lock.withLock { _requests } }
     func resetRequests() { lock.withLock { _requests = [] } }
@@ -137,6 +143,7 @@ final class FakeDrive: DriveTransport, @unchecked Sendable {
 
     func send(_ request: DriveRequest) async throws -> DriveResponse {
         if let hook = beforeRequest { await hook(request) }
+        if onCellular, request.isBulk, !request.allowsCellular { throw DriveError.waitingForWiFi }
         return try lock.withLock { try handle(request) }
     }
 
@@ -198,6 +205,14 @@ final class FakeDrive: DriveTransport, @unchecked Sendable {
         if path.hasPrefix("/upload/drive/v3/files/"), r.method == "PATCH" {
             let id = r.url.lastPathComponent
             guard files[id] != nil else { return error(404, reason: "notFound") }
+            if r.query("uploadType") == "multipart" {
+                guard let (meta, content) = multipartParts(r) else { return error(400, reason: "badRequest") }
+                for (k, v) in meta["appProperties"] as? [String: Any] ?? [:] { files[id]!.appProperties[k] = v as? String }
+                files[id]!.content = content
+                files[id]!.revision = takeRevision()
+                logChange(id)
+                return reply(200, json(files[id]!))
+            }
             files[id]!.content = r.body ?? Data()
             files[id]!.revision = takeRevision()
             logChange(id)
@@ -261,8 +276,19 @@ final class FakeDrive: DriveTransport, @unchecked Sendable {
     }
 
     private func createMultipart(_ r: DriveRequest) -> DriveResponse {
+        guard let (meta, content) = multipartParts(r) else { return error(400, reason: "badRequest") }
+        let file = File(id: newID(), name: meta["name"] as? String ?? "", mimeType: meta["mimeType"] as? String ?? "application/octet-stream",
+                        parents: meta["parents"] as? [String] ?? ["root"], appProperties: meta["appProperties"] as? [String: String] ?? [:],
+                        content: content, revision: takeRevision())
+        files[file.id] = file
+        logChange(file.id)
+        return reply(200, json(file))
+    }
+
+    /// A multipart body's metadata and content.
+    private func multipartParts(_ r: DriveRequest) -> (meta: [String: Any], content: Data)? {
         guard let type = r.header("Content-Type"), let b = type.components(separatedBy: "boundary=").last, let body = r.body else {
-            return error(400, reason: "badRequest")
+            return nil
         }
         let delimiter = Data("--\(b)".utf8)
         let separator = Data("\r\n\r\n".utf8)
@@ -280,14 +306,9 @@ final class FakeDrive: DriveTransport, @unchecked Sendable {
             return content
         }
         guard contents.count == 2, let meta = (try? JSONSerialization.jsonObject(with: contents[0])) as? [String: Any] else {
-            return error(400, reason: "badRequest")
+            return nil
         }
-        let file = File(id: newID(), name: meta["name"] as? String ?? "", mimeType: meta["mimeType"] as? String ?? "application/octet-stream",
-                        parents: meta["parents"] as? [String] ?? ["root"], appProperties: meta["appProperties"] as? [String: String] ?? [:],
-                        content: contents[1], revision: takeRevision())
-        files[file.id] = file
-        logChange(file.id)
-        return reply(200, json(file))
+        return (meta, contents[1])
     }
 
     private func startSession(_ r: DriveRequest) -> DriveResponse {

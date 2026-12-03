@@ -1,4 +1,5 @@
 import FujiDropKit
+import Network
 import Foundation
 import ImageIO
 import SwiftUI
@@ -45,6 +46,7 @@ final class AppLibrary: ObservableObject {
     static let enabledKey = "library.enabled"
     static let storeKey = "library.store"
     static let clientIDKey = "library.driveClientID"
+    static let cellularKey = "library.cellular"
     /// Read from any thread (the keep destination checks it per keep).
     nonisolated static var isEnabled: Bool { UserDefaults.standard.bool(forKey: enabledKey) }
 
@@ -56,6 +58,18 @@ final class AppLibrary: ObservableObject {
     /// Bumped whenever the library changes here (a keep, a delete, a sync), for views.
     @Published private(set) var revision = 0
     @Published private(set) var driveSignedIn = false
+    /// "Use Cellular Data": originals go up and down on cellular too. Off: they wait for
+    /// Wi-Fi (records and previews always sync). Low Data Mode always waits.
+    @Published var useCellular = UserDefaults.standard.bool(forKey: AppLibrary.cellularKey) {
+        didSet {
+            UserDefaults.standard.set(useCellular, forKey: Self.cellularKey)
+            if useCellular { Task { await sync() } }
+        }
+    }
+    /// Originals are waiting because the network is cellular (or in Low Data Mode).
+    @Published private(set) var waitingForWiFi = false
+    private let pathMonitor = NWPathMonitor()
+    private var onWiFi: Bool?
     @Published private(set) var driveStatus: String?
     @Published var driveClientID: String {
         didSet { UserDefaults.standard.set(driveClientID, forKey: Self.clientIDKey); makeAuth() }
@@ -100,6 +114,12 @@ final class AppLibrary: ObservableObject {
     /// Originals kept here that the store doesn't have yet.
     @Published private(set) var originalsWaiting = 0
     private var renderingPreviews = false
+    /// Previews that couldn't be made from an original that is here (a damaged file): not
+    /// tried again until Keepers restarts or the recipe changes.
+    private var failedRenders = Set<String>()
+    private static func renderSlot(_ ref: VariantRef, _ variant: Variant) -> String {
+        "\(ref.key)/\(ref.id)/\(variant.settingsHash)"
+    }
     private var fetchingPreviews = false
     /// A new store problem being checked again before the banner shows it.
     private var confirmingProblem: Task<Void, Never>?
@@ -143,6 +163,21 @@ final class AppLibrary: ObservableObject {
         driveClientID = pasted.isEmpty ? builtIn : pasted
         makeAuth()
         if Self.isEnabled { open() }
+        watchNetwork()
+    }
+
+    /// Back on Wi-Fi (or out of Low Data Mode): sync now, so waiting originals go at once
+    /// rather than at the next poll.
+    private func watchNetwork() {
+        pathMonitor.pathUpdateHandler = { path in
+            let free = path.status == .satisfied && !path.isExpensive && !path.isConstrained
+            Task { @MainActor in
+                let was = AppLibrary.shared.onWiFi
+                AppLibrary.shared.onWiFi = free
+                if free, was == false, UIApplication.shared.applicationState == .active { await AppLibrary.shared.sync() }
+            }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "Keepers network"))
     }
 
     /// Where the library lives has been chosen. Until then (a new install) keeps go to Photos
@@ -217,7 +252,8 @@ final class AppLibrary: ObservableObject {
                     return
                 }
                 let drive = DriveStore(auth: auth, stateDirectory: KeepersLibrary.syncDirectory(in: catalog),
-                                       cacheDirectory: Self.driveCacheURL)
+                                       cacheDirectory: Self.driveCacheURL,
+                                       cellular: { UserDefaults.standard.bool(forKey: AppLibrary.cellularKey) })
                 driveStore = drive
                 store = drive
             }
@@ -351,6 +387,8 @@ final class AppLibrary: ObservableObject {
     func updateStoreState() async {
         let waiting = await library?.originalsWaitingToUpload ?? 0
         if originalsWaiting != waiting { originalsWaiting = waiting }
+        let wifi = (await driveStore?.lastUploadError as? DriveError) == .waitingForWiFi
+        if waitingForWiFi != wifi { waitingForWiFi = wifi }
         let problem = await currentProblem()
         // Clearing (or changing) shows at once. A new problem waits a few seconds and must still
         // be there: coming back to the app, the last error is often from requests iOS cut off
@@ -434,10 +472,9 @@ final class AppLibrary: ObservableObject {
                 }
             }
             if arrived % 8 != 0 { revision += 1 }
-            // None anywhere (never sent from where it was kept): render it here from the
-            // original, which also sends it up for other devices.
-            // Variants besides the main one: their own previews from the store if it has them
-            // for their recipe as it is; the rest are made here (below).
+            // Variants besides the main one: their own previews from the store when the feed
+            // says it has them for their recipe as it is (no request otherwise); the rest are
+            // made here (below).
             var refs: [VariantRef] = []
             var fetched = 0
             for ref in await library.variantsMissingPreviews() {
@@ -449,13 +486,30 @@ final class AppLibrary: ObservableObject {
             for key in await library.previewlessKeepers() {
                 if let main = await library.mainVariant(of: key) { refs.append(VariantRef(key: key, id: main.id)) }
             }
-            for (key, group) in Dictionary(grouping: refs, by: \.key) {
-                guard self.library === library, let item = await library.item(key),
-                      let original = try? await originalFile(for: key) else { continue }
+            // Only once the original has reached the store, and not for a change another device
+            // just made (its preview comes with it); never again this run for one that failed.
+            var renderable: [VariantRef] = []
+            for ref in refs where await library.shouldRenderFromOriginal(ref) {
+                if let variant = await library.variant(ref.id, of: ref.key), !failedRenders.contains(Self.renderSlot(ref, variant)) {
+                    renderable.append(ref)
+                }
+            }
+            render: for (key, group) in Dictionary(grouping: renderable, by: \.key) {
+                guard self.library === library, let item = await library.item(key) else { continue }
+                let original: URL
+                do {
+                    original = try await originalFile(for: key, asked: false)
+                } catch DriveError.waitingForWiFi {
+                    break render   // the same for every one: the next sync on Wi-Fi does them
+                } catch {
+                    continue
+                }
                 for ref in group {
-                    guard let variant = await library.variant(ref.id, of: key),
-                          let data = try? await AppPreviewRenderer().preview(of: variant, item: item, original: original)
-                    else { continue }
+                    guard let variant = await library.variant(ref.id, of: key) else { continue }
+                    guard let data = try? await AppPreviewRenderer().preview(of: variant, item: item, original: original) else {
+                        failedRenders.insert(Self.renderSlot(ref, variant))
+                        continue
+                    }
                     try? await library.storePreview(data, for: ref, version: variant.settingsHash)
                 }
                 revision += 1
@@ -483,14 +537,17 @@ final class AppLibrary: ObservableObject {
     /// The keeper's original as a file on this iPhone: the staged copy while it uploads, the
     /// downloaded copy, else fetched from Google Drive now (`progress` 0…1). A download cut
     /// short continues from what arrived next time.
-    func originalFile(for key: String, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> URL {
+    /// `asked`: the owner is waiting for it; otherwise (a missing preview) the download follows
+    /// "Use Cellular Data".
+    func originalFile(for key: String, asked: Bool = true,
+                      progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> URL {
         guard let library, let item = await library.item(key) else { throw LibraryExporting.ExportError.notInLibrary }
         if let url = await library.originalURL(of: key), FileManager.default.fileExists(atPath: url.path) {
             recordCamera(item, from: url, in: library)
             return url
         }
         guard let driveStore else { throw LibraryExporting.ExportError.originalMissing }
-        let url = try await driveStore.downloadOriginal(named: item.original.fileName, of: item, progress: progress)
+        let url = try await driveStore.downloadOriginal(named: item.original.fileName, of: item, asked: asked, progress: progress)
         recordCamera(item, from: url, in: library)
         revision += 1
         return url

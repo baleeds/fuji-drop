@@ -1003,8 +1003,10 @@ struct LibraryStoreBanner: View {
             }
             .bannerCard()
         } else if showsWaiting, appLibrary.isEnabled, appLibrary.originalsWaiting > 0 {
-            Label(appLibrary.originalsWaiting == 1 ? "1 original waiting to upload"
-                  : "\(appLibrary.originalsWaiting) originals waiting to upload", systemImage: "arrow.up.circle")
+            let n = appLibrary.originalsWaiting
+            let what = n == 1 ? "1 original" : "\(n) originals"
+            Label(appLibrary.waitingForWiFi ? "\(what) waiting for Wi-Fi to upload" : "\(what) waiting to upload",
+                  systemImage: appLibrary.waitingForWiFi ? "wifi" : "arrow.up.circle")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)

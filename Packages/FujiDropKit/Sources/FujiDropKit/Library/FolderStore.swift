@@ -184,14 +184,17 @@ public actor FolderStore: LibraryStore {
     /// `<name>.keepers/preview-<variant>.heic`, with its version in `preview-<variant>.version`.
     public func putVariantPreview(_ data: Data, variant: UUID, version: String, of item: KeeperItem) throws {
         let location = ensureIndexed(item)
-        try folder.fileSystem.write(data, to: folder.url("\(location)/preview-\(variant.uuidString).heic"))
-        try folder.fileSystem.write(Data(version.utf8), to: folder.url("\(location)/preview-\(variant.uuidString).version"))
+        try folder.fileSystem.write(data, to: folder.url("\(location)/\(LibraryFolder.variantPreviewName(variant))"))
+        let name = LibraryFolder.variantPreviewVersionName(variant)
+        let url = folder.url("\(location)/\(name)")
+        try folder.fileSystem.write(Data(version.utf8), to: url)
+        noteDate(name, key: item.key, url: url)
     }
 
     public func readVariantPreview(variant: UUID, version: String, of item: KeeperItem) throws -> Data? {
         let location = location(of: item)
-        let versionURL = folder.url("\(location)/preview-\(variant.uuidString).version")
-        let url = folder.url("\(location)/preview-\(variant.uuidString).heic")
+        let versionURL = folder.url("\(location)/\(LibraryFolder.variantPreviewVersionName(variant))")
+        let url = folder.url("\(location)/\(LibraryFolder.variantPreviewName(variant))")
         guard folder.fileSystem.exists(versionURL), folder.fileSystem.exists(url),
               String(decoding: try folder.fileSystem.read(versionURL), as: UTF8.self) == version else { return nil }
         return try folder.fileSystem.read(url)
@@ -290,6 +293,8 @@ public actor FolderStore: LibraryStore {
         var variants: [UUID: LibraryMerge.Candidate]
         /// Modification dates of the record files and preview, as last listed.
         var dates: [String: Date?]
+        /// Variant previews here, and the recipe each was made from.
+        var variantPreviews: [UUID: String] = [:]
     }
 
     private func register(_ result: FolderResult) {
@@ -307,11 +312,12 @@ public actor FolderStore: LibraryStore {
             tag = date.map { String(LibraryCoding.millis($0)) } ?? "present"
         }
         return StoredKeeper(item: result.item, itemData: result.itemData, variants: result.variants.mapValues(\.data),
-                            previewTag: tag)
+                            previewTag: tag, variantPreviews: result.variantPreviews)
     }
 
     private static func isRelevant(_ name: String) -> Bool {
         LibraryFolder.isItemFile(name) || name == LibraryFolder.previewFileName || LibraryFolder.isVariantFile(name)
+            || LibraryFolder.variantPreviewID(versionFile: name) != nil
     }
 
     /// Nothing changed since the index saw it: the same files with the same dates.
@@ -468,8 +474,15 @@ public actor FolderStore: LibraryStore {
         for file in listed where LibraryFolder.isVariantFile(file.name) {
             if let id = Self.variantID(file.name), variants[id] != nil { dates[file.name] = file.modified }
         }
+        var previews: [UUID: String] = [:]
+        for file in listed {
+            guard let id = LibraryFolder.variantPreviewID(versionFile: file.name),
+                  let d = try? fs.read(folder.url("\(location)/\(file.name)")) else { continue }
+            previews[id] = String(decoding: d, as: UTF8.self)
+            dates[file.name] = file.modified
+        }
         return .read(FolderResult(location: location, key: key, item: winner.item, itemData: winner.data,
-                                  variants: variants, dates: dates))
+                                  variants: variants, dates: dates, variantPreviews: previews))
     }
 
     /// Merges the folders that hold the same key into one: a folder that isn't a provider's

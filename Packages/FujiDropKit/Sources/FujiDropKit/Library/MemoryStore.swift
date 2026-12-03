@@ -49,8 +49,7 @@ public actor MemoryStore {
 
     func claim(key: String, name base: String) -> StoreClaim {
         if let k = keepers[key] {
-            return .existing(StoredKeeper(item: k.item, itemData: k.itemData, variants: k.variants,
-                                          previewTag: k.preview.map { _ in String(k.previewVersion) }))
+            return .existing(stored(key, k))
         }
         if let name = claims[key] { return .new(name: name) }
         var name = base
@@ -66,8 +65,7 @@ public actor MemoryStore {
     func changes(since cursor: Int) -> (StoreChanges, Int) {
         var out = StoreChanges()
         for (key, k) in keepers where k.version > cursor {
-            out.changed.append(StoredKeeper(item: k.item, itemData: k.itemData, variants: k.variants,
-                                            previewTag: k.preview.map { _ in String(k.previewVersion) }))
+            out.changed.append(stored(key, k))
             out.recordsRead += 1 + k.variants.count
             _ = key
         }
@@ -78,11 +76,21 @@ public actor MemoryStore {
 
     func preview(key: String) -> Data? { keepers[key]?.preview }
 
+    private func stored(_ key: String, _ k: Keeper) -> StoredKeeper {
+        var versions: [UUID: String] = [:]
+        for (slot, stored) in variantPreviews where slot.hasPrefix("\(key)/") {
+            if let id = UUID(uuidString: String(slot.dropFirst(key.count + 1))) { versions[id] = stored.version }
+        }
+        return StoredKeeper(item: k.item, itemData: k.itemData, variants: k.variants,
+                            previewTag: k.preview.map { _ in String(k.previewVersion) }, variantPreviews: versions)
+    }
+
     private var variantPreviews: [String: (data: Data, version: String)] = [:]
 
     func putVariantPreview(_ data: Data, key: String, variant: UUID, version: String) throws {
         try check()
         variantPreviews["\(key)/\(variant)"] = (data, version)
+        bump(key)
     }
 
     func variantPreview(key: String, variant: UUID, version: String) -> Data? {
