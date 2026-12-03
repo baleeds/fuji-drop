@@ -120,8 +120,14 @@ their own shape (see Technical › Stores).
   2,048 GB used). Whether refresh survives 7 days in "testing" is still to check.
 - **Resumable upload in the background works.** A 34 MB original was cancelled at 3 MB,
   resumed from Google's reported offset (attempt 2) and finished with the app in the
-  background. The 217 s includes the pause before resuming, so clean upload speed is still
-  unmeasured (one uninterrupted run, and one with the phone locked, still to do).
+  background, and it **keeps going with the phone locked**. Resuming works. A clean upload
+  takes roughly 200 s (the owner's estimate: the 217 s run less about 20 s of pause), only
+  ~0.17 MB/s against 15.8 MB/s down. That may be iOS pacing background transfers rather
+  than the network: compare a foreground upload (a normal `URLSession` while the app is open)
+  before building, and if it's much faster, upload in the foreground while Keepers is open
+  and hand over to the background session when it leaves.
+- **Sign-in lasting a week** can only be checked by waiting: open the spike after Dec 10. If
+  refresh fails, the OAuth app needs publishing (`drive.file` should keep review light).
 - **Download is fast:** 34 MB in 2.2 s (15.8 MB/s).
 - **Small records are slow to write one file at a time:** 100 in 32 s and 1,000 in 442 s with
   4 in flight, about 0.3–0.45 s each, or roughly 2–3 records a second. 5 of 1,000 failed
