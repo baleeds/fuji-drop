@@ -91,6 +91,11 @@ final class FakeDrive: DriveTransport, @unchecked Sendable {
         lock.withLock { files.values.first { $0.isFolder && $0.name == name && !$0.trashed } }
     }
 
+    /// Live folders called `name`, anywhere.
+    func folderCount(named name: String) -> Int {
+        lock.withLock { files.values.filter { $0.isFolder && $0.name == name && !$0.trashed }.count }
+    }
+
     func liveFiles(in folderName: String) -> [File] {
         lock.withLock {
             guard let folder = files.values.first(where: { $0.isFolder && $0.name == folderName && !$0.trashed }) else { return [] }

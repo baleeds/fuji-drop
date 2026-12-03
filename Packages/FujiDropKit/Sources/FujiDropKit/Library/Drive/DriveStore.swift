@@ -114,6 +114,8 @@ public actor DriveStore: LibraryStore {
     private var claims: [String: String] = [:]
     private var pump: Task<Void, Never>?
     private var uploadsPaused = false
+    /// Finding or making the folders, shared by everything that needs them at once.
+    private var folderSetup: Task<Void, Error>?
 
     /// Why the last `changes()` couldn't reach Drive (it throws `folderUnavailable`), so the
     /// app can tell "signed out" from "offline".
@@ -238,6 +240,15 @@ public actor DriveStore: LibraryStore {
     /// Finds or makes `Keepers Library` and its folders. With `drive.file`, Keepers only sees
     /// what it made, so a folder the owner made by hand with the same name isn't used.
     private func ensureFolders() async throws {
+        if state.library != nil, state.originals != nil, state.records != nil, state.previews != nil { return }
+        if let folderSetup { return try await folderSetup.value }
+        let setup = Task { try await self.makeFolders() }
+        folderSetup = setup
+        defer { folderSetup = nil }
+        try await setup.value
+    }
+
+    private func makeFolders() async throws {
         if state.library == nil {
             let query = DriveQuery().inParent("root").named(Self.libraryFolderName).folders().notTrashed()
             let found = try await client.list(query).min { $0.id < $1.id }
@@ -452,23 +463,41 @@ public actor DriveStore: LibraryStore {
         var duplicates: [String: [DriveFile]] = [:]
         /// Second copies of an original (the frame kept on two devices at once).
         var extraOriginals = Set<String>()
+        /// Record copies to drop, and preview and original files gone: applied only once the
+        /// pass has succeeded, with the page token, so a pass that fails part way is replayed
+        /// in full next time.
+        var drops = Set<String>()
+        var goneFiles = Set<String>()
         var out = StoreChanges()
+
+        /// The keeper's record copy as this pass sees it.
+        func known(_ key: String, in mirror: [String: MirrorEntry]) -> MirrorEntry? {
+            drops.contains(key) ? nil : mirror[key]
+        }
+    }
+
+    /// Takes a record copy this pass fetched (and undoes a drop of it earlier in the pass).
+    private func takeRecord(_ entry: MirrorEntry, _ pass: inout Pass) {
+        pass.drops.remove(entry.key)
+        setMirror(entry)
     }
 
     private func fetchChanges() async throws -> StoreChanges {
         try await ensureFolders()
         var pass = Pass()
-        if state.pageToken == nil {
+        var token: String
+        if let saved = state.pageToken {
+            token = saved
+        } else {
             // First use here: Drive's "now", then everything up to it.
             let start = try await client.startPageToken()
-            if let token = try await loadSnapshot(&pass) {
-                state.pageToken = token
+            if let snapshotToken = try await loadSnapshot(&pass) {
+                token = snapshotToken
             } else {
                 try await loadListing(&pass)
-                state.pageToken = start
+                token = start
             }
         }
-        var token = state.pageToken!
         while true {
             let page = try await client.changes(since: token)
             for change in page.changes { apply(change, &pass) }
@@ -485,6 +514,12 @@ public actor DriveStore: LibraryStore {
         for id in pass.extraOriginals.sorted() {
             try await client.trash(id)
             pass.out.duplicateOriginalsRemoved += 1
+        }
+        // Done: only now is the pass's position, and what it dropped, taken as read.
+        for key in pass.drops { dropMirror(key) }
+        for id in pass.goneFiles {
+            for (key, ref) in state.previewFiles where ref.id == id { state.previewFiles[key] = nil }
+            for (slot, ref) in state.originalFiles where ref.id == id { state.originalFiles[slot] = nil }
         }
         state.pageToken = token
 
@@ -503,10 +538,11 @@ public actor DriveStore: LibraryStore {
         let parents = Set(file.parents)
         if let records = state.records, parents.contains(records) {
             guard let key = file.appProperties["key"] else { return }
-            if let known = mirror[key], known.fileId != file.id {
+            let known = pass.known(key, in: mirror)
+            if let known, known.fileId != file.id {
                 pass.duplicates[key, default: []].removeAll { $0.id == file.id }
                 pass.duplicates[key, default: []].append(file)
-            } else if mirror[key]?.revision != file.headRevisionId || mirror[key] == nil {
+            } else if known?.revision != file.headRevisionId || known == nil {
                 pass.fetch[file.id] = (key, file.headRevisionId)
             }
             pass.touched.insert(key)
@@ -514,6 +550,7 @@ public actor DriveStore: LibraryStore {
         } else if let previews = state.previews, parents.contains(previews) {
             guard let key = file.appProperties["key"] else { return }
             state.previewFiles[key] = FileRef(id: file.id, revision: file.headRevisionId)
+            pass.goneFiles.remove(file.id)
             pass.touched.insert(key)
         } else if let originals = state.originals, parents.contains(originals) {
             noteOriginal(file, &pass)
@@ -534,12 +571,13 @@ public actor DriveStore: LibraryStore {
         } else {
             state.originalFiles[slot] = ref
         }
+        pass.goneFiles.remove(file.id)
     }
 
     /// A file gone from the library (trashed, deleted, or no longer visible).
     private func forget(_ fileId: String, _ pass: inout Pass) {
-        if let entry = mirror.values.first(where: { $0.fileId == fileId }) {
-            dropMirror(entry.key)
+        if let entry = mirror.values.first(where: { $0.fileId == fileId && !pass.drops.contains($0.key) }) {
+            pass.drops.insert(entry.key)
             if var others = pass.duplicates[entry.key], !others.isEmpty {
                 // Another device merged the keeper's files into one and trashed this one.
                 let next = others.removeFirst()
@@ -550,7 +588,7 @@ public actor DriveStore: LibraryStore {
                 pass.removed.insert(entry.key)
             }
         }
-        if let pending = pass.fetch.removeValue(forKey: fileId), mirror[pending.key] == nil {
+        if let pending = pass.fetch.removeValue(forKey: fileId), pass.known(pending.key, in: mirror) == nil {
             pass.touched.remove(pending.key)
             pass.removed.insert(pending.key)
         }
@@ -558,10 +596,10 @@ public actor DriveStore: LibraryStore {
             pass.duplicates[key] = files.filter { $0.id != fileId }
         }
         if let (key, _) = state.previewFiles.first(where: { $0.value.id == fileId }) {
-            state.previewFiles[key] = nil
-            if mirror[key] != nil { pass.touched.insert(key) }
+            pass.goneFiles.insert(fileId)
+            if pass.known(key, in: mirror) != nil { pass.touched.insert(key) }
         }
-        for (slot, ref) in state.originalFiles where ref.id == fileId { state.originalFiles[slot] = nil }
+        if state.originalFiles.values.contains(where: { $0.id == fileId }) { pass.goneFiles.insert(fileId) }
     }
 
     private func fetchRecords(_ pass: inout Pass) async throws {
@@ -570,17 +608,17 @@ public actor DriveStore: LibraryStore {
             do {
                 data = try await client.download(fileId)
             } catch DriveError.notFound {
-                if mirror[wanted.key] == nil { pass.touched.remove(wanted.key); pass.removed.insert(wanted.key) }
+                if pass.known(wanted.key, in: mirror) == nil { pass.touched.remove(wanted.key); pass.removed.insert(wanted.key) }
                 continue
             }
             pass.out.recordsRead += 1
-            if let known = mirror[wanted.key], known.fileId != fileId {
+            if let known = pass.known(wanted.key, in: mirror), known.fileId != fileId {
                 // Found as another file of a key already known: a duplicate.
                 pass.duplicates[wanted.key, default: []].append(DriveFile(id: fileId, name: "", headRevisionId: wanted.revision))
                 continue
             }
             let file = DriveFile(id: fileId, name: "", headRevisionId: wanted.revision)
-            setMirror(mirrorEntry(key: wanted.key, file: file, data: data))
+            takeRecord(mirrorEntry(key: wanted.key, file: file, data: data), &pass)
         }
     }
 
@@ -589,7 +627,7 @@ public actor DriveStore: LibraryStore {
     /// the library's rules, and the others trashed. Every device picks the same one.
     private func settleDuplicates(_ pass: inout Pass) async throws {
         for (key, extras) in pass.duplicates where !extras.isEmpty {
-            guard let known = mirror[key] else { continue }
+            guard let known = pass.known(key, in: mirror) else { continue }
             var files: [(id: String, file: DriveRecordFile)] = []
             if let file = try? DriveRecordFile(data: known.file) { files.append((known.fileId, file)) }
             for extra in extras {
@@ -603,7 +641,7 @@ public actor DriveStore: LibraryStore {
             let merged = DriveRecordFile.merged(files.map(\.file))
             let bytes = try merged.encoded()
             let updated = try await client.update(keep, data: bytes, mimeType: DriveRecordFile.mimeType)
-            setMirror(mirrorEntry(key: key, file: updated, data: bytes))
+            takeRecord(mirrorEntry(key: key, file: updated, data: bytes), &pass)
             for other in files.dropFirst() {
                 try await client.trash(other.id)
                 pass.out.conflictsResolved += 1
@@ -630,7 +668,7 @@ public actor DriveStore: LibraryStore {
             pass.out.recordsRead += 1
         }
         for key in mirror.keys where !seen.contains(key) {
-            dropMirror(key)
+            pass.drops.insert(key)
             pass.removed.insert(key)
         }
         state.previewFiles = [:]
@@ -667,7 +705,7 @@ public actor DriveStore: LibraryStore {
                                   name: record["name"] as? String, file: bytes))
         }
         for key in mirror.keys where !seen.contains(key) {
-            dropMirror(key)
+            pass.drops.insert(key)
             pass.removed.insert(key)
         }
         state.previewFiles = [:]
