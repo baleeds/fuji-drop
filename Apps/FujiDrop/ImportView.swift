@@ -34,6 +34,7 @@ private struct RootContent: View {
     /// Not observed here: the Library screens observe it themselves.
     let library: LibraryModel
     @ObservedObject var camera: CameraSession
+    @ObservedObject private var appLibrary = AppLibrary.shared
     @State private var mode = BrowseMode.library
     @State private var libraryPath = NavigationPath()
     @State private var cameraPath = NavigationPath()
@@ -82,6 +83,10 @@ private struct RootContent: View {
             SaveBar(saves: model.saves, waitingForCamera: model.connection == .reconnecting)
         }
         .libraryExports()
+        // First run: where the Keepers Library lives, before anything else.
+        .fullScreenCover(isPresented: Binding(get: { !appLibrary.isEnabled }, set: { _ in })) {
+            LibraryChoiceView(appLibrary: appLibrary)
+        }
         .sheet(isPresented: $showSettings) {
             TuningView(grouper: $model.grouper, camera: model.fujiCamera, cacheUsage: model.cacheUsage, log: camera.log,
                        clearCache: model.clearCache,

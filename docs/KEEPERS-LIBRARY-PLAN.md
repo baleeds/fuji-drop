@@ -567,6 +567,10 @@ Dec 2 findings: they're what moved the plan to direct stores). Spike 8 runs from
 8. **Done (Dec 3), in part:** Original states: missing, relink (Find original…), store
    reconnect and full banner, "N originals waiting to upload", preview-size export without
    the original. Not built: preview editing (see below) and opening an existing library.
+- **Dec 3: the library is the app's only mode.** The Developer switch is gone: a first-run
+  choice picks Google Drive (after signing in) or On this iPhone (with a warning that it isn't
+  in the phone's backup), and Settings › Keepers Library can change it. Keepers still in Photos
+  show until they're moved in. Signing out with originals waiting to upload asks first.
 9. The Mac app on the shared engine: library, editor, import and culling. Its UI is a
    separate plan.
 

@@ -63,6 +63,7 @@ struct TuningView: View {
                 } footer: {
                     Text("Previews and each shot's analysis (grouping, scores, faces) are kept so reconnecting is instant. Clearing them makes everything be read and measured again. Ones unused for 30 days are removed automatically, and the total is capped at 500 MB. iOS may also clear them when storage is low.")
                 }
+                LibrarySettingsSection(appLibrary: appLibrary)
                 Section {
                     Button(exporting ? "Exporting…" : "Export Edits for Auto") { exportEdits(allStocks: false) }
                         .disabled(exporting || savedAssetIDs.isEmpty)
@@ -73,7 +74,7 @@ struct TuningView: View {
                 } footer: {
                     Text(exportStatus ?? "Export writes the RAW and settings of every Keepers edit on Neutral into the app's Documents/AutoExport, for Auto's contact sheets on the Mac. Back up writes every Keepers edit on any stock into Documents/EditBackup.")
                 }
-                LibrarySettingsSection(appLibrary: appLibrary)
+                LibraryDeveloperSection(appLibrary: appLibrary)
                 Section {
                     NavigationLink("Log (\(log.count))") { LogView(log: log) }
                     NavigationLink("Acknowledgements") { AcknowledgementsView() }
@@ -229,49 +230,59 @@ private struct LogView: View {
     }
 }
 
-/// Settings › Keepers library (in progress): on or off, where it lives, Google sign-in.
+/// Settings › Keepers Library: where it lives and the Google account. (Sync and cache tools
+/// are under Developer, `LibraryDeveloperSection`.)
 private struct LibrarySettingsSection: View {
     @ObservedObject var appLibrary: AppLibrary
     @Environment(\.webAuthenticationSession) private var webAuth
     @State private var signingIn = false
-    @State private var cleared: Int?
+    @State private var confirmSignOut = false
 
     var body: some View {
         Section {
-            Toggle("Keepers Library", isOn: Binding(get: { appLibrary.isEnabled }, set: { appLibrary.setEnabled($0) }))
-            if appLibrary.isEnabled {
-                Picker("Where", selection: Binding(get: { appLibrary.storeKind }, set: { appLibrary.setStore($0) })) {
-                    ForEach(AppLibrary.StoreKind.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                if appLibrary.storeKind == .drive { drive }
+            Picker("Where", selection: Binding(get: { appLibrary.storeKind }, set: { appLibrary.setStore($0) })) {
+                ForEach(AppLibrary.StoreKind.allCases, id: \.self) { Text($0.title).tag($0) }
             }
+            if appLibrary.storeKind == .drive { drive }
             if let error = appLibrary.openError {
                 Text(error).font(.caption).foregroundStyle(.red)
             }
         } header: {
-            Text("Keepers Library (in progress)")
+            Text("Keepers Library")
         } footer: {
-            Text("On: new keeps go into the Keepers Library instead of Photos, and the Library shows the library. On this iPhone keeps them in On My iPhone › Keepers › Keepers Library (not in the phone's backup). Google Drive keeps them in Keepers Library in your My Drive. Your keepers in Photos aren't moved yet; turning this off brings them back.")
+            VStack(alignment: .leading, spacing: 6) {
+                Text(appLibrary.storeKind.detail)
+                if let warning = appLibrary.storeKind.warning {
+                    Label(warning, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
+                Text("Each place has its own library: switching shows the other one.")
+            }
         }
+        .confirmationDialog(waitingTitle, isPresented: $confirmSignOut, titleVisibility: .visible) {
+            Button("Sign Out", role: .destructive) { Task { await appLibrary.signOutOfGoogle() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("They stay on this iPhone, but they won't upload to Google Drive until you sign in again.")
+        }
+    }
+
+    private var waitingTitle: String {
+        let n = appLibrary.originalsWaiting
+        return n == 1 ? "1 original hasn't uploaded yet" : "\(n) originals haven't uploaded yet"
     }
 
     @ViewBuilder private var drive: some View {
         if appLibrary.driveSignedIn {
             LabeledContent("Google", value: "Signed in")
             if let status = appLibrary.driveStatus { LabeledContent("Sync", value: status) }
-            if let last = appLibrary.lastSync {
-                LabeledContent("Last checked", value: last.formatted(date: .omitted, time: .shortened))
+            Button("Sign Out of Google", role: .destructive) {
+                // Originals still uploading: say what happens to them first.
+                if appLibrary.originalsWaiting > 0 { confirmSignOut = true } else {
+                    Task { await appLibrary.signOutOfGoogle() }
+                }
             }
-            Button("Sync Now") { Task { await appLibrary.sync() } }
-            Button("Clear Downloaded Originals") { cleared = appLibrary.clearDownloadedOriginals() }
-            if let cleared { Text("Cleared \(cleared). Editing or exporting one gets it from Google Drive again.").font(.caption).foregroundStyle(.secondary) }
-            Button("Sign Out of Google", role: .destructive) { Task { await appLibrary.signOutOfGoogle() } }
         } else {
-            TextField("Keepers' iOS client ID", text: $appLibrary.driveClientID)
-                .font(.caption.monospaced())
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            Button(signingIn ? "Signing in…" : "Sign in with Google") {
+            Button(signingIn ? "Signing In…" : "Sign in with Google") {
                 signingIn = true
                 Task {
                     await appLibrary.signInWithGoogle { url, scheme in
@@ -281,6 +292,33 @@ private struct LibrarySettingsSection: View {
                 }
             }
             .disabled(signingIn || appLibrary.driveAuth == nil)
+        }
+    }
+}
+
+/// Developer › library tools: sync now, last sync, clearing downloaded originals, and the
+/// Google client ID (built in from Local.xcconfig; pasting one overrides it).
+private struct LibraryDeveloperSection: View {
+    @ObservedObject var appLibrary: AppLibrary
+    @State private var cleared: Int?
+
+    var body: some View {
+        Section {
+            if let last = appLibrary.lastSync {
+                LabeledContent("Last checked", value: last.formatted(date: .omitted, time: .shortened))
+            }
+            Button("Sync Now") { Task { await appLibrary.sync() } }
+            if appLibrary.storeKind == .drive {
+                Button("Clear Downloaded Originals") { cleared = appLibrary.clearDownloadedOriginals() }
+            }
+            TextField("Keepers' iOS client ID", text: $appLibrary.driveClientID)
+                .font(.caption.monospaced())
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+        } header: {
+            Text("Developer: Library")
+        } footer: {
+            if let cleared { Text("Cleared \(cleared). Editing or exporting one gets it from Google Drive again.") }
         }
     }
 }

@@ -5,9 +5,9 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// The Keepers library on this iPhone (docs/KEEPERS-LIBRARY-PLAN.md), behind Settings ›
-/// Developer › "Keepers Library (in progress)". Off, Keepers saves to Photos as always. On,
-/// keeps go into the library, in one of two stores for now:
+/// The Keepers Library on this iPhone (docs/KEEPERS-LIBRARY-PLAN.md): where keeps go. Always
+/// on once the first-run choice is made (`LibraryChoiceView`); keepers still in Photos from
+/// before show until they're moved in. One of two stores for now:
 /// - **On this iPhone** (Local folder): On My iPhone › Keepers › Keepers Library, excluded from
 ///   the phone's backup (the owner's choice, Dec 2: their iCloud space is tight).
 /// - **Google Drive**: `Keepers Library` in My Drive, through the Drive API (`DriveStore`), after
@@ -23,8 +23,25 @@ final class AppLibrary: ObservableObject {
         var title: String { self == .local ? "On this iPhone" : "Google Drive" }
         /// Where originals are kept, in a sentence: "in Google Drive", "in the library folder".
         var placeName: String { self == .local ? "the library folder" : "Google Drive" }
+        /// What choosing it means (the first-run choice and Settings).
+        var detail: String {
+            switch self {
+            case .drive:
+                return "Originals and edits go to a Keepers Library folder in your Google Drive, so they're backed up and other devices can use them. Each photo takes about 30–50 MB of Drive space."
+            case .local:
+                return "Originals and edits stay on this iPhone, in Files › On My iPhone › Keepers."
+            }
+        }
+        /// The risk to say plainly when choosing it.
+        var warning: String? {
+            self == .local
+                ? "Not in your iPhone's backup: if this iPhone is lost, broken or erased, these photos are gone. Photos you exported stay where you put them."
+                : nil
+        }
     }
 
+    /// Set once the owner has chosen where the library lives (first run); the library is
+    /// always on from then. (The key is from when it was a Developer switch.)
     static let enabledKey = "library.enabled"
     static let storeKey = "library.store"
     static let clientIDKey = "library.driveClientID"
@@ -116,12 +133,17 @@ final class AppLibrary: ObservableObject {
         if Self.isEnabled { open() }
     }
 
+    /// Where the library lives has been chosen. Until then (a new install) keeps go to Photos
+    /// and the first-run choice is shown.
     var isEnabled: Bool { UserDefaults.standard.bool(forKey: Self.enabledKey) }
 
-    func setEnabled(_ on: Bool) {
-        UserDefaults.standard.set(on, forKey: Self.enabledKey)
-        if on { open() } else { close() }
+    /// The first-run choice: the library lives in `kind` from now on (Settings can change it).
+    func choose(_ kind: StoreKind) {
+        storeKind = kind
+        UserDefaults.standard.set(kind.rawValue, forKey: Self.storeKey)
+        UserDefaults.standard.set(true, forKey: Self.enabledKey)
         objectWillChange.send()
+        open()
         revision += 1
     }
 
