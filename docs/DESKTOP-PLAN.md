@@ -90,8 +90,9 @@ Status: mockups only (terminal sketches below). Nothing is built.
   moment and the next few first, then the rest of the day in moment order. Jumping ahead
   moves the copy with you.
 - **Expected time:** the spike measured a full RAF at 33.3 MB in 1.41 s (23.6 MB/s) over the
-  X-T1's USB. At that rate a 212-frame day takes about 5 minutes. Card-reader speed isn't
-  measured yet.
+  X-T1's USB. At that rate a 212-frame day takes about 5 minutes. Card-reader speed on the
+  Mac isn't measured. The owner's estimate from experience is about 5 minutes for 150 photos
+  (about 2 s per RAF).
 - Days the owner hasn't opened sit under **older**: their moments are listed, but nothing
   copies.
 - **Cache** (clearing decided; the rest proposed):
@@ -209,8 +210,9 @@ helps most with group shots.
 ### Compare
 
 Two frames side by side, zoomed together and locked to 100 % (Z), because burst frames are
-usually decided on focus. ← → swaps the right-hand frame. *(Proposed, to match the culling keys:* Space toggles keep on
-the left frame, ⇧Space on the right, and ↵ keeps the left frame and moves to the next moment.)
+usually decided on focus. ← → swaps the right-hand frame. Space toggles keep on the left frame, ⇧Space on the right,
+and ↵ keeps the left frame and moves to the next moment. Each of these must also work with
+the mouse, for example a Keep button under each frame *(decided)*.
 
 ```
 ┌─ Keepers ─ Compare · Moment 7 ───────────────────────────────────────────────────────────────────┐
@@ -357,5 +359,4 @@ sheet. Settings fall into four groups.
 
 ## Open questions
 
-- Card-reader copy speed on the Mac (not measured).
-- Compare's keys (proposed above).
+- None open at the moment. Proposals marked *proposed* above still need the owner's yes.
