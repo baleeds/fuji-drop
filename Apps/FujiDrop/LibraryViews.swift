@@ -851,22 +851,7 @@ private struct LibraryPager: View {
         PhotoPager(pages: day, current: $current,
                    version: { AnyHashable(picture($0)?.versionKey ?? "") },
                    load: { key, pixels, priority, deliver in
-                       switch picture(key) {
-                       case .photos(let asset)?:
-                           // PhotoKit fetches ahead and cancels on its own; only the page shown asks.
-                           guard priority == .visible else { return }
-                           // Zooming in on a Photos asset wants more than the screen.
-                           await AssetImageLoader.load(asset, pixels: CGFloat(max(pixels, 4096)), contentMode: .aspectFit) {
-                               deliver($0)
-                           }
-                       case .library(let preview)?:
-                           // The preview is ~1920 px; full resolution comes with the editor.
-                           if let image = await LibraryImageLoader.load(preview, pixels: pixels, priority: priority) {
-                               deliver(image)
-                           }
-                       case nil:
-                           break
-                       }
+                       await picture(key).map(PhotoSource.keeper)?.loadPage(pixels: pixels, priority: priority, deliver: deliver)
                    },
                    overlay: { key, _, _ in
                        if let keeper = library.keepers[key] {
@@ -929,44 +914,6 @@ private struct KeeperMarks: View {
 }
 
 // MARK: - Images
-
-/// A kept photo filling its frame (cropped), from Photos with any edit (a soft version first,
-/// then a sharp one sized for the frame) or from the library's preview.
-struct KeeperImage: View {
-    let picture: KeeperPicture?
-    @Environment(\.displayScale) private var displayScale
-    /// The image and which photo (and edit) it is, so a reused view never shows another photo.
-    @State private var loaded: (key: String, image: UIImage)?
-
-    private var key: String? {
-        picture?.versionKey
-    }
-
-    var body: some View {
-        GeometryReader { geo in
-            let pixels = PreviewImageLoader.bucket(Int(max(geo.size.width, geo.size.height) * displayScale))
-            ZStack {
-                Rectangle().fill(Color.tilePlaceholder)
-                if let image = loaded?.key == key ? loaded?.image : nil {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .clipped()
-                }
-            }
-            .task(id: "\(key ?? "")@\(pixels)") {
-                guard let picture, let key else { return }
-                switch picture {
-                case .photos(let asset):
-                    await AssetImageLoader.load(asset, pixels: CGFloat(pixels)) { loaded = (key, $0) }
-                case .library(let library):
-                    if let image = await LibraryImageLoader.load(library, pixels: pixels) { loaded = (key, image) }
-                }
-            }
-        }
-    }
-}
 
 /// "Move your keepers into the library": shown while the Keepers library is on and keepers
 /// saved to Photos haven't been moved yet; runs the migration with progress and Pause.

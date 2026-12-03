@@ -99,6 +99,14 @@ public actor ImagePipeline {
         }
     }
 
+    /// An image file (a preview, a JPEG) decoded at `pixels` on its long side, upright. `key`
+    /// names the file and its version (the size is added here).
+    public func file(_ url: URL, key: String, pixels: Int, priority: Priority = .visible) async -> CGImage? {
+        await image(for: Request(key: "\(key)@\(pixels)", priority: priority) {
+            ImageLoading.thumbnail(at: url, maxPixelSize: pixels)
+        })
+    }
+
     /// A cached image, marked as just used.
     public func cached(_ key: String) -> CGImage? {
         guard var entry = cache[key] else { return nil }

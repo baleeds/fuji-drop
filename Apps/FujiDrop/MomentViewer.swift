@@ -223,14 +223,7 @@ struct MomentViewer: View {
                        return AnyHashable("\(shot?.previewURL?.path ?? "")|\(shot?.thumbnail != nil)|\(shot?.mergeMissing == true)")
                    },
                    load: { [model] id, pixels, priority, deliver in
-                       guard let shot = model.shots[id] else { return }
-                       if priority == .visible, let thumbnail = shot.thumbnailImage { deliver(thumbnail) }
-                       // Previews are 1920 px.
-                       if let url = shot.previewURL,
-                          let preview = await PreviewImageLoader.shared.load(url: url, maxPixelSize: min(pixels, 1920),
-                                                                             priority: priority) {
-                           deliver(preview)
-                       }
+                       await model.shots[id].map(PhotoSource.shot)?.loadPage(pixels: pixels, priority: priority, deliver: deliver)
                    },
                    overlay: { id, fitted, page in
                        let ranking = model.ranking(of: model.onCard(model.liveMoment([id])))

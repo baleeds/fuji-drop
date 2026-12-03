@@ -22,10 +22,8 @@ final class PreviewImageLoader: @unchecked Sendable {
     /// `priority`: `.nearby` for a pager's neighbours, dropped if they scroll away first.
     func load(url: URL, maxPixelSize: Int, priority: ImagePipeline.Priority = .visible) async -> UIImage? {
         // The full path: merged frames share names across merges (`DSCF2729-merged.JPG`).
-        let request = ImagePipeline.Request(key: Self.previewKey(url, maxPixelSize), priority: priority) {
-            ImageLoading.thumbnail(at: url, maxPixelSize: maxPixelSize)
-        }
-        return await ImagePipeline.shared.image(for: request).map { UIImage(cgImage: $0) }
+        await ImagePipeline.shared.file(url, key: "preview:\(url.path)", pixels: maxPixelSize, priority: priority)
+            .map { UIImage(cgImage: $0) }
     }
 
     private static func previewKey(_ url: URL, _ pixels: Int) -> String { "preview:\(url.path)@\(pixels)" }
@@ -96,48 +94,6 @@ final class PreviewImageLoader: @unchecked Sendable {
             cache.setObject(image, forKey: key, cost: Int(image.size.width * image.size.height * 4))
         }
         return image
-    }
-}
-
-/// A shot's image filling its frame (cropped). Shows the small thumbnail immediately, then
-/// swaps in a sharp decode of the preview sized for the frame.
-struct PreviewImage: View {
-    let shot: CullingModel.Shot?
-    @Environment(\.displayScale) private var displayScale
-    /// The sharp decode and which file it is, so a view reused for another shot (a moment's
-    /// hero changing) never shows the previous shot's image.
-    @State private var sharp: (url: URL, image: UIImage)?
-
-    var body: some View {
-        GeometryReader { geo in
-            let pixels = PreviewImageLoader.bucket(Int(max(geo.size.width, geo.size.height) * displayScale))
-            ZStack {
-                Rectangle().fill(Color.tilePlaceholder)
-                if let image = (sharp?.url == shot?.previewURL ? sharp?.image : nil) ?? shot?.thumbnailImage {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .clipped()
-                } else if shot?.error != nil {
-                    Image(systemName: "exclamationmark.triangle")
-                        .foregroundStyle(.orange)
-                        .accessibilityLabel("Preview failed")
-                }
-            }
-            .dimmedIfMergeMissing(shot)
-            .task(id: LoadKey(url: shot?.previewURL, pixels: pixels)) {
-                guard let url = shot?.previewURL, pixels > 360,
-                      let image = await PreviewImageLoader.shared.load(url: url, maxPixelSize: pixels)
-                else { return }
-                sharp = (url, image)
-            }
-        }
-    }
-
-    private struct LoadKey: Equatable {
-        let url: URL?
-        let pixels: Int
     }
 }
 

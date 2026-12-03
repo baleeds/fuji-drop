@@ -347,11 +347,8 @@ enum LibraryImageLoader {
     /// for a pager's neighbours). Nil while it isn't rendered yet, so it's tried again later.
     static func load(_ picture: LibraryPicture, pixels: Int,
                      priority: ImagePipeline.Priority = .visible) async -> UIImage? {
-        let url = picture.url
-        let request = ImagePipeline.Request(key: "library:\(picture.version)@\(pixels)", priority: priority) {
-            ImageLoading.thumbnail(at: url, maxPixelSize: pixels)
-        }
-        return await ImagePipeline.shared.image(for: request).map { UIImage(cgImage: $0) }
+        await ImagePipeline.shared.file(picture.url, key: "library:\(picture.version)", pixels: pixels, priority: priority)
+            .map { UIImage(cgImage: $0) }
     }
 }
 
