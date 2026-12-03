@@ -124,7 +124,12 @@ final class AppLibrary: ObservableObject {
         guard driveAuth?.clientID != id else { return }
         let auth = DriveAuth(clientID: id, storage: KeychainDriveTokenStorage())
         driveAuth = auth
-        Task { driveSignedIn = await auth.isSignedIn }
+        // The sign-in is read asynchronously: open the Drive library once it's known (at
+        // launch, `open()` ran before this and found no sign-in yet).
+        Task {
+            driveSignedIn = await auth.isSignedIn
+            if driveSignedIn, isEnabled, storeKind == .drive, library == nil { open() }
+        }
     }
 
     private func open() {
@@ -189,6 +194,7 @@ final class AppLibrary: ObservableObject {
     /// Brings in other devices' changes, resumes uploads, and (Google Drive) refreshes the
     /// snapshot a new device starts from. On opening and each time the app comes forward.
     func sync() async {
+        if library == nil, isEnabled { open() }
         guard let library, !syncing else { return }
         syncing = true
         defer { syncing = false }
