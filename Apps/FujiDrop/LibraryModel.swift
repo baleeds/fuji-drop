@@ -39,6 +39,12 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         var canRead: Bool { self == .full || self == .limited }
     }
 
+    /// What a reload reads from the culling model: kept assets and their records.
+    private struct Kept: Equatable {
+        let saved: [String: String]
+        let keepers: [String: KeeperRecord]
+    }
+
     @Published private(set) var keepers: [String: Keeper] = [:]
     @Published private(set) var days: [Day] = []
     @Published private(set) var access = Access.unknown
@@ -59,8 +65,8 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         super.init()
         // Saves, removals and new moments land in `saved` and `keepers`; reload a moment later.
         observation = model.$book
-            .map { ($0.saved, $0.keepers) }
-            .removeDuplicates { $0.0 == $1.0 && $0.1 == $1.1 }
+            .map { (book: PickBook) -> Kept in Kept(saved: book.saved, keepers: book.keepers) }
+            .removeDuplicates()
             .dropFirst()
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.scheduleReload() } }
     }
