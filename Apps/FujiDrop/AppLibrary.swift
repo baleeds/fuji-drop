@@ -77,6 +77,9 @@ final class AppLibrary: ObservableObject {
         var variants: Set<VariantRef> = []
     }
     @Published private(set) var remoteChanges = RemoteChanges()
+    /// The library just opened hasn't finished its first sync yet: an empty Library may only
+    /// mean its keepers are still coming (a new device, a reinstall).
+    @Published private(set) var firstSyncPending = false
 
     /// Why the store can't take or give files right now, for the Library's banner.
     enum StoreProblem: Equatable {
@@ -91,6 +94,9 @@ final class AppLibrary: ObservableObject {
     /// Originals kept here that the store doesn't have yet.
     @Published private(set) var originalsWaiting = 0
     private var renderingPreviews = false
+    private var fetchingPreviews = false
+    /// A new store problem being checked again before the banner shows it.
+    private var confirmingProblem: Task<Void, Never>?
     /// How often to look for other devices' changes while Keepers is open (Google Drive only:
     /// a folder on this iPhone has no other devices). One change-feed request each time.
     static let pollInterval: Duration = .seconds(60)
@@ -157,6 +163,7 @@ final class AppLibrary: ObservableObject {
     }
 
     private func close(saving: Bool = true) {
+        firstSyncPending = false
         if saving, let library { Task { try? await library.save() } }
         library = nil
         driveStore = nil
@@ -209,6 +216,7 @@ final class AppLibrary: ObservableObject {
                 store = drive
             }
             library = try KeepersLibrary(store: store, catalogDirectory: catalog, device: device)
+            firstSyncPending = true
             openError = nil
             // Opened in the background (iOS woke Keepers for a finished upload): iOS's
             // transfers carry the uploads, so the store's own stay stopped.
@@ -294,6 +302,7 @@ final class AppLibrary: ObservableObject {
                                               variants: Set(report.changedVariants))
                 if let driveStore { _ = try? await driveStore.writeSnapshot() }
             }
+            fetchMissingPreviews(library)
             renderDuePreviews(library)
             lastSync = Date()
         } catch {
@@ -305,27 +314,44 @@ final class AppLibrary: ObservableObject {
         await updateStoreState()
         // Uploads that finished change the viewer's original status too.
         if changed || originalsWaiting != waiting { revision += 1 }
+        if firstSyncPending { firstSyncPending = false }
     }
 
     /// Works out the banner's problem and the waiting count from the last errors.
     func updateStoreState() async {
         let waiting = await library?.originalsWaitingToUpload ?? 0
         if originalsWaiting != waiting { originalsWaiting = waiting }
-        var problem: StoreProblem?
-        if isEnabled {
-            let uploadError = await driveStore?.lastUploadError
-            let syncError = await driveStore?.lastSyncError
-            let writeError = await library?.lastWriteError
-            let errors = [uploadError, syncError, writeError].compactMap { $0 as? DriveError }
-            if storeKind == .drive, driveAuth != nil, !driveSignedIn || errors.contains(.signedOut) {
-                problem = .signedOut
-            } else if errors.contains(.storageFull) {
-                problem = .full
-            } else if let openError {
-                problem = .unavailable(openError)
-            }
+        let problem = await currentProblem()
+        // Clearing (or changing) shows at once. A new problem waits a few seconds and must still
+        // be there: coming back to the app, the last error is often from requests iOS cut off
+        // in the background, and the sync that's already starting clears it.
+        guard problem != nil, storeProblem == nil else {
+            confirmingProblem?.cancel()
+            confirmingProblem = nil
+            if storeProblem != problem { storeProblem = problem }
+            return
         }
-        if storeProblem != problem { storeProblem = problem }
+        guard confirmingProblem == nil else { return }
+        confirmingProblem = Task {
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            let still = await currentProblem()
+            if storeProblem != still { storeProblem = still }
+            confirmingProblem = nil
+        }
+    }
+
+    /// The store problem the last errors point to, if any.
+    private func currentProblem() async -> StoreProblem? {
+        guard isEnabled else { return nil }
+        let uploadError = await driveStore?.lastUploadError
+        let syncError = await driveStore?.lastSyncError
+        let writeError = await library?.lastWriteError
+        let errors = [uploadError, syncError, writeError].compactMap { $0 as? DriveError }
+        if storeKind == .drive, driveAuth != nil, !driveSignedIn || errors.contains(.signedOut) { return .signedOut }
+        if errors.contains(.storageFull) { return .full }
+        if let openError { return .unavailable(openError) }
+        return nil
     }
 
     func updateDriveStatus() async {
@@ -353,6 +379,30 @@ final class AppLibrary: ObservableObject {
     func changed(originals: Bool = false) {
         revision += 1
         if originals { Task { await updateStoreState() } }
+    }
+
+    /// Downloads the shared previews of keepers that have none here (a new device or a
+    /// reinstall, keeps from another device), newest first, a few at once, refreshing the
+    /// Library as they arrive.
+    private func fetchMissingPreviews(_ library: KeepersLibrary) {
+        guard !fetchingPreviews else { return }
+        fetchingPreviews = true
+        Task {
+            let keys = await library.missingPreviews()
+            var arrived = 0
+            await withTaskGroup(of: Bool.self) { group in
+                var next = keys.makeIterator()
+                for _ in 0..<4 { if let key = next.next() { group.addTask { await library.fetchSharedPreview(of: key) } } }
+                for await ok in group {
+                    if ok { arrived += 1 }
+                    // Show them in batches rather than reloading the Library for each.
+                    if ok, arrived % 8 == 0 { revision += 1 }
+                    if let key = next.next() { group.addTask { await library.fetchSharedPreview(of: key) } }
+                }
+            }
+            if arrived % 8 != 0 { revision += 1 }
+            fetchingPreviews = false
+        }
     }
 
     /// Renders previews for variants other devices changed, one at a time in the background,

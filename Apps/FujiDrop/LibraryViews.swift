@@ -19,6 +19,7 @@ struct LibraryDaysFeed: View {
     @Binding var bannerClosedFor: String?
     let connect: () -> Void
     let showCard: () -> Void
+    @ObservedObject private var appLibrary = AppLibrary.shared
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -48,6 +49,15 @@ struct LibraryDaysFeed: View {
                     .buttonStyle(.borderedProminent)
             }
             .padding(.top, 80)
+        } else if library.days.isEmpty, appLibrary.firstSyncPending {
+            // Nothing here yet, but the first sync is still bringing the library down.
+            VStack(spacing: 12) {
+                ProgressView()
+                Text("Getting your library from \(appLibrary.storeKind.title)…")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.top, 120)
         } else if library.days.isEmpty {
             LibraryWelcome(connect: connect)
         } else {

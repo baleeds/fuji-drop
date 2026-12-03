@@ -343,7 +343,7 @@ final class DriveStoreTests: XCTestCase {
         XCTAssertFalse(drive.requests.contains { $0.query("q")?.contains("'\(drive.folder(named: "Records")!.id)' in parents and trashed") == true },
                        "no listing of Records/")
         XCTAssertTrue(report.previewsChanged.contains(keys[1]))
-        let preview = try await stores["MacBook"]!.downloadPreview(of: (await mac.item(keys[1]))!)
+        let preview = try await stores["MacBook"]!.readPreview(of: (await mac.item(keys[1]))!)
         XCTAssertEqual(preview, Data("preview".utf8))
     }
 

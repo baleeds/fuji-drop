@@ -316,7 +316,9 @@ struct LibraryPicture {
         self.key = key
         self.variant = variant.id
         self.url = url
-        version = "\(variant.id.uuidString)|\(variant.modified.date.timeIntervalSince1970)"
+        // Whether the file is here yet too: a preview fetched later must load, not stay blank.
+        let here = FileManager.default.fileExists(atPath: url.path)
+        version = "\(variant.id.uuidString)|\(variant.modified.date.timeIntervalSince1970)|\(here)"
     }
 }
 

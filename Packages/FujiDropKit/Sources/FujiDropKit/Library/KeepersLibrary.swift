@@ -512,6 +512,34 @@ public actor KeepersLibrary {
         }
     }
 
+    /// Keepers whose main variant has no preview on this device but whose store has a shared
+    /// one: a new device, a reinstall, or keeps from another device. Fetch them with
+    /// `fetchSharedPreview`.
+    public func missingPreviews() -> [String] {
+        entries.compactMap { key, entry in
+            guard entry.previewTag != nil, let main = mainVariant(of: key) else { return nil }
+            let url = previewURL(for: VariantRef(key: key, id: main.id))
+            return FileManager.default.fileExists(atPath: url.path) ? nil : key
+        }
+        .sorted { (entries[$0]?.item.captureDate ?? .distantPast) > (entries[$1]?.item.captureDate ?? .distantPast) }
+    }
+
+    /// Downloads the keeper's shared preview as its main variant's local one (until a preview
+    /// is rendered here, if one is due). True if it arrived.
+    @discardableResult
+    public func fetchSharedPreview(of key: String) async -> Bool {
+        guard let item = entries[key]?.item, let main = mainVariant(of: key),
+              let data = try? await store.readPreview(of: item) else { return false }
+        let url = previewURL(for: VariantRef(key: key, id: main.id))
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
+    }
+
     /// Renders every due preview with `renderer`, one at a time.
     public func renderDuePreviews(with renderer: LibraryPreviewRendering) async {
         for ref in previewsDue {

@@ -76,6 +76,8 @@ public actor MemoryStore {
         return (out, change)
     }
 
+    func preview(key: String) -> Data? { keepers[key]?.preview }
+
     func read(_ record: RecordName, key: String) -> Data? {
         guard let k = keepers[key] else { return nil }
         switch record {
@@ -200,6 +202,10 @@ public actor MemoryStoreDevice: LibraryStore {
 
     public func putPreview(_ data: Data, of item: KeeperItem) async throws {
         try await store.putPreview(data, key: item.key)
+    }
+
+    public func readPreview(of item: KeeperItem) async throws -> Data? {
+        await store.preview(key: item.key)
     }
 
     public func remove(_ item: KeeperItem) async throws {

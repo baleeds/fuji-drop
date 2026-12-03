@@ -289,6 +289,26 @@ final class LibraryOutboxTests: XCTestCase {
         return url
     }
 
+    // MARK: Previews on a new device
+
+    func testANewDeviceFetchesTheSharedPreviews() async throws {
+        let (phone, _) = try library("iPhone")
+        let request = try keepRequest(1)
+        let item = try await phone.keep(request)
+        try await phone.storePreview(Data("preview".utf8), for: VariantRef(key: request.key, id: item.mainVariant))
+
+        let (mac, _) = try library("MacBook")
+        try await mac.reconcile()
+        let missing = await mac.missingPreviews()
+        XCTAssertEqual(missing, [request.key])
+        let fetched = await mac.fetchSharedPreview(of: request.key)
+        XCTAssertTrue(fetched)
+        let url = await mac.previewURL(for: VariantRef(key: request.key, id: item.mainVariant))
+        XCTAssertEqual(try Data(contentsOf: url), Data("preview".utf8))
+        let after = await mac.missingPreviews()
+        XCTAssertEqual(after, [])
+    }
+
     // MARK: Variants
 
     func testDuplicateCopiesTheRecipeUnderTheLooksName() async throws {
@@ -423,6 +443,10 @@ actor GatedStore: LibraryStore {
 
     func originalURL(named fileName: String, of item: KeeperItem) async -> URL? {
         await base.originalURL(named: fileName, of: item)
+    }
+
+    func readPreview(of item: KeeperItem) async throws -> Data? {
+        try await base.readPreview(of: item)
     }
 
     func putPreview(_ data: Data, of item: KeeperItem) async throws {

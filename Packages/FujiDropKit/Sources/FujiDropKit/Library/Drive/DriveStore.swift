@@ -799,7 +799,7 @@ public actor DriveStore: LibraryStore {
     }
 
     /// The keeper's shared preview (`preview.heic`, the main variant's), if it has one.
-    public func downloadPreview(of item: KeeperItem) async throws -> Data? {
+    public func readPreview(of item: KeeperItem) async throws -> Data? {
         try await ensureFolders()
         var id = state.previewFiles[item.key]?.id
         if id == nil {

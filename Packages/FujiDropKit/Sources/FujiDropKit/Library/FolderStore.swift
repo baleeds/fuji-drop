@@ -181,6 +181,12 @@ public actor FolderStore: LibraryStore {
         noteDate(LibraryFolder.previewFileName, key: item.key, url: url)
     }
 
+    public func readPreview(of item: KeeperItem) throws -> Data? {
+        let url = folder.url("\(location(of: item))/\(LibraryFolder.previewFileName)")
+        guard folder.fileSystem.exists(url) else { return nil }
+        return try folder.fileSystem.read(url)
+    }
+
     public func remove(_ item: KeeperItem) throws {
         let fs = folder.fileSystem
         let location = location(of: item)
