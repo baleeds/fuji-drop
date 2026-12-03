@@ -399,12 +399,7 @@ struct LibraryViewer: View {
 
     /// The day over the time, like Photos: "Oct 27, 2026" / "6:58 PM · 2 of 5".
     private func header(_ frames: [String], shown: String?) -> some View {
-        VStack(spacing: 0) {
-            Text(shown.flatMap { library.keepers[$0]?.date }?.formatted(date: .abbreviated, time: .omitted) ?? "")
-                .font(.headline)
-            Text(title(frames, shown: shown)).font(.caption).foregroundStyle(.secondary)
-        }
-        .foregroundStyle(.white)
+        PhotoHeader(date: shown.flatMap { library.keepers[$0]?.date }, detail: title(frames, shown: shown))
     }
 
     /// Less used actions, top right.
@@ -434,15 +429,15 @@ struct LibraryViewer: View {
 
     /// The main actions, floating over the bottom of the photo.
     private func actionBar(_ keeper: LibraryModel.Keeper, day: [String]) -> some View {
-        HStack(spacing: 0) {
+        PhotoActionBar {
             if keeper.isInLibrary {
-                barButton("Export", "square.and.arrow.up") {
+                PhotoBarButton(title: "Export", symbol: "square.and.arrow.up") {
                     exporting = ExportRequest(keys: [keeper.id], variant: shownVariant(of: keeper)?.id)
                 }
             }
-            barButton("Edit", "slider.horizontal.3") { edit(keeper) }
+            PhotoBarButton(title: "Edit", symbol: "slider.horizontal.3") { edit(keeper) }
                 .accessibilityHint("Edits the photo, with scopes")
-            barButton("Delete", "trash") {
+            PhotoBarButton(title: "Delete", symbol: "trash") {
                 if keeper.isInLibrary {
                     confirmDelete = keeper.id
                 } else {
@@ -455,25 +450,6 @@ struct LibraryViewer: View {
                 }
             }
         }
-        .padding(.vertical, 6)
-        .padding(.horizontal, 8)
-        .glassEffect(.regular.tint(.black.opacity(0.3)).interactive(), in: Capsule())
-        .padding(.horizontal, 24)
-        .padding(.bottom, 12)
-        .environment(\.colorScheme, .dark)
-    }
-
-    private func barButton(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 3) {
-                Image(systemName: symbol).font(.title3)
-                Text(title).font(.caption2)
-            }
-            .foregroundStyle(.white)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 
     private func edit(_ keeper: LibraryModel.Keeper) {
@@ -645,6 +621,58 @@ private struct VariantAction {
     let key: String
     let id: UUID
     let name: String
+}
+
+/// A photo's main actions in a glass bar floating over its bottom edge, within thumb's reach
+/// (the Library viewer and the import viewer).
+struct PhotoActionBar<Content: View>: View {
+    /// How much of the photo's bottom the bar covers, for marks that must stay clear of it.
+    static var height: CGFloat { 76 }
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        HStack(spacing: 0) { content() }
+            .padding(.vertical, 6)
+            .padding(.horizontal, 8)
+            .glassEffect(.regular.tint(.black.opacity(0.3)).interactive(), in: Capsule())
+            .padding(.horizontal, 24)
+            .padding(.bottom, 12)
+            .environment(\.colorScheme, .dark)
+    }
+}
+
+/// One action in a `PhotoActionBar`: a symbol over its name.
+struct PhotoBarButton: View {
+    let title: String
+    let symbol: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: symbol).font(.title3)
+                Text(title).font(.caption2)
+            }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// "Dec 3, 2026" over "6:58 PM · 2 of 5", as Photos titles a photo.
+struct PhotoHeader: View {
+    let date: Date?
+    let detail: String
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let date { Text(date.formatted(date: .abbreviated, time: .omitted)).font(.headline) }
+            Text(detail).font(date == nil ? .headline : .caption).foregroundStyle(date == nil ? .primary : .secondary)
+        }
+        .foregroundStyle(.white)
+    }
 }
 
 /// The day's keepers in one strip, moment by moment (a little gap between moments), so a day

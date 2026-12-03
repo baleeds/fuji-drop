@@ -4,7 +4,9 @@ import UIKit
 
 /// One moment, full screen: the frame you're looking at, zoomable, with a filmstrip of the
 /// moment's frames below. Swipe (at fit zoom) or tap the filmstrip to move between frames;
-/// tap a frame's circle to select it (selecting saves it to Photos).
+/// swiping past the moment's end carries on into the day's next moment. Tap a frame's
+/// circle to select it (selecting saves it to Photos). The actions (Compare, Faces, Merge,
+/// Edit) float over the bottom of the photo, within thumb's reach.
 ///
 /// Compare stacks two panes with zoom and pan locked together, loading the
 /// full-resolution RAW of both: the frame you were on, and the best-ranked other frame. The
@@ -33,17 +35,24 @@ struct MomentViewer: View {
     @State private var confirming: GroupRef?
     /// The saved photo open in the editor.
     @State private var editing: EditRef?
+    /// A frame of the moment shown, once swiping has left the one opened.
+    @State private var momentAnchor: String?
+
+    /// The moment shown: the one opened, or the one swiping reached.
+    private var momentIDs: [String] { momentAnchor.map { [$0] } ?? ids }
 
     var body: some View {
         // Only the frames still on the card (after reconnecting, some may be gone), as the
         // moment is now (a merge adds its merged frame).
-        let frames = model.onCard(model.liveMoment(ids))
+        let frames = model.onCard(model.liveMoment(momentIDs))
+        let moment = model.liveMoment(momentIDs)
         Group {
             if frames.isEmpty { NotOnCardView() } else { viewer(frames) }
         }
         // Score this moment's frames first: the suggestion and the faces depend on it.
-        .task(id: ids) { model.prioritizeScoring(ids) }
-        .onDisappear { model.endScoringPriority(ids) }
+        .task(id: moment) { model.prioritizeScoring(moment) }
+        .onChange(of: moment) { old, _ in model.endScoringPriority(old) }
+        .onDisappear { model.endScoringPriority(moment) }
     }
 
     @ViewBuilder private func viewer(_ ids: [String]) -> some View {
@@ -51,19 +60,22 @@ struct MomentViewer: View {
         let shown = current.flatMap { ids.contains($0) ? $0 : nil } ?? model.hero(of: ids, ranking: ranking)
         let other = challenger.flatMap { ids.contains($0) && $0 != shown ? $0 : nil }
         VStack(spacing: 0) {
-            if let other {
-                // Always stacked: on a phone, half the height at full width is larger than
-                // half the width even for portrait frames, and much larger once zoomed in.
-                VStack(spacing: 2) {
-                    pane(shown, ranking: ranking, comparing: true)
-                    pane(other, ranking: ranking, comparing: true) {
-                        current = other
-                        challenger = shown
+            Group {
+                if let other {
+                    // Always stacked: on a phone, half the height at full width is larger than
+                    // half the width even for portrait frames, and much larger once zoomed in.
+                    VStack(spacing: 2) {
+                        pane(shown, ranking: ranking, comparing: true)
+                        pane(other, ranking: ranking, comparing: true, clearsBar: true) {
+                            current = other
+                            challenger = shown
+                        }
                     }
+                } else {
+                    pane(shown, ranking: ranking, comparing: false, clearsBar: true)
                 }
-            } else {
-                pane(shown, ranking: ranking, comparing: false)
             }
+            .overlay(alignment: .bottom) { actionBar(ids, shown: shown, other: other, ranking: ranking) }
             if ids.count > 1 {
                 let select = { (id: String) in self.select(id, shown: shown, comparing: other != nil) }
                 if showFaces {
@@ -99,41 +111,43 @@ struct MomentViewer: View {
         .toolbarBackground(.black, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbar {
-            if other == nil, let asset = model.assetID(shown) {
-                Button {
-                    // Kept in the Keepers library, its saved id is the shot's key; else a Photos asset.
-                    let target: EditTarget = asset == model.shots[shown]?.key
-                        ? .library(key: asset, variant: nil) : .photos(assetID: asset)
-                    editing = EditRef(target: target, name: shown, reference: model.shots[shown]?.previewURL)
-                } label: {
-                    Label("Edit", systemImage: "slider.horizontal.3")
-                }
-                .accessibilityHint("Edits the saved photo, with scopes")
+            ToolbarItem(placement: .principal) {
+                PhotoHeader(date: model.shots[ids.first ?? ""]?.date, detail: title(ids, shown: shown, other: other))
             }
-            if model.fujiCamera.supportsXTransProcessing,
-               let group = group(ids, shown: shown), !model.isMerged(group),
-               model.merging[model.mergeKey(group)] == nil {
-                Button {
-                    confirming = GroupRef(ids: group)
-                } label: {
-                    Label("Merge", systemImage: "square.3.layers.3d")
-                        .labelStyle(.titleAndIcon)
+        }
+    }
+
+    /// Compare, Faces, Merge and Edit, each only when it applies; hidden when none does.
+    @ViewBuilder
+    private func actionBar(_ ids: [String], shown: String, other: String?, ranking: CullingModel.Ranking?) -> some View {
+        let asset = other == nil ? model.assetID(shown) : nil
+        let mergeable = model.fujiCamera.supportsXTransProcessing
+            ? group(ids, shown: shown).flatMap { !model.isMerged($0) && model.merging[model.mergeKey($0)] == nil ? $0 : nil }
+            : nil
+        if ids.count > 1 || mergeable != nil || asset != nil {
+            PhotoActionBar {
+                if ids.count > 1 {
+                    PhotoBarButton(title: other == nil ? "Compare" : "Done", symbol: "square.split.1x2") {
+                        challenger = other == nil ? model.challenger(for: shown, in: ids, ranking: ranking) : nil
+                    }
+                    PhotoBarButton(title: showFaces ? "Frames" : "Faces",
+                                   symbol: showFaces ? "person.crop.square.fill" : "person.crop.square") {
+                        showFaces.toggle()
+                    }
+                    .accessibilityHint("Lines up each person's face across the moment's frames")
                 }
-                .accessibilityHint("Shows the frames to merge into one photo with less noise and more range")
-            }
-            if ids.count > 1 {
-                Button {
-                    showFaces.toggle()
-                } label: {
-                    Image(systemName: showFaces ? "person.crop.square.fill" : "person.crop.square")
+                if let mergeable {
+                    PhotoBarButton(title: "Merge", symbol: "square.3.layers.3d") { confirming = GroupRef(ids: mergeable) }
+                        .accessibilityHint("Shows the frames to merge into one photo with less noise and more range")
                 }
-                .accessibilityLabel(showFaces ? "Show filmstrip" : "Show faces")
-                .accessibilityHint("Lines up each person's face across the moment's frames")
-                Button {
-                    challenger = other == nil ? model.challenger(for: shown, in: ids, ranking: ranking) : nil
-                } label: {
-                    Label(other == nil ? "Compare" : "Done", systemImage: "square.split.1x2")
-                        .labelStyle(.titleAndIcon)
+                if let asset {
+                    PhotoBarButton(title: "Edit", symbol: "slider.horizontal.3") {
+                        // Kept in the Keepers library, its saved id is the shot's key; else a Photos asset.
+                        let target: EditTarget = asset == model.shots[shown]?.key
+                            ? .library(key: asset, variant: nil) : .photos(assetID: asset)
+                        editing = EditRef(target: target, name: shown, reference: model.shots[shown]?.previewURL)
+                    }
+                    .accessibilityHint("Edits the saved photo, with scopes")
                 }
             }
         }
@@ -186,7 +200,7 @@ struct MomentViewer: View {
         }
     }
 
-    private func pane(_ id: String, ranking: CullingModel.Ranking?, comparing: Bool,
+    private func pane(_ id: String, ranking: CullingModel.Ranking?, comparing: Bool, clearsBar: Bool = false,
                       swap: (() -> Void)? = nil) -> some View {
         ViewerPane(
             model: model,
@@ -196,17 +210,35 @@ struct MomentViewer: View {
             details: showDetails ? details(id, ranking?.breakdowns[id]) : nil,
             group: group,
             loadsRAW: comparing,
+            barClearance: clearsBar ? PhotoActionBar<EmptyView>.height : 0,
             swap: swap,
             step: comparing ? nil : { step($0) }
         )
     }
 
-    /// Moves to the next (+1) or previous (-1) frame after a swipe.
+    /// Moves to the next (+1) or previous (-1) frame after a swipe; past the moment's end, to
+    /// the first (or last) frame of the day's next (or previous) moment on the card.
     private func step(_ delta: Int) {
-        let frames = model.onCard(model.liveMoment(ids))
-        let shown = current ?? model.hero(of: frames)
-        guard let i = frames.firstIndex(of: shown), frames.indices.contains(i + delta) else { return }
-        current = frames[i + delta]
+        let frames = model.onCard(model.liveMoment(momentIDs))
+        let shown = current.flatMap { frames.contains($0) ? $0 : nil } ?? model.hero(of: frames)
+        guard let i = frames.firstIndex(of: shown) else { return }
+        if frames.indices.contains(i + delta) {
+            current = frames[i + delta]
+            return
+        }
+        let moments = model.moments
+        guard var m = moments.firstIndex(where: { $0.contains(shown) }) else { return }
+        m += delta
+        while moments.indices.contains(m) {
+            let next = model.onCard(moments[m])
+            if let frame = delta > 0 ? next.first : next.last {
+                challenger = nil
+                momentAnchor = frame
+                current = frame
+                return
+            }
+            m += delta
+        }
     }
 
 
@@ -247,6 +279,8 @@ private struct ViewerPane: View {
     let details: String?
     let group: ZoomGroup
     let loadsRAW: Bool
+    /// How much of the pane's bottom the action bar covers: the corner marks stay above it.
+    var barClearance: CGFloat = 0
     /// Makes this pane the first one (compare's second pane only).
     let swap: (() -> Void)?
     /// Swipe to the next/previous frame (single view only).
@@ -313,6 +347,8 @@ private struct ViewerPane: View {
         // of the pane. The mark layer only takes touches on its controls.
         GeometryReader { geo in
             let fitted = fittedSize(in: geo.size)
+            // The bar floats over the pane's bottom; the photo may already sit above it.
+            let lift = max(0, barClearance - (geo.size.height - fitted.height) / 2)
             ZStack {
                 photo
                 Color.clear
@@ -335,6 +371,7 @@ private struct ViewerPane: View {
                             if let details { PhotoLabel(title: details) }
                             if loadsRAW { rawBadge }
                         }
+                        .padding(.bottom, lift)
                     }
                     .overlay(alignment: .bottomTrailing) {
                         if let swap {
@@ -345,6 +382,7 @@ private struct ViewerPane: View {
                             .buttonStyle(.borderedProminent)
                             .controlSize(.small)
                             .padding(8)
+                            .padding(.bottom, lift)
                         }
                     }
             }
