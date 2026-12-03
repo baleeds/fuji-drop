@@ -25,9 +25,23 @@ struct LibraryStatusView: View {
                 HStack {
                     Button("Use a Folder…", action: chooseFolder)
                     Button(session.driveSignedIn ? "Use Google Drive" : "Sign In to Google Drive…", action: chooseDrive)
-                        .disabled(signingIn)
+                        .disabled(signingIn || session.driveAuth == nil)
                 }
                 if let folderError { Text(folderError).foregroundStyle(.red) }
+                // Before a library is chosen, a failed sign-in shows here (the Sync section isn't up).
+                if !session.isEnabled, let error = session.openError { Text(error).foregroundStyle(.red) }
+            }
+            Section {
+                TextField("Client ID", text: $session.driveClientID, prompt: Text("….apps.googleusercontent.com"))
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled()
+            } header: {
+                Text("Google client ID")
+            } footer: {
+                Text(session.driveAuth == nil
+                     ? "Paste the client ID from the iPhone (Settings › Developer: Library) to sign in to Google Drive."
+                     : "Signing in uses this OAuth client.")
+                    .foregroundStyle(.secondary)
             }
             if session.isEnabled {
                 Section("Sync") {
