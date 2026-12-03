@@ -57,7 +57,10 @@ final class AppLibrary: ObservableObject {
 
     private init() {
         storeKind = StoreKind(rawValue: UserDefaults.standard.string(forKey: Self.storeKey) ?? "") ?? .local
-        driveClientID = UserDefaults.standard.string(forKey: Self.clientIDKey) ?? ""
+        // Pasted in Settings, else built in (GOOGLE_CLIENT_ID in Config/Local.xcconfig).
+        let pasted = UserDefaults.standard.string(forKey: Self.clientIDKey) ?? ""
+        let builtIn = (Bundle.main.object(forInfoDictionaryKey: "GoogleClientID") as? String) ?? ""
+        driveClientID = pasted.isEmpty ? builtIn : pasted
         makeAuth()
         if Self.isEnabled { open() }
     }

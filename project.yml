@@ -48,6 +48,9 @@ targets:
       properties:
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
+        # Keepers' iOS OAuth client for the Google Drive library, from GOOGLE_CLIENT_ID in
+        # Config/Local.xcconfig (git-ignored); empty means it's pasted in Settings instead.
+        GoogleClientID: $(GOOGLE_CLIENT_ID)
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).fujidrop
