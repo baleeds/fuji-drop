@@ -154,7 +154,7 @@ final class AppLibrary: ObservableObject {
                     return
                 }
                 let drive = DriveStore(auth: auth, stateDirectory: KeepersLibrary.syncDirectory(in: catalog),
-                                       cacheDirectory: URL.cachesDirectory.appendingPathComponent("LibraryDrive", isDirectory: true))
+                                       cacheDirectory: Self.driveCacheURL)
                 driveStore = drive
                 store = drive
             }
@@ -198,7 +198,8 @@ final class AppLibrary: ObservableObject {
         guard let library, !syncing else { return }
         syncing = true
         defer { syncing = false }
-        if let driveStore { await driveStore.resumeUploads() }
+        // Only while on screen: in the background, iOS's transfers carry the uploads.
+        if let driveStore, UIApplication.shared.applicationState == .active { await driveStore.resumeUploads() }
         do {
             let report = try await library.reconcile()
             openError = nil
@@ -224,6 +225,80 @@ final class AppLibrary: ObservableObject {
     }
 
     func changed() { revision += 1 }
+
+    // MARK: Originals
+
+    /// The keeper's original as a file on this iPhone: the staged copy while it uploads, the
+    /// downloaded copy, else fetched from Google Drive now (`progress` 0…1). A download cut
+    /// short continues from what arrived next time.
+    func originalFile(for key: String, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> URL {
+        guard let library, let item = await library.item(key) else { throw LibraryExporting.ExportError.notInLibrary }
+        if let url = await library.originalURL(of: key), FileManager.default.fileExists(atPath: url.path) { return url }
+        guard let driveStore else { throw LibraryExporting.ExportError.originalMissing }
+        let url = try await driveStore.downloadOriginal(named: item.original.fileName, of: item, progress: progress)
+        revision += 1
+        return url
+    }
+
+    /// Where the Drive store keeps downloaded originals (Caches: iOS may clear it).
+    nonisolated static var driveCacheURL: URL {
+        URL.cachesDirectory.appendingPathComponent("LibraryDrive", isDirectory: true)
+    }
+
+    /// Developer: removes downloaded originals, as iOS does when it clears caches, to check
+    /// they're fetched again. Originals still uploading are in staging, so they're untouched.
+    func clearDownloadedOriginals() -> Int {
+        let folder = Self.driveCacheURL.appendingPathComponent("Originals", isDirectory: true)
+        let count = (FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)?.allObjects
+            .compactMap { $0 as? URL }.filter { !$0.hasDirectoryPath && $0.pathExtension.lowercased() != "part" }.count) ?? 0
+        try? FileManager.default.removeItem(at: folder)
+        revision += 1
+        return count
+    }
+
+    // MARK: Foreground and background
+
+    /// Leaving the foreground: stop polling, hand Drive uploads to iOS (BackgroundUploads),
+    /// and save, inside a background task so iOS gives it the few seconds it needs.
+    func enterBackground() {
+        stopPolling()
+        let app = UIApplication.shared
+        var id = UIBackgroundTaskIdentifier.invalid
+        id = app.beginBackgroundTask(withName: "Keepers library") { app.endBackgroundTask(id) }
+        Task {
+            if let driveStore { await BackgroundUploads.shared.handOver(from: driveStore) }
+            await save()
+            app.endBackgroundTask(id)
+        }
+    }
+
+    /// Back in front: take uploads back from the background (the store's own are faster),
+    /// then sync now and every minute.
+    func enterForeground() {
+        Task {
+            await BackgroundUploads.shared.takeBack()
+            startPolling()
+        }
+    }
+
+    /// A background upload finished (or failed), possibly with Keepers just launched in the
+    /// background for it: ask Google what arrived (finished ones are recorded as stored, the
+    /// rest stay paused for the background), clear staged copies Drive now has, and save, so
+    /// it's remembered even if iOS ends the app straight after.
+    func backgroundUploadEnded() async {
+        if library == nil, isEnabled { open() }
+        // At a background launch the Google sign-in is read asynchronously first.
+        for _ in 0..<50 where driveStore == nil {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard let driveStore, let library else { return }
+        let active = UIApplication.shared.applicationState == .active
+        if active { await driveStore.resumeUploads() } else { _ = await driveStore.suspendUploads() }
+        await library.cleanStaging()
+        await save()
+        await updateDriveStatus()
+        revision += 1
+    }
 
     /// Saves the catalog and the store's state (going to the background).
     func save() async {
@@ -318,18 +393,18 @@ enum LibraryExporting {
         var errorDescription: String? {
             switch self {
             case .notInLibrary: return "It isn't in the Keepers library any more."
-            case .originalMissing: return "Its original isn't on this iPhone."
+            case .originalMissing: return "Its original isn't on this iPhone, and the library can't fetch it."
             }
         }
     }
 
     /// A full-size JPEG of the keeper's main variant, named after the keeper, in a temporary
     /// folder (the caller removes it). Takes a few seconds.
-    static func render(_ key: String) async throws -> (jpeg: URL, original: URL, item: KeeperItem, variant: Variant) {
+    static func render(_ key: String, downloading: @escaping @Sendable (Double) -> Void = { _ in })
+        async throws -> (jpeg: URL, original: URL, item: KeeperItem, variant: Variant) {
         guard let library = AppLibrary.shared.library, let item = await library.item(key),
               let variant = await library.mainVariant(of: key) else { throw ExportError.notInLibrary }
-        guard let original = await library.originalURL(of: key),
-              FileManager.default.fileExists(atPath: original.path) else { throw ExportError.originalMissing }
+        let original = try await AppLibrary.shared.originalFile(for: key, progress: downloading)
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Export-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let jpeg = folder.appendingPathComponent("\(item.name).jpg")
@@ -341,8 +416,8 @@ enum LibraryExporting {
     }
 
     /// Saves the edit to Photos as RAW+JPEG, the JPEG (with the edit) as what Photos shows.
-    static func toPhotos(_ key: String) async throws {
-        let r = try await render(key)
+    static func toPhotos(_ key: String, downloading: @escaping @Sendable (Double) -> Void = { _ in }) async throws {
+        let r = try await render(key, downloading: downloading)
         defer { try? FileManager.default.removeItem(at: r.jpeg.deletingLastPathComponent()) }
         // Photos names the RAW after the file: link it under the keeper's name.
         let raw = r.jpeg.deletingLastPathComponent().appendingPathComponent(r.item.original.fileName)

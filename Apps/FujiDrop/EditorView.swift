@@ -63,7 +63,13 @@ struct EditorView: View {
     @ViewBuilder private var content: some View {
         switch model.phase {
         case .loading:
-            ProgressView("Opening RAW…").frame(maxWidth: .infinity, maxHeight: .infinity).tint(.white)
+            if let fraction = model.downloadProgress {
+                ProgressView(value: fraction) { Text("Getting the original from Google Drive…") }
+                    .padding(.horizontal, 40)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity).tint(.white)
+            } else {
+                ProgressView("Opening RAW…").frame(maxWidth: .infinity, maxHeight: .infinity).tint(.white)
+            }
         case .failed(let reason):
             ContentUnavailableView("Can't edit this photo", systemImage: "exclamationmark.triangle", description: Text(reason))
         case .ready, .saving:

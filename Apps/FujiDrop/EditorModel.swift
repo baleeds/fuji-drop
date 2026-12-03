@@ -272,9 +272,11 @@ final class EditorModel: ObservableObject {
                 let found = if let wanted { await library.variant(wanted, of: key) } else { await library.mainVariant(of: key) }
                 guard let variant = found, !variant.deleted else { throw EditorError.notInLibrary }
                 libraryVariant = variant.id
-                guard let original = await library.originalURL(of: key),
-                      FileManager.default.fileExists(atPath: original.path) else { throw EditorError.originalMissing }
-                raw = original
+                // Fetched from Google Drive if it isn't on this iPhone (cache cleared, or kept elsewhere).
+                raw = try await AppLibrary.shared.originalFile(for: key) { fraction in
+                    Task { @MainActor [weak self] in self?.downloadProgress = fraction }
+                }
+                downloadProgress = nil
                 saved = variant.isUnedited ? nil : variant.settings
                 hadEdit = !variant.isUnedited
                 if variant.isReadOnly {
@@ -883,6 +885,8 @@ final class EditorModel: ObservableObject {
     private(set) var readOnly = false
     private var loadingSettings = false
     private var autosaveTask: Task<Void, Never>?
+    /// Fetching the original from Google Drive while opening (0…1); nil otherwise.
+    @Published private(set) var downloadProgress: Double?
     /// The variant being edited (resolved from the target when it named the main one).
     private var libraryVariant: UUID?
     private var unsaved = false

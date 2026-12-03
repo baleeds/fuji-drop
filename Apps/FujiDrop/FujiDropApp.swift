@@ -7,6 +7,7 @@ import TipKit
 @main
 struct FujiDropApp: App {
     @Environment(\.scenePhase) private var scenePhase
+    @UIApplicationDelegateAdaptor(KeepersAppDelegate.self) private var appDelegate
 
     init() {
         try? Tips.configure()
@@ -31,11 +32,8 @@ struct FujiDropApp: App {
         }
         .onChange(of: scenePhase, initial: true) {
             // The Keepers library's catalog is saved going to the background (and after syncs).
-            if scenePhase == .background {
-                AppLibrary.shared.stopPolling()
-                Task { await AppLibrary.shared.save() }
-            }
-            if scenePhase == .active { AppLibrary.shared.startPolling() }
+            if scenePhase == .background { AppLibrary.shared.enterBackground() }
+            if scenePhase == .active { AppLibrary.shared.enterForeground() }
         }
     }
 }

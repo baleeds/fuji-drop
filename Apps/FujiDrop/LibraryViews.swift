@@ -354,7 +354,9 @@ struct LibraryViewer: View {
         exportStatus = "Exporting to Photos…"
         Task {
             do {
-                try await LibraryExporting.toPhotos(id)
+                try await LibraryExporting.toPhotos(id) { fraction in
+                    Task { @MainActor in exportStatus = fraction < 1 ? "Getting the original · \(Int(fraction * 100)) %" : "Exporting…" }
+                }
                 exportStatus = "Exported to Photos"
                 Haptics.success()
             } catch {
@@ -371,7 +373,9 @@ struct LibraryViewer: View {
         exportStatus = "Preparing…"
         Task {
             do {
-                let r = try await LibraryExporting.render(id)
+                let r = try await LibraryExporting.render(id) { fraction in
+                    Task { @MainActor in exportStatus = fraction < 1 ? "Getting the original · \(Int(fraction * 100)) %" : "Exporting…" }
+                }
                 exportStatus = nil
                 sharing = SharedExport(url: r.jpeg, key: id, variant: r.variant.id)
             } catch {

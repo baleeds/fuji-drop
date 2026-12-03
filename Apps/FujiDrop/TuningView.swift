@@ -234,6 +234,7 @@ private struct LibrarySettingsSection: View {
     @ObservedObject var appLibrary: AppLibrary
     @Environment(\.webAuthenticationSession) private var webAuth
     @State private var signingIn = false
+    @State private var cleared: Int?
 
     var body: some View {
         Section {
@@ -262,6 +263,8 @@ private struct LibrarySettingsSection: View {
                 LabeledContent("Last checked", value: last.formatted(date: .omitted, time: .shortened))
             }
             Button("Sync now") { Task { await appLibrary.sync() } }
+            Button("Clear downloaded originals") { cleared = appLibrary.clearDownloadedOriginals() }
+            if let cleared { Text("Cleared \(cleared). Editing or exporting one gets it from Google Drive again.").font(.caption).foregroundStyle(.secondary) }
             Button("Sign out of Google", role: .destructive) { Task { await appLibrary.signOutOfGoogle() } }
         } else {
             TextField("Keepers' iOS client ID", text: $appLibrary.driveClientID)
