@@ -155,97 +155,6 @@ struct SettingsButton: View {
     }
 }
 
-/// Small time + frame-count label laid over a photo.
-struct PhotoLabel: View {
-    let title: String
-    var count: Int = 1
-    /// e.g. "Bracket", "Burst" or "Merged".
-    var badge: String?
-    /// A symbol before the badge (a warning).
-    var badgeSymbol: String?
-
-    var body: some View {
-        HStack(spacing: 5) {
-            Text(title)
-            if count > 1 {
-                Image(systemName: "square.stack").imageScale(.small)
-                Text("\(count)")
-            }
-            if let badge {
-                Text("·")
-                if let badgeSymbol {
-                    Label(badge, systemImage: badgeSymbol)
-                        .symbolRenderingMode(.multicolor)
-                } else {
-                    Text(badge)
-                }
-            }
-        }
-        .font(.caption.weight(.semibold).monospacedDigit())
-        .photoCapsule()
-    }
-}
-
-extension OpenURLAction {
-    /// Opens Keepers' page in the Settings app.
-    func settings() { self(URL(string: UIApplication.openSettingsURLString)!) }
-}
-
-extension View {
-    /// The dark capsule used for every label laid over a photo.
-    func photoCapsule() -> some View {
-        infoCapsule().padding(10)
-    }
-
-    /// `photoCapsule` without its outer padding, for capsules stacked together.
-    func infoCapsule() -> some View {
-        foregroundStyle(.white)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(.black.opacity(0.5), in: Capsule())
-    }
-}
-
-/// A round check over a photo: a white ring, filled when checked, with a tick or a count. The
-/// look of both the keep circle (import) and the select circle (Library).
-struct CheckBadge: View {
-    let fill: Color
-    let checked: Bool
-    var count = 0
-    var size: CGFloat = 28
-
-    var body: some View {
-        ZStack {
-            Circle().fill(fill)
-            Circle().strokeBorder(.white, lineWidth: size > 24 ? 2 : 1.5)
-            if checked {
-                if count > 1 {
-                    Text("\(count)").font(.system(size: size * 0.43, weight: .bold).monospacedDigit())
-                } else {
-                    Image(systemName: "checkmark").font(.system(size: size * 0.43, weight: .bold))
-                }
-            }
-        }
-        .foregroundStyle(.white)
-        .frame(width: size, height: size)
-        .shadow(color: .black.opacity(0.3), radius: 2)
-    }
-}
-
-/// The Library's select circle (picking keepers to export), on day tiles and in the strip:
-/// blue when picked, as in Photos. `count`: how many of a moment are picked.
-struct SelectCheck: View {
-    let selected: Bool
-    var count = 0
-    var size: CGFloat = 28
-
-    var body: some View {
-        CheckBadge(fill: selected ? .blue : .black.opacity(0.25), checked: selected, count: count, size: size)
-            .sensoryFeedback(.selection, trigger: selected)
-            .accessibilityHidden(true)
-    }
-}
-
 /// The save control in a photo's top-left corner: an empty ring, blue once tapped (saving),
 /// green once it's in Photos. `count` above 1 shows how many frames of a moment are saved.
 /// Shown to people as "saved": tapping saves to Photos, and un-tapping a saved frame asks
@@ -375,52 +284,6 @@ private struct DaysFeed: View {
     }
 }
 
-/// One large photo and two small ones spread across a day, with its date over them. Used by
-/// both sides: the card's days and the Library's.
-struct DayCollage<Tile: View>: View {
-    let title: String
-    let subtitle: String
-    /// Up to `DayCollageLayout.samples` photos, the large one first.
-    let samples: [String]
-    @ViewBuilder let tile: (String?) -> Tile
-
-    var body: some View {
-        GeometryReader { geo in
-            HStack(spacing: 2) {
-                tile(samples.first)
-                    .frame(width: samples.count > 1 ? geo.size.width * 2 / 3 - 1 : geo.size.width)
-                if samples.count > 1 {
-                    VStack(spacing: 2) {
-                        ForEach(samples.dropFirst(), id: \.self) { tile($0) }
-                    }
-                    .frame(width: geo.size.width / 3 - 1)
-                }
-            }
-        }
-        .frame(height: 280)
-        .overlay(alignment: .bottom) {
-            LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom)
-                .frame(height: 90)
-                .allowsHitTesting(false)
-        }
-        .overlay(alignment: .bottomLeading) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.title3.weight(.semibold))
-                Text(subtitle).font(.caption)
-            }
-            .foregroundStyle(.white)
-            .padding(14)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 14))
-        .contentShape(Rectangle())
-    }
-}
-
-enum DayCollageLayout {
-    /// Photos per collage (one large, two small).
-    static let samples = 3
-}
-
 /// A day on the card: how many shots, how many saved, and when.
 private struct CameraDayCollage: View {
     @ObservedObject var model: CullingModel
@@ -525,44 +388,6 @@ private struct MomentsFeed: View {
             text += left < 60 ? " · about \(Int(left.rounded())) s" : " · about \(Int((left / 60).rounded())) min"
         }
         return text
-    }
-}
-
-/// A moment as one full-width photo (both sides): its photo, cropped to at most 4:5 tall, with
-/// its time, frame count and bracket, burst or merged label, and an icon when edited. The Camera feed lays
-/// the save circle over it.
-struct MomentTile<Photo: View>: View {
-    /// The photo's width / height, if known.
-    let aspect: CGFloat?
-    let title: String
-    let count: Int
-    var badge: String?
-    var badgeSymbol: String?
-    var edited = false
-    @ViewBuilder let photo: () -> Photo
-
-    var body: some View {
-        photo()
-            .aspectRatio(min(max(aspect ?? 1.5, 0.8), 1.6), contentMode: .fit)
-            .frame(maxWidth: .infinity)
-            .overlay(alignment: .bottomLeading) {
-                PhotoLabel(title: title, count: count, badge: badge, badgeSymbol: badgeSymbol)
-            }
-            .overlay(alignment: .topTrailing) {
-                if edited { EditedMark().padding(12) }
-            }
-            .contentShape(Rectangle())
-    }
-}
-
-/// The small icon on a kept photo you've edited.
-struct EditedMark: View {
-    var body: some View {
-        Image(systemName: "slider.horizontal.3")
-            .font(.caption2.weight(.bold))
-            .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.6), radius: 2)
-            .accessibilityLabel("Edited")
     }
 }
 

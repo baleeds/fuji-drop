@@ -34,7 +34,7 @@ struct MomentViewer: View {
     /// The group shown in the Merge sheet before merging.
     @State private var confirming: GroupRef?
     /// The saved photo open in the editor.
-    @State private var editing: EditRef?
+    @State private var editing: EditorLaunch?
     var body: some View {
         // Every frame of the day still on the card, moment by moment, for paging; the moment
         // shown is the one holding the frame on screen (a merge adds its merged frame).
@@ -102,9 +102,7 @@ struct MomentViewer: View {
             }
             .presentationDetents([.height(330)])
         }
-        .fullScreenCover(item: $editing) { ref in
-            EditorView(target: ref.target, name: ref.name) { model.camera.record($0) }
-        }
+        .photoEditor(item: $editing) { model.camera.record($0) }
         .background(.black)
         .navigationTitle(title(ids, shown: shown, other: other))
         .navigationBarTitleDisplayMode(.inline)
@@ -145,7 +143,7 @@ struct MomentViewer: View {
                         // Kept in the Keepers library, its saved id is the shot's key; else a Photos asset.
                         let target: EditTarget = asset == model.shots[shown]?.key
                             ? .library(key: asset, variant: nil) : .photos(assetID: asset)
-                        editing = EditRef(target: target, name: shown, reference: model.shots[shown]?.previewURL)
+                        editing = EditorLaunch(target: target, name: shown)
                     }
                     .accessibilityHint("Edits the saved photo, with scopes")
                 }
@@ -237,7 +235,7 @@ struct MomentViewer: View {
                    overlay: { id, fitted, page in
                        let ranking = model.ranking(of: model.onCard(model.liveMoment([id])))
                        FrameMarks(model: model, shot: model.shots[id], marks: marks(id, ranking: ranking),
-                                  lift: max(0, PhotoActionBar<EmptyView>.height - (page.height - fitted.height) / 2))
+                                  lift: PhotoActionBar<EmptyView>.lift(fitted: fitted, pageHeight: page.height))
                    })
     }
 
@@ -402,7 +400,7 @@ private struct ViewerPane: View {
         GeometryReader { geo in
             let fitted = fittedSize(in: geo.size)
             // The bar floats over the pane's bottom; the photo may already sit above it.
-            let lift = max(0, barClearance - (geo.size.height - fitted.height) / 2)
+            let lift = PhotoActionBar<EmptyView>.lift(fitted: fitted, pageHeight: geo.size.height, clearance: barClearance)
             ZStack {
                 photo
                 FrameMarks(model: model, shot: shot, marks: marks, lift: lift,
@@ -527,7 +525,6 @@ private struct FrameMarker: View {
 /// the frame on screen, outlines it (solid: shown or compare's top pane; dashed: the bottom
 /// pane) and marks each frame underneath. Every other frame stays at full strength so they
 /// compare fairly. Tap a frame to show it (in compare, to put it in the second pane).
-/// Also the Library viewer's strip, which has no compare, suggestion or save state.
 struct FrameStrip<Cell: View>: View {
     let ids: [String]
     let current: String
@@ -744,14 +741,6 @@ private struct FacesColumn: View {
             }
         }
     }
-}
-
-private struct EditRef: Identifiable {
-    let target: EditTarget
-    let name: String
-    /// The camera's JPEG, for matching brightness on a first edit.
-    let reference: URL?
-    var id: EditTarget { target }
 }
 
 private struct GroupRef: Identifiable {

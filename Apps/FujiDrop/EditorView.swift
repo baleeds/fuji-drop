@@ -1168,3 +1168,19 @@ private struct ConflictBar: View {
         .transition(.opacity)
     }
 }
+
+/// A photo to open in the editor (from the import viewer or the Library viewer).
+struct EditorLaunch: Identifiable {
+    let target: EditTarget
+    let name: String
+    var id: EditTarget { target }
+}
+
+extension View {
+    /// The editor, full screen, for `item` while it's set.
+    func photoEditor(item: Binding<EditorLaunch?>, log: @escaping (String) -> Void) -> some View {
+        fullScreenCover(item: item) { launch in
+            EditorView(target: launch.target, name: launch.name, log: log)
+        }
+    }
+}

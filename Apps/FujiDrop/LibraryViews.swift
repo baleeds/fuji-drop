@@ -134,10 +134,7 @@ private struct CameraBanner: View {
                     ProgressView()
                 }
             }
-            .padding(12)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
+            .bannerCard()
             .transition(.move(edge: .top).combined(with: .opacity))
         }
     }
@@ -302,7 +299,7 @@ struct LibraryViewer: View {
     @ObservedObject var library: LibraryModel
     let ids: [String]
     @State private var current: String?
-    @State private var editing: LibraryEditRef?
+    @State private var editing: EditorLaunch?
     @State private var confirmRemove: String?
     @State private var confirmDelete: String?
     @State private var exporting: ExportRequest?
@@ -324,7 +321,7 @@ struct LibraryViewer: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        // The whole day, for swiping; the strip shows the shown photo's moment.
+        // The whole day, for swiping and for the strip (moment by moment).
         let moments = ([current].compactMap { $0 } + ids).lazy.map(library.liveDayMoments).first { !$0.isEmpty } ?? []
         let day = moments.flatMap { $0 }
         let shown = current.flatMap { day.contains($0) ? $0 : nil } ?? library.liveMoment(ids).first ?? day.first
@@ -405,9 +402,7 @@ struct LibraryViewer: View {
             KeeperInfoSheet(keeper: keeper, variant: shownVariant(of: keeper)?.id)
                 .presentationDetents([.medium, .large])
         }
-        .fullScreenCover(item: $editing) { ref in
-            EditorView(target: ref.target, name: ref.name) { library.model.camera.record($0) }
-        }
+        .photoEditor(item: $editing) { library.model.camera.record($0) }
         // The day's last photo went: nothing left to show.
         .onChange(of: day.isEmpty) { if day.isEmpty { dismiss() } }
     }
@@ -472,11 +467,11 @@ struct LibraryViewer: View {
 
     private func edit(_ keeper: LibraryModel.Keeper) {
         if let asset = keeper.asset {
-            editing = LibraryEditRef(target: .photos(assetID: asset.localIdentifier), name: keeper.name)
+            editing = EditorLaunch(target: .photos(assetID: asset.localIdentifier), name: keeper.name)
         } else if keeper.originalStatus?.isAvailable == false {
             cantEdit = keeper.id
         } else {
-            editing = LibraryEditRef(target: .library(key: keeper.id, variant: shownVariant(of: keeper)?.id),
+            editing = EditorLaunch(target: .library(key: keeper.id, variant: shownVariant(of: keeper)?.id),
                                      name: keeper.name)
         }
     }
@@ -646,24 +641,6 @@ private struct VariantAction {
     let name: String
 }
 
-/// A photo's main actions in a glass bar floating over its bottom edge, within thumb's reach
-/// (the Library viewer and the import viewer).
-struct PhotoActionBar<Content: View>: View {
-    /// How much of the photo's bottom the bar covers, for marks that must stay clear of it.
-    static var height: CGFloat { 76 }
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        HStack(spacing: 0) { content() }
-            .padding(.vertical, 6)
-            .padding(.horizontal, 8)
-            .glassEffect(.regular.tint(.black.opacity(0.3)).interactive(), in: Capsule())
-            .padding(.horizontal, 24)
-            .padding(.bottom, 12)
-            .environment(\.colorScheme, .dark)
-    }
-}
-
 /// Select mode's bar, in place of the actions: how many are picked, and Export (Cancel is at
 /// the top, as in Photos).
 struct SelectionBar: View {
@@ -680,43 +657,6 @@ struct SelectionBar: View {
                 .disabled(count == 0)
                 .opacity(count == 0 ? 0.4 : 1)
         }
-    }
-}
-
-/// One action in a `PhotoActionBar`: a symbol over its name.
-struct PhotoBarButton: View {
-    let title: String
-    let symbol: String
-    /// What it does, for VoiceOver.
-    var hint: String = ""
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            VStack(spacing: 3) {
-                Image(systemName: symbol).font(.title3)
-                Text(title).font(.caption2)
-            }
-            .foregroundStyle(.white)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint(hint)
-    }
-}
-
-/// "Dec 3, 2026" over "6:58 PM · 2 of 5", as Photos titles a photo.
-struct PhotoHeader: View {
-    let date: Date?
-    let detail: String
-
-    var body: some View {
-        VStack(spacing: 0) {
-            if let date { Text(date.formatted(date: .abbreviated, time: .omitted)).font(.headline) }
-            Text(detail).font(date == nil ? .headline : .caption).foregroundStyle(date == nil ? .primary : .secondary)
-        }
-        .foregroundStyle(.white)
     }
 }
 
@@ -891,12 +831,6 @@ struct ExportDot: View {
     }
 }
 
-private struct LibraryEditRef: Identifiable {
-    let target: EditTarget
-    let name: String
-    var id: EditTarget { target }
-}
-
 /// A keeper's page: its key and the picture it shows (its chosen variant).
 struct LibraryPage {
     let key: String
@@ -967,7 +901,7 @@ private struct KeeperMarks: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        MarkStack {
             if let original = originalLine {
                 HStack(spacing: 8) {
                     Label(original.text, systemImage: original.symbol)
@@ -990,7 +924,6 @@ private struct KeeperMarks: View {
                 .infoCapsule()
             }
         }
-        .padding(10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
@@ -1072,11 +1005,7 @@ private struct MigrationBanner: View {
                     Text(migration.failures.prefix(3).joined(separator: "\n")).font(.caption2).foregroundStyle(.secondary)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-            .padding(.horizontal, 8)
-            .padding(.top, 8)
+            .bannerCard()
         }
     }
 }
@@ -1108,10 +1037,7 @@ struct LibraryStoreBanner: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(12)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-            .padding(.horizontal, 8)
-            .padding(.top, 8)
+            .bannerCard()
         } else if showsWaiting, appLibrary.isEnabled, appLibrary.originalsWaiting > 0 {
             Label(appLibrary.originalsWaiting == 1 ? "1 original waiting to upload"
                   : "\(appLibrary.originalsWaiting) originals waiting to upload", systemImage: "arrow.up.circle")
