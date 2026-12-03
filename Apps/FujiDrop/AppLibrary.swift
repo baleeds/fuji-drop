@@ -405,13 +405,24 @@ final class AppLibrary: ObservableObject {
             if arrived % 8 != 0 { revision += 1 }
             // None anywhere (never sent from where it was kept): render it here from the
             // original, which also sends it up for other devices.
-            for key in await library.previewlessKeepers() {
+            // Previews only this iPhone can make, from the original (downloaded once per keeper):
+            // keepers with none anywhere (sent up too), and variants besides the main one,
+            // whose previews aren't shared.
+            let previewless = await library.previewlessKeepers()
+            var refs: [VariantRef] = []
+            for key in previewless {
+                if let main = await library.mainVariant(of: key) { refs.append(VariantRef(key: key, id: main.id)) }
+            }
+            refs += await library.variantsMissingPreviews()
+            for (key, group) in Dictionary(grouping: refs, by: \.key) {
                 guard self.library === library, let item = await library.item(key),
-                      let main = await library.mainVariant(of: key),
-                      let original = try? await originalFile(for: key),
-                      let data = try? await AppPreviewRenderer().preview(of: main, item: item, original: original)
-                else { continue }
-                try? await library.storePreview(data, for: VariantRef(key: key, id: main.id))
+                      let original = try? await originalFile(for: key) else { continue }
+                for ref in group {
+                    guard let variant = await library.variant(ref.id, of: key),
+                          let data = try? await AppPreviewRenderer().preview(of: variant, item: item, original: original)
+                    else { continue }
+                    try? await library.storePreview(data, for: ref)
+                }
                 revision += 1
             }
             fetchingPreviews = false

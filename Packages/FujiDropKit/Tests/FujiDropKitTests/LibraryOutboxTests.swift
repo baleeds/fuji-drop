@@ -347,6 +347,18 @@ final class LibraryOutboxTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: url), Data("mine".utf8))
     }
 
+    func testANewDeviceListsOtherVariantsToRender() async throws {
+        let (phone, _) = try library("iPhone")
+        let request = try keepRequest(1)
+        let item = try await phone.keep(request)
+        let bw = try await phone.createVariant(of: request.key, name: "B&W", settings: EditSettings())
+        let (mac, _) = try library("MacBook")
+        try await mac.reconcile()
+        let refs = await mac.variantsMissingPreviews()
+        XCTAssertEqual(refs, [VariantRef(key: request.key, id: bw.id)], "not the main one: that's shared")
+        _ = item
+    }
+
     // MARK: Variants
 
     func testDuplicateCopiesTheRecipeUnderTheLooksName() async throws {

@@ -524,6 +524,17 @@ public actor KeepersLibrary {
         .sorted { (entries[$0]?.item.captureDate ?? .distantPast) > (entries[$1]?.item.captureDate ?? .distantPast) }
     }
 
+    /// Variants other than the main one with no preview on this device. Only the main variant's
+    /// preview is shared through the store; the others are rendered from the original (a new
+    /// device, a reinstall, a variant made elsewhere whose original isn't here yet).
+    public func variantsMissingPreviews() -> [VariantRef] {
+        entries.keys.sorted().flatMap { key -> [VariantRef] in
+            guard let main = mainVariant(of: key) else { return [] }
+            return variants(of: key).filter { $0.id != main.id }.map { VariantRef(key: key, id: $0.id) }
+                .filter { !FileManager.default.fileExists(atPath: previewURL(for: $0).path) }
+        }
+    }
+
     /// Keepers with no preview anywhere (none here, none in the store: kept somewhere that never
     /// sent one). They're marked as owing the store its shared preview, so the first one
     /// rendered here (`storePreview`) goes up for other devices too.
