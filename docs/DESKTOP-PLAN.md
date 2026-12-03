@@ -16,8 +16,18 @@ Status: mockups only (terminal sketches below). Nothing is built.
 - **Copy a day when it's opened.** Full RAFs come off the card for a day only once the owner
   opens that day in Import, not for the whole card: cards often hold old days that won't be
   looked at.
-- **↵ keeps the suggested best frame and moves to the next moment.** That's the default
-  culling action. Picking another frame (1–5) or comparing first is always possible.
+- **Culling keys.** A moment opens on its suggested best frame. **↵ keeps the frame on
+  screen and moves to the next moment**, even if other frames in the moment are already kept.
+  **Space toggles keep** on the frame on screen. There's no separate keep key (K). The rest
+  of the key table below was agreed as proposed.
+- **Faces in culling only when F is pressed.** It never opens by itself, even for group shots.
+- **No "Needs export" view.** The ● dots on tiles are enough.
+- **The day cache:** frames that weren't kept are removed when the card is ejected, or after
+  about a week.
+- **⌘V pastes with the choices last confirmed in Paste… (⇧⌘V).** The first time, it uses the
+  sheet's defaults.
+- **Running the image models ahead (the owner's idea)** starts when the editor opens on a
+  day and covers the whole day. Browsing the Library doesn't start it.
 - **A batch paste lands on each photo's main variant** by default. "As a new variant" is
   the option.
 - **Corrections in a batch paste are copied one of two ways, the owner's choice each time:**
@@ -37,11 +47,10 @@ Status: mockups only (terminal sketches below). Nothing is built.
 
 - One tile per moment, laid out in rows by day. The tile shows the main variant, with a stack
   count when the moment has more than one keeper. It's never a contact sheet of every frame.
-- **Sidebar:** All keepers, **Needs export** (every ● variant), then years, months and
-  days with counts. **Sources** lists a connected camera or card ("X-T1 · 212 new"), which
-  opens Import.
-- There are no albums, folders or import sessions. *(To confirm:* Needs export as the
-  one extra view.)
+- **Sidebar:** All keepers, then years, months and days with counts. **Sources** lists a
+  connected camera or card ("X-T1 · 212 new"), which opens Import.
+- There are no albums, folders, import sessions or smart views. *(Decided:* no Needs
+  export view; the ● dots are enough.)
 
 ```
 ┌─ Keepers ──────────────────────────────────────────────────────────────────────────────────────┐
@@ -49,7 +58,7 @@ Status: mockups only (terminal sketches below). Nothing is built.
 ├───────────────────┬────────────────────────────────────────────────────────────────────────────┤
 │ LIBRARY           │  Sat 29 Nov · Hampstead Heath                      14 keepers · 9 moments  │
 │  All keepers      │ ┌──────────────────┐ ┌──────────────────┐ ┌──────────────────┐ ┌─────────  │
-│  Needs export   6 │ │                  │ │                  │ │                  │ │           │
+│                   │ │                  │ │                  │ │                  │ │           │
 │  ─────────────    │ │                  │ │             ❐ 3  │ │                  │ │           │
 │  2026             │ │                  │ │                  │ │                  │ │           │
 │   ▾ November      │ │                ● │ │                ✓ │ │                ✓ │ │           │
@@ -85,7 +94,7 @@ Status: mockups only (terminal sketches below). Nothing is built.
   measured yet.
 - Days the owner hasn't opened sit under **older**: their moments are listed, but nothing
   copies.
-- **Cache (proposed):**
+- **Cache** (clearing decided; the rest proposed):
   - A kept frame's cached RAF becomes its staged original, so it isn't copied twice.
   - Frames that weren't kept are removed when the card is ejected, or after about a week, so
     a half-culled day can be picked up again.
@@ -99,17 +108,21 @@ Status: mockups only (terminal sketches below). Nothing is built.
 
 - The suggested best frame is shown large, with the moment's frames below it, each with its
   score and flaw tips (`BestShot.Flaw`).
-- **Keys** (proposed except ↵):
+- **Keys** (decided). A moment opens on its suggested best frame.
 
 | Key | Action |
 |---|---|
-| ↵ | keep the suggested best and move to the next moment *(decided)* |
+| ↵ | keep the frame on screen and move to the next moment (adds to any already kept) |
+| Space | toggle keep on the frame on screen (stay, to keep more) |
 | 1–9 | show that frame |
-| K | keep the shown frame (stay, to keep more) |
-| Space / ← → | next / previous moment without keeping |
+| ← → | previous / next moment, without keeping |
+| F | show or hide Faces |
 | C | compare two frames |
 | M | merge (bracket or burst, `STACK-PLAN.md`) |
 | ⌫ | skip the moment (marked as seen, nothing kept) |
+
+  For example: Space on frame 2, then ↵ on frame 4 keeps both. Space on frame 2, then → keeps
+  only frame 2. ↵ on a frame just unkept with Space keeps it again.
 
 - Frames already kept on any device show as done ("kept anywhere counts"). The sidebar can
   hide moments that are already kept.
@@ -148,28 +161,70 @@ Status: mockups only (terminal sketches below). Nothing is built.
 │  ☑ undecided      │  └────────┘ └────────┘ ┗━━━━━━━━┛ └────────┘ └────────┘                    │
 │                   │    72         41          ★ 88       38         70                         │
 ├───────────────────┴────────────────────────────────────────────────────────────────────────────┤
-│ 1–5 pick  K keep  ↵ keep best + next  Space next  C compare  M merge  ⌫ skip moment            │
+│ ↵ keep + next  Space keep/unkeep  1–9 show frame  ← → moment  C compare  M merge  ⌫ skip       │
+└────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+### Faces
+
+The phone's Faces panel (`FacesPanel` in `MomentViewer.swift`) comes to the Mac: one row
+per person and one column per frame, so the frame where everyone looks good stands out. It
+helps most with group shots.
+
+- **F shows or hides it** *(decided: only with F, never automatically)*.
+- **Proposed:**
+  - The on/off setting is remembered, as on the phone.
+  - On the Mac the face rows sit **under the filmstrip in the same columns**, where the phone
+    swaps the filmstrip out. Frame 3's faces are directly under frame 3.
+  - Each column ends with a short summary ("1 eyes", "1 blur", "all good") from the same
+    checks as the phone ("still finding faces", faces not found, eyes closed).
+  - Clicking a face shows its frame. Space and ↵ then work as usual.
+
+```
+┌─ Keepers ─ Import · X-T1 ──────────────────────────────────────────────────────────────────────┐
+│ ◀ ▶                          Library   Import   Edit               Kept 23 of 212 · ⏏ Eject    │
+├───────────────────┬────────────────────────────────────────────────────────────────────────────┤
+│ CARD · X-T1       │  Moment 9 of 41 · 12:10 · burst of 5                     ← prev   next →   │
+│  Sat 29 Nov  212  │ ┌──────────────────────────────────────────────────────────────────────┐   │
+│   ✓ 1–8  done     │ │                                                                      │   │
+│   ▸ 9   ○○○○●     │ │                      frame 5 · group of three                        │   │
+│    10   ○○○       │ │                                                                      │   │
+│    …              │ └──────────────────────────────────────────────────────────────────────┘   │
+│                   │           1          2          3          4        ┏━━ 5 ━━┓              │
+│                   │  frames ┌──────┐   ┌──────┐   ┌──────┐   ┌──────┐   ┃   ★   ┃              │
+│                   │         └──────┘   └──────┘   └──────┘   └──────┘   ┗━━━━━━━┛              │
+│                   │  ────────────────────────────────────────────────────────────────          │
+│                   │  face A ┌──────┐   ┌──────┐   ┌──────┐   ┌──────┐   ┌──────┐               │
+│                   │         └──────┘   └─eyes─┘   └──────┘   └──────┘   └──────┘               │
+│                   │  face B ┌──────┐   ┌──────┐   ┌──────┐   ┌──────┐   ┌──────┐               │
+│                   │         └──────┘   └──────┘   └─eyes─┘   └──────┘   └──────┘               │
+│                   │  face C ┌──────┐   ┌──────┐   ┌──────┐   ┌──────┐   ┌──────┐               │
+│                   │         └─eyes─┘   └──────┘   └──────┘   └─blur─┘   └──────┘               │
+│                   │          1 eyes     1 eyes     1 eyes     1 blur     all good              │
+├───────────────────┴────────────────────────────────────────────────────────────────────────────┤
+│ ↵ keep + next  Space keep/unkeep  1–9 show frame  F faces  ← → moment  C compare  ⌫ skip       │
 └────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ### Compare
 
 Two frames side by side, zoomed together and locked to 100 % (Z), because burst frames are
-usually decided on focus. ← → swaps the right-hand frame; K keeps the left one, ⇧K keeps both.
+usually decided on focus. ← → swaps the right-hand frame. *(Proposed, to match the culling keys:* Space toggles keep on
+the left frame, ⇧Space on the right, and ↵ keeps the left frame and moves to the next moment.)
 
 ```
 ┌─ Keepers ─ Compare · Moment 7 ───────────────────────────────────────────────────────────────────┐
-│ ┌──────────────────────────────────────────────┐ ┌──────────────────────────────────────────────┐ │
-│ │                                              │ │                                              │ │
-│ │                                              │ │                                              │ │
-│ │               frame 3  ★                     │ │               frame 5                        │ │
-│ │                                              │ │                                              │ │
-│ │                                              │ │                                              │ │
-│ │                                              │ │                                              │ │
-│ └──────────────────────────────────────────────┘ └──────────────────────────────────────────────┘ │
+│ ┌──────────────────────────────────────────────┐ ┌─────────────────────────────────────────────┐ │
+│ │                                              │ │                                             │ │
+│ │                                              │ │                                             │ │
+│ │               frame 3  ★                     │ │              frame 5                        │ │
+│ │                                              │ │                                             │ │
+│ │                                              │ │                                             │ │
+│ │                                              │ │                                             │ │
+│ └──────────────────────────────────────────────┘ └─────────────────────────────────────────────┘ │
 │   1/250 · f/2 · ISO 400     sharpness 0.91          1/250 · f/2 · ISO 400     sharpness 0.62     │
 │                                                                                                  │
-│   Z zoom both to 100% (locked)    ← → swap the right frame    K keep left   ⇧K keep both   Esc   │
+│   Z zoom both 100%   ← → swap right   Space keep left   ⇧Space keep right   ↵ keep + next        │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -179,8 +234,9 @@ usually decided on focus. ← → swaps the right-hand frame; K keeps the left o
 - **Load the next photo ahead:** download the original if it's in the cloud, decode the RAW,
   and find faces and masks for the next photo while the current one is open. The phone allows
   two Vision requests at a time; on the Mac that's a setting.
-- **Run the image models on the whole day (owner's idea, Dec 3; details proposed).** When
-  the editor opens on a day, the models run ahead over that day's keepers in filmstrip order,
+- **Run the image models on the whole day (the owner's idea; trigger and range decided,
+  the rest proposed).** It starts only when the editor opens on a day, not when browsing the
+  Library, and covers the whole day. When the editor opens, the models run ahead over that day's keepers in filmstrip order,
   starting from the open photo: the analysis decode, faces and face parts, people, subject and
   scene masks, the scene classifier, and Auto's solve where a keeper has none yet. The
   results are cached on this Mac, keyed by original and model version, the way
@@ -226,8 +282,9 @@ usually decided on focus. ← → swaps the right-hand frame; K keeps the left o
 
 ## Batch edits
 
-Select photos in the filmstrip or a day, then paste: ⌘V pastes with the last settings and
-⇧⌘V opens the sheet. Settings fall into four groups.
+Select photos in the filmstrip or a day, then paste. ⌘V pastes with the choices last
+confirmed in the sheet, or the sheet's defaults the first time *(decided)*. ⇧⌘V opens the
+sheet. Settings fall into four groups.
 
 | Group | What | How it's copied |
 |---|---|---|
@@ -301,7 +358,4 @@ Select photos in the filmstrip or a day, then paste: ⌘V pastes with the last s
 ## Open questions
 
 - Card-reader copy speed on the Mac (not measured).
-- The proposed keys, the Needs export view and the cache's clearing rules.
-- Should ⌘V without the sheet use the last group choices, or always paste everything?
-- Day processing: how far ahead to run (the whole day, or a window), and whether opening the
-  Library or a day should start it, not only opening the editor.
+- Compare's keys (proposed above).
