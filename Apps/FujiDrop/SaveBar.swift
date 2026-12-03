@@ -10,6 +10,12 @@ struct SaveBar: View {
     @ObservedObject var saves: KeepQueue
     let waitingForCamera: Bool
     @Environment(\.openURL) private var openURL
+    /// When the photo being saved started, and how long the run's photos have taken: the bar
+    /// fills steadily through each photo instead of jumping only when one finishes.
+    @State private var photoStarted = Date()
+    @State private var runStarted = Date()
+    /// Keeping into the Keepers library rather than saving to Photos.
+    private var toLibrary: Bool { AppLibrary.isEnabled }
 
     var body: some View {
         if let p = saves.progress {
@@ -29,6 +35,14 @@ struct SaveBar: View {
             .padding(.bottom, 4)
             .transition(.move(edge: .bottom).combined(with: .opacity))
             .animation(.default, value: p)
+            .onChange(of: p.done) { old, new in
+                if new < old || new == 0 { runStarted = Date() }
+                photoStarted = Date()
+            }
+            .onAppear {
+                runStarted = Date()
+                photoStarted = Date()
+            }
             // A clean run hides itself; failures stay until dismissed or retried.
             .task(id: p.phase) {
                 guard p.phase == .done else { return }
@@ -54,8 +68,10 @@ struct SaveBar: View {
 
     private func title(_ p: KeepQueue.Progress) -> String {
         switch p.phase {
-        case .saving: return "Saving \(p.position) of \(p.total)"
-        case .done: return p.savedCount == 1 ? "Saved to Photos" : "Saved \(p.savedCount) to Photos"
+        case .saving: return "\(toLibrary ? "Keeping" : "Saving") \(p.position) of \(p.total)"
+        case .done:
+            if toLibrary { return p.savedCount == 1 ? "Kept" : "Kept \(p.savedCount)" }
+            return p.savedCount == 1 ? "Saved to Photos" : "Saved \(p.savedCount) to Photos"
         case .partial: return "Saved \(p.savedCount) · \(p.failures.count) failed"
         case .stopped: return "Stopped · saved \(p.savedCount) of \(p.total)"
         case .blocked: return "Allow Photos access to save"
@@ -65,7 +81,13 @@ struct SaveBar: View {
     @ViewBuilder private func detail(_ p: KeepQueue.Progress) -> some View {
         switch p.phase {
         case .saving:
-            ProgressView(value: Double(p.done), total: Double(max(p.total, 1)))
+            // Through the current photo by time: the run's average so far (4 s to start, a
+            // keep's usual time on the phone), never past 90 % of it until it's really done.
+            TimelineView(.animation(minimumInterval: 0.1)) { context in
+                let average = p.done > 0 ? max(1, photoStarted.timeIntervalSince(runStarted) / Double(p.done)) : 4
+                let part = min(context.date.timeIntervalSince(photoStarted) / average, 0.9)
+                ProgressView(value: min(Double(p.done) + part, Double(p.total)), total: Double(max(p.total, 1)))
+            }
             if waitingForCamera {
                 Text("Paused until the camera is back").font(.caption).foregroundStyle(.secondary)
             }
@@ -84,7 +106,9 @@ struct SaveBar: View {
         case .saving:
             Button("Stop", systemImage: "xmark", action: saves.cancel).labelStyle(.iconOnly)
         case .done:
-            Button("Open") { openURL(URL(string: "photos-redirect://")!) }.buttonStyle(.bordered)
+            if !toLibrary {
+                Button("Open") { openURL(URL(string: "photos-redirect://")!) }.buttonStyle(.bordered)
+            }
             closeButton
         case .partial:
             Button("Retry", action: saves.retryFailed).buttonStyle(.bordered)

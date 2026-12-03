@@ -258,6 +258,9 @@ private struct LibrarySettingsSection: View {
         if appLibrary.driveSignedIn {
             LabeledContent("Google", value: "Signed in")
             if let status = appLibrary.driveStatus { LabeledContent("Sync", value: status) }
+            if let last = appLibrary.lastSync {
+                LabeledContent("Last checked", value: last.formatted(date: .omitted, time: .shortened))
+            }
             Button("Sync now") { Task { await appLibrary.sync() } }
             Button("Sign out of Google", role: .destructive) { Task { await appLibrary.signOutOfGoogle() } }
         } else {

@@ -44,6 +44,30 @@ final class AppLibrary: ObservableObject {
     private(set) var driveAuth: DriveAuth?
     private var driveStore: DriveStore?
     private var syncing = false
+    private var poller: Task<Void, Never>?
+    /// When the last sync finished.
+    @Published private(set) var lastSync: Date?
+    /// How often to look for other devices' changes while Keepers is open (Google Drive only:
+    /// a folder on this iPhone has no other devices). One change-feed request each time.
+    static let pollInterval: Duration = .seconds(60)
+
+    /// While the app is in front: syncs now, then every `pollInterval`.
+    func startPolling() {
+        poller?.cancel()
+        poller = Task { [weak self] in
+            await self?.sync()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: Self.pollInterval)
+                guard !Task.isCancelled, let self, self.storeKind == .drive else { continue }
+                await self.sync()
+            }
+        }
+    }
+
+    func stopPolling() {
+        poller?.cancel()
+        poller = nil
+    }
 
     /// On My iPhone › Keepers › Keepers Library (Documents is shown in the Files app).
     nonisolated static var folderURL: URL {
@@ -175,6 +199,7 @@ final class AppLibrary: ObservableObject {
             if let driveStore, !(report.added.isEmpty && report.updated.isEmpty && report.removed.isEmpty) {
                 _ = try? await driveStore.writeSnapshot()
             }
+            lastSync = Date()
         } catch {
             openError = error.localizedDescription
         }
