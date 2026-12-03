@@ -129,6 +129,7 @@ final class CullingStoreTests: XCTestCase {
     }
 }
 
+@MainActor
 final class ShotKeyTests: XCTestCase {
     func testKeysAndNames() {
         let key = CullingModel.Shot.key(camera: "X-T1", name: "DSCF1234", size: 33_554_432)
