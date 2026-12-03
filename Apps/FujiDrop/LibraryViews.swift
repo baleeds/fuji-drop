@@ -681,34 +681,16 @@ private struct DayStrip: View {
     static var height: CGFloat { 96 }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .center, spacing: 12) {
-                    ForEach(moments, id: \.first) { moment in
-                        HStack(alignment: .center, spacing: 3) {
-                            ForEach(moment, id: \.self) { id in
-                                let variants = library.keepers[id]?.variants ?? []
-                                Group {
-                                    if id == current, variants.count > 1 {
-                                        variantGroup(variants)
-                                    } else {
-                                        frame(id, variants: variants.count)
-                                    }
-                                }
-                                .id(id)
-                            }
-                        }
-                    }
-                }
-                .padding(.horizontal, 12)
+        // One height whether or not the photo shown opens into its variants, so the photo
+        // above doesn't resize as you page past one that does.
+        ThumbnailStrip(sections: moments, current: current, height: Self.height) { id in
+            let variants = library.keepers[id]?.variants ?? []
+            if id == current, variants.count > 1 {
+                variantGroup(variants)
+            } else {
+                frame(id, variants: variants.count)
             }
-            // One height whether or not the photo shown opens into its variants, so the photo
-            // above doesn't resize as you page past one that does.
-            .frame(height: Self.height)
-            .onAppear { proxy.scrollTo(current, anchor: .center) }
-            .onChange(of: current) { withAnimation { proxy.scrollTo(current, anchor: .center) } }
         }
-        .background(.black)
         .environment(\.colorScheme, .dark)
         .animation(.snappy(duration: 0.25), value: current)
     }

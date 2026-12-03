@@ -262,3 +262,37 @@ struct MarkStack<Content: View>: View {
             .padding(10)
     }
 }
+
+/// A row of thumbnails under a viewer's photo, in sections (a moment's frames close together,
+/// a gap between moments), kept centred on the one shown. The import filmstrip (one moment)
+/// and the Library's day strip (the day, moment by moment) draw their own cells.
+struct ThumbnailStrip<Item: View>: View {
+    let sections: [[String]]
+    let current: String
+    /// A fixed height, or nil to be as tall as the items.
+    var height: CGFloat?
+    @ViewBuilder let item: (String) -> Item
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .center, spacing: 12) {
+                    ForEach(sections, id: \.first) { section in
+                        HStack(alignment: .center, spacing: 3) {
+                            ForEach(section, id: \.self) { id in item(id).id(id) }
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, height == nil ? 10 : 0)
+            }
+            // A lazy stack fills whatever height it's offered: a fixed height, or as tall as
+            // the items, so the photo above gets the rest of the screen and stays centred.
+            .frame(height: height)
+            .fixedSize(horizontal: false, vertical: height == nil)
+            .onAppear { proxy.scrollTo(current, anchor: .center) }
+            .onChange(of: current) { withAnimation { proxy.scrollTo(current, anchor: .center) } }
+        }
+        .background(.black)
+    }
+}

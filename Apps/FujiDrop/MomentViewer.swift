@@ -531,23 +531,7 @@ struct FrameStrip<Cell: View>: View {
     @ViewBuilder let cell: (String) -> Cell
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 2) {
-                    ForEach(ids, id: \.self) { id in
-                        frame(id).id(id)
-                    }
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 10)
-            }
-            // A lazy stack fills whatever height it's offered; keep the strip as tall as its
-            // frames so the photo above gets the rest of the screen and stays centred.
-            .fixedSize(horizontal: false, vertical: true)
-            .onAppear { proxy.scrollTo(current, anchor: .center) }
-            .onChange(of: current) { withAnimation { proxy.scrollTo(current, anchor: .center) } }
-        }
-        .background(.black)
+        ThumbnailStrip(sections: [ids], current: current) { frame($0) }
     }
 
     private func frame(_ id: String) -> some View {
