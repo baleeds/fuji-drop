@@ -2,6 +2,35 @@ import AuthenticationServices
 import FujiDropKit
 import SwiftUI
 
+/// A new install's first screens: a welcome (the mark, the name, what Keepers does), then
+/// where the Keepers Library lives. Shown in place of the app until that's chosen.
+struct OnboardingView: View {
+    @ObservedObject var appLibrary: AppLibrary
+    @State private var choosing = false
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                Spacer()
+                KeepersIntro()
+                Spacer()
+                Button {
+                    choosing = true
+                } label: {
+                    Text("Get Started").font(.headline).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 24)
+            .navigationDestination(isPresented: $choosing) {
+                LibraryChoiceView(appLibrary: appLibrary)
+            }
+        }
+    }
+}
+
 /// The first-run choice of where the Keepers Library lives: Google Drive (after signing in)
 /// or this iPhone (with its warning). Shown until a choice is made; Settings can change it.
 struct LibraryChoiceView: View {
@@ -19,7 +48,7 @@ struct LibraryChoiceView: View {
                     Text("Your keepers go into the Keepers Library: the RAW originals and your edits. You can change this later in Settings.")
                         .foregroundStyle(.secondary)
                 }
-                .padding(.top, 32)
+                .padding(.top, 8)
 
                 option(.drive, symbol: "externaldrive.badge.icloud") {
                     Button {
@@ -48,7 +77,7 @@ struct LibraryChoiceView: View {
             .padding(.bottom, 32)
         }
         .controlSize(.large)
-        .interactiveDismissDisabled()
+        .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog("Keep Photos Only on This iPhone?", isPresented: $confirmLocal, titleVisibility: .visible) {
             Button("Keep on This iPhone") { appLibrary.choose(.local) }
             Button("Cancel", role: .cancel) {}

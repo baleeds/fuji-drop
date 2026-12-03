@@ -19,9 +19,18 @@ enum BrowseMode: Hashable { case library, camera }
 /// its own place. Saving carries on whichever side is showing, with the SaveBar under both.
 struct RootView: View {
     @StateObject private var app = AppState()
+    @ObservedObject private var appLibrary = AppLibrary.shared
 
     var body: some View {
-        RootContent(model: app.model, library: app.library, camera: app.model.camera)
+        Group {
+            if appLibrary.isEnabled {
+                RootContent(model: app.model, library: app.library, camera: app.model.camera)
+            } else {
+                // Not set up yet (a new install): welcome, then where the library lives.
+                OnboardingView(appLibrary: appLibrary)
+            }
+        }
+        .animation(.easeInOut(duration: 0.35), value: appLibrary.isEnabled)
     }
 }
 
@@ -34,7 +43,6 @@ private struct RootContent: View {
     /// Not observed here: the Library screens observe it themselves.
     let library: LibraryModel
     @ObservedObject var camera: CameraSession
-    @ObservedObject private var appLibrary = AppLibrary.shared
     @State private var mode = BrowseMode.library
     @State private var libraryPath = NavigationPath()
     @State private var cameraPath = NavigationPath()
@@ -83,10 +91,6 @@ private struct RootContent: View {
             SaveBar(saves: model.saves, waitingForCamera: model.connection == .reconnecting)
         }
         .libraryExports()
-        // First run: where the Keepers Library lives, before anything else.
-        .fullScreenCover(isPresented: Binding(get: { !appLibrary.isEnabled }, set: { _ in })) {
-            LibraryChoiceView(appLibrary: appLibrary)
-        }
         .sheet(isPresented: $showSettings) {
             TuningView(grouper: $model.grouper, camera: model.fujiCamera, cacheUsage: model.cacheUsage, log: camera.log,
                        clearCache: model.clearCache,
