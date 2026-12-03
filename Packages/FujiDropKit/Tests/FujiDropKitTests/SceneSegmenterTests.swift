@@ -268,9 +268,13 @@ final class MaskRegionTests: XCTestCase {
             let e = image.extent
             let rect = CGRect(x: e.minX + e.width * 0.25, y: e.minY + e.height * 0.05, width: e.width * 0.5, height: e.height * 0.15).integral
             let px = EditRenderer.rgbaFloats(image, bounds: rect, colorSpace: SRGB.space)
-            let lumas = stride(from: 0, to: px.count, by: 4).map { 0.2126 * px[$0] + 0.7152 * px[$0 + 1] + 0.0722 * px[$0 + 2] }
-            let mean = lumas.reduce(0, +) / Float(lumas.count)
-            return (lumas.map { ($0 - mean) * ($0 - mean) }.reduce(0, +) / Float(lumas.count)).squareRoot()
+            let lumas: [Float] = stride(from: 0, to: px.count, by: 4).map { (i: Int) -> Float in
+                let r: Float = px[i], g: Float = px[i + 1], b: Float = px[i + 2]
+                return 0.2126 * r + 0.7152 * g + 0.0722 * b
+            }
+            let mean: Float = lumas.reduce(0, +) / Float(lumas.count)
+            let variance: Float = lumas.map { (l: Float) -> Float in (l - mean) * (l - mean) }.reduce(0, +) / Float(lumas.count)
+            return variance.squareRoot()
         }
         let base = spread(picture)
         XCTAssertGreaterThan(spread(EditRenderer.clarity(picture, amount: 1)), base * 1.05)
