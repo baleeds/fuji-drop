@@ -62,12 +62,14 @@ struct TuningView: View {
                     Text("Previews and each shot's analysis (grouping, scores, faces) are kept so reconnecting is instant. Clearing them makes everything be read and measured again. Ones unused for 30 days are removed automatically, and the total is capped at 500 MB. iOS may also clear them when storage is low.")
                 }
                 Section {
-                    Button(exporting ? "Exporting…" : "Export edits for Auto", action: exportEdits)
+                    Button(exporting ? "Exporting…" : "Export edits for Auto") { exportEdits(allStocks: false) }
+                        .disabled(exporting || savedAssetIDs.isEmpty)
+                    Button("Back up all edits") { exportEdits(allStocks: true) }
                         .disabled(exporting || savedAssetIDs.isEmpty)
                 } header: {
                     Text("Developer")
                 } footer: {
-                    Text(exportStatus ?? "Writes the RAW and settings of every Keepers edit on Neutral into the app's Documents/AutoExport, for Auto's contact sheets on the Mac.")
+                    Text(exportStatus ?? "Export writes the RAW and settings of every Keepers edit on Neutral into the app's Documents/AutoExport, for Auto's contact sheets on the Mac. Back up writes every Keepers edit on any stock into Documents/EditBackup.")
                 }
                 Section {
                     NavigationLink("Log (\(log.count))") { LogView(log: log) }
@@ -89,15 +91,20 @@ struct TuningView: View {
     }
 
     /// Developer: the owner's Neutral edits as ground truth for Auto (`docs/AUTO-PLAN.md`).
-    private func exportEdits() {
+    /// `allStocks`: a backup of every edit (any stock) into Documents/EditBackup, instead of
+    /// Auto's Neutral ground truth into Documents/AutoExport.
+    private func exportEdits(allStocks: Bool) {
         exporting = true
         let ids = savedAssetIDs
-        let folder = URL.documentsDirectory.appendingPathComponent("AutoExport", isDirectory: true)
+        let folder = URL.documentsDirectory.appendingPathComponent(allStocks ? "EditBackup" : "AutoExport", isDirectory: true)
         Task {
-            let r = await PhotoEditor.exportEdits(assetIDs: ids, into: folder) { done, total in
+            let r = await PhotoEditor.exportEdits(assetIDs: ids, stock: allStocks ? nil : StockLibrary.standardID,
+                                                  into: folder) { done, total in
                 Task { @MainActor in exportStatus = "Exporting \(done) of \(total)…" }
             }
-            var status = "Exported \(r.exported) on Neutral; skipped \(r.otherStock) on other stocks, \(r.older) from before the film engine, \(r.notEdited) unedited."
+            var status = allStocks
+                ? "Backed up \(r.exported) edits; skipped \(r.older) from before the film engine, \(r.notEdited) unedited."
+                : "Exported \(r.exported) on Neutral; skipped \(r.otherStock) on other stocks, \(r.older) from before the film engine, \(r.notEdited) unedited."
             if !r.failed.isEmpty { status += " Failed: " + r.failed.joined(separator: "; ") }
             exportStatus = status
             exporting = false
