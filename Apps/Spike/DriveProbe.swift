@@ -263,6 +263,40 @@ final class DriveProbe: ObservableObject {
         }
     }
 
+    /// The same 34 MB resumable upload through an ordinary (foreground) session, with the app
+    /// kept open: compared with the background session, it shows whether iOS paces background
+    /// uploads or the network is simply slow upstream. Keep the app open until it's done.
+    func uploadForeground() async {
+        await run("Foreground upload") {
+            let parent = try await self.probeFolder()
+            let name = "DSCF\(String(format: "%04d", Int.random(in: 1000...9999)))-fg.RAF"
+            let file = try await Self.makeRandomFile(name: name, megabytes: Self.sizeMB)
+            defer { try? FileManager.default.removeItem(at: file) }
+            let size = Int64(Self.sizeMB) * 1_048_576
+
+            var req = try await self.authorized("\(Self.upload)?uploadType=resumable&fields=id,name,size", method: "POST")
+            req.setValue("application/json; charset=UTF-8", forHTTPHeaderField: "Content-Type")
+            req.setValue("application/octet-stream", forHTTPHeaderField: "X-Upload-Content-Type")
+            req.setValue("\(size)", forHTTPHeaderField: "X-Upload-Content-Length")
+            req.httpBody = try JSONSerialization.data(withJSONObject: ["name": name, "parents": [parent]])
+            let (data, resp) = try await Self.send(req)
+            try Self.check(data, resp, "Start upload")
+            guard let location = resp.value(forHTTPHeaderField: "Location"), let uri = URL(string: location) else {
+                throw DriveError("Start upload: no session URI")
+            }
+            self.log("Foreground upload of \(name) started. Keep the app open.")
+            var put = URLRequest(url: uri)
+            put.httpMethod = "PUT"
+            put.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+            let start = Date()
+            let (body, presp) = try await URLSession.shared.upload(for: put, fromFile: file)
+            let http = presp as! HTTPURLResponse
+            try Self.check(body, http, "Foreground upload")
+            let secs = Date().timeIntervalSince(start)
+            self.log("Foreground: uploaded \(name) in \(String(format: "%.1f", secs)) s, \(String(format: "%.2f", Double(size) / 1_048_576 / max(secs, 0.001))) MB/s.")
+        }
+    }
+
     /// Asks Google how much of the pending upload arrived, then sends the rest. Also finishes
     /// the bookkeeping if the upload already completed while the app wasn't watching.
     func resumeUpload() async {
@@ -772,6 +806,7 @@ struct DriveProbeSection: View {
                     Button("Forget this upload", role: .destructive) { probe.forgetUpload() }
                 } else {
                     Button("Upload a 34 MB original") { Task { await probe.uploadOriginal() } }
+                    Button("Upload 34 MB in the foreground (keep app open)") { Task { await probe.uploadForeground() } }
                 }
                 Button("Download newest original") { Task { await probe.downloadNewest() } }
                 Button("Write 100 small records") { Task { await probe.writeRecords(count: 100) } }
