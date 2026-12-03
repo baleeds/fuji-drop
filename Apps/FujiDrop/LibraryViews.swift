@@ -328,12 +328,10 @@ struct LibraryViewer: View {
         VStack(spacing: 0) {
             if let shown, let keeper = library.keepers[shown] {
                 let variant = shownVariant(of: keeper)
-                let i = day.firstIndex(of: shown) ?? 0
-                LibraryPane(keeper: keeper, variant: variant,
-                            previous: i > 0 ? page(day[i - 1]) : nil,
-                            next: i + 1 < day.count ? page(day[i + 1]) : nil,
-                            findOriginal: { findingOriginal = keeper.id },
-                            onPage: { current = $0 })
+                LibraryPager(library: library, day: day, shown: shown,
+                             current: Binding(get: { shown }, set: { current = $0 }),
+                             picture: { page($0)?.picture },
+                             findOriginal: { findingOriginal = $0 })
                 .overlay(alignment: .bottom) {
                     if !selecting { actionBar(keeper, day: day) }
                 }
@@ -851,34 +849,66 @@ private struct LibraryEditRef: Identifiable {
     var id: EditTarget { target }
 }
 
-/// A keeper's page in the viewer's pager.
+/// A keeper's page: its key and the picture it shows (its chosen variant).
 struct LibraryPage {
     let key: String
     let picture: KeeperPicture
+}
 
-    /// Identifies the picture as it is now, so a changed preview loads again.
-    var id: PageID { PageID(key: key, version: picture.versionKey) }
+/// The day's keepers in a `PhotoPager`, each with its status marks (original, Edited,
+/// export state) on the photo.
+private struct LibraryPager: View {
+    @ObservedObject var library: LibraryModel
+    let day: [String]
+    let shown: String
+    @Binding var current: String
+    let picture: (String) -> KeeperPicture?
+    let findOriginal: (String) -> Void
 
-    struct PageID: Hashable {
-        let key: String
-        let version: String
+    var body: some View {
+        PhotoPager(pages: day, current: $current,
+                   version: { AnyHashable(picture($0)?.versionKey ?? "") },
+                   load: { key, pixels, priority, deliver in
+                       switch picture(key) {
+                       case .photos(let asset)?:
+                           // PhotoKit fetches ahead and cancels on its own; only the page shown asks.
+                           guard priority == .visible else { return }
+                           // Zooming in on a Photos asset wants more than the screen.
+                           await AssetImageLoader.load(asset, pixels: CGFloat(max(pixels, 4096)), contentMode: .aspectFit) {
+                               deliver($0)
+                           }
+                       case .library(let preview)?:
+                           // The preview is ~1920 px; full resolution comes with the editor.
+                           if let image = await LibraryImageLoader.load(preview, pixels: pixels, priority: priority) {
+                               deliver(image)
+                           }
+                       case nil:
+                           break
+                       }
+                   },
+                   overlay: { key, _, _ in
+                       if let keeper = library.keepers[key] {
+                           KeeperMarks(keeper: keeper, picture: picture(key), findOriginal: { findOriginal(key) })
+                       }
+                   })
     }
 }
 
-/// One kept photo, zoomable, from Photos (with any edit) or the library's preview, in a pager
-/// that drags sideways to the day's previous and next keepers.
-private struct LibraryPane: View {
+/// A keeper's marks on its photo: where the original is, Edited, and (with one variant) its
+/// export state.
+private struct KeeperMarks: View {
     let keeper: LibraryModel.Keeper
-    /// The library variant shown (nil: from Photos).
-    let variant: LibraryModel.VariantInfo?
-    let previous: LibraryPage?
-    let next: LibraryPage?
+    let picture: KeeperPicture?
     let findOriginal: () -> Void
-    /// Dragged to another keeper.
-    let onPage: (String) -> Void
 
-    private var picture: KeeperPicture { variant.map { .library($0.picture) } ?? keeper.picture }
+    private var variant: LibraryModel.VariantInfo? {
+        guard case .library(let p)? = picture else { return nil }
+        return keeper.variants.first { $0.id == p.variant }
+    }
     private var isEdited: Bool { variant?.isEdited ?? keeper.isEdited }
+    /// One variant: its status dot sits here (with several, the strip has them).
+    private var soleState: ExportState { keeper.variants.count == 1 ? variant?.state ?? .never : .never }
+
     /// Where the original is, when it isn't simply on this iPhone.
     private var originalLine: (text: String, symbol: String)? {
         switch keeper.originalStatus {
@@ -890,55 +920,33 @@ private struct LibraryPane: View {
         }
     }
 
-    /// One variant: its status dot sits here (with several, the strip has them).
-    private var soleState: ExportState? { keeper.variants.count == 1 ? variant?.state : nil }
-
     var body: some View {
-        let current = LibraryPage(key: keeper.id, picture: picture)
-        let pictures = Dictionary([previous, current, next].compactMap { $0 }.map { ($0.id, $0.picture) },
-                                  uniquingKeysWith: { a, _ in a })
-        PhotoPager(previous: previous?.id, current: current.id, next: next?.id, maxZoom: 4,
-                   load: { id, deliver in
-                       guard let picture = pictures[id] else { return }
-                       switch picture {
-                       case .photos(let asset):
-                           // 4× zoom on a phone screen wants about 4000 px.
-                           await AssetImageLoader.load(asset, pixels: 4096, contentMode: .aspectFit) { deliver($0) }
-                       case .library(let picture):
-                           // The preview is ~1920 px; full resolution comes with the editor.
-                           if let image = await LibraryImageLoader.load(picture, pixels: 4096) { deliver(image) }
-                       }
-                   },
-                   onPage: { onPage($0.key) })
-        // At the top: the bottom has the actions.
-        .overlay(alignment: .topLeading) {
-            let state = soleState ?? .never
-            VStack(alignment: .leading, spacing: 6) {
-                if let original = originalLine {
-                    HStack(spacing: 8) {
-                        Label(original.text, systemImage: original.symbol)
-                        if keeper.originalStatus == .missing {
-                            Button("Find Original…", action: findOriginal).fontWeight(.bold)
-                        }
+        VStack(alignment: .leading, spacing: 6) {
+            if let original = originalLine {
+                HStack(spacing: 8) {
+                    Label(original.text, systemImage: original.symbol)
+                    if keeper.originalStatus == .missing {
+                        Button("Find Original…", action: findOriginal).fontWeight(.bold)
                     }
-                    .font(.caption.weight(.semibold))
-                    .infoCapsule()
                 }
-                if isEdited || state != .never {
-                    HStack(spacing: 8) {
-                        if isEdited { Label("Edited", systemImage: "slider.horizontal.3") }
-                        switch state {
-                        case .exported: Label("Exported", systemImage: "checkmark")
-                        case .changedSinceExport: Label("Changed since export", systemImage: "circle.fill")
-                        case .never: EmptyView()
-                        }
-                    }
-                    .font(.caption.weight(.semibold))
-                    .infoCapsule()
-                }
+                .font(.caption.weight(.semibold))
+                .infoCapsule()
             }
-            .padding(10)
+            if isEdited || soleState != .never {
+                HStack(spacing: 8) {
+                    if isEdited { Label("Edited", systemImage: "slider.horizontal.3") }
+                    switch soleState {
+                    case .exported: Label("Exported", systemImage: "checkmark")
+                    case .changedSinceExport: Label("Changed since export", systemImage: "circle.fill")
+                    case .never: EmptyView()
+                    }
+                }
+                .font(.caption.weight(.semibold))
+                .infoCapsule()
+            }
         }
+        .padding(10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 

@@ -194,6 +194,11 @@ Mostly unchanged: days → moments → viewer, with the edited look shown. New t
 - **Variant strip** under the photo in the viewer, shown only when a keeper has 2 or more
   variants. Tap to switch, long-press to rename, delete or **Make main**. The main variant is
   the one shown in the feeds, and its preview is the shared one in the store.
+- **Viewer (built Dec 3):** pages through the whole day like Photos (`PhotoPager`, a paging
+  collection view shared with the import viewer). The main actions float over the bottom of
+  the photo; the day's keepers sit in one strip below, the shown one opened into its variants.
+  Images go through `ImagePipeline` (kit): one decode per key, the photo on screen first,
+  two neighbours each side fetched ahead.
 - **Status dot** per variant: none = never exported, ✓ = exported (from any device),
   ● = changed since its last export.
 - **Original status** appears in the viewer's info line, never as a badge in the feeds unless

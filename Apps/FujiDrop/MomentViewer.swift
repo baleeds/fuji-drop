@@ -35,19 +35,17 @@ struct MomentViewer: View {
     @State private var confirming: GroupRef?
     /// The saved photo open in the editor.
     @State private var editing: EditRef?
-    /// A frame of the moment shown, once swiping has left the one opened.
-    @State private var momentAnchor: String?
-
-    /// The moment shown: the one opened, or the one swiping reached.
-    private var momentIDs: [String] { momentAnchor.map { [$0] } ?? ids }
-
     var body: some View {
-        // Only the frames still on the card (after reconnecting, some may be gone), as the
-        // moment is now (a merge adds its merged frame).
-        let frames = model.onCard(model.liveMoment(momentIDs))
-        let moment = model.liveMoment(momentIDs)
+        // Every frame of the day still on the card, moment by moment, for paging; the moment
+        // shown is the one holding the frame on screen (a merge adds its merged frame).
+        let pages = model.moments.flatMap { model.onCard($0) }
+        let opened = model.onCard(model.liveMoment(ids))
+        let start = current.flatMap { pages.contains($0) ? $0 : nil }
+            ?? (opened.isEmpty ? nil : model.hero(of: opened, ranking: model.ranking(of: opened)))
+        let moment = start.map { model.liveMoment([$0]) } ?? model.liveMoment(ids)
+        let frames = model.onCard(moment)
         Group {
-            if frames.isEmpty { NotOnCardView() } else { viewer(frames) }
+            if frames.isEmpty { NotOnCardView() } else { viewer(frames, pages: pages) }
         }
         // Score this moment's frames first: the suggestion and the faces depend on it.
         .task(id: moment) { model.prioritizeScoring(moment) }
@@ -55,7 +53,7 @@ struct MomentViewer: View {
         .onDisappear { model.endScoringPriority(moment) }
     }
 
-    @ViewBuilder private func viewer(_ ids: [String]) -> some View {
+    @ViewBuilder private func viewer(_ ids: [String], pages: [String]) -> some View {
         let ranking = model.ranking(of: ids)
         let shown = current.flatMap { ids.contains($0) ? $0 : nil } ?? model.hero(of: ids, ranking: ranking)
         let other = challenger.flatMap { ids.contains($0) && $0 != shown ? $0 : nil }
@@ -72,7 +70,7 @@ struct MomentViewer: View {
                         }
                     }
                 } else {
-                    pane(shown, ranking: ranking, comparing: false, clearsBar: true)
+                    framePager(pages, shown: shown)
                 }
             }
             .overlay(alignment: .bottom) { actionBar(ids, shown: shown, other: other, ranking: ranking) }
@@ -200,47 +198,50 @@ struct MomentViewer: View {
         }
     }
 
+    /// Compare's panes, with the RAW at full resolution.
     private func pane(_ id: String, ranking: CullingModel.Ranking?, comparing: Bool, clearsBar: Bool = false,
                       swap: (() -> Void)? = nil) -> some View {
         ViewerPane(
             model: model,
             shot: model.shots[id],
-            flaws: ranking?.breakdowns[id]?.flaws ?? [],
-            isSuggested: ranking?.suggested == id,
-            details: showDetails ? details(id, ranking?.breakdowns[id]) : nil,
+            marks: marks(id, ranking: ranking),
             group: group,
             loadsRAW: comparing,
             barClearance: clearsBar ? PhotoActionBar<EmptyView>.height : 0,
-            swap: swap,
-            paging: comparing ? nil : paging(from: id)
+            swap: swap
         )
     }
 
-    /// The pager's neighbours of `shown`: the moment's other frames, then past its ends the
-    /// first (or last) frame of the day's next (or previous) moment on the card.
-    private func paging(from shown: String) -> ViewerPane.Paging {
-        ViewerPane.Paging(previous: neighbour(of: shown, -1), next: neighbour(of: shown, 1)) { id in
-            let frames = model.onCard(model.liveMoment(momentIDs))
-            if !frames.contains(id) {
-                challenger = nil
-                momentAnchor = id
-            }
-            current = id
-        }
+    /// The day's frames on the card in a pager, each with its marks; the moment shown follows
+    /// the frame on screen.
+    private func framePager(_ pages: [String], shown: String) -> some View {
+        PhotoPager(pages: pages,
+                   current: Binding(get: { shown }, set: { current = $0 }),
+                   version: { [model] id in
+                       // A preview, thumbnail or merge arriving shows the new picture.
+                       let shot = model.shots[id]
+                       return AnyHashable("\(shot?.previewURL?.path ?? "")|\(shot?.thumbnail != nil)|\(shot?.mergeMissing == true)")
+                   },
+                   load: { [model] id, pixels, priority, deliver in
+                       guard let shot = model.shots[id] else { return }
+                       if priority == .visible, let thumbnail = shot.thumbnailImage { deliver(thumbnail) }
+                       // Previews are 1920 px.
+                       if let url = shot.previewURL,
+                          let preview = await PreviewImageLoader.shared.load(url: url, maxPixelSize: min(pixels, 1920),
+                                                                             priority: priority) {
+                           deliver(preview)
+                       }
+                   },
+                   overlay: { id, fitted, page in
+                       let ranking = model.ranking(of: model.onCard(model.liveMoment([id])))
+                       FrameMarks(model: model, shot: model.shots[id], marks: marks(id, ranking: ranking),
+                                  lift: max(0, PhotoActionBar<EmptyView>.height - (page.height - fitted.height) / 2))
+                   })
     }
 
-    private func neighbour(of shown: String, _ delta: Int) -> String? {
-        let frames = model.onCard(model.liveMoment(momentIDs))
-        if let i = frames.firstIndex(of: shown), frames.indices.contains(i + delta) { return frames[i + delta] }
-        let moments = model.moments
-        guard var m = moments.firstIndex(where: { $0.contains(shown) }) else { return nil }
-        m += delta
-        while moments.indices.contains(m) {
-            let next = model.onCard(moments[m])
-            if let frame = delta > 0 ? next.first : next.last { return frame }
-            m += delta
-        }
-        return nil
+    private func marks(_ id: String, ranking: CullingModel.Ranking?) -> FrameMarks.Marks {
+        FrameMarks.Marks(flaws: ranking?.breakdowns[id]?.flaws ?? [], isSuggested: ranking?.suggested == id,
+                         details: showDetails ? details(id, ranking?.breakdowns[id]) : nil)
     }
 
     private func title(_ ids: [String], shown: String, other: String?) -> String {
@@ -270,71 +271,61 @@ struct MomentViewer: View {
     }
 }
 
-/// One frame, zoomable (locked to the other pane in compare): the 1920 px preview at once,
-/// then in compare the full-resolution RAW once it has downloaded and decoded.
-private struct ViewerPane: View {
+/// A frame's marks on its photo (as it sits at fit zoom): the keep circle, the suggested star,
+/// flaws, Merged, calibration details, and in compare the RAW badge and Swap; over a merged
+/// frame whose files were cleared, Merge again. Only its controls take touches.
+private struct FrameMarks: View {
+    struct Marks {
+        var flaws: [BestShot.Flaw]
+        var isSuggested: Bool
+        var details: String?
+    }
+
     @ObservedObject var model: CullingModel
     let shot: CullingModel.Shot?
-    let flaws: [BestShot.Flaw]
-    let isSuggested: Bool
-    let details: String?
-    let group: ZoomGroup
-    let loadsRAW: Bool
-    /// How much of the pane's bottom the action bar covers: the corner marks stay above it.
-    var barClearance: CGFloat = 0
-    /// Makes this pane the first one (compare's second pane only).
-    let swap: (() -> Void)?
-    /// Dragging sideways to the neighbouring frames (single view only; nil in compare).
-    let paging: Paging?
+    let marks: Marks
+    /// How far the bottom marks rise to clear the action bar.
+    var lift: CGFloat = 0
+    var rawBadge: AnyView?
+    var swap: (() -> Void)?
 
-    struct Paging {
-        let previous: String?
-        let next: String?
-        let onPage: (String) -> Void
-    }
-    @State private var image: UIImage?
-    @State private var full: FullState = .loading
-
-    private enum FullState { case loading, ready, failed }
-
-    /// 8× in compare reaches 100 % of a 4896 px RAF in a half-width pane; the preview has
-    /// nothing more to show past 4×.
-    private var maxZoom: CGFloat { loadsRAW ? 8 : 4 }
-
-    /// The photo's size at fit zoom within `space`.
-    private func fittedSize(in space: CGSize) -> CGSize {
-        guard let size = image?.size ?? shot?.thumbnailImage?.size, size.width > 0, size.height > 0 else { return space }
-        let scale = min(space.width / size.width, space.height / size.height)
-        return CGSize(width: size.width * scale, height: size.height * scale)
-    }
-
-    private var photo: some View {
-        ZStack {
-            Color.black
-            if let paging, let shot {
-                PhotoPager(previous: paging.previous, current: shot.id, next: paging.next, maxZoom: maxZoom,
-                           load: { [model] id, deliver in
-                               guard let shot = model.shots[id] else { return }
-                               if let thumbnail = shot.thumbnailImage { deliver(thumbnail) }
-                               if let url = shot.previewURL,
-                                  let preview = await PreviewImageLoader.shared.load(url: url, maxPixelSize: 1920) {
-                                   deliver(preview)
-                               }
-                           },
-                           onPage: paging.onPage)
-            } else if let image {
-                ZoomableImage(image: image, group: group, maxZoom: maxZoom)
-            } else if let thumbnail = shot?.thumbnailImage {
-                Image(uiImage: thumbnail).resizable().scaledToFit()
+    var body: some View {
+        Color.clear
+            .overlay {
+                if let shot, shot.mergeMissing, let sources = shot.mergedFrom { mergeAgain(sources) }
             }
-        }
-        .dimmedIfMergeMissing(shot)
-        .clipped()
-        .overlay {
-            if let shot, shot.mergeMissing, let sources = shot.mergedFrom {
-                mergeAgain(sources)
+            .overlay(alignment: .topLeading) {
+                if let shot {
+                    SelectionCircle(state: model.selectionState(shot.id)) { model.toggleSelection(shot.id) }
+                }
             }
-        }
+            .overlay(alignment: .topTrailing) {
+                if marks.isSuggested { SuggestedBadge() }
+            }
+            .overlay(alignment: .bottomLeading) {
+                VStack(alignment: .leading, spacing: -14) {
+                    FlawTip(flaws: marks.flaws)
+                    if shot?.isMerged == true {
+                        Text("Merged").font(.caption2.weight(.bold)).photoCapsule()
+                            .accessibilityLabel("Merged frame")
+                    }
+                    if let details = marks.details { PhotoLabel(title: details) }
+                    if let rawBadge { rawBadge }
+                }
+                .padding(.bottom, lift)
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if let swap {
+                    Button(action: swap) {
+                        Label("Swap", systemImage: "arrow.up.arrow.down")
+                            .font(.footnote.weight(.semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .padding(8)
+                    .padding(.bottom, lift)
+                }
+            }
     }
 
     /// Over a merged frame whose files were cleared: rebuild it only when asked.
@@ -358,6 +349,48 @@ private struct ViewerPane: View {
             .foregroundStyle(.white)
         }
     }
+}
+
+/// One of compare's two frames, zoomable and locked to the other: the 1920 px preview at
+/// once, then the full-resolution RAW once it has downloaded and decoded.
+private struct ViewerPane: View {
+    @ObservedObject var model: CullingModel
+    let shot: CullingModel.Shot?
+    let marks: FrameMarks.Marks
+    let group: ZoomGroup
+    let loadsRAW: Bool
+    /// How much of the pane's bottom the action bar covers: the corner marks stay above it.
+    var barClearance: CGFloat = 0
+    /// Makes this pane the first one (compare's second pane only).
+    let swap: (() -> Void)?
+    @State private var image: UIImage?
+    @State private var full: FullState = .loading
+
+    private enum FullState { case loading, ready, failed }
+
+    /// 8× in compare reaches 100 % of a 4896 px RAF in a half-width pane; the preview has
+    /// nothing more to show past 4×.
+    private var maxZoom: CGFloat { loadsRAW ? 8 : 4 }
+
+    /// The photo's size at fit zoom within `space`.
+    private func fittedSize(in space: CGSize) -> CGSize {
+        guard let size = image?.size ?? shot?.thumbnailImage?.size, size.width > 0, size.height > 0 else { return space }
+        let scale = min(space.width / size.width, space.height / size.height)
+        return CGSize(width: size.width * scale, height: size.height * scale)
+    }
+
+    private var photo: some View {
+        ZStack {
+            Color.black
+            if let image {
+                ZoomableImage(image: image, group: group, maxZoom: maxZoom)
+            } else if let thumbnail = shot?.thumbnailImage {
+                Image(uiImage: thumbnail).resizable().scaledToFit()
+            }
+        }
+        .dimmedIfMergeMissing(shot)
+        .clipped()
+    }
 
     var body: some View {
         // The zoomable photo fills the whole pane (so zooming in uses all of it), while the
@@ -369,40 +402,9 @@ private struct ViewerPane: View {
             let lift = max(0, barClearance - (geo.size.height - fitted.height) / 2)
             ZStack {
                 photo
-                Color.clear
+                FrameMarks(model: model, shot: shot, marks: marks, lift: lift,
+                           rawBadge: AnyView(rawBadge), swap: swap)
                     .frame(width: fitted.width, height: fitted.height)
-                    .overlay(alignment: .topLeading) {
-                        if let shot {
-                            SelectionCircle(state: model.selectionState(shot.id)) { model.toggleSelection(shot.id) }
-                        }
-                    }
-                    .overlay(alignment: .topTrailing) {
-                        if isSuggested { SuggestedBadge() }
-                    }
-                    .overlay(alignment: .bottomLeading) {
-                        VStack(alignment: .leading, spacing: -14) {
-                            FlawTip(flaws: flaws)
-                            if shot?.isMerged == true {
-                                Text("Merged").font(.caption2.weight(.bold)).photoCapsule()
-                                    .accessibilityLabel("Merged frame")
-                            }
-                            if let details { PhotoLabel(title: details) }
-                            if loadsRAW { rawBadge }
-                        }
-                        .padding(.bottom, lift)
-                    }
-                    .overlay(alignment: .bottomTrailing) {
-                        if let swap {
-                            Button(action: swap) {
-                                Label("Swap", systemImage: "arrow.up.arrow.down")
-                                    .font(.footnote.weight(.semibold))
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                            .padding(8)
-                            .padding(.bottom, lift)
-                        }
-                    }
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
