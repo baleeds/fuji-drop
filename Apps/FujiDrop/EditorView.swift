@@ -14,8 +14,12 @@ struct EditorView: View {
     @State private var confirmDiscard = false
     @State private var confirmRevert = false
 
+    init(target: EditTarget, name: String, log: @escaping (String) -> Void) {
+        _model = StateObject(wrappedValue: EditorModel(target: target, name: name, log: log))
+    }
+
     init(assetID: String, name: String, log: @escaping (String) -> Void) {
-        _model = StateObject(wrappedValue: EditorModel(assetID: assetID, name: name, log: log))
+        self.init(target: .photos(assetID: assetID), name: name, log: log)
     }
 
     var body: some View {
@@ -32,7 +36,9 @@ struct EditorView: View {
         }
         .preferredColorScheme(.dark)
         .task { await model.load() }
-        .interactiveDismissDisabled(model.hasChanges || model.phase == .saving)
+        .interactiveDismissDisabled(!model.autosaves && (model.hasChanges || model.phase == .saving))
+        // A library keeper saves itself; closing (any way) saves what's left and its preview.
+        .onDisappear { if model.autosaves { Task { [model] in await model.finish() } } }
         .confirmationDialog("Leave without saving?", isPresented: $confirmDiscard, titleVisibility: .visible) {
             Button("Save to Photos") { save() }
             Button("Discard Changes", role: .destructive) { dismiss() }
@@ -155,13 +161,15 @@ struct EditorView: View {
         ToolbarItem(placement: .principal) {
             Text(model.name).font(.headline).lineLimit(1).fadesWhileSliding()
         }
-        // ✕ and ✓.
+        // ✕ and ✓ (a library keeper autosaves: just ✓, Done).
         ToolbarItem(placement: .cancellationAction) {
-            Button(role: .close) {
-                if model.hasChanges { confirmDiscard = true } else { dismiss() }
+            if !model.autosaves {
+                Button(role: .close) {
+                    if model.hasChanges { confirmDiscard = true } else { dismiss() }
+                }
+                .disabled(model.phase == .saving)
+                .fadesWhileSliding()
             }
-            .disabled(model.phase == .saving)
-            .fadesWhileSliding()
         }
         .sharedBackgroundVisibility(sliding ? .hidden : .visible)
         ToolbarItemGroup(placement: .primaryAction) {
@@ -178,7 +186,7 @@ struct EditorView: View {
                     if model.hasChanges {
                         Button("Undo Changes", systemImage: "arrow.uturn.backward") { model.undoChanges() }
                     }
-                    if model.wasEdited {
+                    if model.wasEdited, !model.autosaves {
                         Button("Revert to Original…", systemImage: "trash", role: .destructive) { confirmRevert = true }
                     }
                 } label: {
@@ -189,7 +197,11 @@ struct EditorView: View {
         }
         .sharedBackgroundVisibility(sliding ? .hidden : .visible)
         ToolbarItem(placement: .confirmationAction) {
-            if model.phase == .ready {
+            if model.autosaves {
+                Button { dismiss() } label: { Image(systemName: "checkmark") }
+                    .accessibilityLabel("Done")
+                    .fadesWhileSliding()
+            } else if model.phase == .ready {
                 // Plain glass like ✕, not the confirm role's accent colour.
                 Button { save() } label: { Image(systemName: "checkmark") }
                     .accessibilityLabel("Save to Photos")

@@ -91,7 +91,7 @@ struct MomentViewer: View {
             .presentationDetents([.height(330)])
         }
         .fullScreenCover(item: $editing) { ref in
-            EditorView(assetID: ref.assetID, name: ref.name) { model.camera.record($0) }
+            EditorView(target: ref.target, name: ref.name) { model.camera.record($0) }
         }
         .background(.black)
         .navigationTitle(title(ids, shown: shown, other: other))
@@ -101,7 +101,10 @@ struct MomentViewer: View {
         .toolbar {
             if other == nil, let asset = model.assetID(shown) {
                 Button {
-                    editing = EditRef(assetID: asset, name: shown, reference: model.shots[shown]?.previewURL)
+                    // Kept in the Keepers library, its saved id is the shot's key; else a Photos asset.
+                    let target: EditTarget = asset == model.shots[shown]?.key
+                        ? .library(key: asset, variant: nil) : .photos(assetID: asset)
+                    editing = EditRef(target: target, name: shown, reference: model.shots[shown]?.previewURL)
                 } label: {
                     Label("Edit", systemImage: "slider.horizontal.3")
                 }
@@ -683,11 +686,11 @@ private struct FacesColumn: View {
 }
 
 private struct EditRef: Identifiable {
-    let assetID: String
+    let target: EditTarget
     let name: String
     /// The camera's JPEG, for matching brightness on a first edit.
     let reference: URL?
-    var id: String { assetID }
+    var id: EditTarget { target }
 }
 
 private struct GroupRef: Identifiable {

@@ -3,6 +3,8 @@ import FujiDropKit
 import Photos
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
+import ImageIO
 
 /// One photo open in the editor: the RAW copied out of Photos, the settings being edited, and
 /// a live preview with scopes.
@@ -59,6 +61,7 @@ final class EditorModel: ObservableObject {
             // The tool bar's dots are hidden mid-drag: worked out when it ends.
             if !dragging { updateAdjustedTools() }
             pictureChanged()
+            scheduleAutosave()
         }
     }
     /// The tools whose values differ from a new edit's (their dots in the tool bar).
@@ -192,7 +195,7 @@ final class EditorModel: ObservableObject {
     /// What saving is doing now, and since when, for the saving overlay.
     @Published private(set) var saveStage: (text: String, since: Date)?
 
-    let assetID: String
+    let target: EditTarget
     let name: String
     private(set) var source: EditRenderer.Source?
     private var session: PhotoEditor.Session?
@@ -231,8 +234,8 @@ final class EditorModel: ObservableObject {
     /// Writes to the app's log (Settings › Log, and the console under "FujiDrop").
     private let log: (String) -> Void
 
-    init(assetID: String, name: String, log: @escaping (String) -> Void) {
-        self.assetID = assetID
+    init(target: EditTarget, name: String, log: @escaping (String) -> Void) {
+        self.target = target
         self.name = name
         self.log = log
         folder = FileManager.default.temporaryDirectory
@@ -252,9 +255,33 @@ final class EditorModel: ObservableObject {
 
     func load() async {
         do {
-            let session = try await PhotoEditor.open(assetID: assetID, into: folder)
-            self.session = session
-            let raw = session.raw
+            let raw: URL, saved: EditSettings?
+            var notes: [String] = []
+            var hadEdit = false
+            switch target {
+            case .photos(let assetID):
+                let session = try await PhotoEditor.open(assetID: assetID, into: folder)
+                self.session = session
+                raw = session.raw
+                saved = session.settings
+                if session.hasOtherEdit { notes.append("Edited in Photos: saving replaces that edit.") }
+                if session.hasNewerEdit { notes.append("Edited in a newer Keepers: saving here replaces that edit.") }
+                hadEdit = session.settings != nil || session.hasOtherEdit || session.hasNewerEdit
+            case .library(let key, let wanted):
+                guard let library = AppLibrary.shared.library else { throw EditorError.notInLibrary }
+                let found = if let wanted { await library.variant(wanted, of: key) } else { await library.mainVariant(of: key) }
+                guard let variant = found, !variant.deleted else { throw EditorError.notInLibrary }
+                libraryVariant = variant.id
+                guard let original = await library.originalURL(of: key),
+                      FileManager.default.fileExists(atPath: original.path) else { throw EditorError.originalMissing }
+                raw = original
+                saved = variant.isUnedited ? nil : variant.settings
+                hadEdit = !variant.isUnedited
+                if variant.isReadOnly {
+                    readOnly = true
+                    notes.append("Edited in a newer Keepers: you can look, but changes here aren't saved.")
+                }
+            }
             let source = try await Background.raw { () -> Result<EditRenderer.Source, Error> in
                 Result {
                     // Warm the film stocks here, off the main thread, before the Stock tool lists them.
@@ -263,10 +290,7 @@ final class EditorModel: ObservableObject {
                 }
             }.get()
             self.source = source
-            var start = session.settings ?? .unedited(source)
-            var notes: [String] = []
-            if session.hasOtherEdit { notes.append("Edited in Photos: saving replaces that edit.") }
-            if session.hasNewerEdit { notes.append("Edited in a newer Keepers: saving here replaces that edit.") }
+            var start = saved ?? .unedited(source)
             if start.needsBaseExposure {
                 // Made before the film stocks: it opens on Neutral (Standard), at the exposure a new edit
                 // starts at (plus its own Exposure).
@@ -289,10 +313,12 @@ final class EditorModel: ObservableObject {
             cache.reading = reading
             fresh = start.cleared
             fresh.noise = source.tunedNoise
-            wasEdited = session.settings != nil || session.hasOtherEdit || session.hasNewerEdit
+            wasEdited = hadEdit
             if !notes.isEmpty { say(notes.joined(separator: " ")) }
             phase = .ready
+            loadingSettings = true
             settings = start
+            loadingSettings = false
             syncAspect()
             if start.needsMasks { findMasks() }
             requestRender()
@@ -848,6 +874,67 @@ final class EditorModel: ObservableObject {
 
     // MARK: Saving
 
+    // MARK: Autosave (library keepers)
+
+    /// A library keeper's recipe saves itself a moment after each change, and on close: there's
+    /// no Save button (docs/KEEPERS-LIBRARY-PLAN.md, "Editing, drafts and variants").
+    var autosaves: Bool { if case .library = target { return true } else { return false } }
+    /// A recipe from a newer Keepers: shown, never written.
+    private(set) var readOnly = false
+    private var loadingSettings = false
+    private var autosaveTask: Task<Void, Never>?
+    /// The variant being edited (resolved from the target when it named the main one).
+    private var libraryVariant: UUID?
+    private var unsaved = false
+
+    private func scheduleAutosave() {
+        guard autosaves, !readOnly, !loadingSettings, phase == .ready else { return }
+        unsaved = true
+        autosaveTask?.cancel()
+        autosaveTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            await self?.writeVariant()
+        }
+    }
+
+    private func writeVariant() async {
+        guard unsaved, case .library(let key, _) = target, let id = libraryVariant,
+              let library = AppLibrary.shared.library else { return }
+        unsaved = false
+        do {
+            try await library.updateVariant(id, of: key, settings: settings)
+        } catch {
+            unsaved = true
+            say("Couldn't save the edit: \(error.localizedDescription)", .error)
+        }
+    }
+
+    /// Closing: saves any change still waiting, and stores the picture on screen as the
+    /// variant's preview, so the Library shows the edit at once.
+    func finish() async {
+        autosaveTask?.cancel()
+        guard autosaves, !readOnly, case .library(let key, _) = target, let id = libraryVariant,
+              let library = AppLibrary.shared.library else { return }
+        let edited = unsaved || hasChanges
+        await writeVariant()
+        guard edited, let image = preview?.cgImage else { return }
+        let data = await Background.decode { () -> Data? in EditorModel.heic(image) }
+        if let data { try? await library.storePreview(data, for: VariantRef(key: key, id: id)) }
+        AppLibrary.shared.changed()
+    }
+
+    nonisolated private static func heic(_ image: CGImage) -> Data? {
+        let data = NSMutableData()
+        for type in [UTType.heic, .jpeg] {
+            guard let dest = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil) else { continue }
+            CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+            if CGImageDestinationFinalize(dest) { return data as Data }
+            data.length = 0
+        }
+        return nil
+    }
+
     /// Renders the full-size photo and saves it as a Photos edit. Returns true when saved.
     func save() async -> Bool {
         guard let session, let source else { return false }
@@ -901,6 +988,23 @@ final class EditorModel: ObservableObject {
         } catch {
             say("Couldn't revert: \(error.localizedDescription)", .error)
             return false
+        }
+    }
+}
+
+/// What the editor opens: a photo in Photos, or one variant of a Keepers library keeper.
+enum EditTarget: Hashable {
+    case photos(assetID: String)
+    /// `variant` nil: the keeper's main variant.
+    case library(key: String, variant: UUID?)
+}
+
+enum EditorError: LocalizedError {
+    case notInLibrary, originalMissing
+    var errorDescription: String? {
+        switch self {
+        case .notInLibrary: return "This photo isn't in the Keepers library any more."
+        case .originalMissing: return "Its original isn't on this iPhone."
         }
     }
 }

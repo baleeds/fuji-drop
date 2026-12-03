@@ -258,6 +258,14 @@ struct LibraryViewer: View {
         .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbar {
             if let shown, let keeper = library.keepers[shown], keeper.isInLibrary {
+                Button {
+                    if case .library(let picture) = keeper.picture {
+                        editing = LibraryEditRef(target: .library(key: picture.key, variant: picture.variant), name: keeper.name)
+                    }
+                } label: {
+                    Label("Edit", systemImage: "slider.horizontal.3")
+                }
+                .accessibilityHint("Edits the photo, with scopes")
                 Menu {
                     Button("Delete keeper", systemImage: "trash", role: .destructive) { confirmDelete = shown }
                 } label: {
@@ -265,7 +273,7 @@ struct LibraryViewer: View {
                 }
             } else if let shown, let keeper = library.keepers[shown], let asset = keeper.asset {
                 Button {
-                    editing = LibraryEditRef(assetID: asset.localIdentifier, name: keeper.name)
+                    editing = LibraryEditRef(target: .photos(assetID: asset.localIdentifier), name: keeper.name)
                 } label: {
                     Label("Edit", systemImage: "slider.horizontal.3")
                 }
@@ -306,7 +314,7 @@ struct LibraryViewer: View {
             Text("The original and every version of it leave the Keepers library. Photos you exported stay where they are.")
         }
         .fullScreenCover(item: $editing) { ref in
-            EditorView(assetID: ref.assetID, name: ref.name) { library.model.camera.record($0) }
+            EditorView(target: ref.target, name: ref.name) { library.model.camera.record($0) }
         }
         // The last photo of the moment went: nothing left to show.
         .onChange(of: frames.isEmpty) { if frames.isEmpty { dismiss() } }
@@ -340,9 +348,9 @@ struct LibraryViewer: View {
 }
 
 private struct LibraryEditRef: Identifiable {
-    let assetID: String
+    let target: EditTarget
     let name: String
-    var id: String { assetID }
+    var id: EditTarget { target }
 }
 
 /// One kept photo, zoomable, from Photos (with any edit) or the library's preview.
