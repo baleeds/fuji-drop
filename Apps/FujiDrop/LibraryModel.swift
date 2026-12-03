@@ -5,7 +5,7 @@ import SwiftUI
 import UIKit
 
 /// The Library: photos saved by Keepers that are still in Photos, by day and by the moment
-/// they were picked from. Built from `ImportModel.saved` (what's kept) and `keepers` (name,
+/// they were picked from. Built from `CullingModel.saved` (what's kept) and `keepers` (name,
 /// date, moment), with images and edits read from Photos. Needs no camera.
 ///
 /// Photos deleted outside Keepers drop out. With full Photos access they're also forgotten,
@@ -47,18 +47,20 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     /// Each keeper's moment, so a viewer finds its moment without scanning every day.
     private var momentOf: [String: [String]] = [:]
 
-    let model: ImportModel
+    let model: CullingModel
     private var observation: AnyCancellable?
     private var registered = false
     private var pendingReload: Task<Void, Never>?
     /// The last fetch, so Photos changes that don't touch a keeper are ignored.
     private var fetched: PHFetchResult<PHAsset>?
 
-    init(model: ImportModel) {
+    init(model: CullingModel) {
         self.model = model
         super.init()
-        // Saves, removals and new moments land in these; reload a moment later.
-        observation = model.$saved.combineLatest(model.$keepers)
+        // Saves, removals and new moments land in `saved` and `keepers`; reload a moment later.
+        observation = model.$book
+            .map { ($0.saved, $0.keepers) }
+            .removeDuplicates { $0.0 == $1.0 && $0.1 == $1.1 }
             .dropFirst()
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.scheduleReload() } }
     }
@@ -120,7 +122,7 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         for (key, assetID) in saved {
             guard let asset = assets[assetID] else { missing.append(key); continue }
             let record = records[key]
-            found[key] = Keeper(id: key, asset: asset, name: record?.name ?? ImportModel.Shot.name(fromKey: key),
+            found[key] = Keeper(id: key, asset: asset, name: record?.name ?? CullingModel.Shot.name(fromKey: key),
                                 date: record?.date ?? asset.creationDate, moment: record?.moment)
         }
         var index: [String: [String]] = [:]

@@ -1,10 +1,10 @@
-#if os(iOS)
 import Foundation
 import ImageCaptureCore
 import os
 
 /// Wraps ImageCaptureCore: finds a USB camera, opens a session, keeps the file catalog,
-/// and offers async thumbnail / metadata / download / PTP calls.
+/// and offers async thumbnail / metadata / download / PTP calls. ImageCaptureCore is on both
+/// iOS and macOS, so the Mac app reads the camera through this too.
 ///
 /// Everything published here is updated on the main actor. ImageCaptureCore delegate
 /// callbacks are hopped onto the main actor before touching state.
@@ -432,4 +432,3 @@ extension CameraSession: ICCameraDeviceDelegate {
         Task { @MainActor in self.record("Access restriction enabled (camera locked or permission withdrawn)") }
     }
 }
-#endif

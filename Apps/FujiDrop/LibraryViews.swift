@@ -13,7 +13,7 @@ struct LibraryMomentRef: Hashable { let ids: [String] }
 /// plugged in, a banner offers to show its card.
 struct LibraryDaysFeed: View {
     @ObservedObject var library: LibraryModel
-    let model: ImportModel
+    let model: CullingModel
     let camera: CameraSession
     @Binding var bannerClosedFor: String?
     let connect: () -> Void
@@ -81,7 +81,7 @@ struct LibraryDaysFeed: View {
 /// Over the Library while a camera is plugged in: "Reading X-T1's card…", then
 /// "X-T1 connected" with Show card, until closed for that camera.
 private struct CameraBanner: View {
-    @ObservedObject var model: ImportModel
+    @ObservedObject var model: CullingModel
     @ObservedObject var camera: CameraSession
     @Binding var closedFor: String?
     let showCard: () -> Void
