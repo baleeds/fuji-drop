@@ -321,8 +321,11 @@ struct AppKeepDestination: KeepDestination {
     }
 
     func remove(id: String, key: String) async -> Bool {
-        // While the library is on, a keeper in it is removed there (Photos keeps any copy).
-        if AppLibrary.isEnabled, let library = await AppLibrary.shared.library, await library.item(key) != nil {
+        // Kept in the library (its id is the key): only the library can remove it, never Photos.
+        let libraryKeeper = id == key
+        let library = AppLibrary.isEnabled ? await AppLibrary.shared.library : nil
+        if let library, await library.item(key) != nil {
+            // While the library is on, a keeper in it is removed there (Photos keeps any copy).
             do {
                 try await library.deleteKeeper(key)
                 await AppLibrary.shared.changed()
@@ -330,6 +333,10 @@ struct AppKeepDestination: KeepDestination {
             } catch {
                 return false
             }
+        }
+        if libraryKeeper {
+            // Gone from the library already (deleted on another device); unknown while it's closed.
+            return library != nil
         }
         return await photos.remove(id: id, key: key)
     }
@@ -499,7 +506,10 @@ final class LibraryMigration: ObservableObject {
     /// Photos keepers not yet in the library, oldest first.
     func pending(_ model: CullingModel) -> [String] {
         let done = migrated(AppLibrary.shared.storeKind)
-        return model.saved.keys.filter { !done.contains($0) }
+        // Library keeps (their id is the key) and keepers already in the library aren't in Photos
+        // to move.
+        return model.saved.filter { !done.contains($0.key) && $0.value != $0.key && !model.keptElsewhere.contains($0.key) }
+            .map(\.key)
             .sorted { (model.keepers[$0]?.date ?? .distantPast, $0) < (model.keepers[$1]?.date ?? .distantPast, $1) }
     }
 

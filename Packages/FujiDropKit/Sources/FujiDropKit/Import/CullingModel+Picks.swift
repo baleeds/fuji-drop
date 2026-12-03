@@ -39,8 +39,9 @@ extension CullingModel {
     /// selected if they keep it).
     public func toggleSelection(_ id: String) {
         guard let key = shots[id]?.key else { return }
-        // Kept only in the library (on another device, say): deselecting removes it there.
-        if saved[key] == nil, keptElsewhere.contains(key) {
+        // Kept only in the library (on another device, say): deselecting removes it there. Not
+        // while it's being kept here: that keep finishes and the frame counts as kept.
+        if saved[key] == nil, keptElsewhere.contains(key), !book.isWaiting(key) {
             Task { await deleteKeeper(key: key, assetID: key) }
             return
         }
@@ -63,6 +64,7 @@ extension CullingModel {
     @discardableResult
     public func deleteKeeper(key: String, assetID: String) async -> Bool {
         guard await destination.remove(id: assetID, key: key) else { return false }
+        keptElsewhere.remove(key)
         forgetKeepers([key])
         return true
     }
