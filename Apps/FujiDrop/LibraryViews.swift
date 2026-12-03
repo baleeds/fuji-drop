@@ -228,6 +228,10 @@ struct LibraryViewer: View {
     @State private var editing: LibraryEditRef?
     @State private var confirmRemove: String?
     @State private var confirmDelete: String?
+    /// Export under way or just done, shown over the photo.
+    @State private var exportStatus: String?
+    @State private var exporting = false
+    @State private var sharing: SharedExport?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -267,6 +271,10 @@ struct LibraryViewer: View {
                 }
                 .accessibilityHint("Edits the photo, with scopes")
                 Menu {
+                    Button("Export to Photos", systemImage: "photo.badge.plus") { exportToPhotos(shown) }
+                        .disabled(exporting)
+                    Button("Share…", systemImage: "square.and.arrow.up") { share(shown) }
+                        .disabled(exporting)
                     Button("Delete keeper", systemImage: "trash", role: .destructive) { confirmDelete = shown }
                 } label: {
                     Label("More", systemImage: "ellipsis.circle")
@@ -313,11 +321,63 @@ struct LibraryViewer: View {
         } message: { _ in
             Text("The original and every version of it leave the Keepers library. Photos you exported stay where they are.")
         }
+        .overlay(alignment: .top) {
+            if let exportStatus {
+                HStack(spacing: 8) {
+                    if exporting { ProgressView().tint(.white) }
+                    Text(exportStatus)
+                }
+                .font(.footnote)
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+                .padding(.top, 8)
+                .onTapGesture { if !exporting { self.exportStatus = nil } }
+            }
+        }
+        .sheet(item: $sharing, onDismiss: { sharing.map { try? FileManager.default.removeItem(at: $0.url.deletingLastPathComponent()) } }) { shared in
+            ShareSheet(url: shared.url) { done in
+                guard done else { return }
+                Task { try? await LibraryExporting.record(shared.key, variant: shared.variant, destination: .share) }
+            }
+            .presentationDetents([.medium, .large])
+        }
         .fullScreenCover(item: $editing) { ref in
             EditorView(target: ref.target, name: ref.name) { library.model.camera.record($0) }
         }
         // The last photo of the moment went: nothing left to show.
         .onChange(of: frames.isEmpty) { if frames.isEmpty { dismiss() } }
+    }
+
+    private func exportToPhotos(_ id: String) {
+        exporting = true
+        exportStatus = "Exporting to Photos…"
+        Task {
+            do {
+                try await LibraryExporting.toPhotos(id)
+                exportStatus = "Exported to Photos"
+                Haptics.success()
+            } catch {
+                exportStatus = "Couldn't export: \(error.localizedDescription)"
+            }
+            exporting = false
+            try? await Task.sleep(for: .seconds(3))
+            if !exporting { exportStatus = nil }
+        }
+    }
+
+    private func share(_ id: String) {
+        exporting = true
+        exportStatus = "Preparing…"
+        Task {
+            do {
+                let r = try await LibraryExporting.render(id)
+                exportStatus = nil
+                sharing = SharedExport(url: r.jpeg, key: id, variant: r.variant.id)
+            } catch {
+                exportStatus = "Couldn't export: \(error.localizedDescription)"
+            }
+            exporting = false
+        }
     }
 
     private var deleting: Binding<Bool> {
@@ -345,6 +405,14 @@ struct LibraryViewer: View {
         guard frames.count > 1 else { return time }
         return "\(time) · \((frames.firstIndex(of: shown) ?? 0) + 1) of \(frames.count)"
     }
+}
+
+/// A rendered export waiting in the share sheet.
+private struct SharedExport: Identifiable {
+    let url: URL
+    let key: String
+    let variant: UUID
+    var id: URL { url }
 }
 
 private struct LibraryEditRef: Identifiable {

@@ -6,6 +6,8 @@ import TipKit
 
 @main
 struct FujiDropApp: App {
+    @Environment(\.scenePhase) private var scenePhase
+
     init() {
         try? Tips.configure()
         SceneSegmenter.warmUp()
@@ -26,6 +28,10 @@ struct FujiDropApp: App {
             #else
             RootView()
             #endif
+        }
+        .onChange(of: scenePhase) {
+            // The Keepers library's catalog is saved going to the background (and after syncs).
+            if scenePhase == .background { Task { await AppLibrary.shared.save() } }
         }
     }
 }
