@@ -69,8 +69,11 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     @Published private(set) var keepers: [String: Keeper] = [:]
     @Published private(set) var days: [Day] = []
     @Published private(set) var access = Access.unknown
-    /// False until the first look in Photos finishes, so the empty state doesn't flash.
+    /// False until the first look (library or Photos) finishes, so the empty state doesn't flash.
     @Published private(set) var loaded = false
+    /// A reload is coming or under way: an empty Library may be about to fill (the first sync
+    /// just brought keepers in), so it isn't called empty yet.
+    @Published private(set) var reloading = false
     /// Something the owner asked for failed (a delete, a variant change): shown, then cleared.
     @Published var failure: Failure?
 
@@ -130,6 +133,7 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     }
 
     private func scheduleReload() {
+        if !reloading { reloading = true }
         pendingReload?.cancel()
         pendingReload = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
@@ -143,6 +147,7 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         if !AppLibrary.shared.isEnabled, !model.keptElsewhere.isEmpty { model.keptElsewhere = [] }
         if let library = AppLibrary.shared.library {
             fetched = nil
+            if !reloading { reloading = true }
             libraryLoad?.cancel()
             libraryLoad = Task { [weak self] in await self?.reloadLibrary(library) }
             return
@@ -155,7 +160,10 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         default: newAccess = .unknown
         }
         if access != newAccess { access = newAccess }
-        defer { if !loaded { loaded = true } }
+        defer {
+            if !loaded { loaded = true }
+            if reloading { reloading = false }
+        }
         // Watch Photos for edits and deletions once there's access (possibly granted by the
         // first save, after launch).
         if !registered, access.canRead {
@@ -214,6 +222,7 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         if access != .full { access = .full }
         show(found)
         if !loaded { loaded = true }
+        if reloading { reloading = false }
     }
 
     private func show(_ found: [String: Keeper]) {

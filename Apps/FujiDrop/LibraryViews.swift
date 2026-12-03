@@ -37,8 +37,9 @@ struct LibraryDaysFeed: View {
     }
 
     @ViewBuilder private var content: some View {
-        if !library.loaded {
-            ProgressView().padding(.top, 120)
+        if library.days.isEmpty, !library.loaded || library.reloading, !appLibrary.firstSyncPending {
+            // Opening: usually a moment. Calm, with a spinner only if it takes a while.
+            DelayedProgress().padding(.top, 120)
         } else if library.access == .denied {
             ContentUnavailableView {
                 Label("Keepers can't see Photos", systemImage: "photo.badge.exclamationmark")
@@ -147,6 +148,23 @@ private struct CameraBanner: View {
             .bannerCard()
             .transition(.move(edge: .top).combined(with: .opacity))
         }
+    }
+}
+
+/// A spinner that shows only after `delay`, so a quick load shows nothing at all.
+struct DelayedProgress: View {
+    var delay: Duration = .seconds(1)
+    @State private var shown = false
+
+    var body: some View {
+        ProgressView()
+            .opacity(shown ? 1 : 0)
+            .animation(.easeIn(duration: 0.3), value: shown)
+            .frame(maxWidth: .infinity)
+            .task {
+                try? await Task.sleep(for: delay)
+                shown = true
+            }
     }
 }
 

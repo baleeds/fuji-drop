@@ -64,6 +64,11 @@ final class AppLibrary: ObservableObject {
     private var driveStore: DriveStore?
     private var syncing = false
     private var poller: Task<Void, Never>?
+    /// Syncs that failed in a row. One failure isn't shown: right after unlocking or coming
+    /// back, the network often isn't up yet, so it's tried again shortly (`retryDelays`).
+    private var syncFailures = 0
+    private var syncRetry: Task<Void, Never>?
+    private static let retryDelays: [Duration] = [.seconds(2), .seconds(6)]
     /// Leaving and coming back, one after the other: a hand-over to the background finishes
     /// before the take-back that follows it starts.
     private var lifecycle: Task<Void, Never>?
@@ -164,6 +169,8 @@ final class AppLibrary: ObservableObject {
 
     private func close(saving: Bool = true) {
         firstSyncPending = false
+        syncRetry?.cancel()
+        syncFailures = 0
         if saving, let library { Task { try? await library.save() } }
         library = nil
         driveStore = nil
@@ -178,14 +185,12 @@ final class AppLibrary: ObservableObject {
             return
         }
         guard driveAuth?.clientID != id else { return }
-        let auth = DriveAuth(clientID: id, storage: KeychainDriveTokenStorage())
-        driveAuth = auth
-        // The sign-in is read asynchronously: open the Drive library once it's known (at
-        // launch, `open()` ran before this and found no sign-in yet).
-        Task {
-            driveSignedIn = await auth.isSignedIn
-            if driveSignedIn, isEnabled, storeKind == .drive, library == nil { open() }
-        }
+        let storage = KeychainDriveTokenStorage()
+        driveAuth = DriveAuth(clientID: id, storage: storage)
+        // Read here, not from the actor: at launch the Drive library opens straight away, from
+        // its catalog on this iPhone, instead of showing nothing until a hop says it can.
+        driveSignedIn = storage.load() != nil
+        if driveSignedIn, isEnabled, storeKind == .drive, library == nil { open() }
     }
 
     private func open() {
@@ -292,8 +297,10 @@ final class AppLibrary: ObservableObject {
         if let driveStore, UIApplication.shared.applicationState == .active { await driveStore.resumeUploads() }
         // The Library reloads only when something changed (a poll that found nothing doesn't).
         var changed = lastSync == nil
+        syncRetry?.cancel()
         do {
             let report = try await library.reconcile()
+            syncFailures = 0
             if openError != nil { openError = nil; changed = true }
             if !(report.added.isEmpty && report.updated.isEmpty && report.removed.isEmpty) {
                 changed = true
@@ -307,15 +314,27 @@ final class AppLibrary: ObservableObject {
             lastSync = Date()
         } catch {
             openError = error.localizedDescription
-            changed = true
+            syncFailures += 1
+            if syncFailures <= Self.retryDelays.count {
+                let delay = Self.retryDelays[syncFailures - 1]
+                syncRetry = Task { [weak self] in
+                    try? await Task.sleep(for: delay)
+                    guard !Task.isCancelled else { return }
+                    await self?.sync()
+                }
+            }
         }
         let waiting = originalsWaiting
         await updateDriveStatus()
         await updateStoreState()
         // Uploads that finished change the viewer's original status too.
         if changed || originalsWaiting != waiting { revision += 1 }
-        if firstSyncPending { firstSyncPending = false }
+        // Still "getting your library" while a failed first sync is being tried again.
+        if firstSyncPending, !syncIsRetrying { firstSyncPending = false }
     }
+
+    /// The last sync failed and another try is coming: not a problem to show yet.
+    private var syncIsRetrying: Bool { syncFailures > 0 && syncFailures <= Self.retryDelays.count }
 
     /// Works out the banner's problem and the waiting count from the last errors.
     func updateStoreState() async {
@@ -350,7 +369,7 @@ final class AppLibrary: ObservableObject {
         let errors = [uploadError, syncError, writeError].compactMap { $0 as? DriveError }
         if storeKind == .drive, driveAuth != nil, !driveSignedIn || errors.contains(.signedOut) { return .signedOut }
         if errors.contains(.storageFull) { return .full }
-        if let openError { return .unavailable(openError) }
+        if let openError, library == nil || !syncIsRetrying { return .unavailable(openError) }
         return nil
     }
 
