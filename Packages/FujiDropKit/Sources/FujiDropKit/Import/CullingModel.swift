@@ -232,6 +232,11 @@ public final class CullingModel: ObservableObject {
     var decodeLogCount = 0
     /// Bumped whenever camera work stops, so a worker or read finishing late is ignored.
     var workerGeneration = 0
+    /// The open day's RAFs still to copy, in order (`+DayCopy`), the copy running, and the
+    /// shots of the day already here.
+    var copyQueue: [String] = []
+    var copyWorker: Task<Void, Never>?
+    @Published public internal(set) var copiedIDs: Set<String> = []
     /// Feature-print distances by `Shot.key` pair, so they survive reconnecting.
     var distanceCache: [String: Float] = [:]
     var pendingRegroup: Task<Void, Never>?
@@ -255,7 +260,13 @@ public final class CullingModel: ObservableObject {
         VisionGate.limit = configuration.visionRequestsAtOnce
 
         pruneCache()
-        clearRawCache() // left over from a previous session
+        if let age = configuration.rawCacheMaxAge {
+            // The Mac keeps a day's RAFs across launches, until ejected or a week old.
+            let raws = rawCache
+            Task.detached(priority: .utility) { raws.prune(olderThan: age) }
+        } else {
+            clearRawCache() // left over from a previous session
+        }
         // Editor burst stacks (removed: Merge does both now) kept their DNGs here.
         Task.detached(priority: .utility) {
             let stacks = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -348,6 +359,8 @@ public final class CullingModel: ObservableObject {
         loadDaySamples()
         // Selections whose save was cut off (unplugged, app closed) carry on.
         saves.save(unsavedSelections())
+        // A day copy cut off by unplugging carries on too.
+        startCopying()
     }
 
     // MARK: Files
@@ -449,6 +462,7 @@ public final class CullingModel: ObservableObject {
         scopedURLs.forEach { $0.stopAccessingSecurityScopedResource() }
         scopedURLs = []
         days = []; selectedDayID = nil; shots = [:]; order = []; moments = []
+        copyQueue = []; copiedIDs = []
         previewStart = nil; distanceCache = [:]
         scoreQueue = []; urgentScores = []
         brackets = []; bracketOf = [:]; groups = []; groupOf = [:]
@@ -464,6 +478,9 @@ public final class CullingModel: ObservableObject {
         worker = nil
         workerGeneration += 1
         queue = []
+        // The copy stops but keeps its place: it carries on when the camera is back.
+        copyWorker?.cancel()
+        copyWorker = nil
         rawDownloads.values.forEach { $0.cancel() }
         rawDownloads = [:]
     }

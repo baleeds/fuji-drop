@@ -51,7 +51,9 @@ private struct RootView: View {
 
     var body: some View {
         if session.isEnabled {
-            LibraryBrowser(model: library, session: session, exports: exports)
+            LibraryBrowser(model: library, session: session, exports: exports, culling: .mac)
+                // Plugging the X-T1 in shows it under Import, wherever you are.
+                .onAppear { CullingModel.mac.camera.startIfAllowed() }
         } else {
             LibraryStatusView(session: session)
         }

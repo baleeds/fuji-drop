@@ -8,24 +8,36 @@ struct LibraryBrowser: View {
     @ObservedObject var model: MacLibraryModel
     @ObservedObject var session: LibrarySession
     @ObservedObject var exports: MacExportQueue
+    @ObservedObject var culling: CullingModel
     @State private var exporting: [ExportTarget]?
+    @State private var confirmEject = false
 
     var body: some View {
         NavigationSplitView {
-            LibrarySidebar(model: model)
+            LibrarySidebar(model: model, culling: culling, eject: eject)
                 .navigationSplitViewColumnWidth(min: 180, ideal: 210)
         } detail: {
             VStack(spacing: 0) {
-                if let open = model.open, let keeper = model.listing.keepers[open] {
+                if case .importDay = model.scope {
+                    CullView(model: culling)
+                } else if model.scope == .importing {
+                    ImportScreen(model: culling, camera: culling.camera, openDay: openDay)
+                } else if let open = model.open, let keeper = model.listing.keepers[open] {
                     KeeperViewer(model: model, keeper: keeper, export: { exporting = $0 })
                 } else {
                     MomentGrid(model: model, open: { model.openKeeper($0) })
                 }
                 Divider()
-                LibraryFooter(session: session, exports: exports)
+                LibraryFooter(session: session, exports: exports, saves: culling.saves)
             }
             .navigationTitle(model.open.flatMap { model.listing.keepers[$0]?.name } ?? model.scopeTitle)
             .toolbar {
+                if culling.connection != .none {
+                    ToolbarItem {
+                        Button("Eject", systemImage: "eject") { eject() }
+                            .help("End the import: frames you didn't keep are removed from this Mac, and a card is ejected.")
+                    }
+                }
                 ToolbarItem {
                     Button("Export…", systemImage: "square.and.arrow.up") { exporting = currentTargets }
                         .disabled(currentTargets.isEmpty || exports.isRunning)
@@ -37,11 +49,31 @@ struct LibraryBrowser: View {
         .sheet(item: Binding(get: { exporting.map(ExportRequest.init) }, set: { if $0 == nil { exporting = nil } })) { request in
             ExportSheet(targets: request.targets, queue: exports, model: model)
         }
+        // The session ended (ejected, the camera replaced): back to Import's start.
+        .onChange(of: culling.connection) {
+            if culling.connection == .none, case .importDay = model.scope { model.choose(.importing) }
+        }
+        .confirmationDialog("Eject while keeping?", isPresented: $confirmEject) {
+            Button("Eject Anyway", role: .destructive) { ImportActions.eject() }
+        } message: {
+            Text("Some frames you kept are still being copied into the library. Ejecting now stops them; they stay picked and finish next time this card is opened.")
+        }
         .alert("Couldn't do that", isPresented: Binding(get: { model.failure != nil }, set: { if !$0 { model.failure = nil } })) {
             Button("OK") { model.failure = nil }
         } message: {
             Text(model.failure ?? "")
         }
+    }
+
+    private func openDay(_ id: String) {
+        model.choose(.importDay(id))
+        culling.select(dayID: id)
+        culling.startDayCopy()
+    }
+
+    /// Ejects, asking first while keeps are still being copied into the library.
+    private func eject() {
+        if culling.saves.progress?.phase == .saving { confirmEject = true } else { ImportActions.eject() }
     }
 
     /// What Export… exports: the variant on screen in the viewer, else the selected moments'
@@ -66,19 +98,26 @@ private struct ExportRequest: Identifiable {
 
 private struct LibrarySidebar: View {
     @ObservedObject var model: MacLibraryModel
+    @ObservedObject var culling: CullingModel
+    let eject: () -> Void
     /// Months showing their days.
     @State private var expanded: Set<String> = []
 
     var body: some View {
         List(selection: Binding(get: { model.scope }, set: { new in
-            guard let new else { return }
+            guard let new, new != model.scope else { return }
             model.choose(new)
+            if case .importDay(let id) = new {
+                culling.select(dayID: id)
+                culling.startDayCopy()
+            }
             if case .month(let y, let m) = new { expanded.insert(MacLibraryModel.Month.id(year: y, month: m)) }
         })) {
             Section("Library") {
                 row("All Keepers", count: model.listing.keepers.count, symbol: "photo.on.rectangle")
                     .tag(MacLibraryModel.Scope.all)
             }
+            Section("Import") { importRows }
             ForEach(model.years) { year in
                 Section(String(year.year)) {
                     ForEach(year.months) { month in
@@ -96,6 +135,42 @@ private struct LibrarySidebar: View {
             }
         }
         .listStyle(.sidebar)
+    }
+
+    /// The camera or card, then its days (kept of shot), or a row to start importing.
+    @ViewBuilder private var importRows: some View {
+        if culling.connection == .none {
+            Label(culling.fileStatus != nil ? "Reading the card…" : "Camera or Card", systemImage: "camera")
+                .tag(MacLibraryModel.Scope.importing)
+        } else {
+            HStack {
+                Label(sourceTitle, systemImage: culling.source == .camera ? "camera" : "sdcard")
+                if culling.connection == .reconnecting { Text("unplugged").font(.caption).foregroundStyle(.orange) }
+                Spacer()
+                Button { eject() } label: { Image(systemName: "eject").foregroundStyle(.secondary) }
+                    .buttonStyle(.plain)
+                    .help("Eject")
+            }
+            .tag(MacLibraryModel.Scope.importing)
+            ForEach(culling.days) { day in
+                HStack {
+                    Text(day.date?.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) ?? day.title)
+                    Spacer()
+                    let kept = culling.selected(in: day.shotIDs).count
+                    Text(kept > 0 ? "\(kept)/\(day.shotIDs.count)" : "\(day.shotIDs.count)")
+                        .foregroundStyle(.secondary).monospacedDigit()
+                }
+                .padding(.leading, 18)
+                .tag(MacLibraryModel.Scope.importDay(day.id))
+            }
+        }
+    }
+
+    private var sourceTitle: String {
+        switch culling.source {
+        case .files(let name): return name
+        default: return culling.cameraID ?? "Camera"
+        }
     }
 
     /// A month with its own chevron (a disclosure group inside a selectable row drew its
@@ -340,10 +415,16 @@ private struct MomentTile: View, Equatable {
 struct LibraryFooter: View {
     @ObservedObject var session: LibrarySession
     @ObservedObject var exports: MacExportQueue
+    /// Keeps from culling on their way into the library.
+    @ObservedObject var saves: KeepQueue
 
     var body: some View {
         HStack(spacing: 12) {
             Text(storeLine).lineLimit(1)
+            if let keeping = saves.progress {
+                Divider().frame(height: 12)
+                keepLine(keeping)
+            }
             if let progress = exports.progress {
                 Divider().frame(height: 12)
                 ExportProgressLine(queue: exports, progress: progress)
@@ -354,6 +435,25 @@ struct LibraryFooter: View {
         .font(.callout)
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
+    }
+
+    @ViewBuilder private func keepLine(_ p: KeepQueue.Progress) -> some View {
+        switch p.phase {
+        case .saving:
+            ProgressView(value: Double(p.done), total: Double(max(p.total, 1))).frame(width: 60)
+            Text("Keeping \(p.position) of \(p.total)")
+        case .done:
+            Text("Kept \(p.savedCount)")
+            Button("Close") { saves.dismiss() }.buttonStyle(.link)
+        case .partial, .stopped, .blocked:
+            Text("Kept \(p.savedCount) of \(p.total)")
+            if !p.failures.isEmpty {
+                Text("· \(p.failures.count) failed").foregroundStyle(.orange)
+                    .help(p.failures.map { "\($0.id): \($0.reason)" }.joined(separator: "\n"))
+                Button("Retry") { saves.retryFailed() }.buttonStyle(.link)
+            }
+            Button("Close") { saves.dismiss() }.buttonStyle(.link)
+        }
     }
 
     private var storeLine: String {

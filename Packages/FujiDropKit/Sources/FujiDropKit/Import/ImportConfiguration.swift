@@ -20,6 +20,12 @@ public struct ImportConfiguration: Sendable {
     /// Where "Also keep RAF files" puts originals. On the phone, Documents/RAF, which the
     /// Files app shows.
     public var keptRAFFolder: URL
+    /// How long downloaded RAFs stay. Nil (the phone): cleared at launch and when a session
+    /// ends. Set (the Mac): they outlive a launch, so a half-culled day picks up where it was,
+    /// and go when the card is ejected (`endSession`) or once they're this old.
+    public var rawCacheMaxAge: TimeInterval?
+    /// Copy the open day's RAFs ahead of culling (`startDayCopy`), as the Mac does.
+    public var copiesOpenDay: Bool
 
     public init(thumbnailPixels: Int = 360,
                 featurePrintPixels: Int = 512,
@@ -27,7 +33,9 @@ public struct ImportConfiguration: Sendable {
                 rawCacheKeep: Int = RawCache.defaultKeep,
                 visionRequestsAtOnce: Int = 2,
                 daySamples: Int = 3,
-                keptRAFFolder: URL = ImportConfiguration.documentsRAFFolder) {
+                keptRAFFolder: URL = ImportConfiguration.documentsRAFFolder,
+                rawCacheMaxAge: TimeInterval? = nil,
+                copiesOpenDay: Bool = false) {
         self.thumbnailPixels = thumbnailPixels
         self.featurePrintPixels = featurePrintPixels
         self.scorePixels = scorePixels
@@ -35,10 +43,24 @@ public struct ImportConfiguration: Sendable {
         self.visionRequestsAtOnce = visionRequestsAtOnce
         self.daySamples = daySamples
         self.keptRAFFolder = keptRAFFolder
+        self.rawCacheMaxAge = rawCacheMaxAge
+        self.copiesOpenDay = copiesOpenDay
     }
 
     /// The phone's limits, as they've always been.
     public static let iPhone = ImportConfiguration()
+
+    /// The Mac's (docs/DESKTOP-PLAN.md › Import and culling): bigger thumbnails, twice the
+    /// Vision requests, and the open day's RAFs copied ahead and kept for a week (no count
+    /// limit: a 212-frame day is about 7 GB).
+    public static let mac = ImportConfiguration(thumbnailPixels: 512,
+                                                rawCacheKeep: .max,
+                                                visionRequestsAtOnce: 4,
+                                                daySamples: 4,
+                                                keptRAFFolder: URL.applicationSupportDirectory
+                                                    .appendingPathComponent("Kept RAF", isDirectory: true),
+                                                rawCacheMaxAge: 7 * 24 * 3600,
+                                                copiesOpenDay: true)
 
     /// Documents/RAF, the phone's "Also keep RAF files" folder.
     public static var documentsRAFFolder: URL {

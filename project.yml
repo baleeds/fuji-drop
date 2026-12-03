@@ -89,6 +89,8 @@ targets:
         com.apple.security.network.client: true
         com.apple.security.files.user-selected.read-write: true
         com.apple.security.personal-information.photos-library: true
+        # The X-T1 over its cable (ImageCaptureCore).
+        com.apple.security.device.usb: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).fujidrop.mac
