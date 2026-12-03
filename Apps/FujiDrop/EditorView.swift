@@ -326,11 +326,7 @@ private struct ToolBar: View {
                     Image(systemName: tool.systemImage)
                         .font(.system(size: 20))
                         .frame(height: 24)
-                        .overlay(alignment: .topTrailing) {
-                            if adjusted {
-                                Circle().fill(Color.accentColor).frame(width: 6, height: 6).offset(x: 7, y: -2)
-                            }
-                        }
+                        .editedDot(adjusted, x: 7, y: -2)
                     .foregroundStyle(selected ? Color.accentColor : Color.white.opacity(0.85))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
@@ -653,11 +649,7 @@ private struct ColorControls: View {
                     model.colorPage = page
                 } label: {
                     Text(page.rawValue)
-                        .overlay(alignment: .topTrailing) {
-                            if model.isAdjusted(page) {
-                                Circle().fill(Color.accentColor).frame(width: 6, height: 6).offset(x: 6, y: -4)
-                            }
-                        }
+                        .editedDot(model.isAdjusted(page))
                 }
                 .chipStyle(selected: model.colorPage == page)
             }
@@ -696,11 +688,7 @@ private struct MixerControls: View {
                         .overlay {
                             if selected == color { Circle().strokeBorder(Color.primary, lineWidth: 2) }
                         }
-                        .overlay(alignment: .topTrailing) {
-                            if !model.settings.colorMixer[color].isIdentity {
-                                Circle().fill(Color.accentColor).frame(width: 6, height: 6)
-                            }
-                        }
+                        .editedDot(!model.settings.colorMixer[color].isIdentity, x: 0, y: 0)
                         .frame(maxWidth: .infinity)
                         .contentShape(Rectangle())
                 }
@@ -712,18 +700,12 @@ private struct MixerControls: View {
         .padding(.vertical, 6)
         .fadesWhileSliding()
         SectionHeader(selected.name)
-        EditSlider("Hue", value: binding(\.hue), model: model, display: { v in
+        EditSlider("Hue", value: $model.settings.colorMixer[selected].hue, model: model, display: { v in
             let n = Int((v * 100).rounded())
             return n == 0 ? "0" : String(format: "%+d %@", n, (v < 0 ? selected.previous : selected.next).name.lowercased())
         })
-        EditSlider("Saturation", value: binding(\.saturation), model: model)
-        EditSlider("Luminance", value: binding(\.luminance), model: model)
-    }
-
-    private func binding(_ path: WritableKeyPath<ColorMixer.Channel, Double>) -> Binding<Double> {
-        let color = model.mixerColor
-        return Binding(get: { model.settings.colorMixer[color][keyPath: path] },
-                       set: { model.settings.colorMixer[color][keyPath: path] = $0 })
+        EditSlider("Saturation", value: $model.settings.colorMixer[selected].saturation, model: model)
+        EditSlider("Luminance", value: $model.settings.colorMixer[selected].luminance, model: model)
     }
 }
 
@@ -740,23 +722,16 @@ private struct WheelControls: View {
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             ForEach(ColorGrading.Range.allCases) { range in
-                ColorWheel(title: range.name,
-                           wheel: Binding(get: { model.settings.colorGrading[range] },
-                                          set: { model.settings.colorGrading[range] = $0 }),
-                           model: model)
+                ColorWheel(title: range.name, wheel: $model.settings.colorGrading[range], model: model)
                     .frame(maxWidth: .infinity)
             }
         }
         .padding(.top, 8)
         SectionHeader("Luminance")
         ForEach(ColorGrading.Range.allCases) { range in
-            EditSlider(range.name, value: Binding(get: { model.settings.colorGrading[range].luminance },
-                                                  set: { model.settings.colorGrading[range].luminance = $0 }),
-                       model: model)
+            EditSlider(range.name, value: $model.settings.colorGrading[range].luminance, model: model)
         }
-        EditSlider("Balance", value: Binding(get: { model.settings.colorGrading.balance },
-                                             set: { model.settings.colorGrading.balance = $0 }),
-                   model: model, display: { v in
+        EditSlider("Balance", value: $model.settings.colorGrading.balance, model: model, display: { v in
             let n = Int((v * 100).rounded())
             return n == 0 ? "0" : String(format: "%+d", n)
         })
@@ -771,16 +746,19 @@ private struct WheelArt: View {
 
     var body: some View {
         ZStack {
-            Circle().fill(AngularGradient(
-                colors: stride(from: 0.0, through: 360, by: 30).map {
-                    Color(hue: (360 - $0).truncatingRemainder(dividingBy: 360) / 360, saturation: 0.75, brightness: 0.85)
-                },
-                center: .center))
+            Circle().fill(AngularGradient(colors: Self.hues, center: .center))
             Circle().fill(RadialGradient(colors: [Color(white: 0.55), Color(white: 0.55).opacity(0)],
                                          center: .center, startRadius: 0, endRadius: radius))
             Circle().strokeBorder(Color.primary.opacity(0.35), lineWidth: 1)
         }
         .frame(width: radius * 2, height: radius * 2)
+        // One bitmap, so a drag only moves it.
+        .drawingGroup()
+    }
+
+    /// Round the wheel counter-clockwise from red (the gradient runs clockwise).
+    private static let hues: [Color] = stride(from: 0.0, through: 360, by: 30).map {
+        Color(hue: (360 - $0).truncatingRemainder(dividingBy: 360) / 360, saturation: 0.75, brightness: 0.85)
     }
 
     /// A tint's place on the wheel, in its radii from the centre (y down).
@@ -798,7 +776,7 @@ private struct WheelArt: View {
 
 /// The fixed dot over a wheel's centre: the tint it's set to.
 private struct WheelDot: View {
-    var size: CGFloat = 18
+    let size: CGFloat
 
     var body: some View {
         Circle()
@@ -834,6 +812,8 @@ private struct ColorWheel: View {
     private static let window: CGFloat = 160
     /// How near the centre, in points, the tint holds at none.
     private static let detent: CGFloat = 5
+    /// The detent in the open wheel's radii.
+    private static let detentRadii = detent / openRadius
 
     var body: some View {
         VStack(spacing: 6) {
@@ -891,7 +871,7 @@ private struct ColorWheel: View {
             .onChanged { g in
                 if start == nil {
                     // Where the finger's path puts the current tint: past the centre's hold.
-                    let d = Self.detent / Self.openRadius
+                    let d = Self.detentRadii
                     let p = WheelArt.offset(wheel), s = wheel.saturation
                     let k = s > 0.001 ? (d + s * (1 - d)) / s : 0
                     start = CGPoint(x: p.x * k, y: p.y * k)
@@ -907,7 +887,7 @@ private struct ColorWheel: View {
                 var w = wheel
                 // Held at the centre for the first few points, then from none (no jump to the
                 // detent's strength): the wheel stays put a moment, then follows.
-                let d = Self.detent / r0
+                let d = Self.detentRadii
                 if r <= d {
                     w.saturation = 0
                 } else {
@@ -916,7 +896,7 @@ private struct ColorWheel: View {
                     w.hue = a < 0 ? a + 360 : a
                 }
                 // A tick landing on the centre or reaching the rim.
-                if w.hasTint != wheel.hasTint, !w.hasTint { Haptics.tick() }
+                if wheel.hasTint, !w.hasTint { Haptics.tick() }
                 if w.saturation >= 1, wheel.saturation < 1 { Haptics.tick() }
                 wheel = w
             }
@@ -1145,13 +1125,9 @@ private struct MaskControls: View {
                         Button {
                             model.selectMask(target)
                         } label: {
+                            // A dot on masks that have adjustments.
                             Label(target.rawValue, systemImage: target.systemImage)
-                                .overlay(alignment: .topTrailing) {
-                                    // A dot on masks that have adjustments.
-                                    if model.isAdjusted(target) {
-                                        Circle().fill(Color.accentColor).frame(width: 6, height: 6).offset(x: 6, y: -4)
-                                    }
-                                }
+                                .editedDot(model.isAdjusted(target))
                         }
                         .chipStyle(selected: model.maskTarget == target)
                     }
@@ -1465,6 +1441,16 @@ extension View {
     func photoEditor(item: Binding<EditorLaunch?>, log: @escaping (String) -> Void) -> some View {
         fullScreenCover(item: item) { launch in
             EditorView(target: launch.target, name: launch.name, log: log)
+        }
+    }
+}
+
+extension View {
+    /// The accent dot at the top right that marks something with edits (a tool, a page, a mask,
+    /// a mixer colour).
+    func editedDot(_ shown: Bool, x: CGFloat = 6, y: CGFloat = -4) -> some View {
+        overlay(alignment: .topTrailing) {
+            if shown { Circle().fill(Color.accentColor).frame(width: 6, height: 6).offset(x: x, y: y) }
         }
     }
 }

@@ -372,8 +372,7 @@ final class EditorModel: ObservableObject {
     /// Whether the tool's Reset would change anything (Masks: the selected mask).
     var canReset: Bool {
         switch tool {
-        case .masks: return resettingSelectedMask(settings) != settings
-        case .color: return isAdjusted(colorPage)
+        case .masks, .color: return resettingShown(settings) != settings
         default: return adjustedTools.contains(tool)
         }
     }
@@ -393,14 +392,21 @@ final class EditorModel: ObservableObject {
     /// The tool's Reset button: its values back to a new edit's; Masks, the selected mask's only; Color, the page shown.
     func resetTool() {
         Haptics.reset()
-        if tool == .masks {
-            settings = resettingSelectedMask(settings)
-        } else if tool == .color {
-            settings = resetting(colorPage, settings)
-        } else {
-            settings.copy(tool.part, from: fresh)
-        }
+        settings = resettingShown(settings)
         if tool == .crop { syncAspect() }
+    }
+
+    /// `s` with what the tool's Reset covers as a new edit has it: the selected mask, the Color
+    /// page shown, or the whole tool.
+    private func resettingShown(_ s: EditSettings) -> EditSettings {
+        switch tool {
+        case .masks: return resettingSelectedMask(s)
+        case .color: return resetting(colorPage, s)
+        default:
+            var s = s
+            s.copy(tool.part, from: fresh)
+            return s
+        }
     }
 
     /// `s` with one Color page's values as a new edit has them.
@@ -408,7 +414,10 @@ final class EditorModel: ObservableObject {
         var s = s
         switch page {
         case .basic:
-            (s.temperature, s.tint, s.vibrance, s.saturation) = (fresh.temperature, fresh.tint, fresh.vibrance, fresh.saturation)
+            // The whole tool, then the other pages put back.
+            let (mixer, grading) = (s.colorMixer, s.colorGrading)
+            s.copy(.color, from: fresh)
+            (s.colorMixer, s.colorGrading) = (mixer, grading)
         case .mixer: s.colorMixer = fresh.colorMixer
         case .wheels: s.colorGrading = fresh.colorGrading
         }

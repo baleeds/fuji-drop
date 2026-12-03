@@ -604,8 +604,9 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// what they can. Used for the Photos adjustment data and the library's variant files alike.
     var forStorage: EditSettings {
         var s = self
-        s.version = usesColorTools ? Self.colorToolsVersion
-            : rotation != 0 || mirrored ? Self.orientationVersion : Self.orientationVersion - 1
+        // The newest feature it uses, else the oldest version this format is still read as.
+        let uses = [(Self.colorToolsVersion, usesColorTools), (Self.orientationVersion, rotation != 0 || mirrored)]
+        s.version = uses.filter(\.1).map(\.0).max() ?? Self.edgeAwareClarityVersion
         return s
     }
 

@@ -316,7 +316,7 @@ extension EditRenderer {
         if abs(s.saturation) > 0.001 {
             image = image.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1 + s.saturation])
         }
-        image = ColorTools.apply(image, mixer: s.mixer, grading: s.grading)
+        image = ColorTools.apply(image, mixer: s.colorMixer, grading: s.colorGrading)
         // Last, on the finished tones, and before straighten and crop so its size is a fraction
         // of the whole frame at every render scale.
         if s.halation > 0.001 {

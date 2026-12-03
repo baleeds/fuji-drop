@@ -4,7 +4,7 @@ import simd
 
 /// The colour mixer's eight colours, at their hues on the colour wheel (degrees: red 0, yellow 60,
 /// green 120, …), as the angle round the grey axis of sRGB-encoded values (`ColorTools`).
-public enum MixerColor: String, CaseIterable, Codable, CodingKeyRepresentable, Sendable, Identifiable {
+public enum MixerColor: String, CaseIterable, Codable, Sendable, Identifiable {
     case red, orange, yellow, green, aqua, blue, purple, magenta
 
     public var id: String { rawValue }
@@ -24,9 +24,9 @@ public enum MixerColor: String, CaseIterable, Codable, CodingKeyRepresentable, S
     }
 
     /// The colours either side round the wheel (where its Hue slider turns it: − to `previous`).
-    public var previous: MixerColor { Self.allCases[(index + 7) % 8] }
-    public var next: MixerColor { Self.allCases[(index + 1) % 8] }
-    var index: Int { Self.allCases.firstIndex(of: self)! }
+    public var previous: MixerColor { Self.allCases[(index + Self.allCases.count - 1) % Self.allCases.count] }
+    public var next: MixerColor { Self.allCases[(index + 1) % Self.allCases.count] }
+    var index: Int { Self.allCases.firstIndex(of: self) ?? 0 }
 }
 
 /// The colour mixer: each of eight colours' Hue, Saturation and Luminance, −1…1 each. A pixel
@@ -116,13 +116,7 @@ public struct ColorGrading: Codable, Equatable, Sendable {
     public enum Range: String, CaseIterable, Sendable, Identifiable {
         case shadows, midtones, highlights
         public var id: String { rawValue }
-        public var name: String {
-            switch self {
-            case .shadows: return "Shadows"
-            case .midtones: return "Midtones"
-            case .highlights: return "Highlights"
-            }
-        }
+        public var name: String { rawValue.capitalized }
     }
 
     public var shadows = Wheel()
@@ -183,31 +177,37 @@ enum ColorTools {
     static let wheelTint = 0.2
     static let wheelLuminance = 0.2
 
-    static func apply(_ image: CIImage, mixer: ColorMixer?, grading: ColorGrading?) -> CIImage {
-        let mixer = mixer.flatMap { $0.isIdentity ? nil : $0 }
-        let grading = grading.flatMap { $0.isNeutral ? nil : $0 }
-        guard mixer != nil || grading != nil, let kernel = kernel else { return image }
+    static func apply(_ image: CIImage, mixer m: ColorMixer, grading g: ColorGrading) -> CIImage {
+        let useMixer = !m.isIdentity, useGrading = !g.isNeutral
+        guard useMixer || useGrading, let kernel = kernel else { return image }
         let e = image.extent
         guard let encoded = image.matchedFromWorkingSpace(to: SRGB.extended) else { return image }
-        let m = mixer ?? ColorMixer(), g = grading ?? ColorGrading()
         func vectors(_ value: (ColorMixer.Channel) -> Double) -> [CIVector] {
             let v = MixerColor.allCases.map { CGFloat(value(m[$0])) }
             return [CIVector(x: v[0], y: v[1], z: v[2], w: v[3]), CIVector(x: v[4], y: v[5], z: v[6], w: v[7])]
         }
         func tint(_ w: ColorGrading.Wheel) -> CIVector {
-            let d = hueDirection(w.hue) * wheelTint * min(max(w.saturation, 0), 1)
+            let d = Self.tint(w)
             return CIVector(x: d.x, y: d.y, z: d.z)
         }
         let lifts = CIVector(x: g.shadows.luminance * wheelLuminance, y: g.midtones.luminance * wheelLuminance,
                              z: g.highlights.luminance * wheelLuminance)
         let arguments: [Any] = [encoded] + vectors(\.hue) + vectors(\.saturation) + vectors(\.luminance) + [
-            CIVector(x: mixer == nil ? 0 : 1, y: grading == nil ? 0 : 1),
+            CIVector(x: useMixer ? 1 : 0, y: useGrading ? 1 : 0),
             tint(g.shadows), tint(g.midtones), tint(g.highlights), lifts,
             pow(2, -min(max(g.balance, -1), 1)),
         ]
         guard let out = kernel.apply(extent: e, arguments: arguments) else { return image }
         return out.matchedToWorkingSpace(from: SRGB.extended)?.cropped(to: e) ?? image
     }
+
+    /// A wheel's tint: toward its hue, as far as its saturation, in sRGB-encoded units.
+    static func tint(_ w: ColorGrading.Wheel) -> SIMD3<Double> {
+        hueDirection(w.hue) * wheelTint * min(max(w.saturation, 0), 1)
+    }
+
+    /// The mixer colours' hues round the wheel, and 360 to close it.
+    static let centres = MixerColor.allCases.map(\.hue) + [360]
 
     /// The zero-mean RGB step that moves a value toward `degrees` on the wheel, one unit of the
     /// hexcone's chroma.
@@ -224,7 +224,6 @@ enum ColorTools {
             if hypot(x, y) > 1e-5 {
                 var h = atan2(y, x) * 180 / .pi
                 if h < 0 { h += 360 }
-                let centres = MixerColor.allCases.map(\.hue) + [360]
                 let i = (0..<8).last { h >= centres[$0] } ?? 0
                 var t = (h - centres[i]) / (centres[i + 1] - centres[i])
                 t = t * t * (3 - 2 * t)
@@ -239,25 +238,18 @@ enum ColorTools {
                 chroma *= max(1 + ds, 0)
                 let hi = c.max(), lo = c.min()
                 let s = hi > 1e-4 ? (hi - lo) / hi : 0
-                let w = smoothstep(0.05, 0.5, s)
+                let w = smoothstep(s, 0.05, 0.5)
                 c = (SIMD3(repeating: mean) + chroma) * pow(2, dl * mixerLuminanceStops * w)
             }
         }
         if !grading.isNeutral {
-            var l = min(max(c.x * 0.2126 + c.y * 0.7152 + c.z * 0.0722, 0), 1)
+            var l = min(max(SRGB.luma(c.x, c.y, c.z), 0), 1)
             l = pow(l, pow(2, -min(max(grading.balance, -1), 1)))
             let ws = (1 - l) * (1 - l), wh = l * l, wm = 1 - ws - wh
-            func offset(_ w: ColorGrading.Wheel) -> SIMD3<Double> {
-                hueDirection(w.hue) * wheelTint * min(max(w.saturation, 0), 1) + SIMD3(repeating: w.luminance * wheelLuminance)
-            }
+            func offset(_ w: ColorGrading.Wheel) -> SIMD3<Double> { tint(w) + SIMD3(repeating: w.luminance * wheelLuminance) }
             c += ws * offset(grading.shadows) + wm * offset(grading.midtones) + wh * offset(grading.highlights)
         }
         return c
-    }
-
-    private static func smoothstep(_ a: Double, _ b: Double, _ x: Double) -> Double {
-        let t = min(max((x - a) / (b - a), 0), 1)
-        return t * t * (3 - 2 * t)
     }
 
     private static let kernel: CIColorKernel? = MetalKernels.colorKernels(source, label: "Color tools")["colorTools"]
@@ -266,7 +258,7 @@ enum ColorTools {
     #include <CoreImage/CoreImage.h>
     using namespace metal;
 
-    constant float centres[9] = { 0, 30, 60, 120, 180, 240, 270, 300, 360 };
+    constant float centres[9] = { \(centres.map { "\(Float($0))" }.joined(separator: ", ")) };
 
     [[stitchable]] float4 colorTools(coreimage::sample_t p,
                                      float4 hueA, float4 hueB, float4 satA, float4 satB, float4 lumA, float4 lumB,
