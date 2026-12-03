@@ -350,3 +350,190 @@ private final class SwipeDelegate: NSObject, UIGestureRecognizerDelegate {
         true
     }
 }
+
+// MARK: - Paging
+
+/// Photos-style paging between zoomable photos: the photo follows your finger sideways, the
+/// next one slides in beside it (with a small gap), and letting go settles on whichever page
+/// is mostly showing. Zoomed in, a drag pans first and pages once the photo's edge is reached
+/// (a zoomable scroll view inside a paging one). `previous`/`next` nil: no page that way, so
+/// the drag rubber-bands.
+///
+/// Pages are identified by `ID` (include a version in it if the picture can change), and
+/// `load` delivers each page's image, possibly more than once (a quick one, then a sharp one).
+/// `onPage` reports a page change made by dragging.
+struct PhotoPager<ID: Hashable>: UIViewRepresentable {
+    let previous: ID?
+    let current: ID
+    let next: ID?
+    var maxZoom: CGFloat = 4
+    let load: @MainActor (ID, @escaping @MainActor (UIImage) -> Void) async -> Void
+    let onPage: (ID) -> Void
+
+    func makeUIView(context: Context) -> PagerView<ID> { PagerView(maxZoom: maxZoom) }
+
+    func updateUIView(_ view: PagerView<ID>, context: Context) {
+        view.onPage = onPage
+        view.load = load
+        view.show(previous: previous, current: current, next: next)
+    }
+}
+
+final class PagerView<ID: Hashable>: UIScrollView, UIScrollViewDelegate {
+    /// Black space between photos while one slides over the other.
+    private let gap: CGFloat = 20
+    private let maxZoom: CGFloat
+    /// Left to right: previous, current, next.
+    private var pages: [Page] = []
+    var onPage: ((ID) -> Void)?
+    var load: (@MainActor (ID, @escaping @MainActor (UIImage) -> Void) async -> Void)?
+
+    private final class Page {
+        let view: ZoomingScrollView
+        var id: ID?
+        var task: Task<Void, Never>?
+        init(maxZoom: CGFloat) {
+            view = ZoomingScrollView(image: UIImage(), group: nil, maxZoom: maxZoom)
+        }
+    }
+
+    init(maxZoom: CGFloat) {
+        self.maxZoom = maxZoom
+        super.init(frame: .zero)
+        delegate = self
+        showsHorizontalScrollIndicator = false
+        showsVerticalScrollIndicator = false
+        alwaysBounceHorizontal = true
+        decelerationRate = .fast
+        contentInsetAdjustmentBehavior = .never
+        backgroundColor = .black
+        pages = (0..<3).map { _ in Page(maxZoom: maxZoom) }
+        pages.forEach { addSubview($0.view) }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    private var pageWidth: CGFloat { bounds.width + gap }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        // iOS 26's back swipe from anywhere in the content would take over a sideways drag.
+        if window != nil { navigationController?.interactiveContentPopGestureRecognizer?.isEnabled = false }
+    }
+
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil { navigationController?.interactiveContentPopGestureRecognizer?.isEnabled = true }
+    }
+
+    private var navigationController: UINavigationController? {
+        var responder: UIResponder? = self
+        while let next = responder?.next {
+            if let nav = next as? UINavigationController { return nav }
+            if let vc = next as? UIViewController, let nav = vc.navigationController { return nav }
+            responder = next
+        }
+        return nil
+    }
+
+    private var laidOut: CGSize = .zero
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.size != laidOut, bounds.width > 0 else { return }
+        laidOut = bounds.size
+        layoutPages()
+    }
+
+    private func layoutPages() {
+        for (i, page) in pages.enumerated() {
+            page.view.frame = CGRect(x: CGFloat(i) * pageWidth, y: 0, width: bounds.width, height: bounds.height)
+        }
+        contentSize = CGSize(width: pageWidth * 2 + bounds.width, height: bounds.height)
+        updateInsets()
+        contentOffset = CGPoint(x: pageWidth, y: 0)
+    }
+
+    /// No page that way: hide its slot, so the drag rubber-bands at the current photo.
+    private func updateInsets() {
+        let left = pages[0].id == nil ? -pageWidth : 0
+        let right = pages[2].id == nil ? -pageWidth : 0
+        let inset = UIEdgeInsets(top: 0, left: left, bottom: 0, right: right)
+        if contentInset != inset { contentInset = inset }
+    }
+
+    /// Puts the three pages in place, reusing what's already loaded.
+    func show(previous: ID?, current: ID, next: ID?) {
+        let wanted = [previous, current, next]
+        guard wanted != pages.map(\.id) else { return }
+        // Keep pages already showing a wanted photo (after a drag, or a strip tap to a neighbour).
+        var free = pages
+        var placed: [Page?] = wanted.map { id in
+            guard let id, let i = free.firstIndex(where: { $0.id == id }) else { return nil }
+            return free.remove(at: i)
+        }
+        for i in placed.indices where placed[i] == nil { placed[i] = free.removeFirst() }
+        pages = placed.map { $0! }
+        for (page, id) in zip(pages, wanted) where page.id != id {
+            page.task?.cancel()
+            page.id = id
+            page.view.setImage(UIImage())
+            if let id { fill(page, id) }
+        }
+        // Off-screen photos go back to fit.
+        for page in [pages[0], pages[2]] where page.view.zoomScale > 1 { page.view.apply(.fit, animated: false) }
+        if bounds.width > 0 { layoutPages() }
+    }
+
+    private func fill(_ page: Page, _ id: ID) {
+        guard let load else { return }
+        page.task = Task { @MainActor [weak page] in
+            await load(id) { image in
+                guard let page, page.id == id else { return }
+                page.view.setImage(image)
+            }
+        }
+    }
+
+    // MARK: Settling
+
+    func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
+                                   targetContentOffset: UnsafeMutablePointer<CGPoint>) {
+        // A flick turns the page; otherwise whichever is mostly showing.
+        var page = (contentOffset.x / pageWidth).rounded()
+        if velocity.x > 0.3 { page = (contentOffset.x / pageWidth).rounded(.up) }
+        if velocity.x < -0.3 { page = (contentOffset.x / pageWidth).rounded(.down) }
+        let lowest: CGFloat = pages[0].id == nil ? 1 : 0, highest: CGFloat = pages[2].id == nil ? 1 : 2
+        page = min(max(page, max(lowest, 0)), min(highest, 2))
+        page = min(max(page, 0), 2)
+        // Never more than one page per drag.
+        targetContentOffset.pointee = CGPoint(x: page * pageWidth, y: 0)
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { settle() }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { settle() }
+    }
+
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { settle() }
+
+    /// Landed on a neighbour: it becomes the current page (the pages rotate, nothing reloads).
+    private func settle() {
+        let page = Int((contentOffset.x / pageWidth).rounded())
+        guard page != 1, let id = pages[page].id else { return }
+        if page == 2 {
+            pages = [pages[1], pages[2], pages[0]]
+        } else {
+            pages = [pages[2], pages[0], pages[1]]
+        }
+        // The far page is unknown until the parent says; empty it.
+        let far = page == 2 ? pages[2] : pages[0]
+        far.task?.cancel()
+        far.id = nil
+        far.view.setImage(UIImage())
+        for page in [pages[0], pages[2]] where page.view.zoomScale > 1 { page.view.apply(.fit, animated: false) }
+        layoutPages()
+        onPage?(id)
+    }
+}

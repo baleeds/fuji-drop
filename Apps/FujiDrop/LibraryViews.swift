@@ -328,9 +328,12 @@ struct LibraryViewer: View {
         VStack(spacing: 0) {
             if let shown, let keeper = library.keepers[shown] {
                 let variant = shownVariant(of: keeper)
-                LibraryPane(keeper: keeper, variant: variant, findOriginal: { findingOriginal = keeper.id }) {
-                    step($0, in: day, from: shown)
-                }
+                let i = day.firstIndex(of: shown) ?? 0
+                LibraryPane(keeper: keeper, variant: variant,
+                            previous: i > 0 ? page(day[i - 1]) : nil,
+                            next: i + 1 < day.count ? page(day[i + 1]) : nil,
+                            findOriginal: { findingOriginal = keeper.id },
+                            onPage: { current = $0 })
                 .overlay(alignment: .bottom) {
                     if !selecting { actionBar(keeper, day: day) }
                 }
@@ -511,9 +514,10 @@ struct LibraryViewer: View {
         return frames.indices.contains(i + 1) ? frames[i + 1] : (i > 0 ? frames[i - 1] : nil)
     }
 
-    private func step(_ delta: Int, in frames: [String], from shown: String) {
-        guard let i = frames.firstIndex(of: shown), frames.indices.contains(i + delta) else { return }
-        current = frames[i + delta]
+    /// A neighbour for the pager: its key and the picture it would show (its chosen variant).
+    private func page(_ key: String) -> LibraryPage? {
+        guard let keeper = library.keepers[key] else { return nil }
+        return LibraryPage(key: key, picture: shownVariant(of: keeper).map { .library($0.picture) } ?? keeper.picture)
     }
 
     private func title(_ frames: [String], shown: String?) -> String {
@@ -847,13 +851,31 @@ private struct LibraryEditRef: Identifiable {
     var id: EditTarget { target }
 }
 
-/// One kept photo, zoomable, from Photos (with any edit) or the library's preview.
+/// A keeper's page in the viewer's pager.
+struct LibraryPage {
+    let key: String
+    let picture: KeeperPicture
+
+    /// Identifies the picture as it is now, so a changed preview loads again.
+    var id: PageID { PageID(key: key, version: picture.versionKey) }
+
+    struct PageID: Hashable {
+        let key: String
+        let version: String
+    }
+}
+
+/// One kept photo, zoomable, from Photos (with any edit) or the library's preview, in a pager
+/// that drags sideways to the day's previous and next keepers.
 private struct LibraryPane: View {
     let keeper: LibraryModel.Keeper
     /// The library variant shown (nil: from Photos).
     let variant: LibraryModel.VariantInfo?
+    let previous: LibraryPage?
+    let next: LibraryPage?
     let findOriginal: () -> Void
-    let step: (Int) -> Void
+    /// Dragged to another keeper.
+    let onPage: (String) -> Void
 
     private var picture: KeeperPicture { variant.map { .library($0.picture) } ?? keeper.picture }
     private var isEdited: Bool { variant?.isEdited ?? keeper.isEdited }
@@ -870,17 +892,24 @@ private struct LibraryPane: View {
 
     /// One variant: its status dot sits here (with several, the strip has them).
     private var soleState: ExportState? { keeper.variants.count == 1 ? variant?.state : nil }
-    @State private var image: UIImage?
-    @State private var group = ZoomGroup()
 
     var body: some View {
-        ZStack {
-            Color.black
-            if let image {
-                ZoomableImage(image: image, group: group, maxZoom: 4, onSwipe: step)
-            }
-        }
-        .clipped()
+        let current = LibraryPage(key: keeper.id, picture: picture)
+        let pictures = Dictionary([previous, current, next].compactMap { $0 }.map { ($0.id, $0.picture) },
+                                  uniquingKeysWith: { a, _ in a })
+        PhotoPager(previous: previous?.id, current: current.id, next: next?.id, maxZoom: 4,
+                   load: { id, deliver in
+                       guard let picture = pictures[id] else { return }
+                       switch picture {
+                       case .photos(let asset):
+                           // 4× zoom on a phone screen wants about 4000 px.
+                           await AssetImageLoader.load(asset, pixels: 4096, contentMode: .aspectFit) { deliver($0) }
+                       case .library(let picture):
+                           // The preview is ~1920 px; full resolution comes with the editor.
+                           if let image = await LibraryImageLoader.load(picture, pixels: 4096) { deliver(image) }
+                       }
+                   },
+                   onPage: { onPage($0.key) })
         // At the top: the bottom has the actions.
         .overlay(alignment: .topLeading) {
             let state = soleState ?? .never
@@ -909,17 +938,6 @@ private struct LibraryPane: View {
                 }
             }
             .padding(10)
-        }
-        // Keeps showing the previous photo until the next one arrives, so the zoomable view carries over.
-        .task(id: picture.versionKey) {
-            switch picture {
-            case .photos(let asset):
-                // 4× zoom on a phone screen wants about 4000 px.
-                await AssetImageLoader.load(asset, pixels: 4096, contentMode: .aspectFit) { image = $0 }
-            case .library(let picture):
-                // The preview is ~1920 px; full resolution comes with the editor.
-                if let loaded = await LibraryImageLoader.load(picture, pixels: 4096) { image = loaded }
-            }
         }
     }
 }

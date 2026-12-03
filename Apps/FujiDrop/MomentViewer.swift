@@ -212,35 +212,36 @@ struct MomentViewer: View {
             loadsRAW: comparing,
             barClearance: clearsBar ? PhotoActionBar<EmptyView>.height : 0,
             swap: swap,
-            step: comparing ? nil : { step($0) }
+            paging: comparing ? nil : paging(from: id)
         )
     }
 
-    /// Moves to the next (+1) or previous (-1) frame after a swipe; past the moment's end, to
-    /// the first (or last) frame of the day's next (or previous) moment on the card.
-    private func step(_ delta: Int) {
-        let frames = model.onCard(model.liveMoment(momentIDs))
-        let shown = current.flatMap { frames.contains($0) ? $0 : nil } ?? model.hero(of: frames)
-        guard let i = frames.firstIndex(of: shown) else { return }
-        if frames.indices.contains(i + delta) {
-            current = frames[i + delta]
-            return
-        }
-        let moments = model.moments
-        guard var m = moments.firstIndex(where: { $0.contains(shown) }) else { return }
-        m += delta
-        while moments.indices.contains(m) {
-            let next = model.onCard(moments[m])
-            if let frame = delta > 0 ? next.first : next.last {
+    /// The pager's neighbours of `shown`: the moment's other frames, then past its ends the
+    /// first (or last) frame of the day's next (or previous) moment on the card.
+    private func paging(from shown: String) -> ViewerPane.Paging {
+        ViewerPane.Paging(previous: neighbour(of: shown, -1), next: neighbour(of: shown, 1)) { id in
+            let frames = model.onCard(model.liveMoment(momentIDs))
+            if !frames.contains(id) {
                 challenger = nil
-                momentAnchor = frame
-                current = frame
-                return
+                momentAnchor = id
             }
-            m += delta
+            current = id
         }
     }
 
+    private func neighbour(of shown: String, _ delta: Int) -> String? {
+        let frames = model.onCard(model.liveMoment(momentIDs))
+        if let i = frames.firstIndex(of: shown), frames.indices.contains(i + delta) { return frames[i + delta] }
+        let moments = model.moments
+        guard var m = moments.firstIndex(where: { $0.contains(shown) }) else { return nil }
+        m += delta
+        while moments.indices.contains(m) {
+            let next = model.onCard(moments[m])
+            if let frame = delta > 0 ? next.first : next.last { return frame }
+            m += delta
+        }
+        return nil
+    }
 
     private func title(_ ids: [String], shown: String, other: String?) -> String {
         let time = model.timeLabel(of: ids)
@@ -283,8 +284,14 @@ private struct ViewerPane: View {
     var barClearance: CGFloat = 0
     /// Makes this pane the first one (compare's second pane only).
     let swap: (() -> Void)?
-    /// Swipe to the next/previous frame (single view only).
-    let step: ((Int) -> Void)?
+    /// Dragging sideways to the neighbouring frames (single view only; nil in compare).
+    let paging: Paging?
+
+    struct Paging {
+        let previous: String?
+        let next: String?
+        let onPage: (String) -> Void
+    }
     @State private var image: UIImage?
     @State private var full: FullState = .loading
 
@@ -304,8 +311,19 @@ private struct ViewerPane: View {
     private var photo: some View {
         ZStack {
             Color.black
-            if let image {
-                ZoomableImage(image: image, group: group, maxZoom: maxZoom, onSwipe: step)
+            if let paging, let shot {
+                PhotoPager(previous: paging.previous, current: shot.id, next: paging.next, maxZoom: maxZoom,
+                           load: { [model] id, deliver in
+                               guard let shot = model.shots[id] else { return }
+                               if let thumbnail = shot.thumbnailImage { deliver(thumbnail) }
+                               if let url = shot.previewURL,
+                                  let preview = await PreviewImageLoader.shared.load(url: url, maxPixelSize: 1920) {
+                                   deliver(preview)
+                               }
+                           },
+                           onPage: paging.onPage)
+            } else if let image {
+                ZoomableImage(image: image, group: group, maxZoom: maxZoom)
             } else if let thumbnail = shot?.thumbnailImage {
                 Image(uiImage: thumbnail).resizable().scaledToFit()
             }
