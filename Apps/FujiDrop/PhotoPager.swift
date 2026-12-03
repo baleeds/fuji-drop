@@ -194,16 +194,26 @@ private struct PagerCollection<ID: Hashable>: UIViewRepresentable {
 
         private var pageWidth: CGFloat { max((view?.bounds.width ?? 1), 1) }
 
-        /// A new size (rotation, first layout): keep the same page in place.
+        /// A new size (first layout, rotation, the page area growing or shrinking): keep the
+        /// page that's on screen in place. Mid-drag or mid-glide, only the layout changes, so
+        /// the scroll carries on to its page.
         private func resized() {
             guard let view, view.bounds.size != lastSize, view.bounds.width > 0 else { return }
+            let oldWidth = lastSize.width
             lastSize = view.bounds.size
             view.collectionViewLayout.invalidateLayout()
+            guard !view.isTracking, !view.isDecelerating, !jumping else { return }
             view.layoutIfNeeded()
-            if let current = parent?.current, let index = parent?.pages.firstIndex(of: current) {
-                view.contentOffset = CGPoint(x: CGFloat(index) * pageWidth, y: 0)
+            let index: Int
+            if oldWidth > 0 {
+                index = Int((view.contentOffset.x / oldWidth).rounded())
+            } else if let current = parent?.current, let i = parent?.pages.firstIndex(of: current) {
+                index = i
                 reported = current
+            } else {
+                index = 0
             }
+            view.contentOffset = CGPoint(x: CGFloat(index) * pageWidth, y: 0)
             publishOffset()
         }
 

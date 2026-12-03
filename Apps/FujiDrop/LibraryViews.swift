@@ -707,12 +707,15 @@ private struct DayStrip: View {
     let makeMain: (LibraryModel.VariantInfo) -> Void
     let delete: (LibraryModel.VariantInfo) -> Void
 
+    /// Tall enough for an opened variant group (thumbnail, name, padding) with a margin.
+    static var height: CGFloat { 96 }
+
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 12) {
+                LazyHStack(alignment: .center, spacing: 12) {
                     ForEach(moments, id: \.first) { moment in
-                        HStack(alignment: .top, spacing: 3) {
+                        HStack(alignment: .center, spacing: 3) {
                             ForEach(moment, id: \.self) { id in
                                 let variants = library.keepers[id]?.variants ?? []
                                 Group {
@@ -728,9 +731,10 @@ private struct DayStrip: View {
                     }
                 }
                 .padding(.horizontal, 12)
-                .padding(.vertical, 10)
             }
-            .fixedSize(horizontal: false, vertical: true)
+            // One height whether or not the photo shown opens into its variants, so the photo
+            // above doesn't resize as you page past one that does.
+            .frame(height: Self.height)
             .onAppear { proxy.scrollTo(current, anchor: .center) }
             .onChange(of: current) { withAnimation { proxy.scrollTo(current, anchor: .center) } }
         }

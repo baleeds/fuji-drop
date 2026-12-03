@@ -74,9 +74,11 @@ struct MomentViewer: View {
                 }
             }
             .overlay(alignment: .bottom) { actionBar(ids, shown: shown, other: other, ranking: ranking) }
-            if ids.count > 1 {
+            // Shown for one-frame moments too while there's more of the day to page through, so
+            // the photo doesn't resize as you page into one.
+            if ids.count > 1 || pages.count > 1 {
                 let select = { (id: String) in self.select(id, shown: shown, comparing: other != nil) }
-                if showFaces {
+                if showFaces, ids.count > 1 {
                     FacesPanel(model: model, ids: ids, current: shown, challenger: other,
                                suggested: ranking?.suggested, select: select)
                 } else {
