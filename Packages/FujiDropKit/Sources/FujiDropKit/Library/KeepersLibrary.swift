@@ -1,5 +1,6 @@
 import Foundation
 import os
+import Synchronization
 
 /// One variant of one keeper.
 public struct VariantRef: Hashable, Sendable {
@@ -122,6 +123,9 @@ public actor KeepersLibrary {
     /// Keepers whose shared preview this device should write: only the device that changed
     /// the main variant writes it.
     public private(set) var sharedPreviewsDue: Set<String> = []
+    /// Keepers open in the editor, counted (`markEditing`). Locked, so the editor marks one as
+    /// it opens and closes, in that order.
+    private nonisolated let editing = Mutex<[String: Int]>([:])
     /// The last error writing to the store (the outbox keeps the write).
     public private(set) var lastWriteError: Error?
 
@@ -564,7 +568,8 @@ public actor KeepersLibrary {
     /// original has reached the store (or was kept here), and the variant wasn't just changed
     /// on another device, which sends its own preview with the change.
     public func shouldRenderFromOriginal(_ ref: VariantRef) -> Bool {
-        guard let entry = entries[ref.key], entry.originalSeen, let variant = entry.variants[ref.id] else { return false }
+        guard !isEditing(ref.key), let entry = entries[ref.key], entry.originalSeen,
+              let variant = entry.variants[ref.id] else { return false }
         return variant.modified.device == device || now().timeIntervalSince(variant.modified.date) >= Self.previewWait
     }
 
@@ -576,6 +581,25 @@ public actor KeepersLibrary {
             return (ref, variant)
         }
     }
+
+    /// The editor opened the keeper: until the mark is released, none of its previews render
+    /// from the original. Autosave changes the recipe every few seconds, each render decodes the
+    /// whole RAW beside the editor's own, and the editor stores the picture on screen when it
+    /// closes; anything still due then renders at the next sync.
+    public nonisolated func markEditing(_ key: String) -> EditingMark {
+        editing.withLock { $0[key, default: 0] += 1 }
+        return EditingMark(library: self, key: key)
+    }
+
+    /// A keeper open in the editor (`markEditing`), until this is released.
+    public final class EditingMark: Sendable {
+        let library: KeepersLibrary
+        let key: String
+        init(library: KeepersLibrary, key: String) { (self.library, self.key) = (library, key) }
+        deinit { library.editing.withLock { if let n = $0[key] { $0[key] = n > 1 ? n - 1 : nil } } }
+    }
+
+    public nonisolated func isEditing(_ key: String) -> Bool { editing.withLock { $0[key] != nil } }
 
     /// How long another device's change waits for its preview before this device makes one.
     static let previewWait: TimeInterval = 10 * 60
@@ -634,6 +658,9 @@ public actor KeepersLibrary {
             }
             // Sent by the device that made the change: no need for the original.
             if await fetchVariantPreview(ref) { continue }
+            // Not from the original while the editor has it open (checked for each: it may open
+            // while an earlier one renders).
+            if isEditing(ref.key) { continue }
             let original = await originalStatus(of: ref.key) == .missing ? nil : await originalURL(of: ref.key)
             // The original is here: fill in camera details if the record has none.
             if let original { await recordCamera(of: ref.key, from: original) }

@@ -124,6 +124,8 @@ final class AppLibrary: ObservableObject {
     /// Originals kept here that the store doesn't have yet.
     @Published private(set) var originalsWaiting = 0
     private var renderingPreviews = false
+    /// Asked for while one ran (the editor closed): runs again after it.
+    private var renderPreviewsAgain = false
     /// Previews that couldn't be made from an original that is here (a damaged file): not
     /// tried again until Keepers restarts or the recipe changes.
     private var failedRenders = Set<String>()
@@ -131,6 +133,7 @@ final class AppLibrary: ObservableObject {
         "\(ref.key)/\(ref.id)/\(variant.settingsHash)"
     }
     private var fetchingPreviews = false
+    private var fetchPreviewsAgain = false
     /// A new store problem being checked again before the banner shows it.
     private var confirmingProblem: Task<Void, Never>?
     /// How often to look for other devices' changes while Keepers is open (Google Drive only:
@@ -464,7 +467,7 @@ final class AppLibrary: ObservableObject {
     /// reinstall, keeps from another device), newest first, a few at once, refreshing the
     /// Library as they arrive.
     private func fetchMissingPreviews(_ library: KeepersLibrary) {
-        guard !fetchingPreviews else { return }
+        guard !fetchingPreviews else { fetchPreviewsAgain = true; return }
         fetchingPreviews = true
         Task {
             // Previews this iPhone has but the store never got (a lost send): send them.
@@ -483,7 +486,7 @@ final class AppLibrary: ObservableObject {
             // just made (its preview comes with it); never again this run for one that failed.
             let renderable = await library.renderableFromOriginal(refs).filter { !failedRenders.contains(Self.renderSlot($0.ref, $0.variant)) }
             render: for (key, group) in Dictionary(grouping: renderable, by: \.ref.key) {
-                guard self.library === library, let item = await library.item(key) else { continue }
+                guard self.library === library, !library.isEditing(key), let item = await library.item(key) else { continue }
                 let original: URL
                 do {
                     original = try await originalFile(for: key, asked: false)
@@ -493,15 +496,23 @@ final class AppLibrary: ObservableObject {
                     continue
                 }
                 for (ref, variant) in group {
+                    // The editor may have opened it since (`markEditing`).
+                    if library.isEditing(key) { break }
                     guard let data = try? await AppPreviewRenderer().preview(of: variant, item: item, original: original) else {
                         failedRenders.insert(Self.renderSlot(ref, variant))
                         continue
                     }
+                    // Changed while rendering (the editor opened it, or a sync): it's still due.
+                    guard await library.variant(ref.id, of: key) == variant else { continue }
                     try? await library.storePreview(data, for: ref, version: variant.settingsHash)
                 }
                 revision += 1
             }
             fetchingPreviews = false
+            if fetchPreviewsAgain {
+                fetchPreviewsAgain = false
+                fetchMissingPreviews(library)
+            }
         }
     }
 
@@ -527,7 +538,7 @@ final class AppLibrary: ObservableObject {
     /// Renders previews for variants other devices changed, one at a time in the background,
     /// from the original when it's on this iPhone (else they wait, showing the old preview).
     private func renderDuePreviews(_ library: KeepersLibrary) {
-        guard !renderingPreviews else { return }
+        guard !renderingPreviews else { renderPreviewsAgain = true; return }
         renderingPreviews = true
         Task {
             if await !library.previewsDue.isEmpty {
@@ -535,7 +546,19 @@ final class AppLibrary: ObservableObject {
                 revision += 1
             }
             renderingPreviews = false
+            if renderPreviewsAgain {
+                renderPreviewsAgain = false
+                renderDuePreviews(library)
+            }
         }
+    }
+
+    /// The editor closed: the keeper's previews it held back (`KeepersLibrary.markEditing`)
+    /// render now rather than at the next sync.
+    func editorClosed() {
+        guard let library else { return }
+        fetchMissingPreviews(library)
+        renderDuePreviews(library)
     }
 
     // MARK: Originals

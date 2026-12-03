@@ -553,6 +553,32 @@ final class KeepersLibraryTests: XCTestCase {
         XCTAssertTrue(macOwed.isEmpty)
     }
 
+    func testNoPreviewsRenderWhileTheKeeperIsOpenInTheEditor() async throws {
+        let phone = try device("iPhone")
+        let request = try keepRequest(1)
+        let item = try await phone.library.keep(request)
+        let ref = VariantRef(key: request.key, id: item.mainVariant)
+
+        // Reopened before the last close finished: two marks.
+        var marks = [phone.library.markEditing(request.key), phone.library.markEditing(request.key)]
+        var edit = EditSettings()
+        edit.exposure = 0.4
+        try await phone.library.updateVariant(item.mainVariant, of: request.key, settings: edit)
+        await phone.library.renderDuePreviews(with: StubRenderer())
+        let open = await phone.library.previewsDue
+        XCTAssertEqual(open, [ref], "the editor stores its own preview on close")
+        let recover = await phone.library.shouldRenderFromOriginal(ref)
+        XCTAssertFalse(recover)
+
+        marks.removeFirst()
+        XCTAssertTrue(phone.library.isEditing(request.key), "still open once more")
+        marks.removeAll()
+        XCTAssertFalse(phone.library.isEditing(request.key))
+        await phone.library.renderDuePreviews(with: StubRenderer())
+        let closed = await phone.library.previewsDue
+        XCTAssertTrue(closed.isEmpty, "closed without storing one: rendered at the next sync")
+    }
+
     // MARK: Scale
 
     func testReconcileTwoThousandKeepers() async throws {

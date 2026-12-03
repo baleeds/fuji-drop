@@ -258,6 +258,7 @@ final class EditorModel: ObservableObject {
         folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("Editor", isDirectory: true)
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        if case .library(let key, _) = target { editingMark = AppLibrary.shared.library?.markEditing(key) }
     }
 
     deinit {
@@ -1079,9 +1080,19 @@ final class EditorModel: ObservableObject {
         }
     }
 
+    /// The keeper marked open in the library while this editor is (`KeepersLibrary.markEditing`).
+    private var editingMark: KeepersLibrary.EditingMark?
+
     /// Closing: saves any change still waiting, and stores the picture on screen as the
-    /// variant's preview, so the Library shows the edit at once.
+    /// variant's preview, so the Library shows the edit at once. Then the keeper's previews can
+    /// render in the background again.
     func finish() async {
+        defer {
+            if editingMark != nil {
+                editingMark = nil
+                AppLibrary.shared.editorClosed()
+            }
+        }
         autosaveTask?.cancel()
         guard autosaves, !readOnly, case .library(let key, _) = target, let id = libraryVariant,
               let library = AppLibrary.shared.library else { return }
