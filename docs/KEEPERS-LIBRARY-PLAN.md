@@ -572,15 +572,18 @@ Dec 2 findings: they're what moved the plan to direct stores). Spike 8 runs from
 
 ## Open questions for the owner
 
-- Delete: is the store's own trash enough (Drive has one; CloudKit doesn't), or do we want a
-  Keepers "Recently deleted"?
-- Re-export to Photos: should the default be **Add as new** or **Replace**?
-- Local folder: organised by year/day (proposed) or flat? (Google Drive's `Originals/` is flat;
-  Keepers finds files by ID, and the owner browses in the app.)
 - Keep the camera's in-camera JPEG as well? (Today's saves render their own JPEG from the RAF.
-  The plan keeps only the RAW and regenerates everything else.)
-- Merges: keep only the merged DNG (proposed), or also the source frames?
-- Should in-progress picks sync between devices, or only what's kept (proposed)?
+  The plan keeps only the RAW and regenerates everything else. Nothing in Keepers reads a
+  separate camera JPEG: import previews come from the JPEG embedded in each RAF, Library
+  previews are Keepers' own renders.)
+
+### Answered by the owner (Dec 3)
+
+- **Delete:** the store's own trash is enough (Drive has one); no Keepers "Recently deleted".
+- **Re-export to Photos:** Add as new by default.
+- **Local folder:** organised by year/day, as proposed.
+- **Merges:** keep only the merged DNG, not the source frames.
+- **Picks in progress:** stay on each device; only what's kept is shared.
 
 ### Decided while building the engine (to confirm)
 
