@@ -541,7 +541,7 @@ private struct MigrationBanner: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
-            .background(Color(white: 0.12), in: RoundedRectangle(cornerRadius: 14))
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
             .padding(.horizontal, 8)
             .padding(.top, 8)
         }
