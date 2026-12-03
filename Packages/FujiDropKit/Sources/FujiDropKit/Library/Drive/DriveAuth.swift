@@ -83,6 +83,9 @@ public actor DriveAuth: DriveTokenProvider {
     private var tokens: DriveTokens?
     private var pending: (verifier: String, state: String)?
     private var refreshing: Task<DriveTokens, Error>?
+    /// Moves on at each sign-in and sign-out, so a refresh started before one can't put
+    /// tokens back (or take new ones away) when it finishes after it.
+    private var generation = 0
 
     public init(clientID: String, scopes: [String] = [DriveAuth.driveFileScope], storage: DriveTokenStorage,
                 transport: DriveTransport = URLSessionDriveTransport(), now: @escaping @Sendable () -> Date = { Date() }) {
@@ -136,12 +139,15 @@ public actor DriveAuth: DriveTokenProvider {
         ])
         guard let refresh = body["refresh_token"] as? String else { throw DriveError.signInFailed("no refresh token") }
         self.pending = nil
+        generation += 1
+        refreshing = nil
         set(DriveTokens(refreshToken: refresh, accessToken: body["access_token"] as? String,
                         expiry: now().addingTimeInterval((body["expires_in"] as? Double) ?? 3600)))
     }
 
     /// Forgets the tokens. The library's files stay in Drive.
     public func signOut() {
+        generation += 1
         refreshing?.cancel()
         refreshing = nil
         set(nil)
@@ -152,9 +158,10 @@ public actor DriveAuth: DriveTokenProvider {
     public func accessToken() async throws -> String {
         guard let current = tokens else { throw DriveError.signedOut }
         if let token = current.accessToken, let expiry = current.expiry, expiry.timeIntervalSince(now()) > 60 { return token }
-        let task = refreshing ?? Task { try await self.refresh(current.refreshToken) }
+        let generation = self.generation
+        let task = refreshing ?? Task { try await self.refresh(current.refreshToken, generation: generation) }
         refreshing = task
-        defer { refreshing = nil }
+        defer { if refreshing == task { refreshing = nil } }
         let fresh = try await task.value
         return fresh.accessToken ?? ""
     }
@@ -164,15 +171,17 @@ public actor DriveAuth: DriveTokenProvider {
         tokens?.expiry = nil
     }
 
-    private func refresh(_ refreshToken: String) async throws -> DriveTokens {
+    private func refresh(_ refreshToken: String, generation: Int) async throws -> DriveTokens {
         let body: [String: Any]
         do {
             body = try await tokenRequest(["refresh_token": refreshToken, "client_id": clientID, "grant_type": "refresh_token"])
         } catch DriveError.http(let status, let reason, _) where status == 400 || status == 401 {
             // invalid_grant: revoked, or the 7-day limit of an OAuth app in "testing".
-            if reason == "invalid_grant" || status == 401 { set(nil) }
+            if reason == "invalid_grant" || status == 401, generation == self.generation { set(nil) }
             throw DriveError.signedOut
         }
+        // Signed out (or in again) meanwhile: this refresh belongs to the old sign-in.
+        guard generation == self.generation else { throw DriveError.signedOut }
         guard let access = body["access_token"] as? String else { throw DriveError.malformed("no access token") }
         let fresh = DriveTokens(refreshToken: body["refresh_token"] as? String ?? refreshToken, accessToken: access,
                                 expiry: now().addingTimeInterval((body["expires_in"] as? Double) ?? 3600))

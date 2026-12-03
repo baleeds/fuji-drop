@@ -34,6 +34,26 @@ final class BackgroundUploads: NSObject, URLSessionDataDelegate, @unchecked Send
     /// Reconnects to transfers started before this launch (call at launch).
     func wake() { _ = session }
 
+    /// At launch: removes upload bodies no transfer uses any more (one whose transfer ended
+    /// while Keepers wasn't running, or a hand-over cut short).
+    func removeOrphanedBodies() {
+        Task {
+            let tasks = await session.allTasks
+            let live = Set(tasks.compactMap(\.taskDescription).map {
+                DriveStore.backgroundBodyURL(for: $0, in: AppLibrary.driveCacheURL).standardizedFileURL
+            })
+            let folder = DriveStore.backgroundBodyURL(for: "", in: AppLibrary.driveCacheURL).deletingLastPathComponent()
+            let recent = Date().addingTimeInterval(-60)
+            for url in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+            where !live.contains(url.standardizedFileURL) {
+                // One written just now may be a hand-over about to start its transfer.
+                let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+                if let modified, modified > recent { continue }
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+    }
+
     /// Leaving the foreground: hands every unfinished upload to the background session.
     /// Returns how many were handed over.
     @discardableResult
@@ -67,11 +87,13 @@ final class BackgroundUploads: NSObject, URLSessionDataDelegate, @unchecked Send
     // MARK: URLSessionDataDelegate
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        // Its body: remembered from this launch, or found by the upload's id after a relaunch.
         let body = lock.withLock { bodies.removeValue(forKey: task.taskIdentifier) }
+            ?? task.taskDescription.map { DriveStore.backgroundBodyURL(for: $0, in: AppLibrary.driveCacheURL) }
         if let body { try? FileManager.default.removeItem(at: body) }
         let status = (task.response as? HTTPURLResponse)?.statusCode
         if let error = error as? URLError, error.code == .cancelled { return }
-        Self.log.notice("Background upload \(task.taskDescription ?? "?", privacy: .public) ended: HTTP \(status.map(String.init) ?? "-", privacy: .public) \(error?.localizedDescription ?? "", privacy: .public)")
+        Self.log.notice("Background upload \(task.taskDescription ?? "?", privacy: .public) ended: HTTP \(status.map(String.init) ?? "-", privacy: .public) \(error.map(DriveStore.describe) ?? "", privacy: .public)")
         // Finished (or failed): the store asks Google what it has and records or continues.
         Task { @MainActor in await AppLibrary.shared.backgroundUploadEnded() }
     }
@@ -94,6 +116,7 @@ final class KeepersAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         BackgroundUploads.shared.wake()
+        BackgroundUploads.shared.removeOrphanedBodies()
         return true
     }
 

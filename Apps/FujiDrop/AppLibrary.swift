@@ -45,6 +45,9 @@ final class AppLibrary: ObservableObject {
     private var driveStore: DriveStore?
     private var syncing = false
     private var poller: Task<Void, Never>?
+    /// Leaving and coming back, one after the other: a hand-over to the background finishes
+    /// before the take-back that follows it starts.
+    private var lifecycle: Task<Void, Never>?
     /// When the last sync finished.
     @Published private(set) var lastSync: Date?
     /// How often to look for other devices' changes while Keepers is open (Google Drive only:
@@ -107,8 +110,8 @@ final class AppLibrary: ObservableObject {
         revision += 1
     }
 
-    private func close() {
-        if let library { Task { try? await library.save() } }
+    private func close(saving: Bool = true) {
+        if saving, let library { Task { try? await library.save() } }
         library = nil
         driveStore = nil
         openError = nil
@@ -160,7 +163,14 @@ final class AppLibrary: ObservableObject {
             }
             library = try KeepersLibrary(store: store, catalogDirectory: catalog, device: device)
             openError = nil
-            Task { await sync() }
+            // Opened in the background (iOS woke Keepers for a finished upload): iOS's
+            // transfers carry the uploads, so the store's own stay stopped.
+            let background = UIApplication.shared.applicationState == .background
+            let drive = driveStore
+            Task {
+                if background, let drive { await drive.pauseUploads() }
+                await sync()
+            }
         } catch {
             openError = error.localizedDescription
         }
@@ -182,11 +192,34 @@ final class AppLibrary: ObservableObject {
         }
     }
 
+    /// Signs out and forgets this account's library on the iPhone (catalog, sync state,
+    /// downloaded originals), so another account starts clean. Uploads stop. Originals kept
+    /// here and not yet in Drive stay in the catalog's Staging folder.
     func signOutOfGoogle() async {
+        stopPolling()
+        if let driveStore {
+            await driveStore.pauseUploads()
+            await driveStore.waitForUploads()
+        }
+        await BackgroundUploads.shared.takeBack()
         await driveAuth?.signOut()
         driveSignedIn = false
-        if storeKind == .drive { close() }
+        driveStatus = nil
+        if storeKind == .drive { close(saving: false) }
+        Self.forgetDriveLibrary()
+        UserDefaults.standard.removeObject(forKey: "library.migrated.\(StoreKind.drive.rawValue)")
         revision += 1
+    }
+
+    /// Removes the Google Drive library's local state, except staged originals.
+    nonisolated static func forgetDriveLibrary() {
+        let fm = FileManager.default
+        let catalog = catalogURL(.drive)
+        for url in (try? fm.contentsOfDirectory(at: catalog, includingPropertiesForKeys: nil)) ?? []
+        where url.lastPathComponent != "Staging" {
+            try? fm.removeItem(at: url)
+        }
+        try? fm.removeItem(at: driveCacheURL)
     }
 
     // MARK: Syncing
@@ -265,9 +298,9 @@ final class AppLibrary: ObservableObject {
         let app = UIApplication.shared
         var id = UIBackgroundTaskIdentifier.invalid
         id = app.beginBackgroundTask(withName: "Keepers library") { app.endBackgroundTask(id) }
-        Task {
-            if let driveStore { await BackgroundUploads.shared.handOver(from: driveStore) }
-            await save()
+        inOrder {
+            if let driveStore = self.driveStore { await BackgroundUploads.shared.handOver(from: driveStore) }
+            await self.save()
             app.endBackgroundTask(id)
         }
     }
@@ -275,9 +308,18 @@ final class AppLibrary: ObservableObject {
     /// Back in front: take uploads back from the background (the store's own are faster),
     /// then sync now and every minute.
     func enterForeground() {
-        Task {
+        inOrder {
             await BackgroundUploads.shared.takeBack()
-            startPolling()
+            self.startPolling()
+        }
+    }
+
+    /// Runs `work` after whatever leaving or coming back is still under way.
+    private func inOrder(_ work: @escaping @MainActor () async -> Void) {
+        let previous = lifecycle
+        lifecycle = Task {
+            await previous?.value
+            await work()
         }
     }
 

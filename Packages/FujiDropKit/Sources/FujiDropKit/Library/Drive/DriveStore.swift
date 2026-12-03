@@ -114,6 +114,8 @@ public actor DriveStore: LibraryStore {
     private var claims: [String: String] = [:]
     private var pump: Task<Void, Never>?
     private var uploadsPaused = false
+    /// Downloads of originals under way, one per original (key/fileName).
+    private var downloads: [String: Task<URL, Error>] = [:]
     /// Finding or making the folders, shared by everything that needs them at once.
     private var folderSetup: Task<Void, Error>?
 
@@ -400,6 +402,13 @@ public actor DriveStore: LibraryStore {
         return .new(name: name)
     }
 
+    /// An error for the log: a network error by its code only (its description can carry the
+    /// request's URL, which for an upload holds the session).
+    public static func describe(_ error: Error) -> String {
+        if let error = error as? URLError { return "URLError \(error.code.rawValue)" }
+        return String(describing: error)
+    }
+
     static func isOffline(_ error: Error) -> Bool {
         if error is URLError { return true }
         if case DriveError.http(let status, let reason, _) = error { return DriveClient.isRetryable(status, reason: reason) }
@@ -448,7 +457,7 @@ public actor DriveStore: LibraryStore {
             throw error
         } catch {
             lastSyncError = error
-            Self.log.error("Drive unavailable: \(String(describing: error), privacy: .public)")
+            Self.log.error("Drive unavailable: \(Self.describe(error), privacy: .public)")
             throw LibraryError.folderUnavailable
         }
     }
@@ -844,6 +853,17 @@ public actor DriveStore: LibraryStore {
     /// download cut short continues from what arrived.
     public func downloadOriginal(named fileName: String, of item: KeeperItem,
                                  progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> URL {
+        // Asked twice at once (the viewer and an export, say): one download, both wait for it.
+        let slot = Self.slot(item.key, fileName)
+        if let running = downloads[slot] { return try await running.value }
+        let task = Task { try await self.fetchOriginal(named: fileName, of: item, progress: progress) }
+        downloads[slot] = task
+        defer { downloads[slot] = nil }
+        return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+    }
+
+    private func fetchOriginal(named fileName: String, of item: KeeperItem,
+                               progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         let destination = cachedOriginalURL(item.key, fileName)
         let fm = FileManager.default
         if fm.fileExists(atPath: destination.path) { return destination }
@@ -940,6 +960,13 @@ public actor DriveStore: LibraryStore {
         return pendingUploads()
     }
 
+    /// Stops foreground uploads without asking Google anything (Keepers launched in the
+    /// background, where iOS's transfers carry them, or signing out).
+    public func pauseUploads() {
+        uploadsPaused = true
+        pump?.cancel()
+    }
+
     /// Foreground uploads again (back in the foreground, or a background transfer finished):
     /// each asks Google what arrived and sends the rest.
     public func resumeUploads() {
@@ -952,7 +979,8 @@ public actor DriveStore: LibraryStore {
     /// come from a file). Nil when Google turns out to have it all already. When the transfer
     /// ends, call `resumeUploads()`: it asks Google and finishes or continues.
     public func backgroundTransfer(for id: String) async throws -> (request: URLRequest, body: URL)? {
-        guard var pending = uploads[id] else { return nil }
+        // Only while the store's own uploads are stopped: both at once would send the same bytes.
+        guard uploadsPaused, var pending = uploads[id] else { return nil }
         if pending.sessionURI == nil {
             try await ensureFolders()
             pending.sessionURI = try await client.startUpload(pending.fileName, parent: state.originals!,
@@ -966,13 +994,40 @@ public actor DriveStore: LibraryStore {
             pending = updated
             guard pending.sessionURI != nil else { return try await backgroundTransfer(for: id) }
         }
-        let body = cacheDirectory.appendingPathComponent("Uploads").appendingPathComponent("\(LibraryCoding.digest(id)).part")
+        guard uploadsPaused else { return nil }
+        let body = Self.backgroundBodyURL(for: id, in: cacheDirectory)
         try FileManager.default.createDirectory(at: body.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let handle = try FileHandle(forReadingFrom: pending.source)
-        defer { try? handle.close() }
-        try handle.seek(toOffset: UInt64(pending.confirmed))
-        try (handle.readToEnd() ?? Data()).write(to: body, options: .atomic)
+        try Self.copyTail(of: pending.source, from: pending.confirmed, to: body)
         return (client.uploadRequest(pending.sessionURI!, offset: pending.confirmed, size: pending.size), body)
+    }
+
+    /// The file a background transfer of upload `id` sends from (`Uploads/` in the cache).
+    public static func backgroundBodyURL(for id: String, in cacheDirectory: URL) -> URL {
+        cacheDirectory.appendingPathComponent("Uploads").appendingPathComponent("\(LibraryCoding.digest(id)).part")
+    }
+
+    /// Copies `source` from `offset` to the end into `destination`, a few MB at a time.
+    static func copyTail(of source: URL, from offset: Int64, to destination: URL) throws {
+        let fm = FileManager.default
+        let partial = destination.appendingPathExtension("writing")
+        try? fm.removeItem(at: partial)
+        fm.createFile(atPath: partial.path, contents: nil)
+        do {
+            let input = try FileHandle(forReadingFrom: source)
+            defer { try? input.close() }
+            let output = try FileHandle(forWritingTo: partial)
+            defer { try? output.close() }
+            try input.seek(toOffset: UInt64(offset))
+            while let chunk = try input.read(upToCount: 4 << 20), !chunk.isEmpty {
+                try output.write(contentsOf: chunk)
+            }
+            try output.close()
+            if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
+            try fm.moveItem(at: partial, to: destination)
+        } catch {
+            try? fm.removeItem(at: partial)
+            throw error
+        }
     }
 
     private func startPump() {
@@ -994,7 +1049,7 @@ public actor DriveStore: LibraryStore {
                 break
             } catch {
                 lastUploadError = error
-                Self.log.error("Upload of \(next.id, privacy: .public) stopped: \(String(describing: error), privacy: .public)")
+                Self.log.error("Upload of \(next.id, privacy: .public) stopped: \(Self.describe(error), privacy: .public)")
             }
         }
         pump = nil

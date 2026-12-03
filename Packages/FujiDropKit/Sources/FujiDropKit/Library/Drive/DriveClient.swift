@@ -82,7 +82,7 @@ public struct DriveClient: Sendable {
             }
             if response.status == 401 { throw DriveError.signedOut }
             if response.status == 404 { throw DriveError.notFound }
-            if reason == "storageQuotaExceeded" || reason == "quotaExceeded" { throw DriveError.storageFull }
+            if Self.isStorageFull(reason: reason, message: message) { throw DriveError.storageFull }
             if retries, Self.isRetryable(response.status, reason: reason), attempt < retry.maxAttempts {
                 Self.log.info("Drive \(response.status) (\(reason ?? "-", privacy: .public)); retrying")
                 try await retry.sleep(retry.delay(after: attempt))
@@ -94,8 +94,17 @@ public struct DriveClient: Sendable {
 
     static func isRetryable(_ status: Int, reason: String?) -> Bool {
         if status == 429 || (500..<600).contains(status) { return true }
-        if status == 403, let reason, ["rateLimitExceeded", "userRateLimitExceeded", "backendError"].contains(reason) { return true }
+        if status == 403, let reason, ["rateLimitExceeded", "userRateLimitExceeded", "backendError", "quotaExceeded"].contains(reason) {
+            return true
+        }
         return false
+    }
+
+    /// The owner's Drive is full. Google's `quotaExceeded` is also its reason for a request
+    /// quota (a rate limit), so it counts only when the message says storage.
+    static func isStorageFull(reason: String?, message: String?) -> Bool {
+        if reason == "storageQuotaExceeded" { return true }
+        return reason == "quotaExceeded" && (message ?? "").localizedCaseInsensitiveContains("storage")
     }
 
     /// Google's error body: `{"error": {"errors": [{"reason": …}], "message": …}}`.
