@@ -1,0 +1,324 @@
+@testable import FujiDropKit
+import XCTest
+
+/// The engine's outbox and merge rules when writes, deletes and syncs overlap: a write that's
+/// replaced while it's on its way, a delete during a flush, clocks that disagree, and a store
+/// that reports an older copy than this device has.
+final class LibraryOutboxTests: XCTestCase {
+    var temp: URL!
+    var clock: TestClock!
+    var store: MemoryStore!
+
+    override func setUpWithError() throws {
+        temp = FileManager.default.temporaryDirectory.appendingPathComponent("LibraryOutboxTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+        clock = TestClock(Date(timeIntervalSince1970: 1_796_292_000))
+        store = MemoryStore()
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: temp)
+    }
+
+    // MARK: Writes replaced or dropped mid-flush
+
+    func testWriteReplacedWhileOnItsWayKeepsTheNewer() async throws {
+        let (phone, gate) = try library("iPhone")
+        let request = try keepRequest(1)
+        let item = try await phone.keep(request)
+        let id = item.mainVariant
+
+        await gate.hold()
+        let first = Task { try await phone.updateVariant(id, of: request.key, settings: exposure(0.2)) }
+        await gate.waitForHeldWrite()
+        clock.advance(1)
+        try await phone.updateVariant(id, of: request.key, settings: exposure(0.8))
+        await gate.release()
+        _ = try await first.value
+
+        let local = await phone.variant(id, of: request.key)
+        XCTAssertEqual(local?.settings.exposure, 0.8)
+        let pending = await phone.pendingWriteCount
+        XCTAssertEqual(pending, 0, "the newer write went in the same flush")
+        let stored = try await storedVariant(id, of: item)
+        XCTAssertEqual(stored?.settings.exposure, 0.8)
+
+        // The next edit starts from the newer one.
+        clock.advance(1)
+        let renamed = try await phone.updateVariant(id, of: request.key, name: "Mine")
+        XCTAssertEqual(renamed.settings.exposure, 0.8)
+    }
+
+    func testKeeperDeletedDuringAFlushStaysDeleted() async throws {
+        let (phone, gate) = try library("iPhone")
+        let request = try keepRequest(1)
+        let item = try await phone.keep(request)
+
+        // Two writes waiting (offline), then a flush that stalls on the first.
+        await gate.setFailWrites(true)
+        clock.advance(1)
+        try await phone.updateVariant(item.mainVariant, of: request.key, settings: exposure(0.3))
+        try await phone.createVariant(of: request.key, name: "B&W", settings: EditSettings())
+        await gate.setFailWrites(false)
+        await gate.hold()
+        let flush = Task { await phone.flushOutbox() }
+        await gate.waitForHeldWrite()
+        try await phone.deleteKeeper(request.key)
+        await gate.release()
+        _ = await flush.value
+        await phone.flushOutbox()
+
+        let local = await phone.item(request.key)
+        XCTAssertNil(local)
+        let count = await store.keeperCount
+        XCTAssertEqual(count, 0)
+        let pending = await phone.pendingWriteCount
+        XCTAssertEqual(pending, 0)
+    }
+
+    // MARK: Clocks
+
+    func testEditWinsOverTheRecordItReplacesWhateverTheClocks() async throws {
+        let ahead = TestClock(clock.now.addingTimeInterval(3600))
+        let (phone, _) = try library("iPhone", clock: ahead)
+        let (mac, _) = try library("MacBook")
+        let request = try keepRequest(1)
+        let item = try await phone.keep(request)
+        let bw = try await phone.createVariant(of: request.key, name: "B&W", settings: EditSettings())
+        try await mac.reconcile()
+
+        // The Mac's clock is right, an hour behind the phone's stamps.
+        clock.advance(10)
+        try await mac.updateVariant(item.mainVariant, of: request.key, settings: exposure(0.7))
+        try await mac.deleteVariant(bw.id, of: request.key)
+        try await phone.reconcile()
+        try await mac.reconcile()
+
+        for library in [phone, mac] {
+            let main = await library.variant(item.mainVariant, of: request.key)
+            XCTAssertEqual(main?.settings.exposure, 0.7)
+            let live = await library.variants(of: request.key).map(\.id)
+            XCTAssertEqual(live, [item.mainVariant])
+        }
+        let stored = try await storedVariant(item.mainVariant, of: item)
+        XCTAssertEqual(stored?.settings.exposure, 0.7)
+    }
+
+    // MARK: Deletes not yet in the store
+
+    func testOfflineDeleteStaysGoneWhenAnEditArrives() async throws {
+        let (phone, gate) = try library("iPhone")
+        let (mac, _) = try library("MacBook")
+        let request = try keepRequest(1)
+        let item = try await phone.keep(request)
+        try await mac.reconcile()
+
+        await gate.setFailWrites(true)
+        try await phone.deleteKeeper(request.key)
+        clock.advance(10)
+        try await mac.updateVariant(item.mainVariant, of: request.key, settings: exposure(0.4))
+        try await phone.reconcile()
+        let local = await phone.item(request.key)
+        XCTAssertNil(local, "the delete is still on its way to the store")
+
+        await gate.setFailWrites(false)
+        try await phone.reconcile()
+        let count = await store.keeperCount
+        XCTAssertEqual(count, 0)
+        let after = await phone.item(request.key)
+        XCTAssertNil(after)
+    }
+
+    func testKeptAgainAfterAnOfflineDelete() async throws {
+        let (phone, gate) = try library("iPhone")
+        let (mac, _) = try library("MacBook")
+        let request = try keepRequest(1)
+        let first = try await phone.keep(request)
+        try await mac.reconcile()
+
+        await gate.setFailWrites(true)
+        try await phone.deleteKeeper(request.key)
+        clock.advance(10)
+        let again = try await phone.keep(request)
+        XCTAssertNotEqual(again.mainVariant, first.mainVariant, "kept afresh, not the doomed copy")
+        XCTAssertEqual(again.name, first.name)
+
+        await gate.setFailWrites(false)
+        try await phone.reconcile()
+        let local = await phone.item(request.key)
+        XCTAssertEqual(local, again)
+        let count = await store.keeperCount
+        XCTAssertEqual(count, 1)
+        try await mac.reconcile()
+        let shared = await mac.variants(of: request.key).map(\.id)
+        XCTAssertEqual(shared, [again.mainVariant])
+        let status = await mac.originalStatus(of: request.key)
+        XCTAssertEqual(status, .onDevice)
+    }
+
+    // MARK: Reconcile merges by stamp
+
+    func testAnOlderCopyFromTheStoreDoesNotWin() async throws {
+        let (phone, gate) = try library("iPhone")
+        let request = try keepRequest(1)
+        let item = try await phone.keep(request)
+        try await phone.reconcile()
+        let before = try await store.device().changes().changed
+
+        clock.advance(10)
+        try await phone.updateVariant(item.mainVariant, of: request.key, settings: exposure(0.6))
+        await gate.replay(before)
+        try await phone.reconcile()
+        let local = await phone.variant(item.mainVariant, of: request.key)
+        XCTAssertEqual(local?.settings.exposure, 0.6)
+    }
+
+    // MARK: Staging
+
+    func testStagedOriginalKeptWhenTheCatalogWasLost() async throws {
+        let (phone, _) = try library("iPhone")
+        await store.setHoldUploads(true)
+        let request = try keepRequest(1)
+        try await phone.keep(request)
+        let pending = await phone.pendingWriteCount
+        XCTAssertEqual(pending, 0)
+
+        // The app quits before the catalog is saved.
+        let (reopened, _) = try library("iPhone")
+        let known = await reopened.count
+        XCTAssertEqual(known, 0)
+        await reopened.cleanStaging()
+        let staged = await reopened.originalsWaitingToUpload
+        XCTAssertEqual(staged, 1, "the store doesn't have it yet")
+
+        await store.setHoldUploads(false)
+        await reopened.cleanStaging()
+        let left = await reopened.originalsWaitingToUpload
+        XCTAssertEqual(left, 0)
+    }
+
+    func testSharedPreviewDueSurvivesARelaunch() async throws {
+        let (phone, _) = try library("iPhone")
+        let request = try keepRequest(1)
+        try await phone.keep(request)
+        let due = await phone.sharedPreviewsDue
+        XCTAssertEqual(due, [request.key])
+        try await phone.save()
+        let (reopened, _) = try library("iPhone")
+        let still = await reopened.sharedPreviewsDue
+        XCTAssertEqual(still, [request.key])
+    }
+
+    // MARK: Helpers
+
+    func library(_ name: String, clock: TestClock? = nil) throws -> (KeepersLibrary, GatedStore) {
+        let gate = GatedStore(store.device())
+        let library = try KeepersLibrary(store: gate, catalogDirectory: temp.appendingPathComponent("\(name)-catalog"),
+                                         device: DeviceID(name: name), now: (clock ?? self.clock).read)
+        return (library, gate)
+    }
+
+    func exposure(_ value: Double) -> EditSettings {
+        var settings = EditSettings()
+        settings.exposure = value
+        return settings
+    }
+
+    func storedVariant(_ id: UUID, of item: KeeperItem) async throws -> Variant? {
+        guard let data = try await store.device().read(.variant(id), of: item) else { return nil }
+        return try LibraryCoding.decoder().decode(Variant.self, from: data)
+    }
+
+    func keepRequest(_ n: Int) throws -> KeepRequest {
+        let bytes = 1000 + n
+        let dir = temp.appendingPathComponent("sources")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("DSCF\(n).RAF")
+        try Data(repeating: UInt8(truncatingIfNeeded: bytes), count: bytes).write(to: url)
+        return KeepRequest(key: "DSCF\(n).RAF-\(bytes)", name: "DSCF\(n)", captureDate: clock.now.addingTimeInterval(-3600),
+                           original: url, kind: .raf, settings: EditSettings(), variantName: "Auto")
+    }
+}
+
+/// One device's view of a store that can go offline on its own, hold writes until released
+/// (a slow network), and replay an old copy from `changes()`.
+actor GatedStore: LibraryStore {
+    let base: LibraryStore
+    private var failWrites = false
+    private var holding = false
+    private var held: [CheckedContinuation<Void, Never>] = []
+    private var heldWatchers: [CheckedContinuation<Void, Never>] = []
+    private var replayed: [StoredKeeper] = []
+
+    init(_ base: LibraryStore) { self.base = base }
+
+    func setFailWrites(_ fail: Bool) { failWrites = fail }
+    func hold() { holding = true }
+    func release() {
+        holding = false
+        held.forEach { $0.resume() }
+        held = []
+    }
+    /// Returns once a write is held.
+    func waitForHeldWrite() async {
+        if !held.isEmpty { return }
+        await withCheckedContinuation { heldWatchers.append($0) }
+    }
+    /// The next `changes()` reports these as well.
+    func replay(_ keepers: [StoredKeeper]) { replayed = keepers }
+
+    private func gate() async throws {
+        if failWrites { throw CocoaError(.fileWriteNoPermission) }
+        guard holding else { return }
+        await withCheckedContinuation {
+            held.append($0)
+            heldWatchers.forEach { $0.resume() }
+            heldWatchers = []
+        }
+    }
+
+    func claim(key: String, name: String, date: Date, fileExtension: String) async throws -> StoreClaim {
+        try await base.claim(key: key, name: name, date: date, fileExtension: fileExtension)
+    }
+
+    func changes() async throws -> StoreChanges {
+        var changes = try await base.changes()
+        changes.changed += replayed
+        replayed = []
+        return changes
+    }
+
+    func read(_ record: RecordName, of item: KeeperItem) async throws -> Data? {
+        try await base.read(record, of: item)
+    }
+
+    func write(_ data: Data, as record: RecordName, of item: KeeperItem) async throws {
+        try await gate()
+        try await base.write(data, as: record, of: item)
+    }
+
+    func putOriginal(_ file: URL, named fileName: String, of item: KeeperItem) async throws {
+        try await gate()
+        try await base.putOriginal(file, named: fileName, of: item)
+    }
+
+    func originalState(named fileName: String, of item: KeeperItem) async -> OriginalState {
+        await base.originalState(named: fileName, of: item)
+    }
+
+    func originalURL(named fileName: String, of item: KeeperItem) async -> URL? {
+        await base.originalURL(named: fileName, of: item)
+    }
+
+    func putPreview(_ data: Data, of item: KeeperItem) async throws {
+        try await gate()
+        try await base.putPreview(data, of: item)
+    }
+
+    func remove(_ item: KeeperItem) async throws {
+        try await gate()
+        try await base.remove(item)
+    }
+
+    func saveState() async throws { try await base.saveState() }
+}

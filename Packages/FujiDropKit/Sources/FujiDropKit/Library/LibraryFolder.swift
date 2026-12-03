@@ -150,6 +150,9 @@ struct LibraryStaging {
         var key: String
         var files: [URL]
         var date: Date
+        /// The keeper's item as it was kept (`remember`), so the store can be asked about the
+        /// files even when the catalog has lost the keeper.
+        var itemData: Data?
     }
 
     init(directory: URL) {
@@ -178,6 +181,13 @@ struct LibraryStaging {
         return target
     }
 
+    /// Keeps the item beside the staged files (`.item`).
+    func remember(_ itemData: Data, key: String) {
+        let dir = folder(for: key)
+        guard FileManager.default.fileExists(atPath: dir.path) else { return }
+        try? itemData.write(to: dir.appendingPathComponent(".item"), options: .atomic)
+    }
+
     func has(key: String, fileName: String) -> Bool {
         FileManager.default.fileExists(atPath: url(key: key, fileName: fileName).path)
     }
@@ -203,7 +213,8 @@ struct LibraryStaging {
                 .filter { !$0.lastPathComponent.hasPrefix(".") }
             // When it was staged: the key file is written once, with the first file.
             let date = (try? keyFile.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date()
-            return Staged(key: key, files: files, date: date)
+            return Staged(key: key, files: files, date: date,
+                          itemData: try? Data(contentsOf: dir.appendingPathComponent(".item")))
         }
     }
 }

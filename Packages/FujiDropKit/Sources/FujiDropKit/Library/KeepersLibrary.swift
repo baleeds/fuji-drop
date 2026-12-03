@@ -131,6 +131,8 @@ public actor KeepersLibrary {
     private var nextSequence = 1
     private var flushing = false
     private var keeping: Set<String> = []
+    /// Keeps of a key waiting for the one under way.
+    private var keepWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
     /// What the reconcile under way has found (`reconcile()` returns it).
     private var tally = ReconcileReport()
 
@@ -152,10 +154,19 @@ public actor KeepersLibrary {
         let fm = FileManager.default
         try fm.createDirectory(at: catalogDirectory.appendingPathComponent("Outbox"), withIntermediateDirectories: true)
         staging = LibraryStaging(directory: catalogDirectory.appendingPathComponent("Staging"))
-        entries = Self.loadCatalog(catalogDirectory.appendingPathComponent("catalog.plist"))
+        let catalog = Self.loadCatalog(catalogDirectory.appendingPathComponent("catalog.plist"))
+        entries = catalog.entries
+        sharedPreviewsDue = catalog.sharedPreviewsDue
         let pending = Self.loadOutbox(catalogDirectory.appendingPathComponent("Outbox"))
         outbox = pending
         nextSequence = (pending.values.map(\.sequence).max() ?? 0) + 1
+        // Deleted, but the catalog was saved before: it stays deleted (unless kept again since).
+        for entry in pending.values {
+            guard case .remove = entry.operation,
+                  !pending.values.contains(where: { $0.key == entry.key && $0.sequence > entry.sequence }) else { continue }
+            entries[entry.key] = nil
+            sharedPreviewsDue.remove(entry.key)
+        }
     }
 
     /// A library in a Local folder, with the folder store's index in `Sync/`.
@@ -238,15 +249,29 @@ public actor KeepersLibrary {
     /// another device), is adopted as it is, with no new variant.
     @discardableResult
     public func keep(_ request: KeepRequest) async throws -> KeeperItem {
-        while keeping.contains(request.key) { await Task.yield() }
+        while keeping.contains(request.key) {
+            await withCheckedContinuation { keepWaiters[request.key, default: []].append($0) }
+        }
         if let existing = entries[request.key] { return existing.item }
         keeping.insert(request.key)
-        defer { keeping.remove(request.key) }
+        defer {
+            keeping.remove(request.key)
+            keepWaiters.removeValue(forKey: request.key)?.forEach { $0.resume() }
+        }
 
         let stamp = Stamp(date: now(), device: device)
         let ext = request.original.pathExtension
-        let claim = try await store.claim(key: request.key, name: request.name,
+        // Deleted here and the store doesn't know yet: the store's copy is about to go, so
+        // keep it afresh under the same name. The remove goes first; writing after it brings
+        // the keeper back.
+        let doomed = pendingRemove(request.key).flatMap { try? decoder.decode(KeeperItem.self, from: $0) }
+        let claim: StoreClaim
+        if let doomed {
+            claim = .new(name: doomed.name)
+        } else {
+            claim = try await store.claim(key: request.key, name: request.name,
                                           date: request.captureDate ?? stamp.date, fileExtension: ext)
+        }
         let name: String
         switch claim {
         case .existing(let stored):
@@ -271,7 +296,9 @@ public actor KeepersLibrary {
         let item = KeeperItem(key: request.key, name: name, captureDate: request.captureDate, moment: request.moment,
                               original: Original(fileName: originalName, kind: request.kind, size: size, keptRAF: rawName),
                               mainVariant: variant.id, modified: stamp)
-        entries[request.key] = Entry(item: item, itemData: try encoder.encode(item), variants: [:], variantData: [:],
+        let itemData = try encoder.encode(item)
+        staging.remember(itemData, key: request.key)
+        entries[request.key] = Entry(item: item, itemData: itemData, variants: [:], variantData: [:],
                                      previewTag: nil, originalSeen: true, firstSeen: now())
 
         // Originals before records, so another device rarely sees a record without its file.
@@ -323,7 +350,7 @@ public actor KeepersLibrary {
         guard newName != variant.name || newSettings != variant.settings else { return variant }
         variant.name = newName
         variant.settings = newSettings
-        variant.modified = Stamp(date: now(), device: device)
+        variant.modified = newStamp(replacing: variant.modified)
         try storeVariant(variant, key: key)
         await flushOutbox()
         return variant
@@ -338,7 +365,7 @@ public actor KeepersLibrary {
         }
         let rest = variants(of: key).filter { $0.id != id }
         guard let first = rest.first else { throw LibraryError.lastVariant }
-        let stamp = Stamp(date: now(), device: device)
+        let stamp = newStamp(replacing: variant.modified, entry.item.modified)
         // A newer app's recipe can't be written back, so its tombstone carries a blank one.
         var tombstone = variant.isReadOnly
             ? Variant(id: id, name: variant.name, settings: EditSettings(), created: variant.created, modified: stamp)
@@ -363,7 +390,7 @@ public actor KeepersLibrary {
         guard item.mainVariant != id else { return }
         guard !item.isReadOnly else { throw LibraryError.readOnly }
         item.mainVariant = id
-        item.modified = Stamp(date: now(), device: device)
+        item.modified = newStamp(replacing: item.modified)
         try storeItem(item)
         sharedPreviewsDue.insert(key)
         await flushOutbox()
@@ -439,17 +466,17 @@ public actor KeepersLibrary {
             StoredEntry(itemData: $0.itemData,
                         variantData: Dictionary(uniqueKeysWithValues: $0.variantData.map { ($0.key.uuidString, $0.value) }),
                         previewTag: $0.previewTag, originalSeen: $0.originalSeen, firstSeen: $0.firstSeen)
-        })
+        }, sharedPreviewsDue: sharedPreviewsDue.sorted())
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
         try encoder.encode(stored).write(to: catalogDirectory.appendingPathComponent("catalog.plist"), options: .atomic)
         try await store.saveState()
     }
 
-    private static func loadCatalog(_ url: URL) -> [String: Entry] {
+    private static func loadCatalog(_ url: URL) -> (entries: [String: Entry], sharedPreviewsDue: Set<String>) {
         guard let data = try? Data(contentsOf: url),
               let stored = try? PropertyListDecoder().decode(StoredCatalog.self, from: data),
-              stored.version == StoredCatalog.currentVersion else { return [:] }
+              stored.version == StoredCatalog.currentVersion else { return ([:], []) }
         let decoder = LibraryCoding.decoder()
         var entries: [String: Entry] = [:]
         for s in stored.entries {
@@ -465,7 +492,7 @@ public actor KeepersLibrary {
             entries[item.key] = Entry(item: item, itemData: s.itemData, variants: variants, variantData: variantData,
                                       previewTag: s.previewTag, originalSeen: s.originalSeen, firstSeen: s.firstSeen)
         }
-        return entries
+        return (entries, Set(stored.sharedPreviewsDue ?? []).intersection(entries.keys))
     }
 
     // MARK: Outbox
@@ -477,13 +504,23 @@ public actor KeepersLibrary {
         guard !flushing else { return outbox.count }
         flushing = true
         defer { flushing = false }
-        for pending in outbox.values.sorted(by: { $0.sequence < $1.sequence }) {
-            do {
-                try await perform(pending)
-                if outbox[pending.slot]?.sequence == pending.sequence { dropOutbox(pending.slot) }
-            } catch {
-                lastWriteError = error
-                Self.log.error("Write of \(pending.slot, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+        // Writes queued while flushing are taken in the next round; a failed one waits for the
+        // next flush.
+        var done = 0
+        while true {
+            let round = outbox.values.filter { $0.sequence > done }.sorted { $0.sequence < $1.sequence }
+            guard let last = round.last else { break }
+            done = last.sequence
+            for pending in round {
+                // Replaced by a newer write to the same record, or dropped (keeper deleted).
+                guard isCurrent(pending) else { continue }
+                do {
+                    try await perform(pending)
+                    if isCurrent(pending) { dropOutbox(pending.slot) }
+                } catch {
+                    lastWriteError = error
+                    Self.log.error("Write of \(pending.slot, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+                }
             }
         }
         if outbox.isEmpty { lastWriteError = nil }
@@ -516,6 +553,30 @@ public actor KeepersLibrary {
         outbox[OutboxEntry.slot(key: key, operation: operation)] != nil
     }
 
+    /// The keeper's item, when a remove of it is waiting for the store.
+    private func pendingRemove(_ key: String) -> Data? {
+        guard case .remove(let itemData)? = outbox[OutboxEntry.slot(key: key, operation: .remove(itemData: Data()))]?.operation
+        else { return nil }
+        return itemData
+    }
+
+    private func isCurrent(_ pending: OutboxEntry) -> Bool {
+        outbox[pending.slot]?.sequence == pending.sequence
+    }
+
+    /// Writes for `key` queued after `sequence` (kept again after a delete).
+    private func hasLater(_ key: String, than sequence: Int) -> Bool {
+        outbox.values.contains { $0.key == key && $0.sequence > sequence }
+    }
+
+    /// A stamp for a change replacing records stamped `previous`: now, but always later than
+    /// what it replaces, so an edit of a record from a device whose clock runs ahead still wins.
+    private func newStamp(replacing previous: Stamp...) -> Stamp {
+        var date = now()
+        if let latest = previous.map(\.date).max(), date <= latest { date = latest.addingTimeInterval(0.001) }
+        return Stamp(date: date, device: device)
+    }
+
     private static func loadOutbox(_ directory: URL) -> [String: OutboxEntry] {
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         var outbox: [String: OutboxEntry] = [:]
@@ -533,7 +594,7 @@ public actor KeepersLibrary {
         let queuedItem = pending.item.flatMap { try? decoder.decode(KeeperItem.self, from: $0) }
         // The catalog wasn't saved before the app quit: the outbox brings the keeper back, as
         // the store will report its writes as already known.
-        if entries[key] == nil, let queuedItem, let data = pending.item {
+        if entries[key] == nil, let queuedItem, let data = pending.item, pendingRemove(key) == nil {
             if case .remove = pending.operation {} else {
                 entries[key] = Entry(item: queuedItem, itemData: data, variants: [:], variantData: [:],
                                      previewTag: nil, originalSeen: true, firstSeen: now())
@@ -553,7 +614,8 @@ public actor KeepersLibrary {
                 let filedAs = record == .item ? ((try? decoder.decode(KeeperItem.self, from: settled)) ?? item) : item
                 try await store.write(settled, as: record, of: filedAs)
             }
-            adopt(settled, record: record, key: key)
+            // Written meanwhile (or deleted): the newer write in the outbox settles it next.
+            if isCurrent(pending) { adopt(settled, record: record, key: key) }
         case .putOriginal(let fileName):
             guard let item = entries[key]?.item ?? queuedItem else { return }
             let source = staging.url(key: key, fileName: fileName)
@@ -568,6 +630,14 @@ public actor KeepersLibrary {
         case .remove(let itemData):
             guard let item = try? decoder.decode(KeeperItem.self, from: itemData) else { return }
             try await store.remove(item)
+            // Gone from the catalog too (a reconcile may have brought it in meanwhile), unless
+            // it was kept again since.
+            if isCurrent(pending), !hasLater(key, than: pending.sequence), entries[key] != nil {
+                entries[key] = nil
+                previewsDue = previewsDue.filter { $0.key != key }
+                sharedPreviewsDue.remove(key)
+                try? FileManager.default.removeItem(at: previewFolder(key))
+            }
         }
     }
 
@@ -620,8 +690,8 @@ public actor KeepersLibrary {
     // MARK: Reconcile
 
     /// Brings in what changed in the store: settles each changed keeper with the catalog's copy
-    /// (only where this device still has a write pending; otherwise the store's copy is the
-    /// truth), removes keepers deleted elsewhere, and tidies the staging folder. Throws
+    /// by `Stamp` (a store may report an older copy, its own echo of a write, say), removes
+    /// keepers deleted elsewhere, and tidies the staging folder. Throws
     /// `folderUnavailable` (catalog untouched) when the store can't be reached.
     @discardableResult
     public func reconcile() async throws -> ReconcileReport {
@@ -667,8 +737,18 @@ public actor KeepersLibrary {
                 return false
             }
             guard let entry = entries[staged.key] else {
+                if waiting { continue }
                 // Kept, then deleted: nothing to upload.
-                if !waiting { staging.remove(key: staged.key) }
+                if pendingRemove(staged.key) != nil {
+                    staging.remove(key: staged.key)
+                    continue
+                }
+                // Not in the catalog (it wasn't saved before the app quit, say): the files go
+                // only once the store says it has them.
+                guard let data = staged.itemData, let item = try? decoder.decode(KeeperItem.self, from: data) else { continue }
+                for file in staged.files where await store.originalState(named: file.lastPathComponent, of: item).isStored {
+                    staging.remove(key: staged.key, fileName: file.lastPathComponent)
+                }
                 continue
             }
             let old = now().timeIntervalSince(staged.date) > stagingLimit
@@ -683,15 +763,16 @@ public actor KeepersLibrary {
         }
     }
 
-    /// Takes a keeper as the store has it into the catalog. Where this device has a write
-    /// still pending for a record, the two copies are settled (the outbox sends the result);
-    /// otherwise the store's copy replaces the catalog's.
+    /// Takes a keeper as the store has it into the catalog, settling each record with the
+    /// catalog's copy by `Stamp` (the outbox sends this device's pending writes). A keeper
+    /// deleted here and not yet removed from the store is left out.
     private func ingest(_ stored: StoredKeeper) {
         let key = stored.item.key
+        guard pendingRemove(key) == nil else { return }
         let old = entries[key]
 
         var item = stored.item, itemData = stored.itemData
-        if let old, old.itemData != itemData, hasPending(key, .write(.item, Data())) {
+        if let old, old.itemData != itemData {
             let picked = LibraryMerge.pickItem([(old.item, old.itemData), (item, itemData)])
             item = picked.item
             itemData = picked.data
@@ -705,8 +786,7 @@ public actor KeepersLibrary {
                 continue
             }
             var candidate = LibraryMerge.Candidate(variant: variant, data: data)
-            if let old, let ours = old.variants[id], let oursData = old.variantData[id], oursData != data,
-               hasPending(key, .write(.variant(id), Data())) {
+            if let old, let ours = old.variants[id], let oursData = old.variantData[id], oursData != data {
                 candidate = LibraryMerge.merge([candidate, LibraryMerge.Candidate(variant: ours, data: oursData)])
             }
             variants[id] = candidate.variant
@@ -774,6 +854,8 @@ public actor KeepersLibrary {
         static let currentVersion = 2
         var version = currentVersion
         var entries: [StoredEntry]
+        /// Added after version 2 shipped, so optional.
+        var sharedPreviewsDue: [String]?
     }
 
     struct OutboxEntry: Codable {
