@@ -19,8 +19,9 @@ struct SpikeView: View {
 private struct SpikeContent: View {
     @ObservedObject var model: SpikeModel
     @ObservedObject var camera: CameraSession
-    let folder: FolderProbe
-    let drive: DriveProbe
+    // Observed so the Share report button's text stays current.
+    @ObservedObject var folder: FolderProbe
+    @ObservedObject var drive: DriveProbe
     @State private var zoomed: SpikeModel.Thumb?
     @State private var comparing: RAWProbe.Comparison?
     @State private var confirmSetClock = false

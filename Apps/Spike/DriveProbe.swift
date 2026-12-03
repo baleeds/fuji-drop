@@ -20,10 +20,10 @@ import UIKit
 final class DriveProbe: ObservableObject {
     static let shared = DriveProbe()
 
-    struct Line: Identifiable {
-        let id = UUID()
-        let date = Date()
-        let text: String
+    struct Line: Identifiable, Codable {
+        var id = UUID()
+        var date = Date()
+        var text: String
     }
 
     /// The upload in flight, saved so it can be resumed after a quit, a crash or a reboot.
@@ -68,6 +68,8 @@ final class DriveProbe: ObservableObject {
 
     private init() {
         clientID = UserDefaults.standard.string(forKey: Keys.clientID) ?? ""
+        lines = Self.savedLog()
+        log("— Launch —")
         signedIn = Keychain.read() != nil
         if let data = UserDefaults.standard.data(forKey: Keys.pending),
            let saved = try? JSONDecoder().decode(PendingUpload.self, from: data) {
@@ -618,12 +620,29 @@ final class DriveProbe: ObservableObject {
         }
     }
 
+    private static let logKey = "driveProbe.log"
+
+    /// Kept across launches (the last 300 lines), since the checks involve quitting and
+    /// relaunching.
     func log(_ text: String) {
         lines.append(Line(text: text))
+        if lines.count > 300 { lines.removeFirst(lines.count - 300) }
+        if let data = try? JSONEncoder().encode(lines) { UserDefaults.standard.set(data, forKey: Self.logKey) }
+    }
+
+    func clearLog() {
+        lines = []
+        UserDefaults.standard.removeObject(forKey: Self.logKey)
+    }
+
+    private static func savedLog() -> [Line] {
+        guard let data = UserDefaults.standard.data(forKey: logKey),
+              let lines = try? JSONDecoder().decode([Line].self, from: data) else { return [] }
+        return lines
     }
 
     var report: String {
-        let fmt = Date.FormatStyle().hour().minute().second()
+        let fmt = Date.FormatStyle().month(.abbreviated).day().hour().minute().second()
         var out = ["## Google Drive direct (spike 8)", "Signed in: \(signedIn ? "yes" : "no")",
                    "Storage: \(quota ?? "-")"]
         if let p = pending { out.append("Pending upload: \(p.name), \(sent / 1_048_576) of \(p.size / 1_048_576) MB, \(p.attempts) attempt(s)") }
@@ -766,6 +785,7 @@ struct DriveProbeSection: View {
             ForEach(probe.lines.suffix(30).reversed()) { line in
                 Text(line.text).font(.caption2.monospaced()).textSelection(.enabled)
             }
+            if !probe.lines.isEmpty { Button("Clear log", role: .destructive) { probe.clearLog() } }
         } header: {
             Text("7. Google Drive direct (no camera needed)")
         } footer: {

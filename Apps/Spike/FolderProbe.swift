@@ -12,10 +12,10 @@ import UniformTypeIdentifiers
 /// Everything goes in a `Keepers Probe` subfolder of the picked folder, so it's easy to delete.
 @MainActor
 final class FolderProbe: ObservableObject {
-    struct Line: Identifiable {
-        let id = UUID()
-        let date = Date()
-        let text: String
+    struct Line: Identifiable, Codable {
+        var id = UUID()
+        var date = Date()
+        var text: String
     }
 
     /// One file in the probe folder, as the provider reports it.
@@ -47,6 +47,8 @@ final class FolderProbe: ObservableObject {
     }
 
     init() {
+        lines = Self.savedLog()
+        log("— Launch —")
         restoreBookmark()
     }
 
@@ -419,8 +421,25 @@ final class FolderProbe: ObservableObject {
 
     private func ms(since start: Date) -> Int { Int(Date().timeIntervalSince(start) * 1000) }
 
+    private static let logKey = "folderProbe.log"
+
+    /// Kept across launches (the last 300 lines), since the checks involve quitting and
+    /// relaunching.
     private func log(_ text: String) {
         lines.append(Line(text: text))
+        if lines.count > 300 { lines.removeFirst(lines.count - 300) }
+        if let data = try? JSONEncoder().encode(lines) { UserDefaults.standard.set(data, forKey: Self.logKey) }
+    }
+
+    func clearLog() {
+        lines = []
+        UserDefaults.standard.removeObject(forKey: Self.logKey)
+    }
+
+    private static func savedLog() -> [Line] {
+        guard let data = UserDefaults.standard.data(forKey: logKey),
+              let lines = try? JSONDecoder().decode([Line].self, from: data) else { return [] }
+        return lines
     }
 
     var hasFolder: Bool { root != nil }
@@ -430,7 +449,7 @@ final class FolderProbe: ObservableObject {
                    "Bookmark: \(bookmarkNote)", "", "Files now:"]
         out += items.map { "- \($0.name) \($0.size.map { "\($0 / 1024) KB" } ?? "") · \($0.status)" }
         out.append("\nLog:")
-        let fmt = Date.FormatStyle().hour().minute().second()
+        let fmt = Date.FormatStyle().month(.abbreviated).day().hour().minute().second()
         out += lines.map { "\($0.date.formatted(fmt))  \($0.text)" }
         return out.joined(separator: "\n")
     }
@@ -470,6 +489,7 @@ struct FolderProbeSection: View {
             ForEach(probe.lines.suffix(30).reversed()) { line in
                 Text(line.text).font(.caption2.monospaced()).textSelection(.enabled)
             }
+            if !probe.lines.isEmpty { Button("Clear log", role: .destructive) { probe.clearLog() } }
         } header: {
             Text("6. Library folder (no camera needed)")
         } footer: {
