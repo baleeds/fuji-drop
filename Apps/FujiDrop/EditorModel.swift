@@ -1106,7 +1106,7 @@ enum EditorError: LocalizedError {
     case notInLibrary, originalMissing
     var errorDescription: String? {
         switch self {
-        case .notInLibrary: return "This photo isn't in the Keepers library any more."
+        case .notInLibrary: return "This photo isn't in the Keepers Library any more."
         case .originalMissing: return "Its original isn't on this iPhone."
         }
     }

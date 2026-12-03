@@ -1156,7 +1156,7 @@ private struct ConflictBar: View {
             case .deleted:
                 Text("Deleted on another device").lineLimit(1)
                 Spacer(minLength: 4)
-                Button("Keep as new variant", action: model.keepAsNewVariant).fontWeight(.semibold)
+                Button("Keep as New Variant", action: model.keepAsNewVariant).fontWeight(.semibold)
             }
         }
         .font(.footnote)

@@ -150,7 +150,7 @@ private struct RootContent: View {
 struct SettingsButton: View {
     @Binding var showSettings: Bool
     var body: some View {
-        Button { showSettings = true } label: { Image(systemName: "slider.horizontal.3") }
+        Button { showSettings = true } label: { Image(systemName: "gearshape") }
             .accessibilityLabel("Settings")
     }
 }
@@ -161,6 +161,8 @@ struct PhotoLabel: View {
     var count: Int = 1
     /// e.g. "Bracket", "Burst" or "Merged".
     var badge: String?
+    /// A symbol before the badge (a warning).
+    var badgeSymbol: String?
 
     var body: some View {
         HStack(spacing: 5) {
@@ -171,7 +173,12 @@ struct PhotoLabel: View {
             }
             if let badge {
                 Text("·")
-                Text(badge)
+                if let badgeSymbol {
+                    Label(badge, systemImage: badgeSymbol)
+                        .symbolRenderingMode(.multicolor)
+                } else {
+                    Text(badge)
+                }
             }
         }
         .font(.caption.weight(.semibold).monospacedDigit())
@@ -505,6 +512,7 @@ struct MomentTile<Photo: View>: View {
     let title: String
     let count: Int
     var badge: String?
+    var badgeSymbol: String?
     var edited = false
     @ViewBuilder let photo: () -> Photo
 
@@ -513,7 +521,7 @@ struct MomentTile<Photo: View>: View {
             .aspectRatio(min(max(aspect ?? 1.5, 0.8), 1.6), contentMode: .fit)
             .frame(maxWidth: .infinity)
             .overlay(alignment: .bottomLeading) {
-                PhotoLabel(title: title, count: count, badge: badge)
+                PhotoLabel(title: title, count: count, badge: badge, badgeSymbol: badgeSymbol)
             }
             .overlay(alignment: .topTrailing) {
                 if edited { EditedMark().padding(12) }
@@ -642,7 +650,7 @@ private struct ConnectView: View {
         case .idle:
             VStack(spacing: 14) {
                 Button(action: connect) {
-                    Text("Connect camera").font(.headline).frame(maxWidth: .infinity)
+                    Text("Connect Camera").font(.headline).frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
@@ -659,7 +667,7 @@ private struct ConnectView: View {
                         Button("Open Settings") { openURL.settings() }
                             .buttonStyle(.bordered)
                     }
-                    Button("Try again", action: connect).buttonStyle(.borderedProminent)
+                    Button("Try Again", action: connect).buttonStyle(.borderedProminent)
                 }
                 .controlSize(.large)
                 phoneMenu

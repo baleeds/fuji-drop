@@ -59,8 +59,8 @@ struct SaveBar: View {
         case .done:
             if toLibrary { return p.savedCount == 1 ? "Kept" : "Kept \(p.savedCount)" }
             return p.savedCount == 1 ? "Saved to Photos" : "Saved \(p.savedCount) to Photos"
-        case .partial: return "Saved \(p.savedCount) · \(p.failures.count) failed"
-        case .stopped: return "Stopped · saved \(p.savedCount) of \(p.total)"
+        case .partial: return "\(toLibrary ? "Kept" : "Saved") \(p.savedCount) · \(p.failures.count) failed"
+        case .stopped: return "Stopped · \(toLibrary ? "kept" : "saved") \(p.savedCount) of \(p.total)"
         case .blocked: return "Allow Photos access to save"
         }
     }
@@ -91,7 +91,7 @@ struct SaveBar: View {
     @ViewBuilder private func actions(_ p: KeepQueue.Progress) -> some View {
         switch p.phase {
         case .saving:
-            Button("Stop", systemImage: "xmark", action: saves.cancel).labelStyle(.iconOnly)
+            Button("Stop", systemImage: "stop.fill", action: saves.cancel).labelStyle(.iconOnly)
         case .done:
             if !toLibrary {
                 Button("Open") { openURL(URL(string: "photos-redirect://")!) }.buttonStyle(.bordered)

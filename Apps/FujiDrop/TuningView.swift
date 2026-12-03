@@ -64,9 +64,9 @@ struct TuningView: View {
                     Text("Previews and each shot's analysis (grouping, scores, faces) are kept so reconnecting is instant. Clearing them makes everything be read and measured again. Ones unused for 30 days are removed automatically, and the total is capped at 500 MB. iOS may also clear them when storage is low.")
                 }
                 Section {
-                    Button(exporting ? "Exporting…" : "Export edits for Auto") { exportEdits(allStocks: false) }
+                    Button(exporting ? "Exporting…" : "Export Edits for Auto") { exportEdits(allStocks: false) }
                         .disabled(exporting || savedAssetIDs.isEmpty)
-                    Button("Back up all edits") { exportEdits(allStocks: true) }
+                    Button("Back Up All Edits") { exportEdits(allStocks: true) }
                         .disabled(exporting || savedAssetIDs.isEmpty)
                 } header: {
                     Text("Developer")
@@ -89,7 +89,7 @@ struct TuningView: View {
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("Done") { dismiss() } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
     }
 
@@ -238,7 +238,7 @@ private struct LibrarySettingsSection: View {
 
     var body: some View {
         Section {
-            Toggle("Keepers library", isOn: Binding(get: { appLibrary.isEnabled }, set: { appLibrary.setEnabled($0) }))
+            Toggle("Keepers Library", isOn: Binding(get: { appLibrary.isEnabled }, set: { appLibrary.setEnabled($0) }))
             if appLibrary.isEnabled {
                 Picker("Where", selection: Binding(get: { appLibrary.storeKind }, set: { appLibrary.setStore($0) })) {
                     ForEach(AppLibrary.StoreKind.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -249,9 +249,9 @@ private struct LibrarySettingsSection: View {
                 Text(error).font(.caption).foregroundStyle(.red)
             }
         } header: {
-            Text("Keepers library (in progress)")
+            Text("Keepers Library (in progress)")
         } footer: {
-            Text("On: new keeps go into the Keepers library instead of Photos, and the Library shows the library. On this iPhone keeps them in On My iPhone › Keepers › Keepers Library (not in the phone's backup). Google Drive keeps them in Keepers Library in your My Drive. Your keepers in Photos aren't moved yet; turning this off brings them back.")
+            Text("On: new keeps go into the Keepers Library instead of Photos, and the Library shows the library. On this iPhone keeps them in On My iPhone › Keepers › Keepers Library (not in the phone's backup). Google Drive keeps them in Keepers Library in your My Drive. Your keepers in Photos aren't moved yet; turning this off brings them back.")
         }
     }
 
@@ -262,10 +262,10 @@ private struct LibrarySettingsSection: View {
             if let last = appLibrary.lastSync {
                 LabeledContent("Last checked", value: last.formatted(date: .omitted, time: .shortened))
             }
-            Button("Sync now") { Task { await appLibrary.sync() } }
-            Button("Clear downloaded originals") { cleared = appLibrary.clearDownloadedOriginals() }
+            Button("Sync Now") { Task { await appLibrary.sync() } }
+            Button("Clear Downloaded Originals") { cleared = appLibrary.clearDownloadedOriginals() }
             if let cleared { Text("Cleared \(cleared). Editing or exporting one gets it from Google Drive again.").font(.caption).foregroundStyle(.secondary) }
-            Button("Sign out of Google", role: .destructive) { Task { await appLibrary.signOutOfGoogle() } }
+            Button("Sign Out of Google", role: .destructive) { Task { await appLibrary.signOutOfGoogle() } }
         } else {
             TextField("Keepers' iOS client ID", text: $appLibrary.driveClientID)
                 .font(.caption.monospaced())

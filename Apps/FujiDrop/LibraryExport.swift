@@ -19,7 +19,7 @@ final class LibraryExportQueue: ObservableObject {
         var title: String {
             switch self {
             case .photos: return "Photos"
-            case .share: return "Share…"
+            case .share: return "Share"
             case .files: return "Files"
             }
         }
@@ -330,7 +330,7 @@ struct ExportBar: View {
                 return ready.files.count == 1 ? "1 file ready" : "\(ready.files.count) files ready"
             }
             switch p.to {
-            case .photos: return p.exported == 1 ? "Exported to Photos" : "Exported \(p.exported) to Photos"
+            case .photos: return p.exported == 1 ? "Saved to Photos" : "Saved \(p.exported) to Photos"
             case .share: return "Shared"
             case .files: return "Saved to Files"
             }
@@ -355,7 +355,7 @@ struct ExportBar: View {
     @ViewBuilder private func actions(_ p: LibraryExportQueue.Progress) -> some View {
         switch p.phase {
         case .running:
-            Button("Stop", systemImage: "xmark", action: queue.cancel).labelStyle(.iconOnly)
+            Button("Stop", systemImage: "stop.fill", action: queue.cancel).labelStyle(.iconOnly)
         case .done, .partial, .stopped:
             if let ready = queue.ready {
                 Button(ready.to == .files ? "Save…" : "Share…", action: queue.presentAgain)

@@ -124,7 +124,7 @@ private struct CameraBanner: View {
                 }
                 Spacer(minLength: 0)
                 if ready {
-                    Button("Show card", action: showCard)
+                    Button("Show Card", action: showCard)
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
                     Button("Close", systemImage: "xmark") { closedFor = model.cameraID }
@@ -151,7 +151,7 @@ private struct LibraryWelcome: View {
         VStack(spacing: 0) {
             KeepersIntro()
             Button(action: connect) {
-                Text("Connect camera").font(.headline).frame(maxWidth: .infinity)
+                Text("Connect Camera").font(.headline).frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
@@ -202,6 +202,8 @@ struct LibraryMomentsFeed: View {
     var body: some View {
         if let day = library.day(dayID) {
             ScrollView {
+                // Edit and export depend on the store: say when it can't be used.
+                LibraryStoreBanner(showsWaiting: false)
                 LazyVStack(spacing: 3) {
                     ForEach(day.moments, id: \.first) { ids in
                         if selecting {
@@ -224,7 +226,7 @@ struct LibraryMomentsFeed: View {
             .toolbar {
                 if !selectable(day.moments.flatMap { $0 }).isEmpty {
                     ToolbarItem(placement: .primaryAction) {
-                        Button(selecting ? "Done" : "Select") {
+                        Button(selecting ? "Cancel" : "Select") {
                             selecting.toggle()
                             selected = []
                         }
@@ -254,18 +256,18 @@ struct LibraryMomentsFeed: View {
 
     private func tile(_ ids: [String]) -> some View {
         let hero = library.keepers[ids[0]]
-        let missing = ids.contains { library.keepers[$0]?.originalStatus == .missing }
+        // An original that needs attention (missing first), as the viewer and strip mark it.
+        let status = ids.compactMap { library.keepers[$0]?.originalStatus }.filter(\.needsAttention)
+            .min { ($0 == .missing ? 0 : 1) < ($1 == .missing ? 0 : 1) }
         return MomentTile(aspect: hero?.picture.aspect,
                           title: library.timeLabel(ids[0]), count: ids.count,
-                          badge: missing ? "⚠︎ Original missing" : nil,
+                          badge: status?.label, badgeSymbol: status?.symbol,
                           edited: hero?.isEdited == true) {
             KeeperImage(picture: hero?.picture)
         }
     }
 
-    private var selectionTitle: String {
-        selected.isEmpty ? "Select moments" : selected.count == 1 ? "1 keeper" : "\(selected.count) keepers"
-    }
+    private var selectionTitle: String { "Select Keepers" }
 
     /// Selects these library keepers (a moment, or the whole day), or clears them if all were.
     private func toggle(_ ids: [String]) {
@@ -348,6 +350,9 @@ struct LibraryViewer: View {
                              current: Binding(get: { shown }, set: { current = $0 }),
                              picture: { page($0)?.picture },
                              findOriginal: { findingOriginal = $0 })
+                .overlay(alignment: .top) {
+                    LibraryStoreBanner(showsWaiting: false).environment(\.colorScheme, .dark)
+                }
                 .overlay(alignment: .bottom) {
                     if selecting {
                         SelectionBar(count: selected.count, cancel: { selecting = false; selected = [] }) {
@@ -371,16 +376,16 @@ struct LibraryViewer: View {
             ToolbarItem(placement: .principal) { header(day, shown: shown) }
             moreMenu(day, shown: shown)
         }
-        .confirmationDialog("Remove from Keepers?", isPresented: removing, titleVisibility: .visible,
+        .confirmationDialog("Remove from Keepers?", isPresented: removing, titleVisibility: .hidden,
                             presenting: confirmRemove) { id in
-            Button("Remove", role: .destructive) {
+            Button("Remove from Keepers", role: .destructive) {
                 current = neighbour(of: id, in: day)
                 library.remove(id)
             }
         } message: { _ in
             Text("It stays in Photos. Next time its card is plugged in, it shows as not saved.")
         }
-        .confirmationDialog("Delete this keeper?", isPresented: deleting, titleVisibility: .visible,
+        .confirmationDialog("Delete Keeper?", isPresented: deleting, titleVisibility: .hidden,
                             presenting: confirmDelete) { id in
             Button("Delete", role: .destructive) {
                 let next = neighbour(of: id, in: day)
@@ -390,12 +395,15 @@ struct LibraryViewer: View {
                 }
             }
         } message: { _ in
-            Text("The original and every version of it leave the Keepers library. Photos you exported stay where they are.")
+            Text("The original and all its variants leave the Keepers Library on every device. Photos you exported stay where they are.")
         }
         .modifier(VariantDialogs(renaming: $renaming, newName: $newName, confirmDelete: $confirmDeleteVariant,
                                  shownVariants: $shownVariants, change: variantChange))
         .modifier(FindOriginal(library: library, findingOriginal: $findingOriginal, cantEdit: $cantEdit))
         .exportSheet(item: $exporting) { selecting = false; selected = [] }
+        .alert(library.failure?.title ?? "", isPresented: failureShown, presenting: library.failure) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { Text($0.message) }
         .sheet(item: $showingInfo) { keeper in
             KeeperInfoSheet(keeper: keeper, variant: shownVariant(of: keeper)?.id)
                 .presentationDetents([.medium, .large])
@@ -419,7 +427,7 @@ struct LibraryViewer: View {
             if let shown, let keeper = library.keepers[shown] {
                 Menu {
                     if keeper.isInLibrary, frames.count > 1 {
-                        Button("Select…", systemImage: "checkmark.circle") {
+                        Button("Select", systemImage: "checkmark.circle") {
                             selecting = true
                             selected = [shown]
                         }
@@ -441,15 +449,16 @@ struct LibraryViewer: View {
     private func actionBar(_ keeper: LibraryModel.Keeper, day: [String]) -> some View {
         PhotoActionBar {
             if keeper.isInLibrary {
-                PhotoBarButton(title: "Export", symbol: "square.and.arrow.up") {
+                PhotoBarButton(title: "Export", symbol: "square.and.arrow.up", hint: "To Photos, Files or another app") {
                     exporting = ExportRequest(keys: [keeper.id], variant: shownVariant(of: keeper)?.id)
                 }
             }
-            PhotoBarButton(title: "Edit", symbol: "slider.horizontal.3") { edit(keeper) }
-                .accessibilityHint("Edits the photo, with scopes")
-            PhotoBarButton(title: "Info", symbol: "info.circle") { showingInfo = keeper }
-                .accessibilityHint("Camera details, backup and exports")
-            PhotoBarButton(title: "Delete", symbol: "trash") {
+            PhotoBarButton(title: "Edit", symbol: "slider.horizontal.3", hint: "Edits the photo, with scopes") { edit(keeper) }
+            PhotoBarButton(title: "Info", symbol: "info.circle", hint: "Camera details, backup and exports") {
+                showingInfo = keeper
+            }
+            PhotoBarButton(title: "Delete", symbol: "trash",
+                           hint: keeper.isInLibrary ? "Deletes it from the Keepers Library on every device" : "Deletes it from Photos") {
                 if keeper.isInLibrary {
                     confirmDelete = keeper.id
                 } else {
@@ -503,7 +512,7 @@ struct LibraryViewer: View {
             do {
                 try await change(lib)
             } catch {
-                library.model.camera.record("Library: variant change failed: \(error.localizedDescription)")
+                library.report("Couldn't Change the Variant", error)
             }
             AppLibrary.shared.changed()
         }
@@ -511,6 +520,10 @@ struct LibraryViewer: View {
 
     private var deleting: Binding<Bool> {
         Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } })
+    }
+
+    private var failureShown: Binding<Bool> {
+        Binding(get: { library.failure != nil }, set: { if !$0 { library.failure = nil } })
     }
 
     private var removing: Binding<Bool> {
@@ -547,7 +560,7 @@ private struct VariantDialogs: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .alert("Rename variant", isPresented: isRenaming, presenting: renaming) { action in
+            .alert("Rename Variant", isPresented: isRenaming, presenting: renaming) { action in
                 TextField("Name", text: $newName)
                 Button("Cancel", role: .cancel) {}
                 Button("Rename") {
@@ -556,14 +569,14 @@ private struct VariantDialogs: ViewModifier {
                     change { try await $0.updateVariant(action.id, of: action.key, name: name) }
                 }
             }
-            .confirmationDialog("Delete this variant?", isPresented: deleting, titleVisibility: .visible,
+            .confirmationDialog("Delete Variant?", isPresented: deleting, titleVisibility: .hidden,
                                 presenting: confirmDelete) { action in
                 Button("Delete “\(action.name)”", role: .destructive) {
                     if shownVariants[action.key] == action.id { shownVariants[action.key] = nil }
                     change { try await $0.deleteVariant(action.id, of: action.key) }
                 }
             } message: { _ in
-                Text("Its edit leaves the library on every device. Photos you exported stay where they are.")
+                Text("This variant is deleted on every device. Photos you exported stay where they are.")
             }
     }
 
@@ -617,7 +630,7 @@ private struct FindOriginal: ViewModifier {
     }
 
     private var cantEditTitle: String {
-        library.keepers[cantEdit ?? ""]?.originalStatus == .missing ? "Original missing" : "Original on its way"
+        library.keepers[cantEdit ?? ""]?.originalStatus == .missing ? "Original Missing" : "Original Not Here Yet"
     }
 
     private var cantEditShown: Binding<Bool> {
@@ -666,7 +679,7 @@ struct SelectionBar: View {
             if let cancel {
                 PhotoBarButton(title: "Cancel", symbol: "xmark", action: cancel)
             }
-            Text(count == 0 ? "Select photos" : count == 1 ? "1 selected" : "\(count) selected")
+            Text(count == 0 ? "None Selected" : "\(count) Selected")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
@@ -681,6 +694,8 @@ struct SelectionBar: View {
 struct PhotoBarButton: View {
     let title: String
     let symbol: String
+    /// What it does, for VoiceOver.
+    var hint: String = ""
     let action: () -> Void
 
     var body: some View {
@@ -694,6 +709,7 @@ struct PhotoBarButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityHint(hint)
     }
 }
 
@@ -786,9 +802,11 @@ private struct DayStrip: View {
                 }
             }
             .overlay(alignment: .bottomLeading) {
-                if keeper?.originalStatus == .missing {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.caption2).foregroundStyle(.yellow).padding(3)
+                if let status = keeper?.originalStatus, status.needsAttention {
+                    Image(systemName: status.symbol)
+                        .font(.caption2).foregroundStyle(status == .missing ? .yellow : .white)
+                        .shadow(color: .black.opacity(0.6), radius: 2)
+                        .padding(3)
                 }
             }
             .overlay(alignment: .topLeading) {
@@ -836,6 +854,9 @@ private struct DayStrip: View {
                     Button("Delete", systemImage: "trash", role: .destructive) { delete(v) }
                 }
                 .accessibilityElement(children: .ignore)
+                .accessibilityAction(named: "Rename") { rename(v) }
+                .accessibilityAction(named: "Make Main") { if !v.isMain { makeMain(v) } }
+                .accessibilityAction(named: "Delete") { delete(v) }
                 .accessibilityLabel(variantLabel(v))
                 .accessibilityAddTraits(v.id == currentVariant ? [.isButton, .isSelected] : .isButton)
             }
@@ -848,7 +869,7 @@ private struct DayStrip: View {
         var parts = [library.timeLabel(id)]
         if variants > 1 { parts.append("\(variants) variants") }
         if library.keepers[id]?.isEdited == true { parts.append("edited") }
-        if library.keepers[id]?.originalStatus == .missing { parts.append("original missing") }
+        if let status = library.keepers[id]?.originalStatus, status.needsAttention { parts.append(status.label) }
         if selected?.contains(id) == true { parts.append("selected") }
         return parts.joined(separator: ", ")
     }
@@ -971,7 +992,10 @@ private struct KeeperMarks: View {
             if isEdited || changedSinceExport {
                 HStack(spacing: 8) {
                     if isEdited { Label("Edited", systemImage: "slider.horizontal.3") }
-                    if changedSinceExport { Label("Changed since export", systemImage: "circle.fill") }
+                    if changedSinceExport {
+                        // The orange dot the strip shows for the same state.
+                        Label { Text("Changed since export") } icon: { Image(systemName: "circle.fill").foregroundStyle(.orange) }
+                    }
                 }
                 .font(.caption.weight(.semibold))
                 .infoCapsule()
@@ -1046,13 +1070,13 @@ private struct MigrationBanner: View {
                 } else if left > 0 {
                     Text(left == 1 ? "1 keeper is still in Photos" : "\(left) keepers are still in Photos")
                         .font(.subheadline.weight(.semibold))
-                    Text("Move them into the Keepers library, edits included. Photos isn't changed.")
+                    Text("Move them into the Keepers Library, edits included. Photos isn't changed.")
                         .font(.caption).foregroundStyle(.secondary)
                     if let summary = migration.summary { Text(summary).font(.caption).foregroundStyle(.secondary) }
-                    Button(migration.summary == nil ? "Move into library" : "Continue") { migration.start(model) }
+                    Button(migration.summary == nil ? "Move into Library" : "Resume") { migration.start(model) }
                         .buttonStyle(.borderedProminent)
                 } else if let summary = migration.summary {
-                    Text("Moved into the library").font(.subheadline.weight(.semibold))
+                    Text("Moved into the Keepers Library").font(.subheadline.weight(.semibold))
                     Text(summary).font(.caption).foregroundStyle(.secondary)
                 }
                 if !migration.failures.isEmpty, !migration.running {
@@ -1071,7 +1095,9 @@ private struct MigrationBanner: View {
 /// The library's one banner when its store can't be used (docs/KEEPERS-LIBRARY-PLAN.md,
 /// "Library and viewer"): signed out of Google (Sign in again), full (Manage storage), or
 /// unreachable (Try again). Otherwise, while originals wait to upload, a quiet line says so.
-private struct LibraryStoreBanner: View {
+struct LibraryStoreBanner: View {
+    /// Also the quiet "originals waiting to upload" line (the Days feed; elsewhere only problems).
+    var showsWaiting = true
     @ObservedObject private var appLibrary = AppLibrary.shared
     @Environment(\.webAuthenticationSession) private var webAuth
     @Environment(\.openURL) private var openURL
@@ -1081,6 +1107,7 @@ private struct LibraryStoreBanner: View {
         if appLibrary.isEnabled, let problem = appLibrary.storeProblem {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: symbol(problem)).font(.title3).foregroundStyle(.orange)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title(problem)).font(.subheadline.weight(.semibold))
                     Text(detail(problem)).font(.caption).foregroundStyle(.secondary)
@@ -1096,7 +1123,7 @@ private struct LibraryStoreBanner: View {
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
             .padding(.horizontal, 8)
             .padding(.top, 8)
-        } else if appLibrary.isEnabled, appLibrary.originalsWaiting > 0 {
+        } else if showsWaiting, appLibrary.isEnabled, appLibrary.originalsWaiting > 0 {
             Label(appLibrary.originalsWaiting == 1 ? "1 original waiting to upload"
                   : "\(appLibrary.originalsWaiting) originals waiting to upload", systemImage: "arrow.up.circle")
                 .font(.footnote)
@@ -1121,7 +1148,7 @@ private struct LibraryStoreBanner: View {
         case .full:
             let n = appLibrary.originalsWaiting
             return n > 0 ? "Google Drive is full · \(n == 1 ? "1 original" : "\(n) originals") waiting" : "Google Drive is full"
-        case .unavailable: return "Can't reach the library"
+        case .unavailable: return "Can't reach the Keepers Library"
         }
     }
 
@@ -1136,7 +1163,7 @@ private struct LibraryStoreBanner: View {
     @ViewBuilder private func action(_ problem: AppLibrary.StoreProblem) -> some View {
         switch problem {
         case .signedOut:
-            Button("Sign in again") {
+            Button("Sign In Again") {
                 working = true
                 Task {
                     await appLibrary.signInWithGoogle { url, scheme in
@@ -1146,9 +1173,9 @@ private struct LibraryStoreBanner: View {
                 }
             }
         case .full:
-            Button("Manage storage") { openURL(URL(string: "https://one.google.com/storage")!) }
+            Button("Manage Storage") { openURL(URL(string: "https://one.google.com/storage")!) }
         case .unavailable:
-            Button("Try again") {
+            Button("Try Again") {
                 working = true
                 Task {
                     await appLibrary.sync()

@@ -71,6 +71,19 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     @Published private(set) var access = Access.unknown
     /// False until the first look in Photos finishes, so the empty state doesn't flash.
     @Published private(set) var loaded = false
+    /// Something the owner asked for failed (a delete, a variant change): shown, then cleared.
+    @Published var failure: Failure?
+
+    struct Failure {
+        let title: String
+        let message: String
+    }
+
+    /// Shows a failure of something the owner asked for, and logs it.
+    func report(_ title: String, _ error: Error) {
+        model.camera.record("Library: \(title): \(error.localizedDescription)")
+        failure = Failure(title: title, message: error.localizedDescription)
+    }
     /// Each keeper's moment, so a viewer finds its moment without scanning every day.
     private var momentOf: [String: [String]] = [:]
 
@@ -257,7 +270,7 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
                 model.forgetKeepers([id])
                 AppLibrary.shared.changed(originals: true)
             } catch {
-                model.camera.record("Library: deleting \(keeper.name) failed: \(error.localizedDescription)")
+                report("Couldn't Delete Keeper", error)
             }
         }
     }

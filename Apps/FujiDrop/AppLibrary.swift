@@ -6,7 +6,7 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// The Keepers library on this iPhone (docs/KEEPERS-LIBRARY-PLAN.md), behind Settings ›
-/// Developer › "Keepers library (in progress)". Off, Keepers saves to Photos as always. On,
+/// Developer › "Keepers Library (in progress)". Off, Keepers saves to Photos as always. On,
 /// keeps go into the library, in one of two stores for now:
 /// - **On this iPhone** (Local folder): On My iPhone › Keepers › Keepers Library, excluded from
 ///   the phone's backup (the owner's choice, Dec 2: their iCloud space is tight).
@@ -398,7 +398,7 @@ final class AppLibrary: ObservableObject {
         stopPolling()
         let app = UIApplication.shared
         var id = UIBackgroundTaskIdentifier.invalid
-        id = app.beginBackgroundTask(withName: "Keepers library") { app.endBackgroundTask(id) }
+        id = app.beginBackgroundTask(withName: "Keepers Library") { app.endBackgroundTask(id) }
         inOrder {
             if let driveStore = self.driveStore { await BackgroundUploads.shared.handOver(from: driveStore) }
             await self.save()
@@ -455,7 +455,7 @@ final class AppLibrary: ObservableObject {
 struct AppKeepDestination: KeepDestination {
     let photos = PhotosKeepDestination()
 
-    var name: String { AppLibrary.isEnabled ? "Keepers library" : photos.name }
+    var name: String { AppLibrary.isEnabled ? "Keepers Library" : photos.name }
 
     func keep(_ frame: KeptFrame) async throws -> String {
         guard AppLibrary.isEnabled, let library = await AppLibrary.shared.library else {
@@ -541,7 +541,7 @@ enum LibraryExporting {
         case notInLibrary, originalMissing
         var errorDescription: String? {
             switch self {
-            case .notInLibrary: return "It isn't in the Keepers library any more."
+            case .notInLibrary: return "It isn't in the Keepers Library any more."
             case .originalMissing: return "Its original isn't on this iPhone, and the library can't fetch it."
             }
         }

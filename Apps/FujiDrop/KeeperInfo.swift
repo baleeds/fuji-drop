@@ -100,7 +100,7 @@ struct KeeperInfoSheet: View {
             row("Size", "\(a.width) × \(a.height)")
             if let location = a.location { locationRow(location.coordinate) }
             ForEach(a.files, id: \.self) { row("File", $0) }
-            Text("Move it into the Keepers library to see its camera details here.")
+            Text("Move it into the Keepers Library to see its camera details here.")
                 .font(.footnote).foregroundStyle(.secondary)
         }
     }
@@ -135,7 +135,7 @@ struct KeeperInfoSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("\(destinationText(record.destination)) · \(presetText(record.preset))")
                     Text("\(record.date.formatted(date: .abbreviated, time: .shortened)) · \(record.device.name)"
-                         + (record.settingsHash == variant.settingsHash ? "" : " · edited since"))
+                         + (record.settingsHash == variant.settingsHash ? "" : " · changed since"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -207,9 +207,9 @@ struct KeeperInfoSheet: View {
 
     private func destinationText(_ d: Destination) -> String {
         switch d {
-        case .photos: return "Photos"
+        case .photos: return "To Photos"
         case .share: return "Shared"
-        case .files: return "Files"
+        case .files: return "To Files"
         case .other(let name): return name
         }
     }

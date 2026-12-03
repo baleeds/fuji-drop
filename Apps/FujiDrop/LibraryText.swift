@@ -9,7 +9,7 @@ extension OriginalStatus {
 
     var label: String {
         switch self {
-        case .onDevice: return "On this iPhone"
+        case .onDevice: return "Downloaded"
         case .inCloud: return "Not downloaded"
         case .waitingToUpload: return "Waiting to upload"
         case .notArrivedYet: return "Uploading from another device"
@@ -19,10 +19,10 @@ extension OriginalStatus {
 
     var symbol: String {
         switch self {
-        case .onDevice: return "iphone"
-        case .inCloud: return "icloud"
+        case .onDevice: return "checkmark.circle"
+        case .inCloud: return "arrow.down.circle"
         case .waitingToUpload: return "arrow.up.circle"
-        case .notArrivedYet: return "icloud.and.arrow.down"
+        case .notArrivedYet: return "clock.arrow.circlepath"
         case .missing: return "exclamationmark.triangle.fill"
         }
     }

@@ -20,7 +20,7 @@ struct ReconnectOverlay: View {
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                 if case .failed = camera.phase {
-                    Button("Try again") {
+                    Button("Try Again") {
                         Task {
                             camera.stop()
                             await camera.start()
