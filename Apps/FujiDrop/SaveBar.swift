@@ -7,7 +7,7 @@ import UIKit
 /// a few seconds), or lists failures with Retry. Drawn above the reconnect overlay, so it
 /// says when saving is waiting for the camera.
 struct SaveBar: View {
-    @ObservedObject var saves: SaveQueue
+    @ObservedObject var saves: KeepQueue
     let waitingForCamera: Bool
     @Environment(\.openURL) private var openURL
 
@@ -38,11 +38,11 @@ struct SaveBar: View {
         }
     }
 
-    private func thumbnail(_ p: SaveQueue.Progress) -> some View {
+    private func thumbnail(_ p: KeepQueue.Progress) -> some View {
         let (symbol, color) = icon(p.phase)
         return Group {
             if let image = p.current {
-                Image(uiImage: image).resizable().scaledToFill()
+                Image(uiImage: UIImage(cgImage: image)).resizable().scaledToFill()
             } else {
                 Image(systemName: symbol).font(.title3).foregroundStyle(color)
             }
@@ -52,7 +52,7 @@ struct SaveBar: View {
         .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 
-    private func title(_ p: SaveQueue.Progress) -> String {
+    private func title(_ p: KeepQueue.Progress) -> String {
         switch p.phase {
         case .saving: return "Saving \(p.position) of \(p.total)"
         case .done: return p.savedCount == 1 ? "Saved to Photos" : "Saved \(p.savedCount) to Photos"
@@ -62,7 +62,7 @@ struct SaveBar: View {
         }
     }
 
-    @ViewBuilder private func detail(_ p: SaveQueue.Progress) -> some View {
+    @ViewBuilder private func detail(_ p: KeepQueue.Progress) -> some View {
         switch p.phase {
         case .saving:
             ProgressView(value: Double(p.done), total: Double(max(p.total, 1)))
@@ -79,7 +79,7 @@ struct SaveBar: View {
         }
     }
 
-    @ViewBuilder private func actions(_ p: SaveQueue.Progress) -> some View {
+    @ViewBuilder private func actions(_ p: KeepQueue.Progress) -> some View {
         switch p.phase {
         case .saving:
             Button("Stop", systemImage: "xmark", action: saves.cancel).labelStyle(.iconOnly)
@@ -102,7 +102,7 @@ struct SaveBar: View {
         Button("Close", systemImage: "xmark", action: saves.dismiss).labelStyle(.iconOnly)
     }
 
-    private func icon(_ phase: SaveQueue.Progress.Phase) -> (String, Color) {
+    private func icon(_ phase: KeepQueue.Progress.Phase) -> (String, Color) {
         switch phase {
         case .saving: return ("square.and.arrow.down", .secondary)
         case .done: return ("checkmark.circle.fill", .green)

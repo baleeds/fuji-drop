@@ -16,7 +16,7 @@ import UIKit
 /// are merged into one frame with less noise and more range (a linear DNG), which then joins the
 /// moment and is shown.
 struct MomentViewer: View {
-    @ObservedObject var model: ImportModel
+    @ObservedObject var model: CullingModel
     let ids: [String]
     @AppStorage("showGroupingDetails") private var showDetails = false
     /// Face close-ups in place of the filmstrip.
@@ -183,7 +183,7 @@ struct MomentViewer: View {
         }
     }
 
-    private func pane(_ id: String, ranking: ImportModel.Ranking?, comparing: Bool,
+    private func pane(_ id: String, ranking: CullingModel.Ranking?, comparing: Bool,
                       swap: (() -> Void)? = nil) -> some View {
         ViewerPane(
             model: model,
@@ -237,8 +237,8 @@ struct MomentViewer: View {
 /// One frame, zoomable (locked to the other pane in compare): the 1920 px preview at once,
 /// then in compare the full-resolution RAW once it has downloaded and decoded.
 private struct ViewerPane: View {
-    @ObservedObject var model: ImportModel
-    let shot: ImportModel.Shot?
+    @ObservedObject var model: CullingModel
+    let shot: CullingModel.Shot?
     let flaws: [BestShot.Flaw]
     let isSuggested: Bool
     let details: String?
@@ -259,7 +259,7 @@ private struct ViewerPane: View {
 
     /// The photo's size at fit zoom within `space`.
     private func fittedSize(in space: CGSize) -> CGSize {
-        guard let size = image?.size ?? shot?.thumbnail?.size, size.width > 0, size.height > 0 else { return space }
+        guard let size = image?.size ?? shot?.thumbnailImage?.size, size.width > 0, size.height > 0 else { return space }
         let scale = min(space.width / size.width, space.height / size.height)
         return CGSize(width: size.width * scale, height: size.height * scale)
     }
@@ -269,7 +269,7 @@ private struct ViewerPane: View {
             Color.black
             if let image {
                 ZoomableImage(image: image, group: group, maxZoom: maxZoom, onSwipe: step)
-            } else if let thumbnail = shot?.thumbnail {
+            } else if let thumbnail = shot?.thumbnailImage {
                 Image(uiImage: thumbnail).resizable().scaledToFit()
             }
         }
@@ -531,7 +531,7 @@ struct FrameStrip<Cell: View>: View {
 
 /// Every frame of the moment as a thumbnail.
 private struct Filmstrip: View {
-    @ObservedObject var model: ImportModel
+    @ObservedObject var model: CullingModel
     let ids: [String]
     let current: String
     let challenger: String?
@@ -562,7 +562,7 @@ private struct Filmstrip: View {
 /// frame, so the frame where everyone looks good stands out (Faces, in place of the filmstrip).
 /// Closed eyes are marked.
 private struct FacesPanel: View {
-    @ObservedObject var model: ImportModel
+    @ObservedObject var model: CullingModel
     let ids: [String]
     let current: String
     let challenger: String?
@@ -627,7 +627,7 @@ private struct FacesPanel: View {
 private struct FacesColumn: View {
     let url: URL?
     let faces: [FaceBox?]
-    let status: ImportModel.FaceStatus
+    let status: CullingModel.FaceStatus
     let size: CGFloat
     @Environment(\.displayScale) private var displayScale
     @State private var loaded: (key: CropKey, images: [UIImage?])?
@@ -699,7 +699,7 @@ private struct GroupRef: Identifiable {
 /// (time order within one exposure), each with its exposure relative to the reference frame and
 /// its shutter speed.
 private struct MergeSheet: View {
-    @ObservedObject var model: ImportModel
+    @ObservedObject var model: CullingModel
     let ids: [String]
     let merge: () -> Void
     @Environment(\.dismiss) private var dismiss
@@ -779,7 +779,7 @@ private struct MergeSheet: View {
     }
 }
 
-extension ImportModel {
+extension CullingModel {
     /// What a frame strip says about a frame besides its position: "merged", "saving" or "saved".
     func spokenState(_ id: String) -> [String] {
         var parts: [String] = []

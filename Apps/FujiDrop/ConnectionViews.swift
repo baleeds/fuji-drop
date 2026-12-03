@@ -74,13 +74,13 @@ struct NotOnCardView: View {
 extension View {
     /// Shows `ReconnectOverlay` while `model` is waiting for its camera to come back.
     /// Apply on every full-screen presentation, since a cover hides the root's overlay.
-    func reconnectOverlay(_ model: ImportModel) -> some View {
+    func reconnectOverlay(_ model: CullingModel) -> some View {
         modifier(ReconnectOverlayModifier(model: model))
     }
 }
 
 private struct ReconnectOverlayModifier: ViewModifier {
-    @ObservedObject var model: ImportModel
+    @ObservedObject var model: CullingModel
 
     func body(content: Content) -> some View {
         content.overlay {

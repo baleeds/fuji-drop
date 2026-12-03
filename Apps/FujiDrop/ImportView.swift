@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 /// Owns the app's two models for the life of the window.
 @MainActor
 private final class AppState: ObservableObject {
-    let model = ImportModel()
+    let model = CullingModel.iPhone()
     lazy var library = LibraryModel(model: model)
 }
 
@@ -30,7 +30,7 @@ struct DayRef: Hashable { let id: String }
 struct MomentRef: Hashable { let ids: [String] }
 
 private struct RootContent: View {
-    @ObservedObject var model: ImportModel
+    @ObservedObject var model: CullingModel
     /// Not observed here: the Library screens observe it themselves.
     let library: LibraryModel
     @ObservedObject var camera: CameraSession
@@ -93,10 +93,10 @@ private struct RootContent: View {
             .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showConnect) {
-            ConnectView(camera: camera, phoneStatus: model.phoneStatus, phoneMessage: model.phoneMessage,
+            ConnectView(camera: camera, phoneStatus: model.fileStatus, phoneMessage: model.fileMessage,
                         connect: { Task { await camera.start() } },
-                        pickedOnPhone: { urls, folder in model.importFromPhone(urls, folder: folder) },
-                        cancelPhone: model.cancelPhoneImport)
+                        pickedOnPhone: { urls, folder in model.importFiles(urls, folder: folder) },
+                        cancelPhone: model.cancelFileImport)
                 .presentationDragIndicator(.visible)
         }
         .onChange(of: model.connection) { old, new in
@@ -300,7 +300,7 @@ struct SaveTip: Tip {
 // MARK: - Days
 
 private struct DaysFeed: View {
-    @ObservedObject var model: ImportModel
+    @ObservedObject var model: CullingModel
 
     var body: some View {
         ScrollView {
@@ -326,7 +326,7 @@ private struct DaysFeed: View {
 
     private var emptyMessage: String {
         let skipped = model.skippedNonRAW
-        if case .phone(let name) = model.source {
+        if case .files(let name) = model.source {
             let other = skipped == 0 ? "" : " It has \(skipped) other \(skipped == 1 ? "photo" : "photos")."
             return "Keepers works with the RAW (RAF) files Fujifilm cameras make, and \(name) has none.\(other)"
         }
@@ -384,8 +384,8 @@ enum DayCollageLayout {
 
 /// A day on the card: how many shots, how many saved, and when.
 private struct CameraDayCollage: View {
-    @ObservedObject var model: ImportModel
-    let day: ImportModel.Day
+    @ObservedObject var model: CullingModel
+    let day: CullingModel.Day
 
     var body: some View {
         DayCollage(title: day.title, subtitle: subtitle, samples: day.sampleIDs) { id in
@@ -405,7 +405,7 @@ private struct CameraDayCollage: View {
 
 /// One day on the card: one full-width photo per moment, with the save circle on each.
 private struct MomentsFeed: View {
-    @ObservedObject var model: ImportModel
+    @ObservedObject var model: CullingModel
     let dayID: String
     @Binding var showSettings: Bool
     /// Only moments with a saved frame: a last look at the day's picks.
@@ -427,7 +427,7 @@ private struct MomentsFeed: View {
                 ForEach(moments, id: \.first) { ids in
                     NavigationLink(value: MomentRef(ids: ids)) {
                         let hero = model.hero(of: ids)
-                        MomentTile(aspect: model.shots[hero]?.thumbnail.map { $0.size.width / $0.size.height },
+                        MomentTile(aspect: model.shots[hero]?.thumbnailImage.map { $0.size.width / $0.size.height },
                                    title: model.timeLabel(of: ids), count: ids.count,
                                    badge: model.bracketLabel(of: ids)) {
                             PreviewImage(shot: model.shots[hero])

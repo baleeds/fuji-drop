@@ -99,7 +99,7 @@ final class PreviewImageLoader: @unchecked Sendable {
 /// A shot's image filling its frame (cropped). Shows the small thumbnail immediately, then
 /// swaps in a sharp decode of the preview sized for the frame.
 struct PreviewImage: View {
-    let shot: ImportModel.Shot?
+    let shot: CullingModel.Shot?
     @Environment(\.displayScale) private var displayScale
     /// The sharp decode and which file it is, so a view reused for another shot (a moment's
     /// hero changing) never shows the previous shot's image.
@@ -110,7 +110,7 @@ struct PreviewImage: View {
             let pixels = PreviewImageLoader.bucket(Int(max(geo.size.width, geo.size.height) * displayScale))
             ZStack {
                 Rectangle().fill(Color.tilePlaceholder)
-                if let image = (sharp?.url == shot?.previewURL ? sharp?.image : nil) ?? shot?.thumbnail {
+                if let image = (sharp?.url == shot?.previewURL ? sharp?.image : nil) ?? shot?.thumbnailImage {
                     Image(uiImage: image)
                         .resizable()
                         .scaledToFill()
@@ -145,7 +145,7 @@ extension Color {
 
 extension View {
     /// Dims a merged frame whose files were cleared, while it waits for Merge again.
-    func dimmedIfMergeMissing(_ shot: ImportModel.Shot?) -> some View {
+    func dimmedIfMergeMissing(_ shot: CullingModel.Shot?) -> some View {
         opacity(shot?.mergeMissing == true ? 0.4 : 1)
     }
 }

@@ -1,10 +1,10 @@
-#if os(iOS)
 import Foundation
 import ImageCaptureCore
 import os
 
 /// Wraps ImageCaptureCore: finds a USB camera, opens a session, keeps the file catalog,
-/// and offers async thumbnail / metadata / download / PTP calls.
+/// and offers async thumbnail / metadata / download / PTP calls. ImageCaptureCore is on both
+/// iOS and macOS, so the Mac app reads the camera through this too.
 ///
 /// Everything published here is updated on the main actor. ImageCaptureCore delegate
 /// callbacks are hopped onto the main actor before touching state.
@@ -30,8 +30,12 @@ public final class CameraSession: NSObject, ObservableObject {
     @Published public private(set) var contentsAuthorization = "unknown"
     /// The person said no to reading the camera; only Settings can change that.
     public var contentsDenied: Bool {
+        #if os(iOS)
         contentsAuthorization == ICAuthorizationStatus.denied.rawValue
             || contentsAuthorization == ICAuthorizationStatus.restricted.rawValue
+        #else
+        false
+        #endif
     }
     @Published public private(set) var controlAuthorization = "unknown"
     @Published public private(set) var camera: ICCameraDevice?
@@ -61,7 +65,10 @@ public final class CameraSession: NSObject, ObservableObject {
 
     // MARK: Lifecycle
 
+    /// On iOS this first asks to read and control the camera. macOS has no such request in
+    /// ImageCaptureCore (the system asks when the app first opens a device), so it just browses.
     public func start() async {
+        #if os(iOS)
         phase = .waitingForAuthorization
         refreshAuthorizationStatus()
         record("Contents authorization before request: \(contentsAuthorization)")
@@ -78,6 +85,7 @@ public final class CameraSession: NSObject, ObservableObject {
             phase = .failed("To read your photos, the app needs access to the camera. Turn it on in Settings, then try again.")
             return
         }
+        #endif
         phase = .searching
         browser.start()
         record("Browsing for cameras. Connect a Fujifilm camera (USB mode: USB CARD READER, or MTP(PTP) on older bodies) and turn it on.")
@@ -87,7 +95,11 @@ public final class CameraSession: NSObject, ObservableObject {
     /// is enough. Never prompts: the first time, `start` (Connect) asks.
     public func startIfAllowed() {
         refreshAuthorizationStatus()
+        #if os(iOS)
         guard phase == .idle, contentsAuthorization == ICAuthorizationStatus.authorized.rawValue else { return }
+        #else
+        guard phase == .idle else { return }
+        #endif
         Task { await start() }
     }
 
@@ -103,8 +115,13 @@ public final class CameraSession: NSObject, ObservableObject {
     }
 
     public func refreshAuthorizationStatus() {
+        #if os(iOS)
         contentsAuthorization = browser.contentsAuthorizationStatus.rawValue
         controlAuthorization = browser.controlAuthorizationStatus.rawValue
+        #else
+        contentsAuthorization = "not asked on macOS"
+        controlAuthorization = "not asked on macOS"
+        #endif
     }
 
     private static let logger = Logger(subsystem: "FujiDrop", category: "camera")
@@ -117,13 +134,18 @@ public final class CameraSession: NSObject, ObservableObject {
 
     /// Clears the stored control-authorization decision, then asks again.
     public func resetControlAuthorization() async {
+        #if os(iOS)
         let reset = await authorization { self.browser.resetControlAuthorization(completion: $0) }
         record("Control authorization after reset: \(reset)")
         let requested = await authorization { self.browser.requestControlAuthorization(completion: $0) }
         controlAuthorization = requested
         record("Control authorization after re-request: \(requested)")
+        #else
+        record("Control authorization: nothing to reset on macOS.")
+        #endif
     }
 
+    #if os(iOS)
     /// Awaits an ImageCaptureCore authorization callback. Those callbacks have been seen firing
     /// more than once (reset reported NotDetermined twice), so only the first one counts.
     /// The long timeout leaves time to answer a system prompt.
@@ -138,6 +160,7 @@ public final class CameraSession: NSObject, ObservableObject {
             return error.localizedDescription
         }
     }
+    #endif
 
     // MARK: File operations
 
@@ -432,4 +455,3 @@ extension CameraSession: ICCameraDeviceDelegate {
         Task { @MainActor in self.record("Access restriction enabled (camera locked or permission withdrawn)") }
     }
 }
-#endif
