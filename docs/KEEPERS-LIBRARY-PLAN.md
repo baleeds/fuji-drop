@@ -418,3 +418,41 @@ the current save. So:
   The plan keeps only the RAW and regenerates everything else.)
 - Merges: keep only the merged DNG (proposed), or also the source frames?
 - Should in-progress picks sync between devices, or only what's kept (proposed)?
+
+### Decided while building the engine (to confirm)
+
+The library engine (`Packages/FujiDropKit/Sources/FujiDropKit/Library/KeepersLibrary.swift` and
+friends) had to settle some things the plan left open. Each is easy to change:
+
+- **Exports don't count as edits.** Recording an export doesn't move the variant's `Stamp`, and
+  when two copies of a variant meet, their export histories are merged. So an export on the
+  iPhone survives an edit made meanwhile on the Mac, and the dot shows ● on both.
+- **A newer app's record always wins** over one this app wrote, whatever the stamps, and is
+  kept byte for byte. An older device never downgrades a recipe, even with a newer edit of its
+  own (that edit is dropped).
+- **Edit versus delete is newest wins too.** A variant deleted on one device and edited later
+  on another comes back. Tombstones stay in the folder for good (they're tiny).
+- **The last variant can't be deleted.** Delete the keeper instead. Deleting the main variant
+  makes the first remaining one main.
+- **Variants carry a `created` date** (for the strip's order) and a `version`, beyond the
+  plan's sketch.
+- **Day folders use the device's time zone.** Two devices in different zones can file one frame
+  under two days. Reconcile merges folders that hold the same key into one: a folder that isn't
+  a provider's copy first, then the first by path, so every device picks the same one.
+- **Name clashes** (another frame already called `DSCF1234` that day) get `DSCF1234-2`.
+- **"Not arrived yet" versus "Missing":** an original this device has never seen, with a record
+  less than 14 days old here, is on its way. After that, or once seen and then gone, it's
+  missing.
+- **Staging:** a staged original goes once the folder has it and the provider says it's
+  uploaded, after 7 days if the provider never says, and at once in a plain local folder.
+- **The catalog is saved** after each reconcile and when the app asks (going to the
+  background), not after every change. Losing it costs only a full reconcile, since the folder
+  and the outbox hold everything.
+- **Not handled yet:** two *different* frames' records inside one `.keepers` folder (both
+  devices kept different frames with the same name on the same day before syncing). That needs
+  variants to name their item. For now it's logged and left alone.
+- **Device IDs** are restored with a backup, so a new phone restored from the old one shares its
+  ID. That only affects tie-breaks within the same millisecond.
+
+Measured with `swift test` (2,000 keepers, tiny originals, a plain folder): see the
+`Library timing` line in the CI log of `testReconcileTwoThousandKeepers`.

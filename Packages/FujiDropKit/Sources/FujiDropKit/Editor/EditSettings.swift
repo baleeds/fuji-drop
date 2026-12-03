@@ -573,12 +573,17 @@ public struct EditSettings: Codable, Equatable, Sendable {
 
     /// JSON for the Photos adjustment data.
     public func encoded() throws -> Data {
-        var s = self
-        // The oldest version that renders this edit as it is, so older apps open what they can.
-        s.version = rotation == 0 && !mirrored ? Self.orientationVersion - 1 : Self.currentVersion
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        return try encoder.encode(s)
+        return try encoder.encode(forStorage)
+    }
+
+    /// This edit labelled with the oldest version that renders it as it is, so older apps open
+    /// what they can. Used for the Photos adjustment data and the library's variant files alike.
+    var forStorage: EditSettings {
+        var s = self
+        s.version = rotation == 0 && !mirrored ? Self.orientationVersion - 1 : Self.currentVersion
+        return s
     }
 
     /// How Keepers' edits are stored in Photos (`PHAdjustmentData`). Fixed (not the bundle ID,
@@ -597,10 +602,18 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// app doesn't have). Earlier versions open as the current one; those before the film engine
     /// (version 9) on Standard (the type's notes).
     public static func decode(_ data: Data) -> EditSettings? {
-        guard var s = try? JSONDecoder().decode(EditSettings.self, from: data), s.version <= currentVersion,
-              StockLibrary.stock(s.stock) != nil else {
-            return nil
-        }
+        guard let s = try? JSONDecoder().decode(EditSettings.self, from: data) else { return nil }
+        return opened(s)
+    }
+
+    /// An edit from a newer app (a newer version, or a stock this app doesn't have): shown as it
+    /// is, never written back, so an older app can't downgrade it.
+    public var isFromNewerApp: Bool { version > Self.currentVersion || StockLibrary.stock(stock) == nil }
+
+    /// `decode` for an edit already decoded (as a library variant's recipe is, inside its file).
+    static func opened(_ decoded: EditSettings) -> EditSettings? {
+        guard !decoded.isFromNewerApp else { return nil }
+        var s = decoded
         if s.version < filmVersion {
             s.stock = StockLibrary.standardID
             (s.highlights, s.shadows, s.whites, s.blacks) = (0, 0, 0, 0)
