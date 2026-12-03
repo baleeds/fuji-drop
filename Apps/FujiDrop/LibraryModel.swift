@@ -201,19 +201,15 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     /// Keepers from the Keepers library: each one's main variant and its local preview.
     private func reloadLibrary(_ library: KeepersLibrary) async {
         var found: [String: Keeper] = [:]
-        for item in await library.items {
-            guard let main = await library.mainVariant(of: item.key) else { continue }
-            var variants: [VariantInfo] = []
-            for variant in await library.variants(of: item.key) {
-                let url = await library.previewURL(for: VariantRef(key: item.key, id: variant.id))
-                let picture = LibraryPicture(key: item.key, variant: variant, url: url)
-                variants.append(VariantInfo(id: variant.id, name: variant.name, picture: picture, state: variant.exportState,
-                                            isMain: variant.id == main.id, isEdited: !variant.isUnedited))
+        for (key, keeper) in await LibraryListing.keepers(in: library) {
+            let variants = keeper.variants.map { entry in
+                VariantInfo(id: entry.id, name: entry.name, picture: LibraryPicture(entry), state: entry.state,
+                            isMain: entry.isMain, isEdited: entry.isEdited)
             }
             guard let picture = variants.first(where: \.isMain)?.picture else { continue }
-            found[item.key] = Keeper(id: item.key, picture: .library(picture), name: item.name, date: item.captureDate,
-                                     moment: item.moment, isEdited: !main.isUnedited, variants: variants,
-                                     originalStatus: await library.originalStatus(of: item.key))
+            found[key] = Keeper(id: key, picture: .library(picture), name: keeper.name, date: keeper.date,
+                                moment: keeper.moment, isEdited: keeper.isEdited, variants: variants,
+                                originalStatus: keeper.originalStatus)
         }
         guard !Task.isCancelled, AppLibrary.shared.library === library else { return }
         // Culling shows these as kept, wherever they were kept.
@@ -227,16 +223,10 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
 
     private func show(_ found: [String: Keeper]) {
         var index: [String: [String]] = [:]
-        let grouped = DayGrouping.days(Array(found.values), date: \.date, id: \.id,
-                                       samples: DayCollageLayout.samples).map { day in
-            let moments = KeeperGrouping.moments(day.items, date: \.date, id: \.id, moment: \.moment,
-                                                 burstGap: model.grouper.burstGap)
-            for moment in moments { for keeper in moment { index[keeper.id] = moment.map(\.id) } }
-            let count = day.items.count == 1 ? "1 kept" : "\(day.items.count) kept"
-            return Day(id: day.id, title: DayGrouping.title(day.day), moments: moments.map { $0.map(\.id) },
-                       sampleIDs: day.samples.map(\.id),
-                       subtitle: [count, DayGrouping.timeSpan(day.items.compactMap(\.date))].compactMap { $0 }
-                           .joined(separator: " · "))
+        let grouped = LibraryListing.days(Array(found.values), burstGap: model.grouper.burstGap,
+                                          samples: DayCollageLayout.samples) { ($0.date, $0.id, $0.moment) }.map { day in
+            for moment in day.moments { for id in moment { index[id] = moment } }
+            return Day(id: day.id, title: day.title, moments: day.moments, sampleIDs: day.sampleIDs, subtitle: day.subtitle)
         }
         keepers = found
         days = grouped
@@ -322,12 +312,14 @@ struct LibraryPicture {
 
     /// `variant`'s preview at `url`, versioned by its last change.
     init(key: String, variant: Variant, url: URL) {
-        self.key = key
-        self.variant = variant.id
-        self.url = url
-        // Whether the file is here yet too: a preview fetched later must load, not stay blank.
-        let here = FileManager.default.fileExists(atPath: url.path)
-        version = "\(variant.id.uuidString)|\(variant.modified.date.timeIntervalSince1970)|\(here)"
+        self.init(LibraryListing.VariantEntry(key: key, variant: variant, previewURL: url, isMain: false))
+    }
+
+    init(_ entry: LibraryListing.VariantEntry) {
+        key = entry.key
+        variant = entry.id
+        url = entry.previewURL
+        version = entry.previewVersion
     }
 }
 

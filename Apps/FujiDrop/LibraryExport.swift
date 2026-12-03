@@ -231,6 +231,7 @@ final class LibraryExportQueue: ObservableObject {
                         preset: ExportPreset, into folder: URL, base: String) async throws -> [URL] {
         let picture = folder.appendingPathComponent(base).appendingPathExtension(preset.fileExtension)
         var raw: URL?
+        let preview = await library.previewURL(for: VariantRef(key: job.key, id: job.variant))
         if await library.originalStatus(of: job.key).isAvailable {
             let original = try await AppLibrary.shared.originalFile(for: job.key) { fraction in
                 Task { @MainActor in
@@ -238,10 +239,7 @@ final class LibraryExportQueue: ObservableObject {
                 }
             }
             progress?.status = nil
-            let settings = variant.isUnedited ? nil : variant.settings
-            try await Background.raw { () -> Result<Void, Error> in
-                Result { try RecipeRender.write(original: original, settings: settings, to: picture, preset: preset) }
-            }.get()
+            try await LibraryExportRender.write(variant, original: original, preview: preview, to: picture, preset: preset)
             if preset.includeRAW {
                 // Named after the keeper, as Photos and the share sheet show the file's name.
                 let link = folder.appendingPathComponent(base).appendingPathExtension(original.pathExtension)
@@ -249,14 +247,7 @@ final class LibraryExportQueue: ObservableObject {
                 raw = link
             }
         } else {
-            let preview = await library.previewURL(for: VariantRef(key: job.key, id: job.variant))
-            try await Background.decode { () -> Result<Void, Error> in
-                Result {
-                    guard let image = CIImage(contentsOf: preview) else { throw LibraryExporting.ExportError.originalMissing }
-                    try EditRenderer.writeExport(image, metadataFrom: preview, to: picture, format: preset.format,
-                                                 quality: preset.compression, keepLocation: false)
-                }
-            }.get()
+            try await LibraryExportRender.write(variant, original: nil, preview: preview, to: picture, preset: preset)
         }
         if to == .photos {
             let assetID = try await PhotoSaver.savePair(jpeg: picture, raw: raw, creationDate: item.captureDate,

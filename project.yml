@@ -88,11 +88,14 @@ targets:
         com.apple.security.app-sandbox: true
         com.apple.security.network.client: true
         com.apple.security.files.user-selected.read-write: true
+        com.apple.security.personal-information.photos-library: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).fujidrop.mac
         PRODUCT_NAME: Keepers
         INFOPLIST_KEY_CFBundleDisplayName: Keepers
+        INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "Keepers exports the photos you choose to Photos."
+        INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: "Keepers exports the photos you choose to Photos."
         TARGETED_DEVICE_FAMILY: ""
         ENABLE_HARDENED_RUNTIME: YES
         # Apple silicon only: the kit's merge code uses Float16, which Intel Macs don't have.

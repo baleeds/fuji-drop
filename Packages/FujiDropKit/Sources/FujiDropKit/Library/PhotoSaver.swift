@@ -1,4 +1,4 @@
-#if os(iOS)
+#if os(iOS) || os(macOS)
 import CoreLocation
 import Foundation
 import Photos
@@ -67,7 +67,7 @@ public enum PhotoSaver {
             // Only valid when both resources are present. iOS 27 SDK only: the compiler check
             // keeps the code out of builds with older Xcode (the CI runners lack the iOS 27 SDK).
             #if compiler(>=6.4)
-            if raw != nil, rawIsEditingBase, #available(iOS 27, *) {
+            if raw != nil, rawIsEditingBase, #available(iOS 27, macOS 27, *) {
                 request.originalResourceChoice = .raw
             }
             #endif
@@ -114,7 +114,7 @@ public enum PhotoSaver {
     /// Which resource Photos uses as the editing base for a saved asset, for verification.
     public static func editingBase(forAssetID id: String) -> String {
         #if compiler(>=6.4)
-        guard #available(iOS 27, *) else { return "unknown (needs iOS 27)" }
+        guard #available(iOS 27, macOS 27, *) else { return "unknown (needs iOS 27)" }
         guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject else {
             return "asset not found"
         }
