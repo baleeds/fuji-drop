@@ -24,3 +24,6 @@ samples/
 
 # Local secrets and IDs (e.g. the Google OAuth client ID for the spike)
 .env
+
+# Claude Code local state (agent worktrees)
+.claude/
