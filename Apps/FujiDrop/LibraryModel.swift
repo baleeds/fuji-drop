@@ -1,5 +1,6 @@
 import Combine
 import FujiDropKit
+import ImageIO
 import Photos
 import SwiftUI
 import UIKit
@@ -16,12 +17,18 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     struct Keeper: Identifiable {
         /// `Shot.key`.
         let id: String
-        let asset: PHAsset
+        let picture: KeeperPicture
         let name: String
         let date: Date?
         let moment: String?
+        let isEdited: Bool
 
-        var isEdited: Bool { asset.hasAdjustments }
+        /// The Photos asset, for keepers still read from Photos.
+        var asset: PHAsset? {
+            if case .photos(let asset) = picture { return asset }
+            return nil
+        }
+        var isInLibrary: Bool { asset == nil }
     }
 
     struct Day: Identifiable {
@@ -69,7 +76,15 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
             .removeDuplicates()
             .dropFirst()
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.scheduleReload() } }
+        // The Keepers library changed (or was turned on or off).
+        libraryObservation = AppLibrary.shared.$revision
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.scheduleReload() } }
     }
+
+    private var libraryObservation: AnyCancellable?
+    private var libraryLoad: Task<Void, Never>?
 
     /// Asks for Photos access if there's anything to show, then loads.
     func start() async {
@@ -97,6 +112,13 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     }
 
     func reload() {
+        // The Keepers library, while it's on, is the only source (migration brings Photos keepers in).
+        if let library = AppLibrary.shared.library {
+            fetched = nil
+            libraryLoad?.cancel()
+            libraryLoad = Task { [weak self] in await self?.reloadLibrary(library) }
+            return
+        }
         let newAccess: Access
         switch PHPhotoLibrary.authorizationStatus(for: .readWrite) {
         case .authorized: newAccess = .full
@@ -128,9 +150,36 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         for (key, assetID) in saved {
             guard let asset = assets[assetID] else { missing.append(key); continue }
             let record = records[key]
-            found[key] = Keeper(id: key, asset: asset, name: record?.name ?? CullingModel.Shot.name(fromKey: key),
-                                date: record?.date ?? asset.creationDate, moment: record?.moment)
+            found[key] = Keeper(id: key, picture: .photos(asset), name: record?.name ?? CullingModel.Shot.name(fromKey: key),
+                                date: record?.date ?? asset.creationDate, moment: record?.moment,
+                                isEdited: asset.hasAdjustments)
         }
+        show(found)
+        // Deleted in Photos: forget them, but only when Keepers can see the whole library.
+        if access == .full, !missing.isEmpty {
+            model.camera.record("Library: \(missing.count) kept photos are no longer in Photos; forgetting them.")
+            model.forgetKeepers(missing)
+        }
+    }
+
+    /// Keepers from the Keepers library: each one's main variant and its local preview.
+    private func reloadLibrary(_ library: KeepersLibrary) async {
+        var found: [String: Keeper] = [:]
+        for item in await library.items {
+            guard let main = await library.mainVariant(of: item.key) else { continue }
+            let url = await library.previewURL(for: VariantRef(key: item.key, id: main.id))
+            let picture = LibraryPicture(key: item.key, variant: main.id, url: url,
+                                         version: "\(main.id.uuidString)|\(main.modified.date.timeIntervalSince1970)")
+            found[item.key] = Keeper(id: item.key, picture: .library(picture), name: item.name, date: item.captureDate,
+                                     moment: item.moment, isEdited: !main.isUnedited)
+        }
+        guard !Task.isCancelled, AppLibrary.shared.library === library else { return }
+        if access != .full { access = .full }
+        show(found)
+        if !loaded { loaded = true }
+    }
+
+    private func show(_ found: [String: Keeper]) {
         var index: [String: [String]] = [:]
         let grouped = DayGrouping.group(Array(found.values), date: \.date).map { group in
             let moments = KeeperGrouping.moments(group.items, date: \.date, moment: \.moment,
@@ -146,11 +195,6 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         keepers = found
         days = grouped
         momentOf = index
-        // Deleted in Photos: forget them, but only when Keepers can see the whole library.
-        if access == .full, !missing.isEmpty {
-            model.camera.record("Library: \(missing.count) kept photos are no longer in Photos; forgetting them.")
-            model.forgetKeepers(missing)
-        }
     }
 
     func day(_ id: String) -> Day? { days.first { $0.id == id } }
@@ -170,10 +214,97 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         model.forgetKeepers([id])
     }
 
-    /// Delete from Photos (iOS asks to confirm).
+    /// Delete from Photos (iOS asks to confirm), or, for a library keeper, from the library:
+    /// its original and every variant, on every device.
     func delete(_ id: String) async {
-        guard let assetID = keepers[id]?.asset.localIdentifier else { return }
-        await model.deleteKeeper(key: id, assetID: assetID)
+        guard let keeper = keepers[id] else { return }
+        if let asset = keeper.asset {
+            await model.deleteKeeper(key: id, assetID: asset.localIdentifier)
+        } else if let library = AppLibrary.shared.library {
+            do {
+                try await library.deleteKeeper(id)
+                model.forgetKeepers([id])
+                AppLibrary.shared.changed()
+            } catch {
+                model.camera.record("Library: deleting \(keeper.name) failed: \(error.localizedDescription)")
+            }
+        }
+    }
+}
+
+/// Where a keeper's picture comes from: Photos (with any edit), or the Keepers library's
+/// local preview of its main variant.
+enum KeeperPicture {
+    case photos(PHAsset)
+    case library(LibraryPicture)
+
+    /// Changes when the picture does: keys decoded images.
+    var versionKey: String {
+        switch self {
+        case .photos(let asset): return asset.versionKey
+        case .library(let picture): return picture.version
+        }
+    }
+
+    /// Width over height, when known without decoding.
+    @MainActor var aspect: CGFloat? {
+        switch self {
+        case .photos(let asset): return CGFloat(asset.pixelWidth) / CGFloat(max(asset.pixelHeight, 1))
+        case .library(let picture): return LibraryImageLoader.aspect(of: picture.url)
+        }
+    }
+}
+
+struct LibraryPicture {
+    let key: String
+    let variant: UUID
+    /// The local preview (~1920 px); may not be rendered yet.
+    let url: URL
+    let version: String
+}
+
+extension Variant {
+    /// Never edited: still the recipe it was kept with.
+    var isUnedited: Bool { LibraryCoding.rounded(modified.date) == created && exports.isEmpty }
+}
+
+private struct ImageBox: @unchecked Sendable { let value: CGImage }
+
+/// Loads library previews from disk, downsampled, off the main thread.
+@MainActor
+enum LibraryImageLoader {
+    private static let cache = NSCache<NSString, UIImage>()
+    private static var aspects: [URL: CGFloat] = [:]
+
+    static func aspect(of url: URL) -> CGFloat? {
+        if let known = aspects[url] { return known }
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              var w = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
+              var h = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue, h > 0 else { return nil }
+        if let o = (props[kCGImagePropertyOrientation] as? NSNumber)?.intValue, o >= 5 { swap(&w, &h) }
+        let aspect = CGFloat(w / h)
+        aspects[url] = aspect
+        return aspect
+    }
+
+    static func load(_ picture: LibraryPicture, pixels: Int) async -> UIImage? {
+        let key = "\(picture.version)@\(pixels)" as NSString
+        if let hit = cache.object(forKey: key) { return hit }
+        let url = picture.url
+        let image = await Background.decode { () -> ImageBox? in
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: pixels,
+            ]
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map { ImageBox(value: $0) }
+        }
+        guard let cg = image?.value else { return nil }
+        let ui = UIImage(cgImage: cg)
+        cache.setObject(ui, forKey: key)
+        return ui
     }
 }
 

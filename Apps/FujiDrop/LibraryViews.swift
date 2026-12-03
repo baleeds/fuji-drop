@@ -52,7 +52,7 @@ struct LibraryDaysFeed: View {
                 ForEach(library.days) { day in
                     NavigationLink(value: LibraryDayRef(id: day.id)) {
                         DayCollage(title: day.title, subtitle: day.subtitle, samples: day.sampleIDs) { id in
-                            AssetImage(asset: id.flatMap { library.keepers[$0]?.asset })
+                            KeeperImage(picture: id.flatMap { library.keepers[$0]?.picture })
                         }
                     }
                     .buttonStyle(.plain)
@@ -199,10 +199,10 @@ struct LibraryMomentsFeed: View {
                     ForEach(day.moments, id: \.first) { ids in
                         NavigationLink(value: LibraryMomentRef(ids: ids)) {
                             let hero = library.keepers[ids[0]]
-                            MomentTile(aspect: hero.map { CGFloat($0.asset.pixelWidth) / CGFloat(max($0.asset.pixelHeight, 1)) },
+                            MomentTile(aspect: hero?.picture.aspect,
                                        title: library.timeLabel(ids[0]), count: ids.count,
                                        edited: hero?.isEdited == true) {
-                                AssetImage(asset: hero?.asset)
+                                KeeperImage(picture: hero?.picture)
                             }
                         }
                         .buttonStyle(.plain)
@@ -227,6 +227,7 @@ struct LibraryViewer: View {
     @State private var current: String?
     @State private var editing: LibraryEditRef?
     @State private var confirmRemove: String?
+    @State private var confirmDelete: String?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -238,7 +239,7 @@ struct LibraryViewer: View {
                 if frames.count > 1 {
                     FrameStrip(ids: frames, current: shown, select: { current = $0 },
                                detail: { library.keepers[$0]?.isEdited == true ? ["edited"] : [] }) { id in
-                        AssetImage(asset: library.keepers[id]?.asset)
+                        KeeperImage(picture: library.keepers[id]?.picture)
                             .frame(width: 64, height: 64)
                             .clipShape(RoundedRectangle(cornerRadius: 6))
                             .overlay(alignment: .topTrailing) {
@@ -256,9 +257,15 @@ struct LibraryViewer: View {
         .toolbarBackground(.black, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbar {
-            if let shown, let keeper = library.keepers[shown] {
+            if let shown, let keeper = library.keepers[shown], keeper.isInLibrary {
+                Menu {
+                    Button("Delete keeper", systemImage: "trash", role: .destructive) { confirmDelete = shown }
+                } label: {
+                    Label("More", systemImage: "ellipsis.circle")
+                }
+            } else if let shown, let keeper = library.keepers[shown], let asset = keeper.asset {
                 Button {
-                    editing = LibraryEditRef(assetID: keeper.asset.localIdentifier, name: keeper.name)
+                    editing = LibraryEditRef(assetID: asset.localIdentifier, name: keeper.name)
                 } label: {
                     Label("Edit", systemImage: "slider.horizontal.3")
                 }
@@ -286,11 +293,27 @@ struct LibraryViewer: View {
         } message: { _ in
             Text("It stays in Photos. Next time its card is plugged in, it shows as not saved.")
         }
+        .confirmationDialog("Delete this keeper?", isPresented: deleting, titleVisibility: .visible,
+                            presenting: confirmDelete) { id in
+            Button("Delete", role: .destructive) {
+                let next = neighbour(of: id, in: frames)
+                Task {
+                    await library.delete(id)
+                    if library.keepers[id] == nil { current = next }
+                }
+            }
+        } message: { _ in
+            Text("The original and every version of it leave the Keepers library. Photos you exported stay where they are.")
+        }
         .fullScreenCover(item: $editing) { ref in
             EditorView(assetID: ref.assetID, name: ref.name) { library.model.camera.record($0) }
         }
         // The last photo of the moment went: nothing left to show.
         .onChange(of: frames.isEmpty) { if frames.isEmpty { dismiss() } }
+    }
+
+    private var deleting: Binding<Bool> {
+        Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } })
     }
 
     private var removing: Binding<Bool> {
@@ -322,7 +345,7 @@ private struct LibraryEditRef: Identifiable {
     var id: String { assetID }
 }
 
-/// One kept photo, zoomable, from Photos (with any edit).
+/// One kept photo, zoomable, from Photos (with any edit) or the library's preview.
 private struct LibraryPane: View {
     let keeper: LibraryModel.Keeper
     let step: (Int) -> Void
@@ -345,25 +368,31 @@ private struct LibraryPane: View {
             }
         }
         // Keeps showing the previous photo until the next one arrives, so the zoomable view carries over.
-        .task(id: keeper.asset.versionKey) {
-            // 4× zoom on a phone screen wants about 4000 px.
-            await AssetImageLoader.load(keeper.asset, pixels: 4096, contentMode: .aspectFit) { image = $0 }
+        .task(id: keeper.picture.versionKey) {
+            switch keeper.picture {
+            case .photos(let asset):
+                // 4× zoom on a phone screen wants about 4000 px.
+                await AssetImageLoader.load(asset, pixels: 4096, contentMode: .aspectFit) { image = $0 }
+            case .library(let picture):
+                // The preview is ~1920 px; full resolution comes with the editor.
+                if let loaded = await LibraryImageLoader.load(picture, pixels: 4096) { image = loaded }
+            }
         }
     }
 }
 
 // MARK: - Images
 
-/// A kept photo filling its frame (cropped), from Photos with any edit. A soft version shows
-/// first, then a sharp one sized for the frame.
-struct AssetImage: View {
-    let asset: PHAsset?
+/// A kept photo filling its frame (cropped), from Photos with any edit (a soft version first,
+/// then a sharp one sized for the frame) or from the library's preview.
+struct KeeperImage: View {
+    let picture: KeeperPicture?
     @Environment(\.displayScale) private var displayScale
     /// The image and which photo (and edit) it is, so a reused view never shows another photo.
     @State private var loaded: (key: String, image: UIImage)?
 
     private var key: String? {
-        asset?.versionKey
+        picture?.versionKey
     }
 
     var body: some View {
@@ -380,8 +409,13 @@ struct AssetImage: View {
                 }
             }
             .task(id: "\(key ?? "")@\(pixels)") {
-                guard let asset, let key else { return }
-                await AssetImageLoader.load(asset, pixels: CGFloat(pixels)) { loaded = (key, $0) }
+                guard let picture, let key else { return }
+                switch picture {
+                case .photos(let asset):
+                    await AssetImageLoader.load(asset, pixels: CGFloat(pixels)) { loaded = (key, $0) }
+                case .library(let library):
+                    if let image = await LibraryImageLoader.load(library, pixels: pixels) { loaded = (key, image) }
+                }
             }
         }
     }
