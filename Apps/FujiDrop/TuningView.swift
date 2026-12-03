@@ -21,6 +21,7 @@ struct TuningView: View {
     @State private var confirmClear = false
     @State private var exportStatus: String?
     @State private var exporting = false
+    @ObservedObject private var appLibrary = AppLibrary.shared
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -66,10 +67,15 @@ struct TuningView: View {
                         .disabled(exporting || savedAssetIDs.isEmpty)
                     Button("Back up all edits") { exportEdits(allStocks: true) }
                         .disabled(exporting || savedAssetIDs.isEmpty)
+                    Toggle("Keepers library (in progress)", isOn: Binding(get: { appLibrary.isEnabled },
+                                                                          set: { appLibrary.setEnabled($0) }))
+                    if let error = appLibrary.openError {
+                        Text("Library: \(error)").font(.caption).foregroundStyle(.red)
+                    }
                 } header: {
                     Text("Developer")
                 } footer: {
-                    Text(exportStatus ?? "Export writes the RAW and settings of every Keepers edit on Neutral into the app's Documents/AutoExport, for Auto's contact sheets on the Mac. Back up writes every Keepers edit on any stock into Documents/EditBackup.")
+                    Text(exportStatus ?? "Export writes the RAW and settings of every Keepers edit on Neutral into the app's Documents/AutoExport, for Auto's contact sheets on the Mac. Back up writes every Keepers edit on any stock into Documents/EditBackup. Keepers library: new keeps go into On My iPhone › Keepers › Keepers Library instead of Photos (not backed up with the phone). Still being built: the Library doesn't show them yet.")
                 }
                 Section {
                     NavigationLink("Log (\(log.count))") { LogView(log: log) }

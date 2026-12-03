@@ -160,6 +160,7 @@ extension CullingModel: KeepQueueHost {
 
         // The pair to save: a JPEG and its RAW (RAF or DNG).
         let jpeg: URL, raw: URL, format: SaveFormat
+        var keptRAF: URL?
         if let sources = shot.mergedFrom {
             // A merged frame: its DNG and the JPEG the merge rendered.
             guard let entry = await mergedEntry(sources) else { throw KeepError.needsMerge }
@@ -172,7 +173,10 @@ extension CullingModel: KeepQueueHost {
                 Result { try DNGConverter.convert(raw: rafLink, preview: preview, name: name, into: folder) }
             }.get()
             output.report.forEach { camera.record("DNG \(id): \($0)") }
-            if SaveFormat.keepsRAF { await keepOriginal(rafLink, size: shot.size) }
+            if SaveFormat.keepsRAF {
+                await keepOriginal(rafLink, size: shot.size)
+                keptRAF = rafLink
+            }
             (jpeg, raw, format) = (output.jpeg, output.dng, .dng)
         } else {
             // The RAF, with a full-size JPEG as the editor opens it (Standard stock, see
@@ -186,7 +190,9 @@ extension CullingModel: KeepQueueHost {
         }
         try Task.checkCancellation()
 
-        let assetID = try await destination.keep(jpeg: jpeg, raw: raw, creationDate: shot.date)
+        let frame = KeptFrame(key: key, name: shot.id, date: shot.date, moment: keepers[key]?.moment,
+                              jpeg: jpeg, raw: raw, format: format, keptRAF: keptRAF)
+        let assetID = try await destination.keep(frame)
         markSaved(id: id, key: key, assetID: assetID, format: format)
         camera.record(String(format: "Saved %@ (%@) to %@ in %.1f s", id, raw.pathExtension, destination.name,
                              Date().timeIntervalSince(started)))

@@ -7,10 +7,10 @@ import UIKit
 // images for the views.
 
 extension CullingModel {
-    /// The iPhone's model: keepers saved to Photos, picks in UserDefaults (the same keys as
+    /// The iPhone's model: keepers saved to Photos (or the Keepers library, while it's on), picks in UserDefaults (the same keys as
     /// always), the phone's limits, and compare's full-size decodes reused when saving.
     static func iPhone() -> CullingModel {
-        CullingModel(destination: PhotosKeepDestination(),
+        CullingModel(destination: AppKeepDestination(),
                      store: UserDefaultsCullingStore(),
                      configuration: ImportConfiguration(daySamples: DayCollageLayout.samples),
                      cachedFullResolution: { PreviewImageLoader.shared.cachedFullResolution(raw: $0)?.cgImage })
@@ -31,8 +31,8 @@ extension CullingModel.Shot {
 struct PhotosKeepDestination: KeepDestination {
     var name: String { "Photos" }
 
-    func keep(jpeg: URL, raw: URL, creationDate: Date?) async throws -> String {
-        try await PhotoSaver.savePair(jpeg: jpeg, raw: raw, creationDate: creationDate)
+    func keep(_ frame: KeptFrame) async throws -> String {
+        try await PhotoSaver.savePair(jpeg: frame.jpeg, raw: frame.raw, creationDate: frame.date)
     }
 
     func remove(id: String) async -> Bool {
