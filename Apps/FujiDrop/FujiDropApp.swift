@@ -32,6 +32,7 @@ struct FujiDropApp: App {
         .onChange(of: scenePhase) {
             // The Keepers library's catalog is saved going to the background (and after syncs).
             if scenePhase == .background { Task { await AppLibrary.shared.save() } }
+            if scenePhase == .active { Task { await AppLibrary.shared.sync() } }
         }
     }
 }

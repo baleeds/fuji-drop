@@ -7,79 +7,191 @@ import UniformTypeIdentifiers
 
 /// The Keepers library on this iPhone (docs/KEEPERS-LIBRARY-PLAN.md), behind Settings ›
 /// Developer › "Keepers library (in progress)". Off, Keepers saves to Photos as always. On,
-/// keeps go into the library, in a Local folder: On My iPhone › Keepers › Keepers Library,
-/// excluded from the phone's backup (the owner's choice, Dec 2: their iCloud space is tight,
-/// and the Google Drive store will hold the originals).
+/// keeps go into the library, in one of two stores for now:
+/// - **On this iPhone** (Local folder): On My iPhone › Keepers › Keepers Library, excluded from
+///   the phone's backup (the owner's choice, Dec 2: their iCloud space is tight).
+/// - **Google Drive**: `Keepers Library` in My Drive, through the Drive API (`DriveStore`), after
+///   signing in with Google.
+/// Each store has its own catalog (Application Support/Library/<store>), so switching never
+/// mixes them.
 @MainActor
 final class AppLibrary: ObservableObject {
     static let shared = AppLibrary()
 
+    enum StoreKind: String, CaseIterable {
+        case local, drive
+        var title: String { self == .local ? "On this iPhone" : "Google Drive" }
+    }
+
     static let enabledKey = "library.enabled"
+    static let storeKey = "library.store"
+    static let clientIDKey = "library.driveClientID"
     /// Read from any thread (the keep destination checks it per keep).
     nonisolated static var isEnabled: Bool { UserDefaults.standard.bool(forKey: enabledKey) }
 
-    /// Open while the library is on.
+    /// Open while the library is on (and, for Google Drive, signed in).
     @Published private(set) var library: KeepersLibrary?
-    /// Why it couldn't open, for Settings.
+    @Published private(set) var storeKind: StoreKind
+    /// Why it couldn't open or sync, for Settings.
     @Published private(set) var openError: String?
-    /// Bumped whenever the library changes here (a keep, a delete, a reconcile), for views.
+    /// Bumped whenever the library changes here (a keep, a delete, a sync), for views.
     @Published private(set) var revision = 0
+    @Published private(set) var driveSignedIn = false
+    @Published private(set) var driveStatus: String?
+    @Published var driveClientID: String {
+        didSet { UserDefaults.standard.set(driveClientID, forKey: Self.clientIDKey); makeAuth() }
+    }
+    private(set) var driveAuth: DriveAuth?
+    private var driveStore: DriveStore?
+    private var syncing = false
 
     /// On My iPhone › Keepers › Keepers Library (Documents is shown in the Files app).
     nonisolated static var folderURL: URL {
         URL.documentsDirectory.appendingPathComponent("Keepers Library", isDirectory: true)
     }
 
-    /// The catalog, outbox, staging and previews: Application Support/Library.
-    nonisolated static var catalogURL: URL {
+    nonisolated static func catalogURL(_ kind: StoreKind) -> URL {
         URL.applicationSupportDirectory.appendingPathComponent("Library", isDirectory: true)
+            .appendingPathComponent(kind == .local ? "Local" : "Drive", isDirectory: true)
     }
 
     private init() {
+        storeKind = StoreKind(rawValue: UserDefaults.standard.string(forKey: Self.storeKey) ?? "") ?? .local
+        driveClientID = UserDefaults.standard.string(forKey: Self.clientIDKey) ?? ""
+        makeAuth()
         if Self.isEnabled { open() }
     }
 
-    var isEnabled: Bool { library != nil }
+    var isEnabled: Bool { UserDefaults.standard.bool(forKey: Self.enabledKey) }
 
     func setEnabled(_ on: Bool) {
         UserDefaults.standard.set(on, forKey: Self.enabledKey)
-        if on {
-            open()
-        } else {
-            if let library { Task { try? await library.save() } }
-            library = nil
-            openError = nil
-        }
+        if on { open() } else { close() }
+        objectWillChange.send()
         revision += 1
+    }
+
+    func setStore(_ kind: StoreKind) {
+        guard kind != storeKind else { return }
+        close()
+        storeKind = kind
+        UserDefaults.standard.set(kind.rawValue, forKey: Self.storeKey)
+        if isEnabled { open() }
+        revision += 1
+    }
+
+    private func close() {
+        if let library { Task { try? await library.save() } }
+        library = nil
+        driveStore = nil
+        openError = nil
+    }
+
+    private func makeAuth() {
+        let id = driveClientID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard id.hasSuffix(".apps.googleusercontent.com") else {
+            driveAuth = nil
+            driveSignedIn = false
+            return
+        }
+        guard driveAuth?.clientID != id else { return }
+        let auth = DriveAuth(clientID: id, storage: KeychainDriveTokenStorage())
+        driveAuth = auth
+        Task { driveSignedIn = await auth.isSignedIn }
     }
 
     private func open() {
         guard library == nil else { return }
         do {
-            let fm = FileManager.default
-            var folder = Self.folderURL
-            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-            // Excluded with everything inside it: the originals aren't in the phone's backup.
-            var values = URLResourceValues()
-            values.isExcludedFromBackup = true
-            try folder.setResourceValues(values)
-            let device = try DeviceID.local(in: Self.catalogURL, name: UIDevice.current.name)
-            let library = try KeepersLibrary(folder: LibraryFolder(root: folder), catalogDirectory: Self.catalogURL,
-                                             device: device)
-            self.library = library
-            openError = nil
-            Task {
-                do { try await library.reconcile() } catch { openError = error.localizedDescription }
-                revision += 1
+            let catalog = Self.catalogURL(storeKind)
+            let device = try DeviceID.local(in: catalog, name: UIDevice.current.name)
+            let store: LibraryStore
+            switch storeKind {
+            case .local:
+                var folder = Self.folderURL
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                // Excluded with everything inside it: the originals aren't in the phone's backup.
+                var values = URLResourceValues()
+                values.isExcludedFromBackup = true
+                try folder.setResourceValues(values)
+                store = FolderStore(folder: LibraryFolder(root: folder),
+                                    stateDirectory: KeepersLibrary.syncDirectory(in: catalog))
+            case .drive:
+                guard let auth = driveAuth, driveSignedIn else {
+                    openError = "Sign in with Google to use the library in Google Drive."
+                    return
+                }
+                let drive = DriveStore(auth: auth, stateDirectory: KeepersLibrary.syncDirectory(in: catalog),
+                                       cacheDirectory: URL.cachesDirectory.appendingPathComponent("LibraryDrive", isDirectory: true))
+                driveStore = drive
+                store = drive
             }
+            library = try KeepersLibrary(store: store, catalogDirectory: catalog, device: device)
+            openError = nil
+            Task { await sync() }
         } catch {
             openError = error.localizedDescription
         }
     }
 
+    // MARK: Google sign-in
+
+    /// Signs in through the web sheet (`authenticate` presents it), then opens the library.
+    func signInWithGoogle(_ authenticate: (URL, String) async throws -> URL) async {
+        guard let auth = driveAuth else { openError = "Paste Keepers' iOS client ID first."; return }
+        do {
+            let callback = try await authenticate(await auth.signInURL(), auth.callbackScheme)
+            try await auth.finishSignIn(callback: callback)
+            driveSignedIn = true
+            openError = nil
+            if isEnabled, storeKind == .drive { open() }
+        } catch {
+            openError = "Google sign-in: \(error.localizedDescription)"
+        }
+    }
+
+    func signOutOfGoogle() async {
+        await driveAuth?.signOut()
+        driveSignedIn = false
+        if storeKind == .drive { close() }
+        revision += 1
+    }
+
+    // MARK: Syncing
+
+    /// Brings in other devices' changes, resumes uploads, and (Google Drive) refreshes the
+    /// snapshot a new device starts from. On opening and each time the app comes forward.
+    func sync() async {
+        guard let library, !syncing else { return }
+        syncing = true
+        defer { syncing = false }
+        if let driveStore { await driveStore.resumeUploads() }
+        do {
+            let report = try await library.reconcile()
+            openError = nil
+            if let driveStore, !(report.added.isEmpty && report.updated.isEmpty && report.removed.isEmpty) {
+                _ = try? await driveStore.writeSnapshot()
+            }
+        } catch {
+            openError = error.localizedDescription
+        }
+        await updateDriveStatus()
+        revision += 1
+    }
+
+    func updateDriveStatus() async {
+        guard let driveStore else { driveStatus = nil; return }
+        let uploads = await driveStore.pendingUploads().count
+        var parts: [String] = []
+        if uploads > 0 { parts.append(uploads == 1 ? "1 original uploading" : "\(uploads) originals uploading") }
+        if let error = await driveStore.lastUploadError { parts.append("Upload: \(error.localizedDescription)") }
+        if let error = await driveStore.lastSyncError { parts.append("Sync: \(error.localizedDescription)") }
+        driveStatus = parts.isEmpty ? "Up to date" : parts.joined(separator: " · ")
+    }
+
     func changed() { revision += 1 }
 
-    /// Saves the catalog (going to the background).
+    /// Saves the catalog and the store's state (going to the background).
     func save() async {
         try? await library?.save()
     }

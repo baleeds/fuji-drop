@@ -1,3 +1,4 @@
+import AuthenticationServices
 import FujiDropKit
 import SwiftUI
 import UIKit
@@ -67,16 +68,12 @@ struct TuningView: View {
                         .disabled(exporting || savedAssetIDs.isEmpty)
                     Button("Back up all edits") { exportEdits(allStocks: true) }
                         .disabled(exporting || savedAssetIDs.isEmpty)
-                    Toggle("Keepers library (in progress)", isOn: Binding(get: { appLibrary.isEnabled },
-                                                                          set: { appLibrary.setEnabled($0) }))
-                    if let error = appLibrary.openError {
-                        Text("Library: \(error)").font(.caption).foregroundStyle(.red)
-                    }
                 } header: {
                     Text("Developer")
                 } footer: {
-                    Text(exportStatus ?? "Export writes the RAW and settings of every Keepers edit on Neutral into the app's Documents/AutoExport, for Auto's contact sheets on the Mac. Back up writes every Keepers edit on any stock into Documents/EditBackup. Keepers library: new keeps go into On My iPhone › Keepers › Keepers Library instead of Photos (not backed up with the phone). Still being built: the Library doesn't show them yet.")
+                    Text(exportStatus ?? "Export writes the RAW and settings of every Keepers edit on Neutral into the app's Documents/AutoExport, for Auto's contact sheets on the Mac. Back up writes every Keepers edit on any stock into Documents/EditBackup.")
                 }
+                LibrarySettingsSection(appLibrary: appLibrary)
                 Section {
                     NavigationLink("Log (\(log.count))") { LogView(log: log) }
                     NavigationLink("Acknowledgements") { AcknowledgementsView() }
@@ -228,6 +225,56 @@ private struct LogView: View {
                     .joined(separator: "\n")
                 copied = true
             }
+        }
+    }
+}
+
+/// Settings › Keepers library (in progress): on or off, where it lives, Google sign-in.
+private struct LibrarySettingsSection: View {
+    @ObservedObject var appLibrary: AppLibrary
+    @Environment(\.webAuthenticationSession) private var webAuth
+    @State private var signingIn = false
+
+    var body: some View {
+        Section {
+            Toggle("Keepers library", isOn: Binding(get: { appLibrary.isEnabled }, set: { appLibrary.setEnabled($0) }))
+            if appLibrary.isEnabled {
+                Picker("Where", selection: Binding(get: { appLibrary.storeKind }, set: { appLibrary.setStore($0) })) {
+                    ForEach(AppLibrary.StoreKind.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                if appLibrary.storeKind == .drive { drive }
+            }
+            if let error = appLibrary.openError {
+                Text(error).font(.caption).foregroundStyle(.red)
+            }
+        } header: {
+            Text("Keepers library (in progress)")
+        } footer: {
+            Text("On: new keeps go into the Keepers library instead of Photos, and the Library shows the library. On this iPhone keeps them in On My iPhone › Keepers › Keepers Library (not in the phone's backup). Google Drive keeps them in Keepers Library in your My Drive. Your keepers in Photos aren't moved yet; turning this off brings them back.")
+        }
+    }
+
+    @ViewBuilder private var drive: some View {
+        if appLibrary.driveSignedIn {
+            LabeledContent("Google", value: "Signed in")
+            if let status = appLibrary.driveStatus { LabeledContent("Sync", value: status) }
+            Button("Sync now") { Task { await appLibrary.sync() } }
+            Button("Sign out of Google", role: .destructive) { Task { await appLibrary.signOutOfGoogle() } }
+        } else {
+            TextField("Keepers' iOS client ID", text: $appLibrary.driveClientID)
+                .font(.caption.monospaced())
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button(signingIn ? "Signing in…" : "Sign in with Google") {
+                signingIn = true
+                Task {
+                    await appLibrary.signInWithGoogle { url, scheme in
+                        try await webAuth.authenticate(using: url, callbackURLScheme: scheme)
+                    }
+                    signingIn = false
+                }
+            }
+            .disabled(signingIn || appLibrary.driveAuth == nil)
         }
     }
 }
