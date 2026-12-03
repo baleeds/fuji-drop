@@ -35,6 +35,9 @@ final class MacExportQueue: ObservableObject {
 
     @Published private(set) var progress: Progress?
     private var worker: Task<Void, Never>?
+    /// Moves on at each start and stop: a stopped run still finishing its file can't touch the
+    /// progress of the one after it.
+    private var run = 0
     let session: LibrarySession
 
     init(session: LibrarySession) { self.session = session }
@@ -70,6 +73,8 @@ final class MacExportQueue: ObservableObject {
     func start(_ targets: [ExportTarget], to: To, folder: URL?, preset: ExportPreset) {
         guard !isRunning, !targets.isEmpty, let library = session.library else { return }
         progress = Progress(to: to, total: targets.count, folder: folder)
+        run += 1
+        let current = run
         worker = Task {
             let scoped = folder?.startAccessingSecurityScopedResource() ?? false
             defer { if scoped { folder?.stopAccessingSecurityScopedResource() } }
@@ -77,19 +82,23 @@ final class MacExportQueue: ObservableObject {
             try? FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: temp) }
             for target in targets {
-                guard !Task.isCancelled else { break }
+                guard !Task.isCancelled, run == current else { break }
                 let item = await library.item(target.key)
                 let name = item?.name ?? target.key
                 progress?.current = name
                 progress?.status = nil
                 do {
-                    try await export(target, library: library, to: to, folder: folder ?? temp, temp: temp, preset: preset)
+                    try await export(target, library: library, to: to, folder: folder ?? temp, temp: temp, preset: preset,
+                                     runID: current)
                 } catch {
-                    progress?.failures.append("\(name): \(error.localizedDescription)")
+                    if run == current { progress?.failures.append("\(name): \(error.localizedDescription)") }
                 }
+                guard run == current else { break }
                 progress?.done += 1
             }
+            // What it exported is recorded either way; the rest belongs to this run only.
             session.changed()
+            guard run == current else { return }
             progress?.current = nil
             progress?.status = nil
             if progress?.phase == .running { progress?.phase = .done }
@@ -98,6 +107,7 @@ final class MacExportQueue: ObservableObject {
     }
 
     func cancel() {
+        run += 1
         worker?.cancel()
         worker = nil
         if progress?.phase == .running { progress?.phase = .stopped; progress?.status = nil }
@@ -109,7 +119,7 @@ final class MacExportQueue: ObservableObject {
     }
 
     private func export(_ target: ExportTarget, library: KeepersLibrary, to: To, folder: URL, temp: URL,
-                        preset: ExportPreset) async throws {
+                        preset: ExportPreset, runID: Int) async throws {
         guard let item = await library.item(target.key), let variant = await library.variant(target.variant, of: target.key),
               !variant.deleted else { throw LibraryOriginalError.notInLibrary }
         let isMain = await library.mainVariant(of: target.key)?.id == variant.id
@@ -122,10 +132,11 @@ final class MacExportQueue: ObservableObject {
         if await library.originalStatus(of: target.key).isAvailable {
             original = try await session.originalFile(for: target.key) { fraction in
                 Task { @MainActor [weak self] in
-                    self?.progress?.status = fraction < 1 ? "Getting the original · \(Int(fraction * 100)) %" : nil
+                    guard let self, self.run == runID else { return }
+                    self.progress?.status = fraction < 1 ? "Getting the original · \(Int(fraction * 100)) %" : nil
                 }
             }
-            progress?.status = nil
+            if run == runID { progress?.status = nil }
         }
         try await LibraryExportRender.write(variant, original: original, preview: preview, to: picture, preset: preset)
         var raw: URL?

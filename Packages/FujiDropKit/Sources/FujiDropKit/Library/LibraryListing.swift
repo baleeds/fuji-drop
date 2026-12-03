@@ -40,6 +40,8 @@ public struct LibraryListing: Sendable {
 
         public var ref: VariantRef { VariantRef(key: key, id: id) }
 
+        private static let aspects = AspectCache()
+
         public init(key: String, variant: Variant, previewURL: URL, isMain: Bool) {
             id = variant.id
             self.key = key
@@ -48,7 +50,8 @@ public struct LibraryListing: Sendable {
             // Whether the file is here yet too: a preview fetched later must load, not stay blank.
             let here = FileManager.default.fileExists(atPath: previewURL.path)
             previewVersion = "\(variant.id.uuidString)|\(variant.modified.date.timeIntervalSince1970)|\(here)"
-            aspect = here ? ImageLoading.aspect(at: previewURL) : nil
+            // Read once per preview version: a reload doesn't open every file again.
+            aspect = here ? Self.aspects.value(for: previewVersion) { ImageLoading.aspect(at: previewURL) } : nil
             state = variant.exportState
             self.isMain = isMain
             isEdited = !variant.isUnedited
@@ -142,5 +145,18 @@ public enum LibraryExportRender {
                 }
             }.get()
         }
+    }
+}
+
+/// Preview shapes already read, by preview version (a version never changes shape).
+private final class AspectCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var known: [String: Double] = [:]
+
+    func value(for version: String, read: () -> Double?) -> Double? {
+        if let hit = lock.withLock({ known[version] }) { return hit }
+        guard let value = read() else { return nil }
+        lock.withLock { known[version] = value }
+        return value
     }
 }

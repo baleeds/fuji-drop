@@ -216,7 +216,11 @@ final class EditorModel: ObservableObject {
     private var fresh = EditSettings()
     /// What Auto set when it last ran on this variant, saved with it (`Variant.auto`) for
     /// pasting "based on Auto"; nil if it never ran or Reset cleared it. `openedAuto`: as opened.
-    private(set) var autoBaseline: EditSettings?
+    /// A change saves itself like a slider's, even when the sliders end up where they were (Reset
+    /// on an edit already back at the start).
+    private(set) var autoBaseline: EditSettings? {
+        didSet { if autoBaseline != oldValue { scheduleAutosave() } }
+    }
     private var openedAuto: EditSettings?
     private let folder: URL
 
@@ -990,8 +994,9 @@ final class EditorModel: ObservableObject {
         unsaved = false
         opened = theirs
         openedAuto = theirsAuto
-        autoBaseline = theirsAuto
+        // Loaded, not changed here: nothing to save.
         loadingSettings = true
+        autoBaseline = theirsAuto
         settings = theirs
         loadingSettings = false
         syncAspect()

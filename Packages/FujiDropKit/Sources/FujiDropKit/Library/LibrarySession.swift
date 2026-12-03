@@ -18,6 +18,10 @@ public protocol LibrarySessionHost: AnyObject {
     func localFolder() throws -> URL?
     /// Leaving the foreground: hand unfinished Drive uploads to the system (iPhone).
     func handOverUploads(from store: DriveStore) async
+    /// The name of the catalog folder for the local store at `folder` (Application Support/
+    /// Library/<name>). One per folder when the owner can pick several (the Mac), so two
+    /// libraries never share a catalog; "Local" on the iPhone, which has one folder.
+    func localCatalogName(for folder: URL) -> String
     /// Back in front, or signing out: take them back.
     func takeBackUploads() async
     /// Asks for time to finish leaving the foreground; call what it returns when done.
@@ -25,6 +29,7 @@ public protocol LibrarySessionHost: AnyObject {
 }
 
 public extension LibrarySessionHost {
+    func localCatalogName(for folder: URL) -> String { "Local" }
     func handOverUploads(from store: DriveStore) async {}
     func takeBackUploads() async {}
     func beginBackgroundWork(_ name: String) -> () -> Void { {} }
@@ -159,9 +164,11 @@ public final class LibrarySession: ObservableObject {
         poller = nil
     }
 
-    public nonisolated static func catalogURL(_ kind: StoreKind) -> URL {
+    /// Application Support/Library/<name>: the Drive store's catalog ("Drive"), or a local
+    /// folder's (`LibrarySessionHost.localCatalogName`).
+    public nonisolated static func catalogURL(_ kind: StoreKind, name: String? = nil) -> URL {
         URL.applicationSupportDirectory.appendingPathComponent("Library", isDirectory: true)
-            .appendingPathComponent(kind == .local ? "Local" : "Drive", isDirectory: true)
+            .appendingPathComponent(name ?? (kind == .local ? "Local" : "Drive"), isDirectory: true)
     }
 
     public init(host: LibrarySessionHost) {
@@ -253,15 +260,20 @@ public final class LibrarySession: ObservableObject {
         guard library == nil else { return }
         defer { Task { await updateStoreState() } }
         do {
-            let catalog = Self.catalogURL(storeKind)
+            var folder: URL?
+            if storeKind == .local {
+                folder = try host.localFolder()
+                guard folder != nil else {
+                    openError = "Choose a folder for the library."
+                    return
+                }
+            }
+            let catalog = Self.catalogURL(storeKind, name: folder.map { host.localCatalogName(for: $0) })
             let device = try DeviceID.local(in: catalog, name: host.deviceName)
             let store: LibraryStore
             switch storeKind {
             case .local:
-                guard let folder = try host.localFolder() else {
-                    openError = "Choose a folder for the library."
-                    return
-                }
+                guard let folder else { return }
                 store = FolderStore(folder: LibraryFolder(root: folder),
                                     stateDirectory: KeepersLibrary.syncDirectory(in: catalog))
             case .drive:

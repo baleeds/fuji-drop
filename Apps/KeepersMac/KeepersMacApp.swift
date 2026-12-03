@@ -1,3 +1,4 @@
+import AppKit
 import FujiDropKit
 import SwiftUI
 
@@ -7,6 +8,10 @@ import SwiftUI
 @main
 struct KeepersMacApp: App {
     @Environment(\.scenePhase) private var scenePhase
+    @NSApplicationDelegateAdaptor(KeepersMacDelegate.self) private var delegate
+    /// Syncing started (at launch, or back from the background): switching between apps only
+    /// makes Keepers inactive, which mustn't restart it each time.
+    @State private var foreground = false
     @StateObject private var library = MacLibraryModel(session: .shared)
     @StateObject private var exports = MacExportQueue(session: .shared)
 
@@ -16,9 +21,19 @@ struct KeepersMacApp: App {
                 .frame(minWidth: 820, minHeight: 520)
         }
         .onChange(of: scenePhase, initial: true) {
-            // The catalog is saved when Keepers goes inactive; syncing carries on while it runs.
-            if scenePhase == .active { LibrarySession.shared.enterForeground() }
-            if scenePhase == .background { LibrarySession.shared.enterBackground() }
+            switch scenePhase {
+            case .active:
+                // At launch, or back from the background (every window closed or hidden).
+                if !foreground { LibrarySession.shared.enterForeground(); foreground = true }
+            case .inactive:
+                // Another app in front: save, and carry on syncing.
+                Task { await LibrarySession.shared.save() }
+            case .background:
+                LibrarySession.shared.enterBackground()
+                foreground = false
+            @unknown default:
+                break
+            }
         }
 
         Settings {
@@ -40,5 +55,16 @@ private struct RootView: View {
         } else {
             LibraryStatusView(session: session)
         }
+    }
+}
+
+/// Saves the catalog and the store's state before Keepers quits (⌘Q gives no scene phase).
+final class KeepersMacDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        Task { @MainActor in
+            await LibrarySession.shared.save()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 }

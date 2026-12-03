@@ -70,19 +70,30 @@ final class MacLibraryModel: ObservableObject {
     func reload() {
         loading?.cancel()
         guard let library = session.library else {
+            // Closed (signed out, another store): nothing of the last one stays.
             listing = LibraryListing()
             years = []
+            loaded = false
+            open = nil
+            openVariant = nil
+            selection = []
             return
         }
         loading = Task {
-            let listing = await LibraryListing.load(library)
+            // Moments split as on the iPhone: Settings › Moments' burst gap, kept on this device.
+            let burstGap = UserDefaultsCullingStore().grouper.burstGap
+            let listing = await LibraryListing.load(library, burstGap: burstGap)
             guard !Task.isCancelled, session.library === library else { return }
             self.listing = listing
             years = Self.years(listing.days)
             loaded = true
             // Gone in a sync or deleted: let go of it.
             if let open, listing.keepers[open] == nil { self.open = nil }
-            selection = selection.filter { listing.keepers[$0] != nil }
+            // A selected moment is known by its first keeper, which a sync can change (an earlier
+            // frame kept elsewhere): follow each selected keeper to its moment's first one now.
+            let head = Dictionary(listing.days.flatMap(\.moments).flatMap { m in m.map { ($0, m[0]) } },
+                                  uniquingKeysWith: { a, _ in a })
+            selection = Set(selection.compactMap { head[$0] })
         }
     }
 
