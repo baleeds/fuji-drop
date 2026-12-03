@@ -34,7 +34,13 @@ struct MacKeepDestination: KeepDestination {
 
 extension CullingModel {
     /// The Mac's culling: keeps into the library, picks in UserDefaults, the Mac's limits (the
-    /// open day copied ahead, bigger thumbnails, more Vision at once).
-    static let mac = CullingModel(destination: MacKeepDestination(), store: UserDefaultsCullingStore(),
-                                  configuration: .mac)
+    /// open day copied ahead, bigger thumbnails, more Vision at once), and compare's full-size
+    /// renders reused when keeping.
+    static let mac: CullingModel = {
+        // About fifteen 16 MP renders: both sides of a compare and the frames around them.
+        FullResolutionCache.shared.costLimit = 1_000_000_000
+        return CullingModel(destination: MacKeepDestination(), store: UserDefaultsCullingStore(),
+                            configuration: .mac,
+                            cachedFullResolution: { FullResolutionCache.shared.cached(raw: $0) })
+    }()
 }

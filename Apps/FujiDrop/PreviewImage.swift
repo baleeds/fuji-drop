@@ -3,8 +3,8 @@ import SwiftUI
 import UIKit
 
 /// Decodes cached 1920 px previews at the size they're shown (through `ImagePipeline`, shared
-/// with the Library's previews), and downloaded RAFs at full resolution (~64 MB each, for
-/// compare) in a cache of their own, with face close-ups.
+/// with the Library's previews), downloaded RAFs at full resolution (~64 MB each, for compare;
+/// `FullResolutionCache`, shared with the Mac), and face close-ups in a cache of their own.
 final class PreviewImageLoader: @unchecked Sendable {
     static let shared = PreviewImageLoader()
 
@@ -65,32 +65,16 @@ final class PreviewImageLoader: @unchecked Sendable {
             .image { _ in UIImage(cgImage: cut).draw(in: CGRect(origin: .zero, size: size)) }
     }
 
-    /// A RAF already decoded at full resolution, without waiting.
+    /// A RAF already decoded at full resolution, without waiting (`FullResolutionCache`, shared
+    /// with the Mac).
     func cachedFullResolution(raw: URL) -> UIImage? {
-        cache.object(forKey: Self.fullKey(raw))
+        FullResolutionCache.shared.cached(raw: raw).map { UIImage(cgImage: $0) }
     }
 
     /// Renders a downloaded RAF at full resolution (about 1.5 s) as the editor opens it
     /// (`RAWRenderer`: Standard stock, DR200/DR400 brightened by their DR stops).
     func loadFullResolution(raw: URL) async -> UIImage? {
-        await load(key: Self.fullKey(raw)) {
-            await Background.raw { (try? RAWRenderer.renderImage(from: raw)).map { UIImage(cgImage: $0) } }
-        }
-    }
-
-    /// Keyed by the cache folder too (`DSCF1234-<size>/DSCF1234.RAF`): the file name alone
-    /// is shared by a different photo with the same number on another card or camera.
-    private static func fullKey(_ raw: URL) -> NSString {
-        "\(raw.deletingLastPathComponent().lastPathComponent)/\(raw.lastPathComponent)@full" as NSString
-    }
-
-    private func load(key: NSString, decode: () async -> UIImage?) async -> UIImage? {
-        if let hit = cache.object(forKey: key) { return hit }
-        let image = await decode()
-        if let image {
-            cache.setObject(image, forKey: key, cost: Int(image.size.width * image.size.height * 4))
-        }
-        return image
+        await FullResolutionCache.shared.load(raw: raw).map { UIImage(cgImage: $0) }
     }
 }
 

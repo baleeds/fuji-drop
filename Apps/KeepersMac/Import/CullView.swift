@@ -337,8 +337,9 @@ private struct FacesPanel: View {
     }
 }
 
-/// Compare (C): two frames side by side, zoomed together (Z or the button: fit or the
-/// preview's full size, dragged together), for deciding a burst on focus.
+/// Compare (C): two frames side by side, zoomed together (Z or the button: fit, or 100 % of
+/// the full RAW, dragged together), for deciding a burst on focus. Each side shows its preview
+/// at once and its full RAW once rendered (the RAF copied first if the day copy hasn't yet).
 /// Space keeps the left, ⇧Space the right, ↵ keeps the left and moves on, ← → change the right
 /// frame, Esc closes. Every action has a button too.
 private struct CompareView: View {
@@ -377,26 +378,7 @@ private struct CompareView: View {
         let shot = model.shots[id]
         let breakdown = ranking?.breakdowns[id]
         return VStack(spacing: 4) {
-            GeometryReader { geo in
-                // At 100 % the preview's pixels fill the pane at their own size.
-                let scale = NSScreen.main?.backingScaleFactor ?? 2
-                ShotImage(shot: shot, pixels: 1920, contentMode: zoomed ? .fill : .fit)
-                    .frame(width: zoomed ? 1920 / scale : geo.size.width,
-                           height: zoomed ? 1280 / scale : geo.size.height)
-                    .offset(offset)
-                    .frame(width: geo.size.width, height: geo.size.height)
-                    .clipped()
-                    .contentShape(Rectangle())
-                    .gesture(DragGesture().onChanged { v in
-                        guard zoomed else { return }
-                        offset = CGSize(width: dragStart.width + v.translation.width, height: dragStart.height + v.translation.height)
-                    }.onEnded { _ in dragStart = offset })
-            }
-            .overlay(alignment: .topTrailing) {
-                if model.isSelected(id) {
-                    Image(systemName: "checkmark.circle.fill").font(.title2).foregroundStyle(.white, .green).padding(8)
-                }
-            }
+            ComparePane(model: model, id: id, zoomed: zoomed, offset: $offset, dragStart: $dragStart)
             HStack(spacing: 6) {
                 Text(side).fontWeight(.semibold)
                 Text(shot?.id ?? "")
@@ -406,6 +388,67 @@ private struct CompareView: View {
             }
             .font(.callout)
             .foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// One side of compare: the preview at once, then the full RAW rendered as the editor opens it
+/// (`FullResolutionCache`, reused when the frame is kept). At 100 % each of its pixels is one
+/// screen pixel; dragging moves both sides together.
+private struct ComparePane: View {
+    @ObservedObject var model: CullingModel
+    let id: String
+    let zoomed: Bool
+    @Binding var offset: CGSize
+    @Binding var dragStart: CGSize
+    @State private var full: CGImage?
+    @State private var loading = false
+
+    var body: some View {
+        let shot = model.shots[id]
+        GeometryReader { geo in
+            let scale = NSScreen.main?.backingScaleFactor ?? 2
+            // The preview is 1920 × 1280; the RAW (X-T1) about 4900 × 3260.
+            let pixels = full.map { CGSize(width: $0.width, height: $0.height) } ?? CGSize(width: 1920, height: 1280)
+            Group {
+                if let full {
+                    Image(decorative: full, scale: 1).resizable().aspectRatio(contentMode: zoomed ? .fill : .fit)
+                } else {
+                    ShotImage(shot: shot, pixels: 1920, contentMode: zoomed ? .fill : .fit)
+                }
+            }
+            .frame(width: zoomed ? pixels.width / scale : geo.size.width,
+                   height: zoomed ? pixels.height / scale : geo.size.height)
+            .offset(offset)
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
+            .contentShape(Rectangle())
+            .gesture(DragGesture().onChanged { v in
+                guard zoomed else { return }
+                offset = CGSize(width: dragStart.width + v.translation.width, height: dragStart.height + v.translation.height)
+            }.onEnded { _ in dragStart = offset })
+        }
+        .overlay(alignment: .topLeading) {
+            if loading {
+                Label("Loading full RAW…", systemImage: "hourglass").modifier(Badge())
+            } else if full != nil {
+                Text("RAW").modifier(Badge()).help("The full RAW, rendered as the editor opens it")
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if model.isSelected(id) {
+                Image(systemName: "checkmark.circle.fill").font(.title2).foregroundStyle(.white, .green).padding(8)
+            }
+        }
+        .task(id: shot?.key) {
+            full = nil
+            loading = true
+            defer { loading = false }
+            // The day copy usually has it already; otherwise this copies it now.
+            guard let raw = await model.rawURL(id), !Task.isCancelled else { return }
+            let image = await FullResolutionCache.shared.load(raw: raw)
+            guard !Task.isCancelled else { return }
+            full = image
         }
     }
 }
