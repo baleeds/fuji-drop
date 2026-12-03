@@ -524,6 +524,35 @@ public actor KeepersLibrary {
         .sorted { (entries[$0]?.item.captureDate ?? .distantPast) > (entries[$1]?.item.captureDate ?? .distantPast) }
     }
 
+    /// Keepers with no preview anywhere (none here, none in the store: kept somewhere that never
+    /// sent one). They're marked as owing the store its shared preview, so the first one
+    /// rendered here (`storePreview`) goes up for other devices too.
+    public func previewlessKeepers() -> [String] {
+        let keys = entries.compactMap { key, entry -> String? in
+            guard entry.previewTag == nil, let main = mainVariant(of: key) else { return nil }
+            let url = previewURL(for: VariantRef(key: key, id: main.id))
+            return FileManager.default.fileExists(atPath: url.path) ? nil : key
+        }
+        sharedPreviewsDue.formUnion(keys)
+        return keys.sorted()
+    }
+
+    /// Recovery: keepers whose store has no shared preview but this device has one for the main
+    /// variant (its send was lost: a failed keep, a lost catalog). Sends them. Returns how many.
+    @discardableResult
+    public func sendMissingSharedPreviews() async -> Int {
+        var sent = 0
+        for (key, entry) in entries where entry.previewTag == nil {
+            guard let main = mainVariant(of: key), !hasPending(key, .putPreview(Data())),
+                  let data = try? Data(contentsOf: previewURL(for: VariantRef(key: key, id: main.id))) else { continue }
+            sharedPreviewsDue.remove(key)
+            enqueue(key, .putPreview(data))
+            sent += 1
+        }
+        if sent > 0 { await flushOutbox() }
+        return sent
+    }
+
     /// Downloads the keeper's shared preview as its main variant's local one (until a preview
     /// is rendered here, if one is due). True if it arrived.
     @discardableResult
@@ -657,6 +686,11 @@ public actor KeepersLibrary {
         catalogDirectory.appendingPathComponent("Outbox").appendingPathComponent("\(LibraryCoding.digest(slot)).plist")
     }
 
+    /// Tests: forget every pending write, as a lost catalog would.
+    func dropAllOutboxForTests() {
+        for slot in Array(outbox.keys) { dropOutbox(slot) }
+    }
+
     private func hasPending(_ key: String, _ operation: OutboxEntry.Operation) -> Bool {
         outbox[OutboxEntry.slot(key: key, operation: operation)] != nil
     }
@@ -739,6 +773,9 @@ public actor KeepersLibrary {
         case .putPreview(let data):
             guard let item = entries[key]?.item ?? queuedItem else { return }
             try await store.putPreview(data, of: item)
+            // The store has one now (its own tag arrives with a later sync, if the store
+            // reports its own writes): don't count it as missing meanwhile.
+            if entries[key] != nil, entries[key]?.previewTag == nil { entries[key]?.previewTag = "sent" }
         case .remove(let itemData):
             guard let item = try? decoder.decode(KeeperItem.self, from: itemData) else { return }
             try await store.remove(item)

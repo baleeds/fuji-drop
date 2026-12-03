@@ -309,6 +309,44 @@ final class LibraryOutboxTests: XCTestCase {
         XCTAssertEqual(after, [])
     }
 
+    func testAKeeperWithNoPreviewAnywhereGetsOneRenderedHereAndSent() async throws {
+        let (phone, _) = try library("iPhone")
+        let request = try keepRequest(1)
+        let item = try await phone.keep(request)
+        let (mac, _) = try library("MacBook")
+        try await mac.reconcile()
+        let none = await mac.previewlessKeepers()
+        XCTAssertEqual(none, [request.key])
+        try await mac.storePreview(Data("rendered".utf8), for: VariantRef(key: request.key, id: item.mainVariant))
+        let (pad, _) = try library("iPad")
+        try await pad.reconcile()
+        let missing = await pad.missingPreviews()
+        XCTAssertEqual(missing, [request.key], "the Mac sent it to the store")
+    }
+
+    func testAPreviewWhoseSendWasLostIsSentLater() async throws {
+        let (phone, gate) = try library("iPhone")
+        let request = try keepRequest(1)
+        let item = try await phone.keep(request)
+        // The send fails and its outbox entry is lost (an old catalog, say).
+        await gate.setFailWrites(true)
+        try await phone.storePreview(Data("mine".utf8), for: VariantRef(key: request.key, id: item.mainVariant))
+        await phone.dropAllOutboxForTests()
+        await gate.setFailWrites(false)
+
+        let sent = await phone.sendMissingSharedPreviews()
+        XCTAssertEqual(sent, 1)
+        let again = await phone.sendMissingSharedPreviews()
+        XCTAssertEqual(again, 0, "sent once")
+        let (mac, _) = try library("MacBook")
+        try await mac.reconcile()
+        let missing = await mac.missingPreviews()
+        XCTAssertEqual(missing, [request.key])
+        _ = await mac.fetchSharedPreview(of: request.key)
+        let url = await mac.previewURL(for: VariantRef(key: request.key, id: item.mainVariant))
+        XCTAssertEqual(try Data(contentsOf: url), Data("mine".utf8))
+    }
+
     // MARK: Variants
 
     func testDuplicateCopiesTheRecipeUnderTheLooksName() async throws {

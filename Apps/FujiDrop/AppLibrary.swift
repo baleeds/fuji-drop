@@ -388,6 +388,8 @@ final class AppLibrary: ObservableObject {
         guard !fetchingPreviews else { return }
         fetchingPreviews = true
         Task {
+            // Previews this iPhone has but the store never got (a lost send): send them.
+            await library.sendMissingSharedPreviews()
             let keys = await library.missingPreviews()
             var arrived = 0
             await withTaskGroup(of: Bool.self) { group in
@@ -401,6 +403,17 @@ final class AppLibrary: ObservableObject {
                 }
             }
             if arrived % 8 != 0 { revision += 1 }
+            // None anywhere (never sent from where it was kept): render it here from the
+            // original, which also sends it up for other devices.
+            for key in await library.previewlessKeepers() {
+                guard self.library === library, let item = await library.item(key),
+                      let main = await library.mainVariant(of: key),
+                      let original = try? await originalFile(for: key),
+                      let data = try? await AppPreviewRenderer().preview(of: main, item: item, original: original)
+                else { continue }
+                try? await library.storePreview(data, for: VariantRef(key: key, id: main.id))
+                revision += 1
+            }
             fetchingPreviews = false
         }
     }
