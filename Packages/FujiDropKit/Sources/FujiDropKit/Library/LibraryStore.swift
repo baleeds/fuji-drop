@@ -82,10 +82,18 @@ public enum StoreClaim: Sendable {
 ///
 /// Stores never decide between two versions of a record: writes go read → merge → write
 /// through the library, which uses the same rules (`LibraryMerge`) on every device.
+///
+/// Every store keeps the same contract (`StoreContractTests` checks it on each):
+/// - Writing any record of a removed keeper brings the keeper back.
+/// - `changes()` may or may not report this device's own writes and removes back; the library
+///   takes either. It never reports a keeper this device removed as changed.
+/// - The change position moves in memory with each `changes()` and lasts across a relaunch
+///   only once `saveState()` has run, so after a relaunch without it changes can come again.
 public protocol LibraryStore: Sendable {
     /// A name for a new keeper (unique in the store), or the keeper itself if the store
-    /// already has `key`. `date` is the capture date (or when it was kept), for stores that
-    /// file by day.
+    /// already has `key` (filed under any date). `date` is the capture date (or when it was
+    /// kept), for stores that file by day. Claiming the same key again before it's written
+    /// gives the same name.
     func claim(key: String, name: String, date: Date, fileExtension: String) async throws -> StoreClaim
 
     /// What changed since the last call (everything, the first time). Throws
@@ -95,14 +103,17 @@ public protocol LibraryStore: Sendable {
 
     /// A record's bytes as the store has them now; nil if it has none.
     func read(_ record: RecordName, of item: KeeperItem) async throws -> Data?
+    /// Writes a record. Writing to a keeper that isn't there (removed, or never written)
+    /// makes it, item record included.
     func write(_ data: Data, as record: RecordName, of item: KeeperItem) async throws
 
-    /// Stores an original (written once, never changed). A copy of the same size already
-    /// there (the same frame kept on another device) is left as it is.
+    /// Stores an original (written once, never changed). An original already there under the
+    /// name is never replaced: the same size is the same frame kept on another device; a
+    /// different size is left alone too (and the library keeps its staged copy).
     func putOriginal(_ file: URL, named fileName: String, of item: KeeperItem) async throws
     func originalState(named fileName: String, of item: KeeperItem) async -> OriginalState
     /// Where to read the original from on this device (a coordinated read downloads it when
-    /// needed); nil when the store has to fetch it first.
+    /// needed); nil when it isn't in the store, or the store has to fetch it first.
     func originalURL(named fileName: String, of item: KeeperItem) async -> URL?
 
     /// The keeper's shared preview (`preview.heic`, the main variant's).

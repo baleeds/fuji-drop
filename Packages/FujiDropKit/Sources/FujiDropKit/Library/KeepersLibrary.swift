@@ -621,7 +621,11 @@ public actor KeepersLibrary {
             let source = staging.url(key: key, fileName: fileName)
             guard FileManager.default.fileExists(atPath: source.path) else { return }
             try await store.putOriginal(source, named: fileName, of: item)
-            if await store.originalState(named: fileName, of: item).isStored {
+            // The staged copy goes once the store has this very file (an original already
+            // there at another size isn't replaced, so the staged one is kept).
+            let size = ((try? FileManager.default.attributesOfItem(atPath: source.path))?[.size] as? NSNumber)?.int64Value
+            let state = await store.originalState(named: fileName, of: item)
+            if state.isStored, state.size == size {
                 staging.remove(key: key, fileName: fileName)
             }
         case .putPreview(let data):

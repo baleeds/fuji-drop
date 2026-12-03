@@ -892,14 +892,19 @@ public actor DriveStore: LibraryStore {
         guard let size = ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value else {
             throw DriveError.sourceMissing
         }
-        if let ref = state.originalFiles[slot], ref.size == size { return }
+        // An original is never replaced (`LibraryStore.putOriginal`).
+        if let ref = state.originalFiles[slot] {
+            if ref.size != size { Self.log.error("\(fileName, privacy: .public) is already in Drive at another size: left as it is") }
+            return
+        }
         if var pending = uploads[slot] {
             pending.sourcePath = Self.storedPath(file)
             uploads[slot] = pending
         } else {
             try await ensureFolders()
-            if let existing = try await findOriginal(key: item.key, fileName: fileName), existing.size == size {
-                state.originalFiles[slot] = OriginalRef(id: existing.id, key: item.key, fileName: fileName, size: size)
+            if let existing = try await findOriginal(key: item.key, fileName: fileName) {
+                state.originalFiles[slot] = OriginalRef(id: existing.id, key: item.key, fileName: fileName,
+                                                        size: existing.size ?? size)
                 return
             }
             uploads[slot] = PendingUpload(id: slot, key: item.key, fileName: fileName, size: size,

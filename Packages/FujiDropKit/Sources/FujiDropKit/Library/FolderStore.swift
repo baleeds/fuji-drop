@@ -152,10 +152,14 @@ public actor FolderStore: LibraryStore {
         _ = ensureIndexed(item)
         let fs = folder.fileSystem
         let url = folder.url(originalPath(fileName, of: item))
-        let size = ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value ?? -1
         let state = fs.state(of: url)
-        // The same frame kept on another device and synced already: one copy is enough.
-        if !(state.exists && state.size == size) { try fs.copy(file, to: url) }
+        // The same frame kept on another device and synced already: one copy is enough. An
+        // original is never replaced.
+        guard state.exists else { return try fs.copy(file, to: url) }
+        let size = ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value ?? -1
+        if state.size != size {
+            Self.log.error("\(fileName, privacy: .public) is already in the library at another size: left as it is")
+        }
     }
 
     public func originalState(named fileName: String, of item: KeeperItem) -> OriginalState {
@@ -166,7 +170,8 @@ public actor FolderStore: LibraryStore {
     }
 
     public func originalURL(named fileName: String, of item: KeeperItem) -> URL? {
-        folder.url(originalPath(fileName, of: item))
+        let url = folder.url(originalPath(fileName, of: item))
+        return folder.fileSystem.state(of: url).exists ? url : nil
     }
 
     public func putPreview(_ data: Data, of item: KeeperItem) throws {
