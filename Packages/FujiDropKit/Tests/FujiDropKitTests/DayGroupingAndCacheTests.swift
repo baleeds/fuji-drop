@@ -2,6 +2,16 @@ import XCTest
 @testable import FujiDropKit
 
 final class DayGroupingTests: XCTestCase {
+    func testDaysAreInTimeOrderWithTiesByIDAndSampled() {
+        struct Item { let id: String; let date: Date? }
+        let base = Date(timeIntervalSince1970: 1_796_292_000)
+        let items = [Item(id: "C", date: base), Item(id: "A", date: base), Item(id: "B", date: base.addingTimeInterval(-60)),
+                     Item(id: "U", date: nil)]
+        let days = DayGrouping.days(items.shuffled(), date: \.date, id: \.id, samples: 2)
+        XCTAssertEqual(days.map { $0.items.map(\.id) }, [["B", "A", "C"], ["U"]])
+        XCTAssertEqual(days[0].samples.map(\.id), ["B", "A"], "first and last times of the day (ties: the earlier)")
+    }
+
     func testGroupsByDayNewestFirstUndatedLast() {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "America/New_York")!

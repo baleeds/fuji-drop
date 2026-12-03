@@ -218,15 +218,15 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
 
     private func show(_ found: [String: Keeper]) {
         var index: [String: [String]] = [:]
-        let grouped = DayGrouping.group(Array(found.values), date: \.date).map { group in
-            let moments = KeeperGrouping.moments(group.items, date: \.date, id: \.id, moment: \.moment,
+        let grouped = DayGrouping.days(Array(found.values), date: \.date, id: \.id,
+                                       samples: DayCollageLayout.samples).map { day in
+            let moments = KeeperGrouping.moments(day.items, date: \.date, id: \.id, moment: \.moment,
                                                  burstGap: model.grouper.burstGap)
-            let flat = moments.flatMap { $0 }
             for moment in moments { for keeper in moment { index[keeper.id] = moment.map(\.id) } }
-            let count = flat.count == 1 ? "1 kept" : "\(flat.count) kept"
-            return Day(id: group.id, title: DayGrouping.title(group.day), moments: moments.map { $0.map(\.id) },
-                       sampleIDs: TimeSampling.spread(flat, count: DayCollageLayout.samples, date: \.date).map(\.id),
-                       subtitle: [count, DayGrouping.timeSpan(flat.compactMap(\.date))].compactMap { $0 }
+            let count = day.items.count == 1 ? "1 kept" : "\(day.items.count) kept"
+            return Day(id: day.id, title: DayGrouping.title(day.day), moments: moments.map { $0.map(\.id) },
+                       sampleIDs: day.samples.map(\.id),
+                       subtitle: [count, DayGrouping.timeSpan(day.items.compactMap(\.date))].compactMap { $0 }
                            .joined(separator: " · "))
         }
         keepers = found

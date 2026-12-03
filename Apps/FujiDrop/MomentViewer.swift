@@ -297,13 +297,13 @@ private struct FrameMarks: View {
                 if marks.isSuggested { SuggestedBadge() }
             }
             .overlay(alignment: .bottomLeading) {
-                VStack(alignment: .leading, spacing: -14) {
+                MarkStack {
                     FlawTip(flaws: marks.flaws)
                     if shot?.isMerged == true {
-                        Text("Merged").font(.caption2.weight(.bold)).photoCapsule()
+                        Text("Merged").font(.caption2.weight(.bold)).infoCapsule()
                             .accessibilityLabel("Merged frame")
                     }
-                    if let details = marks.details { PhotoLabel(title: details) }
+                    if let details = marks.details { PhotoLabel(title: details, padded: false) }
                     if let rawBadge { rawBadge }
                 }
                 .padding(.bottom, lift)
@@ -463,7 +463,7 @@ private struct ViewerPane: View {
         }
         .font(.caption2.weight(.bold))
         .foregroundStyle(full == .ready ? .white : .white.opacity(0.7))
-        .photoCapsule()
+        .infoCapsule()
         .accessibilityLabel(full == .ready ? "Full resolution" : full == .loading ? "Loading full resolution" : "Full resolution unavailable")
     }
 }

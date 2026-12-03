@@ -678,7 +678,7 @@ private struct DayStrip: View {
     let delete: (LibraryModel.VariantInfo) -> Void
 
     /// Tall enough for an opened variant group (thumbnail, name, padding) with a margin.
-    static var height: CGFloat { 96 }
+    static var height: CGFloat { 104 }
 
     var body: some View {
         // One height whether or not the photo shown opens into its variants, so the photo
@@ -698,7 +698,7 @@ private struct DayStrip: View {
     private func frame(_ id: String, variants: Int) -> some View {
         let keeper = library.keepers[id]
         return KeeperImage(picture: keeper?.picture)
-            .frame(width: 56, height: 56)
+            .frame(width: 64, height: 64)
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .overlay {
                 if id == current { RoundedRectangle(cornerRadius: 6).strokeBorder(.white, lineWidth: 2.5) }
@@ -741,7 +741,7 @@ private struct DayStrip: View {
             ForEach(variants) { v in
                 VStack(spacing: 3) {
                     KeeperImage(picture: .library(v.picture))
-                        .frame(width: 56, height: 56)
+                        .frame(width: 64, height: 64)
                         .clipShape(RoundedRectangle(cornerRadius: 6))
                         .overlay {
                             if v.id == currentVariant {

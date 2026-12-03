@@ -216,7 +216,7 @@ struct FlawTip: View {
         if !flaws.isEmpty {
             Label(flaws.map(\.title).joined(separator: " · "), systemImage: "exclamationmark.triangle.fill")
                 .font(.caption.weight(.semibold))
-                .photoCapsule()
+                .infoCapsule()
         }
     }
 }

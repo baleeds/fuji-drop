@@ -327,11 +327,8 @@ public final class CullingModel: ObservableObject {
     private func load(_ fresh: [Shot]) {
         shots = Dictionary(fresh.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let samples = configuration.daySamples
-        days = DayGrouping.group(fresh, date: \.date).map { group in
-            let sorted = group.items
-                .sorted { ($0.date ?? .distantPast, $0.id) < ($1.date ?? .distantPast, $1.id) }
-            return Day(id: group.id, date: group.day, shotIDs: sorted.map(\.id),
-                       sampleIDs: TimeSampling.spread(sorted, count: samples, date: \.date).map(\.id))
+        days = DayGrouping.days(fresh, date: \.date, id: \.id, samples: samples).map { day in
+            Day(id: day.id, date: day.day, shotIDs: day.items.map(\.id), sampleIDs: day.samples.map(\.id))
         }
     }
 

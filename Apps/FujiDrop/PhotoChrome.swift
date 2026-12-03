@@ -12,6 +12,8 @@ struct PhotoLabel: View {
     var badge: String?
     /// A symbol before the badge (a warning).
     var badgeSymbol: String?
+    /// With the corner inset; false inside a `MarkStack`, which insets the stack.
+    var padded = true
 
     var body: some View {
         HStack(spacing: 5) {
@@ -31,7 +33,8 @@ struct PhotoLabel: View {
             }
         }
         .font(.caption.weight(.semibold).monospacedDigit())
-        .photoCapsule()
+        .infoCapsule()
+        .padding(padded ? 10 : 0)
     }
 }
 
