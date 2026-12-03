@@ -246,11 +246,7 @@ struct LibraryMomentsFeed: View {
                     }
                 }
             }
-            .exportSheet(item: $exporting)
-            .onChange(of: exporting == nil) {
-                // Sent off: leave select mode.
-                if exporting != nil { selecting = false; selected = [] }
-            }
+            .exportSheet(item: $exporting) { selecting = false; selected = [] }
         } else {
             ContentUnavailableView("Nothing kept from this day", systemImage: "photo.on.rectangle")
         }
@@ -301,9 +297,10 @@ struct ExportRequest: Identifiable {
 
 extension View {
     /// The export sheet for a request, from the viewer or a selection.
-    func exportSheet(item: Binding<ExportRequest?>) -> some View {
+    /// `onExport`: the export started (select mode ends then, not when the sheet is cancelled).
+    func exportSheet(item: Binding<ExportRequest?>, onExport: @escaping () -> Void = {}) -> some View {
         sheet(item: item) { request in
-            ExportSheet(keys: request.keys, variant: request.variant)
+            ExportSheet(keys: request.keys, variant: request.variant, onExport: onExport)
                 .presentationDetents([.medium, .large])
         }
     }
@@ -355,8 +352,6 @@ struct LibraryViewer: View {
                     if selecting {
                         SelectionBar(count: selected.count, cancel: { selecting = false; selected = [] }) {
                             exporting = ExportRequest(keys: day.filter(selected.contains), variant: nil)
-                            selecting = false
-                            selected = []
                         }
                     } else {
                         actionBar(keeper, day: day)
@@ -400,7 +395,7 @@ struct LibraryViewer: View {
         .modifier(VariantDialogs(renaming: $renaming, newName: $newName, confirmDelete: $confirmDeleteVariant,
                                  shownVariants: $shownVariants, change: variantChange))
         .modifier(FindOriginal(library: library, findingOriginal: $findingOriginal, cantEdit: $cantEdit))
-        .exportSheet(item: $exporting)
+        .exportSheet(item: $exporting) { selecting = false; selected = [] }
         .sheet(item: $showingInfo) { keeper in
             KeeperInfoSheet(keeper: keeper, variant: shownVariant(of: keeper)?.id)
                 .presentationDetents([.medium, .large])

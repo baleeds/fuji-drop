@@ -5,19 +5,20 @@ import Foundation
 /// moments were remembered group by time alone, bursts only.
 public enum KeeperGrouping {
     /// - Parameters:
-    ///   - items: kept photos in any order; sorted by `date` (undated first, stably).
+    ///   - items: kept photos in any order; sorted by `date` (undated first), then `id`, so
+    ///     frames with the same time (a burst) always come out in the same order.
+    ///   - id: a stable name for each photo (its key).
     ///   - moment: the moment the photo was picked from, if remembered.
     ///   - burstGap: photos without a moment join the previous one within this gap.
     /// - Returns: moments in the order of their first photo, each in time order.
     public static func moments<T>(
         _ items: [T],
         date: (T) -> Date?,
+        id: (T) -> String,
         moment: (T) -> String?,
         burstGap: TimeInterval = 3
     ) -> [[T]] {
-        let sorted = items.enumerated()
-            .sorted { (date($0.element) ?? .distantPast, $0.offset) < (date($1.element) ?? .distantPast, $1.offset) }
-            .map(\.element)
+        let sorted = items.sorted { (date($0) ?? .distantPast, id($0)) < (date($1) ?? .distantPast, id($1)) }
         var groups: [[T]] = []
         var byMoment: [String: Int] = [:]
         /// Whether the last group is a burst of photos without a moment, which the next such photo may join.

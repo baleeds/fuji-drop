@@ -112,7 +112,7 @@ struct MomentViewer: View {
         .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                PhotoHeader(date: model.shots[ids.first ?? ""]?.date, detail: title(ids, shown: shown, other: other))
+                PhotoHeader(date: model.shots[shown]?.date, detail: title(ids, shown: shown, other: other))
             }
         }
     }
@@ -246,8 +246,9 @@ struct MomentViewer: View {
                          details: showDetails ? details(id, ranking?.breakdowns[id]) : nil)
     }
 
+    /// The frame on screen's time (a moment can span minutes), and where it is in the moment.
     private func title(_ ids: [String], shown: String, other: String?) -> String {
-        let time = model.timeLabel(of: ids)
+        let time = model.timeLabel(of: [shown])
         guard ids.count > 1 else { return time }
         let position = { (id: String) in (ids.firstIndex(of: id) ?? 0) + 1 }
         if let other { return "\(position(shown)) vs \(position(other)) of \(ids.count)" }

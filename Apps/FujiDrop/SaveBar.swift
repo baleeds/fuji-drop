@@ -145,8 +145,8 @@ struct BottomBar<Thumbnail: View, Detail: View, Actions: View>: View {
             actions()
         }
         .padding(10)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-        .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
+        // Glass, like the photo's action bar: right over the black viewer and the light feeds.
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18))
         .padding(.horizontal, 8)
         .padding(.bottom, 4)
         .transition(.move(edge: .bottom).combined(with: .opacity))

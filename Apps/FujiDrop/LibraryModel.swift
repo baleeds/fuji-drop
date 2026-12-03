@@ -206,7 +206,7 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     private func show(_ found: [String: Keeper]) {
         var index: [String: [String]] = [:]
         let grouped = DayGrouping.group(Array(found.values), date: \.date).map { group in
-            let moments = KeeperGrouping.moments(group.items, date: \.date, moment: \.moment,
+            let moments = KeeperGrouping.moments(group.items, date: \.date, id: \.id, moment: \.moment,
                                                  burstGap: model.grouper.burstGap)
             let flat = moments.flatMap { $0 }
             for moment in moments { for keeper in moment { index[keeper.id] = moment.map(\.id) } }

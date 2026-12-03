@@ -10,7 +10,13 @@ final class KeeperGroupingTests: XCTestCase {
 
     private func group(_ items: [K]) -> [[String]] {
         KeeperGrouping.moments(items, date: { $0.t.map(Date.init(timeIntervalSinceReferenceDate:)) },
-                               moment: \.moment).map { $0.map(\.id) }
+                               id: \.id, moment: \.moment).map { $0.map(\.id) }
+    }
+
+    func testABurstWithOneTimeComesOutInTheSameOrderWhateverTheInput() {
+        let items = [K(id: "DSCF3", t: 5, moment: "m"), K(id: "DSCF1", t: 5, moment: "m"), K(id: "DSCF2", t: 5, moment: "m")]
+        XCTAssertEqual(group(items), [["DSCF1", "DSCF2", "DSCF3"]])
+        XCTAssertEqual(group(items.reversed()), [["DSCF1", "DSCF2", "DSCF3"]])
     }
 
     func testRememberedMomentsStayTogetherAcrossTime() {

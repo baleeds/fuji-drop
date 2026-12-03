@@ -8,6 +8,8 @@ struct ExportSheet: View {
     let keys: [String]
     /// The variant shown in the viewer, for one keeper; nil for a selection.
     let variant: UUID?
+    /// The export started (not called when the sheet is cancelled).
+    var onExport: () -> Void = {}
     @ObservedObject private var queue = LibraryExportQueue.shared
     @Environment(\.dismiss) private var dismiss
     @State private var to = LibraryExportQueue.To.lastUsed
@@ -17,9 +19,10 @@ struct ExportSheet: View {
     @State private var showMore = false
     @State private var choices: Choices?
 
-    init(keys: [String], variant: UUID? = nil) {
+    init(keys: [String], variant: UUID? = nil, onExport: @escaping () -> Void = {}) {
         self.keys = keys
         self.variant = variant
+        self.onExport = onExport
     }
 
     /// The jobs for each choice of Which, and the earlier Photos exports from this iPhone.
@@ -140,6 +143,7 @@ struct ExportSheet: View {
         preset.remember()
         to.remember()
         queue.start(jobs, to: to, preset: preset)
+        onExport()
         dismiss()
     }
 
