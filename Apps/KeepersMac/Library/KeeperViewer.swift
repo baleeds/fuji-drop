@@ -3,9 +3,9 @@ import FujiDropKit
 import SwiftUI
 
 /// One keeper, large (docs/DESKTOP-PLAN.md › Library): ← → page through everything the
-/// sidebar shows (All Keepers: every keeper), Esc goes back to the grid. Below: the film strip
-/// (moments, and the shown keeper's variants), then a line with the date, the camera's settings
-/// and the original's status.
+/// sidebar shows (All Keepers: every keeper), Esc goes back to the grid. Below: a line with the
+/// date, the camera's settings and the original's status, then the film strip (moments, and the
+/// shown keeper's variants).
 struct KeeperViewer: View {
     @ObservedObject var model: MacLibraryModel
     let keeper: LibraryListing.Keeper
@@ -39,13 +39,13 @@ struct KeeperViewer: View {
                 pagingButtons
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // The photo's details right under it, then the strip.
+            infoLine
             Divider()
             let strip = model.stripMoments
             FilmStrip(moments: strip.moments, dayStarts: strip.dayStarts, keepers: model.listing.keepers,
                       current: keeper.id, currentVariant: shown?.id,
                       selectKeeper: { model.openKeeper($0) }, selectVariant: { model.openVariant = $0 }, menu: menu)
-            Divider()
-            infoLine
         }
         .focusable()
         .focusEffectDisabled()
