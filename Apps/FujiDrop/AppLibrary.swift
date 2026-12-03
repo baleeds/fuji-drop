@@ -68,6 +68,7 @@ final class AppLibrary: ObservableObject {
     /// back, the network often isn't up yet, so it's tried again shortly (`retryDelays`).
     private var syncFailures = 0
     private var syncRetry: Task<Void, Never>?
+    private var syncAgain = false
     private static let retryDelays: [Duration] = [.seconds(2), .seconds(6)]
     /// Leaving and coming back, one after the other: a hand-over to the background finishes
     /// before the take-back that follows it starts.
@@ -290,9 +291,17 @@ final class AppLibrary: ObservableObject {
     /// snapshot a new device starts from. On opening and each time the app comes forward.
     func sync() async {
         if library == nil, isEnabled { open() }
-        guard let library, !syncing else { return }
+        guard let library else { return }
+        // One at a time; one asked for meanwhile (a library just opened) runs straight after.
+        guard !syncing else { syncAgain = true; return }
         syncing = true
-        defer { syncing = false }
+        defer {
+            syncing = false
+            if syncAgain {
+                syncAgain = false
+                Task { await self.sync() }
+            }
+        }
         // Only while on screen: in the background, iOS's transfers carry the uploads.
         if let driveStore, UIApplication.shared.applicationState == .active { await driveStore.resumeUploads() }
         // The Library reloads only when something changed (a poll that found nothing doesn't).
@@ -319,8 +328,10 @@ final class AppLibrary: ObservableObject {
                 let delay = Self.retryDelays[syncFailures - 1]
                 syncRetry = Task { [weak self] in
                     try? await Task.sleep(for: delay)
-                    guard !Task.isCancelled else { return }
-                    await self?.sync()
+                    guard !Task.isCancelled, let self else { return }
+                    // Not cancelled by the sync it starts (which cancels any retry still waiting).
+                    self.syncRetry = nil
+                    await self.sync()
                 }
             }
         }
@@ -330,7 +341,7 @@ final class AppLibrary: ObservableObject {
         // Uploads that finished change the viewer's original status too.
         if changed || originalsWaiting != waiting { revision += 1 }
         // Still "getting your library" while a failed first sync is being tried again.
-        if firstSyncPending, !syncIsRetrying { firstSyncPending = false }
+        if firstSyncPending, !syncIsRetrying, library === self.library { firstSyncPending = false }
     }
 
     /// The last sync failed and another try is coming: not a problem to show yet.
@@ -344,7 +355,8 @@ final class AppLibrary: ObservableObject {
         // Clearing (or changing) shows at once. A new problem waits a few seconds and must still
         // be there: coming back to the app, the last error is often from requests iOS cut off
         // in the background, and the sync that's already starting clears it.
-        guard problem != nil, storeProblem == nil else {
+        // Only "can't reach" can be a passing glitch; signed out or full show at once.
+        guard case .unavailable? = problem, storeProblem == nil else {
             confirmingProblem?.cancel()
             confirmingProblem = nil
             if storeProblem != problem { storeProblem = problem }
@@ -444,7 +456,7 @@ final class AppLibrary: ObservableObject {
                     guard let variant = await library.variant(ref.id, of: key),
                           let data = try? await AppPreviewRenderer().preview(of: variant, item: item, original: original)
                     else { continue }
-                    try? await library.storePreview(data, for: ref)
+                    try? await library.storePreview(data, for: ref, version: variant.settingsHash)
                 }
                 revision += 1
             }
@@ -530,6 +542,8 @@ final class AppLibrary: ObservableObject {
     func enterForeground() {
         inOrder {
             await BackgroundUploads.shared.takeBack()
+            // Coming back gets the grace for a failure again, even after a long outage.
+            self.syncFailures = 0
             self.startPolling()
         }
     }

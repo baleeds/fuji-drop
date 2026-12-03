@@ -383,6 +383,21 @@ final class LibraryOutboxTests: XCTestCase {
         _ = item
     }
 
+    func testAPreviewRenderedFromAnOlderRecipeIsNotShared() async throws {
+        let (phone, _) = try library("iPhone")
+        let request = try keepRequest(1)
+        _ = try await phone.keep(request)
+        let bw = try await phone.createVariant(of: request.key, name: "B&W", settings: exposure(0.5))
+        let ref = VariantRef(key: request.key, id: bw.id)
+        // Rendered from 0.9, but that edit never saved: the variant is still 0.5.
+        try await phone.storePreview(Data("edited".utf8), for: ref, version: LibraryCoding.hash(exposure(0.9)))
+
+        let (mac, _) = try library("MacBook")
+        try await mac.reconcile()
+        let got = await mac.fetchVariantPreview(ref)
+        XCTAssertFalse(got, "the 0.5 recipe mustn't get the 0.9 picture")
+    }
+
     // MARK: Variants
 
     func testDuplicateCopiesTheRecipeUnderTheLooksName() async throws {

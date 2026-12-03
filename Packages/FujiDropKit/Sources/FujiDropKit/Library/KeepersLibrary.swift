@@ -502,13 +502,18 @@ public actor KeepersLibrary {
     /// devices can show the variant without its original (`share` false: it came from the
     /// store, or another device has sent it). If this device owes the store the keeper's
     /// shared preview and this is the main variant, sends that too.
-    public func storePreview(_ data: Data, for ref: VariantRef, share: Bool = true) async throws {
+    /// `version`: the recipe hash the picture was rendered from, when it may be older than the
+    /// variant now (an edit that didn't save, a render that took a while). Its preview is only
+    /// shared for that recipe, so another device never gets a picture under the wrong one.
+    public func storePreview(_ data: Data, for ref: VariantRef, share: Bool = true,
+                             version: String? = nil) async throws {
         let url = previewURL(for: ref)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: url, options: .atomic)
         previewsDue.remove(ref)
         var queued = false
-        if share, let variant = entries[ref.key]?.variants[ref.id], !variant.deleted, !variant.isReadOnly {
+        if share, let variant = entries[ref.key]?.variants[ref.id], !variant.deleted, !variant.isReadOnly,
+           version == nil || version == variant.settingsHash {
             enqueue(ref.key, .putVariantPreview(variant: ref.id, version: variant.settingsHash, data: data))
             queued = true
         }

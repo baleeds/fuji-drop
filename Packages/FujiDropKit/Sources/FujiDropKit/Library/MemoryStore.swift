@@ -163,6 +163,7 @@ public actor MemoryStore {
         if let k = keepers[item.key] { names[k.item.name] = nil }
         keepers[item.key] = nil
         claims[item.key] = nil
+        variantPreviews = variantPreviews.filter { !$0.key.hasPrefix("\(item.key)/") }
         for name in [item.original.fileName, item.original.keptRAF].compactMap({ $0 }) {
             originals["\(item.key)/\(name)"] = nil
         }

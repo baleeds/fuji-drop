@@ -996,7 +996,9 @@ final class EditorModel: ObservableObject {
     private func storePreview(of id: UUID, key: String, library: KeepersLibrary) async {
         guard let image = preview?.cgImage else { return }
         let data = await Background.decode { () -> Data? in LibraryKeeping.heic(image) }
-        if let data { try? await library.storePreview(data, for: VariantRef(key: key, id: id)) }
+        if let data {
+            try? await library.storePreview(data, for: VariantRef(key: key, id: id), version: LibraryCoding.hash(settings))
+        }
     }
 
     private func scheduleAutosave() {
