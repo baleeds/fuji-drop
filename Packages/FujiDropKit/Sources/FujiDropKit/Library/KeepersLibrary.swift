@@ -88,7 +88,7 @@ public struct ReconcileReport: Sendable {
 /// lives with the editor; the library only tracks which previews are due.
 public protocol LibraryPreviewRendering: Sendable {
     /// `original` is nil when it isn't on this device; render from the base preview then.
-    func preview(of variant: Variant, item: LibraryItem, original: URL?) async throws -> Data
+    func preview(of variant: Variant, item: KeeperItem, original: URL?) async throws -> Data
 }
 
 /// The library on this device (docs/KEEPERS-LIBRARY-PLAN.md): a catalog that caches the
@@ -164,11 +164,11 @@ public actor KeepersLibrary {
     public var count: Int { entries.count }
 
     /// Keepers by capture date.
-    public var items: [LibraryItem] {
+    public var items: [KeeperItem] {
         entries.values.map(\.item).sorted { ($0.captureDate ?? .distantPast, $0.key) < ($1.captureDate ?? .distantPast, $1.key) }
     }
 
-    public func item(_ key: String) -> LibraryItem? { entries[key]?.item }
+    public func item(_ key: String) -> KeeperItem? { entries[key]?.item }
 
     /// The keeper's variants in the order they were made; tombstones only if asked.
     public func variants(of key: String, includingDeleted: Bool = false) -> [Variant] {
@@ -233,7 +233,7 @@ public actor KeepersLibrary {
     /// Idempotent by key: a key already in the catalog, or with an `item.json` already in the
     /// folder (kept on another device), is adopted as it is, with no new variant.
     @discardableResult
-    public func keep(_ request: KeepRequest) throws -> LibraryItem {
+    public func keep(_ request: KeepRequest) throws -> KeeperItem {
         if let existing = entries[request.key] { return existing.item }
         let fs = folder.fileSystem
         let day = LibraryFolder.dayFolder(for: request.captureDate ?? now())
@@ -246,7 +246,7 @@ public actor KeepersLibrary {
             let location = "\(day)/\(name).\(LibraryFolder.keepersExtension)"
             let itemURL = folder.url("\(location)/\(LibraryFolder.itemFileName)")
             if keyByLocation[location] == nil, fs.exists(itemURL) {
-                if let data = try? fs.read(itemURL), let item = try? decoder.decode(LibraryItem.self, from: data),
+                if let data = try? fs.read(itemURL), let item = try? decoder.decode(KeeperItem.self, from: data),
                    item.key == request.key {
                     // Kept on another device and synced: adopt it.
                     if let result = readFolder(location, files: (try? fs.list(folder.url(location))) ?? []) {
@@ -273,7 +273,7 @@ public actor KeepersLibrary {
         if let raf = request.keptRAF, let rawName { try staging.stage(raf, key: request.key, as: rawName) }
 
         let variant = Variant(name: request.variantName, settings: request.settings, modified: stamp)
-        let item = LibraryItem(key: request.key, name: name, captureDate: request.captureDate, moment: request.moment,
+        let item = KeeperItem(key: request.key, name: name, captureDate: request.captureDate, moment: request.moment,
                                original: Original(fileName: originalName, kind: request.kind, size: size, keptRAF: rawName),
                                mainVariant: variant.id, modified: stamp)
         entries[request.key] = Entry(location: location, item: item, variants: [:], records: [:],
@@ -461,7 +461,7 @@ public actor KeepersLibrary {
         var entries: [String: Entry] = [:]
         for s in stored.entries {
             guard let itemData = s.records[LibraryFolder.itemFileName]?.data,
-                  let item = try? decoder.decode(LibraryItem.self, from: itemData) else { continue }
+                  let item = try? decoder.decode(KeeperItem.self, from: itemData) else { continue }
             var variants: [UUID: Variant] = [:]
             for (name, record) in s.records where LibraryFolder.isVariantFile(name) {
                 if let data = record.data, let variant = try? decoder.decode(Variant.self, from: data) {
@@ -561,8 +561,8 @@ public actor KeepersLibrary {
     private func settle(ours: Data, theirs: Data, name: String) -> Data {
         guard ours != theirs else { return theirs }
         if name == LibraryFolder.itemFileName {
-            guard let a = try? decoder.decode(LibraryItem.self, from: ours) else { return theirs }
-            guard let b = try? decoder.decode(LibraryItem.self, from: theirs) else { return ours }
+            guard let a = try? decoder.decode(KeeperItem.self, from: ours) else { return theirs }
+            guard let b = try? decoder.decode(KeeperItem.self, from: theirs) else { return ours }
             return pickItem([(a, ours), (b, theirs)]).data
         }
         guard let a = try? decoder.decode(Variant.self, from: ours) else { return theirs }
@@ -576,7 +576,7 @@ public actor KeepersLibrary {
         let name = (path as NSString).lastPathComponent
         guard let key = keyByLocation[location], var entry = entries[key] else { return }
         if name == LibraryFolder.itemFileName {
-            if let item = try? decoder.decode(LibraryItem.self, from: data), item.key == key { entry.item = item }
+            if let item = try? decoder.decode(KeeperItem.self, from: data), item.key == key { entry.item = item }
         } else if LibraryFolder.isVariantFile(name) {
             if let variant = try? decoder.decode(Variant.self, from: data) {
                 if entry.variants[variant.id] != variant, !variant.deleted { previewsDue.insert(VariantRef(key: key, id: variant.id)) }
@@ -608,7 +608,7 @@ public actor KeepersLibrary {
         enqueue("\(entry.location)/\(name)", .write(data))
     }
 
-    private func storeItem(_ item: LibraryItem) throws {
+    private func storeItem(_ item: KeeperItem) throws {
         guard var entry = entries[item.key] else { throw LibraryError.unknownItem(item.key) }
         guard !item.isReadOnly else { throw LibraryError.readOnly }
         let data = try encoder.encode(item)
@@ -652,7 +652,7 @@ public actor KeepersLibrary {
     }
 
     /// One item from several copies: a newer app's wins, else the newest.
-    private func pickItem(_ candidates: [(item: LibraryItem, data: Data)]) -> (item: LibraryItem, data: Data) {
+    private func pickItem(_ candidates: [(item: KeeperItem, data: Data)]) -> (item: KeeperItem, data: Data) {
         let readOnly = candidates.filter(\.item.isReadOnly)
         let pool = readOnly.isEmpty ? candidates : readOnly
         guard let winner = pool.max(by: { $0.item.modified < $1.item.modified }) else { preconditionFailure("pickItem needs a candidate") }
@@ -759,13 +759,13 @@ public actor KeepersLibrary {
     struct FolderResult {
         var location: String
         var key: String
-        var item: LibraryItem
+        var item: KeeperItem
         var itemData: Data
         var variants: [UUID: Candidate]
         /// Modification dates of the record files and preview, as last listed.
         var dates: [String: Date?]
 
-        init(location: String, key: String, item: LibraryItem, itemData: Data, variants: [UUID: Candidate], dates: [String: Date?]) {
+        init(location: String, key: String, item: KeeperItem, itemData: Data, variants: [UUID: Candidate], dates: [String: Date?]) {
             self.location = location
             self.key = key
             self.item = item
@@ -821,18 +821,18 @@ public actor KeepersLibrary {
         // The item: item.json, its copies, any iCloud conflict versions, and the catalog's.
         let itemName = LibraryFolder.itemFileName
         let itemURL = folder.url("\(location)/\(itemName)")
-        var items: [(name: String?, item: LibraryItem, data: Data)] = []
+        var items: [(name: String?, item: KeeperItem, data: Data)] = []
         var itemVersions = 0
         for file in files where LibraryFolder.isItemFile(file.name) {
             guard let d = data(file) else { continue }
-            guard let item = try? decoder.decode(LibraryItem.self, from: d) else {
+            guard let item = try? decoder.decode(KeeperItem.self, from: d) else {
                 Self.log.error("Unreadable \(location, privacy: .public)/\(file.name, privacy: .public)")
                 continue
             }
             items.append((file.name, item, d))
             if file.name == itemName, changed(file) {
                 for v in fs.conflictVersions(of: itemURL) {
-                    if let item = try? decoder.decode(LibraryItem.self, from: v) { items.append((nil, item, v)) }
+                    if let item = try? decoder.decode(KeeperItem.self, from: v) { items.append((nil, item, v)) }
                     itemVersions += 1
                 }
             }
@@ -1101,7 +1101,7 @@ public actor KeepersLibrary {
 
     struct Entry {
         var location: String
-        var item: LibraryItem
+        var item: KeeperItem
         var variants: [UUID: Variant]
         var records: [String: Record]
         /// This device has seen the original in the folder (or kept it).

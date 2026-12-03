@@ -826,7 +826,7 @@ final class FakeProvider {
 }
 
 struct StubRenderer: LibraryPreviewRendering {
-    func preview(of variant: Variant, item: LibraryItem, original: URL?) async throws -> Data {
+    func preview(of variant: Variant, item: KeeperItem, original: URL?) async throws -> Data {
         Data("preview of \(variant.id)".utf8)
     }
 }

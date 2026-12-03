@@ -103,10 +103,10 @@ public struct Original: Codable, Hashable, Sendable {
 }
 
 /// `<name>.keepers/item.json`: one keeper.
-public struct LibraryItem: Codable, Hashable, Sendable {
+public struct KeeperItem: Codable, Hashable, Sendable {
     public static let currentVersion = 1
 
-    public var version = LibraryItem.currentVersion
+    public var version = KeeperItem.currentVersion
     /// `Shot.key` (name + size): the same on every device, so a frame kept anywhere is kept.
     public let key: String
     /// DSCF1234 / DSCF2729-merged.

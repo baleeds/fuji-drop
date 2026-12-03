@@ -19,12 +19,12 @@ final class LibraryRecordsTests: XCTestCase {
             ExportRecord(date: date.addingTimeInterval(3), device: mac, destination: .other("printer"), preset: .standard, settingsHash: "z"),
         ]
         let variant = Variant(name: "Classic Chrome", settings: settings, exports: exports, modified: stamp)
-        let item = LibraryItem(key: "DSCF1234.RAF-34567890", name: "DSCF1234", captureDate: date, moment: "DSCF1230.RAF-1",
+        let item = KeeperItem(key: "DSCF1234.RAF-34567890", name: "DSCF1234", captureDate: date, moment: "DSCF1230.RAF-1",
                                original: Original(fileName: "DSCF1234.DNG", kind: .dng, size: 34_567_890, keptRAF: "DSCF1234.RAF"),
                                mainVariant: variant.id, modified: stamp)
 
         let encoder = LibraryCoding.encoder(), decoder = LibraryCoding.decoder()
-        let item2 = try decoder.decode(LibraryItem.self, from: encoder.encode(item))
+        let item2 = try decoder.decode(KeeperItem.self, from: encoder.encode(item))
         XCTAssertEqual(item2, item)
         let variant2 = try decoder.decode(Variant.self, from: encoder.encode(variant))
         XCTAssertEqual(variant2, variant)
@@ -49,7 +49,7 @@ final class LibraryRecordsTests: XCTestCase {
          "mainVariant": "\(UUID().uuidString)", "futureKey": true,
          "modified": {"date": "2026-12-03T10:00:00Z", "device": {"id": "\(phone.id.uuidString)", "name": "iPhone"}}}
         """
-        let item = try LibraryCoding.decoder().decode(LibraryItem.self, from: Data(json.utf8))
+        let item = try LibraryCoding.decoder().decode(KeeperItem.self, from: Data(json.utf8))
         XCTAssertEqual(item.original.kind.rawValue, "cr3")
         XCTAssertEqual(LibraryCoding.millis(item.modified.date), 1_796_292_000_000)
         let preset = try JSONDecoder().decode(ExportPreset.self, from: Data(#"{"format": "avif"}"#.utf8))

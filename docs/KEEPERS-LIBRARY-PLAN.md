@@ -198,7 +198,7 @@ purgeable, camera-session working files.
 
 ```swift
 /// <name>.keepers/item.json
-struct LibraryItem: Codable {
+struct KeeperItem: Codable {
     var version = 1
     let key: String                 // Shot.key (name + size): the same on every device
     var name: String                // DSCF1234 / DSCF2729-merged
@@ -434,6 +434,8 @@ friends) had to settle some things the plan left open. Each is easy to change:
   on another comes back. Tombstones stay in the folder for good (they're tiny).
 - **The last variant can't be deleted.** Delete the keeper instead. Deleting the main variant
   makes the first remaining one main.
+- **`LibraryItem` is called `KeeperItem`** in code: Apple's DeveloperToolsSupport has a
+  `LibraryItem`, which SwiftUI and XCTest bring in, so the plan's name was ambiguous.
 - **Variants carry a `created` date** (for the strip's order) and a `version`, beyond the
   plan's sketch.
 - **Day folders use the device's time zone.** Two devices in different zones can file one frame
