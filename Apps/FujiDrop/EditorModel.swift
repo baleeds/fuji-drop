@@ -60,7 +60,14 @@ final class EditorModel: ObservableObject {
         case basic = "Basic", mixer = "Mixer", wheels = "Wheels"
         var id: String { rawValue }
     }
-    @Published var colorPage = ColorPage.basic
+    @Published var colorPage = ColorPage.basic {
+        didSet {
+            guard colorPage != oldValue else { return }
+            // As for `tool`: a wheel or slider torn down mid-drag, and the dropper (Basic's).
+            if dragging { setDragging(nil) }
+            if colorPage != .basic { pickingNeutral = false }
+        }
+    }
     /// The mixer's selected colour.
     @Published var mixerColor = MixerColor.red
 

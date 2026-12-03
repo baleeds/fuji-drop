@@ -800,6 +800,11 @@ private struct ColorWheel: View {
     let model: EditorModel
     /// The tint's place (in radii) when the drag began; set while the wheel is open.
     @State private var start: CGPoint?
+    /// True while a finger is down; goes back by itself when the drag ends or is cancelled (which
+    /// skips `onEnded`), so the wheel never stays open with the other controls hidden.
+    @GestureState private var pressing = false
+    /// The tint's hue before VoiceOver took it down to none.
+    @State private var lastHue: Double?
     /// Which control this is, for fading the others while it drags.
     @State private var id = UUID()
 
@@ -854,20 +859,34 @@ private struct ColorWheel: View {
             .frame(maxWidth: 96)
             .accessibilityElement()
             .accessibilityLabel("\(title) color wheel")
-            .accessibilityValue(wheel.hasTint ? "Hue \(Int(wheel.hue.rounded())) degrees, strength \(Int((wheel.saturation * 100).rounded()))" : "No tint")
+            .accessibilityValue(wheel.hasTint ? "Hue \(Int(wheel.hue.rounded()) % 360) degrees, strength \(Int((wheel.saturation * 100).rounded()))" : "No tint")
             .accessibilityAdjustableAction { direction in
-                wheel.saturation = min(max(wheel.saturation + (direction == .increment ? 0.05 : -0.05), 0), 1)
+                // A tint taken down to none isn't stored, hue and all: turned up again, it comes
+                // back at the hue it had.
+                var w = wheel
+                if w.hasTint { lastHue = w.hue } else if let lastHue { w.hue = lastHue }
+                w.saturation = min(max(w.saturation + (direction == .increment ? 0.05 : -0.05), 0), 1)
+                wheel = w
             }
-            Text(wheel.hasTint ? "\(Int(wheel.hue.rounded()))° · \(Int((wheel.saturation * 100).rounded()))" : "—")
+            Text(wheel.hasTint ? "\(Int(wheel.hue.rounded()) % 360)° · \(Int((wheel.saturation * 100).rounded()))" : "—")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
         }
         .zIndex(start != nil ? 1 : 0)
         .fadesWhileSliding(except: id)
+        .onChange(of: pressing) { if !pressing { endDrag() } }
+        .onDisappear { endDrag() }
+    }
+
+    private func endDrag() {
+        guard start != nil else { return }
+        start = nil
+        model.setDragging(nil)
     }
 
     private var drag: some Gesture {
         DragGesture(minimumDistance: 0)
+            .updating($pressing) { _, pressing, _ in pressing = true }
             .onChanged { g in
                 if start == nil {
                     // Where the finger's path puts the current tint: past the centre's hold.
@@ -900,10 +919,7 @@ private struct ColorWheel: View {
                 if w.saturation >= 1, wheel.saturation < 1 { Haptics.tick() }
                 wheel = w
             }
-            .onEnded { _ in
-                start = nil
-                model.setDragging(nil)
-            }
+            .onEnded { _ in endDrag() }
     }
 }
 

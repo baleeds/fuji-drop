@@ -198,7 +198,9 @@ public struct EditSettings: Codable, Equatable, Sendable {
         get { grading ?? ColorGrading() }
         set { grading = newValue.isIdentity ? nil : newValue }
     }
-    var usesColorTools: Bool { mixer != nil || grading != nil }
+    /// The mixer or wheels change the picture (Balance alone doesn't, so it needn't stop an older
+    /// app opening the edit).
+    var usesColorTools: Bool { mixer != nil || !(grading?.isNeutral ?? true) }
 
     /// The film stock's id (`StockLibrary`). The decode is linear and the stock does all the tone
     /// mapping. An edit with a stock this app doesn't have comes from a newer app (`decode`);
