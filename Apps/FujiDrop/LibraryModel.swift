@@ -24,6 +24,8 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         let isEdited: Bool
         /// A library keeper's live variants, oldest first.
         var variants: [VariantInfo] = []
+        /// A library keeper's original: on this iPhone, in the cloud, uploading, missing.
+        var originalStatus: OriginalStatus?
 
         /// The Photos asset, for keepers still read from Photos.
         var asset: PHAsset? {
@@ -190,7 +192,8 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
             }
             guard let picture = variants.first(where: \.isMain)?.picture else { continue }
             found[item.key] = Keeper(id: item.key, picture: .library(picture), name: item.name, date: item.captureDate,
-                                     moment: item.moment, isEdited: !main.isUnedited, variants: variants)
+                                     moment: item.moment, isEdited: !main.isUnedited, variants: variants,
+                                     originalStatus: await library.originalStatus(of: item.key))
         }
         guard !Task.isCancelled, AppLibrary.shared.library === library else { return }
         // Culling shows these as kept, wherever they were kept.

@@ -24,7 +24,8 @@ public enum OriginalStatus: Sendable, Equatable {
     case waitingToUpload
     /// The record synced before the original, which is still on its way from another device.
     case notArrivedYet
-    /// Gone or renamed: view, preview-size export, edit on the preview, Find original….
+    /// Gone or renamed: view, preview-size export, Find original…. (The editor works on the
+    /// original only, so editing waits for Find original.)
     case missing
 }
 
@@ -312,6 +313,20 @@ public actor KeepersLibrary {
         }
         await flushOutbox()
         return entries[request.key]?.item ?? item
+    }
+
+    /// Find original: `file` is the keeper's original, found again (renamed, or gone from the
+    /// store). Checked by size, then staged and sent to the store as a new keep's would be.
+    public func relinkOriginal(of key: String, from file: URL) async throws {
+        guard let entry = entries[key] else { throw LibraryError.unknownItem(key) }
+        let size = ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value
+        guard size == entry.item.original.size else { throw LibraryError.notTheSameFile }
+        let name = entry.item.original.fileName
+        try staging.stage(file, key: key, as: name)
+        staging.remember(entry.itemData, key: key)
+        entries[key]?.originalSeen = true
+        enqueue(key, .putOriginal(fileName: name))
+        await flushOutbox()
     }
 
     /// Removes the keeper from the store (records, preview and originals), so it's gone on

@@ -209,6 +209,32 @@ final class LibraryOutboxTests: XCTestCase {
         XCTAssertEqual(still, [request.key])
     }
 
+    // MARK: Find original
+
+    func testFindOriginalSendsItBackToTheStore() async throws {
+        let (phone, _) = try library("iPhone")
+        let request = try keepRequest(1)
+        let item = try await phone.keep(request)
+        await store.dropOriginal(named: item.original.fileName, key: request.key)
+        let missing = await phone.originalStatus(of: request.key)
+        XCTAssertEqual(missing, .missing)
+
+        let other = temp.appendingPathComponent("other.RAF")
+        try Data(repeating: 1, count: 10).write(to: other)
+        do {
+            try await phone.relinkOriginal(of: request.key, from: other)
+            XCTFail("a file of another size was taken")
+        } catch {
+            XCTAssertEqual(error as? LibraryError, .notTheSameFile)
+        }
+
+        try await phone.relinkOriginal(of: request.key, from: request.original)
+        let back = await phone.originalStatus(of: request.key)
+        XCTAssertEqual(back, .onDevice)
+        let staged = await phone.originalsWaitingToUpload
+        XCTAssertEqual(staged, 0, "the store has it again")
+    }
+
     // MARK: Variants
 
     func testDuplicateCopiesTheRecipeUnderTheLooksName() async throws {

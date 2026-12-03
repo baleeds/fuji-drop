@@ -1,3 +1,4 @@
+import AuthenticationServices
 import FujiDropKit
 import Photos
 import SwiftUI
@@ -23,6 +24,7 @@ struct LibraryDaysFeed: View {
     var body: some View {
         ScrollView {
             if library.access == .limited { limitedNotice }
+            LibraryStoreBanner()
             MigrationBanner(model: model, library: library)
             content
         }
@@ -252,8 +254,10 @@ struct LibraryMomentsFeed: View {
 
     private func tile(_ ids: [String]) -> some View {
         let hero = library.keepers[ids[0]]
+        let missing = ids.contains { library.keepers[$0]?.originalStatus == .missing }
         return MomentTile(aspect: hero?.picture.aspect,
                           title: library.timeLabel(ids[0]), count: ids.count,
+                          badge: missing ? "⚠︎ Original missing" : nil,
                           edited: hero?.isEdited == true) {
             KeeperImage(picture: hero?.picture)
         }
@@ -301,6 +305,11 @@ struct LibraryViewer: View {
     @State private var renaming: VariantAction?
     @State private var newName = ""
     @State private var confirmDeleteVariant: VariantAction?
+    /// Find original: the keeper whose original is being picked in Files.
+    @State private var findingOriginal: String?
+    /// Edit with no original here: why, and Find original….
+    @State private var cantEdit: String?
+    @State private var relinkError: String?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -309,7 +318,9 @@ struct LibraryViewer: View {
         VStack(spacing: 0) {
             if let shown, let keeper = library.keepers[shown] {
                 let variant = shownVariant(of: keeper)
-                LibraryPane(keeper: keeper, variant: variant) { step($0, in: frames, from: shown) }
+                LibraryPane(keeper: keeper, variant: variant, findOriginal: { findingOriginal = keeper.id }) {
+                    step($0, in: frames, from: shown)
+                }
                 if keeper.variants.count > 1, let variant { variantStrip(keeper, current: variant.id) }
                 if frames.count > 1 { frameStrip(frames, shown: shown) }
             } else {
@@ -362,6 +373,7 @@ struct LibraryViewer: View {
         }
         .modifier(VariantDialogs(renaming: $renaming, newName: $newName, confirmDelete: $confirmDeleteVariant,
                                  shownVariants: $shownVariants, change: variantChange))
+        .modifier(FindOriginal(library: library, findingOriginal: $findingOriginal, cantEdit: $cantEdit))
         .sheet(item: $exporting) { request in
             ExportSheet(keys: request.keys, variant: request.variant)
                 .presentationDetents([.medium, .large])
@@ -378,8 +390,12 @@ struct LibraryViewer: View {
         ToolbarItemGroup(placement: .primaryAction) {
             if let shown, let keeper = library.keepers[shown], keeper.isInLibrary {
                 Button {
-                    editing = LibraryEditRef(target: .library(key: keeper.id, variant: shownVariant(of: keeper)?.id),
-                                             name: keeper.name)
+                    switch keeper.originalStatus {
+                    case .missing?, .notArrivedYet?: cantEdit = keeper.id
+                    default:
+                        editing = LibraryEditRef(target: .library(key: keeper.id, variant: shownVariant(of: keeper)?.id),
+                                                 name: keeper.name)
+                    }
                 } label: {
                     Label("Edit", systemImage: "slider.horizontal.3")
                 }
@@ -447,6 +463,13 @@ struct LibraryViewer: View {
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .overlay(alignment: .topTrailing) {
                     if library.keepers[id]?.isEdited == true { EditedMark().padding(3) }
+                }
+                .overlay(alignment: .bottomLeading) {
+                    if library.keepers[id]?.originalStatus == .missing {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.caption2).foregroundStyle(.yellow).padding(3)
+                            .accessibilityLabel("Original missing")
+                    }
                 }
         }
     }
@@ -532,6 +555,69 @@ private struct VariantDialogs: ViewModifier {
 
     private var deleting: Binding<Bool> {
         Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } })
+    }
+}
+
+/// Find original… (Files, then relink) and the note when Edit has no original to work on.
+private struct FindOriginal: ViewModifier {
+    let library: LibraryModel
+    @Binding var findingOriginal: String?
+    @Binding var cantEdit: String?
+    @State private var picking = false
+    @State private var failure: String?
+
+    func body(content: Content) -> some View {
+        content
+            .alert(cantEditTitle, isPresented: cantEditShown, presenting: cantEdit) { key in
+                if library.keepers[key]?.originalStatus == .missing {
+                    Button("Find Original…") { findingOriginal = key }
+                }
+                Button("OK", role: .cancel) {}
+            } message: { key in
+                Text(library.keepers[key]?.originalStatus == .missing
+                     ? "Keepers edits from the original, and it isn't in the library. Find it in Files to edit again; exports meanwhile are preview size."
+                     : "The original is still uploading from another device. You can edit once it arrives.")
+            }
+            .onChange(of: findingOriginal) { if findingOriginal != nil { picking = true } }
+            .fileImporter(isPresented: $picking, allowedContentTypes: [.rawImage, .image, .data]) { result in
+                guard let key = findingOriginal else { return }
+                findingOriginal = nil
+                guard case .success(let url) = result else { return }
+                Task {
+                    do {
+                        try await AppLibrary.shared.relinkOriginal(of: key, from: url)
+                        Haptics.success()
+                    } catch {
+                        failure = error.localizedDescription
+                    }
+                }
+            }
+            .onChange(of: picking) { if !picking, findingOriginal != nil { findingOriginal = nil } }
+            .alert("Couldn't use that file", isPresented: failureShown, presenting: failure) { _ in
+                Button("OK", role: .cancel) {}
+            } message: { Text($0) }
+    }
+
+    private var cantEditTitle: String {
+        library.keepers[cantEdit ?? ""]?.originalStatus == .missing ? "Original missing" : "Original on its way"
+    }
+
+    private var cantEditShown: Binding<Bool> {
+        Binding(get: { cantEdit != nil }, set: { if !$0 { cantEdit = nil } })
+    }
+
+    private var failureShown: Binding<Bool> {
+        Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })
+    }
+}
+
+extension View {
+    /// `photoCapsule` without its outer padding, for capsules stacked in the viewer.
+    fileprivate func infoCapsule() -> some View {
+        foregroundStyle(.white)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(.black.opacity(0.5), in: Capsule())
     }
 }
 
@@ -634,10 +720,22 @@ private struct LibraryPane: View {
     let keeper: LibraryModel.Keeper
     /// The library variant shown (nil: from Photos).
     let variant: LibraryModel.VariantInfo?
+    var findOriginal: () -> Void = {}
     let step: (Int) -> Void
 
     private var picture: KeeperPicture { variant.map { .library($0.picture) } ?? keeper.picture }
     private var isEdited: Bool { variant?.isEdited ?? keeper.isEdited }
+    /// Where the original is, when it isn't simply on this iPhone.
+    private var originalLine: (text: String, symbol: String)? {
+        switch keeper.originalStatus {
+        case .inCloud?: return (AppLibrary.shared.storeKind == .drive ? "In Google Drive" : "In the cloud", "icloud")
+        case .waitingToUpload?: return ("Waiting to upload", "arrow.up.circle")
+        case .notArrivedYet?: return ("Uploading from another device", "icloud.and.arrow.down")
+        case .missing?: return ("Original missing", "exclamationmark.triangle.fill")
+        case .onDevice?, nil: return nil
+        }
+    }
+
     /// One variant: its status dot sits here (with several, the strip has them).
     private var soleState: ExportState? { keeper.variants.count == 1 ? variant?.state : nil }
     @State private var image: UIImage?
@@ -653,18 +751,31 @@ private struct LibraryPane: View {
         .clipped()
         .overlay(alignment: .bottomLeading) {
             let state = soleState ?? .never
-            if isEdited || state != .never {
-                HStack(spacing: 8) {
-                    if isEdited { Label("Edited", systemImage: "slider.horizontal.3") }
-                    switch state {
-                    case .exported: Label("Exported", systemImage: "checkmark")
-                    case .changedSinceExport: Label("Changed since export", systemImage: "circle.fill")
-                    case .never: EmptyView()
+            VStack(alignment: .leading, spacing: 6) {
+                if let original = originalLine {
+                    HStack(spacing: 8) {
+                        Label(original.text, systemImage: original.symbol)
+                        if keeper.originalStatus == .missing {
+                            Button("Find Original…", action: findOriginal).fontWeight(.bold)
+                        }
                     }
+                    .font(.caption.weight(.semibold))
+                    .infoCapsule()
                 }
-                .font(.caption.weight(.semibold))
-                .photoCapsule()
+                if isEdited || state != .never {
+                    HStack(spacing: 8) {
+                        if isEdited { Label("Edited", systemImage: "slider.horizontal.3") }
+                        switch state {
+                        case .exported: Label("Exported", systemImage: "checkmark")
+                        case .changedSinceExport: Label("Changed since export", systemImage: "circle.fill")
+                        case .never: EmptyView()
+                        }
+                    }
+                    .font(.caption.weight(.semibold))
+                    .infoCapsule()
+                }
             }
+            .padding(10)
         }
         // Keeps showing the previous photo until the next one arrives, so the zoomable view carries over.
         .task(id: picture.versionKey) {
@@ -762,6 +873,97 @@ private struct MigrationBanner: View {
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
             .padding(.horizontal, 8)
             .padding(.top, 8)
+        }
+    }
+}
+
+/// The library's one banner when its store can't be used (docs/KEEPERS-LIBRARY-PLAN.md,
+/// "Library and viewer"): signed out of Google (Sign in again), full (Manage storage), or
+/// unreachable (Try again). Otherwise, while originals wait to upload, a quiet line says so.
+private struct LibraryStoreBanner: View {
+    @ObservedObject private var appLibrary = AppLibrary.shared
+    @Environment(\.webAuthenticationSession) private var webAuth
+    @Environment(\.openURL) private var openURL
+    @State private var working = false
+
+    var body: some View {
+        if appLibrary.isEnabled, let problem = appLibrary.storeProblem {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: symbol(problem)).font(.title3).foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title(problem)).font(.subheadline.weight(.semibold))
+                    Text(detail(problem)).font(.caption).foregroundStyle(.secondary)
+                    action(problem)
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(working)
+                        .padding(.top, 4)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(12)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+            .padding(.horizontal, 8)
+            .padding(.top, 8)
+        } else if appLibrary.isEnabled, appLibrary.originalsWaiting > 0 {
+            Label(appLibrary.originalsWaiting == 1 ? "1 original waiting to upload"
+                  : "\(appLibrary.originalsWaiting) originals waiting to upload", systemImage: "arrow.up.circle")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+        }
+    }
+
+    private func symbol(_ problem: AppLibrary.StoreProblem) -> String {
+        switch problem {
+        case .signedOut: return "person.crop.circle.badge.exclamationmark"
+        case .full: return "externaldrive.badge.exclamationmark"
+        case .unavailable: return "wifi.exclamationmark"
+        }
+    }
+
+    private func title(_ problem: AppLibrary.StoreProblem) -> String {
+        switch problem {
+        case .signedOut: return "Signed out of Google Drive"
+        case .full:
+            let n = appLibrary.originalsWaiting
+            return n > 0 ? "Google Drive is full · \(n == 1 ? "1 original" : "\(n) originals") waiting" : "Google Drive is full"
+        case .unavailable: return "Can't reach the library"
+        }
+    }
+
+    private func detail(_ problem: AppLibrary.StoreProblem) -> String {
+        switch problem {
+        case .signedOut: return "Your keepers are safe here. Sign in again to sync and upload originals."
+        case .full: return "New originals stay on this iPhone until there's room."
+        case .unavailable(let reason): return reason
+        }
+    }
+
+    @ViewBuilder private func action(_ problem: AppLibrary.StoreProblem) -> some View {
+        switch problem {
+        case .signedOut:
+            Button("Sign in again") {
+                working = true
+                Task {
+                    await appLibrary.signInWithGoogle { url, scheme in
+                        try await webAuth.authenticate(using: url, callbackURLScheme: scheme)
+                    }
+                    working = false
+                }
+            }
+        case .full:
+            Button("Manage storage") { openURL(URL(string: "https://one.google.com/storage")!) }
+        case .unavailable:
+            Button("Try again") {
+                working = true
+                Task {
+                    await appLibrary.sync()
+                    working = false
+                }
+            }
         }
     }
 }

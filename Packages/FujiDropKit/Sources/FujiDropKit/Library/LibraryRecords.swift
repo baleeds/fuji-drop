@@ -378,6 +378,22 @@ public enum LibraryError: Error, Equatable, Sendable {
     /// The library folder can't be listed (signed out, bookmark broken, offline and not cached).
     case folderUnavailable
     case unreadableRecord(String)
+    /// Find original: the picked file isn't the keeper's original (its size differs).
+    case notTheSameFile
+}
+
+extension LibraryError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .readOnly: return "It was made by a newer Keepers, so this one can't change it."
+        case .unknownItem: return "It isn't in the Keepers library any more."
+        case .unknownVariant: return "That variant isn't in the library any more."
+        case .lastVariant: return "A keeper keeps at least one variant."
+        case .folderUnavailable: return "The library's folder can't be reached."
+        case .unreadableRecord(let name): return "Couldn't read \(name)."
+        case .notTheSameFile: return "That isn't the same file: its size is different."
+        }
+    }
 }
 
 /// How records are written: readable JSON, sorted keys, dates as ISO 8601 with milliseconds.

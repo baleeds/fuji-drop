@@ -559,8 +559,9 @@ Dec 2 findings: they're what moved the plan to direct stores). Spike 8 runs from
    (The ● dots come with the variant strip in 7.)
 7. **Done (Dec 3):** Variants: duplicate, strip with ✓/● dots, rename, main, the
    "Changed on…" bar, and previews rendered for variants changed on other devices.
-8. Original states: missing, relink, preview editing, store reconnect and full, open an
-   existing library, staging cleanup.
+8. **Done (Dec 3), in part:** Original states: missing, relink (Find original…), store
+   reconnect and full banner, "N originals waiting to upload", preview-size export without
+   the original. Not built: preview editing (see below) and opening an existing library.
 9. The Mac app on the shared engine: library, editor, import and culling. Its UI is a
    separate plan.
 
@@ -594,6 +595,10 @@ marked *(folder)* only matter to the Local folder store now; the rest apply to e
   own (that edit is dropped).
 - **Edit versus delete is newest wins too.** A variant deleted on one device and edited later
   on another comes back. Tombstones stay in the folder for good (they're tiny).
+- **No editing on the preview (Dec 3, step 8).** The editor decodes the RAW (`EditRenderer.Source`
+  is `CIRAWFilter`), and a preview already has its variant's edit baked in. So with the
+  original missing, Edit says "Original missing" and offers **Find original…** instead of
+  "edit on the preview"; export still offers preview size.
 - **The last variant can't be deleted.** Delete the keeper instead. Deleting the main variant
   makes the first remaining one main.
 - **`LibraryItem` is called `KeeperItem`** in code: Apple's DeveloperToolsSupport has a

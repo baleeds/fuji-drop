@@ -1,5 +1,6 @@
 import FujiDropKit
 import Foundation
+import ImageIO
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -210,6 +211,22 @@ final class LibraryExportQueue: ObservableObject {
         guard let library = AppLibrary.shared.library, let item = await library.item(job.key),
               let variant = await library.variant(job.variant, of: job.key), !variant.deleted
         else { throw LibraryExporting.ExportError.notInLibrary }
+        // No original to render from: the variant's preview, at its size.
+        switch await library.originalStatus(of: job.key) {
+        case .missing, .notArrivedYet:
+            let base = unique([item.name, job.suffix].compactMap { $0 }.joined(separator: " "), in: &names)
+            let picture = folder.appendingPathComponent(base).appendingPathExtension(preset.fileExtension)
+            let preview = await library.previewURL(for: VariantRef(key: job.key, id: job.variant))
+            try await Self.convert(preview, to: picture, preset: preset)
+            if to == .photos {
+                let assetID = try await PhotoSaver.savePair(jpeg: picture, raw: nil, creationDate: item.captureDate)
+                try await LibraryExporting.record(job.key, variant: job.variant,
+                                                  destination: .photos(localIdentifier: assetID), preset: preset)
+            }
+            return [picture]
+        default:
+            break
+        }
         let original = try await AppLibrary.shared.originalFile(for: job.key) { fraction in
             Task { @MainActor in
                 LibraryExportQueue.shared.progress?.status = fraction < 1 ? "Getting the original · \(Int(fraction * 100)) %" : nil
@@ -236,6 +253,19 @@ final class LibraryExportQueue: ObservableObject {
                                               destination: .photos(localIdentifier: assetID), preset: preset)
         }
         return made
+    }
+
+    /// The preview as the preset's format (its own size; no location, which previews don't carry).
+    private static func convert(_ preview: URL, to out: URL, preset: ExportPreset) async throws {
+        let ok = await Background.decode { () -> Bool in
+            guard let source = CGImageSourceCreateWithURL(preview as CFURL, nil),
+                  let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return false }
+            let type = preset.format == .heic ? UTType.heic : UTType.jpeg
+            guard let dest = CGImageDestinationCreateWithURL(out as CFURL, type.identifier as CFString, 1, nil) else { return false }
+            CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: preset.compression] as CFDictionary)
+            return CGImageDestinationFinalize(dest)
+        }
+        guard ok else { throw LibraryExporting.ExportError.originalMissing }
     }
 
     /// `name`, or "name 2", "name 3"… if a file in this export already has it.

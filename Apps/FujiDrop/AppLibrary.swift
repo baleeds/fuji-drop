@@ -57,6 +57,19 @@ final class AppLibrary: ObservableObject {
         var removed: Set<String> = []
     }
     @Published private(set) var remoteChanges = RemoteChanges()
+
+    /// Why the store can't take or give files right now, for the Library's banner.
+    enum StoreProblem: Equatable {
+        /// Google sign-in is missing or was refused.
+        case signedOut
+        /// Google Drive has no room: originals wait on this iPhone.
+        case full
+        /// Can't open or sync (offline, folder gone): the reason.
+        case unavailable(String)
+    }
+    @Published private(set) var storeProblem: StoreProblem?
+    /// Originals kept here that the store doesn't have yet.
+    @Published private(set) var originalsWaiting = 0
     private var renderingPreviews = false
     /// How often to look for other devices' changes while Keepers is open (Google Drive only:
     /// a folder on this iPhone has no other devices). One change-feed request each time.
@@ -145,6 +158,7 @@ final class AppLibrary: ObservableObject {
 
     private func open() {
         guard library == nil else { return }
+        defer { Task { await updateStoreState() } }
         do {
             let catalog = Self.catalogURL(storeKind)
             let device = try DeviceID.local(in: catalog, name: UIDevice.current.name)
@@ -195,6 +209,7 @@ final class AppLibrary: ObservableObject {
             driveSignedIn = true
             openError = nil
             if isEnabled, storeKind == .drive { open() }
+            await updateStoreState()
         } catch {
             openError = "Google sign-in: \(error.localizedDescription)"
         }
@@ -216,6 +231,7 @@ final class AppLibrary: ObservableObject {
         if storeKind == .drive { close(saving: false) }
         Self.forgetDriveLibrary()
         UserDefaults.standard.removeObject(forKey: "library.migrated.\(StoreKind.drive.rawValue)")
+        await updateStoreState()
         revision += 1
     }
 
@@ -257,7 +273,29 @@ final class AppLibrary: ObservableObject {
             openError = error.localizedDescription
         }
         await updateDriveStatus()
+        await updateStoreState()
         revision += 1
+    }
+
+    /// Works out the banner's problem and the waiting count from the last errors.
+    func updateStoreState() async {
+        let waiting = await library?.originalsWaitingToUpload ?? 0
+        if originalsWaiting != waiting { originalsWaiting = waiting }
+        var problem: StoreProblem?
+        if isEnabled {
+            let uploadError = await driveStore?.lastUploadError
+            let syncError = await driveStore?.lastSyncError
+            let writeError = await library?.lastWriteError
+            let errors = [uploadError, syncError, writeError].compactMap { $0 as? DriveError }
+            if storeKind == .drive, driveAuth != nil, !driveSignedIn || errors.contains(.signedOut) {
+                problem = .signedOut
+            } else if errors.contains(.storageFull) {
+                problem = .full
+            } else if let openError {
+                problem = .unavailable(openError)
+            }
+        }
+        if storeProblem != problem { storeProblem = problem }
     }
 
     func updateDriveStatus() async {
@@ -270,7 +308,21 @@ final class AppLibrary: ObservableObject {
         driveStatus = parts.isEmpty ? "Up to date" : parts.joined(separator: " · ")
     }
 
-    func changed() { revision += 1 }
+    /// Find original: `file` (picked in Files) is the keeper's original; it goes back into the
+    /// library and up to the store.
+    func relinkOriginal(of key: String, from file: URL) async throws {
+        guard let library else { throw LibraryExporting.ExportError.notInLibrary }
+        let scoped = file.startAccessingSecurityScopedResource()
+        defer { if scoped { file.stopAccessingSecurityScopedResource() } }
+        try await library.relinkOriginal(of: key, from: file)
+        await updateStoreState()
+        revision += 1
+    }
+
+    func changed() {
+        revision += 1
+        Task { await updateStoreState() }
+    }
 
     /// Renders previews for variants other devices changed, one at a time in the background,
     /// from the original when it's on this iPhone (else they wait, showing the old preview).
@@ -366,6 +418,7 @@ final class AppLibrary: ObservableObject {
         await library.cleanStaging()
         await save()
         await updateDriveStatus()
+        await updateStoreState()
         revision += 1
     }
 

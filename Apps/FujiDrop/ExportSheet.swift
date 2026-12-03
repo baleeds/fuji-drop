@@ -32,6 +32,8 @@ struct ExportSheet: View {
         var all: [LibraryExportQueue.Job] = []
         /// Variant → the Photos asset its last export from this iPhone made.
         var inPhotos: [UUID: String] = [:]
+        /// Keepers whose original can't be had: they export their preview.
+        var previewOnly = 0
     }
 
     var body: some View {
@@ -90,6 +92,11 @@ struct ExportSheet: View {
                             Text("Standard").tag(ExportPreset.Quality.standard)
                         }
                     }
+                }
+                if let choices, choices.previewOnly > 0 {
+                    Text(keys.count == 1 ? "The original isn't available, so this exports at preview size (1920 px)."
+                         : "\(choices.previewOnly) without their original export at preview size (1920 px).")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
                 if queue.isRunning {
                     Text("An export is under way. Start this one when it's done.")
@@ -159,6 +166,10 @@ struct ExportSheet: View {
         for key in keys {
             guard let main = await library.mainVariant(of: key) else { continue }
             let variants = await library.variants(of: key)
+            switch await library.originalStatus(of: key) {
+            case .missing, .notArrivedYet: choices.previewOnly += 1
+            default: break
+            }
             choices.main.append(.init(key: key, variant: main.id))
             if let shown, variants.contains(where: { $0.id == shown }) {
                 choices.this.append(.init(key: key, variant: shown))
