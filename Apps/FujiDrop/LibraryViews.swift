@@ -212,6 +212,10 @@ struct LibraryMomentsFeed: View {
                                     SelectCheck(selected: count > 0, count: count).padding(10)
                                 }
                                 .accessibilityAddTraits(count > 0 ? .isSelected : [])
+                        } else if selecting {
+                            // Nothing here can be exported (still in Photos): dimmed, and it
+                            // doesn't open the viewer mid-selection.
+                            tile(ids).opacity(0.4).accessibilityHint("Can't be exported: it's in Photos")
                         } else {
                             NavigationLink(value: LibraryMomentRef(ids: ids)) { tile(ids) }
                                 .buttonStyle(.plain)
@@ -332,7 +336,8 @@ struct LibraryViewer: View {
                              current: Binding(get: { shown }, set: { current = $0 }),
                              picture: { page($0)?.picture },
                              findOriginal: { findingOriginal = $0 })
-                .overlay(alignment: .top) {
+                // Above the photo, not over it: the photo's own marks sit at its top.
+                .safeAreaInset(edge: .top, spacing: 0) {
                     LibraryStoreBanner(showsWaiting: false).environment(\.colorScheme, .dark)
                 }
                 .overlay(alignment: .bottom) {
@@ -366,7 +371,7 @@ struct LibraryViewer: View {
                     Button("Cancel") { selecting = false; selected = [] }
                 }
             } else {
-                moreMenu(day, shown: shown)
+                moreMenu(shown: shown)
             }
         }
         .navigationBarBackButtonHidden(selecting)
@@ -403,6 +408,8 @@ struct LibraryViewer: View {
                 .presentationDetents([.medium, .large])
         }
         .photoEditor(item: $editing) { library.model.camera.record($0) }
+        // A failure reported after this viewer has gone shouldn't surface in the next one.
+        .onDisappear { library.failure = nil }
         // The day's last photo went: nothing left to show.
         .onChange(of: day.isEmpty) { if day.isEmpty { dismiss() } }
     }
@@ -414,7 +421,7 @@ struct LibraryViewer: View {
 
     /// Less used actions, top right.
     @ToolbarContentBuilder
-    private func moreMenu(_ frames: [String], shown: String?) -> some ToolbarContent {
+    private func moreMenu(shown: String?) -> some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
             if let shown, let keeper = library.keepers[shown] {
                 Menu {

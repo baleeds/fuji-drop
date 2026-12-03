@@ -7,7 +7,9 @@ final class DayGroupingTests: XCTestCase {
         let base = Date(timeIntervalSince1970: 1_796_292_000)
         let items = [Item(id: "C", date: base), Item(id: "A", date: base), Item(id: "B", date: base.addingTimeInterval(-60)),
                      Item(id: "U", date: nil)]
-        let days = DayGrouping.days(items.shuffled(), date: \.date, id: \.id, samples: 2)
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(identifier: "UTC")!
+        let days = DayGrouping.days(items.shuffled(), date: \.date, id: \.id, samples: 2, calendar: utc)
         XCTAssertEqual(days.map { $0.items.map(\.id) }, [["B", "A", "C"], ["U"]])
         XCTAssertEqual(days[0].samples.map(\.id), ["B", "A"], "first and last times of the day (ties: the earlier)")
     }

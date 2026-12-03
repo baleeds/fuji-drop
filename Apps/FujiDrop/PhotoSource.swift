@@ -13,7 +13,9 @@ enum PhotoSource {
     /// Changes when the picture does: keys decoded images and reloads.
     var versionKey: String {
         switch self {
-        case .shot(let shot): return "\(shot.id)|\(shot.previewURL?.path ?? "")|\(shot.thumbnail != nil)"
+        // Not the thumbnail: it's the quick image, read afresh each time, and arriving after the
+        // sharp preview mustn't throw that away.
+        case .shot(let shot): return "\(shot.id)|\(shot.previewURL?.path ?? "")"
         case .keeper(let picture): return picture.versionKey
         }
     }

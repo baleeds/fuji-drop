@@ -279,15 +279,24 @@ struct ThumbnailStrip<Item: View>: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .center, spacing: 12) {
-                    ForEach(sections, id: \.first) { section in
-                        HStack(alignment: .center, spacing: 3) {
-                            ForEach(section, id: \.self) { id in item(id).id(id) }
+                if sections.count == 1, let only = sections.first {
+                    // One section (a moment): lazy item by item, for long bursts.
+                    LazyHStack(alignment: .center, spacing: 3) {
+                        ForEach(only, id: \.self) { id in item(id).id(id) }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, height == nil ? 10 : 0)
+                } else {
+                    LazyHStack(alignment: .center, spacing: 12) {
+                        ForEach(sections, id: \.first) { section in
+                            HStack(alignment: .center, spacing: 3) {
+                                ForEach(section, id: \.self) { id in item(id).id(id) }
+                            }
                         }
                     }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, height == nil ? 10 : 0)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, height == nil ? 10 : 0)
             }
             // A lazy stack fills whatever height it's offered: a fixed height, or as tall as
             // the items, so the photo above gets the rest of the screen and stays centred.
