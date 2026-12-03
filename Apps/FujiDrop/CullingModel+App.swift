@@ -35,7 +35,7 @@ struct PhotosKeepDestination: KeepDestination {
         try await PhotoSaver.savePair(jpeg: frame.jpeg, raw: frame.raw, creationDate: frame.date)
     }
 
-    func remove(id: String) async -> Bool {
+    func remove(id: String, key: String) async -> Bool {
         await PhotoSaver.delete(assetID: id)
     }
 

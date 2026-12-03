@@ -17,7 +17,7 @@ extension CullingModel {
     public var keepers: [String: KeeperRecord] { book.keepers }
 
     public func isSelected(_ id: String) -> Bool {
-        shots[id].map { book.isSelected($0.key) } ?? false
+        shots[id].map { book.isSelected($0.key) || keptElsewhere.contains($0.key) } ?? false
     }
 
     /// Selected frames among `ids`, in their order.
@@ -26,7 +26,7 @@ extension CullingModel {
     }
 
     public func isSaved(_ id: String) -> Bool {
-        shots[id].map { book.isSaved($0.key) } ?? false
+        shots[id].map { book.isSaved($0.key) || keptElsewhere.contains($0.key) } ?? false
     }
 
     /// The destination's id (Photos asset) a saved frame was saved as.
@@ -39,6 +39,11 @@ extension CullingModel {
     /// selected if they keep it).
     public func toggleSelection(_ id: String) {
         guard let key = shots[id]?.key else { return }
+        // Kept only in the library (on another device, say): deselecting removes it there.
+        if saved[key] == nil, keptElsewhere.contains(key) {
+            Task { await deleteKeeper(key: key, assetID: key) }
+            return
+        }
         guard book.isSelected(key) else {
             book.select(key)
             recordKeeper(id)
@@ -57,7 +62,7 @@ extension CullingModel {
     /// card again). Returns whether it was removed.
     @discardableResult
     public func deleteKeeper(key: String, assetID: String) async -> Bool {
-        guard await destination.remove(id: assetID) else { return false }
+        guard await destination.remove(id: assetID, key: key) else { return false }
         forgetKeepers([key])
         return true
     }

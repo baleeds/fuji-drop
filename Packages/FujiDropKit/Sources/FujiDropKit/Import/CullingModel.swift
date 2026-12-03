@@ -173,6 +173,11 @@ public final class CullingModel: ObservableObject {
     @Published public internal(set) var cacheUsage = PreviewCache.Usage(files: 0, bytes: 0)
     @Published public internal(set) var skippedNonRAW = 0
     /// Picks and keeps (see `PickBook`), written to the store as they change.
+    /// Keys kept somewhere this device's picks don't know about: the Keepers library, which
+    /// may hold frames kept on another device ("kept anywhere counts"). The app sets it; they
+    /// show as kept, and deselecting one removes it from the library.
+    @Published public var keptElsewhere: Set<String> = []
+
     @Published public internal(set) var book: PickBook {
         didSet { book.persist(since: oldValue, to: store) }
     }

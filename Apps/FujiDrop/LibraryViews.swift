@@ -23,6 +23,7 @@ struct LibraryDaysFeed: View {
     var body: some View {
         ScrollView {
             if library.access == .limited { limitedNotice }
+            MigrationBanner(model: model, library: library)
             content
         }
         // Its own view: it follows every camera and import change, the feed doesn't need to.
@@ -493,6 +494,52 @@ struct KeeperImage: View {
                     if let image = await LibraryImageLoader.load(library, pixels: pixels) { loaded = (key, image) }
                 }
             }
+        }
+    }
+}
+
+/// "Move your keepers into the library": shown while the Keepers library is on and keepers
+/// saved to Photos haven't been moved yet; runs the migration with progress and Pause.
+private struct MigrationBanner: View {
+    let model: CullingModel
+    @ObservedObject var library: LibraryModel
+    @ObservedObject private var migration = LibraryMigration.shared
+    @ObservedObject private var appLibrary = AppLibrary.shared
+
+    var body: some View {
+        let left = appLibrary.isEnabled && appLibrary.library != nil ? migration.pending(model).count : 0
+        if migration.running || left > 0 || migration.summary != nil {
+            VStack(alignment: .leading, spacing: 8) {
+                if migration.running {
+                    Text("Moving keepers from Photos · \(migration.done) of \(migration.total)")
+                        .font(.subheadline.weight(.semibold))
+                    ProgressView(value: Double(migration.done), total: Double(max(migration.total, 1)))
+                    HStack {
+                        Text(migration.current.map { "Now: \($0)" } ?? "").font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Pause") { migration.stop() }.font(.caption.weight(.semibold))
+                    }
+                } else if left > 0 {
+                    Text(left == 1 ? "1 keeper is still in Photos" : "\(left) keepers are still in Photos")
+                        .font(.subheadline.weight(.semibold))
+                    Text("Move them into the Keepers library, edits included. Photos isn't changed.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if let summary = migration.summary { Text(summary).font(.caption).foregroundStyle(.secondary) }
+                    Button(migration.summary == nil ? "Move into library" : "Continue") { migration.start(model) }
+                        .buttonStyle(.borderedProminent)
+                } else if let summary = migration.summary {
+                    Text("Moved into the library").font(.subheadline.weight(.semibold))
+                    Text(summary).font(.caption).foregroundStyle(.secondary)
+                }
+                if !migration.failures.isEmpty, !migration.running {
+                    Text(migration.failures.prefix(3).joined(separator: "\n")).font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .background(Color(white: 0.12), in: RoundedRectangle(cornerRadius: 14))
+            .padding(.horizontal, 8)
+            .padding(.top, 8)
         }
     }
 }

@@ -113,6 +113,7 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
 
     func reload() {
         // The Keepers library, while it's on, is the only source (migration brings Photos keepers in).
+        if !AppLibrary.shared.isEnabled, !model.keptElsewhere.isEmpty { model.keptElsewhere = [] }
         if let library = AppLibrary.shared.library {
             fetched = nil
             libraryLoad?.cancel()
@@ -174,6 +175,9 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
                                      moment: item.moment, isEdited: !main.isUnedited)
         }
         guard !Task.isCancelled, AppLibrary.shared.library === library else { return }
+        // Culling shows these as kept, wherever they were kept.
+        let keys = Set(found.keys)
+        if model.keptElsewhere != keys { model.keptElsewhere = keys }
         if access != .full { access = .full }
         show(found)
         if !loaded { loaded = true }
@@ -264,8 +268,9 @@ struct LibraryPicture {
 }
 
 extension Variant {
-    /// Never edited: still the recipe it was kept with.
-    var isUnedited: Bool { LibraryCoding.rounded(modified.date) == created && exports.isEmpty }
+    /// Never edited: still the blank recipe a keep starts with (any edit, even back to the
+    /// start, sets at least the photo's base exposure).
+    var isUnedited: Bool { settings == EditSettings() }
 }
 
 private struct ImageBox: @unchecked Sendable { let value: CGImage }

@@ -38,9 +38,10 @@ public protocol KeepDestination: Sendable {
     /// Keeps the frame and returns its id there (a Photos asset id, or the key in the
     /// Keepers library), as stored in `saved`.
     func keep(_ frame: KeptFrame) async throws -> String
-    /// Removes a kept photo (deselecting it). Photos asks the owner first; false if they said
-    /// no or it failed, and it stays kept.
-    func remove(id: String) async -> Bool
+    /// Removes a kept photo (deselecting it): `id` as `keep` returned it, `key` the frame's
+    /// `Shot.key`. Photos asks the owner first; false if they said no or it failed, and it
+    /// stays kept.
+    func remove(id: String, key: String) async -> Bool
     /// Whether `error` means nothing can be kept until the owner allows it (Photos access
     /// denied). The queue then waits instead of failing every pick.
     func isAccessDenied(_ error: Error) -> Bool
