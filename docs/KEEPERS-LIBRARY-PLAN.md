@@ -27,6 +27,9 @@ This plan moves the library into Keepers:
 - **A Mac app is coming soon.** Its UI will differ, but the **editor engine is identical**:
   the same `FujiDropKit` renders the same recipe the same way. Sharing the library is a goal,
   not a requirement: each app also works alone.
+- **The Mac has the same import and culling flow**: camera over USB, card reader or folder,
+  then moments, best-shot suggestions, compare, merges, and keep. The engine for that is
+  shared as well, so a frame kept on either device shows as kept on the other.
 - Existing keepers are migrated from Photos.
 - The editor and Library load from files instead of `PHAsset`.
 
@@ -99,6 +102,11 @@ with a Finder folder picker.
   first export to Photos.
 - The SaveBar reads "Keeping 4 of 12". When a photo's original is still uploading, it counts as
   kept: it's safe on the device in staging (see Technical) until the folder confirms the upload.
+- **Kept anywhere counts.** Plug the same card into the Mac after culling on the iPhone, and
+  the frames already kept show as kept, with the same moments. Kept is matched by `Shot.key`
+  (name + size), which is the same on every device.
+- **Picks in progress stay on each device.** Selected-but-not-kept frames and per-card
+  grouping settings are local, and only what's kept is shared. *Open:* share picks too?
 
 ### Library and viewer
 
@@ -256,6 +264,11 @@ There's no sync server. The folder's provider moves the files; Keepers reconcile
   `preview.heic`, at the next quiet moment. If two devices race, the newer one simply wins.
 - **Locking:** none, since it's one person on two devices. If simultaneous editing turns out to
   happen, the "Changed on…" bar covers it.
+- **The same frame kept on both devices** before either has synced: both write `DSCF1234.RAF`
+  and `item.json`, and the provider makes a conflict copy (`DSCF1234 (1).RAF`). Keepers keeps
+  one original when the sizes match and the key is the same, deletes the copy, and merges the
+  records by key: variants from both survive, since their IDs differ. Keeping is idempotent:
+  a key that already has an `item.json` in the folder is adopted, not written again.
 
 ### The library folder
 
@@ -280,19 +293,39 @@ There's no sync server. The folder's provider moves the files; Keepers reconcile
 ### One engine on iPhone and Mac
 
 `FujiDropKit` already targets iOS 26 and macOS 15, and its tests run on the Mac. Only
-`PhotoSaver`, `PhotoEditor` and `CameraSession` are iOS-only. For the library:
+`PhotoSaver`, `PhotoEditor` and `CameraSession` are iOS-only. Moment grouping, best shot,
+scoring, faces, merges, DNG conversion, RAW rendering and the editor already live in the kit.
 
-- **Shared, in `FujiDropKit`, with no UIKit:**
-  - `KeepersLibrary`: catalog, index, records, reconcile, conflict copies.
-  - `LibraryFolder`: bookmark, coordinated I/O, original status, staging.
-  - The edit render: `EditSettings` → image, masks, film, detail.
-  - The variant preview renderer.
-  - `Exporter`: render at a size and format, write files.
+The **flow** for import and culling doesn't. `ImportModel` (about 1,350 lines) and
+`SaveQueue` sit in the iPhone app target and use UIKit, mostly `UIImage` for thumbnails and
+the current save. So:
+
+- **Shared, in `FujiDropKit`, with no UIKit (images as `CGImage`):**
+  - **Library:**
+    - `KeepersLibrary`: catalog, index, records, reconcile, conflict copies.
+    - `LibraryFolder`: bookmark, coordinated I/O, original status, staging.
+  - **Import:**
+    - `CameraSession`: ImageCaptureCore exists on macOS, so lift its `#if os(iOS)` (spike 7).
+    - The camera, card and folder sources behind one shot-source type (`LocalFiles` already
+      covers folders).
+    - The culling model split out of `ImportModel`: shots, moments, picks, scores, merges,
+      the keep queue (`SaveQueue` without its UI).
+  - **Edit and export:**
+    - The edit render: `EditSettings` → image, masks, film, detail.
+    - The variant preview renderer.
+    - `Exporter`: render at a size and format, write files.
 
   All of it is testable with `swift test` on the Mac, including a reconcile test with two
   simulated devices writing one folder.
-- **Per app:** UI, folder picking, the share sheet. Export to Photos also lives here: PhotoKit
-  exists on macOS too, so `PhotoSaver` could drop its `#if os(iOS)` when the Mac wants it.
+- **Per app:** UI, platform image wrappers, folder picking, the share sheet, Settings storage,
+  haptics. Export to Photos also lives here: PhotoKit exists on macOS too, so `PhotoSaver`
+  could drop its `#if os(iOS)` when the Mac wants it.
+- **Extraction:** pulling the culling model out of `ImportModel` is the largest single piece
+  of work in this plan. Do it as a straight refactor with no behaviour change, on its own
+  branch, before or alongside the library switch. That way regressions in culling aren't
+  mixed up with regressions in storage.
+- **Performance on the Mac:** the phone's limits (two-at-a-time Vision gate, RAF cache of 6,
+  thumbnail sizes) become settings each platform chooses, not constants.
 - **The same recipe should look the same on both** (rule 5). Risks are Core Image differences
   between the GPUs, and Vision/Core ML returning slightly different masks on different OS
   versions. Masks are rebuilt per device, so a small difference stays small and is never
@@ -354,19 +387,27 @@ There's no sync server. The folder's provider moves the files; Keepers reconcile
    the masks to behave? Otherwise make it view-only.
 5. **Export timings:** full size versus 2048 versus HEIC, batch of 20, memory.
 6. **Launch and reconcile cost** with 2,000 keepers (local index load, folder listing).
+7. **The X-T1 on the Mac:**
+   - Does `CameraSession` (ImageCaptureCore, MTP/PTP) see the camera and download RAFs on
+     macOS?
+   - Do the PTP pass-through checks behave as on the phone?
+   - Does the card reader path work through `LocalFiles`?
 
 ## Order
 
-1. Spikes 1, 2 and 6. Spike 3 can run on the Mac at any point.
+1. Spikes 1, 2 and 6. Spikes 3 and 7 can run on the Mac at any point.
 2. In `FujiDropKit`: `KeepersLibrary`, `LibraryFolder` and records, with reconcile and
-   conflict handling tested on the Mac.
+   conflict handling tested on the Mac. In parallel, on its own branch: extract the culling
+   model and keep queue from `ImportModel`/`SaveQueue` into the kit, with no behaviour
+   change.
 3. iPhone: keep new frames into the library, migration, Library and editor reading files,
    autosave of one variant. Export to Photos and Share at a fixed preset so nothing regresses.
 4. Export sheet: sizes, formats, RAW, location, batch, export records and ● dots.
 5. Variants: duplicate, strip, rename, main, the "Changed on…" bar.
 6. Original states: missing, relink, preview editing, folder reconnect, open an existing
    library, staging cleanup.
-7. The Mac app: opens the same folder; its UI is a separate plan.
+7. The Mac app on the shared engine: library, editor, import and culling. Its UI is a
+   separate plan.
 
 ## Open questions for the owner
 
@@ -376,5 +417,4 @@ There's no sync server. The folder's provider moves the files; Keepers reconcile
 - Keep the camera's in-camera JPEG as well? (Today's saves render their own JPEG from the RAF.
   The plan keeps only the RAW and regenerates everything else.)
 - Merges: keep only the merged DNG (proposed), or also the source frames?
-- Will the Mac also keep frames, from a card reader or a tethered X-T1? That would make
-  staging and keeping shared code too.
+- Should in-progress picks sync between devices, or only what's kept (proposed)?
