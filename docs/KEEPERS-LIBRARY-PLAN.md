@@ -57,6 +57,10 @@ This plan moves the library into Keepers:
   device or after a move. CloudKit batches records instead (hundreds per request).
 - **Storage:** the owner has ~20 GB of iCloud left. Each keeper costs about 34.4 MB
   (RAF + preview), so the store has to be a choice, with clear "store is full" handling.
+- **What did work through Files (iCloud Drive, spike report 9:52 PM):** the folder bookmark came
+  back after a relaunch (not stale, access granted), and the upload/download status keys
+  reported correctly ("downloaded, uploaded") for two 34 MB originals and a record. Upload
+  times weren't captured: the spike's log only covers the current launch.
 - The work phone has a device-management profile. Nothing in its restrictions blocks Files or
   the Drive app, so it wasn't the cause above, but managed phones are worth keeping in mind.
 
