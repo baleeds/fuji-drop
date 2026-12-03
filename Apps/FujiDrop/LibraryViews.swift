@@ -230,12 +230,11 @@ struct LibraryMomentsFeed: View {
                         }
                     }
                 }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
                 if selecting {
-                    ToolbarItem(placement: .bottomBar) {
-                        Button(selected.isEmpty ? "Export" : "Export \(selected.count)") {
-                            exporting = ExportRequest(keys: orderedSelection(day), variant: nil)
-                        }
-                        .disabled(selected.isEmpty)
+                    SelectionBar(count: selected.count) {
+                        exporting = ExportRequest(keys: orderedSelection(day), variant: nil)
                     }
                 }
             }
@@ -333,7 +332,15 @@ struct LibraryViewer: View {
                              picture: { page($0)?.picture },
                              findOriginal: { findingOriginal = $0 })
                 .overlay(alignment: .bottom) {
-                    if !selecting { actionBar(keeper, day: day) }
+                    if selecting {
+                        SelectionBar(count: selected.count, cancel: { selecting = false; selected = [] }) {
+                            exporting = ExportRequest(keys: day.filter(selected.contains), variant: nil)
+                            selecting = false
+                            selected = []
+                        }
+                    } else {
+                        actionBar(keeper, day: day)
+                    }
                 }
                 if day.count > 1 || keeper.variants.count > 1 { dayStrip(moments, shown: shown, variant: variant?.id) }
             } else {
@@ -349,23 +356,6 @@ struct LibraryViewer: View {
             ToolbarItem(placement: .principal) { header(day, shown: shown) }
             moreMenu(day, shown: shown)
         }
-        .toolbar {
-            if selecting {
-                ToolbarItem(placement: .bottomBar) {
-                    Button("Cancel") { selecting = false; selected = [] }
-                }
-                ToolbarItem(placement: .bottomBar) {
-                    Button(selected.isEmpty ? "Export" : "Export \(selected.count)") {
-                        exporting = ExportRequest(keys: day.filter(selected.contains), variant: nil)
-                        selecting = false
-                        selected = []
-                    }
-                    .disabled(selected.isEmpty)
-                }
-            }
-        }
-        .toolbarBackground(.black, for: .bottomBar)
-        .toolbarColorScheme(.dark, for: .bottomBar)
         .confirmationDialog("Remove from Keepers?", isPresented: removing, titleVisibility: .visible,
                             presenting: confirmRemove) { id in
             Button("Remove", role: .destructive) {
@@ -643,6 +633,29 @@ struct PhotoActionBar<Content: View>: View {
     }
 }
 
+/// Select mode's bar, in place of the actions: how many are picked, Export, and (in the
+/// viewer) Cancel.
+struct SelectionBar: View {
+    let count: Int
+    var cancel: (() -> Void)?
+    let export: () -> Void
+
+    var body: some View {
+        PhotoActionBar {
+            if let cancel {
+                PhotoBarButton(title: "Cancel", symbol: "xmark", action: cancel)
+            }
+            Text(count == 0 ? "Select photos" : count == 1 ? "1 selected" : "\(count) selected")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+            PhotoBarButton(title: "Export", symbol: "square.and.arrow.up", action: export)
+                .disabled(count == 0)
+                .opacity(count == 0 ? 0.4 : 1)
+        }
+    }
+}
+
 /// One action in a `PhotoActionBar`: a symbol over its name.
 struct PhotoBarButton: View {
     let title: String
@@ -894,8 +907,8 @@ private struct LibraryPager: View {
     }
 }
 
-/// A keeper's marks on its photo: where the original is, Edited, and (with one variant) its
-/// export state.
+/// A keeper's marks on its photo: the original when it needs attention, Edited, and (with
+/// one variant) Changed since export.
 private struct KeeperMarks: View {
     let keeper: LibraryModel.Keeper
     let picture: KeeperPicture?
@@ -906,17 +919,20 @@ private struct KeeperMarks: View {
         return keeper.variants.first { $0.id == p.variant }
     }
     private var isEdited: Bool { variant?.isEdited ?? keeper.isEdited }
-    /// One variant: its status dot sits here (with several, the strip has them).
-    private var soleState: ExportState { keeper.variants.count == 1 ? variant?.state ?? .never : .never }
+    /// Edited since its last export (one variant; with several, the strip has their dots). A
+    /// photo exported and unchanged needs no mark.
+    private var changedSinceExport: Bool {
+        keeper.variants.count == 1 && variant?.state == .changedSinceExport
+    }
 
-    /// Where the original is, when it isn't simply on this iPhone.
+    /// The original, only when something's worth knowing: not yet safe in the store, still on
+    /// its way, or gone. (Not downloaded to this iPhone is normal: it downloads when needed.)
     private var originalLine: (text: String, symbol: String)? {
         switch keeper.originalStatus {
-        case .inCloud?: return (AppLibrary.shared.storeKind == .drive ? "In Google Drive" : "In the cloud", "icloud")
         case .waitingToUpload?: return ("Waiting to upload", "arrow.up.circle")
         case .notArrivedYet?: return ("Uploading from another device", "icloud.and.arrow.down")
         case .missing?: return ("Original missing", "exclamationmark.triangle.fill")
-        case .onDevice?, nil: return nil
+        case .onDevice?, .inCloud?, nil: return nil
         }
     }
 
@@ -932,14 +948,10 @@ private struct KeeperMarks: View {
                 .font(.caption.weight(.semibold))
                 .infoCapsule()
             }
-            if isEdited || soleState != .never {
+            if isEdited || changedSinceExport {
                 HStack(spacing: 8) {
                     if isEdited { Label("Edited", systemImage: "slider.horizontal.3") }
-                    switch soleState {
-                    case .exported: Label("Exported", systemImage: "checkmark")
-                    case .changedSinceExport: Label("Changed since export", systemImage: "circle.fill")
-                    case .never: EmptyView()
-                    }
+                    if changedSinceExport { Label("Changed since export", systemImage: "circle.fill") }
                 }
                 .font(.caption.weight(.semibold))
                 .infoCapsule()
