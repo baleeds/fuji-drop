@@ -230,7 +230,17 @@ struct LibraryMomentsFeed: View {
                         }
                     }
                 }
+                if selecting {
+                    // In place of Back while selecting, like Photos.
+                    ToolbarItem(placement: .topBarLeading) {
+                        let all = selectable(day)
+                        Button(!all.isEmpty && selected.count == all.count ? "Deselect All" : "Select All") {
+                            selected = selected.count == all.count ? [] : Set(all)
+                        }
+                    }
+                }
             }
+            .navigationBarBackButtonHidden(selecting)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if selecting {
                     SelectionBar(count: selected.count) {
@@ -267,6 +277,11 @@ struct LibraryMomentsFeed: View {
     private func toggle(_ ids: [String]) {
         let keys = ids.filter { library.keepers[$0]?.isInLibrary == true }
         if keys.allSatisfy(selected.contains) { selected.subtract(keys) } else { selected.formUnion(keys) }
+    }
+
+    /// The day's keepers that can be exported (in the library).
+    private func selectable(_ day: LibraryModel.Day) -> [String] {
+        day.moments.flatMap { $0 }.filter { library.keepers[$0]?.isInLibrary == true }
     }
 
     private func orderedSelection(_ day: LibraryModel.Day) -> [String] {
