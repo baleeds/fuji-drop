@@ -28,19 +28,26 @@ final class MacLibraryModel: ObservableObject {
         let month: Int
         var days: [LibraryListing.Day]
         var count: Int { days.reduce(0) { $0 + $1.count } }
-        var id: String { "\(year)-\(month)" }
+        var id: String { Self.id(year: year, month: month) }
+        static func id(year: Int, month: Int) -> String { "\(year)-\(month)" }
         var title: String {
             DateComponents(calendar: .current, year: year, month: month).date?
                 .formatted(.dateTime.month(.wide)) ?? "\(month)"
         }
     }
 
-    @Published private(set) var listing = LibraryListing()
-    /// Each preview's width over height, by `previewVersion` (read from the file's header).
-    @Published private(set) var aspects: [String: Double] = [:]
+    @Published private(set) var listing = LibraryListing() { didSet { refreshShown() } }
     @Published private(set) var years: [Year] = []
     @Published private(set) var loaded = false
-    @Published var scope: Scope = .all
+    /// What the sidebar picked; change it with `choose(_:)`.
+    @Published private(set) var scope: Scope = .all { didSet { refreshShown() } }
+    /// The days `scope` covers, newest first, and every keeper in them moment by moment: what
+    /// the grid shows, the viewer pages through and its film strip holds. Kept here, not worked
+    /// out on each redraw.
+    private(set) var shownDays: [LibraryListing.Day] = []
+    private(set) var pageOrder: [String] = []
+    /// Each keeper's place in `pageOrder`.
+    private var pageIndex: [String: Int] = [:]
     /// Selected moments, by their first keeper's id.
     @Published var selection: Set<String> = []
     /// The keeper open in the viewer, and the variant shown.
@@ -67,19 +74,9 @@ final class MacLibraryModel: ObservableObject {
             years = []
             return
         }
-        let known = aspects
         loading = Task {
             let listing = await LibraryListing.load(library)
-            // Shapes of previews not measured yet, read off the main thread.
-            let missing = listing.keepers.values.flatMap(\.variants).filter { known[$0.previewVersion] == nil }
-                .map { ($0.previewVersion, $0.previewURL) }
-            let measured = await Task.detached(priority: .userInitiated) {
-                missing.reduce(into: [String: Double]()) { out, item in
-                    if let a = LibraryListing.aspect(of: item.1) { out[item.0] = a }
-                }
-            }.value
             guard !Task.isCancelled, session.library === library else { return }
-            if !measured.isEmpty { aspects.merge(measured) { $1 } }
             self.listing = listing
             years = Self.years(listing.days)
             loaded = true
@@ -105,10 +102,17 @@ final class MacLibraryModel: ObservableObject {
         return years
     }
 
-    /// The days the sidebar's choice covers, newest first.
-    var shownDays: [LibraryListing.Day] {
+    /// The sidebar's choice. The same choice again changes nothing (writing it back would
+    /// redraw everything); a new one closes the viewer.
+    func choose(_ new: Scope) {
+        guard new != scope else { return }
+        scope = new
+        if open != nil { open = nil }
+    }
+
+    private func refreshShown() {
         let calendar = Calendar.current
-        return listing.days.filter { day in
+        shownDays = listing.days.filter { day in
             switch scope {
             case .all: return true
             case .day(let id): return day.id == id
@@ -118,6 +122,8 @@ final class MacLibraryModel: ObservableObject {
                 return day.date.map { calendar.component(.year, from: $0) == y && calendar.component(.month, from: $0) == m } ?? false
             }
         }
+        pageOrder = shownDays.flatMap(\.moments).flatMap { $0 }
+        pageIndex = Dictionary(uniqueKeysWithValues: pageOrder.enumerated().map { ($1, $0) })
     }
 
     var scopeTitle: String {
@@ -128,11 +134,6 @@ final class MacLibraryModel: ObservableObject {
             return years.first { $0.year == y }?.months.first { $0.month == m }.map { "\($0.title) \(y)" } ?? ""
         case .day(let id): return listing.days.first { $0.id == id }?.title ?? ""
         }
-    }
-
-    /// A keeper's main picture's width over height (3:2 until its preview is here).
-    func aspect(of key: String) -> Double {
-        listing.keepers[key]?.main.flatMap { aspects[$0.previewVersion] } ?? 1.5
     }
 
     // MARK: Moments and paging
@@ -148,28 +149,18 @@ final class MacLibraryModel: ObservableObject {
         shownDays.flatMap(\.moments).filter { selection.contains($0.first ?? "") }.flatMap { $0 }
     }
 
-    /// What the viewer pages through and its film strip shows: everything the sidebar's choice
-    /// covers (All Keepers: every keeper), moment by moment, newest day first.
-    var pageOrder: [String] { shownDays.flatMap(\.moments).flatMap { $0 } }
-
-    /// The film strip's moments, and the first keeper of each day (a wider gap before it).
-    var stripMoments: (moments: [[String]], dayStarts: Set<String>) {
-        let days = shownDays
-        return (days.flatMap(\.moments), Set(days.compactMap { $0.moments.first?.first }))
-    }
+    /// A keeper's place in `pageOrder`.
+    func position(of key: String) -> Int? { pageIndex[key] }
 
     func openKeeper(_ key: String) {
         open = key
         openVariant = listing.keepers[key]?.mainVariant
     }
 
-    /// The viewer's ← →: the previous or next keeper of the day.
+    /// The viewer's ← →: the previous or next keeper of everything the sidebar shows.
     func page(_ step: Int) {
-        let order = pageOrder
-        guard let open, let i = order.firstIndex(of: open) else { return }
-        let next = i + step
-        guard order.indices.contains(next) else { return }
-        openKeeper(order[next])
+        guard let open, let i = pageIndex[open], pageOrder.indices.contains(i + step) else { return }
+        openKeeper(pageOrder[i + step])
     }
 
     func closeViewer() {

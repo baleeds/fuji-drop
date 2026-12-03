@@ -70,13 +70,10 @@ private struct LibrarySidebar: View {
     @State private var expanded: Set<String> = []
 
     var body: some View {
-        // Written only when the choice really changes: writing the same value back (the list
-        // does when focus moves) rebuilds everything for nothing.
         List(selection: Binding(get: { model.scope }, set: { new in
-            guard let new, new != model.scope else { return }
-            model.scope = new
-            if case .month(let y, let m) = new { expanded.insert("\(y)-\(m)") }
-            if model.open != nil { model.open = nil }
+            guard let new else { return }
+            model.choose(new)
+            if case .month(let y, let m) = new { expanded.insert(MacLibraryModel.Month.id(year: y, month: m)) }
         })) {
             Section("Library") {
                 row("All Keepers", count: model.listing.keepers.count, symbol: "photo.on.rectangle")
@@ -106,7 +103,7 @@ private struct LibrarySidebar: View {
     private func monthRow(_ month: MacLibraryModel.Month) -> some View {
         HStack(spacing: 4) {
             Button {
-                if expanded.contains(month.id) { expanded.remove(month.id) } else { expanded.insert(month.id) }
+                expanded.formSymmetricDifference([month.id])
             } label: {
                 Image(systemName: expanded.contains(month.id) ? "chevron.down" : "chevron.right")
                     .font(.caption.weight(.semibold))
@@ -177,7 +174,9 @@ private struct MomentGrid: View {
                                         HStack(spacing: gap) {
                                             ForEach(row.tiles, id: \.id) { tile in
                                                 MomentTile(keepers: tile.moment.compactMap { model.listing.keepers[$0] },
-                                                           selected: model.selection.contains(tile.id))
+                                                           selected: model.selection.contains(tile.id),
+                                                           pixels: max(tile.width, row.height) > 300 ? 1024 : 512)
+                                                    .equatable()
                                                     .frame(width: tile.width, height: row.height)
                                                     .onTapGesture { click(tile.id, in: days) }
                                             }
@@ -211,7 +210,11 @@ private struct MomentGrid: View {
         }
     }
 
-    struct Tile { let id: String; let moment: [String]; let width: CGFloat }
+    struct Tile {
+        let moment: [String]
+        let width: CGFloat
+        var id: String { moment[0] }
+    }
     struct Row: Identifiable { let id: String; let tiles: [Tile]; let height: CGFloat }
 
     /// The day's moments in rows `width` wide: tiles are added at `rowHeight` until the row is
@@ -224,14 +227,17 @@ private struct MomentGrid: View {
             let gaps = gap * CGFloat(pending.count - 1)
             let aspects = pending.reduce(0) { $0 + $1.aspect }
             let height = fill ? (width - gaps) / aspects : rowHeight
-            let tiles = pending.map { Tile(id: $0.moment[0], moment: $0.moment, width: ($0.aspect * height).rounded(.down)) }
+            let tiles = pending.map { Tile(moment: $0.moment, width: ($0.aspect * height).rounded(.down)) }
             rows.append(Row(id: tiles[0].id, tiles: tiles, height: height.rounded(.down)))
             pending = []
+            used = 0
         }
+        var used: CGFloat = 0
         for moment in day.moments where !moment.isEmpty {
-            let aspect = CGFloat(min(max(model.aspect(of: moment[0]), 0.4), 3))
+            // 3:2 until the preview is here; very tall or wide pictures are kept in bounds.
+            let aspect = CGFloat(min(max(model.listing.keepers[moment[0]]?.main?.aspect ?? 1.5, 0.4), 3))
+            used += (pending.isEmpty ? 0 : gap) + aspect * rowHeight
             pending.append((moment, aspect))
-            let used = pending.reduce(0) { $0 + $1.aspect * rowHeight } + gap * CGFloat(pending.count - 1)
             if used >= width { flush(fill: true) }
         }
         flush(fill: false)
@@ -278,75 +284,53 @@ private struct DayHeader: View {
 
 /// A moment: its first keeper's main variant at its own shape, a stack count when it kept more
 /// than one, and status only when it means something (✓ exported, ● changed since export,
-/// ⚠ missing). Takes plain values, so a selection change redraws only the tiles it touches.
+/// ⚠ missing). Plain values, compared as they are (`.equatable()`), so a click redraws only the
+/// tiles whose selection changed.
 private struct MomentTile: View, Equatable {
     let keepers: [LibraryListing.Keeper]
     let selected: Bool
-
-    static func == (a: MomentTile, b: MomentTile) -> Bool {
-        a.selected == b.selected && a.keepers.map(\.id) == b.keepers.map(\.id)
-            && a.keepers.flatMap(\.variants).map(\.previewVersion) == b.keepers.flatMap(\.variants).map(\.previewVersion)
-            && a.keepers.map(\.originalStatus) == b.keepers.map(\.originalStatus)
-    }
+    /// The decode size, from the tile's size (the grid knows it).
+    let pixels: Int
 
     var body: some View {
-        GeometryReader { geo in
-            PreviewImage(entry: keepers.first?.main, pixels: geo.size.width > 300 || geo.size.height > 300 ? 1024 : 512)
-        }
-        .overlay(alignment: .topTrailing) {
-            if keepers.count > 1 {
-                // An image and a text side by side: a symbol inside a Text here made the grid
-                // rebuild this tile without end (and overflow the stack).
-                HStack(spacing: 3) {
-                    Image(systemName: "square.stack")
-                    Text("\(keepers.count)")
+        PreviewImage(entry: keepers.first?.main, pixels: pixels)
+            .overlay(alignment: .topTrailing) {
+                if keepers.count > 1 { StackCount(count: keepers.count) }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if let state = exportState { ExportMark(state: state).modifier(Badge()) }
+            }
+            .overlay {
+                if keepers.contains(where: { $0.originalStatus == .missing }) {
+                    Label("Original missing", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption.weight(.semibold))
+                        .padding(6)
+                        .background(.ultraThinMaterial, in: Capsule())
                 }
-                .modifier(Badge())
             }
-        }
-        .overlay(alignment: .bottomTrailing) { status }
-        .overlay {
-            if keepers.contains(where: { $0.originalStatus == .missing }) {
-                Label("Original missing", systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption.weight(.semibold))
-                    .padding(6)
-                    .background(.ultraThinMaterial, in: Capsule())
+            .overlay {
+                if selected {
+                    Rectangle().strokeBorder(Color.accentColor, lineWidth: 3)
+                    Rectangle().fill(Color.accentColor.opacity(0.12))
+                }
             }
-        }
-        .overlay {
-            if selected {
-                Rectangle().strokeBorder(Color.accentColor, lineWidth: 3)
-                Rectangle().fill(Color.accentColor.opacity(0.12))
-            }
-        }
-        .contentShape(Rectangle())
-        .help(caption)
+            .contentShape(Rectangle())
+            .help(caption)
     }
 
-    @ViewBuilder private var status: some View {
+    /// ● if any keeper changed since its export, ✓ if all are exported, else none.
+    private var exportState: ExportState? {
         let states = keepers.compactMap(\.main?.state)
-        if states.contains(.changedSinceExport) {
-            Text("●").foregroundStyle(.orange).modifier(Badge()).help("Changed since export")
-        } else if !states.isEmpty, states.allSatisfy({ $0 == .exported }) {
-            Text("✓").modifier(Badge()).help("Exported")
-        }
+        if states.contains(.changedSinceExport) { return .changedSinceExport }
+        return !states.isEmpty && states.allSatisfy { $0 == .exported } ? .exported : nil
     }
 
+    /// "DSCF3617 · 6:52 PM · 3 variants".
     private var caption: String {
         let first = keepers.first
-        let time = first?.date?.formatted(date: .omitted, time: .shortened) ?? first?.name ?? ""
         let variants = first?.variants.count ?? 0
-        return [first?.name, time, variants > 1 ? "\(variants) variants" : nil].compactMap { $0 }.joined(separator: " · ")
-    }
-}
-
-private struct Badge: ViewModifier {
-    func body(content: Content) -> some View {
-        content
-            .font(.caption.weight(.semibold))
-            .padding(.horizontal, 6).padding(.vertical, 3)
-            .background(.ultraThinMaterial, in: Capsule())
-            .padding(5)
+        return [first?.name, first?.date?.formatted(date: .omitted, time: .shortened),
+                variants > 1 ? "\(variants) variants" : nil].compactMap { $0 }.joined(separator: " · ")
     }
 }
 

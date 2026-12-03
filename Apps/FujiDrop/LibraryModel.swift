@@ -330,12 +330,7 @@ enum LibraryImageLoader {
 
     static func aspect(of url: URL) -> CGFloat? {
         if let known = aspects[url] { return known }
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              var w = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
-              var h = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue, h > 0 else { return nil }
-        if let o = (props[kCGImagePropertyOrientation] as? NSNumber)?.intValue, o >= 5 { swap(&w, &h) }
-        let aspect = CGFloat(w / h)
+        guard let aspect = ImageLoading.aspect(at: url).map({ CGFloat($0) }) else { return nil }
         aspects[url] = aspect
         return aspect
     }

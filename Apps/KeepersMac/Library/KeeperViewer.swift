@@ -42,8 +42,7 @@ struct KeeperViewer: View {
             // The photo's details right under it, then the strip.
             infoLine
             Divider()
-            let strip = model.stripMoments
-            FilmStrip(moments: strip.moments, dayStarts: strip.dayStarts, keepers: model.listing.keepers,
+            FilmStrip(days: model.shownDays, keepers: model.listing.keepers,
                       current: keeper.id, currentVariant: shown?.id,
                       selectKeeper: { model.openKeeper($0) }, selectVariant: { model.openVariant = $0 }, menu: menu)
         }
@@ -92,14 +91,13 @@ struct KeeperViewer: View {
     }
 
     private var pagingButtons: some View {
-        let order = model.pageOrder
-        let i = order.firstIndex(of: keeper.id) ?? 0
+        let i = model.position(of: keeper.id) ?? 0
         return HStack {
             Button { model.page(-1) } label: { Image(systemName: "chevron.left").font(.title) }
                 .disabled(i == 0)
             Spacer()
             Button { model.page(1) } label: { Image(systemName: "chevron.right").font(.title) }
-                .disabled(i >= order.count - 1)
+                .disabled(i >= model.pageOrder.count - 1)
         }
         .buttonStyle(.plain)
         .foregroundStyle(.secondary)
@@ -122,14 +120,16 @@ struct KeeperViewer: View {
         HStack(spacing: 14) {
             if let date = keeper.date { Text(date.formatted(date: .abbreviated, time: .shortened)) }
             if keeper.variants.count == 1, let shown {
-                Text(shown.name + (shown.state == .exported ? " ✓" : shown.state == .changedSinceExport ? " ●" : ""))
-                    .contextMenu { menu(shown) }
+                HStack(spacing: 3) {
+                    Text(shown.name)
+                    ExportMark(state: shown.state)
+                }
+                .contextMenu { menu(shown) }
             }
             if let camera = keeper.camera.map(Self.cameraLine), !camera.isEmpty { Text(camera) }
             Spacer()
             originalStatus
-            let order = model.pageOrder
-            if let i = order.firstIndex(of: keeper.id) { Text("\(i + 1) of \(order.count)").monospacedDigit() }
+            if let i = model.position(of: keeper.id) { Text("\(i + 1) of \(model.pageOrder.count)").monospacedDigit() }
         }
         .font(.callout)
         .foregroundStyle(.secondary)
@@ -180,8 +180,7 @@ struct KeeperViewer: View {
 /// strip. The keeper shown opens into its variants when it has several: click one to show it,
 /// right-click to rename, make main or delete. Other keepers with variants carry a stack count.
 private struct FilmStrip<Menu: View>: View {
-    let moments: [[String]]
-    let dayStarts: Set<String>
+    let days: [LibraryListing.Day]
     let keepers: [String: LibraryListing.Keeper]
     let current: String
     let currentVariant: UUID?
@@ -198,21 +197,20 @@ private struct FilmStrip<Menu: View>: View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .center, spacing: 0) {
-                    ForEach(moments, id: \.first) { moment in
-                        HStack(alignment: .center, spacing: 3) {
-                            ForEach(moment, id: \.self) { id in
-                                let variants = keepers[id]?.variants ?? []
-                                Group {
-                                    if id == current, variants.count > 1 {
-                                        variantGroup(variants)
-                                    } else {
-                                        frame(id, variants: variants.count)
+                    ForEach(days) { day in
+                        ForEach(Array(day.moments.enumerated()), id: \.element.first) { index, moment in
+                            HStack(alignment: .center, spacing: 3) {
+                                ForEach(moment, id: \.self) { id in
+                                    let variants = keepers[id]?.variants ?? []
+                                    Group {
+                                        if id == current, variants.count > 1 { variantGroup(variants) } else { frame(id) }
                                     }
+                                    .id(id)
                                 }
-                                .id(id)
                             }
+                            // A small gap between moments, a wider one before each day.
+                            .padding(.leading, index == 0 ? 28 : 12)
                         }
-                        .padding(.leading, moment.first.map { dayStarts.contains($0) } == true ? 28 : 12)
                     }
                 }
                 .padding(.trailing, 12)
@@ -224,26 +222,22 @@ private struct FilmStrip<Menu: View>: View {
         }
     }
 
-    private func frame(_ id: String, variants: Int) -> some View {
-        let keeper = keepers[id]
-        return PreviewImage(entry: keeper?.main, pixels: 256)
+    /// A square thumbnail, outlined when it's the one shown.
+    private func thumb(_ entry: LibraryListing.VariantEntry?, highlighted: Bool) -> some View {
+        PreviewImage(entry: entry, pixels: 256)
             .frame(width: Self.cell, height: Self.cell)
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .overlay {
-                if id == current { RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 2.5) }
+                if highlighted { RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 2.5) }
             }
+    }
+
+    private func frame(_ id: String) -> some View {
+        let keeper = keepers[id]
+        let variants = keeper?.variants.count ?? 0
+        return thumb(keeper?.main, highlighted: id == current)
             .overlay(alignment: .bottomTrailing) {
-                if variants > 1 {
-                    HStack(spacing: 2) {
-                        Image(systemName: "square.stack.fill")
-                        Text("\(variants)")
-                    }
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 3).padding(.vertical, 1)
-                    .background(.black.opacity(0.6), in: Capsule())
-                    .padding(3)
-                }
+                if variants > 1 { StackCount(count: variants, compact: true) }
             }
             .overlay(alignment: .bottomLeading) {
                 if keeper?.originalStatus == .missing {
@@ -262,22 +256,11 @@ private struct FilmStrip<Menu: View>: View {
         HStack(alignment: .top, spacing: 6) {
             ForEach(variants) { v in
                 VStack(spacing: 3) {
-                    PreviewImage(entry: v, pixels: 256)
-                        .frame(width: Self.cell, height: Self.cell)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                        .overlay {
-                            if v.id == currentVariant {
-                                RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 2.5)
-                            }
-                        }
+                    thumb(v, highlighted: v.id == currentVariant)
                     HStack(spacing: 2) {
                         if v.isMain { Image(systemName: "star.fill").font(.system(size: 7)) }
                         Text(v.name).lineLimit(1)
-                        switch v.state {
-                        case .exported: Text("✓")
-                        case .changedSinceExport: Text("●").foregroundStyle(.orange)
-                        case .never: EmptyView()
-                        }
+                        ExportMark(state: v.state)
                     }
                     .font(.system(size: 10))
                     .foregroundStyle(v.id == currentVariant ? .primary : .secondary)

@@ -10,6 +10,16 @@ public enum ImageLoading {
         return p
     }
 
+    /// Width over height of an image file, from its header (no decode), with its EXIF orientation
+    /// applied. Nil when the file isn't there or has no size.
+    public static func aspect(at url: URL) -> Double? {
+        let p = properties(at: url)
+        guard var w = (p[kCGImagePropertyPixelWidth as String] as? NSNumber)?.doubleValue,
+              var h = (p[kCGImagePropertyPixelHeight as String] as? NSNumber)?.doubleValue, w > 0, h > 0 else { return nil }
+        if let o = (p[kCGImagePropertyOrientation as String] as? NSNumber)?.intValue, o >= 5 { swap(&w, &h) }
+        return w / h
+    }
+
     /// The camera's own JPEG embedded in a RAF, downscaled and upright (`thumbnail(at:)` on a
     /// RAF renders the RAW instead).
     public static func embeddedJPEG(inRAF url: URL, maxPixelSize: Int) -> CGImage? {
