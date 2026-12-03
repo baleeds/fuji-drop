@@ -117,9 +117,13 @@ public struct KeeperItem: Codable, Hashable, Sendable {
     public var original: Original
     public var mainVariant: UUID
     public var modified: Stamp
+    /// What the camera recorded (Info), read from the original. Absent in records from before
+    /// it was kept, and filled in once the original is on a device (`recordCamera`).
+    public var camera: CameraInfo?
 
     public init(key: String, name: String, captureDate: Date?, moment: String?,
-                original: Original, mainVariant: UUID, modified: Stamp) {
+                original: Original, mainVariant: UUID, modified: Stamp, camera: CameraInfo? = nil) {
+        self.camera = camera
         self.key = key
         self.name = name
         self.captureDate = captureDate.map(LibraryCoding.rounded)

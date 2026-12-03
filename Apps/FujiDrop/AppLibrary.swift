@@ -352,11 +352,24 @@ final class AppLibrary: ObservableObject {
     /// short continues from what arrived next time.
     func originalFile(for key: String, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> URL {
         guard let library, let item = await library.item(key) else { throw LibraryExporting.ExportError.notInLibrary }
-        if let url = await library.originalURL(of: key), FileManager.default.fileExists(atPath: url.path) { return url }
+        if let url = await library.originalURL(of: key), FileManager.default.fileExists(atPath: url.path) {
+            fillCamera(item, from: url, in: library)
+            return url
+        }
         guard let driveStore else { throw LibraryExporting.ExportError.originalMissing }
         let url = try await driveStore.downloadOriginal(named: item.original.fileName, of: item, progress: progress)
+        fillCamera(item, from: url, in: library)
         revision += 1
         return url
+    }
+
+    /// A keeper from before camera details were kept: record them now its original is here.
+    func fillCamera(_ item: KeeperItem, from original: URL, in library: KeepersLibrary) {
+        guard item.camera == nil else { return }
+        Task.detached(priority: .utility) {
+            try? await library.recordCamera(of: item.key, from: original)
+            await MainActor.run { AppLibrary.shared.changed() }
+        }
     }
 
     /// Where the Drive store keeps downloaded originals (Caches: iOS may clear it).

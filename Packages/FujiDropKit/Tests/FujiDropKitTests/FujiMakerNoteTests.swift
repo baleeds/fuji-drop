@@ -88,6 +88,17 @@ final class FujiMakerNoteTests: XCTestCase {
         XCTAssertEqual(FujiMakerNote(tags: tags).dynamicRangeStops, 1)
     }
 
+    func testFilmSimulationByName() {
+        typealias T = FujiMakerNote.Tag
+        XCTAssertEqual(FujiMakerNote(tags: [T.filmMode: .ints([0x600])]).filmSimulation, "Classic Chrome")
+        // Monochrome is set in Saturation, whatever FilmMode says.
+        XCTAssertEqual(FujiMakerNote(tags: [T.filmMode: .ints([0]), T.saturation: .ints([0x301])]).filmSimulation,
+                       "Monochrome + R Filter")
+        XCTAssertEqual(FujiMakerNote(tags: [T.filmMode: .ints([0]), T.saturation: .ints([0])]).filmSimulation,
+                       "Provia/Standard")
+        XCTAssertNil(FujiMakerNote(tags: [:]).filmSimulation)
+    }
+
     func testDR100IsZeroStops() throws {
         let note = try XCTUnwrap(FujiMakerNote(makerNote: Data(makerNote(dr: 100))))
         XCTAssertEqual(note.dynamicRangeStops, 0)

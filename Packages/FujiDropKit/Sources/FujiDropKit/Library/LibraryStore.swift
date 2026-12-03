@@ -164,12 +164,19 @@ public enum LibraryMerge {
         return Candidate(variant: merged, data: data)
     }
 
-    /// One item from several copies: a newer app's wins, else the newest.
+    /// One item from several copies: a newer app's wins, else the newest. Camera details
+    /// aren't an edit: a winner without them takes them from a copy that has them, so filling
+    /// them in on one device never loses to a change made meanwhile on another.
     public static func pickItem(_ candidates: [(item: KeeperItem, data: Data)]) -> (item: KeeperItem, data: Data) {
         let readOnly = candidates.filter(\.item.isReadOnly)
         let pool = readOnly.isEmpty ? candidates : readOnly
         guard let winner = pool.max(by: { $0.item.modified < $1.item.modified }) else { preconditionFailure("pickItem needs a candidate") }
-        return winner
+        guard winner.item.camera == nil, !winner.item.isReadOnly,
+              let camera = candidates.lazy.compactMap(\.item.camera).first else { return winner }
+        var merged = winner.item
+        merged.camera = camera
+        guard let data = try? LibraryCoding.encoder().encode(merged) else { return winner }
+        return (merged, data)
     }
 
     /// The record to keep when ours meets theirs: the bytes of whichever wins (or a merge).

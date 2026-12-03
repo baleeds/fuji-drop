@@ -297,9 +297,11 @@ public actor KeepersLibrary {
         if let raf = request.keptRAF, let rawName { try staging.stage(raf, key: request.key, as: rawName) }
 
         let variant = Variant(name: request.variantName, settings: request.settings, modified: stamp)
+        // Camera details from the RAF (a merge's kept RAF), for Info without the original.
+        let camera = CameraInfo.read(from: request.keptRAF ?? request.original)
         let item = KeeperItem(key: request.key, name: name, captureDate: request.captureDate, moment: request.moment,
                               original: Original(fileName: originalName, kind: request.kind, size: size, keptRAF: rawName),
-                              mainVariant: variant.id, modified: stamp)
+                              mainVariant: variant.id, modified: stamp, camera: camera)
         let itemData = try encoder.encode(item)
         staging.remember(itemData, key: request.key)
         entries[request.key] = Entry(item: item, itemData: itemData, variants: [:], variantData: [:],
@@ -316,6 +318,20 @@ public actor KeepersLibrary {
         }
         await flushOutbox()
         return entries[request.key]?.item ?? item
+    }
+
+    /// Camera details for a keeper kept before they were recorded, read from its original once
+    /// it's on this device. Nothing changes if the keeper already has them.
+    public func recordCamera(of key: String, from original: URL) async throws {
+        guard var item = entries[key]?.item, item.camera == nil, !item.isReadOnly else { return }
+        let url = item.original.keptRAF.flatMap { name in
+            staging.has(key: key, fileName: name) ? staging.url(key: key, fileName: name) : nil
+        } ?? original
+        guard let camera = CameraInfo.read(from: url) else { return }
+        item.camera = camera
+        item.modified = newStamp(replacing: item.modified)
+        try storeItem(item)
+        await flushOutbox()
     }
 
     /// Find original: `file` is the keeper's original, found again (renamed, or gone from the

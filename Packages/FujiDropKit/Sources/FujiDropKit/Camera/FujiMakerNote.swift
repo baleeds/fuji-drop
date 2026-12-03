@@ -28,6 +28,8 @@ public struct FujiMakerNote: Equatable, Sendable {
     public enum Tag {
         public static let quality: UInt16 = 0x1000
         public static let whiteBalance: UInt16 = 0x1002
+        /// Colour, and the monochrome film simulations (they're set here, not in FilmMode).
+        public static let saturation: UInt16 = 0x1003
         public static let shadowTone: UInt16 = 0x1040
         public static let highlightTone: UInt16 = 0x1041
         public static let dynamicRange: UInt16 = 0x1400
@@ -40,6 +42,7 @@ public struct FujiMakerNote: Equatable, Sendable {
     static let names: [UInt16: String] = [
         Tag.quality: "Quality",
         Tag.whiteBalance: "WhiteBalance",
+        Tag.saturation: "Saturation",
         Tag.shadowTone: "ShadowTone",
         Tag.highlightTone: "HighlightTone",
         Tag.dynamicRange: "DynamicRange",
@@ -105,6 +108,26 @@ public struct FujiMakerNote: Equatable, Sendable {
         if let a = int(Tag.autoDynamicRange), a > 0 { return a }
         return nil
     }
+
+    /// The film simulation the camera was set to, by Fujifilm's name ("Classic Chrome",
+    /// "Monochrome + R Filter"), or nil if the file doesn't say or it's one we don't know.
+    /// Values follow ExifTool's FujiFilm table.
+    public var filmSimulation: String? {
+        if let s = int(Tag.saturation), let mono = Self.monochrome[s] { return mono }
+        return int(Tag.filmMode).flatMap { Self.filmModes[$0] }
+    }
+
+    static let filmModes: [Int: String] = [
+        0x000: "Provia/Standard", 0x120: "Astia/Soft", 0x200: "Velvia/Vivid", 0x400: "Velvia/Vivid",
+        0x500: "Pro Neg. Std", 0x501: "Pro Neg. Hi", 0x600: "Classic Chrome", 0x700: "Eterna",
+        0x800: "Classic Negative", 0x900: "Eterna Bleach Bypass", 0xA00: "Nostalgic Neg.", 0xB00: "Reala Ace",
+    ]
+
+    static let monochrome: [Int: String] = [
+        0x300: "Monochrome", 0x301: "Monochrome + R Filter", 0x302: "Monochrome + Ye Filter",
+        0x303: "Monochrome + G Filter", 0x310: "Sepia", 0x500: "Acros", 0x501: "Acros + R Filter",
+        0x502: "Acros + Ye Filter", 0x503: "Acros + G Filter",
+    ]
 
     /// How many stops the camera underexposed the RAW for its DR mode (0, 1 or 2).
     public var dynamicRangeStops: Double? {

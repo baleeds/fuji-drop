@@ -1,4 +1,5 @@
 @testable import FujiDropKit
+import ImageIO
 import XCTest
 
 /// The engine's outbox and merge rules when writes, deletes and syncs overlap: a write that's
@@ -233,6 +234,59 @@ final class LibraryOutboxTests: XCTestCase {
         XCTAssertEqual(back, .onDevice)
         let staged = await phone.originalsWaitingToUpload
         XCTAssertEqual(staged, 0, "the store has it again")
+    }
+
+    // MARK: Camera details
+
+    func testCameraDetailsAreKeptWithTheKeeper() async throws {
+        let (phone, _) = try library("iPhone")
+        var request = try keepRequest(1)
+        let jpeg = try cameraJPEG()
+        request = KeepRequest(key: "DSCF1.JPG-1", name: "DSCF1", captureDate: request.captureDate, original: jpeg,
+                              kind: .raf, settings: EditSettings(), variantName: "Auto")
+        let item = try await phone.keep(request)
+        XCTAssertEqual(item.camera?.model, "X-T1")
+        XCTAssertEqual(item.camera?.aperture, 2)
+        let stored = try await store.device().changes().changed.first { $0.item.key == request.key }
+        XCTAssertEqual(stored?.item.camera?.model, "X-T1", "in the record, for other devices")
+    }
+
+    func testCameraDetailsFilledInLaterSurviveANewerChangeElsewhere() async throws {
+        let (phone, _) = try library("iPhone")
+        let (mac, _) = try library("MacBook")
+        let request = try keepRequest(1)
+        let item = try await phone.keep(request)
+        XCTAssertNil(item.camera)
+        try await mac.reconcile()
+
+        // The Mac makes another variant main; the phone fills in the camera details later.
+        let bw = try await mac.createVariant(of: request.key, name: "B&W", settings: EditSettings())
+        try await mac.setMainVariant(bw.id, of: request.key)
+        try await phone.recordCamera(of: request.key, from: try cameraJPEG())
+        clock.advance(10)
+        try await phone.reconcile()
+        try await mac.reconcile()
+
+        for library in [phone, mac] {
+            let now = await library.item(request.key)
+            XCTAssertEqual(now?.camera?.model, "X-T1")
+        }
+        let main = await phone.item(request.key)?.mainVariant
+        XCTAssertNotNil(main)
+    }
+
+    func cameraJPEG() throws -> URL {
+        let url = temp.appendingPathComponent("camera-\(UUID().uuidString).jpg")
+        let context = CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let dest = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, "public.jpeg" as CFString, 1, nil))
+        let props: [CFString: Any] = [
+            kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFMake: "FUJIFILM", kCGImagePropertyTIFFModel: "X-T1"],
+            kCGImagePropertyExifDictionary: [kCGImagePropertyExifFNumber: 2.0, kCGImagePropertyExifISOSpeedRatings: [400]],
+        ]
+        CGImageDestinationAddImage(dest, context.makeImage()!, props as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        return url
     }
 
     // MARK: Variants

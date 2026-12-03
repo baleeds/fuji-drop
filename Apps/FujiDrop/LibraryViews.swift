@@ -319,6 +319,8 @@ struct LibraryViewer: View {
     @State private var confirmRemove: String?
     @State private var confirmDelete: String?
     @State private var exporting: ExportRequest?
+    /// The keeper whose Info is open.
+    @State private var showingInfo: LibraryModel.Keeper?
     /// Select mode: keepers picked in the strip, to export together.
     @State private var selecting = false
     @State private var selected: Set<String> = []
@@ -396,6 +398,10 @@ struct LibraryViewer: View {
                                  shownVariants: $shownVariants, change: variantChange))
         .modifier(FindOriginal(library: library, findingOriginal: $findingOriginal, cantEdit: $cantEdit))
         .exportSheet(item: $exporting)
+        .sheet(item: $showingInfo) { keeper in
+            KeeperInfoSheet(keeper: keeper, variant: shownVariant(of: keeper)?.id)
+                .presentationDetents([.medium, .large])
+        }
         .fullScreenCover(item: $editing) { ref in
             EditorView(target: ref.target, name: ref.name) { library.model.camera.record($0) }
         }
@@ -443,6 +449,8 @@ struct LibraryViewer: View {
             }
             PhotoBarButton(title: "Edit", symbol: "slider.horizontal.3") { edit(keeper) }
                 .accessibilityHint("Edits the photo, with scopes")
+            PhotoBarButton(title: "Info", symbol: "info.circle") { showingInfo = keeper }
+                .accessibilityHint("Camera details, backup and exports")
             PhotoBarButton(title: "Delete", symbol: "trash") {
                 if keeper.isInLibrary {
                     confirmDelete = keeper.id
