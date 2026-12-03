@@ -456,5 +456,9 @@ friends) had to settle some things the plan left open. Each is easy to change:
 - **Device IDs** are restored with a backup, so a new phone restored from the old one shares its
   ID. That only affects tie-breaks within the same millisecond.
 
-Measured with `swift test` (2,000 keepers, tiny originals, a plain folder): see the
-`Library timing` line in the CI log of `testReconcileTwoThousandKeepers`.
+Measured with `swift test` on the CI Mac (debug build, 2,000 keepers, tiny originals, a plain
+folder, `testReconcileTwoThousandKeepers`): keeping all 2,000 took 43.6 s (about 22 ms each, mostly
+coordinated writes), a first reconcile on a fresh catalog 13.3 s, an unchanged reconcile 1.1 s,
+one change 1.0 s, and loading the catalog 0.7 s. Unchanged reconciles are the common case; a
+first reconcile on a new device wants a progress bar. Spike 6 should repeat this on a phone with
+a real provider.
