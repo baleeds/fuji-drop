@@ -308,12 +308,9 @@ extension Variant {
     var isUnedited: Bool { settings == EditSettings() }
 }
 
-private struct ImageBox: @unchecked Sendable { let value: CGImage }
-
 /// Loads library previews from disk, downsampled, off the main thread.
 @MainActor
 enum LibraryImageLoader {
-    private static let cache = NSCache<NSString, UIImage>()
     private static var aspects: [URL: CGFloat] = [:]
 
     static func aspect(of url: URL) -> CGFloat? {
@@ -328,23 +325,15 @@ enum LibraryImageLoader {
         return aspect
     }
 
-    static func load(_ picture: LibraryPicture, pixels: Int) async -> UIImage? {
-        let key = "\(picture.version)@\(pixels)" as NSString
-        if let hit = cache.object(forKey: key) { return hit }
+    /// The preview at `pixels` on its long side, through `ImagePipeline` (`priority`: `.nearby`
+    /// for a pager's neighbours). Nil while it isn't rendered yet, so it's tried again later.
+    static func load(_ picture: LibraryPicture, pixels: Int,
+                     priority: ImagePipeline.Priority = .visible) async -> UIImage? {
         let url = picture.url
-        let image = await Background.decode { () -> ImageBox? in
-            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-            let options: [CFString: Any] = [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: pixels,
-            ]
-            return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map { ImageBox(value: $0) }
+        let request = ImagePipeline.Request(key: "library:\(picture.version)@\(pixels)", priority: priority) {
+            ImageLoading.thumbnail(at: url, maxPixelSize: pixels)
         }
-        guard let cg = image?.value else { return nil }
-        let ui = UIImage(cgImage: cg)
-        cache.setObject(ui, forKey: key)
-        return ui
+        return await ImagePipeline.shared.image(for: request).map { UIImage(cgImage: $0) }
     }
 }
 

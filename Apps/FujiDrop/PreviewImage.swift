@@ -2,8 +2,9 @@ import FujiDropKit
 import SwiftUI
 import UIKit
 
-/// Decodes cached 1920 px previews at the size they're shown, and downloaded RAFs at full
-/// resolution (~64 MB each, for compare), with one in-memory cache.
+/// Decodes cached 1920 px previews at the size they're shown (through `ImagePipeline`, shared
+/// with the Library's previews), and downloaded RAFs at full resolution (~64 MB each, for
+/// compare) in a cache of their own, with face close-ups.
 final class PreviewImageLoader: @unchecked Sendable {
     static let shared = PreviewImageLoader()
 
@@ -18,14 +19,16 @@ final class PreviewImageLoader: @unchecked Sendable {
         [480, 800, 1200, 1920].first { $0 >= pixels } ?? 1920
     }
 
-    func load(url: URL, maxPixelSize: Int) async -> UIImage? {
+    /// `priority`: `.nearby` for a pager's neighbours, dropped if they scroll away first.
+    func load(url: URL, maxPixelSize: Int, priority: ImagePipeline.Priority = .visible) async -> UIImage? {
         // The full path: merged frames share names across merges (`DSCF2729-merged.JPG`).
-        await load(key: "\(url.path)@\(maxPixelSize)" as NSString) {
-            await Background.decode {
-                ImageLoading.thumbnail(at: url, maxPixelSize: maxPixelSize).map { UIImage(cgImage: $0) }
-            }
+        let request = ImagePipeline.Request(key: Self.previewKey(url, maxPixelSize), priority: priority) {
+            ImageLoading.thumbnail(at: url, maxPixelSize: maxPixelSize)
         }
+        return await ImagePipeline.shared.image(for: request).map { UIImage(cgImage: $0) }
     }
+
+    private static func previewKey(_ url: URL, _ pixels: Int) -> String { "preview:\(url.path)@\(pixels)" }
 
     /// Square close-ups of faces (`rects`: normalized, top-left origin; nil entries give nil)
     /// from one frame's 1920 px preview, with room for hair and chin. The preview is decoded
@@ -36,7 +39,7 @@ final class PreviewImageLoader: @unchecked Sendable {
         let missing = rects.indices.filter { rects[$0] != nil && crops[$0] == nil }
         guard !missing.isEmpty else { return crops }
         let wanted = missing.compactMap { rects[$0] }
-        let decoded = cache.object(forKey: "\(url.path)@1920" as NSString)?.cgImage
+        let decoded = await ImagePipeline.shared.cached(Self.previewKey(url, 1920))
         let made = await Background.decode { () -> [UIImage?] in
             guard let preview = decoded ?? ImageLoading.thumbnail(at: url, maxPixelSize: 1920) else {
                 return wanted.map { _ in nil }
