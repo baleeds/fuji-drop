@@ -93,14 +93,24 @@ Status: mockups only (terminal sketches below). Nothing is built.
   X-T1's USB. At that rate a 212-frame day takes about 5 minutes. Card-reader speed on the
   Mac isn't measured. The owner's estimate from experience is about 5 minutes for 150 photos
   (about 2 s per RAF).
+- **Culling never waits for the copy** *(decided)*. At about 2 s per RAF, a moment of four
+  frames takes about 8 s to copy, and deciding on it with ↵ can take a few seconds, so the
+  copy falls behind:
+  - **Judging uses previews.** They're there for the whole card, so moving on is never
+    blocked.
+  - **A keep counts at once.** The frame goes into the library when its RAF arrives. The
+    "Kept 23 of 212" count includes it straight away.
+  - **Compare and 100 % zoom need the RAF**, so opening them moves that moment to the front
+    of the copy. Each pane shows the preview until then, then "RAW".
+  - **Ejecting with keeps still copying asks first:** "4 kept frames are still copying".
 - Days the owner hasn't opened sit under **older**: their moments are listed, but nothing
   copies.
 - **Cache** (clearing decided; the rest proposed):
   - A kept frame's cached RAF becomes its staged original, so it isn't copied twice.
   - Frames that weren't kept are removed when the card is ejected, or after about a week, so
     a half-culled day can be picked up again.
-  - Ejecting mid-copy is fine: the day carries on from previews and resumes copying when the
-    card is back.
+  - Ejecting mid-copy, once you've confirmed it: the day carries on from previews, and copying
+    (with any keeps still waiting) resumes when the card is back.
 - Today's `RawCache` keeps 6 RAFs and is cleared when a session ends. On the Mac it becomes the
   day cache, with its size set per platform (`KEEPERS-LIBRARY-PLAN.md` › One engine on iPhone
   and Mac).
