@@ -454,6 +454,31 @@ final class LibraryOutboxTests: XCTestCase {
         XCTAssertEqual(stored?.settings, settings)
     }
 
+    func testAutoBaselineIsSetClearedAndDuplicated() async throws {
+        let (phone, _) = try library("iPhone")
+        let request = try keepRequest(1)
+        let item = try await phone.keep(request)
+        let auto = exposure(0.3)
+        try await phone.updateVariant(item.mainVariant, of: request.key, settings: exposure(0.5), auto: .some(auto))
+        let main = await phone.variant(item.mainVariant, of: request.key)
+        XCTAssertEqual(main?.auto, auto)
+        let stored = try await storedVariant(item.mainVariant, of: item)
+        XCTAssertEqual(stored?.auto, auto)
+
+        // Left alone when not given; Duplicate copies it.
+        try await phone.updateVariant(item.mainVariant, of: request.key, settings: exposure(0.7))
+        let kept = await phone.variant(item.mainVariant, of: request.key)
+        XCTAssertEqual(kept?.auto, auto)
+        let copy = try await phone.duplicateVariant(item.mainVariant, of: request.key)
+        XCTAssertEqual(copy.auto, auto)
+
+        // Reset clears it: a change of the baseline alone is written.
+        try await phone.updateVariant(item.mainVariant, of: request.key, auto: .some(nil))
+        let cleared = try await storedVariant(item.mainVariant, of: item)
+        XCTAssertNil(cleared?.auto)
+        XCTAssertEqual(cleared?.settings, exposure(0.7))
+    }
+
     func testDefaultNamesWithoutALookCount() async throws {
         let (phone, _) = try library("iPhone")
         let request = try keepRequest(1)

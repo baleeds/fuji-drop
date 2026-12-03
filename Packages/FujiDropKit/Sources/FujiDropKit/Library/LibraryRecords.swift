@@ -158,6 +158,11 @@ public struct Variant: Codable, Equatable, Sendable {
     /// absent in a record, it's the last change).
     public var created: Date
     public var settings: EditSettings
+    /// What Auto set when it last ran on this variant (before any slider moved after it), for
+    /// pasting corrections "based on Auto" (docs/DESKTOP-PLAN.md, Batch edits). nil: Auto never
+    /// ran, or Reset cleared it. An older app drops it when it writes the variant back, which
+    /// only means "based on Auto" isn't offered for it.
+    public var auto: EditSettings?
     /// A marker, so a sync doesn't bring a deleted variant back.
     public var deleted: Bool
     public var exports: [ExportRecord]
@@ -167,11 +172,12 @@ public struct Variant: Codable, Equatable, Sendable {
     /// Keepers"). Not stored.
     public private(set) var isReadOnly = false
 
-    public init(id: UUID = UUID(), name: String, settings: EditSettings, deleted: Bool = false,
-                exports: [ExportRecord] = [], created: Date? = nil, modified: Stamp) {
+    public init(id: UUID = UUID(), name: String, settings: EditSettings, auto: EditSettings? = nil,
+                deleted: Bool = false, exports: [ExportRecord] = [], created: Date? = nil, modified: Stamp) {
         self.id = id
         self.name = name
         self.settings = settings
+        self.auto = auto
         self.deleted = deleted
         self.exports = exports
         self.created = LibraryCoding.rounded(created ?? modified.date)
@@ -180,6 +186,9 @@ public struct Variant: Codable, Equatable, Sendable {
 
     /// The recipe's hash, for "changed since export" (●).
     public var settingsHash: String { LibraryCoding.hash(settings) }
+    /// Never edited: still the blank recipe a keep starts with (any edit, even back to the
+    /// start, sets at least the photo's base exposure).
+    public var isUnedited: Bool { settings == EditSettings() }
 
     /// The newest export from any device.
     public var lastExport: ExportRecord? { exports.max { $0.date < $1.date } }
@@ -189,7 +198,7 @@ public struct Variant: Codable, Equatable, Sendable {
         return last.settingsHash == settingsHash ? .exported : .changedSinceExport
     }
 
-    private enum CodingKeys: String, CodingKey { case version, id, name, created, settings, deleted, exports, modified }
+    private enum CodingKeys: String, CodingKey { case version, id, name, created, settings, auto, deleted, exports, modified }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -209,6 +218,8 @@ public struct Variant: Codable, Equatable, Sendable {
             settings = stored
             isReadOnly = true
         }
+        // Kept as stored when this app can't open it (a newer app's), so it isn't lost.
+        auto = try c.decodeIfPresent(EditSettings.self, forKey: .auto).map { EditSettings.opened($0) ?? $0 }
         if version > Self.currentVersion { isReadOnly = true }
     }
 
@@ -221,6 +232,7 @@ public struct Variant: Codable, Equatable, Sendable {
         try c.encode(name, forKey: .name)
         try c.encode(created, forKey: .created)
         try c.encode(settings.forStorage, forKey: .settings)
+        try c.encodeIfPresent(auto.map { $0.isFromNewerApp ? $0 : $0.forStorage }, forKey: .auto)
         try c.encode(deleted, forKey: .deleted)
         try c.encode(exports, forKey: .exports)
         try c.encode(modified, forKey: .modified)

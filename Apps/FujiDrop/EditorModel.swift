@@ -214,6 +214,10 @@ final class EditorModel: ObservableObject {
     /// A new edit of this photo (`EditSettings.cleared` at its base exposure, tuned noise
     /// reduction): what Reset goes back to, and what the tool bar's dots compare with.
     private var fresh = EditSettings()
+    /// What Auto set when it last ran on this variant, saved with it (`Variant.auto`) for
+    /// pasting "based on Auto"; nil if it never ran or Reset cleared it. `openedAuto`: as opened.
+    private(set) var autoBaseline: EditSettings?
+    private var openedAuto: EditSettings?
     private let folder: URL
 
     /// A slider is being dragged: approximate decode changes instead of decoding.
@@ -290,6 +294,8 @@ final class EditorModel: ObservableObject {
                 }
                 downloadProgress = nil
                 saved = variant.isUnedited ? nil : variant.settings
+                autoBaseline = variant.auto
+                openedAuto = variant.auto
                 hadEdit = !variant.isUnedited
                 if variant.isReadOnly {
                     readOnly = true
@@ -359,12 +365,14 @@ final class EditorModel: ObservableObject {
     /// Every slider back to its start (brightness match, tuned noise reduction).
     func reset() {
         if settings != fresh { Haptics.reset() }
+        autoBaseline = nil
         settings = fresh
         syncAspect()
     }
 
     func undoChanges() {
         if settings != opened { Haptics.reset() }
+        autoBaseline = openedAuto
         settings = opened
         syncAspect()
     }
@@ -470,13 +478,15 @@ final class EditorModel: ObservableObject {
     }
     /// The edit before the last Auto and what Auto made of it: while the settings are still
     /// Auto's, the button undoes it; once anything changes, it solves again.
-    private var autoUndo: (before: EditSettings, after: EditSettings)?
+    /// `baseline`: the Auto baseline before it, back with Undo Auto.
+    private var autoUndo: (before: EditSettings, after: EditSettings, baseline: EditSettings?)?
     var canUndoAuto: Bool { autoUndo?.after == settings }
 
     /// Auto, or Undo Auto right after it.
     func auto() {
         if canUndoAuto, let before = autoUndo?.before {
             Haptics.reset()
+            autoBaseline = autoUndo?.baseline
             settings = before
             autoUndo = nil
             return
@@ -531,8 +541,10 @@ final class EditorModel: ObservableObject {
                 }
                 autoReport = report(true)
                 Haptics.success()
+                autoUndo = (before, result.settings, autoBaseline)
+                // Set before the settings, so the autosave they start writes it too.
+                autoBaseline = result.settings
                 settings = result.settings
-                autoUndo = (before, result.settings)
                 log(String(format: "Edit %@: Auto in %.2f s: %@", name, seconds, result.notes.joined(separator: "; ")))
             case .failure(let error):
                 Haptics.warning()
@@ -939,7 +951,7 @@ final class EditorModel: ObservableObject {
     /// The variant changed or was deleted on another device while open here: the bar asks what
     /// to do, and autosave waits for the answer.
     enum Conflict: Equatable {
-        case changed(device: String, theirs: EditSettings)
+        case changed(device: String, theirs: EditSettings, theirsAuto: EditSettings?)
         case deleted
     }
     @Published private(set) var conflict: Conflict?
@@ -965,7 +977,7 @@ final class EditorModel: ObservableObject {
                 if await library.item(key) != nil { conflict = .deleted }
             } else if let variant, changes.variants.contains(VariantRef(key: key, id: id)),
                       variant.modified.device.id != library.device.id, variant.settings != settings {
-                conflict = .changed(device: variant.modified.device.name, theirs: variant.settings)
+                conflict = .changed(device: variant.modified.device.name, theirs: variant.settings, theirsAuto: variant.auto)
             }
             if conflict != nil { autosaveTask?.cancel() }
         }
@@ -973,10 +985,12 @@ final class EditorModel: ObservableObject {
 
     /// Changed elsewhere: show their recipe (yours is dropped).
     func loadTheirs() {
-        guard case .changed(_, let theirs) = conflict else { return }
+        guard case .changed(_, let theirs, let theirsAuto) = conflict else { return }
         conflict = nil
         unsaved = false
         opened = theirs
+        openedAuto = theirsAuto
+        autoBaseline = theirsAuto
         loadingSettings = true
         settings = theirs
         loadingSettings = false
@@ -1001,7 +1015,7 @@ final class EditorModel: ObservableObject {
             guard let library = AppLibrary.shared.library else { return }
             do {
                 let name = await library.defaultVariantName(for: settings, of: key)
-                let variant = try await library.createVariant(of: key, name: name, settings: settings)
+                let variant = try await library.createVariant(of: key, name: name, settings: settings, auto: autoBaseline)
                 libraryVariant = variant.id
                 variantName = variant.name
                 unsaved = false
@@ -1056,7 +1070,7 @@ final class EditorModel: ObservableObject {
               let library = AppLibrary.shared.library else { return }
         unsaved = false
         do {
-            try await library.updateVariant(id, of: key, settings: settings)
+            try await library.updateVariant(id, of: key, settings: settings, auto: .some(autoBaseline))
         } catch {
             unsaved = true
             say("Couldn't save the edit: \(error.localizedDescription)", .error)

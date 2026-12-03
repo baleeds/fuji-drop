@@ -381,9 +381,10 @@ public actor KeepersLibrary {
 
     /// A new variant (Duplicate as variant).
     @discardableResult
-    public func createVariant(of key: String, name: String, settings: EditSettings) async throws -> Variant {
+    public func createVariant(of key: String, name: String, settings: EditSettings,
+                              auto: EditSettings? = nil) async throws -> Variant {
         guard entries[key] != nil else { throw LibraryError.unknownItem(key) }
-        let variant = Variant(name: name, settings: settings, modified: Stamp(date: now(), device: device))
+        let variant = Variant(name: name, settings: settings, auto: auto, modified: Stamp(date: now(), device: device))
         try storeVariant(variant, key: key)
         await flushOutbox()
         return variant
@@ -396,7 +397,7 @@ public actor KeepersLibrary {
         guard let source = entries[key]?.variants[id], !source.deleted else { throw LibraryError.unknownVariant(id) }
         guard !source.isReadOnly else { throw LibraryError.readOnly }
         let copy = try await createVariant(of: key, name: name ?? defaultVariantName(for: source.settings, of: key),
-                                           settings: source.settings)
+                                           settings: source.settings, auto: source.auto)
         let from = previewURL(for: VariantRef(key: key, id: id)), to = previewURL(for: VariantRef(key: key, id: copy.id))
         if FileManager.default.fileExists(atPath: from.path) { try? FileManager.default.copyItem(at: from, to: to) }
         return copy
@@ -419,15 +420,19 @@ public actor KeepersLibrary {
         return "Edit \(n)"
     }
 
-    /// Changes a variant's recipe or name (autosave). Nothing is written if nothing changed.
+    /// Changes a variant's recipe, Auto baseline or name (autosave). nil leaves each as it is;
+    /// `auto: .some(nil)` clears the baseline. Nothing is written if nothing changed.
     @discardableResult
-    public func updateVariant(_ id: UUID, of key: String, name: String? = nil, settings: EditSettings? = nil) async throws -> Variant {
+    public func updateVariant(_ id: UUID, of key: String, name: String? = nil, settings: EditSettings? = nil,
+                              auto: EditSettings?? = nil) async throws -> Variant {
         guard var variant = entries[key]?.variants[id], !variant.deleted else { throw LibraryError.unknownVariant(id) }
         guard !variant.isReadOnly else { throw LibraryError.readOnly }
         let newName = name ?? variant.name, newSettings = settings ?? variant.settings
-        guard newName != variant.name || newSettings != variant.settings else { return variant }
+        let newAuto = auto ?? variant.auto
+        guard newName != variant.name || newSettings != variant.settings || newAuto != variant.auto else { return variant }
         variant.name = newName
         variant.settings = newSettings
+        variant.auto = newAuto
         variant.modified = newStamp(replacing: variant.modified)
         try storeVariant(variant, key: key)
         await flushOutbox()

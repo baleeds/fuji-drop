@@ -1432,7 +1432,7 @@ private struct ConflictBar: View {
     var body: some View {
         HStack(spacing: 10) {
             switch conflict {
-            case .changed(let device, _):
+            case .changed(let device, _, _):
                 Text("Changed on \(device)").lineLimit(1)
                 Spacer(minLength: 4)
                 Button("Load theirs", action: model.loadTheirs)

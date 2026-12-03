@@ -331,12 +331,6 @@ struct LibraryPicture {
     }
 }
 
-extension Variant {
-    /// Never edited: still the blank recipe a keep starts with (any edit, even back to the
-    /// start, sets at least the photo's base exposure).
-    var isUnedited: Bool { settings == EditSettings() }
-}
-
 /// Loads library previews from disk, downsampled, off the main thread.
 @MainActor
 enum LibraryImageLoader {
