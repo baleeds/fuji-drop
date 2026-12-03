@@ -296,7 +296,7 @@ extension View {
 
 /// A kept photo full screen, opened from its moment: zoomable, swiping through the whole day.
 /// The main actions float over the bottom of the photo, within thumb's reach; the keeper's
-/// variants and its moment's frames sit below it.
+/// day's keepers, with the shown one's variants, in one strip below it.
 struct LibraryViewer: View {
     @ObservedObject var library: LibraryModel
     let ids: [String]
@@ -305,7 +305,7 @@ struct LibraryViewer: View {
     @State private var confirmRemove: String?
     @State private var confirmDelete: String?
     @State private var exporting: ExportRequest?
-    /// Select mode: frames picked in the strip, to export together.
+    /// Select mode: keepers picked in the strip, to export together.
     @State private var selecting = false
     @State private var selected: Set<String> = []
     /// The variant shown per keeper, when it isn't the main one.
@@ -322,9 +322,9 @@ struct LibraryViewer: View {
 
     var body: some View {
         // The whole day, for swiping; the strip shows the shown photo's moment.
-        let day = ([current].compactMap { $0 } + ids).lazy.map(library.liveDay).first { !$0.isEmpty } ?? []
+        let moments = ([current].compactMap { $0 } + ids).lazy.map(library.liveDayMoments).first { !$0.isEmpty } ?? []
+        let day = moments.flatMap { $0 }
         let shown = current.flatMap { day.contains($0) ? $0 : nil } ?? library.liveMoment(ids).first ?? day.first
-        let frames = shown.map { library.liveMoment([$0]) } ?? []
         VStack(spacing: 0) {
             if let shown, let keeper = library.keepers[shown] {
                 let variant = shownVariant(of: keeper)
@@ -334,20 +334,19 @@ struct LibraryViewer: View {
                 .overlay(alignment: .bottom) {
                     if !selecting { actionBar(keeper, day: day) }
                 }
-                if keeper.variants.count > 1, let variant { variantStrip(keeper, current: variant.id) }
-                if frames.count > 1 { frameStrip(frames, shown: shown) }
+                if day.count > 1 || keeper.variants.count > 1 { dayStrip(moments, shown: shown, variant: variant?.id) }
             } else {
                 Spacer()
             }
         }
         .background(.black)
-        .navigationTitle(title(frames, shown: shown))
+        .navigationTitle(title(day, shown: shown))
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.black, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .principal) { header(frames, shown: shown) }
-            moreMenu(frames, shown: shown)
+            ToolbarItem(placement: .principal) { header(day, shown: shown) }
+            moreMenu(day, shown: shown)
         }
         .toolbar {
             if selecting {
@@ -356,7 +355,7 @@ struct LibraryViewer: View {
                 }
                 ToolbarItem(placement: .bottomBar) {
                     Button(selected.isEmpty ? "Export" : "Export \(selected.count)") {
-                        exporting = ExportRequest(keys: frames.filter(selected.contains), variant: nil)
+                        exporting = ExportRequest(keys: day.filter(selected.contains), variant: nil)
                         selecting = false
                         selected = []
                     }
@@ -488,41 +487,20 @@ struct LibraryViewer: View {
         }
     }
 
-    private func variantStrip(_ keeper: LibraryModel.Keeper, current: UUID) -> some View {
-        VariantStrip(variants: keeper.variants, current: current,
-                     select: { shownVariants[keeper.id] = $0 },
-                     rename: { v in
-                         newName = v.name
-                         renaming = VariantAction(key: keeper.id, id: v.id, name: v.name)
-                     },
-                     makeMain: { v in variantChange { try await $0.setMainVariant(v.id, of: keeper.id) } },
-                     delete: { v in confirmDeleteVariant = VariantAction(key: keeper.id, id: v.id, name: v.name) })
-    }
-
-    private func frameStrip(_ frames: [String], shown: String) -> some View {
-        FrameStrip(ids: frames, current: shown,
-                   selection: { selected.contains($0) ? .selected : .unselected },
-                   select: { id in
-                       if selecting, library.keepers[id]?.isInLibrary == true {
-                           selected.formSymmetricDifference([id])
-                       }
-                       current = id
-                   },
-                   detail: { library.keepers[$0]?.isEdited == true ? ["edited"] : [] }) { id in
-            KeeperImage(picture: library.keepers[id]?.picture)
-                .frame(width: 64, height: 64)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-                .overlay(alignment: .topTrailing) {
-                    if library.keepers[id]?.isEdited == true { EditedMark().padding(3) }
-                }
-                .overlay(alignment: .bottomLeading) {
-                    if library.keepers[id]?.originalStatus == .missing {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.caption2).foregroundStyle(.yellow).padding(3)
-                            .accessibilityLabel("Original missing")
-                    }
-                }
-        }
+    private func dayStrip(_ moments: [[String]], shown: String, variant: UUID?) -> some View {
+        DayStrip(library: library, moments: moments, current: shown, currentVariant: variant,
+                 selected: selecting ? selected : nil,
+                 selectFrame: { id in
+                     if selecting, library.keepers[id]?.isInLibrary == true { selected.formSymmetricDifference([id]) }
+                     current = id
+                 },
+                 selectVariant: { shownVariants[shown] = $0 },
+                 rename: { v in
+                     newName = v.name
+                     renaming = VariantAction(key: shown, id: v.id, name: v.name)
+                 },
+                 makeMain: { v in variantChange { try await $0.setMainVariant(v.id, of: shown) } },
+                 delete: { v in confirmDeleteVariant = VariantAction(key: shown, id: v.id, name: v.name) })
     }
 
     /// The variant chosen in the strip if it's still there, else the main one.
@@ -669,61 +647,146 @@ private struct VariantAction {
     let name: String
 }
 
-/// A keeper's variants under the photo (2 or more): tap to show one, long-press to rename,
-/// make main or delete. Each has its status dot: ✓ exported, ● changed since.
-private struct VariantStrip: View {
-    let variants: [LibraryModel.VariantInfo]
-    let current: UUID
-    let select: (UUID) -> Void
+/// The day's keepers in one strip, moment by moment (a little gap between moments), so a day
+/// of one-photo moments browses like a film strip. The photo on screen opens into its variants
+/// when it has several: tap one to show it, long-press to rename, make main or delete. Other
+/// frames with variants carry a stack badge.
+private struct DayStrip: View {
+    @ObservedObject var library: LibraryModel
+    let moments: [[String]]
+    let current: String
+    let currentVariant: UUID?
+    /// Select mode's picks; nil when not selecting.
+    let selected: Set<String>?
+    let selectFrame: (String) -> Void
+    let selectVariant: (UUID) -> Void
     let rename: (LibraryModel.VariantInfo) -> Void
     let makeMain: (LibraryModel.VariantInfo) -> Void
     let delete: (LibraryModel.VariantInfo) -> Void
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
-                ForEach(variants) { v in
-                    VStack(spacing: 4) {
-                        KeeperImage(picture: .library(v.picture))
-                            .frame(width: 52, height: 52)
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
-                            .overlay {
-                                if v.id == current {
-                                    RoundedRectangle(cornerRadius: 6).strokeBorder(.white, lineWidth: 2)
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 12) {
+                    ForEach(moments, id: \.first) { moment in
+                        HStack(alignment: .top, spacing: 3) {
+                            ForEach(moment, id: \.self) { id in
+                                let variants = library.keepers[id]?.variants ?? []
+                                Group {
+                                    if id == current, variants.count > 1 {
+                                        variantGroup(variants)
+                                    } else {
+                                        frame(id, variants: variants.count)
+                                    }
                                 }
+                                .id(id)
                             }
-                        HStack(spacing: 3) {
-                            if v.isMain { Image(systemName: "star.fill").font(.system(size: 8)) }
-                            Text(v.name).lineLimit(1)
-                            ExportDot(state: v.state)
                         }
-                        .font(.caption2)
-                        .foregroundStyle(v.id == current ? .white : .secondary)
-                        .frame(maxWidth: 76)
                     }
-                    .contentShape(Rectangle())
-                    .onTapGesture { select(v.id) }
-                    .contextMenu {
-                        Button("Rename…", systemImage: "pencil") { rename(v) }
-                        if !v.isMain {
-                            Button("Make Main", systemImage: "star") { makeMain(v) }
-                        }
-                        Button("Delete", systemImage: "trash", role: .destructive) { delete(v) }
-                    }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(accessibilityLabel(v))
-                    .accessibilityAddTraits(v.id == current ? [.isButton, .isSelected] : .isButton)
                 }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 8)
+            .fixedSize(horizontal: false, vertical: true)
+            .onAppear { proxy.scrollTo(current, anchor: .center) }
+            .onChange(of: current) { withAnimation { proxy.scrollTo(current, anchor: .center) } }
         }
         .background(.black)
         .environment(\.colorScheme, .dark)
+        .animation(.snappy(duration: 0.25), value: current)
     }
 
-    private func accessibilityLabel(_ v: LibraryModel.VariantInfo) -> String {
-        var parts = [v.name]
+    private func frame(_ id: String, variants: Int) -> some View {
+        let keeper = library.keepers[id]
+        return KeeperImage(picture: keeper?.picture)
+            .frame(width: 56, height: 56)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay {
+                if id == current { RoundedRectangle(cornerRadius: 6).strokeBorder(.white, lineWidth: 2.5) }
+            }
+            .overlay(alignment: .topTrailing) {
+                if keeper?.isEdited == true { EditedMark().padding(3) }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if variants > 1 {
+                    Label("\(variants)", systemImage: "square.stack.fill")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 3).padding(.vertical, 1)
+                        .background(.black.opacity(0.6), in: Capsule())
+                        .padding(3)
+                }
+            }
+            .overlay(alignment: .bottomLeading) {
+                if keeper?.originalStatus == .missing {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption2).foregroundStyle(.yellow).padding(3)
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                if let selected {
+                    Image(systemName: selected.contains(id) ? "checkmark.circle.fill" : "circle")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.white, .blue)
+                        .shadow(radius: 2)
+                        .padding(3)
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { selectFrame(id) }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(frameLabel(id, variants: variants))
+            .accessibilityAddTraits(id == current ? [.isButton, .isSelected] : .isButton)
+    }
+
+    private func variantGroup(_ variants: [LibraryModel.VariantInfo]) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            ForEach(variants) { v in
+                VStack(spacing: 3) {
+                    KeeperImage(picture: .library(v.picture))
+                        .frame(width: 56, height: 56)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                        .overlay {
+                            if v.id == currentVariant {
+                                RoundedRectangle(cornerRadius: 6).strokeBorder(.white, lineWidth: 2.5)
+                            }
+                        }
+                    HStack(spacing: 2) {
+                        if v.isMain { Image(systemName: "star.fill").font(.system(size: 7)) }
+                        Text(v.name).lineLimit(1)
+                        ExportDot(state: v.state)
+                    }
+                    .font(.system(size: 10))
+                    .foregroundStyle(v.id == currentVariant ? .white : .secondary)
+                    .frame(maxWidth: 60)
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { selectVariant(v.id) }
+                .contextMenu {
+                    Button("Rename…", systemImage: "pencil") { rename(v) }
+                    if !v.isMain { Button("Make Main", systemImage: "star") { makeMain(v) } }
+                    Button("Delete", systemImage: "trash", role: .destructive) { delete(v) }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(variantLabel(v))
+                .accessibilityAddTraits(v.id == currentVariant ? [.isButton, .isSelected] : .isButton)
+            }
+        }
+        .padding(4)
+        .background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func frameLabel(_ id: String, variants: Int) -> String {
+        var parts = [library.timeLabel(id)]
+        if variants > 1 { parts.append("\(variants) variants") }
+        if library.keepers[id]?.isEdited == true { parts.append("edited") }
+        if library.keepers[id]?.originalStatus == .missing { parts.append("original missing") }
+        if selected?.contains(id) == true { parts.append("selected") }
+        return parts.joined(separator: ", ")
+    }
+
+    private func variantLabel(_ v: LibraryModel.VariantInfo) -> String {
+        var parts = ["Variant \(v.name)"]
         if v.isMain { parts.append("main") }
         switch v.state {
         case .exported: parts.append("exported")
