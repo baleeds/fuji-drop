@@ -228,7 +228,14 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         ids.lazy.compactMap { self.momentOf[$0] }.first ?? []
     }
 
-    func timeLabel(_ id: String) -> String {
+    /// Every keeper of `id`'s day as it is now, moment by moment, for swiping through the day.
+    func liveDay(of id: String) -> [String] {
+        guard let moment = momentOf[id], let first = moment.first,
+              let day = days.first(where: { $0.moments.contains { $0.contains(first) } }) else { return [] }
+        return day.moments.flatMap { $0 }
+    }
+
+        func timeLabel(_ id: String) -> String {
         guard let keeper = keepers[id] else { return "" }
         return keeper.date?.formatted(date: .omitted, time: .shortened) ?? keeper.name
     }

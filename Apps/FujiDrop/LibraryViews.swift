@@ -294,8 +294,9 @@ extension View {
 
 // MARK: - Viewer
 
-/// A kept moment full screen: the photo, zoomable, with the moment's other keepers in a strip
-/// below. Edit opens the editor; the menu removes it from Keepers or deletes it from Photos.
+/// A kept photo full screen, opened from its moment: zoomable, swiping through the whole day.
+/// The main actions float over the bottom of the photo, within thumb's reach; the keeper's
+/// variants and its moment's frames sit below it.
 struct LibraryViewer: View {
     @ObservedObject var library: LibraryModel
     let ids: [String]
@@ -320,13 +321,18 @@ struct LibraryViewer: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        let frames = library.liveMoment(ids)
-        let shown = current.flatMap { frames.contains($0) ? $0 : nil } ?? frames.first
+        // The whole day, for swiping; the strip shows the shown photo's moment.
+        let day = ([current].compactMap { $0 } + ids).lazy.map(library.liveDay).first { !$0.isEmpty } ?? []
+        let shown = current.flatMap { day.contains($0) ? $0 : nil } ?? library.liveMoment(ids).first ?? day.first
+        let frames = shown.map { library.liveMoment([$0]) } ?? []
         VStack(spacing: 0) {
             if let shown, let keeper = library.keepers[shown] {
                 let variant = shownVariant(of: keeper)
                 LibraryPane(keeper: keeper, variant: variant, findOriginal: { findingOriginal = keeper.id }) {
-                    step($0, in: frames, from: shown)
+                    step($0, in: day, from: shown)
+                }
+                .overlay(alignment: .bottom) {
+                    if !selecting { actionBar(keeper, day: day) }
                 }
                 if keeper.variants.count > 1, let variant { variantStrip(keeper, current: variant.id) }
                 if frames.count > 1 { frameStrip(frames, shown: shown) }
@@ -339,7 +345,10 @@ struct LibraryViewer: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.black, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
-        .toolbar { mainToolbar(frames, shown: shown) }
+        .toolbar {
+            ToolbarItem(placement: .principal) { header(frames, shown: shown) }
+            moreMenu(frames, shown: shown)
+        }
         .toolbar {
             if selecting {
                 ToolbarItem(placement: .bottomBar) {
@@ -360,7 +369,7 @@ struct LibraryViewer: View {
         .confirmationDialog("Remove from Keepers?", isPresented: removing, titleVisibility: .visible,
                             presenting: confirmRemove) { id in
             Button("Remove", role: .destructive) {
-                current = neighbour(of: id, in: frames)
+                current = neighbour(of: id, in: day)
                 library.remove(id)
             }
         } message: { _ in
@@ -369,7 +378,7 @@ struct LibraryViewer: View {
         .confirmationDialog("Delete this keeper?", isPresented: deleting, titleVisibility: .visible,
                             presenting: confirmDelete) { id in
             Button("Delete", role: .destructive) {
-                let next = neighbour(of: id, in: frames)
+                let next = neighbour(of: id, in: day)
                 Task {
                     await library.delete(id)
                     if library.keepers[id] == nil { current = next }
@@ -385,59 +394,97 @@ struct LibraryViewer: View {
         .fullScreenCover(item: $editing) { ref in
             EditorView(target: ref.target, name: ref.name) { library.model.camera.record($0) }
         }
-        // The last photo of the moment went: nothing left to show.
-        .onChange(of: frames.isEmpty) { if frames.isEmpty { dismiss() } }
+        // The day's last photo went: nothing left to show.
+        .onChange(of: day.isEmpty) { if day.isEmpty { dismiss() } }
     }
 
+    /// The day over the time, like Photos: "Oct 27, 2026" / "6:58 PM · 2 of 5".
+    private func header(_ frames: [String], shown: String?) -> some View {
+        VStack(spacing: 0) {
+            Text(shown.flatMap { library.keepers[$0]?.date }?.formatted(date: .abbreviated, time: .omitted) ?? "")
+                .font(.headline)
+            Text(title(frames, shown: shown)).font(.caption).foregroundStyle(.secondary)
+        }
+        .foregroundStyle(.white)
+    }
+
+    /// Less used actions, top right.
     @ToolbarContentBuilder
-    private func mainToolbar(_ frames: [String], shown: String?) -> some ToolbarContent {
-        ToolbarItemGroup(placement: .primaryAction) {
-            if let shown, let keeper = library.keepers[shown], keeper.isInLibrary {
-                Button {
-                    if keeper.originalStatus?.isAvailable == false {
-                        cantEdit = keeper.id
-                    } else {
-                        editing = LibraryEditRef(target: .library(key: keeper.id, variant: shownVariant(of: keeper)?.id),
-                                                 name: keeper.name)
-                    }
-                } label: {
-                    Label("Edit", systemImage: "slider.horizontal.3")
-                }
-                .accessibilityHint("Edits the photo, with scopes")
+    private func moreMenu(_ frames: [String], shown: String?) -> some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            if let shown, let keeper = library.keepers[shown] {
                 Menu {
-                    Button("Export…", systemImage: "square.and.arrow.up") {
-                        exporting = ExportRequest(keys: [shown], variant: shownVariant(of: keeper)?.id)
-                    }
-                    if frames.count > 1 {
+                    if keeper.isInLibrary, frames.count > 1 {
                         Button("Select…", systemImage: "checkmark.circle") {
                             selecting = true
                             selected = [shown]
                         }
                     }
-                    Button("Delete keeper", systemImage: "trash", role: .destructive) { confirmDelete = shown }
-                } label: {
-                    Label("More", systemImage: "ellipsis.circle")
-                }
-            } else if let shown, let keeper = library.keepers[shown], let asset = keeper.asset {
-                Button {
-                    editing = LibraryEditRef(target: .photos(assetID: asset.localIdentifier), name: keeper.name)
-                } label: {
-                    Label("Edit", systemImage: "slider.horizontal.3")
-                }
-                .accessibilityHint("Edits the photo, with scopes")
-                Menu {
-                    Button("Remove from Keepers", systemImage: "minus.circle") { confirmRemove = shown }
-                    Button("Delete from Photos", systemImage: "trash", role: .destructive) {
-                        let next = neighbour(of: shown, in: frames)
-                        Task {
-                            await library.delete(shown)
-                            if library.keepers[shown] == nil { current = next }
-                        }
+                    if keeper.originalStatus == .missing {
+                        Button("Find Original…", systemImage: "magnifyingglass") { findingOriginal = shown }
+                    }
+                    if !keeper.isInLibrary {
+                        Button("Remove from Keepers", systemImage: "minus.circle") { confirmRemove = shown }
                     }
                 } label: {
-                    Label("More", systemImage: "ellipsis.circle")
+                    Label("More", systemImage: "ellipsis")
                 }
             }
+        }
+    }
+
+    /// The main actions, floating over the bottom of the photo.
+    private func actionBar(_ keeper: LibraryModel.Keeper, day: [String]) -> some View {
+        HStack(spacing: 0) {
+            if keeper.isInLibrary {
+                barButton("Export", "square.and.arrow.up") {
+                    exporting = ExportRequest(keys: [keeper.id], variant: shownVariant(of: keeper)?.id)
+                }
+            }
+            barButton("Edit", "slider.horizontal.3") { edit(keeper) }
+                .accessibilityHint("Edits the photo, with scopes")
+            barButton("Delete", "trash") {
+                if keeper.isInLibrary {
+                    confirmDelete = keeper.id
+                } else {
+                    // Photos asks to confirm.
+                    let next = neighbour(of: keeper.id, in: day)
+                    Task {
+                        await library.delete(keeper.id)
+                        if library.keepers[keeper.id] == nil { current = next }
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 6)
+        .padding(.horizontal, 8)
+        .glassEffect(.regular.tint(.black.opacity(0.3)).interactive(), in: Capsule())
+        .padding(.horizontal, 24)
+        .padding(.bottom, 12)
+        .environment(\.colorScheme, .dark)
+    }
+
+    private func barButton(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: symbol).font(.title3)
+                Text(title).font(.caption2)
+            }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func edit(_ keeper: LibraryModel.Keeper) {
+        if let asset = keeper.asset {
+            editing = LibraryEditRef(target: .photos(assetID: asset.localIdentifier), name: keeper.name)
+        } else if keeper.originalStatus?.isAvailable == false {
+            cantEdit = keeper.id
+        } else {
+            editing = LibraryEditRef(target: .library(key: keeper.id, variant: shownVariant(of: keeper)?.id),
+                                     name: keeper.name)
         }
     }
 
@@ -743,7 +790,8 @@ private struct LibraryPane: View {
             }
         }
         .clipped()
-        .overlay(alignment: .bottomLeading) {
+        // At the top: the bottom has the actions.
+        .overlay(alignment: .topLeading) {
             let state = soleState ?? .never
             VStack(alignment: .leading, spacing: 6) {
                 if let original = originalLine {
