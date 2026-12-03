@@ -1,0 +1,1074 @@
+import Foundation
+import os
+
+/// The Google Drive store (docs/KEEPERS-LIBRARY-PLAN.md, "Stores › Google Drive"): a visible
+/// `Keepers Library` folder in My Drive holding
+///
+/// - `Originals/`: the RAF/DNG files, flat across all days, each with `appProperties.key`;
+/// - `Records/`: one JSON per keeper with its item and all its variants (`DriveRecordFile`);
+/// - `Previews/`: each keeper's shared `preview.heic`, as `<name>.heic`;
+/// - `snapshot.json`: every record and the change-feed page token it was made at, so a new
+///   device reads one file instead of thousands.
+///
+/// The library writes one record at a time, but Drive holds one file per keeper, so `write`
+/// reads that keeper's file, replaces the one record and writes the file back. Drive has no
+/// compare-and-swap, so before rewriting it checks the file's `headRevisionId` against the
+/// last one seen; if it moved, it rereads and replaces again (settling the record with the
+/// library's own merge rules if another device changed that same record meanwhile).
+///
+/// Originals upload with Drive's resumable protocol through a foreground session, one at a
+/// time, chunk by chunk: the session URI and confirmed offset are saved after every chunk,
+/// so a failure, a quit or a reboot resumes from what Google says it has. `putOriginal`
+/// queues the upload and returns; `originalState` reports stored once Google has the whole
+/// file. `pendingUploads()`, `suspendUploads()` and `backgroundTransfer(for:)` let the app
+/// hand an unfinished upload to a background session when it leaves the foreground.
+///
+/// Sync state (folder IDs, page token, preview and original file IDs) is saved in
+/// `stateDirectory` by `saveState()`, after the library has saved its catalog, so the page
+/// token never runs ahead of the catalog. Each keeper's record file, as last read or written
+/// with its revision, is kept beside it (`DriveRecords/`) and pending uploads in
+/// `drive-uploads.json`, both written as they change.
+public actor DriveStore: LibraryStore {
+    public static let libraryFolderName = "Keepers Library"
+    static let originalsName = "Originals"
+    static let recordsName = "Records"
+    static let previewsName = "Previews"
+    static let snapshotName = "snapshot.json"
+
+    public struct Options: Sendable {
+        /// Bytes per upload request. Google wants multiples of 256 KiB (except the last).
+        public var uploadChunkSize: Int
+        /// Bytes per ranged download request (each one reports progress).
+        public var downloadChunkSize: Int
+
+        public init(uploadChunkSize: Int = 8 * 1_048_576, downloadChunkSize: Int = 4 * 1_048_576) {
+            self.uploadChunkSize = uploadChunkSize
+            self.downloadChunkSize = downloadChunkSize
+        }
+    }
+
+    /// An original on its way to Drive.
+    public struct PendingUpload: Codable, Sendable, Equatable {
+        /// "key/fileName".
+        public var id: String
+        public var key: String
+        public var fileName: String
+        public var size: Int64
+        /// The staged file, relative to the home directory when inside it (app container
+        /// paths change between installs).
+        var sourcePath: String
+        public var sessionURI: URL?
+        /// Bytes Google has confirmed.
+        public var confirmed: Int64
+        public var started: Date
+
+        public var source: URL { DriveStore.resolve(sourcePath) }
+    }
+
+    public let client: DriveClient
+    public nonisolated let options: Options
+    private let stateURL: URL?
+    private let uploadsURL: URL?
+    private let mirrorDirectory: URL?
+    private let cacheDirectory: URL
+
+    struct FileRef: Codable, Equatable {
+        var id: String
+        var revision: String?
+    }
+
+    struct OriginalRef: Codable, Equatable {
+        var id: String
+        var key: String
+        var fileName: String
+        var size: Int64
+    }
+
+    struct SyncState: Codable {
+        var version = 1
+        var library: String?
+        var originals: String?
+        var records: String?
+        var previews: String?
+        var snapshot: String?
+        var pageToken: String?
+        /// Key → its preview file.
+        var previewFiles: [String: FileRef] = [:]
+        /// "key/fileName" → the original in `Originals/` (only complete uploads are files).
+        var originalFiles: [String: OriginalRef] = [:]
+    }
+
+    /// A keeper's record file as last read or written here.
+    struct MirrorEntry: Codable {
+        var key: String
+        var fileId: String
+        var revision: String?
+        var name: String?
+        var file: Data
+    }
+
+    private var state = SyncState()
+    private var mirror: [String: MirrorEntry] = [:]
+    private var uploads: [String: PendingUpload] = [:]
+    /// Names claimed for keepers not yet written (key → name).
+    private var claims: [String: String] = [:]
+    private var pump: Task<Void, Never>?
+    private var uploadsPaused = false
+
+    /// Why the last `changes()` couldn't reach Drive (it throws `folderUnavailable`), so the
+    /// app can tell "signed out" from "offline".
+    public private(set) var lastSyncError: Error?
+    /// Why the last upload attempt stopped; uploads are tried again on the next
+    /// `putOriginal`, `changes()` or `resumeUploads()`.
+    public private(set) var lastUploadError: Error?
+
+    static let log = Logger(subsystem: "FujiDropKit", category: "DriveStore")
+
+    /// `stateDirectory` holds the sync state (nil: memory only, for tests);
+    /// `cacheDirectory` holds downloaded originals (purgeable).
+    public init(client: DriveClient, stateDirectory: URL?, cacheDirectory: URL, options: Options = Options()) {
+        self.client = client
+        self.options = options
+        self.cacheDirectory = cacheDirectory
+        stateURL = stateDirectory?.appendingPathComponent("drive-state.json")
+        uploadsURL = stateDirectory?.appendingPathComponent("drive-uploads.json")
+        mirrorDirectory = stateDirectory?.appendingPathComponent("DriveRecords")
+        if let stateURL, let data = try? Data(contentsOf: stateURL),
+           let loaded = try? JSONDecoder().decode(SyncState.self, from: data), loaded.version == 1 {
+            state = loaded
+        }
+        if let uploadsURL, let data = try? Data(contentsOf: uploadsURL),
+           let loaded = try? JSONDecoder().decode([String: PendingUpload].self, from: data) {
+            uploads = loaded
+        }
+        if let mirrorDirectory {
+            let decoder = JSONDecoder()
+            for url in (try? FileManager.default.contentsOfDirectory(at: mirrorDirectory, includingPropertiesForKeys: nil)) ?? []
+            where url.pathExtension == "json" {
+                if let data = try? Data(contentsOf: url), let entry = try? decoder.decode(MirrorEntry.self, from: data) {
+                    mirror[entry.key] = entry
+                }
+            }
+        }
+    }
+
+    /// A store signed in with `auth`, over a foreground `URLSession`.
+    public init(auth: DriveAuth, stateDirectory: URL?, cacheDirectory: URL, options: Options = Options()) {
+        self.init(client: DriveClient(transport: URLSessionDriveTransport(), tokens: auth),
+                  stateDirectory: stateDirectory, cacheDirectory: cacheDirectory, options: options)
+    }
+
+    public func saveState() throws {
+        guard let stateURL else { return }
+        try FileManager.default.createDirectory(at: stateURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(state).write(to: stateURL, options: .atomic)
+    }
+
+    // MARK: Local state
+
+    private func saveUploads() {
+        guard let uploadsURL else { return }
+        do {
+            try FileManager.default.createDirectory(at: uploadsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(uploads).write(to: uploadsURL, options: .atomic)
+        } catch {
+            Self.log.error("Uploads not saved: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private func mirrorURL(_ key: String) -> URL? {
+        mirrorDirectory?.appendingPathComponent("\(LibraryCoding.digest(key)).json")
+    }
+
+    private func setMirror(_ entry: MirrorEntry) {
+        mirror[entry.key] = entry
+        guard let url = mirrorURL(entry.key) else { return }
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(entry).write(to: url, options: .atomic)
+        } catch {
+            Self.log.error("Record copy not saved: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private func dropMirror(_ key: String) {
+        mirror[key] = nil
+        if let url = mirrorURL(key) { try? FileManager.default.removeItem(at: url) }
+    }
+
+    private func mirrorEntry(key: String, file: DriveFile, data: Data) -> MirrorEntry {
+        let name = (try? DriveRecordFile(data: data)).flatMap { $0.itemData }
+            .flatMap { try? LibraryCoding.decoder().decode(KeeperItem.self, from: $0) }?.name
+        return MirrorEntry(key: key, fileId: file.id, revision: file.headRevisionId, name: name ?? file.appProperties["name"], file: data)
+    }
+
+    private func stored(_ key: String) -> StoredKeeper? {
+        guard let entry = mirror[key] else { return nil }
+        guard let file = try? DriveRecordFile(data: entry.file), let stored = file.stored(previewTag: previewTag(key)) else {
+            Self.log.error("Unreadable record file for \(key, privacy: .public)")
+            return nil
+        }
+        return stored
+    }
+
+    private func previewTag(_ key: String) -> String? {
+        state.previewFiles[key].map { $0.revision ?? $0.id }
+    }
+
+    static func slot(_ key: String, _ fileName: String) -> String { "\(key)/\(fileName)" }
+
+    static func storedPath(_ url: URL) -> String {
+        let home = NSHomeDirectory()
+        let path = url.standardizedFileURL.path
+        return path.hasPrefix(home + "/") ? "~/" + path.dropFirst(home.count + 1) : path
+    }
+
+    static func resolve(_ path: String) -> URL {
+        path.hasPrefix("~/") ? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(String(path.dropFirst(2)))
+            : URL(fileURLWithPath: path)
+    }
+
+    private func cachedOriginalURL(_ key: String, _ fileName: String) -> URL {
+        cacheDirectory.appendingPathComponent("Originals").appendingPathComponent(LibraryCoding.digest(key))
+            .appendingPathComponent(fileName)
+    }
+
+    // MARK: Folders
+
+    /// Finds or makes `Keepers Library` and its folders. With `drive.file`, Keepers only sees
+    /// what it made, so a folder the owner made by hand with the same name isn't used.
+    private func ensureFolders() async throws {
+        if state.library == nil {
+            let query = DriveQuery().inParent("root").named(Self.libraryFolderName).folders().notTrashed()
+            let found = try await client.list(query).min { $0.id < $1.id }
+            let made: DriveFile
+            if let found {
+                made = found
+            } else {
+                made = try await client.createFolder(Self.libraryFolderName, parent: nil, appProperties: ["keepers": "library"])
+            }
+            state.library = made.id
+        }
+        let library = state.library!
+        func folder(_ name: String) async throws -> String {
+            let query = DriveQuery().inParent(library).named(name).folders().notTrashed()
+            if let found = try await client.list(query).min(by: { $0.id < $1.id }) { return found.id }
+            return try await client.createFolder(name, parent: library).id
+        }
+        if state.originals == nil { state.originals = try await folder(Self.originalsName) }
+        if state.records == nil { state.records = try await folder(Self.recordsName) }
+        if state.previews == nil { state.previews = try await folder(Self.previewsName) }
+    }
+
+    // MARK: Record files
+
+    /// The keeper's record file as Drive has it now (downloaded only when its revision moved),
+    /// or nil if there's none.
+    private func current(_ key: String) async throws -> MirrorEntry? {
+        try await ensureFolders()
+        if let entry = mirror[key] {
+            let meta: DriveFile
+            do {
+                meta = try await client.get(entry.fileId)
+            } catch DriveError.notFound {
+                dropMirror(key)
+                return try await lookup(key)
+            }
+            if meta.trashed {
+                dropMirror(key)
+                return try await lookup(key)
+            }
+            if meta.headRevisionId == entry.revision { return entry }
+            let fresh = mirrorEntry(key: key, file: meta, data: try await client.download(meta.id))
+            setMirror(fresh)
+            return fresh
+        }
+        return try await lookup(key)
+    }
+
+    /// Searches `Records/` for the keeper's file (kept on another device, not yet in the feed).
+    private func lookup(_ key: String) async throws -> MirrorEntry? {
+        let query = DriveQuery().inParent(state.records!).property("key", key).notTrashed()
+        guard let file = try await client.list(query).min(by: { $0.id < $1.id }) else { return nil }
+        let entry = mirrorEntry(key: key, file: file, data: try await client.download(file.id))
+        setMirror(entry)
+        return entry
+    }
+
+    public func read(_ record: RecordName, of item: KeeperItem) async throws -> Data? {
+        guard let entry = try await current(item.key) else { return nil }
+        return try DriveRecordFile(data: entry.file).record(record)
+    }
+
+    public func write(_ data: Data, as record: RecordName, of item: KeeperItem) async throws {
+        try await ensureFolders()
+        let key = item.key
+        // What the library saw when it read the record just before (read → settle → write).
+        var base = mirror[key].flatMap { try? DriveRecordFile(data: $0.file).record(record) }
+        var value = data
+        for _ in 0..<8 {
+            let entry: MirrorEntry
+            if let known = mirror[key] {
+                entry = known
+            } else if let found = try await lookup(key) {
+                entry = found
+            } else {
+                try await createRecordFile(value, as: record, of: item)
+                return
+            }
+            let meta: DriveFile
+            do {
+                meta = try await client.get(entry.fileId)
+            } catch DriveError.notFound {
+                dropMirror(key)
+                continue
+            }
+            if meta.trashed {
+                // Deleted on another device: writing brings the keeper back (the library only
+                // writes to a keeper it still has).
+                dropMirror(key)
+                continue
+            }
+            if meta.headRevisionId != entry.revision {
+                // Changed since we last read it: read again, and check again before writing.
+                setMirror(mirrorEntry(key: key, file: meta, data: try await client.download(meta.id)))
+                continue
+            }
+            var file = try DriveRecordFile(data: entry.file)
+            if file.isReadOnly { throw LibraryError.readOnly }
+            let theirs = file.record(record)
+            if let theirs, theirs != base, theirs != value {
+                // Another device changed this very record after the library read it: settle the
+                // two by the library's rules, as it would have.
+                value = LibraryMerge.settle(ours: value, theirs: theirs, record: record)
+            }
+            base = theirs
+            if theirs == value { return }
+            file.set(value, for: record)
+            if file.itemData == nil { file.set(try LibraryCoding.encoder().encode(item), for: .item) }
+            let bytes = try file.encoded()
+            let updated = try await client.update(entry.fileId, data: bytes, mimeType: DriveRecordFile.mimeType)
+            setMirror(mirrorEntry(key: key, file: updated, data: bytes))
+            return
+        }
+        throw DriveError.busy
+    }
+
+    private func createRecordFile(_ data: Data, as record: RecordName, of item: KeeperItem) async throws {
+        var file = DriveRecordFile(key: item.key)
+        file.set(record == .item ? data : try LibraryCoding.encoder().encode(item), for: .item)
+        if record != .item { file.set(data, for: record) }
+        let bytes = try file.encoded()
+        let made = try await client.create("\(item.name).json", parent: state.records!,
+                                           appProperties: ["key": item.key, "name": item.name],
+                                           data: bytes, mimeType: DriveRecordFile.mimeType)
+        setMirror(mirrorEntry(key: item.key, file: made, data: bytes))
+        claims[item.key] = nil
+    }
+
+    // MARK: Claim
+
+    public func claim(key: String, name base: String, date: Date, fileExtension ext: String) async throws -> StoreClaim {
+        do {
+            if let entry = try await current(key), let stored = stored(entry.key) { return .existing(stored) }
+        } catch let error where Self.isOffline(error) || error as? DriveError == .signedOut {
+            // Offline: keep anyway. Names only need to be unique for the owner browsing Drive,
+            // and records and originals are found by key, so a clash found later is harmless.
+            Self.log.info("Claiming \(key, privacy: .public) offline")
+            if let stored = stored(key) { return .existing(stored) }
+            return .new(name: claims[key] ?? localName(base, ext: ext, key: key))
+        }
+        if let name = claims[key] { return .new(name: name) }
+        var name = base
+        var attempt = 1
+        while try await isTaken(name, ext: ext, key: key) {
+            attempt += 1
+            name = "\(base)-\(attempt)"
+        }
+        claims[key] = name
+        return .new(name: name)
+    }
+
+    static func isOffline(_ error: Error) -> Bool {
+        if error is URLError { return true }
+        if case DriveError.http(let status, let reason, _) = error { return DriveClient.isRetryable(status, reason: reason) }
+        return false
+    }
+
+    private func takenLocally(_ name: String, ext: String, key: String) -> Bool {
+        let fileName = ext.isEmpty ? name : "\(name).\(ext)"
+        if claims.contains(where: { $0.key != key && $0.value == name }) { return true }
+        if mirror.values.contains(where: { $0.key != key && $0.name == name }) { return true }
+        if state.originalFiles.values.contains(where: { $0.key != key && $0.fileName == fileName }) { return true }
+        return uploads.values.contains { $0.key != key && $0.fileName == fileName }
+    }
+
+    private func localName(_ base: String, ext: String, key: String) -> String {
+        var name = base
+        var attempt = 1
+        while takenLocally(name, ext: ext, key: key) {
+            attempt += 1
+            name = "\(base)-\(attempt)"
+        }
+        claims[key] = name
+        return name
+    }
+
+    /// Another frame has the name: a record by that name, or an original by that file name,
+    /// anywhere in the library (`Originals/` is flat across all days).
+    private func isTaken(_ name: String, ext: String, key: String) async throws -> Bool {
+        if takenLocally(name, ext: ext, key: key) { return true }
+        let fileName = ext.isEmpty ? name : "\(name).\(ext)"
+        let originals = try await client.list(DriveQuery().inParent(state.originals!).named(fileName).notTrashed())
+        if originals.contains(where: { $0.appProperties["key"] != key }) { return true }
+        let records = try await client.list(DriveQuery().inParent(state.records!).property("name", name).notTrashed())
+        return records.contains { $0.appProperties["key"] != key }
+    }
+
+    // MARK: Changes
+
+    public func changes() async throws -> StoreChanges {
+        do {
+            let out = try await fetchChanges()
+            lastSyncError = nil
+            if !uploads.isEmpty { startPump() }
+            return out
+        } catch let error as LibraryError {
+            throw error
+        } catch {
+            lastSyncError = error
+            Self.log.error("Drive unavailable: \(String(describing: error), privacy: .public)")
+            throw LibraryError.folderUnavailable
+        }
+    }
+
+    /// What one pass over the feed (or a first load) found.
+    private struct Pass {
+        var touched = Set<String>()
+        var removed = Set<String>()
+        /// Record files to download: file ID → (key, revision).
+        var fetch: [String: (key: String, revision: String?)] = [:]
+        /// Keys with more than one record file: key → the extra files.
+        var duplicates: [String: [DriveFile]] = [:]
+        /// Second copies of an original (the frame kept on two devices at once).
+        var extraOriginals = Set<String>()
+        var out = StoreChanges()
+    }
+
+    private func fetchChanges() async throws -> StoreChanges {
+        try await ensureFolders()
+        var pass = Pass()
+        if state.pageToken == nil {
+            // First use here: Drive's "now", then everything up to it.
+            let start = try await client.startPageToken()
+            if let token = try await loadSnapshot(&pass) {
+                state.pageToken = token
+            } else {
+                try await loadListing(&pass)
+                state.pageToken = start
+            }
+        }
+        var token = state.pageToken!
+        while true {
+            let page = try await client.changes(since: token)
+            for change in page.changes { apply(change, &pass) }
+            pass.out.looked += page.changes.count
+            if let next = page.nextPageToken {
+                token = next
+                continue
+            }
+            if let fresh = page.newStartPageToken { token = fresh }
+            break
+        }
+        try await fetchRecords(&pass)
+        try await settleDuplicates(&pass)
+        for id in pass.extraOriginals.sorted() {
+            try await client.trash(id)
+            pass.out.duplicateOriginalsRemoved += 1
+        }
+        state.pageToken = token
+
+        for key in pass.touched.sorted() {
+            if let stored = stored(key) { pass.out.changed.append(stored) }
+        }
+        pass.out.removed = pass.removed.filter { mirror[$0] == nil }.sorted()
+        return pass.out
+    }
+
+    private func apply(_ change: DriveChange, _ pass: inout Pass) {
+        guard let file = change.file, !change.removed, !file.trashed else {
+            forget(change.fileId, &pass)
+            return
+        }
+        let parents = Set(file.parents)
+        if let records = state.records, parents.contains(records) {
+            guard let key = file.appProperties["key"] else { return }
+            if let known = mirror[key], known.fileId != file.id {
+                pass.duplicates[key, default: []].removeAll { $0.id == file.id }
+                pass.duplicates[key, default: []].append(file)
+            } else if mirror[key]?.revision != file.headRevisionId || mirror[key] == nil {
+                pass.fetch[file.id] = (key, file.headRevisionId)
+            }
+            pass.touched.insert(key)
+            pass.removed.remove(key)
+        } else if let previews = state.previews, parents.contains(previews) {
+            guard let key = file.appProperties["key"] else { return }
+            state.previewFiles[key] = FileRef(id: file.id, revision: file.headRevisionId)
+            pass.touched.insert(key)
+        } else if let originals = state.originals, parents.contains(originals) {
+            noteOriginal(file, &pass)
+        }
+    }
+
+    /// An original in `Originals/`. A second one for the same key and name with the same size
+    /// (both devices uploaded the frame before either saw the other's) is trashed: the one
+    /// with the higher ID, so every device keeps the same one.
+    private func noteOriginal(_ file: DriveFile, _ pass: inout Pass) {
+        guard let key = file.appProperties["key"] else { return }
+        let slot = Self.slot(key, file.name)
+        let ref = OriginalRef(id: file.id, key: key, fileName: file.name, size: file.size ?? 0)
+        if let known = state.originalFiles[slot], known.id != ref.id, known.size == ref.size {
+            let (keep, extra) = known.id < ref.id ? (known, ref) : (ref, known)
+            state.originalFiles[slot] = keep
+            pass.extraOriginals.insert(extra.id)
+        } else {
+            state.originalFiles[slot] = ref
+        }
+    }
+
+    /// A file gone from the library (trashed, deleted, or no longer visible).
+    private func forget(_ fileId: String, _ pass: inout Pass) {
+        if let entry = mirror.values.first(where: { $0.fileId == fileId }) {
+            dropMirror(entry.key)
+            if var others = pass.duplicates[entry.key], !others.isEmpty {
+                // Another device merged the keeper's files into one and trashed this one.
+                let next = others.removeFirst()
+                pass.duplicates[entry.key] = others
+                pass.fetch[next.id] = (entry.key, next.headRevisionId)
+            } else {
+                pass.touched.remove(entry.key)
+                pass.removed.insert(entry.key)
+            }
+        }
+        if let pending = pass.fetch.removeValue(forKey: fileId), mirror[pending.key] == nil {
+            pass.touched.remove(pending.key)
+            pass.removed.insert(pending.key)
+        }
+        for (key, files) in pass.duplicates where files.contains(where: { $0.id == fileId }) {
+            pass.duplicates[key] = files.filter { $0.id != fileId }
+        }
+        if let (key, _) = state.previewFiles.first(where: { $0.value.id == fileId }) {
+            state.previewFiles[key] = nil
+            if mirror[key] != nil { pass.touched.insert(key) }
+        }
+        for (slot, ref) in state.originalFiles where ref.id == fileId { state.originalFiles[slot] = nil }
+    }
+
+    private func fetchRecords(_ pass: inout Pass) async throws {
+        for (fileId, wanted) in pass.fetch.sorted(by: { $0.key < $1.key }) {
+            let data: Data
+            do {
+                data = try await client.download(fileId)
+            } catch DriveError.notFound {
+                if mirror[wanted.key] == nil { pass.touched.remove(wanted.key); pass.removed.insert(wanted.key) }
+                continue
+            }
+            pass.out.recordsRead += 1
+            if let known = mirror[wanted.key], known.fileId != fileId {
+                // Found as another file of a key already known: a duplicate.
+                pass.duplicates[wanted.key, default: []].append(DriveFile(id: fileId, name: "", headRevisionId: wanted.revision))
+                continue
+            }
+            let file = DriveFile(id: fileId, name: "", headRevisionId: wanted.revision)
+            setMirror(mirrorEntry(key: wanted.key, file: file, data: data))
+        }
+    }
+
+    /// Two record files for one keeper (two devices kept the same frame before either saw the
+    /// other's, or Drive's search hadn't caught up): merged into the one with the lowest ID, by
+    /// the library's rules, and the others trashed. Every device picks the same one.
+    private func settleDuplicates(_ pass: inout Pass) async throws {
+        for (key, extras) in pass.duplicates where !extras.isEmpty {
+            guard let known = mirror[key] else { continue }
+            var files: [(id: String, file: DriveRecordFile)] = []
+            if let file = try? DriveRecordFile(data: known.file) { files.append((known.fileId, file)) }
+            for extra in extras {
+                guard let data = try? await client.download(extra.id), let file = try? DriveRecordFile(data: data) else { continue }
+                pass.out.recordsRead += 1
+                files.append((extra.id, file))
+            }
+            guard files.count > 1 else { continue }
+            files.sort { $0.id < $1.id }
+            let keep = files[0].id
+            let merged = DriveRecordFile.merged(files.map(\.file))
+            let bytes = try merged.encoded()
+            let updated = try await client.update(keep, data: bytes, mimeType: DriveRecordFile.mimeType)
+            setMirror(mirrorEntry(key: key, file: updated, data: bytes))
+            for other in files.dropFirst() {
+                try await client.trash(other.id)
+                pass.out.conflictsResolved += 1
+            }
+            pass.touched.insert(key)
+        }
+    }
+
+    /// Lists the whole library (a first sync with no snapshot).
+    private func loadListing(_ pass: inout Pass) async throws {
+        let records = try await client.list(DriveQuery().inParent(state.records!).notTrashed())
+        var seen = Set<String>()
+        for file in records.sorted(by: { $0.id < $1.id }) {
+            guard let key = file.appProperties["key"] else { continue }
+            pass.out.looked += 1
+            pass.touched.insert(key)
+            if seen.contains(key) {
+                pass.duplicates[key, default: []].append(file)
+                continue
+            }
+            seen.insert(key)
+            if let known = mirror[key], known.fileId == file.id, known.revision == file.headRevisionId { continue }
+            setMirror(mirrorEntry(key: key, file: file, data: try await client.download(file.id)))
+            pass.out.recordsRead += 1
+        }
+        for key in mirror.keys where !seen.contains(key) {
+            dropMirror(key)
+            pass.removed.insert(key)
+        }
+        state.previewFiles = [:]
+        for file in try await client.list(DriveQuery().inParent(state.previews!).notTrashed()) {
+            if let key = file.appProperties["key"] { state.previewFiles[key] = FileRef(id: file.id, revision: file.headRevisionId) }
+        }
+        state.originalFiles = [:]
+        for file in try await client.list(DriveQuery().inParent(state.originals!).notTrashed()) { noteOriginal(file, &pass) }
+    }
+
+    // MARK: Snapshot
+
+    /// Loads `snapshot.json` if there is one; returns the page token it was made at.
+    private func loadSnapshot(_ pass: inout Pass) async throws -> String? {
+        let query = DriveQuery().inParent(state.library!).named(Self.snapshotName).notTrashed()
+        guard let file = try await client.list(query).min(by: { $0.id < $1.id }) else { return nil }
+        let data = try await client.download(file.id)
+        guard let snapshot = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (snapshot["format"] as? NSNumber)?.intValue == 1,
+              let token = snapshot["pageToken"] as? String else {
+            Self.log.error("snapshot.json unreadable or from a newer app; listing instead")
+            return nil
+        }
+        state.snapshot = file.id
+        var seen = Set<String>()
+        for record in snapshot["records"] as? [[String: Any]] ?? [] {
+            guard let key = record["key"] as? String, let fileId = record["fileId"] as? String,
+                  let object = record["file"] as? [String: Any],
+                  let bytes = try? DriveRecordFile(object: object).encoded() else { continue }
+            seen.insert(key)
+            pass.touched.insert(key)
+            pass.out.looked += 1
+            setMirror(MirrorEntry(key: key, fileId: fileId, revision: record["revision"] as? String,
+                                  name: record["name"] as? String, file: bytes))
+        }
+        for key in mirror.keys where !seen.contains(key) {
+            dropMirror(key)
+            pass.removed.insert(key)
+        }
+        state.previewFiles = [:]
+        for preview in snapshot["previews"] as? [[String: Any]] ?? [] {
+            guard let key = preview["key"] as? String, let id = preview["fileId"] as? String else { continue }
+            state.previewFiles[key] = FileRef(id: id, revision: preview["revision"] as? String)
+        }
+        state.originalFiles = [:]
+        for original in snapshot["originals"] as? [[String: Any]] ?? [] {
+            guard let key = original["key"] as? String, let id = original["fileId"] as? String,
+                  let name = original["fileName"] as? String else { continue }
+            let size = (original["size"] as? NSNumber)?.int64Value ?? 0
+            state.originalFiles[Self.slot(key, name)] = OriginalRef(id: id, key: key, fileName: name, size: size)
+        }
+        return token
+    }
+
+    /// Writes `snapshot.json`: every record file, preview and original this device knows, and
+    /// the page token they're current to, for a new device to start from. Call it after a
+    /// `changes()` (a reconcile), when the device has been quiet for a while, or after a bulk
+    /// job. Returns how many keepers it holds.
+    @discardableResult
+    public func writeSnapshot() async throws -> Int {
+        guard let token = state.pageToken else { throw DriveError.notSynced }
+        try await ensureFolders()
+        var records: [[String: Any]] = []
+        for entry in mirror.values.sorted(by: { $0.key < $1.key }) {
+            guard let file = try? DriveRecordFile(data: entry.file) else { continue }
+            var record: [String: Any] = ["key": entry.key, "fileId": entry.fileId, "file": file.raw]
+            if let revision = entry.revision { record["revision"] = revision }
+            if let name = entry.name { record["name"] = name }
+            records.append(record)
+        }
+        let previews: [[String: Any]] = state.previewFiles.sorted { $0.key < $1.key }.map {
+            var p: [String: Any] = ["key": $0.key, "fileId": $0.value.id]
+            if let revision = $0.value.revision { p["revision"] = revision }
+            return p
+        }
+        let originals: [[String: Any]] = state.originalFiles.values.sorted { ($0.key, $0.fileName) < ($1.key, $1.fileName) }.map {
+            ["key": $0.key, "fileName": $0.fileName, "fileId": $0.id, "size": $0.size]
+        }
+        let snapshot: [String: Any] = ["format": 1, "pageToken": token, "made": LibraryCoding.string(from: Date()),
+                                       "records": records, "previews": previews, "originals": originals]
+        let data = try JSONSerialization.data(withJSONObject: snapshot, options: [.sortedKeys, .withoutEscapingSlashes])
+        var id = state.snapshot
+        if id == nil {
+            let query = DriveQuery().inParent(state.library!).named(Self.snapshotName).notTrashed()
+            id = try await client.list(query).min(by: { $0.id < $1.id })?.id
+        }
+        if let existing = id {
+            do {
+                _ = try await client.update(existing, data: data, mimeType: "application/json")
+                state.snapshot = existing
+                return records.count
+            } catch DriveError.notFound {}
+        }
+        let made = try await client.create(Self.snapshotName, parent: state.library!, appProperties: ["keepers": "snapshot"],
+                                           data: data, mimeType: "application/json")
+        state.snapshot = made.id
+        return records.count
+    }
+
+    // MARK: Previews
+
+    public func putPreview(_ data: Data, of item: KeeperItem) async throws {
+        try await ensureFolders()
+        var id = state.previewFiles[item.key]?.id
+        if id == nil {
+            id = try await client.list(DriveQuery().inParent(state.previews!).property("key", item.key).notTrashed())
+                .min(by: { $0.id < $1.id })?.id
+        }
+        if let id {
+            do {
+                let updated = try await client.update(id, data: data, mimeType: "image/heic")
+                state.previewFiles[item.key] = FileRef(id: updated.id, revision: updated.headRevisionId)
+                return
+            } catch DriveError.notFound {}
+        }
+        let made = try await client.create("\(item.name).heic", parent: state.previews!, appProperties: ["key": item.key],
+                                           data: data, mimeType: "image/heic")
+        state.previewFiles[item.key] = FileRef(id: made.id, revision: made.headRevisionId)
+    }
+
+    /// The keeper's shared preview (`preview.heic`, the main variant's), if it has one.
+    public func downloadPreview(of item: KeeperItem) async throws -> Data? {
+        try await ensureFolders()
+        var id = state.previewFiles[item.key]?.id
+        if id == nil {
+            id = try await client.list(DriveQuery().inParent(state.previews!).property("key", item.key).notTrashed())
+                .min(by: { $0.id < $1.id })?.id
+        }
+        guard let id else { return nil }
+        do { return try await client.download(id) } catch DriveError.notFound { return nil }
+    }
+
+    // MARK: Removing
+
+    public func remove(_ item: KeeperItem) async throws {
+        try await ensureFolders()
+        let key = item.key
+        var ids = Set<String>()
+        if let entry = mirror[key] { ids.insert(entry.fileId) }
+        for folder in [state.records!, state.previews!, state.originals!] {
+            for file in try await client.list(DriveQuery().inParent(folder).property("key", key).notTrashed()) { ids.insert(file.id) }
+        }
+        if let preview = state.previewFiles[key] { ids.insert(preview.id) }
+        for ref in state.originalFiles.values where ref.key == key { ids.insert(ref.id) }
+        // Trashed rather than deleted: the owner can restore from Drive's trash, and every
+        // device sees it as a change.
+        for id in ids.sorted() { try await client.trash(id) }
+        dropMirror(key)
+        state.previewFiles[key] = nil
+        for (slot, ref) in state.originalFiles where ref.key == key { state.originalFiles[slot] = nil }
+        for (id, upload) in uploads where upload.key == key { uploads[id] = nil }
+        saveUploads()
+        claims[key] = nil
+        try? FileManager.default.removeItem(at: cachedOriginalURL(key, "x").deletingLastPathComponent())
+    }
+
+    // MARK: Originals
+
+    public func originalState(named fileName: String, of item: KeeperItem) async -> OriginalState {
+        let slot = Self.slot(item.key, fileName)
+        guard let ref = state.originalFiles[slot] else { return .absent }
+        let downloaded = FileManager.default.fileExists(atPath: cachedOriginalURL(item.key, fileName).path)
+        return OriginalState(exists: true, size: ref.size, isDownloaded: downloaded, isStored: true)
+    }
+
+    /// The downloaded copy, if this device has one; nil means `downloadOriginal` first.
+    public func originalURL(named fileName: String, of item: KeeperItem) async -> URL? {
+        let url = cachedOriginalURL(item.key, fileName)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    /// Downloads an original into the cache, in ranged requests, reporting progress (0…1). A
+    /// download cut short continues from what arrived.
+    public func downloadOriginal(named fileName: String, of item: KeeperItem,
+                                 progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> URL {
+        let destination = cachedOriginalURL(item.key, fileName)
+        let fm = FileManager.default
+        if fm.fileExists(atPath: destination.path) { return destination }
+        try await ensureFolders()
+        var ref = state.originalFiles[Self.slot(item.key, fileName)]
+        if ref == nil, let file = try await findOriginal(key: item.key, fileName: fileName) {
+            ref = OriginalRef(id: file.id, key: item.key, fileName: fileName, size: file.size ?? 0)
+            state.originalFiles[Self.slot(item.key, fileName)] = ref
+        }
+        guard let ref else { throw DriveError.notFound }
+        let partial = destination.appendingPathExtension("part")
+        try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if !fm.fileExists(atPath: partial.path) { fm.createFile(atPath: partial.path, contents: nil) }
+        let handle = try FileHandle(forWritingTo: partial)
+        defer { try? handle.close() }
+        var offset = Int64(try handle.seekToEnd())
+        if offset > ref.size {
+            try handle.truncate(atOffset: 0)
+            offset = 0
+        }
+        progress(ref.size > 0 ? Double(offset) / Double(ref.size) : 0)
+        while offset < ref.size {
+            try Task.checkCancellation()
+            let end = min(offset + Int64(options.downloadChunkSize), ref.size)
+            let data = try await client.download(ref.id, range: offset..<end)
+            guard !data.isEmpty else { throw DriveError.malformed("empty download range") }
+            try handle.write(contentsOf: data)
+            offset += Int64(data.count)
+            progress(Double(offset) / Double(ref.size))
+        }
+        try handle.close()
+        try fm.moveItem(at: partial, to: destination)
+        return destination
+    }
+
+    private func findOriginal(key: String, fileName: String) async throws -> DriveFile? {
+        try await client.list(DriveQuery().inParent(state.originals!).property("key", key).named(fileName).notTrashed())
+            .min { $0.id < $1.id }
+    }
+
+    /// Queues the original for upload and returns; it goes up in the foreground, one at a
+    /// time, and `originalState` says stored once Google has all of it. An original already
+    /// in `Originals/` with the same size (the frame kept on another device) isn't sent again.
+    public func putOriginal(_ file: URL, named fileName: String, of item: KeeperItem) async throws {
+        let slot = Self.slot(item.key, fileName)
+        guard let size = ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value else {
+            throw DriveError.sourceMissing
+        }
+        if let ref = state.originalFiles[slot], ref.size == size { return }
+        if var pending = uploads[slot] {
+            pending.sourcePath = Self.storedPath(file)
+            uploads[slot] = pending
+        } else {
+            try await ensureFolders()
+            if let existing = try await findOriginal(key: item.key, fileName: fileName), existing.size == size {
+                state.originalFiles[slot] = OriginalRef(id: existing.id, key: item.key, fileName: fileName, size: size)
+                return
+            }
+            uploads[slot] = PendingUpload(id: slot, key: item.key, fileName: fileName, size: size,
+                                          sourcePath: Self.storedPath(file), sessionURI: nil, confirmed: 0, started: Date())
+        }
+        saveUploads()
+        startPump()
+    }
+
+    /// Uploads not finished yet, oldest first, with what Google has confirmed of each.
+    public func pendingUploads() -> [PendingUpload] {
+        uploads.values.sorted { ($0.started, $0.id) < ($1.started, $1.id) }
+    }
+
+    /// Waits until the foreground uploads have finished or stopped on an error.
+    public func waitForUploads() async {
+        while let pump { await pump.value }
+    }
+
+    /// Stops foreground uploads (the app is leaving the foreground), asks Google how much of
+    /// each arrived, and returns them, for `backgroundTransfer(for:)` to hand over.
+    @discardableResult
+    public func suspendUploads() async -> [PendingUpload] {
+        uploadsPaused = true
+        pump?.cancel()
+        await waitForUploads()
+        for id in uploads.keys.sorted() {
+            guard let pending = uploads[id], let session = pending.sessionURI,
+                  let status = try? await client.uploadStatus(session, size: pending.size) else { continue }
+            await take(status, for: id)
+        }
+        saveUploads()
+        return pendingUploads()
+    }
+
+    /// Foreground uploads again (back in the foreground, or a background transfer finished):
+    /// each asks Google what arrived and sends the rest.
+    public func resumeUploads() {
+        uploadsPaused = false
+        startPump()
+    }
+
+    /// For handing an upload to a background `URLSession`: a request sending the rest of the
+    /// file from what Google has, and a file holding just those bytes (background uploads must
+    /// come from a file). Nil when Google turns out to have it all already. When the transfer
+    /// ends, call `resumeUploads()`: it asks Google and finishes or continues.
+    public func backgroundTransfer(for id: String) async throws -> (request: URLRequest, body: URL)? {
+        guard var pending = uploads[id] else { return nil }
+        if pending.sessionURI == nil {
+            try await ensureFolders()
+            pending.sessionURI = try await client.startUpload(pending.fileName, parent: state.originals!,
+                                                              appProperties: ["key": pending.key], size: pending.size)
+            pending.confirmed = 0
+            uploads[id] = pending
+            saveUploads()
+        } else {
+            await take(try await client.uploadStatus(pending.sessionURI!, size: pending.size), for: id)
+            guard let updated = uploads[id] else { return nil }
+            pending = updated
+            guard pending.sessionURI != nil else { return try await backgroundTransfer(for: id) }
+        }
+        let body = cacheDirectory.appendingPathComponent("Uploads").appendingPathComponent("\(LibraryCoding.digest(id)).part")
+        try FileManager.default.createDirectory(at: body.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let handle = try FileHandle(forReadingFrom: pending.source)
+        defer { try? handle.close() }
+        try handle.seek(toOffset: UInt64(pending.confirmed))
+        try (handle.readToEnd() ?? Data()).write(to: body, options: .atomic)
+        return (client.uploadRequest(pending.sessionURI!, offset: pending.confirmed, size: pending.size), body)
+    }
+
+    private func startPump() {
+        guard pump == nil, !uploadsPaused, !uploads.isEmpty else { return }
+        pump = Task { await self.runUploads() }
+    }
+
+    private func runUploads() async {
+        var tried = Set<String>()
+        while !uploadsPaused, !Task.isCancelled,
+              let next = pendingUploads().first(where: { !tried.contains($0.id) }) {
+            tried.insert(next.id)
+            do {
+                try await upload(next.id)
+                lastUploadError = nil
+            } catch is CancellationError {
+                break
+            } catch let error as URLError where error.code == .cancelled {
+                break
+            } catch {
+                lastUploadError = error
+                Self.log.error("Upload of \(next.id, privacy: .public) stopped: \(String(describing: error), privacy: .public)")
+            }
+        }
+        pump = nil
+    }
+
+    /// Takes what Google said about an upload: the confirmed offset, the finished file, or an
+    /// expired session.
+    private func take(_ status: DriveUploadStatus, for id: String) async {
+        guard var pending = uploads[id] else { return }
+        switch status {
+        case .incomplete(let confirmed):
+            pending.confirmed = confirmed
+            uploads[id] = pending
+        case .complete(let file):
+            finish(pending, file: file)
+        case .expired:
+            pending.sessionURI = nil
+            pending.confirmed = 0
+            uploads[id] = pending
+        }
+        saveUploads()
+    }
+
+    private func finish(_ pending: PendingUpload, file: DriveFile) {
+        uploads[pending.id] = nil
+        saveUploads()
+        state.originalFiles[pending.id] = OriginalRef(id: file.id, key: pending.key, fileName: pending.fileName,
+                                                      size: file.size ?? pending.size)
+        // Keep a copy here, as if downloaded (a clone on APFS, so no extra space).
+        let cached = cachedOriginalURL(pending.key, pending.fileName)
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: cached.path) {
+            try? fm.createDirectory(at: cached.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? fm.copyItem(at: pending.source, to: cached)
+        }
+    }
+
+    /// Sends one original: asks Google what it has when resuming, then the rest in chunks,
+    /// saving the confirmed offset after each.
+    private func upload(_ id: String) async throws {
+        guard let first = uploads[id] else { return }
+        guard FileManager.default.fileExists(atPath: first.source.path) else {
+            // Staged copy gone (the keeper was deleted, or kept from another device).
+            uploads[id] = nil
+            saveUploads()
+            throw DriveError.sourceMissing
+        }
+        try await ensureFolders()
+        var askFirst = first.sessionURI != nil
+        var failures = 0
+        while true {
+            try Task.checkCancellation()
+            guard let pending = uploads[id] else { return }   // removed meanwhile
+            guard let session = pending.sessionURI else {
+                var started = pending
+                started.sessionURI = try await client.startUpload(pending.fileName, parent: state.originals!,
+                                                                  appProperties: ["key": pending.key], size: pending.size)
+                started.confirmed = 0
+                uploads[id] = started
+                saveUploads()
+                askFirst = false
+                continue
+            }
+            let status: DriveUploadStatus
+            do {
+                if askFirst || pending.confirmed >= pending.size {
+                    status = try await client.uploadStatus(session, size: pending.size)
+                } else {
+                    let count = Int(min(Int64(options.uploadChunkSize), pending.size - pending.confirmed))
+                    let chunk = try Self.read(pending.source, offset: pending.confirmed, count: count)
+                    status = try await client.uploadChunk(session, data: chunk, offset: pending.confirmed, size: pending.size)
+                }
+            } catch let error where Self.isOffline(error) {
+                failures += 1
+                guard failures < client.retry.maxAttempts else { throw error }
+                try await client.retry.sleep(client.retry.delay(after: failures))
+                askFirst = true
+                continue
+            }
+            let asked = askFirst
+            askFirst = false
+            if case .incomplete(let confirmed) = status {
+                if confirmed > pending.confirmed {
+                    failures = 0
+                } else if !asked {
+                    // A chunk went and Google has no more than before.
+                    failures += 1
+                    guard failures < client.retry.maxAttempts else {
+                        throw DriveError.http(status: 308, reason: "noProgress", message: "upload made no progress")
+                    }
+                    askFirst = true
+                }
+            }
+            if case .complete(let file) = status, uploads[id] == nil {
+                // Deleted while the last chunk was on its way.
+                try? await client.trash(file.id)
+                return
+            }
+            await take(status, for: id)
+            if uploads[id] == nil { return }
+        }
+    }
+
+    static func read(_ url: URL, offset: Int64, count: Int) throws -> Data {
+        guard let handle = FileHandle(forReadingAtPath: url.path) else { throw DriveError.sourceMissing }
+        defer { try? handle.close() }
+        try handle.seek(toOffset: UInt64(offset))
+        return try handle.read(upToCount: count) ?? Data()
+    }
+
+    // MARK: For tests and the app
+
+    /// The page token this device has synced to (nil before the first sync).
+    public var pageToken: String? { state.pageToken }
+
+    /// Storage used and the limit, for "store is full" handling.
+    public func storageQuota() async throws -> (used: Int64, limit: Int64?) {
+        try await client.storageQuota()
+    }
+}
