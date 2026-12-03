@@ -1,5 +1,6 @@
 import CoreImage
 import Foundation
+import ImageIO
 
 /// The Keepers library as the Library screens list it, on the iPhone and the Mac: every keeper
 /// with its variants and their local previews, grouped into days (newest first) and moments.
@@ -116,6 +117,19 @@ public struct LibraryListing: Sendable {
                        subtitle: [count, DayGrouping.timeSpan(day.items.compactMap { fields($0).date })].compactMap { $0 }
                            .joined(separator: " · "))
         }
+    }
+}
+
+extension LibraryListing {
+    /// Width over height of an image file, read from its header (no decode), with its EXIF
+    /// orientation applied. Nil when the file isn't there yet.
+    public static func aspect(of url: URL) -> Double? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              var w = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
+              var h = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue, w > 0, h > 0 else { return nil }
+        if let o = (props[kCGImagePropertyOrientation] as? NSNumber)?.intValue, o >= 5 { swap(&w, &h) }
+        return w / h
     }
 }
 

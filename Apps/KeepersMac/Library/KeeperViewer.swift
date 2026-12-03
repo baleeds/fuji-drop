@@ -2,9 +2,10 @@ import AppKit
 import FujiDropKit
 import SwiftUI
 
-/// One keeper, large (docs/DESKTOP-PLAN.md › Library): ← → page through its day, Esc goes back
-/// to the grid. Below: its variants (click to show; rename, make main, delete), then a line with
-/// the original's status and the camera's settings.
+/// One keeper, large (docs/DESKTOP-PLAN.md › Library): ← → page through everything the
+/// sidebar shows (All Keepers: every keeper), Esc goes back to the grid. Below: the film strip
+/// (moments, and the shown keeper's variants), then a line with the date, the camera's settings
+/// and the original's status.
 struct KeeperViewer: View {
     @ObservedObject var model: MacLibraryModel
     let keeper: LibraryListing.Keeper
@@ -30,14 +31,19 @@ struct KeeperViewer: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // The window's own background, not black: black ran under the translucent sidebar.
             ZStack {
-                Color.black
                 PreviewImage(entry: shown, pixels: 1920, contentMode: .fit)
-                    .background(Color.black)
+                    .padding(8)
+                    .contextMenu { if let shown { menu(shown) } }
                 pagingButtons
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            VariantStrip(keeper: keeper, shown: shown?.id, select: { model.openVariant = $0 }, menu: menu)
+            Divider()
+            let strip = model.stripMoments
+            FilmStrip(moments: strip.moments, dayStarts: strip.dayStarts, keepers: model.listing.keepers,
+                      current: keeper.id, currentVariant: shown?.id,
+                      selectKeeper: { model.openKeeper($0) }, selectVariant: { model.openVariant = $0 }, menu: menu)
             Divider()
             infoLine
         }
@@ -96,7 +102,7 @@ struct KeeperViewer: View {
                 .disabled(i >= order.count - 1)
         }
         .buttonStyle(.plain)
-        .foregroundStyle(.white.opacity(0.7))
+        .foregroundStyle(.secondary)
         .padding(.horizontal, 16)
     }
 
@@ -114,8 +120,11 @@ struct KeeperViewer: View {
 
     private var infoLine: some View {
         HStack(spacing: 14) {
-            Text(keeper.name).fontWeight(.semibold)
             if let date = keeper.date { Text(date.formatted(date: .abbreviated, time: .shortened)) }
+            if keeper.variants.count == 1, let shown {
+                Text(shown.name + (shown.state == .exported ? " ✓" : shown.state == .changedSinceExport ? " ●" : ""))
+                    .contextMenu { menu(shown) }
+            }
             if let camera = keeper.camera.map(Self.cameraLine), !camera.isEmpty { Text(camera) }
             Spacer()
             originalStatus
@@ -166,47 +175,120 @@ struct KeeperViewer: View {
     }
 }
 
-/// The keeper's variants, oldest first: the one shown is outlined, the main one starred, each
-/// with its export dot.
-private struct VariantStrip<Menu: View>: View {
-    let keeper: LibraryListing.Keeper
-    let shown: UUID?
-    let select: (UUID) -> Void
+/// The keepers the viewer pages through, in one strip moment by moment (a small gap between
+/// moments, a wider one between days), kept centred on the one shown, like the iPhone's day
+/// strip. The keeper shown opens into its variants when it has several: click one to show it,
+/// right-click to rename, make main or delete. Other keepers with variants carry a stack count.
+private struct FilmStrip<Menu: View>: View {
+    let moments: [[String]]
+    let dayStarts: Set<String>
+    let keepers: [String: LibraryListing.Keeper]
+    let current: String
+    let currentVariant: UUID?
+    let selectKeeper: (String) -> Void
+    let selectVariant: (UUID) -> Void
     @ViewBuilder let menu: (LibraryListing.VariantEntry) -> Menu
 
+    private static var cell: CGFloat { 64 }
+    /// One height whether or not the keeper shown opens into its variants (thumbnail, name),
+    /// so the photo above doesn't resize while paging.
+    private static var height: CGFloat { 104 }
+
     var body: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 10) {
-                ForEach(keeper.variants) { variant in
-                    VStack(spacing: 4) {
-                        PreviewImage(entry: variant, pixels: 240)
-                            .frame(width: 96, height: 64)
-                            .clipShape(RoundedRectangle(cornerRadius: 4))
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 5)
-                                    .strokeBorder(variant.id == shown ? Color.accentColor : .clear, lineWidth: 2)
-                                    .padding(-2)
-                            }
-                        HStack(spacing: 3) {
-                            if variant.isMain { Image(systemName: "star.fill").font(.caption2).help("Main variant") }
-                            Text(variant.name).lineLimit(1)
-                            switch variant.state {
-                            case .exported: Text("✓").help("Exported")
-                            case .changedSinceExport: Text("●").foregroundStyle(.orange).help("Changed since export")
-                            case .never: EmptyView()
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .center, spacing: 0) {
+                    ForEach(moments, id: \.first) { moment in
+                        HStack(alignment: .center, spacing: 3) {
+                            ForEach(moment, id: \.self) { id in
+                                let variants = keepers[id]?.variants ?? []
+                                Group {
+                                    if id == current, variants.count > 1 {
+                                        variantGroup(variants)
+                                    } else {
+                                        frame(id, variants: variants.count)
+                                    }
+                                }
+                                .id(id)
                             }
                         }
-                        .font(.caption)
-                        .frame(maxWidth: 110)
+                        .padding(.leading, moment.first.map { dayStarts.contains($0) } == true ? 28 : 12)
                     }
-                    .contentShape(Rectangle())
-                    .onTapGesture { select(variant.id) }
-                    .contextMenu { menu(variant) }
+                }
+                .padding(.trailing, 12)
+            }
+            .scrollIndicators(.never)
+            .frame(height: Self.height)
+            .onAppear { proxy.scrollTo(current, anchor: .center) }
+            .onChange(of: current) { withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo(current, anchor: .center) } }
+        }
+    }
+
+    private func frame(_ id: String, variants: Int) -> some View {
+        let keeper = keepers[id]
+        return PreviewImage(entry: keeper?.main, pixels: 256)
+            .frame(width: Self.cell, height: Self.cell)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay {
+                if id == current { RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 2.5) }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if variants > 1 {
+                    HStack(spacing: 2) {
+                        Image(systemName: "square.stack.fill")
+                        Text("\(variants)")
+                    }
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 3).padding(.vertical, 1)
+                    .background(.black.opacity(0.6), in: Capsule())
+                    .padding(3)
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .overlay(alignment: .bottomLeading) {
+                if keeper?.originalStatus == .missing {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption2).foregroundStyle(.yellow)
+                        .shadow(color: .black.opacity(0.6), radius: 2)
+                        .padding(3)
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { selectKeeper(id) }
+            .help([keeper?.name, keeper?.date?.formatted(date: .omitted, time: .shortened)].compactMap { $0 }.joined(separator: " · "))
+    }
+
+    private func variantGroup(_ variants: [LibraryListing.VariantEntry]) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            ForEach(variants) { v in
+                VStack(spacing: 3) {
+                    PreviewImage(entry: v, pixels: 256)
+                        .frame(width: Self.cell, height: Self.cell)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                        .overlay {
+                            if v.id == currentVariant {
+                                RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 2.5)
+                            }
+                        }
+                    HStack(spacing: 2) {
+                        if v.isMain { Image(systemName: "star.fill").font(.system(size: 7)) }
+                        Text(v.name).lineLimit(1)
+                        switch v.state {
+                        case .exported: Text("✓")
+                        case .changedSinceExport: Text("●").foregroundStyle(.orange)
+                        case .never: EmptyView()
+                        }
+                    }
+                    .font(.system(size: 10))
+                    .foregroundStyle(v.id == currentVariant ? .primary : .secondary)
+                    .frame(maxWidth: Self.cell)
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { selectVariant(v.id) }
+                .contextMenu { menu(v) }
+            }
         }
-        .scrollIndicators(.never)
+        .padding(4)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
     }
 }

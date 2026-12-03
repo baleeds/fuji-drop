@@ -36,6 +36,8 @@ final class MacLibraryModel: ObservableObject {
     }
 
     @Published private(set) var listing = LibraryListing()
+    /// Each preview's width over height, by `previewVersion` (read from the file's header).
+    @Published private(set) var aspects: [String: Double] = [:]
     @Published private(set) var years: [Year] = []
     @Published private(set) var loaded = false
     @Published var scope: Scope = .all
@@ -65,9 +67,19 @@ final class MacLibraryModel: ObservableObject {
             years = []
             return
         }
+        let known = aspects
         loading = Task {
             let listing = await LibraryListing.load(library)
+            // Shapes of previews not measured yet, read off the main thread.
+            let missing = listing.keepers.values.flatMap(\.variants).filter { known[$0.previewVersion] == nil }
+                .map { ($0.previewVersion, $0.previewURL) }
+            let measured = await Task.detached(priority: .userInitiated) {
+                missing.reduce(into: [String: Double]()) { out, item in
+                    if let a = LibraryListing.aspect(of: item.1) { out[item.0] = a }
+                }
+            }.value
             guard !Task.isCancelled, session.library === library else { return }
+            if !measured.isEmpty { aspects.merge(measured) { $1 } }
             self.listing = listing
             years = Self.years(listing.days)
             loaded = true
@@ -118,6 +130,11 @@ final class MacLibraryModel: ObservableObject {
         }
     }
 
+    /// A keeper's main picture's width over height (3:2 until its preview is here).
+    func aspect(of key: String) -> Double {
+        listing.keepers[key]?.main.flatMap { aspects[$0.previewVersion] } ?? 1.5
+    }
+
     // MARK: Moments and paging
 
     /// The moment a keeper belongs to.
@@ -131,10 +148,14 @@ final class MacLibraryModel: ObservableObject {
         shownDays.flatMap(\.moments).filter { selection.contains($0.first ?? "") }.flatMap { $0 }
     }
 
-    /// Every keeper the viewer pages through: the open keeper's day, moment after moment.
-    var pageOrder: [String] {
-        guard let open, let day = listing.days.first(where: { $0.moments.contains { $0.contains(open) } }) else { return [] }
-        return day.moments.flatMap { $0 }
+    /// What the viewer pages through and its film strip shows: everything the sidebar's choice
+    /// covers (All Keepers: every keeper), moment by moment, newest day first.
+    var pageOrder: [String] { shownDays.flatMap(\.moments).flatMap { $0 } }
+
+    /// The film strip's moments, and the first keeper of each day (a wider gap before it).
+    var stripMoments: (moments: [[String]], dayStarts: Set<String>) {
+        let days = shownDays
+        return (days.flatMap(\.moments), Set(days.compactMap { $0.moments.first?.first }))
     }
 
     func openKeeper(_ key: String) {
