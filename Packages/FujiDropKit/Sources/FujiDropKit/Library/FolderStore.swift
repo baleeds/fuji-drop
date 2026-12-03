@@ -181,6 +181,22 @@ public actor FolderStore: LibraryStore {
         noteDate(LibraryFolder.previewFileName, key: item.key, url: url)
     }
 
+    /// `<name>.keepers/preview-<variant>.heic`, with its version in `preview-<variant>.version`.
+    public func putVariantPreview(_ data: Data, variant: UUID, version: String, of item: KeeperItem) throws {
+        let location = ensureIndexed(item)
+        try folder.fileSystem.write(data, to: folder.url("\(location)/preview-\(variant.uuidString).heic"))
+        try folder.fileSystem.write(Data(version.utf8), to: folder.url("\(location)/preview-\(variant.uuidString).version"))
+    }
+
+    public func readVariantPreview(variant: UUID, version: String, of item: KeeperItem) throws -> Data? {
+        let location = location(of: item)
+        let versionURL = folder.url("\(location)/preview-\(variant.uuidString).version")
+        let url = folder.url("\(location)/preview-\(variant.uuidString).heic")
+        guard folder.fileSystem.exists(versionURL), folder.fileSystem.exists(url),
+              String(decoding: try folder.fileSystem.read(versionURL), as: UTF8.self) == version else { return nil }
+        return try folder.fileSystem.read(url)
+    }
+
     public func readPreview(of item: KeeperItem) throws -> Data? {
         let url = folder.url("\(location(of: item))/\(LibraryFolder.previewFileName)")
         guard folder.fileSystem.exists(url) else { return nil }

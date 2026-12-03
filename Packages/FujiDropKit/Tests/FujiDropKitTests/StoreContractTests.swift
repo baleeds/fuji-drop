@@ -144,6 +144,25 @@ final class StoreContractTests: XCTestCase {
         }
     }
 
+    func testVariantPreviewsAreReadBackOnlyForTheirVersion() async throws {
+        for rig in try rigs() {
+            let phone = try rig.device("iPhone"), mac = try rig.device("MacBook")
+            let (item, _) = try await keep(1, on: phone)
+            try await phone.putVariantPreview(Data("v1".utf8), variant: item.mainVariant, version: "a", of: item)
+            try await settleUploads(phone)
+            let first = try await mac.readVariantPreview(variant: item.mainVariant, version: "a", of: item)
+            XCTAssertEqual(first, Data("v1".utf8), rig.name)
+            try await phone.putVariantPreview(Data("v2".utf8), variant: item.mainVariant, version: "b", of: item)
+            let stale = try await mac.readVariantPreview(variant: item.mainVariant, version: "a", of: item)
+            XCTAssertNil(stale, "\(rig.name): an older recipe's preview")
+            let second = try await mac.readVariantPreview(variant: item.mainVariant, version: "b", of: item)
+            XCTAssertEqual(second, Data("v2".utf8), rig.name)
+            // Not mistaken for the keeper's shared preview.
+            let shared = try await mac.readPreview(of: item)
+            XCTAssertNil(shared, rig.name)
+        }
+    }
+
     // MARK: Helpers
 
     static let date = Date(timeIntervalSince1970: 1_796_292_000)

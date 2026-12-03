@@ -405,15 +405,19 @@ final class AppLibrary: ObservableObject {
             if arrived % 8 != 0 { revision += 1 }
             // None anywhere (never sent from where it was kept): render it here from the
             // original, which also sends it up for other devices.
-            // Previews only this iPhone can make, from the original (downloaded once per keeper):
-            // keepers with none anywhere (sent up too), and variants besides the main one,
-            // whose previews aren't shared.
-            let previewless = await library.previewlessKeepers()
+            // Variants besides the main one: their own previews from the store if it has them
+            // for their recipe as it is; the rest are made here (below).
             var refs: [VariantRef] = []
-            for key in previewless {
+            var fetched = 0
+            for ref in await library.variantsMissingPreviews() {
+                if await library.fetchVariantPreview(ref) { fetched += 1 } else { refs.append(ref) }
+            }
+            if fetched > 0 { revision += 1 }
+            // Previews only this iPhone can make, from the original (downloaded once per keeper),
+            // sent up for other devices: keepers with none anywhere, and those variants.
+            for key in await library.previewlessKeepers() {
                 if let main = await library.mainVariant(of: key) { refs.append(VariantRef(key: key, id: main.id)) }
             }
-            refs += await library.variantsMissingPreviews()
             for (key, group) in Dictionary(grouping: refs, by: \.key) {
                 guard self.library === library, let item = await library.item(key),
                       let original = try? await originalFile(for: key) else { continue }

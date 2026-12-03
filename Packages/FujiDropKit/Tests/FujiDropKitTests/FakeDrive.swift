@@ -213,6 +213,10 @@ final class FakeDrive: DriveTransport, @unchecked Sendable {
             if r.method == "PATCH" {
                 let changes = (try? JSONSerialization.jsonObject(with: r.body ?? Data())) as? [String: Any] ?? [:]
                 if let trashed = changes["trashed"] as? Bool { files[id]!.trashed = trashed }
+                // As Drive: given properties are merged in (a null value removes one).
+                if let properties = changes["appProperties"] as? [String: Any] {
+                    for (k, v) in properties { files[id]!.appProperties[k] = v as? String }
+                }
                 logChange(id)
                 return reply(200, json(files[id]!))
             }

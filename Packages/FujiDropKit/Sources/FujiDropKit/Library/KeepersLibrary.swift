@@ -498,18 +498,36 @@ public actor KeepersLibrary {
         previewFolder(ref.key).appendingPathComponent("\(ref.id.uuidString).heic")
     }
 
-    /// Stores a rendered preview locally and, if this device owes the store its shared
-    /// preview and this is the main variant, sends that too.
-    public func storePreview(_ data: Data, for ref: VariantRef) async throws {
+    /// Stores a rendered preview locally and sends it as the variant's own preview, so other
+    /// devices can show the variant without its original (`share` false: it came from the
+    /// store, or another device has sent it). If this device owes the store the keeper's
+    /// shared preview and this is the main variant, sends that too.
+    public func storePreview(_ data: Data, for ref: VariantRef, share: Bool = true) async throws {
         let url = previewURL(for: ref)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: url, options: .atomic)
         previewsDue.remove(ref)
+        var queued = false
+        if share, let variant = entries[ref.key]?.variants[ref.id], !variant.deleted, !variant.isReadOnly {
+            enqueue(ref.key, .putVariantPreview(variant: ref.id, version: variant.settingsHash, data: data))
+            queued = true
+        }
         if sharedPreviewsDue.contains(ref.key), mainVariant(of: ref.key)?.id == ref.id, entries[ref.key] != nil {
             sharedPreviewsDue.remove(ref.key)
             enqueue(ref.key, .putPreview(data))
-            await flushOutbox()
+            queued = true
         }
+        if queued { await flushOutbox() }
+    }
+
+    /// The variant's own preview from the store, for its recipe as it is now. True if it
+    /// arrived (it's then this device's preview, and no longer due).
+    @discardableResult
+    public func fetchVariantPreview(_ ref: VariantRef) async -> Bool {
+        guard let item = entries[ref.key]?.item, let variant = entries[ref.key]?.variants[ref.id], !variant.deleted,
+              let data = try? await store.readVariantPreview(variant: ref.id, version: variant.settingsHash, of: item),
+              entries[ref.key]?.variants[ref.id] == variant else { return false }
+        return (try? await storePreview(data, for: ref, share: false)) != nil
     }
 
     /// Keepers whose main variant has no preview on this device but whose store has a shared
@@ -587,13 +605,15 @@ public actor KeepersLibrary {
                 previewsDue.remove(ref)
                 continue
             }
+            // Sent by the device that made the change: no need for the original.
+            if await fetchVariantPreview(ref) { continue }
             let original = await originalStatus(of: ref.key) == .missing ? nil : await originalURL(of: ref.key)
             // The original is here: fill in camera details if the record has none.
             if let original { await recordCamera(of: ref.key, from: original) }
             do {
                 let data = try await renderer.preview(of: variant, item: item, original: original)
                 // The variant may have changed while rendering; then it's still due.
-                if entries[ref.key]?.variants[ref.id] == variant { try await storePreview(data, for: ref) }
+                if entries[ref.key]?.variants[ref.id] == variant { try await storePreview(data, for: ref, share: false) }
             } catch {
                 Self.log.error("Preview for \(ref.key, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
             }
@@ -787,6 +807,10 @@ public actor KeepersLibrary {
             // The store has one now (its own tag arrives with a later sync, if the store
             // reports its own writes): don't count it as missing meanwhile.
             if entries[key] != nil, entries[key]?.previewTag == nil { entries[key]?.previewTag = "sent" }
+        case .putVariantPreview(let variant, let version, let data):
+            guard let item = entries[key]?.item ?? queuedItem,
+                  entries[key]?.variants[variant].map({ !$0.deleted }) ?? false else { return }
+            try await store.putVariantPreview(data, variant: variant, version: version, of: item)
         case .remove(let itemData):
             guard let item = try? decoder.decode(KeeperItem.self, from: itemData) else { return }
             try await store.remove(item)
@@ -1023,6 +1047,8 @@ public actor KeepersLibrary {
             case write(RecordName, Data)
             case putOriginal(fileName: String)
             case putPreview(Data)
+            /// A variant's own preview, for its recipe as `version`.
+            case putVariantPreview(variant: UUID, version: String, data: Data)
             case remove(itemData: Data)
         }
         var sequence: Int
@@ -1040,6 +1066,7 @@ public actor KeepersLibrary {
             case .write(let record, _): return "\(key)/\(record)"
             case .putOriginal(let fileName): return "\(key)/original/\(fileName)"
             case .putPreview: return "\(key)/preview"
+            case .putVariantPreview(let variant, _, _): return "\(key)/preview/\(variant)"
             case .remove: return "\(key)/remove"
             }
         }

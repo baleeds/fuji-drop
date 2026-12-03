@@ -78,6 +78,18 @@ public actor MemoryStore {
 
     func preview(key: String) -> Data? { keepers[key]?.preview }
 
+    private var variantPreviews: [String: (data: Data, version: String)] = [:]
+
+    func putVariantPreview(_ data: Data, key: String, variant: UUID, version: String) throws {
+        try check()
+        variantPreviews["\(key)/\(variant)"] = (data, version)
+    }
+
+    func variantPreview(key: String, variant: UUID, version: String) -> Data? {
+        guard let stored = variantPreviews["\(key)/\(variant)"], stored.version == version else { return nil }
+        return stored.data
+    }
+
     func read(_ record: RecordName, key: String) -> Data? {
         guard let k = keepers[key] else { return nil }
         switch record {
@@ -206,6 +218,14 @@ public actor MemoryStoreDevice: LibraryStore {
 
     public func readPreview(of item: KeeperItem) async throws -> Data? {
         await store.preview(key: item.key)
+    }
+
+    public func putVariantPreview(_ data: Data, variant: UUID, version: String, of item: KeeperItem) async throws {
+        try await store.putVariantPreview(data, key: item.key, variant: variant, version: version)
+    }
+
+    public func readVariantPreview(variant: UUID, version: String, of item: KeeperItem) async throws -> Data? {
+        await store.variantPreview(key: item.key, variant: variant, version: version)
     }
 
     public func remove(_ item: KeeperItem) async throws {

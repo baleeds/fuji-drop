@@ -199,6 +199,10 @@ Mostly unchanged: days → moments → viewer, with the edited look shown. New t
   the photo; the day's keepers sit in one strip below, the shown one opened into its variants.
   Images go through `ImagePipeline` (kit): one decode per key, the photo on screen first,
   two neighbours each side fetched ahead.
+- **Every variant's preview is stored (Dec 3).** Besides the keeper's shared preview (the main
+  variant's), each variant's own preview is in the store, tagged with its recipe's hash
+  (Drive: `Variant Previews/`; folder: `preview-<variant>.heic` beside its record). A device
+  without the original shows any variant, and takes a preview only for the recipe as it is now.
 - **Status dot** per variant: none = never exported, ✓ = exported (from any device),
   ● = changed since its last export.
 - **Original status** appears in the viewer's info line, never as a badge in the feeds unless

@@ -33,6 +33,9 @@ public actor DriveStore: LibraryStore {
     static let originalsName = "Originals"
     static let recordsName = "Records"
     static let previewsName = "Previews"
+    /// Each variant's own preview, apart from `Previews/` (the keepers' shared ones), so the
+    /// change feed and the shared-preview lookups never mistake one for the other.
+    static let variantPreviewsName = "Variant Previews"
     static let snapshotName = "snapshot.json"
 
     public struct Options: Sendable {
@@ -90,6 +93,7 @@ public actor DriveStore: LibraryStore {
         var originals: String?
         var records: String?
         var previews: String?
+        var variantPreviews: String?
         var snapshot: String?
         var pageToken: String?
         /// Key → its preview file.
@@ -242,7 +246,8 @@ public actor DriveStore: LibraryStore {
     /// Finds or makes `Keepers Library` and its folders. With `drive.file`, Keepers only sees
     /// what it made, so a folder the owner made by hand with the same name isn't used.
     private func ensureFolders() async throws {
-        if state.library != nil, state.originals != nil, state.records != nil, state.previews != nil { return }
+        if state.library != nil, state.originals != nil, state.records != nil, state.previews != nil,
+           state.variantPreviews != nil { return }
         if let folderSetup { return try await folderSetup.value }
         let setup = Task { try await self.makeFolders() }
         folderSetup = setup
@@ -271,6 +276,7 @@ public actor DriveStore: LibraryStore {
         if state.originals == nil { state.originals = try await folder(Self.originalsName) }
         if state.records == nil { state.records = try await folder(Self.recordsName) }
         if state.previews == nil { state.previews = try await folder(Self.previewsName) }
+        if state.variantPreviews == nil { state.variantPreviews = try await folder(Self.variantPreviewsName) }
     }
 
     // MARK: Record files
@@ -810,6 +816,32 @@ public actor DriveStore: LibraryStore {
         do { return try await client.download(id) } catch DriveError.notFound { return nil }
     }
 
+    /// A variant's preview: one file per variant in `Variant Previews/`, its recipe's version in
+    /// its properties.
+    public func putVariantPreview(_ data: Data, variant: UUID, version: String, of item: KeeperItem) async throws {
+        try await ensureFolders()
+        let query = DriveQuery().inParent(state.variantPreviews!).property("key", item.key)
+            .property("variant", variant.uuidString).notTrashed()
+        if let existing = try await client.list(query).min(by: { $0.id < $1.id }) {
+            do {
+                _ = try await client.update(existing.id, data: data, mimeType: "image/heic")
+                _ = try await client.updateMetadata(existing.id, ["appProperties": ["version": version]])
+                return
+            } catch DriveError.notFound {}
+        }
+        _ = try await client.create("\(item.name)-\(variant.uuidString).heic", parent: state.variantPreviews!,
+                                    appProperties: ["key": item.key, "variant": variant.uuidString, "version": version],
+                                    data: data, mimeType: "image/heic")
+    }
+
+    public func readVariantPreview(variant: UUID, version: String, of item: KeeperItem) async throws -> Data? {
+        try await ensureFolders()
+        let query = DriveQuery().inParent(state.variantPreviews!).property("key", item.key)
+            .property("variant", variant.uuidString).property("version", version).notTrashed()
+        guard let file = try await client.list(query).min(by: { $0.id < $1.id }) else { return nil }
+        do { return try await client.download(file.id) } catch DriveError.notFound { return nil }
+    }
+
     // MARK: Removing
 
     public func remove(_ item: KeeperItem) async throws {
@@ -817,7 +849,7 @@ public actor DriveStore: LibraryStore {
         let key = item.key
         var ids = Set<String>()
         if let entry = mirror[key] { ids.insert(entry.fileId) }
-        for folder in [state.records!, state.previews!, state.originals!] {
+        for folder in [state.records!, state.previews!, state.variantPreviews!, state.originals!] {
             for file in try await client.list(DriveQuery().inParent(folder).property("key", key).notTrashed()) { ids.insert(file.id) }
         }
         if let preview = state.previewFiles[key] { ids.insert(preview.id) }

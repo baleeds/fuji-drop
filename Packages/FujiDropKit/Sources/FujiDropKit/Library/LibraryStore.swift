@@ -121,6 +121,12 @@ public protocol LibraryStore: Sendable {
     /// The shared preview, if the keeper has one: how a device that didn't make it (a new one,
     /// a reinstall) shows the keeper without its original.
     func readPreview(of item: KeeperItem) async throws -> Data?
+    /// A variant's own preview, made for its recipe as `version` (its settings hash), so any
+    /// device can show any variant without the original. Replaces the variant's earlier one.
+    func putVariantPreview(_ data: Data, variant: UUID, version: String, of item: KeeperItem) async throws
+    /// The variant's preview if the store has one for exactly `version` (an older recipe's is
+    /// no use), else nil.
+    func readVariantPreview(variant: UUID, version: String, of item: KeeperItem) async throws -> Data?
 
     /// Removes the keeper: records, preview and originals.
     func remove(_ item: KeeperItem) async throws

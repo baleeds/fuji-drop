@@ -359,6 +359,30 @@ final class LibraryOutboxTests: XCTestCase {
         _ = item
     }
 
+    func testAVariantsPreviewTravelsWithItsRecipe() async throws {
+        let (phone, _) = try library("iPhone")
+        let request = try keepRequest(1)
+        let item = try await phone.keep(request)
+        let bw = try await phone.createVariant(of: request.key, name: "B&W", settings: exposure(0.5))
+        try await phone.storePreview(Data("bw".utf8), for: VariantRef(key: request.key, id: bw.id))
+
+        let (mac, _) = try library("MacBook")
+        try await mac.reconcile()
+        let ref = VariantRef(key: request.key, id: bw.id)
+        let got = await mac.fetchVariantPreview(ref)
+        XCTAssertTrue(got)
+        let url = await mac.previewURL(for: ref)
+        XCTAssertEqual(try Data(contentsOf: url), Data("bw".utf8))
+
+        // Edited on the phone without a new preview yet: the Mac doesn't take the old one.
+        clock.advance(1)
+        try await phone.updateVariant(bw.id, of: request.key, settings: exposure(0.9))
+        try await mac.reconcile()
+        let stale = await mac.fetchVariantPreview(ref)
+        XCTAssertFalse(stale)
+        _ = item
+    }
+
     // MARK: Variants
 
     func testDuplicateCopiesTheRecipeUnderTheLooksName() async throws {
@@ -497,6 +521,15 @@ actor GatedStore: LibraryStore {
 
     func readPreview(of item: KeeperItem) async throws -> Data? {
         try await base.readPreview(of: item)
+    }
+
+    func putVariantPreview(_ data: Data, variant: UUID, version: String, of item: KeeperItem) async throws {
+        try await gate()
+        try await base.putVariantPreview(data, variant: variant, version: version, of: item)
+    }
+
+    func readVariantPreview(variant: UUID, version: String, of item: KeeperItem) async throws -> Data? {
+        try await base.readVariantPreview(variant: variant, version: version, of: item)
     }
 
     func putPreview(_ data: Data, of item: KeeperItem) async throws {
