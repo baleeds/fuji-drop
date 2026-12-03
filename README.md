@@ -69,6 +69,21 @@ FUJIDROP_SAMPLES=1 swift test --filter 'FilmPathProbeTests|FilmLightProbeTests|S
      from a Mac run (`docs/spike-findings.md`); on the phone it's mainly for timings and memory.
      To run the same check on the Mac against RAFs on disk:
      `cd tools/rawprobe && swift run -c release rawprobe <output dir> <RAF>...`
+   - **6. Library folder** (no camera needed): checks a Files folder can hold the Keepers
+     library ([docs/KEEPERS-LIBRARY-PLAN.md](docs/KEEPERS-LIBRARY-PLAN.md), spikes 1, 2 and 6).
+     Pick a folder in Google Drive, then repeat with iCloud Drive. Everything goes in a
+     `Keepers Probe` subfolder.
+     - *Write a 34 MB original* and watch the log until it says uploaded; again with the
+       provider's app closed.
+     - From the Mac, copy a real RAF into `Keepers Probe`, then swipe it here → **Read** to time
+       the download. **Evict** (iCloud only) makes a file download again.
+     - Two devices: on the Mac, run `tools/folder-probe/mac-probe.sh once|race|order|scan <folder>`
+       (instructions at the top of the script) while **Watch for changes** runs on the phone.
+       For `race`, tap *Write shared record 10× fast* at the same moment, then *Scan for
+       conflicts* on both.
+     - *Make 2,000 .keepers folders*, let them sync, then *Time listing them*.
+     - Quit and relaunch (and reboot once): the folder should come back by itself. Try airplane
+       mode once.
 5. Tap **Copy report** and paste it back into the Claude Code session.
 
 If check 1 fails outright, the fallback is an SD card reader through the Files picker; the rest

@@ -4,10 +4,11 @@ import SwiftUI
 
 struct SpikeView: View {
     @StateObject private var model = SpikeModel()
+    @StateObject private var folder = FolderProbe()
 
     var body: some View {
         NavigationStack {
-            SpikeContent(model: model, camera: model.camera)
+            SpikeContent(model: model, camera: model.camera, folder: folder)
                 .navigationTitle("X-T1 Spike")
         }
     }
@@ -17,6 +18,7 @@ struct SpikeView: View {
 private struct SpikeContent: View {
     @ObservedObject var model: SpikeModel
     @ObservedObject var camera: CameraSession
+    let folder: FolderProbe
     @State private var zoomed: SpikeModel.Thumb?
     @State private var comparing: RAWProbe.Comparison?
     @State private var confirmSetClock = false
@@ -30,6 +32,7 @@ private struct SpikeContent: View {
             saveSection
             clockSection
             rawSection
+            FolderProbeSection(probe: folder)
             reportSection
             logSection
         }
@@ -205,10 +208,10 @@ private struct SpikeContent: View {
     private var reportSection: some View {
         Section {
             Button(copied ? "Copied" : "Copy report") {
-                UIPasteboard.general.string = model.report
+                UIPasteboard.general.string = fullReport
                 copied = true
             }
-            ShareLink("Share report", item: model.report)
+            ShareLink("Share report", item: fullReport)
         } footer: {
             Text("Paste the report back into Claude Code to plan the next step.")
         }
@@ -224,6 +227,8 @@ private struct SpikeContent: View {
             }
         }
     }
+
+    private var fullReport: String { model.report + "\n\n" + folder.report }
 
     private var phaseText: String {
         switch camera.phase {

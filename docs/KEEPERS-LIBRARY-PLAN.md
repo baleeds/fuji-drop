@@ -368,6 +368,9 @@ the current save. So:
 
 ## Spikes before building
 
+Spikes 1, 2 and 6 run from the X-T1 Spike app's **6. Library folder** section (no camera
+needed) with `tools/folder-probe/mac-probe.sh` on the Mac; see the README.
+
 1. **Folders through Files**, with Google Drive and iCloud Drive, on iPhone and Mac:
    - Pick a folder and keep the bookmark across launches and reboots.
    - Write 34 MB files with a coordinator, then check they upload when the provider's app is
