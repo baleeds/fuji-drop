@@ -236,6 +236,11 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
 
     func day(_ id: String) -> Day? { days.first { $0.id == id } }
 
+    /// The ones select mode can pick (in the library, so they can be exported).
+    func selectable(_ ids: [String]) -> [String] {
+        ids.filter { keepers[$0]?.isInLibrary == true }
+    }
+
     /// The moment as it is now (removing a photo shrinks it).
     func liveMoment(_ ids: [String]) -> [String] {
         ids.lazy.compactMap { self.momentOf[$0] }.first ?? []
@@ -405,5 +410,16 @@ private final class ImageRequest {
         isFinished = true
         continuation?.resume()
         continuation = nil
+    }
+}
+
+/// Select mode's picks (the day view and the viewer): keeper keys.
+extension Set where Element == String {
+    /// Whether every one of `keys` is picked (false for none).
+    func containsAll(_ keys: [String]) -> Bool { !keys.isEmpty && keys.allSatisfy(contains) }
+
+    /// Picks `keys`, or unpicks them if all were picked (a moment, the whole day, one keeper).
+    mutating func toggleAll(_ keys: [String]) {
+        if containsAll(keys) { subtract(keys) } else { formUnion(keys) }
     }
 }

@@ -206,14 +206,15 @@ struct LibraryMomentsFeed: View {
                 LibraryStoreBanner(showsWaiting: false)
                 LazyVStack(spacing: 3) {
                     ForEach(day.moments, id: \.first) { ids in
-                        if selecting {
-                            Button { toggle(ids) } label: { tile(ids) }
+                        let keys = library.selectable(ids)
+                        if selecting, !keys.isEmpty {
+                            let count = keys.filter(selected.contains).count
+                            Button { selected.toggleAll(keys) } label: { tile(ids) }
                                 .buttonStyle(.plain)
                                 .overlay(alignment: .topLeading) {
-                                    let count = ids.filter(selected.contains).count
-                                    SelectionCircle(state: count > 0 ? .selected : .unselected, count: count,
-                                                    label: count > 0 ? "\(count) selected" : "Select") { toggle(ids) }
+                                    SelectCheck(selected: count > 0, count: count).padding(10)
                                 }
+                                .accessibilityAddTraits(count > 0 ? .isSelected : [])
                         } else {
                             NavigationLink(value: LibraryMomentRef(ids: ids)) { tile(ids) }
                                 .buttonStyle(.plain)
@@ -224,7 +225,7 @@ struct LibraryMomentsFeed: View {
             .navigationTitle(selecting ? selectionTitle : day.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if !selectable(day.moments.flatMap { $0 }).isEmpty {
+                if !library.selectable(day.moments.flatMap { $0 }).isEmpty {
                     ToolbarItem(placement: .primaryAction) {
                         Button(selecting ? "Cancel" : "Select") {
                             selecting.toggle()
@@ -235,8 +236,8 @@ struct LibraryMomentsFeed: View {
                 if selecting {
                     // In place of Back while selecting, like Photos.
                     ToolbarItem(placement: .topBarLeading) {
-                        let all = day.moments.flatMap { $0 }
-                        Button(allSelected(all) ? "Deselect All" : "Select All") { toggle(all) }
+                        let all = library.selectable(day.moments.flatMap { $0 })
+                        Button(selected.containsAll(all) ? "Deselect All" : "Select All") { selected.toggleAll(all) }
                     }
                 }
             }
@@ -268,22 +269,6 @@ struct LibraryMomentsFeed: View {
     }
 
     private var selectionTitle: String { "Select Keepers" }
-
-    /// Selects these library keepers (a moment, or the whole day), or clears them if all were.
-    private func toggle(_ ids: [String]) {
-        let keys = selectable(ids)
-        if allSelected(ids) { selected.subtract(keys) } else { selected.formUnion(keys) }
-    }
-
-    private func allSelected(_ ids: [String]) -> Bool {
-        let keys = selectable(ids)
-        return !keys.isEmpty && keys.allSatisfy(selected.contains)
-    }
-
-    /// The ones that can be exported (in the library).
-    private func selectable(_ ids: [String]) -> [String] {
-        ids.filter { library.keepers[$0]?.isInLibrary == true }
-    }
 
     private func orderedSelection(_ day: LibraryModel.Day) -> [String] {
         day.moments.flatMap { $0 }.filter(selected.contains)
@@ -355,7 +340,7 @@ struct LibraryViewer: View {
                 }
                 .overlay(alignment: .bottom) {
                     if selecting {
-                        SelectionBar(count: selected.count, cancel: { selecting = false; selected = [] }) {
+                        SelectionBar(count: selected.count) {
                             exporting = ExportRequest(keys: day.filter(selected.contains), variant: nil)
                         }
                     } else {
@@ -374,8 +359,20 @@ struct LibraryViewer: View {
         .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .principal) { header(day, shown: shown) }
-            moreMenu(day, shown: shown)
+            if selecting {
+                // As the day view: Select All in place of Back, Cancel in place of More.
+                ToolbarItem(placement: .topBarLeading) {
+                    let all = library.selectable(day)
+                    Button(selected.containsAll(all) ? "Deselect All" : "Select All") { selected.toggleAll(all) }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Cancel") { selecting = false; selected = [] }
+                }
+            } else {
+                moreMenu(day, shown: shown)
+            }
         }
+        .navigationBarBackButtonHidden(selecting)
         .confirmationDialog("Remove from Keepers?", isPresented: removing, titleVisibility: .hidden,
                             presenting: confirmRemove) { id in
             Button("Remove from Keepers", role: .destructive) {
@@ -426,7 +423,7 @@ struct LibraryViewer: View {
         ToolbarItem(placement: .primaryAction) {
             if let shown, let keeper = library.keepers[shown] {
                 Menu {
-                    if keeper.isInLibrary, frames.count > 1 {
+                    if keeper.isInLibrary {
                         Button("Select", systemImage: "checkmark.circle") {
                             selecting = true
                             selected = [shown]
@@ -488,7 +485,7 @@ struct LibraryViewer: View {
         DayStrip(library: library, moments: moments, current: shown, currentVariant: variant,
                  selected: selecting ? selected : nil,
                  selectFrame: { id in
-                     if selecting, library.keepers[id]?.isInLibrary == true { selected.formSymmetricDifference([id]) }
+                     if selecting { selected.toggleAll(library.selectable([id])) }
                      current = id
                  },
                  selectVariant: { shownVariants[shown] = $0 },
@@ -667,18 +664,14 @@ struct PhotoActionBar<Content: View>: View {
     }
 }
 
-/// Select mode's bar, in place of the actions: how many are picked, Export, and (in the
-/// viewer) Cancel.
+/// Select mode's bar, in place of the actions: how many are picked, and Export (Cancel is at
+/// the top, as in Photos).
 struct SelectionBar: View {
     let count: Int
-    var cancel: (() -> Void)?
     let export: () -> Void
 
     var body: some View {
         PhotoActionBar {
-            if let cancel {
-                PhotoBarButton(title: "Cancel", symbol: "xmark", action: cancel)
-            }
             Text(count == 0 ? "None Selected" : "\(count) Selected")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.white)
@@ -810,12 +803,8 @@ private struct DayStrip: View {
                 }
             }
             .overlay(alignment: .topLeading) {
-                if let selected {
-                    Image(systemName: selected.contains(id) ? "checkmark.circle.fill" : "circle")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.white, .blue)
-                        .shadow(radius: 2)
-                        .padding(3)
+                if let selected, keeper?.isInLibrary == true {
+                    SelectCheck(selected: selected.contains(id), size: 20).padding(3)
                 }
             }
             .contentShape(Rectangle())

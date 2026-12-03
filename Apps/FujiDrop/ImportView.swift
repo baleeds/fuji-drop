@@ -206,6 +206,46 @@ extension View {
     }
 }
 
+/// A round check over a photo: a white ring, filled when checked, with a tick or a count. The
+/// look of both the keep circle (import) and the select circle (Library).
+struct CheckBadge: View {
+    let fill: Color
+    let checked: Bool
+    var count = 0
+    var size: CGFloat = 28
+
+    var body: some View {
+        ZStack {
+            Circle().fill(fill)
+            Circle().strokeBorder(.white, lineWidth: size > 24 ? 2 : 1.5)
+            if checked {
+                if count > 1 {
+                    Text("\(count)").font(.system(size: size * 0.43, weight: .bold).monospacedDigit())
+                } else {
+                    Image(systemName: "checkmark").font(.system(size: size * 0.43, weight: .bold))
+                }
+            }
+        }
+        .foregroundStyle(.white)
+        .frame(width: size, height: size)
+        .shadow(color: .black.opacity(0.3), radius: 2)
+    }
+}
+
+/// The Library's select circle (picking keepers to export), on day tiles and in the strip:
+/// blue when picked, as in Photos. `count`: how many of a moment are picked.
+struct SelectCheck: View {
+    let selected: Bool
+    var count = 0
+    var size: CGFloat = 28
+
+    var body: some View {
+        CheckBadge(fill: selected ? .blue : .black.opacity(0.25), checked: selected, count: count, size: size)
+            .sensoryFeedback(.selection, trigger: selected)
+            .accessibilityHidden(true)
+    }
+}
+
 /// The save control in a photo's top-left corner: an empty ring, blue once tapped (saving),
 /// green once it's in Photos. `count` above 1 shows how many frames of a moment are saved.
 /// Shown to people as "saved": tapping saves to Photos, and un-tapping a saved frame asks
@@ -226,8 +266,6 @@ struct SelectionCircle: View {
 
     let state: Kind
     var count = 0
-    /// What VoiceOver says instead of the save wording (the Library's select mode).
-    var label: String?
     let toggle: () -> Void
 
     // Split into pieces: as one expression it times out Xcode 26.6's type checker.
@@ -236,27 +274,14 @@ struct SelectionCircle: View {
             .buttonStyle(.plain)
             // A tick when you keep or un-keep a photo; saving finishing in the background is silent.
             .sensoryFeedback(trigger: state, Self.feedback)
-            .accessibilityLabel(label ?? saveLabel)
+            .accessibilityLabel(saveLabel)
             .accessibilityAddTraits(traits)
     }
 
     private var badge: some View {
-        ZStack {
-            Circle().fill(state.color)
-            Circle().strokeBorder(.white, lineWidth: 2)
-            if state != .unselected {
-                if count > 1 {
-                    Text("\(count)").font(.caption.weight(.bold).monospacedDigit())
-                } else {
-                    Image(systemName: "checkmark").font(.caption.weight(.bold))
-                }
-            }
-        }
-        .foregroundStyle(.white)
-        .frame(width: 28, height: 28)
-        .shadow(color: .black.opacity(0.3), radius: 2)
-        .padding(10)
-        .contentShape(Rectangle())
+        CheckBadge(fill: state.color, checked: state != .unselected, count: count)
+            .padding(10)
+            .contentShape(Rectangle())
     }
 
     private static func feedback(_ old: Kind, _ new: Kind) -> SensoryFeedback? {
