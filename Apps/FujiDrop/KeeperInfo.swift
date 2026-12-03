@@ -13,7 +13,6 @@ struct KeeperInfoSheet: View {
     let variant: UUID?
     @ObservedObject private var appLibrary = AppLibrary.shared
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
     @State private var info: Loaded?
 
     struct Loaded {
@@ -21,8 +20,6 @@ struct KeeperInfoSheet: View {
         var variant: Variant?
         var variantCount = 0
         var status: OriginalStatus?
-        /// Read from the original when it's on this iPhone and the record has none yet.
-        var camera: CameraInfo?
         var asset: AssetDetails?
     }
 
@@ -37,15 +34,14 @@ struct KeeperInfoSheet: View {
         NavigationStack {
             List {
                 if let info {
-                    header(info)
-                    if let camera = info.camera ?? info.item?.camera { cameraSection(camera) }
-                    else if info.item != nil { noCamera(info) }
-                    if let asset = info.asset { photosSection(asset) }
-                    if info.item != nil {
-                        backupSection(info)
-                        fileSection(info)
-                        exportsSection(info)
+                    header
+                    if let item = info.item {
+                        if let camera = item.camera { cameraSection(camera) } else { noCamera(info.status) }
+                        backupSection(info.status)
+                        fileSection(item, variant: info.variant, count: info.variantCount)
+                        if let variant = info.variant { exportsSection(variant) }
                     }
+                    if let asset = info.asset { photosSection(asset) }
                 } else {
                     ProgressView().frame(maxWidth: .infinity)
                 }
@@ -61,7 +57,7 @@ struct KeeperInfoSheet: View {
 
     // MARK: Sections
 
-    private func header(_ info: Loaded) -> some View {
+    private var header: some View {
         Section {
             VStack(alignment: .leading, spacing: 2) {
                 Text(keeper.name).font(.headline)
@@ -74,9 +70,8 @@ struct KeeperInfoSheet: View {
 
     @ViewBuilder private func cameraSection(_ c: CameraInfo) -> some View {
         Section("Camera") {
-            if let camera = [c.make?.capitalized(with: nil), c.model].compactMap({ $0 }).joined(separator: " ").nilIfEmpty {
-                row("Camera", camera)
-            }
+            let camera = [c.make?.capitalized(with: nil), c.model].compactMap { $0 }.joined(separator: " ")
+            if !camera.isEmpty { row("Camera", camera) }
             if let lens = c.lens { row("Lens", lens) }
             if let exposure = exposureLine(c) { row("Exposure", exposure) }
             if let film = c.filmSimulation { row("Film simulation", film) }
@@ -91,9 +86,9 @@ struct KeeperInfoSheet: View {
     }
 
     /// No camera details in the record: read them from the original if it's here, or say how.
-    @ViewBuilder private func noCamera(_ info: Loaded) -> some View {
+    private func noCamera(_ status: OriginalStatus?) -> some View {
         Section("Camera") {
-            Text(info.status == .missing
+            Text(status == .missing
                  ? "Camera details come from the original, which is missing."
                  : "Camera details are added the next time the original is on this iPhone (when you edit or export it).")
                 .font(.footnote).foregroundStyle(.secondary)
@@ -110,47 +105,39 @@ struct KeeperInfoSheet: View {
         }
     }
 
-    private func backupSection(_ info: Loaded) -> some View {
+    private func backupSection(_ status: OriginalStatus?) -> some View {
         Section {
             row("Library", appLibrary.storeKind.title)
-            row("Original", originalText(info.status))
+            row("Original", originalText(status))
         } header: {
             Text("Backup")
         } footer: {
-            Text(backupNote(info.status))
+            Text(backupNote(status))
         }
     }
 
-    @ViewBuilder private func fileSection(_ info: Loaded) -> some View {
-        if let item = info.item {
-            Section("File") {
-                row("Original", item.original.fileName)
-                row("Kind", kindText(item.original.kind))
-                row("Size", ByteCountFormatter.string(fromByteCount: item.original.size, countStyle: .file))
-                if let raw = item.original.keptRAF { row("Source RAW", raw) }
-                if let variant = info.variant {
-                    row("Variant", info.variantCount > 1 ? "\(variant.name) (\(info.variantCount) in all)" : variant.name)
-                }
+    private func fileSection(_ item: KeeperItem, variant: Variant?, count: Int) -> some View {
+        Section("File") {
+            row("Original", item.original.fileName)
+            row("Kind", kindText(item.original.kind))
+            row("Size", ByteCountFormatter.string(fromByteCount: item.original.size, countStyle: .file))
+            if let raw = item.original.keptRAF { row("Source RAW", raw) }
+            if let variant { row("Variant", count > 1 ? "\(variant.name) (\(count) in all)" : variant.name) }
+        }
+    }
+
+    private func exportsSection(_ variant: Variant) -> some View {
+        Section("Exports") {
+            if variant.exports.isEmpty {
+                Text("Not exported yet").foregroundStyle(.secondary)
             }
-        }
-    }
-
-    @ViewBuilder private func exportsSection(_ info: Loaded) -> some View {
-        if let variant = info.variant {
-            Section {
-                if variant.exports.isEmpty {
-                    Text("Not exported yet").foregroundStyle(.secondary)
+            ForEach(Array(variant.exports.sorted { $0.date > $1.date }.enumerated()), id: \.offset) { _, record in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(destinationText(record.destination)) · \(presetText(record.preset))")
+                    Text("\(record.date.formatted(date: .abbreviated, time: .shortened)) · \(record.device.name)"
+                         + (record.settingsHash == variant.settingsHash ? "" : " · edited since"))
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-                ForEach(Array(variant.exports.sorted { $0.date > $1.date }.enumerated()), id: \.offset) { _, record in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("\(destinationText(record.destination)) · \(presetText(record.preset))")
-                        Text("\(record.date.formatted(date: .abbreviated, time: .shortened)) · \(record.device.name)"
-                             + (record.settingsHash == variant.settingsHash ? "" : " · edited since"))
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-            } header: {
-                Text("Exports")
             }
         }
     }
@@ -180,35 +167,30 @@ struct KeeperInfoSheet: View {
     private func exposureLine(_ c: CameraInfo) -> String? {
         var parts: [String] = []
         if let f = c.focalLength { parts.append("\(Int(f.rounded())) mm") }
-        if let a = c.aperture { parts.append("ƒ/\(a.formatted(.number.precision(.fractionLength(0...1))))") }
-        if let t = c.exposureTime {
-            parts.append(t >= 1 ? "\(t.formatted(.number.precision(.fractionLength(0...1)))) s" : "1/\(Int((1 / t).rounded())) s")
-        }
+        if let a = c.aperture { parts.append(ExposureText.aperture(a)) }
+        if let t = c.exposureTime { parts.append(ExposureText.shutter(t)) }
         if let iso = c.iso { parts.append("ISO \(iso)") }
-        if let ev = c.exposureBias, abs(ev) >= 0.05 {
-            parts.append("\(ev > 0 ? "+" : "−")\(abs(ev).formatted(.number.precision(.fractionLength(0...1)))) EV")
-        }
+        if let ev = c.exposureBias, abs(ev) >= 0.15 { parts.append(ExposureText.stops(ev)) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     private func originalText(_ status: OriginalStatus?) -> String {
-        let store = appLibrary.storeKind == .drive ? "Google Drive" : "the library folder"
+        let store = appLibrary.storeKind
         switch status {
-        case .onDevice?: return appLibrary.storeKind == .drive ? "In Google Drive · also on this iPhone" : "In the library folder"
-        case .inCloud?: return "In \(store)"
-        case .waitingToUpload?: return "On this iPhone · waiting to upload"
-        case .notArrivedYet?: return "Uploading from another device"
-        case .missing?: return "Missing"
+        case .onDevice? where store == .drive: return "In \(store.placeName) · also on this iPhone"
+        case .onDevice?, .inCloud?: return "In \(store.placeName)"
+        case let status?: return status.label
         case nil: return "—"
         }
     }
 
     private func backupNote(_ status: OriginalStatus?) -> String {
+        let store = appLibrary.storeKind
         switch status {
-        case .waitingToUpload?: return "It's kept safe on this iPhone until \(appLibrary.storeKind == .drive ? "Google Drive" : "the library") has it."
+        case .waitingToUpload?: return "It's kept safe on this iPhone until \(store.placeName) has it."
         case .missing?: return "Use Find Original… to put it back."
         default:
-            return appLibrary.storeKind == .drive
+            return store == .drive
                 ? "Edits and export records are in Google Drive too, so every device sees them."
                 : "The library folder is on this iPhone and isn't in its iCloud backup."
         }
@@ -219,7 +201,7 @@ struct KeeperInfoSheet: View {
         case .raf: return "Fujifilm RAW (RAF)"
         case .dng: return "DNG"
         case .merged: return "Merged DNG"
-        default: return "\(kind)"
+        default: return kind.rawValue.uppercased()
         }
     }
 
@@ -233,7 +215,7 @@ struct KeeperInfoSheet: View {
     }
 
     private func presetText(_ p: ExportPreset) -> String {
-        var parts = [p.longEdge.map { "\($0) px" } ?? "Full size", p.format == .heic ? "HEIC" : "JPEG"]
+        var parts = [p.sizeTitle, p.format.title]
         if p.includeRAW { parts.append("+ RAW") }
         if !p.includeLocation { parts.append("no location") }
         return parts.joined(separator: " ")
@@ -244,8 +226,10 @@ struct KeeperInfoSheet: View {
     private func load() async -> Loaded {
         var loaded = Loaded()
         if let asset = keeper.asset {
+            let id = asset.localIdentifier
+            let files = await Background.decode { PhotoSaver.resources(forAssetID: id).map(\.filename) }
             loaded.asset = AssetDetails(width: asset.pixelWidth, height: asset.pixelHeight, location: asset.location,
-                                        files: PhotoSaver.resources(forAssetID: asset.localIdentifier).map(\.filename))
+                                        files: files)
             return loaded
         }
         guard let library = appLibrary.library else { return loaded }
@@ -253,16 +237,11 @@ struct KeeperInfoSheet: View {
         loaded.variant = if let variant { await library.variant(variant, of: keeper.id) } else { await library.mainVariant(of: keeper.id) }
         loaded.variantCount = await library.variants(of: keeper.id).count
         loaded.status = await library.originalStatus(of: keeper.id)
-        // An older keeper whose original is here: read the details now (and record them).
-        if loaded.item?.camera == nil, let item = loaded.item, let url = await library.originalURL(of: keeper.id),
+        // An older keeper whose original is here: record its camera details now.
+        if loaded.item?.camera == nil, let url = await library.originalURL(of: keeper.id),
            FileManager.default.fileExists(atPath: url.path) {
-            loaded.camera = await Background.decode { CameraInfo.read(from: url) }
-            appLibrary.fillCamera(item, from: url, in: library)
+            loaded.item?.camera = await library.recordCamera(of: keeper.id, from: url)
         }
         return loaded
     }
-}
-
-private extension String {
-    var nilIfEmpty: String? { isEmpty ? nil : self }
 }

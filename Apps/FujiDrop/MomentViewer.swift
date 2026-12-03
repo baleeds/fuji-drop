@@ -829,17 +829,10 @@ private struct MergeSheet: View {
     private func stops(_ e: Exposure?, _ ref: Exposure?, isReference: Bool) -> String {
         if isReference { return "Reference" }
         guard let e, let ref else { return "" }
-        let s = e.stops(relativeTo: ref)
-        let thirds = Int((s * 3).rounded())
-        let whole = abs(thirds) / 3, rest = abs(thirds) % 3
-        let fraction = rest == 0 ? "" : rest == 1 ? "⅓" : "⅔"
-        let number = whole == 0 && !fraction.isEmpty ? fraction : "\(whole)\(fraction)"
-        return "\(thirds < 0 ? "−" : "+")\(number) EV"
+        return ExposureText.stops(e.stops(relativeTo: ref))
     }
 
-    private func shutter(_ t: Double) -> String {
-        t >= 1 ? String(format: "%.0f s", t) : "1/\(Int((1 / t).rounded())) s"
-    }
+    private func shutter(_ t: Double) -> String { ExposureText.shutter(t) }
 }
 
 extension CullingModel {

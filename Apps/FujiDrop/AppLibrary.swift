@@ -21,6 +21,8 @@ final class AppLibrary: ObservableObject {
     enum StoreKind: String, CaseIterable {
         case local, drive
         var title: String { self == .local ? "On this iPhone" : "Google Drive" }
+        /// Where originals are kept, in a sentence: "in Google Drive", "in the library folder".
+        var placeName: String { self == .local ? "the library folder" : "Google Drive" }
     }
 
     static let enabledKey = "library.enabled"
@@ -353,22 +355,22 @@ final class AppLibrary: ObservableObject {
     func originalFile(for key: String, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> URL {
         guard let library, let item = await library.item(key) else { throw LibraryExporting.ExportError.notInLibrary }
         if let url = await library.originalURL(of: key), FileManager.default.fileExists(atPath: url.path) {
-            fillCamera(item, from: url, in: library)
+            recordCamera(item, from: url, in: library)
             return url
         }
         guard let driveStore else { throw LibraryExporting.ExportError.originalMissing }
         let url = try await driveStore.downloadOriginal(named: item.original.fileName, of: item, progress: progress)
-        fillCamera(item, from: url, in: library)
+        recordCamera(item, from: url, in: library)
         revision += 1
         return url
     }
 
-    /// A keeper from before camera details were kept: record them now its original is here.
-    func fillCamera(_ item: KeeperItem, from original: URL, in library: KeepersLibrary) {
+    /// A keeper from before camera details were kept, its original here now: record them
+    /// (in the background; the Library refreshes only if something was recorded).
+    private func recordCamera(_ item: KeeperItem, from original: URL, in library: KeepersLibrary) {
         guard item.camera == nil else { return }
-        Task.detached(priority: .utility) {
-            try? await library.recordCamera(of: item.key, from: original)
-            await MainActor.run { AppLibrary.shared.changed() }
+        Task {
+            if await library.recordCamera(of: item.key, from: original) != nil { changed() }
         }
     }
 

@@ -135,6 +135,8 @@ public actor KeepersLibrary {
     private var nextSequence = 1
     private var flushing = false
     private var keeping: Set<String> = []
+    /// Keepers whose camera details are being read (`recordCamera`), so they're read once.
+    private var readingCamera: Set<String> = []
     /// Keeps of a key waiting for the one under way.
     private var keepWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
     /// What the reconcile under way has found (`reconcile()` returns it).
@@ -297,8 +299,10 @@ public actor KeepersLibrary {
         if let raf = request.keptRAF, let rawName { try staging.stage(raf, key: request.key, as: rawName) }
 
         let variant = Variant(name: request.variantName, settings: request.settings, modified: stamp)
-        // Camera details from the RAF (a merge's kept RAF), for Info without the original.
-        let camera = CameraInfo.read(from: request.keptRAF ?? request.original)
+        // Camera details from the RAF (a merge's kept RAF), for Info without the original. Read
+        // off the actor (`keeping` holds this key meanwhile).
+        let cameraSource = request.keptRAF ?? request.original
+        let camera = await Background.decode { CameraInfo.read(from: cameraSource) }
         let item = KeeperItem(key: request.key, name: name, captureDate: request.captureDate, moment: request.moment,
                               original: Original(fileName: originalName, kind: request.kind, size: size, keptRAF: rawName),
                               mainVariant: variant.id, modified: stamp, camera: camera)
@@ -320,18 +324,27 @@ public actor KeepersLibrary {
         return entries[request.key]?.item ?? item
     }
 
-    /// Camera details for a keeper kept before they were recorded, read from its original once
-    /// it's on this device. Nothing changes if the keeper already has them.
-    public func recordCamera(of key: String, from original: URL) async throws {
-        guard var item = entries[key]?.item, item.camera == nil, !item.isReadOnly else { return }
-        let url = item.original.keptRAF.flatMap { name in
+    /// Camera details for a keeper kept before they were recorded, read from its original (a
+    /// merge's kept RAF if it's staged) now that it's on this device. Called wherever the
+    /// original becomes local. Not an edit: the stamp stays, and other copies take the
+    /// details on merging (`KeeperItem.filled`). Returns the keeper's camera details,
+    /// recorded now or before; nil if there are none to read.
+    @discardableResult
+    public func recordCamera(of key: String, from original: URL) async -> CameraInfo? {
+        guard let item = entries[key]?.item else { return nil }
+        if let camera = item.camera { return camera }
+        guard !item.isReadOnly, !readingCamera.contains(key) else { return nil }
+        let source = item.original.keptRAF.flatMap { name in
             staging.has(key: key, fileName: name) ? staging.url(key: key, fileName: name) : nil
         } ?? original
-        guard let camera = CameraInfo.read(from: url) else { return }
-        item.camera = camera
-        item.modified = newStamp(replacing: item.modified)
-        try storeItem(item)
+        readingCamera.insert(key)
+        defer { readingCamera.remove(key) }
+        guard let camera = await Background.decode({ CameraInfo.read(from: source) }),
+              var current = entries[key]?.item, current.camera == nil else { return entries[key]?.item.camera }
+        current.camera = camera
+        try? storeItem(current)
         await flushOutbox()
+        return camera
     }
 
     /// Find original: `file` is the keeper's original, found again (renamed, or gone from the
@@ -346,6 +359,7 @@ public actor KeepersLibrary {
         entries[key]?.originalSeen = true
         enqueue(key, .putOriginal(fileName: name))
         await flushOutbox()
+        await recordCamera(of: key, from: staging.url(key: key, fileName: name))
     }
 
     /// Removes the keeper from the store (records, preview and originals), so it's gone on
@@ -506,6 +520,8 @@ public actor KeepersLibrary {
                 continue
             }
             let original = await originalStatus(of: ref.key) == .missing ? nil : await originalURL(of: ref.key)
+            // The original is here: fill in camera details if the record has none.
+            if let original { await recordCamera(of: ref.key, from: original) }
             do {
                 let data = try await renderer.preview(of: variant, item: item, original: original)
                 // The variant may have changed while rendering; then it's still due.

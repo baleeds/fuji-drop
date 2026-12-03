@@ -46,13 +46,12 @@ struct ExportSheet: View {
                 }
                 Section {
                     Picker("Size", selection: size) {
-                        Text("Full size").tag(0)
-                        Text("4096 px").tag(4096)
-                        Text("2048 px").tag(2048)
+                        ForEach([nil, 4096, 2048] as [Int?], id: \.self) { edge in
+                            Text(ExportPreset(longEdge: edge).sizeTitle).tag(edge ?? 0)
+                        }
                     }
                     Picker("Format", selection: $preset.format) {
-                        Text("JPEG").tag(ExportPreset.Format.jpeg)
-                        Text("HEIC").tag(ExportPreset.Format.heic)
+                        ForEach([ExportPreset.Format.jpeg, .heic], id: \.self) { Text($0.title).tag($0) }
                     }
                     Toggle("Include RAW", isOn: $preset.includeRAW)
                     Toggle("Location", isOn: $preset.includeLocation)
@@ -118,8 +117,7 @@ struct ExportSheet: View {
 
     private var rawNote: String {
         guard preset.includeRAW else { return "" }
-        let format = preset.format == .heic ? "HEIC" : "JPEG"
-        return to == .photos ? "Photos gets one RAW+\(format) photo." : "The RAW goes along as a second file."
+        return to == .photos ? "Photos gets one RAW+\(preset.format.title) photo." : "The RAW goes along as a second file."
     }
 
     private var jobs: [LibraryExportQueue.Job] {

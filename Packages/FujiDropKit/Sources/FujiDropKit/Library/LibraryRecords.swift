@@ -118,7 +118,8 @@ public struct KeeperItem: Codable, Hashable, Sendable {
     public var mainVariant: UUID
     public var modified: Stamp
     /// What the camera recorded (Info), read from the original. Absent in records from before
-    /// it was kept, and filled in once the original is on a device (`recordCamera`).
+    /// it was kept, and filled in once the original is on a device (`recordCamera`); not an
+    /// edit (`filled(from:)`).
     public var camera: CameraInfo?
 
     public init(key: String, name: String, captureDate: Date?, moment: String?,
@@ -135,6 +136,15 @@ public struct KeeperItem: Codable, Hashable, Sendable {
 
     /// Written by a newer app: read, never written back.
     public var isReadOnly: Bool { version > Self.currentVersion }
+
+    /// This copy with what isn't an edit taken from other copies of it: facts read from the
+    /// original (camera details), which any device may fill in without a new stamp, so they
+    /// never compete with a real change made elsewhere.
+    public func filled(from others: [KeeperItem]) -> KeeperItem {
+        var item = self
+        if item.camera == nil { item.camera = others.lazy.compactMap(\.camera).first }
+        return item
+    }
 }
 
 /// `<name>.keepers/variant-<id>.json`: one recipe and its export history.

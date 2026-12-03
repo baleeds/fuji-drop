@@ -262,7 +262,7 @@ final class LibraryOutboxTests: XCTestCase {
         // The Mac makes another variant main; the phone fills in the camera details later.
         let bw = try await mac.createVariant(of: request.key, name: "B&W", settings: EditSettings())
         try await mac.setMainVariant(bw.id, of: request.key)
-        try await phone.recordCamera(of: request.key, from: try cameraJPEG())
+        await phone.recordCamera(of: request.key, from: try cameraJPEG())
         clock.advance(10)
         try await phone.reconcile()
         try await mac.reconcile()

@@ -27,31 +27,13 @@ public struct CameraInfo: Codable, Hashable, Sendable {
     public var latitude: Double?
     public var longitude: Double?
 
-    public init(make: String? = nil, model: String? = nil, lens: String? = nil, focalLength: Double? = nil,
-                aperture: Double? = nil, exposureTime: Double? = nil, iso: Int? = nil, exposureBias: Double? = nil,
-                width: Int? = nil, height: Int? = nil, filmSimulation: String? = nil, dynamicRange: Int? = nil,
-                latitude: Double? = nil, longitude: Double? = nil) {
-        self.make = make
-        self.model = model
-        self.lens = lens
-        self.focalLength = focalLength
-        self.aperture = aperture
-        self.exposureTime = exposureTime
-        self.iso = iso
-        self.exposureBias = exposureBias
-        self.width = width
-        self.height = height
-        self.filmSimulation = filmSimulation
-        self.dynamicRange = dynamicRange
-        self.latitude = latitude
-        self.longitude = longitude
-    }
+    public init() {}
 
     /// Reads a RAF, DNG or JPEG's metadata (and a RAF's Fujifilm maker note). Nil if the file
     /// can't be read or says nothing. Reads only the headers: fast, but blocking.
     public static func read(from url: URL) -> CameraInfo? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let p = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else { return nil }
+        let p = ImageLoading.properties(at: url) as [CFString: Any]
+        guard !p.isEmpty else { return nil }
         let tiff = p[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
         let exif = p[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
         let aux = p[kCGImagePropertyExifAuxDictionary] as? [CFString: Any] ?? [:]

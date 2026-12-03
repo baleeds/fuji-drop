@@ -222,7 +222,7 @@ struct LibraryMomentsFeed: View {
             .navigationTitle(selecting ? selectionTitle : day.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if library.keepers.values.contains(where: \.isInLibrary) {
+                if !selectable(day.moments.flatMap { $0 }).isEmpty {
                     ToolbarItem(placement: .primaryAction) {
                         Button(selecting ? "Done" : "Select") {
                             selecting.toggle()
@@ -233,10 +233,8 @@ struct LibraryMomentsFeed: View {
                 if selecting {
                     // In place of Back while selecting, like Photos.
                     ToolbarItem(placement: .topBarLeading) {
-                        let all = selectable(day)
-                        Button(!all.isEmpty && selected.count == all.count ? "Deselect All" : "Select All") {
-                            selected = selected.count == all.count ? [] : Set(all)
-                        }
+                        let all = day.moments.flatMap { $0 }
+                        Button(allSelected(all) ? "Deselect All" : "Select All") { toggle(all) }
                     }
                 }
             }
@@ -273,15 +271,20 @@ struct LibraryMomentsFeed: View {
         selected.isEmpty ? "Select moments" : selected.count == 1 ? "1 keeper" : "\(selected.count) keepers"
     }
 
-    /// Selects the moment's library keepers, or clears them if all were selected.
+    /// Selects these library keepers (a moment, or the whole day), or clears them if all were.
     private func toggle(_ ids: [String]) {
-        let keys = ids.filter { library.keepers[$0]?.isInLibrary == true }
-        if keys.allSatisfy(selected.contains) { selected.subtract(keys) } else { selected.formUnion(keys) }
+        let keys = selectable(ids)
+        if allSelected(ids) { selected.subtract(keys) } else { selected.formUnion(keys) }
     }
 
-    /// The day's keepers that can be exported (in the library).
-    private func selectable(_ day: LibraryModel.Day) -> [String] {
-        day.moments.flatMap { $0 }.filter { library.keepers[$0]?.isInLibrary == true }
+    private func allSelected(_ ids: [String]) -> Bool {
+        let keys = selectable(ids)
+        return !keys.isEmpty && keys.allSatisfy(selected.contains)
+    }
+
+    /// The ones that can be exported (in the library).
+    private func selectable(_ ids: [String]) -> [String] {
+        ids.filter { library.keepers[$0]?.isInLibrary == true }
     }
 
     private func orderedSelection(_ day: LibraryModel.Day) -> [String] {
@@ -952,15 +955,10 @@ private struct KeeperMarks: View {
         keeper.variants.count == 1 && variant?.state == .changedSinceExport
     }
 
-    /// The original, only when something's worth knowing: not yet safe in the store, still on
-    /// its way, or gone. (Not downloaded to this iPhone is normal: it downloads when needed.)
+    /// The original, only when something's worth knowing (`needsAttention`).
     private var originalLine: (text: String, symbol: String)? {
-        switch keeper.originalStatus {
-        case .waitingToUpload?: return ("Waiting to upload", "arrow.up.circle")
-        case .notArrivedYet?: return ("Uploading from another device", "icloud.and.arrow.down")
-        case .missing?: return ("Original missing", "exclamationmark.triangle.fill")
-        case .onDevice?, .inCloud?, nil: return nil
-        }
+        guard let status = keeper.originalStatus, status.needsAttention else { return nil }
+        return (status.label, status.symbol)
     }
 
     var body: some View {
