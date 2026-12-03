@@ -329,7 +329,7 @@ protocol LibraryStore {
 
 **iCloud** (CloudKit, private database, one custom zone `Library`, `CKSyncEngine`)
 
-- Record types: `Item` (the `LibraryItem` fields, plus the original and `preview.heic` as
+- Record types: `Item` (the `KeeperItem` fields, plus the original and `preview.heic` as
   `CKAsset`s) and `Variant` (a reference to its `Item`, settings as JSON). One CloudKit record
   per variant keeps the per-variant merge natural.
 - `CKSyncEngine` schedules sends and fetches, batches them, retries, receives pushes, and
@@ -535,7 +535,10 @@ Dec 2 findings: they're what moved the plan to direct stores). Spike 8 runs from
 ### Decided while building the engine (to confirm)
 
 The library engine (`Packages/FujiDropKit/Sources/FujiDropKit/Library/KeepersLibrary.swift` and
-friends) had to settle some things the plan left open. Each is easy to change:
+friends, merged from `claude/library-engine`) had to settle some things the plan left open.
+Each is easy to change. It was built for the earlier "one synced folder" plan, so it reads and
+writes a folder directly; the store layer (`LibraryStore`) still has to go in between. Items
+marked *(folder)* only matter to the Local folder store now; the rest apply to every store.
 
 - **Exports don't count as edits.** Recording an export doesn't move the variant's `Stamp`, and
   when two copies of a variant meet, their export histories are merged. So an export on the
@@ -551,19 +554,21 @@ friends) had to settle some things the plan left open. Each is easy to change:
   `LibraryItem`, which SwiftUI and XCTest bring in, so the plan's name was ambiguous.
 - **Variants carry a `created` date** (for the strip's order) and a `version`, beyond the
   plan's sketch.
-- **Day folders use the device's time zone.** Two devices in different zones can file one frame
+- *(folder)* **Day folders use the device's time zone.** Two devices in different zones can file one frame
   under two days. Reconcile merges folders that hold the same key into one: a folder that isn't
   a provider's copy first, then the first by path, so every device picks the same one.
-- **Name clashes** (another frame already called `DSCF1234` that day) get `DSCF1234-2`.
+- *(folder)* **Name clashes** (another frame already called `DSCF1234` that day) get `DSCF1234-2`.
 - **"Not arrived yet" versus "Missing":** an original this device has never seen, with a record
   less than 14 days old here, is on its way. After that, or once seen and then gone, it's
   missing.
-- **Staging:** a staged original goes once the folder has it and the provider says it's
-  uploaded, after 7 days if the provider never says, and at once in a plain local folder.
+- **Staging:** a staged original goes once the store reports it stored: at once for a Local
+  folder, on the upload's confirmation for iCloud and Google Drive. (The engine's "provider
+  says it's uploaded, or 7 days" rule was for synced folders.)
 - **The catalog is saved** after each reconcile and when the app asks (going to the
-  background), not after every change. Losing it costs only a full reconcile, since the folder
+  background), not after every change. Losing it costs only a full sync, since the store
   and the outbox hold everything.
-- **Not handled yet:** two *different* frames' records inside one `.keepers` folder (both
+- *(folder, and moot while a Local folder isn't shared)* **Not handled yet:** two *different*
+  frames' records inside one `.keepers` folder (both
   devices kept different frames with the same name on the same day before syncing). That needs
   variants to name their item. For now it's logged and left alone.
 - **Device IDs** are restored with a backup, so a new phone restored from the old one shares its
@@ -573,5 +578,6 @@ Measured with `swift test` on the CI Mac (debug build, 2,000 keepers, tiny origi
 folder, `testReconcileTwoThousandKeepers`): keeping all 2,000 took 43.6 s (about 22 ms each, mostly
 coordinated writes), a first reconcile on a fresh catalog 13.3 s, an unchanged reconcile 1.1 s,
 one change 1.0 s, and loading the catalog 0.7 s. Unchanged reconciles are the common case; a
-first reconcile on a new device wants a progress bar. Spike 6 should repeat this on a phone with
-a real provider.
+first reconcile on a new device wants a progress bar. These are Local folder numbers. iCloud
+and Google Drive don't list the library on launch (they ask for changes), and a new device
+loads a snapshot, so their first sync is measured in spikes 8 and 9 instead.
