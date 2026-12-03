@@ -341,6 +341,36 @@ public actor KeepersLibrary {
         return variant
     }
 
+    /// Duplicate as variant: a new variant with `id`'s recipe, named `name` or, by default,
+    /// after its look (`defaultVariantName`). Its preview starts as a copy of `id`'s.
+    @discardableResult
+    public func duplicateVariant(_ id: UUID, of key: String, name: String? = nil) async throws -> Variant {
+        guard let source = entries[key]?.variants[id], !source.deleted else { throw LibraryError.unknownVariant(id) }
+        guard !source.isReadOnly else { throw LibraryError.readOnly }
+        let copy = try await createVariant(of: key, name: name ?? defaultVariantName(for: source.settings, of: key),
+                                           settings: source.settings)
+        let from = previewURL(for: VariantRef(key: key, id: id)), to = previewURL(for: VariantRef(key: key, id: copy.id))
+        if FileManager.default.fileExists(atPath: from.path) { try? FileManager.default.copyItem(at: from, to: to) }
+        return copy
+    }
+
+    /// A new variant's name: its look ("Classic Chrome", a custom look's name), else
+    /// "Edit 2", "Edit 3"…; never one a live variant of the keeper already has.
+    public func defaultVariantName(for settings: EditSettings, of key: String) -> String {
+        let taken = Set(variants(of: key).map(\.name))
+        let look = settings.look?.name
+            ?? (settings.stock == StockLibrary.standardID ? nil : StockLibrary.stock(settings.stock)?.name)
+        if let look {
+            if !taken.contains(look) { return look }
+            var n = 2
+            while taken.contains("\(look) \(n)") { n += 1 }
+            return "\(look) \(n)"
+        }
+        var n = max(2, variants(of: key).count + 1)
+        while taken.contains("Edit \(n)") { n += 1 }
+        return "Edit \(n)"
+    }
+
     /// Changes a variant's recipe or name (autosave). Nothing is written if nothing changed.
     @discardableResult
     public func updateVariant(_ id: UUID, of key: String, name: String? = nil, settings: EditSettings? = nil) async throws -> Variant {

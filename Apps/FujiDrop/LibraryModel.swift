@@ -22,6 +22,8 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         let date: Date?
         let moment: String?
         let isEdited: Bool
+        /// A library keeper's live variants, oldest first.
+        var variants: [VariantInfo] = []
 
         /// The Photos asset, for keepers still read from Photos.
         var asset: PHAsset? {
@@ -29,6 +31,16 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
             return nil
         }
         var isInLibrary: Bool { asset == nil }
+    }
+
+    /// One variant of a library keeper, for the viewer's strip.
+    struct VariantInfo: Identifiable {
+        let id: UUID
+        let name: String
+        let picture: LibraryPicture
+        let state: ExportState
+        let isMain: Bool
+        let isEdited: Bool
     }
 
     struct Day: Identifiable {
@@ -168,11 +180,17 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         var found: [String: Keeper] = [:]
         for item in await library.items {
             guard let main = await library.mainVariant(of: item.key) else { continue }
-            let url = await library.previewURL(for: VariantRef(key: item.key, id: main.id))
-            let picture = LibraryPicture(key: item.key, variant: main.id, url: url,
-                                         version: "\(main.id.uuidString)|\(main.modified.date.timeIntervalSince1970)")
+            var variants: [VariantInfo] = []
+            for variant in await library.variants(of: item.key) {
+                let url = await library.previewURL(for: VariantRef(key: item.key, id: variant.id))
+                let picture = LibraryPicture(key: item.key, variant: variant.id, url: url,
+                                             version: "\(variant.id.uuidString)|\(variant.modified.date.timeIntervalSince1970)")
+                variants.append(VariantInfo(id: variant.id, name: variant.name, picture: picture, state: variant.exportState,
+                                            isMain: variant.id == main.id, isEdited: !variant.isUnedited))
+            }
+            guard let picture = variants.first(where: \.isMain)?.picture else { continue }
             found[item.key] = Keeper(id: item.key, picture: .library(picture), name: item.name, date: item.captureDate,
-                                     moment: item.moment, isEdited: !main.isUnedited)
+                                     moment: item.moment, isEdited: !main.isUnedited, variants: variants)
         }
         guard !Task.isCancelled, AppLibrary.shared.library === library else { return }
         // Culling shows these as kept, wherever they were kept.

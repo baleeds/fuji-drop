@@ -50,6 +50,14 @@ final class AppLibrary: ObservableObject {
     private var lifecycle: Task<Void, Never>?
     /// When the last sync finished.
     @Published private(set) var lastSync: Date?
+    /// What the last sync brought from other devices, for an open editor.
+    struct RemoteChanges: Equatable {
+        var serial = 0
+        var variants: Set<VariantRef> = []
+        var removed: Set<String> = []
+    }
+    @Published private(set) var remoteChanges = RemoteChanges()
+    private var renderingPreviews = false
     /// How often to look for other devices' changes while Keepers is open (Google Drive only:
     /// a folder on this iPhone has no other devices). One change-feed request each time.
     static let pollInterval: Duration = .seconds(60)
@@ -236,6 +244,11 @@ final class AppLibrary: ObservableObject {
         do {
             let report = try await library.reconcile()
             openError = nil
+            if !(report.changedVariants.isEmpty && report.removed.isEmpty && report.updated.isEmpty) {
+                remoteChanges = RemoteChanges(serial: remoteChanges.serial + 1, variants: Set(report.changedVariants),
+                                              removed: Set(report.removed))
+            }
+            renderDuePreviews(library)
             if let driveStore, !(report.added.isEmpty && report.updated.isEmpty && report.removed.isEmpty) {
                 _ = try? await driveStore.writeSnapshot()
             }
@@ -258,6 +271,20 @@ final class AppLibrary: ObservableObject {
     }
 
     func changed() { revision += 1 }
+
+    /// Renders previews for variants other devices changed, one at a time in the background,
+    /// from the original when it's on this iPhone (else they wait, showing the old preview).
+    private func renderDuePreviews(_ library: KeepersLibrary) {
+        guard !renderingPreviews else { return }
+        renderingPreviews = true
+        Task {
+            if await !library.previewsDue.isEmpty {
+                await library.renderDuePreviews(with: AppPreviewRenderer())
+                revision += 1
+            }
+            renderingPreviews = false
+        }
+    }
 
     // MARK: Originals
 
@@ -464,6 +491,26 @@ struct ShareSheet: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+/// Previews for variants changed on other devices: the recipe rendered from the original at
+/// the preview size. Without the original it throws, and the preview stays due.
+struct AppPreviewRenderer: LibraryPreviewRendering {
+    struct NoOriginal: Error {}
+
+    func preview(of variant: Variant, item: KeeperItem, original: URL?) async throws -> Data {
+        guard let original else { throw NoOriginal() }
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("Preview-\(UUID().uuidString).heic")
+        defer { try? FileManager.default.removeItem(at: out) }
+        let settings = variant.isUnedited ? nil : variant.settings
+        let preset = ExportPreset(longEdge: LibraryKeeping.previewPixels, format: .heic, includeLocation: false)
+        return try await Background.raw { () -> Result<Data, Error> in
+            Result {
+                try RecipeRender.write(original: original, settings: settings, to: out, preset: preset, quality: 0.8)
+                return try Data(contentsOf: out)
+            }
+        }.get()
+    }
 }
 
 extension LibraryKeeping {

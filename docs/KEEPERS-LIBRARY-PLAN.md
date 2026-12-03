@@ -557,7 +557,8 @@ Dec 2 findings: they're what moved the plan to direct stores). Spike 8 runs from
 5. `CloudKitStore`, and Move library.
 6. **Done (Dec 3):** Export sheet: sizes, formats, RAW, location, batch, export records.
    (The ● dots come with the variant strip in 7.)
-7. Variants: duplicate, strip, rename, main, the "Changed on…" bar.
+7. **Done (Dec 3):** Variants: duplicate, strip with ✓/● dots, rename, main, the
+   "Changed on…" bar, and previews rendered for variants changed on other devices.
 8. Original states: missing, relink, preview editing, store reconnect and full, open an
    existing library, staging cleanup.
 9. The Mac app on the shared engine: library, editor, import and culling. Its UI is a

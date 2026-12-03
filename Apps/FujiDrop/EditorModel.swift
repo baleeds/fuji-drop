@@ -1,3 +1,4 @@
+import Combine
 import CoreImage
 import FujiDropKit
 import Photos
@@ -272,6 +273,8 @@ final class EditorModel: ObservableObject {
                 let found = if let wanted { await library.variant(wanted, of: key) } else { await library.mainVariant(of: key) }
                 guard let variant = found, !variant.deleted else { throw EditorError.notInLibrary }
                 libraryVariant = variant.id
+                variantName = variant.name
+                watchOtherDevices(key: key)
                 // Fetched from Google Drive if it isn't on this iPhone (cache cleared, or kept elsewhere).
                 raw = try await AppLibrary.shared.originalFile(for: key) { fraction in
                     Task { @MainActor [weak self] in self?.downloadProgress = fraction }
@@ -891,8 +894,111 @@ final class EditorModel: ObservableObject {
     private var libraryVariant: UUID?
     private var unsaved = false
 
+    /// The variant's name, shown with the keeper's.
+    @Published private(set) var variantName: String?
+
+    /// The variant changed or was deleted on another device while open here: the bar asks what
+    /// to do, and autosave waits for the answer.
+    enum Conflict: Equatable {
+        case changed(device: String, theirs: EditSettings)
+        case deleted
+    }
+    @Published private(set) var conflict: Conflict?
+    private var remoteWatch: AnyCancellable?
+
+    private func watchOtherDevices(key: String) {
+        remoteWatch = AppLibrary.shared.$remoteChanges
+            .dropFirst()
+            .sink { [weak self] changes in
+                MainActor.assumeIsolated { self?.otherDevicesChanged(changes, key: key) }
+            }
+    }
+
+    private func otherDevicesChanged(_ changes: AppLibrary.RemoteChanges, key: String) {
+        guard !readOnly, conflict == nil, let id = libraryVariant else { return }
+        Task {
+            guard let library = AppLibrary.shared.library else { return }
+            let variant = await library.variant(id, of: key)
+            guard libraryVariant == id, conflict == nil else { return }
+            if variant == nil || variant?.deleted == true {
+                if await library.item(key) != nil { conflict = .deleted }
+            } else if let variant, changes.variants.contains(VariantRef(key: key, id: id)),
+                      variant.modified.device.id != library.device.id, variant.settings != settings {
+                conflict = .changed(device: variant.modified.device.name, theirs: variant.settings)
+            }
+            if conflict != nil { autosaveTask?.cancel() }
+        }
+    }
+
+    /// Changed elsewhere: show their recipe (yours is dropped).
+    func loadTheirs() {
+        guard case .changed(_, let theirs) = conflict else { return }
+        conflict = nil
+        unsaved = false
+        opened = theirs
+        loadingSettings = true
+        settings = theirs
+        loadingSettings = false
+        syncAspect()
+        if theirs.needsMasks { findMasks() }
+        requestRender()
+    }
+
+    /// Changed elsewhere: save yours as the newest, so it wins everywhere.
+    func keepMine() {
+        guard case .changed = conflict else { return }
+        conflict = nil
+        unsaved = true
+        Task { await writeVariant() }
+    }
+
+    /// Deleted elsewhere: keep this recipe as a new variant of the keeper.
+    func keepAsNewVariant() {
+        guard conflict == .deleted, case .library(let key, _) = target else { return }
+        conflict = nil
+        Task {
+            guard let library = AppLibrary.shared.library else { return }
+            do {
+                let name = await library.defaultVariantName(for: settings, of: key)
+                let variant = try await library.createVariant(of: key, name: name, settings: settings)
+                libraryVariant = variant.id
+                variantName = variant.name
+                unsaved = false
+                AppLibrary.shared.changed()
+            } catch {
+                say("Couldn't keep it: \(error.localizedDescription)", .error)
+            }
+        }
+    }
+
+    /// Duplicate as variant: saves this one, then carries on editing a copy of it.
+    func duplicateAsVariant() {
+        guard autosaves, !readOnly, conflict == nil, case .library(let key, _) = target, let id = libraryVariant else { return }
+        autosaveTask?.cancel()
+        Task {
+            guard let library = AppLibrary.shared.library else { return }
+            await writeVariant()
+            await storePreview(of: id, key: key, library: library)
+            do {
+                let copy = try await library.duplicateVariant(id, of: key)
+                libraryVariant = copy.id
+                variantName = copy.name
+                AppLibrary.shared.changed()
+                say("Now editing “\(copy.name)”")
+            } catch {
+                say("Couldn't duplicate: \(error.localizedDescription)", .error)
+            }
+        }
+    }
+
+    private func storePreview(of id: UUID, key: String, library: KeepersLibrary) async {
+        guard let image = preview?.cgImage else { return }
+        let data = await Background.decode { () -> Data? in EditorModel.heic(image) }
+        if let data { try? await library.storePreview(data, for: VariantRef(key: key, id: id)) }
+    }
+
     private func scheduleAutosave() {
-        guard autosaves, !readOnly, !loadingSettings, phase == .ready else { return }
+        guard autosaves, !readOnly, !loadingSettings, phase == .ready, conflict == nil else { return }
         unsaved = true
         autosaveTask?.cancel()
         autosaveTask = Task { [weak self] in
@@ -903,7 +1009,7 @@ final class EditorModel: ObservableObject {
     }
 
     private func writeVariant() async {
-        guard unsaved, case .library(let key, _) = target, let id = libraryVariant,
+        guard unsaved, conflict == nil, case .library(let key, _) = target, let id = libraryVariant,
               let library = AppLibrary.shared.library else { return }
         unsaved = false
         do {
@@ -920,11 +1026,13 @@ final class EditorModel: ObservableObject {
         autosaveTask?.cancel()
         guard autosaves, !readOnly, case .library(let key, _) = target, let id = libraryVariant,
               let library = AppLibrary.shared.library else { return }
+        remoteWatch = nil
+        // Closed with the bar still up: nothing is written (the other device's edit stands).
+        guard conflict == nil else { return }
         let edited = unsaved || hasChanges
         await writeVariant()
-        guard edited, let image = preview?.cgImage else { return }
-        let data = await Background.decode { () -> Data? in EditorModel.heic(image) }
-        if let data { try? await library.storePreview(data, for: VariantRef(key: key, id: id)) }
+        guard edited else { return }
+        await storePreview(of: id, key: key, library: library)
         AppLibrary.shared.changed()
     }
 

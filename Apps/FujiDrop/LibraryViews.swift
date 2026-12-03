@@ -296,6 +296,11 @@ struct LibraryViewer: View {
     /// Select mode: frames picked in the strip, to export together.
     @State private var selecting = false
     @State private var selected: Set<String> = []
+    /// The variant shown per keeper, when it isn't the main one.
+    @State private var shownVariants: [String: UUID] = [:]
+    @State private var renaming: VariantAction?
+    @State private var newName = ""
+    @State private var confirmDeleteVariant: VariantAction?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -303,25 +308,10 @@ struct LibraryViewer: View {
         let shown = current.flatMap { frames.contains($0) ? $0 : nil } ?? frames.first
         VStack(spacing: 0) {
             if let shown, let keeper = library.keepers[shown] {
-                LibraryPane(keeper: keeper) { step($0, in: frames, from: shown) }
-                if frames.count > 1 {
-                    FrameStrip(ids: frames, current: shown,
-                               selection: { selected.contains($0) ? .selected : .unselected },
-                               select: { id in
-                                   if selecting, library.keepers[id]?.isInLibrary == true {
-                                       if selected.contains(id) { selected.remove(id) } else { selected.insert(id) }
-                                   }
-                                   current = id
-                               },
-                               detail: { library.keepers[$0]?.isEdited == true ? ["edited"] : [] }) { id in
-                        KeeperImage(picture: library.keepers[id]?.picture)
-                            .frame(width: 64, height: 64)
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
-                            .overlay(alignment: .topTrailing) {
-                                if library.keepers[id]?.isEdited == true { EditedMark().padding(3) }
-                            }
-                    }
-                }
+                let variant = shownVariant(of: keeper)
+                LibraryPane(keeper: keeper, variant: variant) { step($0, in: frames, from: shown) }
+                if keeper.variants.count > 1, let variant { variantStrip(keeper, current: variant.id) }
+                if frames.count > 1 { frameStrip(frames, shown: shown) }
             } else {
                 Spacer()
             }
@@ -331,53 +321,7 @@ struct LibraryViewer: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.black, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
-        .toolbar {
-            if let shown, let keeper = library.keepers[shown], keeper.isInLibrary {
-                Button {
-                    if case .library(let picture) = keeper.picture {
-                        editing = LibraryEditRef(target: .library(key: picture.key, variant: picture.variant), name: keeper.name)
-                    }
-                } label: {
-                    Label("Edit", systemImage: "slider.horizontal.3")
-                }
-                .accessibilityHint("Edits the photo, with scopes")
-                Menu {
-                    Button("Export…", systemImage: "square.and.arrow.up") {
-                        if case .library(let picture) = keeper.picture {
-                            exporting = ExportRequest(keys: [shown], variant: picture.variant)
-                        }
-                    }
-                    if frames.count > 1 {
-                        Button("Select…", systemImage: "checkmark.circle") {
-                            selecting = true
-                            selected = [shown]
-                        }
-                    }
-                    Button("Delete keeper", systemImage: "trash", role: .destructive) { confirmDelete = shown }
-                } label: {
-                    Label("More", systemImage: "ellipsis.circle")
-                }
-            } else if let shown, let keeper = library.keepers[shown], let asset = keeper.asset {
-                Button {
-                    editing = LibraryEditRef(target: .photos(assetID: asset.localIdentifier), name: keeper.name)
-                } label: {
-                    Label("Edit", systemImage: "slider.horizontal.3")
-                }
-                .accessibilityHint("Edits the photo, with scopes")
-                Menu {
-                    Button("Remove from Keepers", systemImage: "minus.circle") { confirmRemove = shown }
-                    Button("Delete from Photos", systemImage: "trash", role: .destructive) {
-                        let next = neighbour(of: shown, in: frames)
-                        Task {
-                            await library.delete(shown)
-                            if library.keepers[shown] == nil { current = next }
-                        }
-                    }
-                } label: {
-                    Label("More", systemImage: "ellipsis.circle")
-                }
-            }
-        }
+        .toolbar { mainToolbar(frames, shown: shown) }
         .toolbar {
             if selecting {
                 ToolbarItem(placement: .bottomBar) {
@@ -416,6 +360,8 @@ struct LibraryViewer: View {
         } message: { _ in
             Text("The original and every version of it leave the Keepers library. Photos you exported stay where they are.")
         }
+        .modifier(VariantDialogs(renaming: $renaming, newName: $newName, confirmDelete: $confirmDeleteVariant,
+                                 shownVariants: $shownVariants, change: variantChange))
         .sheet(item: $exporting) { request in
             ExportSheet(keys: request.keys, variant: request.variant)
                 .presentationDetents([.medium, .large])
@@ -425,6 +371,102 @@ struct LibraryViewer: View {
         }
         // The last photo of the moment went: nothing left to show.
         .onChange(of: frames.isEmpty) { if frames.isEmpty { dismiss() } }
+    }
+
+    @ToolbarContentBuilder
+    private func mainToolbar(_ frames: [String], shown: String?) -> some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            if let shown, let keeper = library.keepers[shown], keeper.isInLibrary {
+                Button {
+                    editing = LibraryEditRef(target: .library(key: keeper.id, variant: shownVariant(of: keeper)?.id),
+                                             name: keeper.name)
+                } label: {
+                    Label("Edit", systemImage: "slider.horizontal.3")
+                }
+                .accessibilityHint("Edits the photo, with scopes")
+                Menu {
+                    Button("Export…", systemImage: "square.and.arrow.up") {
+                        exporting = ExportRequest(keys: [shown], variant: shownVariant(of: keeper)?.id)
+                    }
+                    if frames.count > 1 {
+                        Button("Select…", systemImage: "checkmark.circle") {
+                            selecting = true
+                            selected = [shown]
+                        }
+                    }
+                    Button("Delete keeper", systemImage: "trash", role: .destructive) { confirmDelete = shown }
+                } label: {
+                    Label("More", systemImage: "ellipsis.circle")
+                }
+            } else if let shown, let keeper = library.keepers[shown], let asset = keeper.asset {
+                Button {
+                    editing = LibraryEditRef(target: .photos(assetID: asset.localIdentifier), name: keeper.name)
+                } label: {
+                    Label("Edit", systemImage: "slider.horizontal.3")
+                }
+                .accessibilityHint("Edits the photo, with scopes")
+                Menu {
+                    Button("Remove from Keepers", systemImage: "minus.circle") { confirmRemove = shown }
+                    Button("Delete from Photos", systemImage: "trash", role: .destructive) {
+                        let next = neighbour(of: shown, in: frames)
+                        Task {
+                            await library.delete(shown)
+                            if library.keepers[shown] == nil { current = next }
+                        }
+                    }
+                } label: {
+                    Label("More", systemImage: "ellipsis.circle")
+                }
+            }
+        }
+    }
+
+    private func variantStrip(_ keeper: LibraryModel.Keeper, current: UUID) -> some View {
+        VariantStrip(variants: keeper.variants, current: current,
+                     select: { shownVariants[keeper.id] = $0 },
+                     rename: { v in
+                         newName = v.name
+                         renaming = VariantAction(key: keeper.id, id: v.id, name: v.name)
+                     },
+                     makeMain: { v in variantChange { try await $0.setMainVariant(v.id, of: keeper.id) } },
+                     delete: { v in confirmDeleteVariant = VariantAction(key: keeper.id, id: v.id, name: v.name) })
+    }
+
+    private func frameStrip(_ frames: [String], shown: String) -> some View {
+        FrameStrip(ids: frames, current: shown,
+                   selection: { selected.contains($0) ? .selected : .unselected },
+                   select: { id in
+                       if selecting, library.keepers[id]?.isInLibrary == true {
+                           if selected.contains(id) { selected.remove(id) } else { selected.insert(id) }
+                       }
+                       current = id
+                   },
+                   detail: { library.keepers[$0]?.isEdited == true ? ["edited"] : [] }) { id in
+            KeeperImage(picture: library.keepers[id]?.picture)
+                .frame(width: 64, height: 64)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .overlay(alignment: .topTrailing) {
+                    if library.keepers[id]?.isEdited == true { EditedMark().padding(3) }
+                }
+        }
+    }
+
+    /// The variant chosen in the strip if it's still there, else the main one.
+    private func shownVariant(of keeper: LibraryModel.Keeper) -> LibraryModel.VariantInfo? {
+        keeper.variants.first { $0.id == shownVariants[keeper.id] } ?? keeper.variants.first(where: \.isMain)
+    }
+
+    /// Runs a change to the library's variants, then refreshes.
+    private func variantChange(_ change: @escaping (KeepersLibrary) async throws -> Void) {
+        Task {
+            guard let lib = AppLibrary.shared.library else { return }
+            do {
+                try await change(lib)
+            } catch {
+                library.model.camera.record("Library: variant change failed: \(error.localizedDescription)")
+            }
+            AppLibrary.shared.changed()
+        }
     }
 
     private var deleting: Binding<Bool> {
@@ -454,6 +496,133 @@ struct LibraryViewer: View {
     }
 }
 
+/// Rename and delete for the viewer's variant strip.
+private struct VariantDialogs: ViewModifier {
+    @Binding var renaming: VariantAction?
+    @Binding var newName: String
+    @Binding var confirmDelete: VariantAction?
+    @Binding var shownVariants: [String: UUID]
+    let change: (@escaping (KeepersLibrary) async throws -> Void) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .alert("Rename variant", isPresented: isRenaming, presenting: renaming) { action in
+                TextField("Name", text: $newName)
+                Button("Cancel", role: .cancel) {}
+                Button("Rename") {
+                    let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !name.isEmpty, name != action.name else { return }
+                    change { try await $0.updateVariant(action.id, of: action.key, name: name) }
+                }
+            }
+            .confirmationDialog("Delete this variant?", isPresented: deleting, titleVisibility: .visible,
+                                presenting: confirmDelete) { action in
+                Button("Delete “\(action.name)”", role: .destructive) {
+                    if shownVariants[action.key] == action.id { shownVariants[action.key] = nil }
+                    change { try await $0.deleteVariant(action.id, of: action.key) }
+                }
+            } message: { _ in
+                Text("Its edit leaves the library on every device. Photos you exported stay where they are.")
+            }
+    }
+
+    private var isRenaming: Binding<Bool> {
+        Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })
+    }
+
+    private var deleting: Binding<Bool> {
+        Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } })
+    }
+}
+
+/// A variant to rename or delete.
+private struct VariantAction {
+    let key: String
+    let id: UUID
+    let name: String
+}
+
+/// A keeper's variants under the photo (2 or more): tap to show one, long-press to rename,
+/// make main or delete. Each has its status dot: ✓ exported, ● changed since.
+private struct VariantStrip: View {
+    let variants: [LibraryModel.VariantInfo]
+    let current: UUID
+    let select: (UUID) -> Void
+    let rename: (LibraryModel.VariantInfo) -> Void
+    let makeMain: (LibraryModel.VariantInfo) -> Void
+    let delete: (LibraryModel.VariantInfo) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                ForEach(variants) { v in
+                    VStack(spacing: 4) {
+                        KeeperImage(picture: .library(v.picture))
+                            .frame(width: 52, height: 52)
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                            .overlay {
+                                if v.id == current {
+                                    RoundedRectangle(cornerRadius: 6).strokeBorder(.white, lineWidth: 2)
+                                }
+                            }
+                        HStack(spacing: 3) {
+                            if v.isMain { Image(systemName: "star.fill").font(.system(size: 8)) }
+                            Text(v.name).lineLimit(1)
+                            ExportDot(state: v.state)
+                        }
+                        .font(.caption2)
+                        .foregroundStyle(v.id == current ? .white : .secondary)
+                        .frame(maxWidth: 76)
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture { select(v.id) }
+                    .contextMenu {
+                        Button("Rename…", systemImage: "pencil") { rename(v) }
+                        if !v.isMain {
+                            Button("Make Main", systemImage: "star") { makeMain(v) }
+                        }
+                        Button("Delete", systemImage: "trash", role: .destructive) { delete(v) }
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(accessibilityLabel(v))
+                    .accessibilityAddTraits(v.id == current ? [.isButton, .isSelected] : .isButton)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+        }
+        .background(.black)
+        .environment(\.colorScheme, .dark)
+    }
+
+    private func accessibilityLabel(_ v: LibraryModel.VariantInfo) -> String {
+        var parts = [v.name]
+        if v.isMain { parts.append("main") }
+        switch v.state {
+        case .exported: parts.append("exported")
+        case .changedSinceExport: parts.append("changed since export")
+        case .never: break
+        }
+        return parts.joined(separator: ", ")
+    }
+}
+
+/// ✓ exported (from any device), ● changed since its last export; nothing if never exported.
+struct ExportDot: View {
+    let state: ExportState
+
+    var body: some View {
+        switch state {
+        case .exported:
+            Image(systemName: "checkmark").font(.system(size: 8, weight: .heavy)).foregroundStyle(.green)
+        case .changedSinceExport:
+            Circle().fill(.orange).frame(width: 6, height: 6)
+        case .never:
+            EmptyView()
+        }
+    }
+}
+
 private struct LibraryEditRef: Identifiable {
     let target: EditTarget
     let name: String
@@ -463,7 +632,14 @@ private struct LibraryEditRef: Identifiable {
 /// One kept photo, zoomable, from Photos (with any edit) or the library's preview.
 private struct LibraryPane: View {
     let keeper: LibraryModel.Keeper
+    /// The library variant shown (nil: from Photos).
+    let variant: LibraryModel.VariantInfo?
     let step: (Int) -> Void
+
+    private var picture: KeeperPicture { variant.map { .library($0.picture) } ?? keeper.picture }
+    private var isEdited: Bool { variant?.isEdited ?? keeper.isEdited }
+    /// One variant: its status dot sits here (with several, the strip has them).
+    private var soleState: ExportState? { keeper.variants.count == 1 ? variant?.state : nil }
     @State private var image: UIImage?
     @State private var group = ZoomGroup()
 
@@ -476,15 +652,23 @@ private struct LibraryPane: View {
         }
         .clipped()
         .overlay(alignment: .bottomLeading) {
-            if keeper.isEdited {
-                Label("Edited", systemImage: "slider.horizontal.3")
-                    .font(.caption.weight(.semibold))
-                    .photoCapsule()
+            let state = soleState ?? .never
+            if isEdited || state != .never {
+                HStack(spacing: 8) {
+                    if isEdited { Label("Edited", systemImage: "slider.horizontal.3") }
+                    switch state {
+                    case .exported: Label("Exported", systemImage: "checkmark")
+                    case .changedSinceExport: Label("Changed since export", systemImage: "circle.fill")
+                    case .never: EmptyView()
+                    }
+                }
+                .font(.caption.weight(.semibold))
+                .photoCapsule()
             }
         }
         // Keeps showing the previous photo until the next one arrives, so the zoomable view carries over.
-        .task(id: keeper.picture.versionKey) {
-            switch keeper.picture {
+        .task(id: picture.versionKey) {
+            switch picture {
             case .photos(let asset):
                 // 4× zoom on a phone screen wants about 4000 px.
                 await AssetImageLoader.load(asset, pixels: 4096, contentMode: .aspectFit) { image = $0 }

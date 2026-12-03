@@ -102,7 +102,9 @@ struct EditorView: View {
                 }
             }
             .overlay(alignment: .top) {
-                if let message = model.message {
+                if let conflict = model.conflict {
+                    ConflictBar(conflict: conflict, model: model)
+                } else if let message = model.message {
                     // A tap hides it (unless it's work under way); notes also fade on their own.
                     HStack(spacing: 6) {
                         if message.kind == .error { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow) }
@@ -121,6 +123,7 @@ struct EditorView: View {
                 }
             }
             .animation(.easeInOut(duration: 0.25), value: model.message)
+            .animation(.easeInOut(duration: 0.25), value: model.conflict)
             .overlay {
                 if model.phase == .saving {
                     ZStack {
@@ -165,7 +168,11 @@ struct EditorView: View {
         let sliding = model.activeSlider != nil
         // The photo's name, drawn here (over `navigationTitle`) so it can fade too.
         ToolbarItem(placement: .principal) {
-            Text(model.name).font(.headline).lineLimit(1).fadesWhileSliding()
+            VStack(spacing: 0) {
+                Text(model.name).font(.headline).lineLimit(1)
+                if let variant = model.variantName { Text(variant).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+            }
+            .fadesWhileSliding()
         }
         // ✕ and ✓ (a library keeper autosaves: just ✓, Done).
         ToolbarItem(placement: .cancellationAction) {
@@ -188,7 +195,11 @@ struct EditorView: View {
                 .accessibilityLabel(showScopes ? "Hide scopes" : "Show scopes")
                 .fadesWhileSliding()
                 Menu {
-                    Button("Reset All", systemImage: "arrow.counterclockwise") { model.reset() }
+                    Button(model.autosaves ? "Reset to Original" : "Reset All", systemImage: "arrow.counterclockwise") { model.reset() }
+                    if model.autosaves, !model.readOnly {
+                        Button("Duplicate as Variant", systemImage: "plus.square.on.square") { model.duplicateAsVariant() }
+                            .disabled(model.conflict != nil)
+                    }
                     if model.hasChanges {
                         Button("Undo Changes", systemImage: "arrow.uturn.backward") { model.undoChanges() }
                     }
@@ -1125,5 +1136,35 @@ private extension View {
     func floatingPill() -> some View {
         padding(.horizontal, 10).padding(.vertical, 6)
             .background(.ultraThinMaterial, in: Capsule())
+    }
+}
+
+/// "Changed on MacBook · Load theirs · Keep mine", or, deleted there, "Keep as new variant":
+/// the variant open here changed on another device. Autosave waits for the answer.
+private struct ConflictBar: View {
+    let conflict: EditorModel.Conflict
+    @ObservedObject var model: EditorModel
+
+    var body: some View {
+        HStack(spacing: 10) {
+            switch conflict {
+            case .changed(let device, _):
+                Text("Changed on \(device)").lineLimit(1)
+                Spacer(minLength: 4)
+                Button("Load theirs", action: model.loadTheirs)
+                Button("Keep mine", action: model.keepMine).fontWeight(.semibold)
+            case .deleted:
+                Text("Deleted on another device").lineLimit(1)
+                Spacer(minLength: 4)
+                Button("Keep as new variant", action: model.keepAsNewVariant).fontWeight(.semibold)
+            }
+        }
+        .font(.footnote)
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .transition(.opacity)
     }
 }

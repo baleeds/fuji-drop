@@ -209,6 +209,41 @@ final class LibraryOutboxTests: XCTestCase {
         XCTAssertEqual(still, [request.key])
     }
 
+    // MARK: Variants
+
+    func testDuplicateCopiesTheRecipeUnderTheLooksName() async throws {
+        let (phone, _) = try library("iPhone")
+        let request = try keepRequest(1)
+        let item = try await phone.keep(request)
+        let stock = try XCTUnwrap(StockLibrary.all.first { $0.id != StockLibrary.standardID })
+        var settings = exposure(0.5)
+        settings.stock = stock.id
+        try await phone.updateVariant(item.mainVariant, of: request.key, settings: settings)
+
+        let copy = try await phone.duplicateVariant(item.mainVariant, of: request.key)
+        XCTAssertEqual(copy.settings, settings)
+        XCTAssertEqual(copy.name, stock.name)
+        let again = try await phone.duplicateVariant(item.mainVariant, of: request.key)
+        XCTAssertEqual(again.name, "\(stock.name) 2")
+        let live = await phone.variants(of: request.key).count
+        XCTAssertEqual(live, 3)
+        let stored = try await storedVariant(copy.id, of: item)
+        XCTAssertEqual(stored?.settings, settings)
+    }
+
+    func testDefaultNamesWithoutALookCount() async throws {
+        let (phone, _) = try library("iPhone")
+        let request = try keepRequest(1)
+        let item = try await phone.keep(request)
+        let second = try await phone.duplicateVariant(item.mainVariant, of: request.key)
+        XCTAssertEqual(second.name, "Edit 2")
+        let third = try await phone.duplicateVariant(second.id, of: request.key)
+        XCTAssertEqual(third.name, "Edit 3")
+        try await phone.deleteVariant(second.id, of: request.key)
+        let name = await phone.defaultVariantName(for: EditSettings(), of: request.key)
+        XCTAssertEqual(name, "Edit 4", "never a name a live variant has")
+    }
+
     // MARK: Helpers
 
     func library(_ name: String, clock: TestClock? = nil) throws -> (KeepersLibrary, GatedStore) {
