@@ -28,19 +28,23 @@ struct CullView: View {
     private var moment: [String] { moments.indices.contains(momentIndex) ? model.liveMoment(moments[momentIndex]) : [] }
 
     var body: some View {
+        // Worked out once per redraw and handed down.
+        let moment = self.moment
         let ranking = model.ranking(of: moment)
         VStack(spacing: 0) {
-            header
+            header(moment)
             Divider()
             if moments.isEmpty {
                 ProgressView(model.order.isEmpty ? "" : "Reading previews · \(model.dayProcessed) of \(model.order.count)")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let comparing {
                 CompareView(model: model, compare: comparing, ranking: ranking,
-                            keep: { keep($0, toggle: $1) }, swapRight: swapRight, close: { self.comparing = nil })
+                            keep: keep, swapRight: swapRight, close: { self.comparing = nil })
             } else {
                 frameView(ranking)
-                if showFaces { FacesPanel(model: model, ids: moment, shown: shown, select: { shown = $0 }) }
+                if showFaces {
+                    FacesPanel(model: model, ids: moment, rows: model.faceRows(moment), shown: shown, select: { shown = $0 })
+                }
                 Divider()
                 MomentStrip(model: model, ids: moment, shown: shown, ranking: ranking, select: { shown = $0 })
             }
@@ -58,18 +62,20 @@ struct CullView: View {
         }
         // A moment's best frame is known once it's scored: open on it, unless one was picked.
         .onChange(of: ranking?.suggested) { if let best = ranking?.suggested, !moment.contains(where: model.isSelected) { shown = best } }
-        .onKeyPress(phases: .down, action: handle)
+        .onKeyPress(phases: .down) { press in
+            comparing.map { handleCompare(press, $0) } ?? handleFrame(press)
+        }
         .confirmationDialog("Merge \(confirmMerge?.count ?? 0) frames?", isPresented: Binding(
-            get: { confirmMerge != nil }, set: { if !$0 { confirmMerge = nil } })) {
-            Button("Merge") { if let group = confirmMerge { model.merge(group) } }
-        } message: {
+            get: { confirmMerge != nil }, set: { if !$0 { confirmMerge = nil } }), presenting: confirmMerge) { group in
+            Button("Merge") { model.merge(group) }
+        } message: { _ in
             Text("A bracket becomes one HDR frame, a burst one cleaner frame. The merged frame joins the moment; keep it like any other.")
         }
     }
 
     // MARK: Parts
 
-    private var header: some View {
+    private func header(_ moment: [String]) -> some View {
         HStack(spacing: 14) {
             if !moments.isEmpty {
                 Text("Moment \(min(momentIndex + 1, moments.count)) of \(moments.count)").fontWeight(.semibold)
@@ -77,15 +83,14 @@ struct CullView: View {
                 if moment.count > 1 {
                     Text(model.bracketLabel(of: moment) ?? "burst of \(moment.count)").foregroundStyle(.secondary)
                 }
-                if let state = mergeState {
-                    switch state {
-                    case .running(let stage): Label(stage, systemImage: "square.stack.3d.down.right").foregroundStyle(.secondary)
-                    case .failed(let reason): Label(reason, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-                    }
+                switch mergeState {
+                case .running(let stage)?: Label(stage, systemImage: "square.stack.3d.down.right").foregroundStyle(.secondary)
+                case .failed(let reason)?: Label(reason, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                case nil: EmptyView()
                 }
             }
             Spacer()
-            let copy = model.dayCopyProgress
+            let copy = model.dayCopy
             if copy.total > 0, copy.copied < copy.total {
                 Label("Copying RAFs \(copy.copied) of \(copy.total)", systemImage: "arrow.down.circle")
                     .foregroundStyle(.secondary)
@@ -117,10 +122,8 @@ struct CullView: View {
             .overlay(alignment: .bottomLeading) {
                 if let shown, let flaws = ranking?.breakdowns[shown]?.flaws, !flaws.isEmpty {
                     Text(flaws.map(\.title).joined(separator: " · "))
-                        .font(.callout.weight(.semibold))
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .padding(16)
+                        .modifier(Badge())
+                        .padding(11)
                 }
             }
             .contentShape(Rectangle())
@@ -162,54 +165,55 @@ struct CullView: View {
         return model.merging[model.mergeKey(group)]
     }
 
-    /// Opens moment `i` on its frame to show: one already kept, else the best, else the hero.
+    /// Opens moment `i` on its frame to show: one already kept, else the best, else the
+    /// middle one. The model scores it first, and copies it and the next three first.
     private func showMoment(_ i: Int) {
         guard !moments.isEmpty else { momentIndex = 0; shown = nil; return }
-        let old = moment
         momentIndex = min(max(i, 0), moments.count - 1)
         let ids = moment
-        shown = model.selected(in: ids).first ?? model.hero(of: ids)
+        shown = model.hero(of: ids)
         comparing = nil
-        // Score the moment on screen first, and copy it and the next few first.
-        model.endScoringPriority(old)
-        model.prioritizeScoring(ids)
-        model.prioritizeCopy(moments[momentIndex..<min(momentIndex + 4, moments.count)].flatMap { $0 })
+        model.focus(on: ids, next: Array(moments[(momentIndex + 1)..<min(momentIndex + 4, moments.count)]))
     }
 
-    /// Keeps `id` (adding to any already kept in the moment), or unkeeps it with `toggle`.
-    private func keep(_ id: String, toggle: Bool = false) {
-        if !model.isSelected(id) || toggle { model.toggleSelection(id) }
+    /// Keeps `id`, adding to any already kept in the moment (never unkeeps).
+    private func keep(_ id: String) {
+        if !model.isSelected(id) { model.toggleSelection(id) }
     }
 
     /// Compare's ← →: the right-hand frame becomes the previous or next other frame.
     private func swapRight(_ step: Int) {
         guard var c = comparing else { return }
         let others = moment.filter { $0 != c.left }
-        guard let i = others.firstIndex(of: c.right), !others.isEmpty else { return }
+        guard let i = others.firstIndex(of: c.right) else { return }
         c.right = others[(i + step + others.count) % others.count]
         comparing = c
     }
 
-    private func handle(_ press: KeyPress) -> KeyPress.Result {
-        guard let shown else { return .ignored }
-        if let c = comparing {
-            switch press.key {
-            case .escape: comparing = nil
-            case .return: keep(c.left); comparing = nil; showMoment(momentIndex + 1)
-            case .space: keep(press.modifiers.contains(.shift) ? c.right : c.left)
-            case .leftArrow: swapRight(-1)
-            case .rightArrow: swapRight(1)
-            default:
-                if press.characters == "c" { comparing = nil } else { return .ignored }
-            }
-            return .handled
+    /// Compare's keys: Space keeps the left, ⇧Space the right, ↵ keeps the left and moves on,
+    /// ← → change the right frame, Esc or C closes.
+    private func handleCompare(_ press: KeyPress, _ c: Compare) -> KeyPress.Result {
+        switch press.key {
+        case .escape: comparing = nil
+        case .return: keep(c.left); showMoment(momentIndex + 1)
+        case .space: keep(press.modifiers.contains(.shift) ? c.right : c.left)
+        case .leftArrow: swapRight(-1)
+        case .rightArrow: swapRight(1)
+        default:
+            guard press.characters == "c" else { return .ignored }
+            comparing = nil
         }
+        return .handled
+    }
+
+    /// The frame view's keys (see the type's notes).
+    private func handleFrame(_ press: KeyPress) -> KeyPress.Result {
+        guard let shown else { return .ignored }
         switch press.key {
         case .return: keep(shown); showMoment(momentIndex + 1)
-        case .space: keep(shown, toggle: true)
+        case .space: model.toggleSelection(shown)
         case .leftArrow: showMoment(momentIndex - 1)
-        case .rightArrow: showMoment(momentIndex + 1)
-        case .delete, .deleteForward: showMoment(momentIndex + 1)
+        case .rightArrow, .delete, .deleteForward: showMoment(momentIndex + 1)
         default:
             switch press.characters.lowercased() {
             case "f": showFaces.toggle()
@@ -217,7 +221,7 @@ struct CullView: View {
                 if let right = model.challenger(for: shown, in: moment, ranking: model.ranking(of: moment)) {
                     comparing = Compare(left: shown, right: right)
                 }
-            case "m": if let group, model.isMerged(group) == false { confirmMerge = group }
+            case "m": if let group, !model.isMerged(group) { confirmMerge = group }
             case let c where c.count == 1 && ("1"..."9").contains(c):
                 let n = Int(c)! - 1
                 if moment.indices.contains(n) { self.shown = moment[n] }
@@ -252,9 +256,7 @@ private struct MomentStrip: View {
                                     .padding(-2)
                             }
                             .overlay(alignment: .topLeading) {
-                                Text("\(index + 1)").font(.caption.weight(.bold)).monospacedDigit()
-                                    .padding(.horizontal, 5).padding(.vertical, 1)
-                                    .background(.ultraThinMaterial, in: Capsule()).padding(4)
+                                Text("\(index + 1)").monospacedDigit().modifier(Badge(compact: true))
                             }
                             .overlay(alignment: .topTrailing) {
                                 if model.isSelected(id) {
@@ -266,9 +268,7 @@ private struct MomentStrip: View {
                             }
                             .overlay(alignment: .bottom) {
                                 if let flaw = breakdown?.flaws.first {
-                                    Text(flaw.title).font(.caption2.weight(.semibold))
-                                        .padding(.horizontal, 5).padding(.vertical, 1)
-                                        .background(.ultraThinMaterial, in: Capsule()).padding(4)
+                                    Text(flaw.title).modifier(Badge(compact: true))
                                 }
                             }
                         HStack(spacing: 3) {
@@ -297,14 +297,15 @@ private struct MomentStrip: View {
 private struct FacesPanel: View {
     @ObservedObject var model: CullingModel
     let ids: [String]
+    /// `CullingModel.faceRows(ids)`: one row per person, a column per frame.
+    let rows: [[FaceBox?]]
     let shown: String?
     let select: (String) -> Void
 
     var body: some View {
-        let rows = model.faceRows(ids)
         Group {
             if rows.isEmpty {
-                Text(ids.contains { if case .pending = model.faceStatus($0) { true } else { false } }
+                Text(ids.contains { model.faceStatus($0).isPending }
                      ? "Finding faces…" : "No faces in this moment.")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 60)
@@ -344,7 +345,7 @@ private struct CompareView: View {
     @ObservedObject var model: CullingModel
     let compare: CullView.Compare
     let ranking: CullingModel.Ranking?
-    let keep: (String, Bool) -> Void
+    let keep: (String) -> Void
     let swapRight: (Int) -> Void
     let close: () -> Void
     @State private var zoomed = false
@@ -362,8 +363,8 @@ private struct CompareView: View {
                 Button(zoomed ? "Fit" : "Zoom to 100 %") { zoomed.toggle(); offset = .zero; dragStart = .zero }
                     .keyboardShortcut("z", modifiers: [])
                 Spacer()
-                Button("Keep Left") { keep(compare.left, false) }
-                Button("Keep Right") { keep(compare.right, false) }
+                Button("Keep Left") { keep(compare.left) }
+                Button("Keep Right") { keep(compare.right) }
                 Button("Other Frame", systemImage: "arrow.left.arrow.right") { swapRight(1) }
                 Button("Done") { close() }.keyboardShortcut(.cancelAction)
             }
@@ -377,10 +378,11 @@ private struct CompareView: View {
         let breakdown = ranking?.breakdowns[id]
         return VStack(spacing: 4) {
             GeometryReader { geo in
+                // At 100 % the preview's pixels fill the pane at their own size.
+                let scale = NSScreen.main?.backingScaleFactor ?? 2
                 ShotImage(shot: shot, pixels: 1920, contentMode: zoomed ? .fill : .fit)
-                    // At 100 % the preview's pixels fill the pane at their own size.
-                    .frame(width: zoomed ? 1920 / (NSScreen.main?.backingScaleFactor ?? 2) : geo.size.width,
-                           height: zoomed ? 1280 / (NSScreen.main?.backingScaleFactor ?? 2) : geo.size.height)
+                    .frame(width: zoomed ? 1920 / scale : geo.size.width,
+                           height: zoomed ? 1280 / scale : geo.size.height)
                     .offset(offset)
                     .frame(width: geo.size.width, height: geo.size.height)
                     .clipped()

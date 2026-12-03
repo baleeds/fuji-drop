@@ -54,11 +54,8 @@ final class PreviewImageLoader: @unchecked Sendable {
     }
 
     private static func crop(_ image: CGImage, to rect: CGRect, pixels: Int) -> UIImage? {
-        let w = CGFloat(image.width), h = CGFloat(image.height)
-        let side = max(rect.width * w, rect.height * h) * 1.6
-        let crop = CGRect(x: rect.midX * w - side / 2, y: rect.midY * h - side / 2, width: side, height: side)
-            .intersection(CGRect(x: 0, y: 0, width: w, height: h)).integral
-        guard let cut = image.cropping(to: crop) else { return nil }
+        let crop = FaceBox(rect: rect).cropRect(width: image.width, height: image.height)
+        guard !crop.isEmpty, let cut = image.cropping(to: crop) else { return nil }
         let scale = min(CGFloat(pixels), max(crop.width, crop.height)) / max(crop.width, crop.height)
         let size = CGSize(width: crop.width * scale, height: crop.height * scale)
         let format = UIGraphicsImageRendererFormat()

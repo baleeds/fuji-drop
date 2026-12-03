@@ -55,4 +55,13 @@ final class RawCacheTests: XCTestCase {
         XCTAssertNil(cache.cachedURL(name: "DSCF0001", size: 1))
         XCTAssertNil(cache.cachedURL(name: "DSCF0002", size: 1))
     }
+
+    func testPruneByAgeKeepsRecentlyUsed() throws {
+        let now = Date(timeIntervalSince1970: 2_000_000)
+        try cache.adopt(try download("DSCF0001"), name: "DSCF0001", size: 1, now: now.addingTimeInterval(-8 * 24 * 3600))
+        try cache.adopt(try download("DSCF0002"), name: "DSCF0002", size: 1, now: now.addingTimeInterval(-6 * 24 * 3600))
+        cache.prune(olderThan: 7 * 24 * 3600, now: now)
+        XCTAssertNil(cache.cachedURL(name: "DSCF0001", size: 1), "used more than a week ago")
+        XCTAssertNotNil(cache.cachedURL(name: "DSCF0002", size: 1))
+    }
 }

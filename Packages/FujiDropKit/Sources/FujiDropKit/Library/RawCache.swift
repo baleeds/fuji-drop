@@ -52,30 +52,29 @@ public struct RawCache: Sendable {
         return u
     }
 
-    /// Removes all but the `keep` most recently used files.
-    public func prune(keep: Int = RawCache.defaultKeep) {
+    /// Each cached file's folder and when it was last used, most recent first.
+    private func entries() -> [(url: URL, used: Date)] {
         let keys: [URLResourceKey] = [.contentModificationDateKey, .isDirectoryKey]
-        let entries = ((try? FileManager.default.contentsOfDirectory(
-            at: directory, includingPropertiesForKeys: keys)) ?? [])
+        return ((try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys)) ?? [])
             .filter { $0.lastPathComponent != incoming.lastPathComponent }
             .compactMap { url -> (URL, Date)? in
                 guard let v = try? url.resourceValues(forKeys: Set(keys)), v.isDirectory == true else { return nil }
                 return (url, v.contentModificationDate ?? .distantPast)
             }
             .sorted { $0.1 > $1.1 }
-        for (url, _) in entries.dropFirst(max(0, keep)) {
-            try? FileManager.default.removeItem(at: url)
+    }
+
+    /// Removes all but the `keep` most recently used files.
+    public func prune(keep: Int = RawCache.defaultKeep) {
+        for entry in entries().dropFirst(max(0, keep)) {
+            try? FileManager.default.removeItem(at: entry.url)
         }
     }
 
     /// Removes files last used more than `age` ago.
     public func prune(olderThan age: TimeInterval, now: Date = Date()) {
-        let keys: [URLResourceKey] = [.contentModificationDateKey, .isDirectoryKey]
-        for url in (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys)) ?? []
-        where url.lastPathComponent != incoming.lastPathComponent {
-            guard let v = try? url.resourceValues(forKeys: Set(keys)), v.isDirectory == true,
-                  now.timeIntervalSince(v.contentModificationDate ?? .distantPast) > age else { continue }
-            try? FileManager.default.removeItem(at: url)
+        for entry in entries() where now.timeIntervalSince(entry.used) > age {
+            try? FileManager.default.removeItem(at: entry.url)
         }
     }
 

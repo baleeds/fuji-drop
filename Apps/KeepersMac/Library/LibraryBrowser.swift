@@ -2,6 +2,14 @@ import AppKit
 import FujiDropKit
 import SwiftUI
 
+/// What the sidebar picked: part of the library, or Import (the camera or card, and culling
+/// one of its days). The library's own `Scope` stays about the library.
+enum SidebarItem: Hashable {
+    case library(MacLibraryModel.Scope)
+    case importing
+    case importDay(String)
+}
+
 /// The Library window (docs/DESKTOP-PLAN.md › Library): years, months and days in the sidebar;
 /// one tile per moment in rows by day; the viewer over it; the store's state in one footer line.
 struct LibraryBrowser: View {
@@ -11,26 +19,31 @@ struct LibraryBrowser: View {
     @ObservedObject var culling: CullingModel
     @State private var exporting: [ExportTarget]?
     @State private var confirmEject = false
+    @State private var item = SidebarItem.library(.all)
 
     var body: some View {
         NavigationSplitView {
-            LibrarySidebar(model: model, culling: culling, eject: eject)
+            LibrarySidebar(model: model, culling: culling, item: item, select: select, eject: eject)
                 .navigationSplitViewColumnWidth(min: 180, ideal: 210)
         } detail: {
             VStack(spacing: 0) {
-                if case .importDay = model.scope {
+                switch item {
+                case .importDay(let id) where culling.connection != .none && culling.selectedDayID == id:
                     CullView(model: culling)
-                } else if model.scope == .importing {
-                    ImportScreen(model: culling, camera: culling.camera, openDay: openDay)
-                } else if let open = model.open, let keeper = model.listing.keepers[open] {
-                    KeeperViewer(model: model, keeper: keeper, export: { exporting = $0 })
-                } else {
-                    MomentGrid(model: model, open: { model.openKeeper($0) })
+                case .importing, .importDay:
+                    // Also when the day's session ended (ejected, another camera).
+                    ImportScreen(model: culling, camera: culling.camera, openDay: { select(.importDay($0)) })
+                case .library:
+                    if let open = model.open, let keeper = model.listing.keepers[open] {
+                        KeeperViewer(model: model, keeper: keeper, export: { exporting = $0 })
+                    } else {
+                        MomentGrid(model: model, open: { model.openKeeper($0) })
+                    }
                 }
                 Divider()
                 LibraryFooter(session: session, exports: exports, saves: culling.saves)
             }
-            .navigationTitle(model.open.flatMap { model.listing.keepers[$0]?.name } ?? model.scopeTitle)
+            .navigationTitle(title)
             .toolbar {
                 if culling.connection != .none {
                     ToolbarItem {
@@ -49,12 +62,8 @@ struct LibraryBrowser: View {
         .sheet(item: Binding(get: { exporting.map(ExportRequest.init) }, set: { if $0 == nil { exporting = nil } })) { request in
             ExportSheet(targets: request.targets, queue: exports, model: model)
         }
-        // The session ended (ejected, the camera replaced): back to Import's start.
-        .onChange(of: culling.connection) {
-            if culling.connection == .none, case .importDay = model.scope { model.choose(.importing) }
-        }
         .confirmationDialog("Eject while keeping?", isPresented: $confirmEject) {
-            Button("Eject Anyway", role: .destructive) { ImportActions.eject() }
+            Button("Eject Anyway", role: .destructive) { ImportActions.eject(culling) }
         } message: {
             Text("Some frames you kept are still being copied into the library. Ejecting now stops them; they stay picked and finish next time this card is opened.")
         }
@@ -65,15 +74,29 @@ struct LibraryBrowser: View {
         }
     }
 
-    private func openDay(_ id: String) {
-        model.choose(.importDay(id))
-        culling.select(dayID: id)
-        culling.startDayCopy()
+    /// The sidebar's choice: a library scope, Import, or a day to cull (which opens it and
+    /// starts copying it).
+    private func select(_ new: SidebarItem) {
+        guard new != item else { return }
+        item = new
+        switch new {
+        case .library(let scope): model.choose(scope)
+        case .importDay(let id): culling.select(dayID: id)
+        case .importing: break
+        }
+    }
+
+    private var title: String {
+        switch item {
+        case .library: return model.open.flatMap { model.listing.keepers[$0]?.name } ?? model.scopeTitle
+        case .importing: return "Import"
+        case .importDay(let id): return culling.days.first { $0.id == id }?.title ?? "Import"
+        }
     }
 
     /// Ejects, asking first while keeps are still being copied into the library.
     private func eject() {
-        if culling.saves.progress?.phase == .saving { confirmEject = true } else { ImportActions.eject() }
+        if culling.saves.progress?.phase == .saving { confirmEject = true } else { ImportActions.eject(culling) }
     }
 
     /// What Export… exports: the variant on screen in the viewer, else the selected moments'
@@ -99,35 +122,33 @@ private struct ExportRequest: Identifiable {
 private struct LibrarySidebar: View {
     @ObservedObject var model: MacLibraryModel
     @ObservedObject var culling: CullingModel
+    let item: SidebarItem
+    let select: (SidebarItem) -> Void
     let eject: () -> Void
     /// Months showing their days.
     @State private var expanded: Set<String> = []
 
     var body: some View {
-        List(selection: Binding(get: { model.scope }, set: { new in
-            guard let new, new != model.scope else { return }
-            model.choose(new)
-            if case .importDay(let id) = new {
-                culling.select(dayID: id)
-                culling.startDayCopy()
-            }
-            if case .month(let y, let m) = new { expanded.insert(MacLibraryModel.Month.id(year: y, month: m)) }
+        List(selection: Binding(get: { item }, set: { new in
+            guard let new else { return }
+            if case .library(.month(let y, let m)) = new { expanded.insert(MacLibraryModel.Month.id(year: y, month: m)) }
+            select(new)
         })) {
             Section("Library") {
                 row("All Keepers", count: model.listing.keepers.count, symbol: "photo.on.rectangle")
-                    .tag(MacLibraryModel.Scope.all)
+                    .tag(SidebarItem.library(.all))
             }
             Section("Import") { importRows }
             ForEach(model.years) { year in
                 Section(String(year.year)) {
                     ForEach(year.months) { month in
                         monthRow(month)
-                            .tag(MacLibraryModel.Scope.month(year: month.year, month: month.month))
+                            .tag(SidebarItem.library(.month(year: month.year, month: month.month)))
                         if expanded.contains(month.id) {
                             ForEach(month.days) { day in
                                 row(shortTitle(day), count: day.count, symbol: nil)
                                     .padding(.leading, 18)
-                                    .tag(MacLibraryModel.Scope.day(day.id))
+                                    .tag(SidebarItem.library(.day(day.id)))
                             }
                         }
                     }
@@ -141,7 +162,7 @@ private struct LibrarySidebar: View {
     @ViewBuilder private var importRows: some View {
         if culling.connection == .none {
             Label(culling.fileStatus != nil ? "Reading the card…" : "Camera or Card", systemImage: "camera")
-                .tag(MacLibraryModel.Scope.importing)
+                .tag(SidebarItem.importing)
         } else {
             HStack {
                 Label(sourceTitle, systemImage: culling.source == .camera ? "camera" : "sdcard")
@@ -151,19 +172,25 @@ private struct LibrarySidebar: View {
                     .buttonStyle(.plain)
                     .help("Eject")
             }
-            .tag(MacLibraryModel.Scope.importing)
+            .tag(SidebarItem.importing)
+            let kept = keptByDay
             ForEach(culling.days) { day in
                 HStack {
                     Text(day.date?.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) ?? day.title)
                     Spacer()
-                    let kept = culling.selected(in: day.shotIDs).count
-                    Text(kept > 0 ? "\(kept)/\(day.shotIDs.count)" : "\(day.shotIDs.count)")
+                    let n = kept[day.id] ?? 0
+                    Text(n > 0 ? "\(n)/\(day.shotIDs.count)" : "\(day.shotIDs.count)")
                         .foregroundStyle(.secondary).monospacedDigit()
                 }
                 .padding(.leading, 18)
-                .tag(MacLibraryModel.Scope.importDay(day.id))
+                .tag(SidebarItem.importDay(day.id))
             }
         }
+    }
+
+    /// Frames kept of each day, worked out once per redraw.
+    private var keptByDay: [String: Int] {
+        Dictionary(culling.days.map { ($0.id, culling.selected(in: $0.shotIDs).count) }, uniquingKeysWith: { a, _ in a })
     }
 
     private var sourceTitle: String {

@@ -30,7 +30,7 @@ struct ImportScreen: View {
                 ProgressView(status.isEmpty ? "Finding RAFs…" : status)
                 Button("Stop") { model.cancelFileImport() }
             } else {
-                Button("Open Card or Folder…", action: ImportActions.openFolder)
+                Button("Open Card or Folder…") { ImportActions.openFolder(model) }
                     .buttonStyle(.borderedProminent)
             }
             if let message = model.fileMessage { Text(message).foregroundStyle(.orange) }
@@ -59,7 +59,8 @@ struct ImportScreen: View {
                 HStack {
                     Text(day.title)
                     Spacer()
-                    Text("\(model.selected(in: day.shotIDs).count) kept of \(day.shotIDs.count)").foregroundStyle(.secondary).monospacedDigit()
+                    Text("\(model.selected(in: day.shotIDs).count) kept of \(day.shotIDs.count)")
+                        .foregroundStyle(.secondary).monospacedDigit()
                 }
                 .contentShape(Rectangle())
                 .onTapGesture { openDay(day.id) }
@@ -73,7 +74,7 @@ struct ImportScreen: View {
 @MainActor
 enum ImportActions {
     /// Opens a card (in a card reader) or any folder of RAFs, with its subfolders.
-    static func openFolder() {
+    static func openFolder(_ model: CullingModel) {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -82,22 +83,18 @@ enum ImportActions {
         panel.message = "Choose the card (or its DCIM folder), or any folder of RAFs."
         panel.directoryURL = URL(fileURLWithPath: "/Volumes", isDirectory: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        openedFolder = url
-        CullingModel.mac.importFiles([url], folder: true)
+        model.importFiles([url], folder: true)
     }
 
-    /// The folder last opened, to eject its card.
-    static var openedFolder: URL?
-
-    /// Ends the session: the day's copies that weren't kept go, and a card is ejected.
-    static func eject() {
-        let model = CullingModel.mac
-        let wasFiles = model.source != nil && model.source != .camera
+    /// Ends the session: the day's copies that weren't kept go, and a card it was read from
+    /// (a removable volume) is ejected.
+    static func eject(_ model: CullingModel) {
+        let volume = model.scopedURLs.lazy.compactMap { url -> URL? in
+            guard let volume = try? url.resourceValues(forKeys: [.volumeURLKey]).volume,
+                  (try? volume.resourceValues(forKeys: [.volumeIsRemovableKey]).volumeIsRemovable) == true else { return nil }
+            return volume
+        }.first
         model.endSession()
-        guard wasFiles, let folder = openedFolder,
-              let volume = try? folder.resourceValues(forKeys: [.volumeURLKey]).volume,
-              (try? volume.resourceValues(forKeys: [.volumeIsRemovableKey]).volumeIsRemovable) == true else { return }
-        openedFolder = nil
-        try? NSWorkspace.shared.unmountAndEjectDevice(at: volume)
+        if let volume { try? NSWorkspace.shared.unmountAndEjectDevice(at: volume) }
     }
 }

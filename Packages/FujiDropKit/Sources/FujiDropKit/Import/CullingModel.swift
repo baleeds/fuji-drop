@@ -161,8 +161,9 @@ public final class CullingModel: ObservableObject {
     @Published public internal(set) var fileMessage: String?
     /// The running file scan.
     private var fileScan: (task: Task<Void, Never>, stop: LocalFiles.StopFlag)?
-    /// Picked folders or files whose security-scoped access is held for the session.
-    private var scopedURLs: [URL] = []
+    /// Picked folders or files whose security-scoped access is held for the session (the Mac
+    /// ejects the card they're on).
+    public private(set) var scopedURLs: [URL] = []
 
     @Published public internal(set) var days: [Day] = []
     @Published public internal(set) var selectedDayID: String?
@@ -232,11 +233,14 @@ public final class CullingModel: ObservableObject {
     var decodeLogCount = 0
     /// Bumped whenever camera work stops, so a worker or read finishing late is ignored.
     var workerGeneration = 0
-    /// The open day's RAFs still to copy, in order (`+DayCopy`), the copy running, and the
-    /// shots of the day already here.
+    /// The open day's RAFs still to copy, in order (`+DayCopy`), the copy running, the day's
+    /// shots already here, and how far it's got (published as a count, not per shot).
     var copyQueue: [String] = []
     var copyWorker: Task<Void, Never>?
-    @Published public internal(set) var copiedIDs: Set<String> = []
+    var copiedIDs: Set<String> = []
+    @Published public internal(set) var dayCopy = DayCopyProgress()
+    /// The moment on screen (`focus`), scored first.
+    var focusedMoment: [String] = []
     /// Feature-print distances by `Shot.key` pair, so they survive reconnecting.
     var distanceCache: [String: Float] = [:]
     var pendingRegroup: Task<Void, Never>?
@@ -359,8 +363,6 @@ public final class CullingModel: ObservableObject {
         loadDaySamples()
         // Selections whose save was cut off (unplugged, app closed) carry on.
         saves.save(unsavedSelections())
-        // A day copy cut off by unplugging carries on too.
-        startCopying()
     }
 
     // MARK: Files
@@ -462,7 +464,7 @@ public final class CullingModel: ObservableObject {
         scopedURLs.forEach { $0.stopAccessingSecurityScopedResource() }
         scopedURLs = []
         days = []; selectedDayID = nil; shots = [:]; order = []; moments = []
-        copyQueue = []; copiedIDs = []
+        copyQueue = []; copiedIDs = []; dayCopy = DayCopyProgress(); focusedMoment = []
         previewStart = nil; distanceCache = [:]
         scoreQueue = []; urgentScores = []
         brackets = []; bracketOf = [:]; groups = []; groupOf = [:]
@@ -517,6 +519,7 @@ public final class CullingModel: ObservableObject {
         previewStart = (Date(), dayProcessed)
         regroup()
         enqueue(order, atFront: true)
+        startDayCopy()
     }
 
     /// Selected day's shots that have a thumbnail (or failed).

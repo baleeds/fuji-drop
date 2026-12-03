@@ -13,17 +13,6 @@ final class MacLibraryModel: ObservableObject {
         case year(Int)
         case month(year: Int, month: Int)
         case day(String)
-        /// Import: the camera or card, and choosing a day.
-        case importing
-        /// Culling a day of the camera or card (`CullingModel.Day.id`).
-        case importDay(String)
-
-        var isImport: Bool {
-            switch self {
-            case .importing, .importDay: return true
-            default: return false
-            }
-        }
     }
 
     /// A year in the sidebar, its months, and their days.
@@ -68,11 +57,14 @@ final class MacLibraryModel: ObservableObject {
     @Published var failure: String?
 
     let session: LibrarySession
+    /// Culling, told which frames are kept anywhere.
+    private let culling: CullingModel
     private var watch: AnyCancellable?
     private var loading: Task<Void, Never>?
 
-    init(session: LibrarySession) {
+    init(session: LibrarySession, culling: CullingModel) {
         self.session = session
+        self.culling = culling
         watch = session.$revision.removeDuplicates().sink { [weak self] _ in
             MainActor.assumeIsolated { self?.reload() }
         }
@@ -99,7 +91,7 @@ final class MacLibraryModel: ObservableObject {
             years = Self.years(listing.days)
             // Culling shows these as kept, wherever they were kept ("kept anywhere counts").
             let keys = Set(listing.keepers.keys)
-            if CullingModel.mac.keptElsewhere != keys { CullingModel.mac.keptElsewhere = keys }
+            if culling.keptElsewhere != keys { culling.keptElsewhere = keys }
             loaded = true
             // Gone in a sync or deleted: let go of it.
             if let open, listing.keepers[open] == nil { self.open = nil }
@@ -140,7 +132,6 @@ final class MacLibraryModel: ObservableObject {
         shownDays = listing.days.filter { day in
             switch scope {
             case .all: return true
-            case .importing, .importDay: return false
             case .day(let id): return day.id == id
             case .year(let y):
                 return day.date.map { calendar.component(.year, from: $0) == y } ?? false
@@ -159,8 +150,6 @@ final class MacLibraryModel: ObservableObject {
         case .month(let y, let m):
             return years.first { $0.year == y }?.months.first { $0.month == m }.map { "\($0.title) \(y)" } ?? ""
         case .day(let id): return listing.days.first { $0.id == id }?.title ?? ""
-        case .importing: return "Import"
-        case .importDay(let id): return CullingModel.mac.days.first { $0.id == id }?.title ?? "Import"
         }
     }
 

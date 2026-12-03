@@ -12,7 +12,7 @@ struct KeepersMacApp: App {
     /// Syncing started (at launch, or back from the background): switching between apps only
     /// makes Keepers inactive, which mustn't restart it each time.
     @State private var foreground = false
-    @StateObject private var library = MacLibraryModel(session: .shared)
+    @StateObject private var library = MacLibraryModel(session: .shared, culling: .mac)
     @StateObject private var exports = MacExportQueue(session: .shared)
 
     var body: some Scene {

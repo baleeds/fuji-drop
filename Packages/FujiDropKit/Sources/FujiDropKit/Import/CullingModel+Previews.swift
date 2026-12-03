@@ -51,6 +51,8 @@ extension CullingModel {
             self.camera.record("Preview queue: idle after \(loaded) shots (\(fromCache) from cache, \(fromCamera) read from camera).")
             self.worker = nil
             self.pruneCache()
+            // Idle: the day copy (which waits for previews) can carry on.
+            self.startCopying()
         }
     }
 
@@ -207,6 +209,8 @@ extension CullingModel {
         case measured([FaceBox])
         /// Never measured: a merged frame, or scoring failed.
         case unavailable
+
+        public var isPending: Bool { if case .pending = self { true } else { false } }
     }
 
     public func faceStatus(_ id: String) -> FaceStatus {

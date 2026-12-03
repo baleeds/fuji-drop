@@ -32,15 +32,16 @@ final class CullingModelTests: XCTestCase {
         try await until("the card is read") { model.connection == .connected && model.days.count == 1 }
         XCTAssertEqual(model.shots.count, 3)
 
-        // Opening the day reads its previews and groups it: three shots at one time are one moment.
+        // Opening the day reads its previews and groups it (three shots at one time are one
+        // moment), and starts copying its RAFs.
         let day = try XCTUnwrap(model.days.first)
         model.select(dayID: day.id)
         try await until("previews and moments") { model.dayProcessed == 3 && !model.moments.isEmpty }
         XCTAssertEqual(model.moments.flatMap { $0 }.sorted(), model.order.sorted())
 
         // The day copy brings every RAF of the day into the cache, previews first.
-        model.startDayCopy()
-        try await until("the day copy", timeout: 120) { model.dayCopyProgress.copied == 3 }
+        XCTAssertEqual(model.dayCopy.total, 3)
+        try await until("the day copy", timeout: 120) { model.dayCopy.copied == 3 }
         for id in model.order { XCTAssertNotNil(model.cachedRawURL(id), "\(id) copied") }
 
         // Keeping goes straight to the destination from the copied RAF.
@@ -63,9 +64,8 @@ final class CullingModelTests: XCTestCase {
         model.importFiles([folder], folder: true)
         try await until("the card is read") { model.connection == .connected && model.days.count == 1 }
         model.select(dayID: try XCTUnwrap(model.days.first).id)
-        model.startDayCopy()
+        XCTAssertEqual(model.dayCopy.total, 0)
         XCTAssertNil(model.copyWorker)
-        XCTAssertTrue(model.copyQueue.isEmpty)
         model.endSession()
     }
 
