@@ -122,7 +122,8 @@ public struct CoordinatedFileSystem: LibraryFileSystem {
     }
 
     public func copy(_ source: URL, to destination: URL) throws {
-        try coordinate(writing: destination, options: .forReplacing) { url in
+        // A coordinated read of the source too: a file in a provider is downloaded first.
+        try coordinate(reading: source, writing: destination, options: .forReplacing) { source, url in
             let fm = FileManager.default
             let folder = url.deletingLastPathComponent()
             try fm.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -208,6 +209,19 @@ public struct CoordinatedFileSystem: LibraryFileSystem {
         if let coordinatorError { throw coordinatorError }
         guard let result else { throw CocoaError(.fileReadUnknown) }
         return try result.get()
+    }
+
+    private func coordinate(reading source: URL, writing url: URL, options: NSFileCoordinator.WritingOptions,
+                            _ body: (URL, URL) throws -> Void) throws {
+        var coordinatorError: NSError?
+        var result: Result<Void, Error>?
+        NSFileCoordinator(filePresenter: nil).coordinate(readingItemAt: source, options: [], writingItemAt: url,
+                                                         options: options, error: &coordinatorError) { source, url in
+            result = Result { try body(source, url) }
+        }
+        if let coordinatorError { throw coordinatorError }
+        guard let result else { throw CocoaError(.fileWriteUnknown) }
+        try result.get()
     }
 
     private func coordinate(writing url: URL, options: NSFileCoordinator.WritingOptions,

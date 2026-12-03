@@ -709,17 +709,28 @@ final class TestFileSystem: LibraryFileSystem, @unchecked Sendable {
     /// File names reported as not downloaded.
     var notDownloaded: Set<String> { get { lock.withLock { _notDownloaded } } set { lock.withLock { _notDownloaded = newValue } } }
 
+    private var _failWritesTo: (@Sendable (URL) -> Bool)?
+    private var _failReadsOf: (@Sendable (URL) -> Bool)?
+    /// Writes and copies to matching files fail (a full disk, a provider refusing).
+    var failWritesTo: (@Sendable (URL) -> Bool)? { get { lock.withLock { _failWritesTo } } set { lock.withLock { _failWritesTo = newValue } } }
+    /// Reads of matching files fail.
+    var failReadsOf: (@Sendable (URL) -> Bool)? { get { lock.withLock { _failReadsOf } } set { lock.withLock { _failReadsOf = newValue } } }
+
     func addVersion(_ data: Data, for url: URL) { lock.withLock { versions[url.path, default: []].append(data) } }
 
-    private func check() throws {
+    private func check(_ url: URL? = nil) throws {
         if failWrites { throw CocoaError(.fileWriteNoPermission) }
+        if let url, failWritesTo?(url) == true { throw CocoaError(.fileWriteOutOfSpace) }
     }
 
     func list(_ directory: URL) throws -> [LibraryFileEntry] { try base.list(directory) }
     func exists(_ url: URL) -> Bool { base.exists(url) }
-    func read(_ url: URL) throws -> Data { try base.read(url) }
-    func write(_ data: Data, to url: URL) throws { try check(); try base.write(data, to: url) }
-    func copy(_ source: URL, to destination: URL) throws { try check(); try base.copy(source, to: destination) }
+    func read(_ url: URL) throws -> Data {
+        if failReadsOf?(url) == true { throw CocoaError(.fileReadUnknown) }
+        return try base.read(url)
+    }
+    func write(_ data: Data, to url: URL) throws { try check(url); try base.write(data, to: url) }
+    func copy(_ source: URL, to destination: URL) throws { try check(destination); try base.copy(source, to: destination) }
     func remove(_ url: URL) throws { try check(); try base.remove(url) }
 
     func state(of url: URL) -> LibraryFileState {
