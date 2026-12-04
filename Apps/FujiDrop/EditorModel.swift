@@ -793,6 +793,12 @@ final class EditorModel: ObservableObject {
             zoomed = isZoomed
             RenderLog.write(isZoomed ? "zoomed in" : "zoomed out")
         }
+        // Panning or zooming: the sharp area was made for the view that was, and its edges show
+        // against the softer preview as the view moves. Gone at once, along with any render of
+        // it still under way; a new one comes when the view settles (`scheduleDetail`).
+        if detail != nil { detail = nil }
+        detailGeneration += 1
+        latestDetail.set(detailGeneration)
         requestRender()
         scheduleDetail()
     }
