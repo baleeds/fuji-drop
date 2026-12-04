@@ -94,15 +94,25 @@ final class MacEditorModel: ObservableObject {
         didSet {
             if openSections.contains(.masks), !oldValue.contains(.masks) { findMasks() }
             if openSections.contains(.look) { scheduleThumbnails() }
-            if cropping != oldValue.contains(.crop) {
-                detail = nil
-                requestRender()
-                scheduleDetail()
-            }
             if !openSections.contains(.masks), showMask { showMask = false }
         }
     }
-    var cropping: Bool { openSections.contains(.crop) }
+
+    /// Crop mode (C, the toolbar's Crop, or picking an aspect): the whole picture under the crop
+    /// frame. ↵, Esc or C again shows the crop. Its section's other controls (rotate, flip,
+    /// straighten) work either way; opening the section doesn't crop.
+    @Published var cropping = false {
+        didSet {
+            guard cropping != oldValue else { return }
+            if cropping {
+                pickingNeutral = false
+                openSections.insert(.crop)
+            }
+            detail = nil
+            requestRender()
+            scheduleDetail()
+        }
+    }
 
     /// The slider (or wheel) being dragged: renders approximate until it's let go.
     @Published private(set) var activeControl: UUID?
@@ -112,7 +122,9 @@ final class MacEditorModel: ObservableObject {
         didSet { if showingOriginal != oldValue { pictureChanged() } }
     }
     /// The white-balance dropper is armed: the next click on the picture sets white balance.
-    @Published var pickingNeutral = false
+    @Published var pickingNeutral = false {
+        didSet { if pickingNeutral { cropping = false } }
+    }
 
     @Published private(set) var masks = MasksState.unknown
     @Published var maskTarget = MaskTarget.people {
@@ -272,6 +284,7 @@ final class MacEditorModel: ObservableObject {
         showingOriginal = false
         pickingNeutral = false
         showMask = false
+        cropping = false
         message = nil
         variantName = nil
         downloadProgress = nil
@@ -627,6 +640,7 @@ final class MacEditorModel: ObservableObject {
 
     func setAspect(_ a: CropAspect) {
         aspect = a
+        cropping = true
         guard let source else { return }
         let size = settings.orientedSize(source.size)
         guard let ratio = cropRatio(a, imageSize: size) else { return }

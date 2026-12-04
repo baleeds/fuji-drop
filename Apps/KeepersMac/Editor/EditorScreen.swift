@@ -62,12 +62,27 @@ struct EditorScreen: View {
         .onKeyPress(.leftArrow) { library.editorPage(-1); return .handled }
         .onKeyPress(.rightArrow) { library.editorPage(1); return .handled }
         .onKeyPress(.escape) {
-            if editor.pickingNeutral { editor.pickingNeutral = false } else { library.editing = false }
+            if editor.cropping {
+                editor.cropping = false
+            } else if editor.pickingNeutral {
+                editor.pickingNeutral = false
+            } else {
+                library.editing = false
+            }
             return .handled
         }
-        .onKeyPress(characters: .init(charactersIn: "\\aA"), phases: .down) { press in
+        .onKeyPress(.return) {
+            guard editor.cropping else { return .ignored }
+            editor.cropping = false
+            return .handled
+        }
+        .onKeyPress(characters: .init(charactersIn: "\\aAcC"), phases: .down) { press in
             guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
-            if press.characters == "\\" { editor.showingOriginal.toggle() } else { editor.auto() }
+            switch press.characters.lowercased() {
+            case "\\": editor.showingOriginal.toggle()
+            case "c": if editor.phase == .ready { editor.cropping.toggle() }
+            default: editor.auto()
+            }
             return .handled
         }
         .toolbar {
@@ -92,6 +107,9 @@ struct EditorScreen: View {
                     .keyboardShortcut("z", modifiers: [.command, .shift])
                     .disabled(!editor.canRedo)
                     .help("Redo (⇧⌘Z)")
+                Toggle(isOn: $editor.cropping) { Label("Crop", systemImage: "crop.rotate") }
+                    .disabled(editor.phase != .ready)
+                    .help("Crop: the whole picture with the crop frame (C; ↵ when done)")
                 Toggle(isOn: $editor.showingOriginal) { Label("Before", systemImage: "square.split.2x1") }
                     .help("Before and after (\\)")
                 Menu {
@@ -125,7 +143,7 @@ struct EditorScreen: View {
         HStack(spacing: 14) {
             Text(editor.variantName.map { "\(editor.name) · \($0)" } ?? editor.name)
             Spacer()
-            Text("← → next photo (saves)   A Auto   \\ before   ⌘Z undo   ⌘D new variant   click to zoom")
+            Text("← → next photo (saves)   A Auto   C crop   \\ before   ⌘Z undo   ⌘D new variant   click to zoom")
                 .foregroundStyle(.secondary)
         }
         .font(.callout)

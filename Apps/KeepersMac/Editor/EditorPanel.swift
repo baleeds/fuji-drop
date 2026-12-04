@@ -148,6 +148,12 @@ private struct EditorSection: View {
                     Circle().fill(Color.keepers).frame(width: 6, height: 6)
                 }
                 Spacer()
+                if section == .crop {
+                    Button(model.cropping ? "Done" : "Crop") { model.cropping.toggle() }
+                        .buttonStyle(.borderless)
+                        .font(.caption)
+                        .help(model.cropping ? "Show the crop (↵)" : "Show the whole picture with the crop frame (C)")
+                }
                 if isOpen.wrappedValue, model.isAdjusted(section) {
                     Button("Reset") { model.reset(section) }
                         .buttonStyle(.borderless)
@@ -623,6 +629,6 @@ private struct CropControls: View {
         }
         .controlSize(.small)
         EditSlider("Straighten", value: $model.settings.shownStraighten, range: -15...15, format: "%+.1f°", model: model)
-        Note("Drag the frame's corners or inside it. Close this section to see the crop.")
+        Note(model.cropping ? "Drag the frame's corners or inside it. ↵ or Done shows the crop." : "C or Crop shows the whole picture with the crop frame.")
     }
 }
