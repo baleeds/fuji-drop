@@ -232,3 +232,14 @@ or the capped upsample. The interactive upsample cap is 1000 px; `DetailTuning.g
 4. Holding the picture once per render applies to both (at most 1 level, half-float rounding).
 `RenderProfile.compareInteractive` (Spike app: `-compareInteractive`) times exact against
 interactive.
+
+iPhone 16, exact against interactive (`-compareInteractive`, Dec 3; ms, difference from exact
+as mean / 99.9 % / max levels). "all": Texture, Clarity, Sharpening 0.3, Highlights −0.4 /
+Shadows +0.3, Dehaze 0.3, Halation 0.4, Grain 0.3, Vignette −0.2.
+
+| Case | 1500 px exact | 1500 px interactive | 3600 px exact | 3600 px interactive |
+|---|---|---|---|---|
+| Texture + Clarity + Sharpening | 23.2 | 12.8 (0.08/1/2) | 165.2 | 68.6 (0.21/1/5) |
+| Highlights/Shadows | 8.8 | 7.2 (0.02/1/3) | 37.7 | 13.5 (0.02/1/5) |
+| Dehaze | 14.4 | 11.1 (0.03/2/7) | 42.2 | 23.0 (0.03/2/8) |
+| all | 40.5 | 32.7 (0.12/3/7) | 443.1 | 151.2 (0.24/3/8) |
