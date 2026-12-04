@@ -56,6 +56,31 @@ final class PhotoEngineTests: XCTestCase {
         XCTAssertLessThanOrEqual(maxDifference(first.image, direct), 1, "engine against EditRenderer directly")
     }
 
+    /// The preview holds its masks with its decode (`HeldMaps`): made by the first render, reused
+    /// by a drag and the exact render after (made at full quality even mid-drag), and the same
+    /// picture as `EditRenderer` making them afresh.
+    func testThePreviewHoldsItsMasks() throws {
+        let source = try Self.source()
+        let masks = ZoomedRenderTests.masks(ZoomedRenderTests.map { x, _ in x > 34 })
+        var s = ZoomedRenderTests.maskedEdit
+        s.baseExposure = EditSettings.unedited(source).baseExposure
+        let engine = PhotoEngine(source: source, baseExposure: s.baseExposure)
+        // A drag first: its maps are still the exact ones.
+        var dragged = s
+        dragged[.person].exposure = -0.2
+        _ = engine.render(.init(settings: dragged, quality: .interactive, masks: masks))
+        let made = engine.previewMapsMade
+        XCTAssertEqual(made, 3, "the base layer and the person and subject masks")
+        let exact = try XCTUnwrap(engine.render(.init(settings: s, masks: masks)))
+        XCTAssertEqual(engine.previewMapsMade, made, "the drag's masks reused")
+
+        let decoded = try EditRenderer.decode(source, settings: s, scale: source.scale(forLongEdge: EditAnalysis.decodeLongEdge))
+        let analysis = try EditAnalysis.analyze(source, settings: s)
+        let direct = try XCTUnwrap(EditRenderer.cgImage(EditRenderer.finish(decoded, settings: s, analysis: analysis, masks: masks,
+                                                                              noiseISO: source.noiseISO)))
+        XCTAssertLessThanOrEqual(maxDifference(exact.image, direct), 2, "held masks against masks made afresh")
+    }
+
     /// The analysis comes from a decode at `EditAnalysis.decodeLongEdge` at every preview size,
     /// so Dehaze and Highlights/Shadows (and Auto) measure the same on the iPhone and a Mac: to
     /// the last bit, whether it's the reading's (the settings decode as it does) or the engine's

@@ -77,28 +77,38 @@ final class ZoomedRenderTests: XCTestCase {
         XCTAssertEqual(zoomed.decodes, 3, "panning past what's held decodes again")
     }
 
-    /// The masks are made once over the held decode and reused by later edits, giving the same
-    /// picture as the whole render; new masks are made again.
-    func testHoldsItsMasks() throws {
-        let source = try Self.fixture()
-        // Small measured maps, as Vision's: a person on the right, a subject in the middle.
+    /// A small measured map (60 × 40, as Vision's): 1 where `inside`.
+    static func map(_ inside: (Int, Int) -> Bool) -> CIImage {
         let (w, h) = (60, 40)
-        func map(_ inside: (Int, Int) -> Bool) -> CIImage {
-            EditRenderer.lumaImage((0..<(w * h)).map { inside($0 % w, $0 / w) ? 1 : 0 }, width: w, height: h)
-        }
-        func masks(_ person: CIImage) -> EditMasks {
-            var m = EditMasks(people: PeopleMask(person: person, skin: map { x, y in x > 40 && y < 20 }, personCoverage: 0.4,
-                                                 skinCoverage: 0.1, personTones: .empty),
-                              scene: nil, sceneError: nil, baseExposure: 0)
-            m.subject = SubjectMask(subject: map { x, y in (15..<45).contains(x) && (8..<32).contains(y) }, coverage: 0.4,
-                                    subjectTones: .empty, backgroundTones: .empty)
-            return m
-        }
+        return EditRenderer.lumaImage((0..<(w * h)).map { inside($0 % w, $0 / w) ? 1 : 0 }, width: w, height: h)
+    }
+
+    /// Masks from small maps: `person`, skin top right, a subject in the middle.
+    static func masks(_ person: CIImage) -> EditMasks {
+        var m = EditMasks(people: PeopleMask(person: person, skin: map { x, y in x > 40 && y < 20 }, personCoverage: 0.4,
+                                             skinCoverage: 0.1, personTones: .empty),
+                          scene: nil, sceneError: nil, baseExposure: 0)
+        m.subject = SubjectMask(subject: map { x, y in (15..<45).contains(x) && (8..<32).contains(y) }, coverage: 0.4,
+                                subjectTones: .empty, backgroundTones: .empty)
+        return m
+    }
+
+    /// An edit using those masks and the analysis' base layer.
+    static var maskedEdit: EditSettings {
         var s = EditSettings()
         s.shadows = 0.3
         s[.person].exposure = 0.6
         s[.subject].saturation = 0.5
         s[.background].exposure = -0.4
+        return s
+    }
+
+    /// The masks are made once over the held decode and reused by later edits, giving the same
+    /// picture as the whole render; new masks are made again.
+    func testHoldsItsMasks() throws {
+        let source = try Self.fixture()
+        let map = Self.map, masks = Self.masks
+        let s = Self.maskedEdit
         let analysis = try EditAnalysis.analyze(source, settings: s)
         let zoomed = ZoomedRender()
         let region = CGRect(x: 0.3, y: 0.2, width: 0.45, height: 0.5)
