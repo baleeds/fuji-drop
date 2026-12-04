@@ -1399,6 +1399,7 @@ extension FaceParts.Part {
         case .teeth: return "teeth"
         case .hair: return "hair"
         case .brows: return "brows"
+        case .accessories: return "accessories"
         }
     }
 }
