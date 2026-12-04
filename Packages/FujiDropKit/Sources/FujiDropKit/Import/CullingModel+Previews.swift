@@ -364,6 +364,7 @@ extension CullingModel {
     /// over from a session that ended before its deletion finished.
     func clearRawCache() {
         _ = rawCache.detach()
+        FullResolutionCache.shared.removeAll() // rendered from these RAFs
         let parent = rawCache.directory.deletingLastPathComponent()
         Task.detached(priority: .utility) {
             let fm = FileManager.default

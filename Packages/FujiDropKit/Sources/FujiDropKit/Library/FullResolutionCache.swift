@@ -11,7 +11,16 @@ public final class FullResolutionCache: @unchecked Sendable {
 
     private let cache = NSCache<NSString, CGImage>()
     private let lock = NSLock()
-    private var running: [NSString: Task<CGImage?, Never>] = [:]
+    private var running: [NSString: Render] = [:]
+
+    /// A render under way and how many callers still wait for it. When the last one is
+    /// cancelled (compare moved on, `waiters` 0) a render not yet started is dropped, so the
+    /// frame on screen doesn't queue behind frames passed over.
+    private final class Render: @unchecked Sendable {
+        var task: Task<CGImage?, Never>!
+        var waiters = 1
+        var dropped: Bool { waiters == 0 }
+    }
 
     /// Bytes of decoded bitmaps to keep (`ImportConfiguration.fullResolutionCacheBytes`, set by
     /// the culling model): the phone's 300 MB holds about four, the Mac's 1 GB about fifteen.
@@ -30,22 +39,41 @@ public final class FullResolutionCache: @unchecked Sendable {
     }
 
     /// Renders `raw` at full resolution (about 1.5 s), or returns the render already made or
-    /// under way. Nil if it can't be decoded.
+    /// under way. Nil if it can't be decoded, or if the caller is cancelled.
     public func load(raw: URL) async -> CGImage? {
         let key = Self.key(raw)
         if let hit = cache.object(forKey: key) { return hit }
-        let task: Task<CGImage?, Never> = lock.withLock {
-            if let running = running[key] { return running }
-            let task = Task { await Background.raw { try? RAWRenderer.renderImage(from: raw) } }
-            running[key] = task
-            return task
+        guard !Task.isCancelled else { return nil }
+        let render: Render = lock.withLock {
+            if let render = running[key], !render.dropped { render.waiters += 1; return render }
+            let render = Render()
+            render.task = Task { [lock] in
+                await Background.raw {
+                    guard !lock.withLock({ render.dropped }) else { return nil }
+                    return try? RAWRenderer.renderImage(from: raw)
+                }
+            }
+            running[key] = render
+            return render
         }
-        let image = await task.value
+        let image = await withTaskCancellationHandler {
+            await render.task.value
+        } onCancel: {
+            lock.withLock {
+                render.waiters -= 1
+            }
+        }
         lock.withLock {
             if let image { cache.setObject(image, forKey: key, cost: image.bytesPerRow * image.height) }
-            running[key] = nil
+            // Only this render's entry: a newer render of the same file may have replaced it.
+            if running[key] === render { running[key] = nil }
         }
-        return image
+        return Task.isCancelled ? nil : image
+    }
+
+    /// Empties the cache (the session ended: its RAFs are gone too).
+    public func removeAll() {
+        cache.removeAllObjects()
     }
 
     /// Keyed by the cache folder too (`DSCF1234-<size>/DSCF1234.RAF`): the file name alone is

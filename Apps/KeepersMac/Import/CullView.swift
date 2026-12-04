@@ -91,10 +91,15 @@ struct CullView: View {
             }
             Spacer()
             let copy = model.dayCopy
-            if copy.total > 0, copy.copied < copy.total {
+            if copy.total > 0, !copy.isFinished {
                 Label("Copying RAFs \(copy.copied) of \(copy.total)", systemImage: "arrow.down.circle")
                     .foregroundStyle(.secondary)
                     .help("The day's RAFs come off the card while you cull, the moment on screen first. Culling never waits for them.")
+            }
+            if copy.failed > 0 {
+                Label("\(copy.failed) RAF\(copy.failed == 1 ? "" : "s") couldn't be copied", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+                    .help("They couldn't be read from the card. Keeping one tries again.")
             }
             let kept = model.selected(in: model.order).count
             Text("Kept \(kept) of \(model.order.count)").monospacedDigit()
@@ -394,6 +399,8 @@ private struct CompareView: View {
     private func pane(_ id: String, side: String) -> some View {
         VStack(spacing: 4) {
             ComparePane(model: model, id: id, zoomed: zoomed, center: $center)
+                // Fresh state per frame: never one frame's RAW under another's labels.
+                .id(id)
             HStack(spacing: 6) {
                 Text(side).fontWeight(.semibold)
                 Text(model.shots[id]?.id ?? "")
@@ -422,10 +429,10 @@ private struct ComparePane: View {
         let shot = model.shots[id]
         GeometryReader { geo in
             // The picture's size in points at 100 %: the RAW (X-T1, about 4900 × 3260), or the
-            // 1920 × 1280 preview until it's rendered.
+            // preview (1920 px on the long edge, shaped like the thumbnail) until it's rendered.
             let scale = NSScreen.main?.backingScaleFactor ?? 2
             let size = full.map { CGSize(width: CGFloat($0.width) / scale, height: CGFloat($0.height) / scale) }
-                ?? CGSize(width: 1920 / scale, height: 1280 / scale)
+                ?? Self.previewSize(shot?.thumbnail, scale: scale)
             Group {
                 if let full {
                     Image(decorative: full, scale: 1).resizable().aspectRatio(contentMode: zoomed ? .fill : .fit)
@@ -461,12 +468,19 @@ private struct ComparePane: View {
         .task(id: shot?.key) {
             // A render already made shows at once; otherwise the preview, then the RAW.
             full = model.cachedFullResolution(of: id)
-            guard full == nil else { return }
-            loading = true
-            defer { loading = false }
+            loading = full == nil
+            guard loading else { return }
             let image = await model.fullResolution(of: id)
+            // A cancelled load belongs to a frame no longer shown: leave this one's state alone.
             guard !Task.isCancelled else { return }
             full = image
+            loading = false
         }
+    }
+
+    private static func previewSize(_ thumbnail: CGImage?, scale: CGFloat) -> CGSize {
+        let long = 1920 / scale
+        let aspect = thumbnail.map { CGFloat($0.width) / CGFloat(max($0.height, 1)) } ?? 1.5
+        return aspect >= 1 ? CGSize(width: long, height: long / aspect) : CGSize(width: long * aspect, height: long)
     }
 }

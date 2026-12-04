@@ -17,7 +17,13 @@ extension CullingModel {
     /// How far the open day's copy has got.
     public struct DayCopyProgress: Equatable, Sendable {
         public var copied = 0
+        /// RAFs that couldn't be fetched while connected (gone from the card, unreadable):
+        /// out of the queue, but not counted as copied.
+        public var failed = 0
         public var total = 0
+
+        /// Nothing left to try.
+        public var isFinished: Bool { copied + failed >= total }
     }
 
     /// Queues the open day's RAFs not here yet, in time order. Called by `select(dayID:)`.
@@ -61,13 +67,15 @@ extension CullingModel {
             let started = Date()
             while !Task.isCancelled {
                 guard let self, self.isCurrent(generation), let id = self.copyQueue.first else { break }
+                var copied: Bool?
                 if !self.isCopied(id), self.shots[id] != nil {
                     guard self.worker == nil else { break } // previews first
-                    if await self.rawURL(id) != nil { fetched += 1 }
+                    copied = await self.rawURL(id) != nil
                 }
                 guard self.isCurrent(generation) else { break }
+                if copied == true { fetched += 1 } else if copied == false { self.dayCopy.failed += 1 }
                 if self.copyQueue.first == id { self.copyQueue.removeFirst() } else { self.copyQueue.removeAll { $0 == id } }
-                self.dayCopy.copied = self.dayCopy.total - self.copyQueue.count
+                self.dayCopy.copied = self.dayCopy.total - self.copyQueue.count - self.dayCopy.failed
             }
             guard let self, self.workerGeneration == generation else { return }
             if fetched > 0 {
