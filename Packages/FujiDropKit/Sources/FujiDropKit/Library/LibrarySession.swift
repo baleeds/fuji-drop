@@ -68,6 +68,13 @@ public final class LibrarySession: ObservableObject {
     @Published public private(set) var openError: String?
     /// Bumped whenever the library changes here (a keep, a delete, a sync), for views.
     @Published public private(set) var revision = 0
+    /// An editor is open: the editor runs alone. No previews render from originals (any
+    /// keeper's: `KeepersLibrary.holdPreviewRenders`) and the Library doesn't reload behind it
+    /// (`LibraryModel`); both catch up when it closes.
+    @Published public private(set) var editorOpen = false
+    /// Editors open (normally one; a second may open before the last finished closing).
+    private var editorsOpen = 0
+    private var renderHold: KeepersLibrary.PreviewRenderHold?
     @Published public private(set) var driveSignedIn = false
     /// "Use Cellular Data": originals go up and down on cellular too. Off: they wait for
     /// Wi-Fi (records and previews always sync). Low Data Mode always waits.
@@ -133,6 +140,8 @@ public final class LibrarySession: ObservableObject {
     /// Originals kept here that the store doesn't have yet.
     @Published public private(set) var originalsWaiting = 0
     private var renderingPreviews = false
+    /// Asked for while one ran (the editor closed): runs again after it.
+    private var renderPreviewsAgain = false
     /// Previews that couldn't be made from an original that is here (a damaged file): not
     /// tried again until Keepers restarts or the recipe changes.
     private var failedRenders = Set<String>()
@@ -140,6 +149,7 @@ public final class LibrarySession: ObservableObject {
         "\(ref.key)/\(ref.id)/\(variant.settingsHash)"
     }
     private var fetchingPreviews = false
+    private var fetchPreviewsAgain = false
     /// A new store problem being checked again before the banner shows it.
     private var confirmingProblem: Task<Void, Never>?
     /// How often to look for other devices' changes while Keepers is open (Google Drive only:
@@ -236,6 +246,7 @@ public final class LibrarySession: ObservableObject {
         syncFailures = 0
         if saving, let library { Task { try? await library.save() } }
         library = nil
+        renderHold = nil
         driveStore = nil
         openError = nil
     }
@@ -288,6 +299,7 @@ public final class LibrarySession: ObservableObject {
                 store = drive
             }
             library = try KeepersLibrary(store: store, catalogDirectory: catalog, device: device)
+            if editorsOpen > 0 { renderHold = library?.holdPreviewRenders() }
             firstSyncPending = true
             openError = nil
             // Opened in the background (iOS woke Keepers for a finished upload): iOS's
@@ -482,7 +494,7 @@ public final class LibrarySession: ObservableObject {
     /// reinstall, keeps from another device), newest first, a few at once, refreshing the
     /// Library as they arrive.
     private func fetchMissingPreviews(_ library: KeepersLibrary) {
-        guard !fetchingPreviews else { return }
+        guard !fetchingPreviews else { fetchPreviewsAgain = true; return }
         fetchingPreviews = true
         Task {
             // Previews this device has but the store never got (a lost send): send them.
@@ -501,7 +513,7 @@ public final class LibrarySession: ObservableObject {
             // just made (its preview comes with it); never again this run for one that failed.
             let renderable = await library.renderableFromOriginal(refs).filter { !failedRenders.contains(Self.renderSlot($0.ref, $0.variant)) }
             render: for (key, group) in Dictionary(grouping: renderable, by: \.ref.key) {
-                guard self.library === library, let item = await library.item(key) else { continue }
+                guard self.library === library, !library.previewRendersHeld, let item = await library.item(key) else { continue }
                 let original: URL
                 do {
                     original = try await originalFile(for: key, asked: false)
@@ -511,15 +523,23 @@ public final class LibrarySession: ObservableObject {
                     continue
                 }
                 for (ref, variant) in group {
+                    // An editor may have opened since (`holdPreviewRenders`).
+                    if library.previewRendersHeld { break render }
                     guard let data = try? await LibraryPreviewRenderer().preview(of: variant, item: item, original: original) else {
                         failedRenders.insert(Self.renderSlot(ref, variant))
                         continue
                     }
+                    // Changed while rendering (the editor opened it, or a sync): it's still due.
+                    guard await library.variant(ref.id, of: key) == variant else { continue }
                     try? await library.storePreview(data, for: ref, version: variant.settingsHash)
                 }
                 revision += 1
             }
             fetchingPreviews = false
+            if fetchPreviewsAgain {
+                fetchPreviewsAgain = false
+                fetchMissingPreviews(library)
+            }
         }
     }
 
@@ -545,7 +565,7 @@ public final class LibrarySession: ObservableObject {
     /// Renders previews for variants other devices changed, one at a time in the background,
     /// from the original when it's on this device (else they wait, showing the old preview).
     private func renderDuePreviews(_ library: KeepersLibrary) {
-        guard !renderingPreviews else { return }
+        guard !renderingPreviews else { renderPreviewsAgain = true; return }
         renderingPreviews = true
         Task {
             if await !library.previewsDue.isEmpty {
@@ -553,7 +573,29 @@ public final class LibrarySession: ObservableObject {
                 revision += 1
             }
             renderingPreviews = false
+            if renderPreviewsAgain {
+                renderPreviewsAgain = false
+                renderDuePreviews(library)
+            }
         }
+    }
+
+    /// An editor opened (`editorOpen`). Pair with `editorClosed`.
+    public func editorOpened() {
+        editorsOpen += 1
+        if renderHold == nil { renderHold = library?.holdPreviewRenders() }
+        if !editorOpen { editorOpen = true }
+    }
+
+    /// The last editor closed: the previews held back render now rather than at the next sync.
+    public func editorClosed() {
+        editorsOpen = max(0, editorsOpen - 1)
+        guard editorsOpen == 0 else { return }
+        renderHold = nil
+        editorOpen = false
+        guard let library else { return }
+        fetchMissingPreviews(library)
+        renderDuePreviews(library)
     }
 
     // MARK: Originals
@@ -739,7 +781,7 @@ public struct LibraryPreviewRenderer: LibraryPreviewRendering {
         defer { try? FileManager.default.removeItem(at: out) }
         let settings = variant.isUnedited ? nil : variant.settings
         let preset = ExportPreset(longEdge: LibraryKeeping.previewPixels, format: .heic, includeLocation: false)
-        return try await Background.raw { () -> Result<Data, Error> in
+        return try await Background.preview { () -> Result<Data, Error> in
             Result {
                 try RecipeRender.write(original: original, settings: settings, to: out, preset: preset, quality: 0.8)
                 return try Data(contentsOf: out)

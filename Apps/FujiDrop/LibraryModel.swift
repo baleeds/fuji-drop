@@ -110,10 +110,29 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         libraryObservation = AppLibrary.shared.$revision
             .removeDuplicates()
             .dropFirst()
-            .sink { [weak self] _ in MainActor.assumeIsolated { self?.scheduleReload() } }
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.libraryChanged() } }
+        // Not behind an open editor: once, when it closes.
+        editorObservation = AppLibrary.shared.$editorOpen
+            .removeDuplicates()
+            .filter { !$0 }
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.changedWhileEditing else { return }
+                    self.changedWhileEditing = false
+                    self.scheduleReload()
+                }
+            }
     }
 
     private var libraryObservation: AnyCancellable?
+    private var editorObservation: AnyCancellable?
+    /// The library changed while an editor was open: reload when it closes.
+    private var changedWhileEditing = false
+
+    private func libraryChanged() {
+        guard !AppLibrary.shared.editorOpen else { changedWhileEditing = true; return }
+        scheduleReload()
+    }
     private var libraryLoad: Task<Void, Never>?
 
     /// Asks for Photos access if there's anything to show, then loads.

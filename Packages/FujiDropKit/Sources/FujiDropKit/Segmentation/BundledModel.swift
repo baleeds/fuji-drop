@@ -28,6 +28,21 @@ enum BundledModel {
         return cached
     }
 
+    /// A fingerprint of the bundled model `name` (its manifest, or a compiled model's metadata):
+    /// changes when the model is replaced, for keying saved measurements (`MeasurementKey`).
+    static func fingerprint(_ name: String) -> String {
+        var files: [URL] = []
+        if let compiled = Bundle.module.url(forResource: name, withExtension: "mlmodelc") {
+            files = ["coremldata.bin", "metadata.json", "model.mil"].map { compiled.appendingPathComponent($0) }
+        } else if let package = Bundle.module.url(forResource: name, withExtension: "mlpackage") {
+            files = [package.appendingPathComponent("Manifest.json")]
+        }
+        let key = files.compactMap { try? Data(contentsOf: $0) }.reduce(UInt64(5381)) { h, data in
+            data.reduce(h) { ($0 &* 33) ^ UInt64($1) }
+        }
+        return "\(name)-\(String(key, radix: 16))"
+    }
+
     static func load(_ name: String, computeUnits: MLComputeUnits = .all, function: String? = nil) throws -> MLModel {
         let config = MLModelConfiguration()
         config.computeUnits = computeUnits

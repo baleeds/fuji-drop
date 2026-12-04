@@ -24,6 +24,22 @@ public enum Background {
         }
     }
     public static func raw<T>(_ work: @escaping @Sendable () -> T) async -> T { await run(on: rawQueue, work) }
+
+    // The editor's own queues: nothing else runs on them, so no library or import work ever
+    // queues ahead of a render the owner is waiting on, and they run above everything else.
+    private static let editorQueue = DispatchQueue(
+        label: "FujiDrop.editor", qos: .userInteractive, attributes: .concurrent)
+    /// The editor's full-resolution work (opening the RAW, the sharp zoomed area, saving): one
+    /// at a time, as `raw`.
+    private static let editorRAWQueue = DispatchQueue(label: "FujiDrop.editor.raw", qos: .userInteractive)
+    /// The editor's renders, scopes, stock thumbnails, Auto and masks.
+    public static func editor<T>(_ work: @escaping @Sendable () -> T) async -> T { await run(on: editorQueue, work) }
+    public static func editorRAW<T>(_ work: @escaping @Sendable () -> T) async -> T { await run(on: editorRAWQueue, work) }
+
+    /// Library previews rendered from originals in the background (another device's edit, a
+    /// keeper with none): one at a time, below anything on screen.
+    private static let previewQueue = DispatchQueue(label: "FujiDrop.preview", qos: .utility)
+    public static func preview<T>(_ work: @escaping @Sendable () -> T) async -> T { await run(on: previewQueue, work) }
     /// Measuring ahead of need (`PhotoReading.prime`): below anything on screen.
     private static let primeQueue = DispatchQueue(label: "FujiDrop.prime", qos: .utility)
     public static func prime<T>(_ work: @escaping @Sendable () -> T) async -> T { await run(on: primeQueue, work) }

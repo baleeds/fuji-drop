@@ -316,7 +316,7 @@ extension EditRenderer {
         if abs(s.saturation) > 0.001 {
             image = image.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1 + s.saturation])
         }
-        image = ColorTools.apply(image, mixer: s.mixer, grading: s.grading)
+        image = ColorTools.apply(image, mixer: s.colorMixer, grading: s.colorGrading)
         // Last, on the finished tones, and before straighten and crop so its size is a fraction
         // of the whole frame at every render scale.
         if s.halation > 0.001 {
@@ -329,18 +329,83 @@ extension EditRenderer {
         return FilmOptics.vignette(geometry(image, settings: s), amount: s.vignette)
     }
 
+    /// How a render is built: `exact` (the still picture, the zoomed view, saves and exports) or
+    /// `interactive` (while a slider drags: shortcuts that look nearly the same, several times
+    /// faster at large sizes; the exact picture follows on release). docs/render-spike.md.
+    public enum Quality: Sendable { case exact, interactive }
+
+    /// The quality of renders built now (`interactive`). Read while the finish is built.
+    @TaskLocal public static var quality: Quality = .exact
+
+    /// Builds `render` (`finish`, `render`) with the interactive shortcuts.
+    public static func interactive<T>(_ render: () throws -> T) rethrows -> T {
+        try $quality.withValue(.interactive, operation: render)
+    }
+
+    /// Interactive renders: `upsample` follows edges at no more than this long edge, then
+    /// enlarges smoothly.
+    static let interactiveUpsampleLongEdge = 1000.0
+
     /// A small grey map from the analysis, upsampled to `guide`'s size following its edges.
     static func upsample(_ map: CIImage, guide: CIImage, spatialSigma: Double = 3, lumaSigma: Double = 0.12) -> CIImage {
-        guide.applyingFilter("CIEdgePreserveUpsampleFilter", parameters: [
+        let e = guide.extent
+        let long = max(e.width, e.height)
+        let cap = interactiveUpsampleLongEdge
+        guard quality == .interactive, long > cap * 1.05 else {
+            return guide.applyingFilter("CIEdgePreserveUpsampleFilter", parameters: [
+                "inputSmallImage": map,
+                "inputSpatialSigma": spatialSigma,
+                "inputLumaSigma": lumaSigma,
+            ]).cropped(to: e)
+        }
+        let k = cap / long
+        let small = guide.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: k, kCIInputAspectRatioKey: 1])
+        let followed = small.applyingFilter("CIEdgePreserveUpsampleFilter", parameters: [
             "inputSmallImage": map,
             "inputSpatialSigma": spatialSigma,
             "inputLumaSigma": lumaSigma,
-        ]).cropped(to: guide.extent)
+        ]).cropped(to: small.extent)
+        return followed.clampedToExtent().samplingLinear()
+            .transformed(by: CGAffineTransform(scaleX: e.width / small.extent.width, y: e.height / small.extent.height))
+            .transformed(by: CGAffineTransform(translationX: e.minX, y: e.minY))
+            .cropped(to: e)
     }
 
     /// Dark-channel-prior dehaze: with haze map d and airlight A, transmission t = 1 − ω·d and
     /// the scene is J = (I − A)/t + A = I·g + A·(1 − g), g = 1/t. Negative amounts blend toward A.
     static func dehaze(_ image: CIImage, amount: Double, analysis: EditAnalysis) -> CIImage {
+        // One pass after the haze map's upsample (`dehazeWithFilters` is the same as separate
+        // Core Image filters, each its own pass: the reference, and the fallback).
+        guard let kernel = dehazeKernel else { return dehazeWithFilters(image, amount: amount, analysis: analysis) }
+        let e = image.extent
+        let a = analysis.airlight
+        let haze = upsample(analysis.darkChannel, guide: image)
+        let positive = amount > 0
+        let strength = positive ? 0.92 * min(amount, 1) : 0.6 * min(-amount, 1)
+        return kernel.apply(extent: e, arguments: [
+            image, haze, CIVector(x: 1 / a.x, y: 1 / a.y, z: 1 / a.z), CIVector(x: a.x, y: a.y, z: a.z),
+            strength, positive ? 1.0 : 0.0,
+        ])?.cropped(to: e) ?? dehazeWithFilters(image, amount: amount, analysis: analysis)
+    }
+
+    private static let dehazeKernel = MetalKernels.colorKernels("""
+        #include <CoreImage/CoreImage.h>
+        using namespace metal;
+
+        // As dehazeWithFilters: d = min(haze map, own haze = min over channels of colour / A);
+        // g = 1 / max(1 − ω·clamp(d, 0, 1), 0.35) to remove haze, 1 − k·d to add it;
+        // out = colour·g + A·(1 − g), alpha 1.
+        [[stitchable]] float4 dhApply(coreimage::sample_t px, coreimage::sample_t map, float3 inverseA, float3 a,
+                                      float strength, float positive) {
+            float3 c = px.rgb * inverseA;
+            float d = min(map.r, min(c.r, min(c.g, c.b)));
+            float g = positive > 0.5 ? 1.0 / max(1.0 - strength * clamp(d, 0.0, 1.0), 0.35) : 1.0 - strength * d;
+            return float4(px.rgb * g + a * (1.0 - g), 1.0);
+        }
+        """, label: "Dehaze")["dhApply"]
+
+    /// `dehaze` as separate Core Image filters.
+    static func dehazeWithFilters(_ image: CIImage, amount: Double, analysis: EditAnalysis) -> CIImage {
         let e = image.extent
         let a = analysis.airlight
         // Each pixel's own haze value (min over channels of colour / airlight) caps the smooth
@@ -700,6 +765,14 @@ extension EditRenderer {
     /// for other settings): the analysis per decode, the masks per base exposure.
     public static func render(_ source: Source, settings: EditSettings, scale: Double = 1,
                               analysis: EditAnalysis? = nil, masks: EditMasks? = nil) throws -> CIImage {
+        try render(source, decoded: try decode(source, settings: settings, scale: scale), settings: settings,
+                   analysis: analysis, masks: masks)
+    }
+
+    /// `render` from a decode already made (`decode` with these settings), e.g. one held in
+    /// memory (`ZoomedRender`).
+    public static func render(_ source: Source, decoded: CIImage, settings: EditSettings,
+                              analysis: EditAnalysis? = nil, masks: EditMasks? = nil) throws -> CIImage {
         var analysis = analysis.flatMap { $0.matches(settings) ? $0 : nil }
         if analysis == nil, EditAnalysis.isNeeded(for: settings) {
             analysis = try EditAnalysis.analyze(source, settings: settings)
@@ -712,8 +785,7 @@ extension EditRenderer {
             masks = try EditMasks.measure(source, baseExposure: settings.baseExposure, scene: settings.usesScene,
                                           faces: settings.needsFaceParts, subject: settings.usesSubject)
         }
-        return finish(try decode(source, settings: settings, scale: scale), settings: settings,
-                      analysis: analysis, masks: masks, noiseISO: source.noiseISO)
+        return finish(decoded, settings: settings, analysis: analysis, masks: masks, noiseISO: source.noiseISO)
     }
 
     // MARK: Helpers

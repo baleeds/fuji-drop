@@ -119,7 +119,15 @@ final class ColorToolsTests: XCTestCase {
         XCTAssertGreaterThan(kernel(bright, mixer: m).x, 1.2, "values over white aren't clipped")
     }
 
-    func testSettingsRoundTripAndVersion() throws {
+    func testBalanceAloneDoesNotNeedTheColorToolsVersion() throws {
+        var s = EditSettings()
+        s.colorGrading.balance = 0.2
+        let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: s.encoded()) as? [String: Any])
+        XCTAssertLessThan(saved["version"] as? Int ?? 99, EditSettings.colorToolsVersion, "it renders as before")
+        XCTAssertEqual(EditSettings.decode(try s.encoded())?.colorGrading.balance, 0.2)
+    }
+
+        func testSettingsRoundTripAndVersion() throws {
         var s = EditSettings()
         s.colorMixer = sampleMixer
         s.colorGrading = sampleGrading

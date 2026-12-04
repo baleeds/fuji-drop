@@ -198,7 +198,9 @@ public struct EditSettings: Codable, Equatable, Sendable {
         get { grading ?? ColorGrading() }
         set { grading = newValue.isIdentity ? nil : newValue }
     }
-    var usesColorTools: Bool { mixer != nil || grading != nil }
+    /// The mixer or wheels change the picture (Balance alone doesn't, so it needn't stop an older
+    /// app opening the edit).
+    var usesColorTools: Bool { mixer != nil || !(grading?.isNeutral ?? true) }
 
     /// The film stock's id (`StockLibrary`). The decode is linear and the stock does all the tone
     /// mapping. An edit with a stock this app doesn't have comes from a newer app (`decode`);
@@ -604,8 +606,9 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// what they can. Used for the Photos adjustment data and the library's variant files alike.
     var forStorage: EditSettings {
         var s = self
-        s.version = usesColorTools ? Self.colorToolsVersion
-            : rotation != 0 || mirrored ? Self.orientationVersion : Self.orientationVersion - 1
+        // The newest feature it uses, else the oldest version this format is still read as.
+        let uses = [(Self.colorToolsVersion, usesColorTools), (Self.orientationVersion, rotation != 0 || mirrored)]
+        s.version = uses.filter(\.1).map(\.0).max() ?? Self.edgeAwareClarityVersion
         return s
     }
 
