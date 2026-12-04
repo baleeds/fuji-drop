@@ -853,7 +853,7 @@ final class EditorModel: ObservableObject {
         detailTask?.cancel()
         detailWaiting = false
         let wantsDetail = visible.width < 0.85 || visible.height < 0.85
-        guard wantsDetail, tool != .crop, !showingOriginal, overlay == nil, let source else { return }
+        guard wantsDetail, showsEditAsSaved, let source else { return }
         detailGeneration += 1
         latestDetail.set(detailGeneration)
         let generation = detailGeneration
@@ -1091,12 +1091,9 @@ final class EditorModel: ObservableObject {
         return (try? await library.storePreview(data, for: VariantRef(key: key, id: id), version: version, flush: flush)) != nil
     }
 
-    /// The picture on screen, when it's the edit as saved: not the uncropped Crop view, Before,
-    /// or a mask tint.
-    private var pictureAsSaved: UIImage? {
-        guard tool != .crop, !showingOriginal, overlay == nil else { return nil }
-        return preview
-    }
+    /// The picture on screen is the edit as saved: not the uncropped Crop view, Before, or a
+    /// mask tint.
+    private var showsEditAsSaved: Bool { tool != .crop && !showingOriginal && overlay == nil }
 
     private func scheduleAutosave() {
         guard autosaves, !readOnly, !loadingSettings, phase == .ready, conflict == nil else { return }
@@ -1125,10 +1122,10 @@ final class EditorModel: ObservableObject {
     /// Until `finish`: the library holds its background work back (`AppLibrary.editorOpened`).
     private var holdingLibrary = true
 
-    private func releaseLibrary(catchUp: Bool = true) {
+    private func releaseLibrary() {
         guard holdingLibrary else { return }
         holdingLibrary = false
-        AppLibrary.shared.editorClosed(catchUp: catchUp)
+        AppLibrary.shared.editorClosed()
     }
 
     /// Closing: saves any change still waiting, and stores the picture on screen as the
@@ -1136,49 +1133,33 @@ final class EditorModel: ObservableObject {
     ///
     /// The Library shows the edit at once: the recipe is written on this iPhone first (Google
     /// Drive gets it afterwards, with the preview), and the picture on screen stands in for
-    /// the preview until its file is written (`LibraryImageLoader.showJustEdited`).
+    /// the preview until its file is written (`LibraryImageLoader.showJustEdited`). No other
+    /// previews render until it is (`AppLibrary.catchUpPreviews`).
     func finish() async {
-        defer { releaseLibrary() }
+        defer {
+            releaseLibrary()
+            AppLibrary.shared.catchUpPreviews()
+        }
         autosaveTask?.cancel()
         guard autosaves, !readOnly, case .library(let key, _) = target, let id = libraryVariant,
               let library = AppLibrary.shared.library else { return }
         remoteWatch = nil
         // Closed with the bar still up: nothing is written (the other device's edit stands).
         guard conflict == nil else { return }
-        let edited = unsaved || hasChanges
+        guard unsaved || hasChanges else { return }
         await writeVariant(flush: false)
-        guard edited else {
-            releaseLibrary()
-            await library.flushOutbox()
-            return
-        }
-        let ref = VariantRef(key: key, id: id)
-        var standsIn = false
-        if let picture = pictureAsSaved, let variant = await library.variant(id, of: key) {
+        if showsEditAsSaved, let picture = preview?.cgImage, let variant = await library.variant(id, of: key) {
             LibraryImageLoader.showJustEdited(picture, for: variant)
-            standsIn = true
-        }
-        do {
-            // Nothing renders this keeper's preview from its original while the editor's is on
-            // its way (nor anything else on the GPU while it's encoded).
-            let hold = library.holdPreviewRenders()
-            defer { withExtendedLifetime(hold) {} }
-            // Only with a picture standing in: otherwise the Library would load the old preview
-            // file under the new recipe's version and keep it.
-            if standsIn {
-                AppLibrary.shared.changed()
-                releaseLibrary(catchUp: false)
-            }
-            // Not stored (it couldn't be encoded): the picture on screen goes on standing in. Stored:
-            // the file shows from now on (a crop may have changed its shape).
-            if await storePreview(of: id, key: key, library: library, flush: false) {
-                LibraryImageLoader.dropJustEdited(id, url: await library.previewURL(for: ref))
-            }
         }
         AppLibrary.shared.changed()
-        releaseLibrary(catchUp: false)
-        AppLibrary.shared.catchUpPreviews()
-        await library.flushOutbox()
+        releaseLibrary()
+        // Not stored (it couldn't be encoded): the picture on screen goes on standing in.
+        if await storePreview(of: id, key: key, library: library, flush: false) {
+            LibraryImageLoader.dropJustEdited(id)
+            AppLibrary.shared.changed()   // its file is a new version
+        }
+        // Without this model: it's freed while the network takes its time.
+        Task { await library.flushOutbox() }
     }
 
     /// Renders the full-size photo and saves it as a Photos edit. Returns true when saved.

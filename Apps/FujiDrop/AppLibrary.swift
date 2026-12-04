@@ -569,20 +569,18 @@ final class AppLibrary: ObservableObject {
         if !editorOpen { editorOpen = true }
     }
 
-    /// The last editor closed: the previews held back render now rather than at the next sync.
-    /// `catchUp` false: the caller holds previews back a moment longer (`holdPreviewRenders`)
-    /// and calls `catchUpPreviews` when it lets go.
-    func editorClosed(catchUp: Bool = true) {
+    /// An editor closed: once it's the last, the Library may reload. Previews stay held back
+    /// until `catchUpPreviews` (the editor is still storing its own).
+    func editorClosed() {
         editorsOpen = max(0, editorsOpen - 1)
-        guard editorsOpen == 0 else { return }
-        renderHold = nil
-        editorOpen = false
-        if catchUp { catchUpPreviews() }
+        if editorsOpen == 0 { editorOpen = false }
     }
 
-    /// Previews held back (an editor was open) render now rather than at the next sync.
+    /// The closed editor is done: the previews held back render now rather than at the next sync.
     func catchUpPreviews() {
-        guard !editorOpen, let library else { return }
+        guard !editorOpen else { return }
+        renderHold = nil
+        guard let library else { return }
         fetchMissingPreviews(library)
         renderDuePreviews(library)
     }

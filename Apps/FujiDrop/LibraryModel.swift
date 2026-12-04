@@ -338,19 +338,19 @@ struct LibraryPicture {
     /// The local preview (~1920 px); may not be rendered yet.
     let url: URL
     let version: String
-    /// The variant as of its last change, whether or not its preview file is here yet
-    /// (`LibraryImageLoader.showJustEdited`).
+    /// The variant as of its last change, whatever its preview file (`LibraryImageLoader.showJustEdited`).
     let change: String
 
-    /// `variant`'s preview at `url`, versioned by its last change.
+    /// `variant`'s preview at `url`, versioned by its last change and by the file: a preview
+    /// fetched or rewritten later (the editor's, another device's change rendered here) loads,
+    /// never the one before it.
     init(key: String, variant: Variant, url: URL) {
         self.key = key
         self.variant = variant.id
         self.url = url
         change = Self.change(of: variant)
-        // Whether the file is here yet too: a preview fetched later must load, not stay blank.
-        let here = FileManager.default.fileExists(atPath: url.path)
-        version = "\(change)|\(here)"
+        let written = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+        version = "\(change)|\(written?.timeIntervalSince1970 ?? 0)"
     }
 
     static func change(of variant: Variant) -> String {
@@ -367,39 +367,38 @@ extension Variant {
 /// Loads library previews from disk, downsampled, off the main thread.
 @MainActor
 enum LibraryImageLoader {
-    private static var aspects: [URL: CGFloat] = [:]
-    /// The pictures an editor just closed on, by variant change (`LibraryPicture.change`): the
-    /// Library shows the edit at once, while its preview file is still being written. A newer
-    /// change to the variant (another edit, a sync) no longer matches, so it never shows stale.
-    private static var justEdited: [UUID: (change: String, image: UIImage)] = [:]
+    /// By preview version: a rewritten preview (a crop) may have another shape.
+    private static var aspects: [String: CGFloat] = [:]
+    /// The picture an editor just closed on (one at a time): the Library shows the edit at
+    /// once, while its preview file is still being written. Only for the variant as it was
+    /// then (`LibraryPicture.change`): another edit or a sync no longer matches.
+    private static var justEdited: (variant: UUID, change: String, image: CGImage)?
 
-    static func showJustEdited(_ image: UIImage, for variant: Variant) {
-        justEdited[variant.id] = (LibraryPicture.change(of: variant), image)
+    static func showJustEdited(_ image: CGImage, for variant: Variant) {
+        justEdited = (variant.id, LibraryPicture.change(of: variant), image)
     }
 
-    /// Its preview file at `url` is written: from now on it loads from there (a crop may have
-    /// changed its shape).
-    static func dropJustEdited(_ variant: UUID, url: URL) {
-        justEdited[variant] = nil
-        aspects[url] = nil
+    /// Its preview file is written: it loads from there from now on.
+    static func dropJustEdited(_ variant: UUID) {
+        if justEdited?.variant == variant { justEdited = nil }
+    }
+
+    private static func justEditedImage(for picture: LibraryPicture) -> CGImage? {
+        guard let fresh = justEdited, fresh.variant == picture.variant, fresh.change == picture.change else { return nil }
+        return fresh.image
     }
 
     static func aspect(of picture: LibraryPicture) -> CGFloat? {
-        if let fresh = justEdited[picture.variant], fresh.change == picture.change, fresh.image.size.height > 0 {
-            return fresh.image.size.width / fresh.image.size.height
-        }
-        return aspect(of: picture.url)
-    }
-
-    static func aspect(of url: URL) -> CGFloat? {
-        if let known = aspects[url] { return known }
+        if let image = justEditedImage(for: picture) { return CGFloat(image.width) / CGFloat(max(image.height, 1)) }
+        if let known = aspects[picture.version] { return known }
+        let url = picture.url
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               var w = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
               var h = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue, h > 0 else { return nil }
         if let o = (props[kCGImagePropertyOrientation] as? NSNumber)?.intValue, o >= 5 { swap(&w, &h) }
         let aspect = CGFloat(w / h)
-        aspects[url] = aspect
+        aspects[picture.version] = aspect
         return aspect
     }
 
@@ -407,9 +406,15 @@ enum LibraryImageLoader {
     /// for a pager's neighbours). Nil while it isn't rendered yet, so it's tried again later.
     static func load(_ picture: LibraryPicture, pixels: Int,
                      priority: ImagePipeline.Priority = .visible) async -> UIImage? {
-        if let fresh = justEdited[picture.variant], fresh.change == picture.change { return fresh.image }
-        return await ImagePipeline.shared.file(picture.url, key: "library:\(picture.version)", pixels: pixels, priority: priority)
-            .map { UIImage(cgImage: $0) }
+        let image: CGImage?
+        if let fresh = justEditedImage(for: picture) {
+            image = await ImagePipeline.shared.image(for: .init(key: "justEdited:\(picture.change)@\(pixels)", priority: priority) {
+                ImageLoading.thumbnail(of: fresh, maxPixelSize: pixels)
+            })
+        } else {
+            image = await ImagePipeline.shared.file(picture.url, key: "library:\(picture.version)", pixels: pixels, priority: priority)
+        }
+        return image.map { UIImage(cgImage: $0) }
     }
 }
 
