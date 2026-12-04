@@ -237,7 +237,7 @@ extension EditRenderer {
         // The analysis' base layer laid over the picture, once: for Highlights and Shadows' local
         // part and the masks' Highlights.
         let needsBase = localTone || s.masksInUse.contains { s[$0].usesHighlights }
-        let base = needsBase ? analysis.map { upsample($0.base, guide: guide) } : nil
+        let base = needsBase ? analysis.map { a in held("base", from: [a.base], precise: true) { upsample(a.base, guide: guide) } } : nil
         if localTone {
             light = FilmLight.shadowsHighlights(light, settings: s, middleGrey: middleGrey, base: base, analysis: analysis)
         }
@@ -486,7 +486,15 @@ extension EditRenderer {
             guided = masks.scene?.maps.values.first.flatMap { GuidedMask(guide: guide, gridWidth: $0.extent.width) }
         }
 
+        /// The region's mask, held when the render holds its maps (`HeldMaps`).
         func mask(_ region: MaskRegion) -> CIImage? {
+            guard EditRenderer.heldMaps != nil, masks.has(region) else { return made(region) }
+            let scene = region.sceneGroup.flatMap { masks.scene?.maps[$0] }
+            guard let mask = made(region) else { return nil }
+            return EditRenderer.held("region \(region)", from: [masks.people?.person, masks.people?.skin, masks.subject?.subject, scene]) { mask }
+        }
+
+        private func made(_ region: MaskRegion) -> CIImage? {
             guard masks.has(region) else { return nil }
             switch region {
             case .person: return person
@@ -585,7 +593,7 @@ extension EditRenderer {
                                                  sharpening: t.hairSharpening * hair)
             if let bands = DetailBands(image, using: [a], noiseLimit: noiseLimit) {
                 let rich = colour(bands.apply(a, darkShare: t.hairDarkShare), warmth: 0, saturation: t.hairSaturation * hair, hue: 0)
-                image = blend(rich, over: image, mask: upsample(small, guide: guide))
+                image = blend(rich, over: image, mask: held("face hair", from: [small]) { upsample(small, guide: guide) })
             }
         }
         guard skin + eyes + teeth + lips > 0.001, let anyMask = faces.masks.values.first, !faces.faces.isEmpty else { return image }
@@ -602,7 +610,9 @@ extension EditRenderer {
                                      width: r.width * scale, height: r.height * scale))
         }.intersection(e)
         guard !region.isEmpty else { return image }
-        func mask(_ part: FaceParts.Part) -> CIImage? { faces.mask(part).map { upsample($0, guide: guide) } }
+        func mask(_ part: FaceParts.Part) -> CIImage? {
+            faces.mask(part).map { small in held("face \(part)", from: [small]) { upsample(small, guide: guide) } }
+        }
         func saturated(_ img: CIImage, _ amount: Double) -> CIImage {
             img.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1 + amount])
         }
@@ -615,9 +625,9 @@ extension EditRenderer {
         // Faces too small to smooth are judged in the picture (the fixed decode), not this
         // rendering, so the preview and the full-size save agree.
         if skin > 0.001, pictureFaceWidth * 0.035 >= 1.5, let small = faces.mask(.skin) {
-            let m = upsample(small, guide: guide)
-            out = blend(smoothSkin(out, fine: fine, coarse: coarse, wide: wide, amount: skin, skin: m), over: out,
-                        mask: upsample(skinCore(small, reach: coarse / scale), guide: guide))
+            let m = held("face skin", from: [small]) { upsample(small, guide: guide) }
+            let core = held("face skin core", from: [small]) { upsample(skinCore(small, reach: coarse / scale), guide: guide) }
+            out = blend(smoothSkin(out, fine: fine, coarse: coarse, wide: wide, amount: skin, skin: m), over: out, mask: core)
         }
         if lips > 0.001, let lipsMask = mask(.lips) {
             out = blend(saturated(out, 0.35 * lips), over: out, mask: lipsMask)

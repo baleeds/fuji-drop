@@ -5,10 +5,13 @@ import Foundation
 /// Decoding the RAW is nearly all of its cost, so it holds the decode around the area on
 /// screen: a change that doesn't touch the decode (a film stock, any slider but Exposure,
 /// white balance and noise) only runs the finish again. Panning past what it holds decodes
-/// again. Blocking; one caller at a time (the editor's RAW queue).
+/// again. The masks laid over it are held with it (`HeldMaps`), so after the first render an
+/// edit doesn't make them again. Blocking; one caller at a time (the editor's RAW queue).
 public final class ZoomedRender: @unchecked Sendable {
     /// The decode around the last area, in memory, placed in the whole decode's extent.
     private var held: (settings: EditSettings, scale: Double, extent: CGRect, rect: CGRect, image: CIImage)?
+    /// The masks over the held decode.
+    private var maps: HeldMaps?
 
     /// Around the area, room for the finish's widest reach (halation's blur, about 2.7 % of the
     /// long edge at three sigma; Clarity and local tone, about 2 %), as a fraction of the long edge.
@@ -26,7 +29,9 @@ public final class ZoomedRender: @unchecked Sendable {
                        analysis: EditAnalysis?, masks: EditMasks?,
                        note: (String) -> Void = { _ in }) throws -> (image: CIImage, rect: CGRect) {
         let decoded = try decode(source, settings: s, scale: scale, region: region, note: note)
-        let finished = try EditRenderer.render(source, decoded: decoded, settings: s, analysis: analysis, masks: masks)
+        let finished = try EditRenderer.$heldMaps.withValue(maps) {
+            try EditRenderer.render(source, decoded: decoded, settings: s, analysis: analysis, masks: masks)
+        }
         let e = finished.extent
         return (finished, region.denormalized(in: e).integral.intersection(e))
     }
@@ -61,6 +66,7 @@ public final class ZoomedRender: @unchecked Sendable {
         let image = CIImage(cgImage: cg).transformed(by: CGAffineTransform(translationX: rect.minX, y: rect.minY))
             .clampedToExtent().cropped(to: extent)
         held = (s, scale, extent, rect, image)
+        maps = HeldMaps(rect: rect)
         return image
     }
 
@@ -80,11 +86,16 @@ public final class ZoomedRender: @unchecked Sendable {
         return true
     }
 
-    /// Bytes the held decode takes (half float).
-    var heldBytes: Int { held.map { Int($0.rect.width) * Int($0.rect.height) * 8 } ?? 0 }
+    /// Bytes the held decode and its masks take.
+    var heldBytes: Int { (held.map { Int($0.rect.width) * Int($0.rect.height) * 8 } ?? 0) + (maps?.bytes ?? 0) }
+    /// Masks made over held decodes (tests).
+    var mapsMade: Int { maps?.made ?? 0 }
 
-    /// Lets go of the held decode.
-    func release() { held = nil }
+    /// Lets go of the held decode and its masks.
+    func release() {
+        held = nil
+        maps = nil
+    }
 
     /// The pixels of the decode (`extent`) that the finished picture's `region` shows, with the
     /// margin: straighten, crop, mirror and quarter turns undone.
