@@ -327,7 +327,7 @@ enum KeeperPicture {
     @MainActor var aspect: CGFloat? {
         switch self {
         case .photos(let asset): return CGFloat(asset.pixelWidth) / CGFloat(max(asset.pixelHeight, 1))
-        case .library(let picture): return LibraryImageLoader.aspect(of: picture.url)
+        case .library(let picture): return LibraryImageLoader.aspect(of: picture)
         }
     }
 }
@@ -338,15 +338,23 @@ struct LibraryPicture {
     /// The local preview (~1920 px); may not be rendered yet.
     let url: URL
     let version: String
+    /// The variant as of its last change, whether or not its preview file is here yet
+    /// (`LibraryImageLoader.showJustEdited`).
+    let change: String
 
     /// `variant`'s preview at `url`, versioned by its last change.
     init(key: String, variant: Variant, url: URL) {
         self.key = key
         self.variant = variant.id
         self.url = url
+        change = Self.change(of: variant)
         // Whether the file is here yet too: a preview fetched later must load, not stay blank.
         let here = FileManager.default.fileExists(atPath: url.path)
-        version = "\(variant.id.uuidString)|\(variant.modified.date.timeIntervalSince1970)|\(here)"
+        version = "\(change)|\(here)"
+    }
+
+    static func change(of variant: Variant) -> String {
+        "\(variant.id.uuidString)|\(variant.modified.date.timeIntervalSince1970)"
     }
 }
 
@@ -360,6 +368,28 @@ extension Variant {
 @MainActor
 enum LibraryImageLoader {
     private static var aspects: [URL: CGFloat] = [:]
+    /// The pictures an editor just closed on, by variant change (`LibraryPicture.change`): the
+    /// Library shows the edit at once, while its preview file is still being written. A newer
+    /// change to the variant (another edit, a sync) no longer matches, so it never shows stale.
+    private static var justEdited: [UUID: (change: String, image: UIImage)] = [:]
+
+    static func showJustEdited(_ image: UIImage, for variant: Variant) {
+        justEdited[variant.id] = (LibraryPicture.change(of: variant), image)
+    }
+
+    /// Its preview file at `url` is written: from now on it loads from there (a crop may have
+    /// changed its shape).
+    static func dropJustEdited(_ variant: UUID, url: URL) {
+        justEdited[variant] = nil
+        aspects[url] = nil
+    }
+
+    static func aspect(of picture: LibraryPicture) -> CGFloat? {
+        if let fresh = justEdited[picture.variant], fresh.change == picture.change, fresh.image.size.height > 0 {
+            return fresh.image.size.width / fresh.image.size.height
+        }
+        return aspect(of: picture.url)
+    }
 
     static func aspect(of url: URL) -> CGFloat? {
         if let known = aspects[url] { return known }
@@ -377,7 +407,8 @@ enum LibraryImageLoader {
     /// for a pager's neighbours). Nil while it isn't rendered yet, so it's tried again later.
     static func load(_ picture: LibraryPicture, pixels: Int,
                      priority: ImagePipeline.Priority = .visible) async -> UIImage? {
-        await ImagePipeline.shared.file(picture.url, key: "library:\(picture.version)", pixels: pixels, priority: priority)
+        if let fresh = justEdited[picture.variant], fresh.change == picture.change { return fresh.image }
+        return await ImagePipeline.shared.file(picture.url, key: "library:\(picture.version)", pixels: pixels, priority: priority)
             .map { UIImage(cgImage: $0) }
     }
 }

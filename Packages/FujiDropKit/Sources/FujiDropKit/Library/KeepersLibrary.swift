@@ -424,8 +424,11 @@ public actor KeepersLibrary {
     }
 
     /// Changes a variant's recipe or name (autosave). Nothing is written if nothing changed.
+    /// `flush` false: written here and queued for the store, but not waited for (call
+    /// `flushOutbox` later), so a caller showing the change doesn't wait on the network.
     @discardableResult
-    public func updateVariant(_ id: UUID, of key: String, name: String? = nil, settings: EditSettings? = nil) async throws -> Variant {
+    public func updateVariant(_ id: UUID, of key: String, name: String? = nil, settings: EditSettings? = nil,
+                              flush: Bool = true) async throws -> Variant {
         guard var variant = entries[key]?.variants[id], !variant.deleted else { throw LibraryError.unknownVariant(id) }
         guard !variant.isReadOnly else { throw LibraryError.readOnly }
         let newName = name ?? variant.name, newSettings = settings ?? variant.settings
@@ -434,7 +437,7 @@ public actor KeepersLibrary {
         variant.settings = newSettings
         variant.modified = newStamp(replacing: variant.modified)
         try storeVariant(variant, key: key)
-        await flushOutbox()
+        if flush { await flushOutbox() }
         return variant
     }
 
@@ -509,8 +512,9 @@ public actor KeepersLibrary {
     /// `version`: the recipe hash the picture was rendered from, when it may be older than the
     /// variant now (an edit that didn't save, a render that took a while). Its preview is only
     /// shared for that recipe, so another device never gets a picture under the wrong one.
+    /// `flush` false: queued for the store but not waited for, as for `updateVariant`.
     public func storePreview(_ data: Data, for ref: VariantRef, share: Bool = true,
-                             version: String? = nil) async throws {
+                             version: String? = nil, flush: Bool = true) async throws {
         let url = previewURL(for: ref)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: url, options: .atomic)
@@ -526,7 +530,7 @@ public actor KeepersLibrary {
             enqueue(ref.key, .putPreview(data))
             queued = true
         }
-        if queued { await flushOutbox() }
+        if queued, flush { await flushOutbox() }
     }
 
     /// The variant's own preview from the store, for its recipe as it is now. True if it
