@@ -912,7 +912,8 @@ private struct ColorWheel: View {
         // A tick landing on the centre or reaching the rim.
         if wheel.hasTint, !w.hasTint { Haptics.tick() }
         if w.saturation >= 1, wheel.saturation < 1 { Haptics.tick() }
-        wheel = w
+        // Unchanged in the centre's hold: no write, so the editor doesn't redraw for nothing.
+        if w != wheel { wheel = w }
     }
 }
 
@@ -921,13 +922,18 @@ private struct ColorWheel: View {
 /// left the panel's buttons (the Color page chips) dead after a drag until the editor was
 /// reopened; sliders, tracked by UIKit, never did. Once tracking, the scroll view can't take
 /// the touch over (it doesn't cancel a control's touches), so the wheel always closes through
-/// `onEnded`, also when the touch is cancelled or the handle leaves the window.
+/// `onEnded` (also on a cancelled touch; `ColorWheel.onDisappear` covers the page going).
 private struct WheelHandle: UIViewRepresentable {
     /// The finger's offset, in points, from where it pressed (zero on the press itself).
     let onChanged: (CGSize) -> Void
     let onEnded: () -> Void
 
-    func makeUIView(context: Context) -> Control { Control() }
+    func makeUIView(context: Context) -> Control {
+        let control = Control()
+        control.isExclusiveTouch = true
+        control.isAccessibilityElement = false  // the wheel is one adjustable element
+        return control
+    }
 
     func updateUIView(_ control: Control, context: Context) {
         control.onChanged = onChanged
@@ -935,19 +941,10 @@ private struct WheelHandle: UIViewRepresentable {
     }
 
     final class Control: UIControl {
-        var onChanged: ((CGSize) -> Void)?
-        var onEnded: (() -> Void)?
+        var onChanged: (CGSize) -> Void = { _ in }
+        var onEnded: () -> Void = {}
         /// Where the finger pressed, in window coordinates; set while tracking.
         private var origin: CGPoint?
-
-        override init(frame: CGRect) {
-            super.init(frame: frame)
-            backgroundColor = .clear
-            isExclusiveTouch = true
-            isAccessibilityElement = false  // the wheel is one adjustable element
-        }
-
-        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
         /// Round, like the dot.
         override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
@@ -956,29 +953,24 @@ private struct WheelHandle: UIViewRepresentable {
 
         override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
             origin = touch.location(in: nil)
-            onChanged?(.zero)
+            onChanged(.zero)
             return true
         }
 
         override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
             guard let origin else { return false }
             let p = touch.location(in: nil)
-            onChanged?(CGSize(width: p.x - origin.x, height: p.y - origin.y))
+            onChanged(CGSize(width: p.x - origin.x, height: p.y - origin.y))
             return true
         }
 
         override func endTracking(_ touch: UITouch?, with event: UIEvent?) { finish() }
         override func cancelTracking(with event: UIEvent?) { finish() }
 
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            if window == nil { finish() }
-        }
-
         private func finish() {
             guard origin != nil else { return }
             origin = nil
-            onEnded?()
+            onEnded()
         }
     }
 }
@@ -1450,6 +1442,9 @@ extension EnvironmentValues {
     @Entry var activeSlider: UUID? = nil
 }
 
+/// A control that sets `activeSlider` must track its drag in UIKit (`Slider`, `WheelHandle`), not
+/// with a SwiftUI `DragGesture`: the wheel's did, and after a drag the tool panel's buttons
+/// stopped answering until the editor was reopened.
 private struct FadesWhileSliding: ViewModifier {
     /// The slider that stays (itself, on a slider).
     let except: UUID?
