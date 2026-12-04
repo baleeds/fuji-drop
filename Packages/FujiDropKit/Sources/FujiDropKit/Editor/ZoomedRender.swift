@@ -50,6 +50,12 @@ public final class ZoomedRender: @unchecked Sendable {
         return image
     }
 
+    /// Bytes the held decode takes (half float).
+    var heldBytes: Int { held.map { Int($0.rect.width) * Int($0.rect.height) * 8 } ?? 0 }
+
+    /// Lets go of the held decode.
+    func release() { held = nil }
+
     /// The pixels of the decode (`extent`) that the finished picture's `region` shows, with the
     /// margin: straighten, crop, mirror and quarter turns undone.
     static func needed(_ region: CGRect, settings s: EditSettings, extent: CGRect) -> CGRect {

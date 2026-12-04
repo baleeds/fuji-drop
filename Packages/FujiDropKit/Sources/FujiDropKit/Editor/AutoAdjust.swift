@@ -105,7 +105,7 @@ private func clamp(_ x: Double, _ r: ClosedRange<Double>) -> Double { min(max(x,
 
 public enum AutoAdjust {
     /// What Auto sets.
-    public struct Values: Equatable, Sendable {
+    public struct Values: Equatable, Sendable, Codable {
         /// Stops on top of the edit's base exposure.
         public var exposure: Double = 0
         public var highlights: Double = 0
@@ -155,7 +155,7 @@ public enum AutoAdjust {
 
     /// What a scene looks like to Auto: the light (sun, shade… one class, blended by
     /// probability) and content flags (snow, fire… stacked on the light).
-    public enum SceneClass: String, CaseIterable, Sendable {
+    public enum SceneClass: String, CaseIterable, Sendable, Codable {
         case sun, shade, overcast, golden, dusk, night, indoor
         case snow, beach, fog, fire, stage
 

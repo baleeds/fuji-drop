@@ -29,6 +29,8 @@ public enum VisionGate {
     }
 
     static func perform(_ requests: [VNRequest], on handler: VNImageRequestHandler) throws {
+        // Background measuring waits for the editor's renders (`EnginePriority`).
+        EnginePriority.yield()
         condition.lock()
         while running >= width { condition.wait() }
         running += 1
