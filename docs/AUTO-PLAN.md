@@ -532,7 +532,8 @@ where Windows' Exposure ran out at −2 and its mask missed panes.
 - **Auto** (`AutoHighlights.swift`), after the region recipe, in Auto's picture with its masks:
   Skin Highlights bring the faces' skin (the face models', not the Skin mask, which took in
   DSCF6405's white dress) 99.5th percentile to 79 + 3 + half the cap's raise (sun, beach, mixed
-  complexions); Windows blown at their 90th percentile (> 95) come down to 88 by Exposure −3 and
+  complexions), keeping 80 % of the strength that takes (owner, Dec 4: the full amount was a
+  little strong); Windows blown at their 90th percentile (> 95) come down to 88 by Exposure −3 and
   Highlights −80 per unit strength. Auto's other values are unchanged on the 33 edits.
 
 ## Testing

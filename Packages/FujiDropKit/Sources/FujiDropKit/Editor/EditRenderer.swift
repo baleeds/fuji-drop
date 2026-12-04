@@ -584,7 +584,7 @@ extension EditRenderer {
             let a = EditSettings.MaskAdjustments(clarity: t.hairClarity * hair, texture: t.hairTexture * hair,
                                                  sharpening: t.hairSharpening * hair)
             if let bands = DetailBands(image, using: [a], noiseLimit: noiseLimit) {
-                let rich = colour(bands.apply(a), warmth: 0, saturation: t.hairSaturation * hair, hue: 0)
+                let rich = colour(bands.apply(a, darkShare: t.hairDarkShare), warmth: 0, saturation: t.hairSaturation * hair, hue: 0)
                 image = blend(rich, over: image, mask: upsample(small, guide: guide))
             }
         }

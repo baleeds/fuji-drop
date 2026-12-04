@@ -50,6 +50,11 @@ public enum DetailTuning {
     /// Dec 2: scaled back for the subject's own detail, which reaches the hair too (Auto's
     /// portraits: subject 6/3/6 plus Hair 30 ≈ the 24/8/9 the owner liked from Hair alone).
     public static let hairTexture = 0.6, hairSharpening = 0.1, hairClarity = 0.15, hairSaturation = 0.15
+    /// The share of Hair's added detail that darkens (the gaps between strands, the hair's shaded
+    /// side); what lightens (the strands, their shine) is kept in full. Owner, Dec 4: at the
+    /// full share light hair went darker and muddier (DSCF0765 at Hair 100: a quarter of its
+    /// darker hair down by more than 3, its light hair up).
+    public static let hairDarkShare = 0.35
 
     /// The share of positive Texture and Sharpening a frame shot at `iso` and brightened by
     /// `exposure` stops gets (1 if the ISO is unknown).
@@ -158,20 +163,24 @@ extension EditRenderer {
         }
 
         /// The picture (linear) with one region's detail sliders applied everywhere; the caller
-        /// blends it in by the region's mask.
-        func apply(_ a: EditSettings.MaskAdjustments) -> CIImage {
+        /// blends it in by the region's mask. Added detail that darkens counts `darkShare` of
+        /// itself (Face Enhance's Hair; softening, negative sliders, is left alone).
+        func apply(_ a: EditSettings.MaskAdjustments, darkShare: Double = 1) -> CIImage {
             let t = DetailTuning.self
             func k(_ amount: Double, _ gain: Double, limited: Bool) -> Double {
                 let x = min(max(amount, -1), 1)
                 return x > 0 ? x * gain * (limited ? noiseLimit : 1) : x * t.soften
             }
             var out = encoded
-            if let s = sharp, a.usesSharpening { out = run("dtPlain", out, [s, k(a.sharpening, t.sharpeningGain, limited: true)]) }
-            if let b = texture, a.usesTexture { out = run("dtGuided", out, [b, k(a.texture, t.textureGain, limited: true)]) }
+            func dark(_ amount: Double) -> Double { amount > 0 ? darkShare : 1 }
+            if let s = sharp, a.usesSharpening {
+                out = run("dtPlain", out, [s, k(a.sharpening, t.sharpeningGain, limited: true), dark(a.sharpening)])
+            }
+            if let b = texture, a.usesTexture { out = run("dtGuided", out, [b, k(a.texture, t.textureGain, limited: true), dark(a.texture)]) }
             if let mean = colourMean, a.softensTexture {
                 out = run("dtChroma", out, [mean, min(-a.texture * t.chromaGain, 1), t.chromaThreshold])
             }
-            if let b = clarity, a.usesClarity { out = run("dtGuided", out, [b, k(a.clarity, t.clarityGain, limited: false)]) }
+            if let b = clarity, a.usesClarity { out = run("dtGuided", out, [b, k(a.clarity, t.clarityGain, limited: false), dark(a.clarity)]) }
             return out.applyingFilter("CISRGBToneCurveToLinear").cropped(to: extent)
         }
 
@@ -199,11 +208,16 @@ extension EditRenderer {
             float a = v / (v + eps);
             return float4(a, m.r * (1.0 - a), 0, 1);
         }
+        // What's added, k × detail, at `dark` of itself where it darkens.
+        static float added(float k, float detail, float dark) {
+            float v = k * detail;
+            return v < 0.0 ? dark * v : v;
+        }
         // image + k × (d − smoothed d), d from the original picture.
-        [[stitchable]] float4 dtGuided(coreimage::sample_t image, coreimage::sample_t px, coreimage::sample_t coef, float k) {
+        [[stitchable]] float4 dtGuided(coreimage::sample_t image, coreimage::sample_t px, coreimage::sample_t coef, float k, float dark) {
             float d = luma(px.rgb) - 0.5;
             float detail = d - (coef.r * d + coef.g);
-            return float4(image.rgb + k * detail, image.a);
+            return float4(image.rgb + added(k, detail, dark), image.a);
         }
         // Colour (less luminance) toward its window mean by `share`, where they differ by less
         // than `limit`: blotches even out, edges and real colour detail don't move.
@@ -214,8 +228,8 @@ extension EditRenderer {
             return float4(image.rgb + share * w * d, image.a);
         }
         // image + k × (luminance − its blur).
-        [[stitchable]] float4 dtPlain(coreimage::sample_t image, coreimage::sample_t px, coreimage::sample_t blur, float k) {
-            return float4(image.rgb + k * (luma(px.rgb) - luma(blur.rgb)), image.a);
+        [[stitchable]] float4 dtPlain(coreimage::sample_t image, coreimage::sample_t px, coreimage::sample_t blur, float k, float dark) {
+            return float4(image.rgb + added(k, luma(px.rgb) - luma(blur.rgb), dark), image.a);
         }
         """
     }
