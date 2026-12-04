@@ -61,7 +61,8 @@ finished when it closes. Platform-neutral: pictures are `CGImage`, and it uses n
 AppKit.
 
 It owns:
-- the edit: `settings`, `fresh`, `autoBaseline`, the undo and redo stacks, `replaceEdit`;
+- the edit: `settings`, `fresh`, `autoBaseline`, the undo and redo stacks (used by the Mac only),
+  `replaceEdit`;
 - the rules: resets, crop aspect, Auto, masks;
 - the photo's `PhotoEngine` (handed in, so the Mac's `PhotoEngines` cache still owns memory);
 - the render loop, the zoomed-in render and the Stock thumbnails;
@@ -86,7 +87,8 @@ It publishes:
 - the picture, the zoomed-in area, the scopes' traces and the Stock thumbnails, each in a
   small object of its own so a render only redraws what watches it (as `MacEditorPicture` and
   `MacScopeTraces` do now);
-- `masks`, Auto's stage and report, `conflict`, and the message.
+- `masks`, Auto's stage and report, `conflict`, and the message (worded in the session for
+  both apps).
 
 Platform differences enter as plain values or closures:
 - a `log` closure;
@@ -193,6 +195,7 @@ each (491 tests at 9cb3fa1, one intermittent: `ZoomedRenderTests`), and build bo
 - `EditorModel` wraps one `EditSession`. It keeps:
   - the Photos target and `save()` / `revertInPhotos()`;
   - `Haptics`, through `onEvent`;
+  - Undo Changes (no undo and redo stack);
   - `UIImage` wrapping for its views;
   - the floating Auto capsule and the tool bar.
 - Its copies of steps 1–4 go.
@@ -208,13 +211,24 @@ each (491 tests at 9cb3fa1, one intermittent: `ZoomedRenderTests`), and build bo
   - a conflict from the Mac;
   - editing a Photos photo and saving it to Photos.
 
+## Decisions (owner, Dec 4)
+
+- **The session lives in the kit** (`Packages/FujiDropKit/Sources/FujiDropKit/Editor/`),
+  tested with `swift test`.
+- **Messages are shared:** the session words them once for both apps.
+- **No undo or redo on the iPhone:** it keeps Undo Changes as today. The session's undo and
+  redo stacks are used by the Mac only, and the iPhone keeps no undo history.
+
 ## Open questions (for the owner)
 
-- **iPhone undo:** the session has undo and redo. Does the iPhone show them (shake, or
-  buttons), or keep only Undo Changes as today?
-- **Messages:** do they live in the session (one wording for both apps), or does each app
-  word its own from events? The notes for old recipes already differ slightly by app.
-- **Undo history across photos:** keep it for each variant while Keepers runs (the Mac
-  today), or drop it when you leave a photo?
-- **Where it lives:** the kit (testable with `swift test`, next to `LibrarySession`), or
-  `Apps/Shared` (no kit API to keep stable)? This plan assumes the kit, for the tests.
+- **Undo history across photos on the Mac:** today it's kept per variant until Keepers quits,
+  never on disk. Is that what you want? If so, should a variant's history be dropped when a
+  newer edit arrives from another device, or when you choose Use Theirs? Without that, ⌘Z
+  can step back past the other device's edit.
+- **Shared messages that differ by device:** the dropper's messages say "Tap" on the iPhone
+  and "Click" on the Mac.
+- **Fix the iPhone's Library preview on leaving:** the iPhone stores whatever picture is on
+  screen when the editor closes. With the Crop tool or Show Mask open, that picture is
+  uncropped or tinted, and it isn't downscaled. The session stores the last plain picture of
+  the edit at the Library's preview size, as the Mac does. That changes the iPhone's
+  behaviour, as a fix.
