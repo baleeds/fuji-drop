@@ -56,7 +56,7 @@ struct KeeperViewer: View {
         .onKeyPress(.escape) { model.closeViewer(); return .handled }
         .onKeyPress(characters: .init(charactersIn: "e"), phases: .down) { press in
             guard press.modifiers.isEmpty else { return .ignored }
-            model.editing = true
+            model.edit(keeper.id)
             return .handled
         }
         .toolbar {
@@ -64,7 +64,6 @@ struct KeeperViewer: View {
                 Button("Back", systemImage: "chevron.backward") { model.closeViewer() }
                     .help("Back to the Library (Esc)")
             }
-
         }
         .alert("Rename Variant", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $newName)

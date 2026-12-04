@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import os
 import CoreImage
 import FujiDropKit
 import SwiftUI
@@ -24,6 +25,18 @@ final class MacEditorModel: ObservableObject {
     enum Tool: String, CaseIterable, Identifiable {
         case stock = "Stock", light = "Light", color = "Color", masks = "Masks", detail = "Detail", crop = "Crop"
         var id: String { rawValue }
+
+        /// The edit values this tool sets.
+        var part: EditSettings.Part {
+            switch self {
+            case .stock: return .stock
+            case .light: return .light
+            case .color: return .color
+            case .masks: return .masks
+            case .detail: return .detail
+            case .crop: return .geometry
+            }
+        }
 
         var systemImage: String {
             switch self {
@@ -88,9 +101,10 @@ final class MacEditorModel: ObservableObject {
     @Published var settings = EditSettings() {
         didSet {
             guard settings != oldValue else { return }
-            if !dragging, !applyingHistory { commit() }
+            if !dragging, replacing == nil { commit() }
             pictureChanged()
-            scheduleAutosave()
+            // Mid-drag only marked: the save is scheduled when it ends (`setDragging`).
+            if dragging { unsaved = true } else { scheduleAutosave() }
         }
     }
     /// What Auto set when it last ran on this variant (`Variant.auto`); nil if it never ran or
@@ -99,9 +113,9 @@ final class MacEditorModel: ObservableObject {
         didSet { if autoBaseline != oldValue { scheduleAutosave() } }
     }
 
-    @Published private(set) var preview: CGImage?
-    /// The visible area at full resolution, over the preview (normalized rect).
-    @Published private(set) var detail: (image: CGImage, rect: CGRect)?
+    /// The picture: its own object, watched only by the canvas, so a new render doesn't redraw
+    /// the panel.
+    let picture = MacEditorPicture()
     let scopes = MacScopeTraces()
     /// The scopes shown above the panel, each turned on or off there; remembered on this Mac.
     /// None shown: none are measured.
@@ -109,7 +123,10 @@ final class MacEditorModel: ObservableObject {
         didSet {
             guard shownScopes != oldValue else { return }
             UserDefaults.standard.set(shownScopes.map(\.rawValue), forKey: Self.scopesKey)
-            if shownScopes.isEmpty != oldValue.isEmpty { requestRender(); scheduleDetail() }
+            guard shownScopes.isEmpty != oldValue.isEmpty else { return }
+            if shownScopes.isEmpty { scopes.clear() }
+            requestRender()
+            scheduleDetail()
         }
     }
     var showScopes: Bool { !shownScopes.isEmpty }
@@ -149,7 +166,7 @@ final class MacEditorModel: ObservableObject {
                 pickingNeutral = false
                 tool = .crop
             }
-            detail = nil
+            picture.clearDetail()
             requestRender()
             scheduleDetail()
         }
@@ -176,8 +193,9 @@ final class MacEditorModel: ObservableObject {
     }
     @Published var mixerColor = MixerColor.red
 
-    @Published private(set) var autoRunning = false
+    /// What Auto is doing now; nil when it isn't running.
     @Published private(set) var autoStage: String?
+    var autoRunning: Bool { autoStage != nil }
     @Published private(set) var autoReport: AutoReport?
 
     @Published private(set) var stockThumbnails: [String: CGImage] = [:]
@@ -191,14 +209,14 @@ final class MacEditorModel: ObservableObject {
     @Published private(set) var readOnly = false
 
     /// Undo and redo for the photo open: a stack of edits, kept per variant while Keepers runs.
-    @Published private(set) var canUndo = false
-    @Published private(set) var canRedo = false
+    var canUndo: Bool { !undoStack.isEmpty || (phase == .ready && current != committed) }
+    var canRedo: Bool { !redoStack.isEmpty }
 
     private(set) var source: EditRenderer.Source?
     private var engine: PhotoEngine?
     /// The photo open and its neighbours, within about 2 GB.
     private let engines = PhotoEngines(memoryBudget: 2 << 30)
-    /// A new edit of this photo: what Reset goes back to and the section dots compare with.
+    /// A new edit of this photo: what Reset goes back to and the tabs' dots compare with.
     private(set) var fresh = EditSettings()
     private var analysis: EditAnalysis?
     /// The last exact picture of the edit as it is (no tint, not Before, not cropping): what's
@@ -206,7 +224,7 @@ final class MacEditorModel: ObservableObject {
     private var lastExact: (image: CGImage, settings: EditSettings)?
     /// Bumped on each photo opened: work for an earlier one stops.
     private var generation = 0
-    private var log = Logger.editor
+    private static let log = Logger(subsystem: "FujiDrop", category: "editor")
 
     init(session: LibrarySession) {
         self.session = session
@@ -233,8 +251,11 @@ final class MacEditorModel: ObservableObject {
         Task {
             do {
                 let found = if let wanted { await library.variant(wanted, of: key) } else { await library.mainVariant(of: key) }
-                guard let variant = found, !variant.deleted else { throw EditorError.notInLibrary }
                 guard generation == self.generation else { return }
+                guard let variant = found, !variant.deleted else {
+                    phase = .failed("This photo isn't in the Keepers Library any more.")
+                    return
+                }
                 photo = VariantRef(key: key, id: variant.id)
                 variantName = variant.name
                 name = await library.item(key)?.original.fileName ?? key
@@ -245,13 +266,7 @@ final class MacEditorModel: ObservableObject {
                 let opened = try await Background.editorRAW { () -> Result<(PhotoEngine, EditSettings, [String]), Error> in
                     Result {
                         _ = StockLibrary.all
-                        var notes: [String] = []
-                        let engine = try engines.engine(for: raw, baseExposure: {
-                            Self.start(variant, source: $0, notes: &notes).baseExposure
-                        }, previewLongEdge: edge)
-                        var n: [String] = []
-                        let start = Self.start(variant, source: engine.source, notes: &n)
-                        return (engine, start, n)
+                        return try Self.engine(for: variant, raw: raw, in: engines, previewLongEdge: edge)
                     }
                 }.get()
                 guard generation == self.generation else { return }
@@ -263,16 +278,12 @@ final class MacEditorModel: ObservableObject {
                 readOnly = variant.isReadOnly
                 var said = notes
                 if readOnly { said.append("Edited in a newer Keepers: you can look, but changes here aren't saved.") }
-                loading = true
-                autoBaseline = variant.auto
-                settings = start
-                loading = false
+                replaceEdit(Snapshot(settings: start, auto: variant.auto), saves: false)
                 restoreHistory()
-                syncAspect()
                 watchOtherDevices(key: key)
                 phase = .ready
                 if !said.isEmpty { say(said.joined(separator: " ")) }
-                if start.needsMasks || tool == .masks { findMasks() }
+                if tool == .masks { findMasks() }
                 requestRender()
             } catch {
                 guard generation == self.generation else { return }
@@ -282,22 +293,29 @@ final class MacEditorModel: ObservableObject {
         }
     }
 
-    /// The settings a variant opens with on `source`, with notes for edits made long ago.
-    nonisolated static func start(_ variant: Variant, source: EditRenderer.Source, notes: inout [String]) -> EditSettings {
+    /// The settings a variant opens with on `source` (`EditSettings.prepareForEditing`), with a
+    /// note for each change made to an edit from long ago.
+    nonisolated static func start(_ variant: Variant, source: EditRenderer.Source) -> (EditSettings, [String]) {
         var start = variant.isUnedited ? .unedited(source) : variant.settings
-        if start.needsBaseExposure {
-            start.baseExposure = source.filmBaseExposure
-            start.needsBaseExposure = false
-            notes.append("Made before film stocks: it opens on Neutral, and Highlights, Shadows, Whites, Blacks and looks start again.")
+        let notes = start.prepareForEditing(on: source).map { change in
+            switch change {
+            case .beforeFilmStocks:
+                return "Made before film stocks: it opens on Neutral, and Highlights, Shadows, Whites, Blacks and looks start again."
+            case .madeOnStack:
+                return "This edit was made on a burst stack: white balance and noise start again from the single photo."
+            }
         }
-        if start.madeOnStack {
-            start.temperature = nil
-            start.tint = nil
-            start.noise = source.tunedNoise
-            start.madeOnStack = false
-            notes.append("This edit was made on a burst stack: white balance and noise start again from the single photo.")
-        }
-        return start
+        return (start, notes)
+    }
+
+    /// The engine for a variant's RAW (loaded ahead, or loaded now: blocking), and the settings
+    /// it opens with.
+    nonisolated private static func engine(for variant: Variant, raw: URL, in engines: PhotoEngines,
+                                           previewLongEdge: Double) throws -> (PhotoEngine, EditSettings, [String]) {
+        let engine = try engines.engine(for: raw, baseExposure: { start(variant, source: $0).0.baseExposure },
+                                        previewLongEdge: previewLongEdge)
+        let (settings, notes) = start(variant, source: engine.source)
+        return (engine, settings, notes)
     }
 
     private func resetPhotoState() {
@@ -307,13 +325,11 @@ final class MacEditorModel: ObservableObject {
         remoteWatch = nil
         engine = nil
         source = nil
-        preview = nil
-        detail = nil
+        picture.clear()
         lastExact = nil
         analysis = nil
         masks = .unknown
         masksTask = nil
-        autoRunning = false
         autoStage = nil
         autoReport = nil
         autoUndo = nil
@@ -329,10 +345,9 @@ final class MacEditorModel: ObservableObject {
         message = nil
         variantName = nil
         downloadProgress = nil
-        scopes.set(vector: nil, waveform: nil, histogram: nil)
+        scopes.clear()
         undoStack = []
         redoStack = []
-        updateUndoState()
     }
 
     /// Leaving the photo (another opened, or the editor closed): the change still waiting is
@@ -343,15 +358,15 @@ final class MacEditorModel: ObservableObject {
         autosaveTask?.cancel()
         guard !readOnly, conflict == nil, let library = session.library else { return }
         let edited = unsaved || settings != openedSettings
-        let s = settings, auto = autoBaseline, write = unsaved
+        let edit = current, needsWrite = unsaved
         unsaved = false
-        let picture = lastExact?.settings == s ? lastExact?.image : nil
+        let shown = lastExact?.settings == edit.settings ? lastExact?.image : nil
         let session = self.session
         Task {
-            if write { _ = try? await library.updateVariant(photo.id, of: photo.key, settings: s, auto: .some(auto)) }
+            if needsWrite { _ = await write(edit, to: photo, in: library) }
             guard edited else { return }
-            if let picture, let data = await Background.editor({ Self.previewData(picture) }) {
-                try? await library.storePreview(data, for: photo, version: LibraryCoding.hash(s))
+            if let shown, let data = await Background.editor({ Self.previewData(shown) }) {
+                try? await library.storePreview(data, for: photo, version: LibraryCoding.hash(edit.settings))
             }
             session.changed()
         }
@@ -414,7 +429,9 @@ final class MacEditorModel: ObservableObject {
     private var redoStack: [Snapshot] = []
     /// The edit as of the last undo step.
     private var committed = Snapshot(settings: EditSettings(), auto: nil)
-    private var applyingHistory = false
+    /// The whole edit is being replaced at once (`replaceEdit`): not an undo step of its own.
+    private enum Replacing { case saved, unsaved }
+    private var replacing: Replacing?
     /// Each variant's undo and redo while Keepers runs, so going back to a photo keeps them.
     private var histories: [VariantRef: (undo: [Snapshot], redo: [Snapshot])] = [:]
 
@@ -422,41 +439,36 @@ final class MacEditorModel: ObservableObject {
 
     /// Makes the edit as it is now an undo step (after a click, a drag's end, Auto).
     private func commit() {
-        guard !loading, phase == .ready, current != committed else { return }
+        guard phase == .ready, current != committed else { return }
         undoStack.append(committed)
         if undoStack.count > 200 { undoStack.removeFirst() }
         redoStack = []
         committed = current
-        updateUndoState()
     }
 
     func undo() {
         commit()
         guard let previous = undoStack.popLast() else { return }
         redoStack.append(current)
-        apply(previous)
+        replaceEdit(previous, saves: true)
     }
 
     func redo() {
         guard let next = redoStack.popLast() else { return }
         undoStack.append(current)
-        apply(next)
+        replaceEdit(next, saves: true)
     }
 
-    private func apply(_ s: Snapshot) {
-        applyingHistory = true
+    /// Replaces the whole edit at once (opening, undo and redo, another device's): one change,
+    /// not an undo step, saved if `saves`.
+    private func replaceEdit(_ s: Snapshot, saves: Bool) {
+        replacing = saves ? .saved : .unsaved
         autoBaseline = s.auto
         settings = s.settings
-        applyingHistory = false
+        replacing = nil
         committed = s
         syncAspect()
         if s.settings.needsMasks { findMasks() }
-        updateUndoState()
-    }
-
-    private func updateUndoState() {
-        canUndo = !undoStack.isEmpty || (phase == .ready && current != committed)
-        canRedo = !redoStack.isEmpty
     }
 
     private func saveHistory() {
@@ -471,7 +483,6 @@ final class MacEditorModel: ObservableObject {
         let h = photo.flatMap { histories[$0] }
         undoStack = h?.undo ?? []
         redoStack = h?.redo ?? []
-        updateUndoState()
     }
 
     /// The settings the photo opened with (for whether leaving stores a new preview).
@@ -484,6 +495,7 @@ final class MacEditorModel: ObservableObject {
         activeControl = control
         guard control == nil else { return }
         commit()
+        if unsaved { scheduleAutosave() }
         requestRender()
         scheduleDetail(settle: .zero)
         scheduleThumbnails()
@@ -501,7 +513,7 @@ final class MacEditorModel: ObservableObject {
         switch tool {
         case .color: return ColorPage.allCases.contains { isAdjusted($0) }
         case .masks: return MaskTarget.allCases.contains { isAdjusted($0) }
-        default: return resetting(tool, settings) != settings
+        default: return settings.differs(in: tool.part, from: fresh)
         }
     }
 
@@ -544,22 +556,16 @@ final class MacEditorModel: ObservableObject {
     private func resetting(_ tool: Tool, _ s: EditSettings) -> EditSettings {
         var s = s
         switch tool {
-        case .stock:
-            s.copy(.stock, from: fresh)
-        case .light:
-            s.copy(.light, from: fresh)
         case .color:
             return resetting(colorPage, s)
-        case .detail:
-            s.copy(.detail, from: fresh)
         case .masks:
             for region in maskTarget.regions { s[region] = fresh[region] }
             if maskTarget == .people {
                 (s.faceSkin, s.faceEyes, s.faceTeeth, s.faceLips, s.faceHair) =
                     (fresh.faceSkin, fresh.faceEyes, fresh.faceTeeth, fresh.faceLips, fresh.faceHair)
             }
-        case .crop:
-            s.copy(.geometry, from: fresh)
+        default:
+            s.copy(tool.part, from: fresh)
         }
         return s
     }
@@ -602,7 +608,6 @@ final class MacEditorModel: ObservableObject {
             return
         }
         guard !autoRunning, phase == .ready, let source, let reading = engine?.reading else { return }
-        autoRunning = true
         let before = settings, generation = self.generation
         let finding = masksFound()
         autoStage = "Starting"
@@ -623,7 +628,6 @@ final class MacEditorModel: ObservableObject {
             let found = await finding?.value
             let result = await Background.editor { solved.map { r in found.map { r.withRegions($0, progress: progress) } ?? r } }
             guard generation == self.generation else { return }
-            autoRunning = false
             autoStage = nil
             let seconds = Date().timeIntervalSince(t0)
             switch result {
@@ -644,10 +648,10 @@ final class MacEditorModel: ObservableObject {
                 autoUndo = (before, result.settings, autoBaseline)
                 autoBaseline = result.settings
                 settings = result.settings
-                log.notice("Auto on \(self.name, privacy: .public) in \(seconds, format: .fixed(precision: 2)) s")
+                Self.log.notice("Auto on \(self.name, privacy: .public) in \(seconds, format: .fixed(precision: 2)) s")
             case .failure(let error):
                 say("Auto didn't work on this photo.", error: true)
-                log.error("Auto failed on \(self.name, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                Self.log.error("Auto failed on \(self.name, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
         }
     }
@@ -714,12 +718,9 @@ final class MacEditorModel: ObservableObject {
     func setAspect(_ a: CropAspect) {
         aspect = a
         cropping = true
-        guard let source else { return }
-        let size = settings.orientedSize(source.size)
-        guard let ratio = cropRatio(a, imageSize: size) else { return }
-        let n = ratio * Double(size.height / size.width)
-        let (w, h) = n >= 1 ? (1.0, 1 / n) : (n, 1.0)
-        settings.shownCrop = EditSettings.Crop(x: (1 - w) / 2, y: (1 - h) / 2, width: w, height: h)
+        guard let source,
+              let crop = a.centredCrop(imageSize: settings.orientedSize(source.size), portrait: cropPortrait) else { return }
+        settings.shownCrop = crop
     }
 
     func swapCropOrientation() {
@@ -736,34 +737,12 @@ final class MacEditorModel: ObservableObject {
 
     private func syncAspect() {
         guard let source else { return }
-        let shown = settings.orientedSize(source.size)
-        cropPortrait = shown.height > shown.width
-        aspect = Self.aspect(of: settings.shownCrop, imageSize: shown, portrait: &cropPortrait)
-    }
-
-    private static func aspect(of crop: EditSettings.Crop, imageSize: CGSize, portrait: inout Bool) -> CropAspect {
-        guard imageSize.width > 0, imageSize.height > 0, crop.width > 0, crop.height > 0 else { return .original }
-        let ratio = crop.width * imageSize.width / (crop.height * imageSize.height)
-        func near(_ a: Double, _ b: Double) -> Bool { abs(a / b - 1) < 0.01 }
-        if near(ratio, imageSize.width / imageSize.height) { return .original }
-        for a in CropAspect.allCases {
-            guard let r = a.ratio else { continue }
-            if near(ratio, r) { portrait = false; return a }
-            if near(ratio, 1 / r) { portrait = true; return a }
-        }
-        return .free
-    }
-
-    private func cropRatio(_ a: CropAspect, imageSize: CGSize) -> Double? {
-        if a == .original { return Double(imageSize.width / imageSize.height) }
-        guard let r = a.ratio else { return nil }
-        return cropPortrait ? 1 / r : r
+        (aspect, cropPortrait) = CropAspect.matching(settings.shownCrop, imageSize: settings.orientedSize(source.size))
     }
 
     /// Normalized width / height the crop frame keeps, nil for free.
     func cropAspect(imageSize: CGSize) -> Double? {
-        guard imageSize.height > 0, let r = cropRatio(aspect, imageSize: imageSize) else { return nil }
-        return r * Double(imageSize.height / imageSize.width)
+        aspect.frameAspect(imageSize: imageSize, portrait: cropPortrait)
     }
 
     // MARK: Masks
@@ -800,7 +779,7 @@ final class MacEditorModel: ObservableObject {
 
     private func overlayChanged() {
         requestRender()
-        if overlay == nil, detail == nil { scheduleDetail() }
+        if overlay == nil, picture.detail == nil { scheduleDetail() }
     }
 
     var hasFaces: Bool { !(masks.masks?.faces?.faces.isEmpty ?? true) }
@@ -855,11 +834,12 @@ final class MacEditorModel: ObservableObject {
 
     private func pictureChanged() {
         detailTask?.cancel()
-        detail = nil
+        picture.clearDetail()
         requestRender()
-        scheduleDetail(settle: dragging ? .milliseconds(250) : .zero)
+        // Mid-drag there's no zoomed render: the drag's end schedules one (`setDragging`).
+        guard !dragging else { return }
+        scheduleDetail(settle: .zero)
         scheduleThumbnails()
-        updateUndoState()
     }
 
     private func requestRender() {
@@ -870,6 +850,10 @@ final class MacEditorModel: ObservableObject {
     private lazy var renderLoop = RenderLoop<(PhotoEngine.RenderResult?, PhotoEngine.RenderRequest, Int)>(
         makeJob: { [weak self] in self?.renderJob() },
         deliver: { [weak self] in self?.rendered($0.0, request: $0.1, generation: $0.2) })
+
+    /// The picture is the edit as it is: not Before, not uncropped for cropping, no mask tint.
+    /// Only then is a zoomed render drawn over it, or the picture kept as the Library's preview.
+    private var showsEditAsIs: Bool { !cropping && !showingOriginal && overlay == nil }
 
     /// What the picture shows now: the edit, or Before; uncropped while cropping.
     private var shownSettings: EditSettings {
@@ -895,9 +879,9 @@ final class MacEditorModel: ObservableObject {
     private func rendered(_ result: PhotoEngine.RenderResult?, request: PhotoEngine.RenderRequest, generation: Int) {
         guard generation == self.generation, let result else { return }
         analysis = result.analysis
-        if preview !== result.image { preview = result.image }
-        scopes.set(vector: result.vectorTrace, waveform: result.waveformTrace, histogram: result.histogram)
-        if request.quality == .exact, request.overlay == nil, request.settings == settings, !cropping, !showingOriginal {
+        picture.show(result.image)
+        if request.scopes { scopes.set(result.vectorTrace, result.waveformTrace, result.histogram) }
+        if request.quality == .exact, request.settings == settings, showsEditAsIs {
             lastExact = (result.image, settings)
         }
         if detailWaiting, Self.analysisFits(result.analysis, settings) {
@@ -911,7 +895,7 @@ final class MacEditorModel: ObservableObject {
     // MARK: Zoomed in
 
     private var detailTask: Task<Void, Never>?
-    private var detailGeneration = 0
+    /// The zoomed render wanted now, readable from the render queue.
     private let latestDetail = LatestGeneration()
     private var detailWaiting = false
 
@@ -920,15 +904,14 @@ final class MacEditorModel: ObservableObject {
         detailTask?.cancel()
         detailWaiting = false
         let wantsDetail = visible.width < 0.9 || visible.height < 0.9
-        guard wantsDetail, !cropping, !showingOriginal, overlay == nil, let engine else { return }
-        detailGeneration += 1
-        latestDetail.set(detailGeneration)
-        let generation = detailGeneration
+        guard wantsDetail, showsEditAsIs, let engine else { return }
+        let generation = latestDetail.get() + 1
+        latestDetail.set(generation)
         let region = visible, s = settings
         let longEdge = Double(max(viewPixels.width, viewPixels.height))
         detailTask = Task { [weak self] in
             if settle > .zero { try? await Task.sleep(for: settle) }
-            guard let self, !Task.isCancelled, !self.dragging, generation == self.detailGeneration else { return }
+            guard let self, !Task.isCancelled, !self.dragging, generation == self.latestDetail.get() else { return }
             let analysis = self.analysis, masks = self.masks.masks, scopes = self.showScopes
             let masksFinding = if case .finding = self.masks { true } else { false }
             guard Self.analysisFits(analysis, s), !(masksFinding && s.needsMasks) else {
@@ -940,10 +923,10 @@ final class MacEditorModel: ObservableObject {
                 engine.renderDetail(settings: s, region: region, longEdge: longEdge, analysis: analysis, masks: masks,
                                     scopes: scopes, isCurrent: { latest.get() == generation })
             }
-            guard !Task.isCancelled, generation == self.detailGeneration, self.engine === engine, let rendered else { return }
-            self.detail = (rendered.image, rendered.rect)
-            if region == self.visible, rendered.vectorTrace != nil || rendered.waveformTrace != nil {
-                self.scopes.set(vector: rendered.vectorTrace, waveform: rendered.waveformTrace, histogram: rendered.histogram)
+            guard !Task.isCancelled, generation == latest.get(), self.engine === engine, let rendered else { return }
+            self.picture.detail = (rendered.image, rendered.rect)
+            if region == self.visible, scopes {
+                self.scopes.set(rendered.vectorTrace, rendered.waveformTrace, rendered.histogram)
             }
         }
     }
@@ -959,27 +942,27 @@ final class MacEditorModel: ObservableObject {
     private var preloading: Task<Void, Never>?
     private var preloadedFor: VariantRef?
 
-    /// Once the photo open has rendered: the photos either side are made ready (original
-    /// downloaded, decoded and rendered, masks, faces and Auto's scene measured), one at a time,
-    /// giving way to the editor's renders.
+    /// Once the photo open has rendered: the photos either side are made ready, giving way to the
+    /// editor's renders. Their originals download together; then each is decoded and rendered,
+    /// and its masks, faces and Auto's scene measured, one at a time, the next photo first.
     private func preloadNeighbours() {
         guard let photo, preloadedFor != photo, let library = session.library else { return }
         preloadedFor = photo
         preloading?.cancel()
         let keys = neighbours(), engines = self.engines, edge = previewLongEdge, session = self.session
         preloading = Task {
-            for key in keys {
-                guard !Task.isCancelled else { return }
-                guard let variant = await library.mainVariant(of: key), !variant.deleted,
-                      let raw = try? await session.originalFile(for: key, asked: false)
-                else { continue }
-                guard !Task.isCancelled else { return }
+            let downloads = keys.map { key in
+                Task { () -> (Variant, URL)? in
+                    guard let variant = await library.mainVariant(of: key), !variant.deleted,
+                          let raw = try? await session.originalFile(for: key, asked: false) else { return nil }
+                    return (variant, raw)
+                }
+            }
+            for download in downloads {
+                guard !Task.isCancelled, let (variant, raw) = await download.value else { continue }
                 await Background.prime {
-                    var notes: [String] = []
-                    guard let engine = try? engines.engine(for: raw, baseExposure: {
-                        Self.start(variant, source: $0, notes: &notes).baseExposure
-                    }, previewLongEdge: edge) else { return }
-                    let start = Self.start(variant, source: engine.source, notes: &notes)
+                    guard let (engine, start, _) = try? Self.engine(for: variant, raw: raw, in: engines, previewLongEdge: edge)
+                    else { return }
                     engine.preload(settings: start, prime: [.analysis, .faces, .people, .subject, .scene, .masks, .autoScene])
                 }
                 engines.trim()
@@ -989,12 +972,11 @@ final class MacEditorModel: ObservableObject {
 
     // MARK: Autosave
 
-    private var loading = false
     private var unsaved = false
     private var autosaveTask: Task<Void, Never>?
 
     private func scheduleAutosave() {
-        guard !readOnly, !loading, phase == .ready, conflict == nil else { return }
+        guard !readOnly, replacing != .unsaved, phase == .ready, conflict == nil else { return }
         unsaved = true
         autosaveTask?.cancel()
         autosaveTask = Task { [weak self] in
@@ -1007,11 +989,17 @@ final class MacEditorModel: ObservableObject {
     private func writeVariant() async {
         guard unsaved, conflict == nil, let photo, let library = session.library else { return }
         unsaved = false
+        if await !write(current, to: photo, in: library) { unsaved = true }
+    }
+
+    /// Writes an edit to its variant (autosave, and leaving the photo). False if it couldn't.
+    private func write(_ edit: Snapshot, to photo: VariantRef, in library: KeepersLibrary) async -> Bool {
         do {
-            try await library.updateVariant(photo.id, of: photo.key, settings: settings, auto: .some(autoBaseline))
+            try await library.updateVariant(photo.id, of: photo.key, settings: edit.settings, auto: .some(edit.auto))
+            return true
         } catch {
-            unsaved = true
             say("Couldn't save the edit: \(error.localizedDescription)", error: true)
+            return false
         }
     }
 
@@ -1068,14 +1056,8 @@ final class MacEditorModel: ObservableObject {
         guard case .changed(_, let theirs, let theirsAuto) = conflict else { return }
         conflict = nil
         unsaved = false
-        loading = true
-        autoBaseline = theirsAuto
-        settings = theirs
-        loading = false
-        committed = current
+        replaceEdit(Snapshot(settings: theirs, auto: theirsAuto), saves: false)
         openedSettings = theirs
-        syncAspect()
-        if theirs.needsMasks { findMasks() }
     }
 
     func keepMine() {
@@ -1103,20 +1085,24 @@ final class MacEditorModel: ObservableObject {
     }
 }
 
-enum EditorError: LocalizedError {
-    case notInLibrary
-    var errorDescription: String? { "This photo isn't in the Keepers Library any more." }
+/// The picture and its sharp zoomed-in area, watched only by the canvas (they change with
+/// every render).
+@MainActor
+final class MacEditorPicture: ObservableObject {
+    @Published private(set) var preview: CGImage?
+    /// The visible area at full resolution, over the preview (normalized rect).
+    @Published var detail: (image: CGImage, rect: CGRect)?
+
+    func show(_ image: CGImage) { if preview !== image { preview = image } }
+    func clearDetail() { if detail != nil { detail = nil } }
+    func clear() { preview = nil; clearDetail() }
 }
 
 /// The scopes' latest traces, watched only by the scopes (they change on every pan step).
 @MainActor
 final class MacScopeTraces: ObservableObject {
     @Published private(set) var current: (vector: CGImage?, waveform: CGImage?, histogram: Scopes.Histogram?) = (nil, nil, nil)
-    func set(vector: CGImage?, waveform: CGImage?, histogram: Scopes.Histogram?) { current = (vector, waveform, histogram) }
-}
 
-import os
-
-extension Logger {
-    static let editor = Logger(subsystem: "FujiDrop", category: "editor")
+    func set(_ vector: CGImage?, _ waveform: CGImage?, _ histogram: Scopes.Histogram?) { current = (vector, waveform, histogram) }
+    func clear() { if current.vector != nil || current.waveform != nil || current.histogram != nil { current = (nil, nil, nil) } }
 }

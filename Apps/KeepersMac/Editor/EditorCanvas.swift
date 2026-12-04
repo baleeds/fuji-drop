@@ -3,10 +3,11 @@ import SwiftUI
 
 /// The photo in the editor. Fitted to the view; a click zooms to 100 % round the point clicked
 /// (another click fits it again), and a drag pans while zoomed. Zoomed in, the visible area is
-/// drawn from the full RAW over the preview once it's still. With Crop & Straighten open, the
-/// whole picture shows under the crop frame; with the dropper armed, a click sets white balance.
+/// drawn from the full RAW over the preview once it's still. In crop mode the whole picture
+/// shows under the crop frame; with the dropper armed, a click sets white balance.
 struct EditorCanvas: View {
     @ObservedObject var model: MacEditorModel
+    @ObservedObject var picture: MacEditorPicture
     /// The Library's preview of the variant, shown until the editor's first picture.
     let placeholder: LibraryListing.VariantEntry?
     @Environment(\.displayScale) private var displayScale
@@ -22,7 +23,7 @@ struct EditorCanvas: View {
         GeometryReader { geo in
             let size = geo.size
             ZStack {
-                if let image = model.preview {
+                if let image = picture.preview {
                     picture(image, in: size)
                 } else {
                     PreviewImage(entry: placeholder, pixels: 1920, contentMode: .fit)
@@ -54,7 +55,7 @@ struct EditorCanvas: View {
                 .resizable()
                 .interpolation(.high)
                 .frame(width: shown.width, height: shown.height)
-            if let detail = model.detail {
+            if let detail = picture.detail {
                 Image(decorative: detail.image, scale: 1)
                     .resizable()
                     .interpolation(.high)

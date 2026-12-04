@@ -948,26 +948,15 @@ private struct WhiteBalanceControls: View {
                 .disabled(model.settings.temperature == nil && model.settings.tint == nil)
             }
             EditSlider("Temperature", value: Binding(
-                get: { Self.position(model.settings.temperature ?? source.asShotTemperature, in: source) },
-                set: { model.settings.temperature = abs($0) < 0.005 ? nil : Self.kelvin($0, in: source) }),
-                       model: model, display: { Self.kelvinLabel(Self.kelvin($0, in: source)) })
+                get: { source.temperatureSlider(model.settings.temperature ?? source.asShotTemperature) },
+                set: { model.settings.temperature = abs($0) < 0.005 ? nil : source.temperature(atSlider: $0) }),
+                       model: model, display: { EditRenderer.Source.kelvinLabel(source.temperature(atSlider: $0)) })
             EditSlider("Tint", value: Binding(
-                get: { ((model.settings.tint ?? source.asShotTint) - source.asShotTint) / 100 },
-                set: { model.settings.tint = abs($0) < 0.005 ? nil : source.asShotTint + $0 * 100 }),
+                get: { source.tintSlider(model.settings.tint ?? source.asShotTint) },
+                set: { model.settings.tint = abs($0) < 0.005 ? nil : source.tint(atSlider: $0) }),
                        model: model, display: { String(format: "%+.0f", $0 * 100) })
         }
     }
-
-    /// Slider −1…1 ↔ kelvin: ±150 mired around as shot (warmer to the right).
-    static func kelvin(_ position: Double, in source: EditRenderer.Source) -> Double {
-        source.kelvin(miredOffset: position * 150)
-    }
-
-    static func position(_ kelvin: Double, in source: EditRenderer.Source) -> Double {
-        min(max(source.miredOffset(of: kelvin) / 150, -1), 1)
-    }
-
-    static func kelvinLabel(_ k: Double) -> String { "\(Int((k / 50).rounded()) * 50) K" }
 }
 
 /// A group title in a tool panel: small caps-style, dimmer and spaced well above the sliders so

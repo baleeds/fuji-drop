@@ -26,7 +26,7 @@ final class MacLibraryModel: ObservableObject {
         }
     }
 
-    @Published private(set) var listing = LibraryListing() { didSet { refreshShown() } }
+    @Published private(set) var listing = LibraryListing() { didSet { refreshShown(); indexDays() } }
     @Published private(set) var months: [Month] = []
     @Published private(set) var loaded = false
     /// What the sidebar picked; change it with `choose(_:)`.
@@ -184,22 +184,38 @@ final class MacLibraryModel: ObservableObject {
     /// What Edit opens from the grid: the first selected keeper.
     var keeperToEdit: String? { open ?? selectedKeepers.first }
 
-    /// The day a keeper belongs to.
-    func day(of key: String) -> LibraryListing.Day? {
-        listing.days.first { $0.moments.contains { $0.contains(key) } }
+    /// Each day's keepers in order (what the editor pages through), and each keeper's place:
+    /// its day (an index in `listing.days`) and its place in that day. Made when the listing
+    /// changes, not looked up on each redraw.
+    private var dayKeepers: [[String]] = []
+    private var dayPlace: [String: (day: Int, index: Int)] = [:]
+
+    private func indexDays() {
+        dayKeepers = listing.days.map { $0.moments.flatMap { $0 } }
+        dayPlace = [:]
+        for (d, keys) in dayKeepers.enumerated() {
+            for (i, key) in keys.enumerated() { dayPlace[key] = (d, i) }
+        }
     }
 
-    /// The keepers of `key`'s day in order: what the editor pages through.
-    func dayKeepers(of key: String) -> [String] {
-        day(of: key)?.moments.flatMap { $0 } ?? []
+    /// The day a keeper belongs to.
+    func day(of key: String) -> LibraryListing.Day? { dayPlace[key].map { listing.days[$0.day] } }
+
+    /// A keeper's place in its day, and how many keepers the day has.
+    func dayPosition(of key: String) -> (index: Int, count: Int)? {
+        dayPlace[key].map { ($0.index, dayKeepers[$0.day].count) }
+    }
+
+    /// The keeper `step` places from `key` within its day, if there is one.
+    func dayNeighbour(of key: String, step: Int) -> String? {
+        guard let place = dayPlace[key] else { return nil }
+        let keys = dayKeepers[place.day]
+        return keys.indices.contains(place.index + step) ? keys[place.index + step] : nil
     }
 
     /// The editor's ← →: the previous or next keeper of the open day.
     func editorPage(_ step: Int) {
-        guard let open else { return }
-        let keys = dayKeepers(of: open)
-        guard let i = keys.firstIndex(of: open), keys.indices.contains(i + step) else { return }
-        openKeeper(keys[i + step])
+        if let open, let next = dayNeighbour(of: open, step: step) { openKeeper(next) }
     }
 
     // MARK: Variants

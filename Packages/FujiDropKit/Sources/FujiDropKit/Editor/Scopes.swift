@@ -26,6 +26,14 @@ public struct Scopes: Sendable {
             let zero = [UInt32](repeating: 0, count: bins)
             return Histogram(red: zero, green: zero, blue: zero, luma: zero)
         }
+
+        /// The most pixels at any one level short of the ends (which hold everything clipped),
+        /// for scaling a plot.
+        public var peak: UInt32 {
+            var m: UInt32 = 0
+            for bins in [red, green, blue, luma] { for i in 1..<255 where bins[i] > m { m = bins[i] } }
+            return m
+        }
     }
 
     public static let vectorSize = 256
@@ -74,16 +82,17 @@ public struct Scopes: Sendable {
         let ww = min(width, 256)
         var vector = [UInt32](repeating: 0, count: n * n)
         var waveform = [UInt32](repeating: 0, count: ww * wh)
-        var histogram = Histogram.empty
+        // Counted into plain local arrays (not through `Histogram`'s properties) on this hot loop.
+        var red = [UInt32](repeating: 0, count: Histogram.bins), green = red, blue = red, luma = red
         let half = Double(n) / 2
         for y in 0..<height {
             for x in 0..<width {
                 let i = (y * width + x) * 4
-                histogram.red[Int(px[i])] &+= 1
-                histogram.green[Int(px[i + 1])] &+= 1
-                histogram.blue[Int(px[i + 2])] &+= 1
+                red[Int(px[i])] &+= 1
+                green[Int(px[i + 1])] &+= 1
+                blue[Int(px[i + 2])] &+= 1
                 let c = Self.ycbcr(Double(px[i]) / 255, Double(px[i + 1]) / 255, Double(px[i + 2]) / 255)
-                histogram.luma[min(255, max(0, Int(c.y * 255 + 0.5)))] &+= 1
+                luma[min(255, max(0, Int(c.y * 255 + 0.5)))] &+= 1
                 let vx = Int(half + c.cb / 0.5 * zoom * half), vy = Int(half - c.cr / 0.5 * zoom * half)
                 if vx >= 0, vx < n, vy >= 0, vy < n { vector[vy * n + vx] &+= 1 }
                 let col = x * ww / width
@@ -91,7 +100,8 @@ public struct Scopes: Sendable {
                 waveform[row * ww + col] &+= 1
             }
         }
-        self.init(vector: vector, waveformWidth: ww, waveform: waveform, zoom: zoom, histogram: histogram)
+        self.init(vector: vector, waveformWidth: ww, waveform: waveform, zoom: zoom,
+                  histogram: Histogram(red: red, green: green, blue: blue, luma: luma))
     }
 
     /// Scopes of a finished edit, downsampled so the long side is at most `maxSide`.

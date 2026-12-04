@@ -21,7 +21,7 @@ struct EditorScreen: View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 ZStack {
-                    EditorCanvas(model: editor, placeholder: shown)
+                    EditorCanvas(model: editor, picture: editor.picture, placeholder: shown)
                     if let conflict = editor.conflict { ConflictBar(model: editor, conflict: conflict) }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -45,9 +45,7 @@ struct EditorScreen: View {
             let library = self.library, editor = self.editor
             editor.neighbours = { [weak library, weak editor] in
                 guard let library, let key = editor?.photo?.key ?? library.open else { return [] }
-                let keys = library.dayKeepers(of: key)
-                guard let i = keys.firstIndex(of: key) else { return [] }
-                return [i + 1, i - 1, i + 2].compactMap { keys.indices.contains($0) ? keys[$0] : nil }
+                return [1, -1, 2].compactMap { library.dayNeighbour(of: key, step: $0) }
             }
             editor.open(keeper.id, variant: library.openVariant)
         }
@@ -55,8 +53,7 @@ struct EditorScreen: View {
             editor.close()
             library.session.editorClosed()
         }
-        .onChange(of: keeper.id) { editor.open(keeper.id, variant: library.openVariant) }
-        .onChange(of: library.openVariant) { editor.open(keeper.id, variant: library.openVariant) }
+        .onChange(of: VariantChoice(key: keeper.id, variant: library.openVariant)) { editor.open(keeper.id, variant: library.openVariant) }
         // A duplicate made here: the viewer follows to it.
         .onChange(of: editor.photo) { if let p = editor.photo, p.key == keeper.id, library.openVariant != p.id { library.openVariant = p.id } }
         .onKeyPress(.leftArrow) { library.editorPage(-1); return .handled }
@@ -125,9 +122,12 @@ struct EditorScreen: View {
         .navigationTitle(title)
     }
 
-    private var position: (index: Int, count: Int) {
-        let keys = library.dayKeepers(of: keeper.id)
-        return (keys.firstIndex(of: keeper.id) ?? 0, keys.count)
+    private var position: (index: Int, count: Int) { library.dayPosition(of: keeper.id) ?? (0, 1) }
+
+    /// The keeper and variant asked for: a change to either opens it in the editor.
+    private struct VariantChoice: Equatable {
+        let key: String
+        let variant: UUID?
     }
 
     /// "Edit · Sat 29 Nov · 6 of 14".

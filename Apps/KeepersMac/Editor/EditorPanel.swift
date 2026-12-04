@@ -61,6 +61,7 @@ private struct ScopesBlock: View {
             }
             if model.shownScopes.contains(.histogram) {
                 HistogramView(histogram: traces.current.histogram)
+                    .equatable()
                     .frame(height: 70)
                     .help("Red, green and blue, with luma in white")
             }
@@ -91,7 +92,7 @@ private struct ScopesBlock: View {
 /// Red, green and blue as filled curves that add where they overlap (white where all three
 /// do), and luma as a white line over them. Scaled so the tallest level short of the ends
 /// fills it; clipped ends (pure black or white) are marked along the edges.
-private struct HistogramView: View {
+private struct HistogramView: View, Equatable {
     let histogram: Scopes.Histogram?
 
     var body: some View {
@@ -104,9 +105,8 @@ private struct HistogramView: View {
                            with: .color(.white.opacity(0.08)), lineWidth: 1)
             }
             guard let h = histogram else { return }
-            let all = [h.red, h.green, h.blue, h.luma]
-            // The ends hold every clipped pixel: leave them out of the scale.
-            let peak = all.flatMap { $0[1..<255] }.max() ?? 0
+            // The ends hold every clipped pixel: left out of the scale.
+            let peak = h.peak
             guard peak > 0 else { return }
             func curve(_ bins: [UInt32], closed: Bool) -> Path {
                 var p = Path()
@@ -152,16 +152,14 @@ private struct AutoRow: View {
             if model.autoRunning {
                 ProgressView().controlSize(.small)
                 Text(model.autoStage ?? "Auto…").foregroundStyle(.secondary).lineLimit(1)
-                Spacer()
             } else if model.canUndoAuto {
                 Button { model.auto() } label: { Label("Undo Auto", systemImage: "arrow.uturn.backward") }
                     .help("Back to the edit before Auto (A)")
-                Spacer()
             } else {
                 Button { model.auto() } label: { Label("Auto", systemImage: "wand.and.stars") }
                     .help("Set the light, colour, faces and detail for this photo (A)")
-                Spacer()
             }
+            Spacer()
             if model.autoReport != nil, !model.autoRunning {
                 Button { details = true } label: { Image(systemName: "info.circle") }
                     .buttonStyle(.borderless)
@@ -220,7 +218,6 @@ private struct AutoDetails: View {
         .frame(width: 380, height: 460)
     }
 }
-
 
 /// The tools, one tab each (⌘1–⌘6): an icon over its name, green when chosen, a dot when the
 /// tool's values differ from a new edit's.
@@ -285,13 +282,13 @@ private struct ToolPanel: View {
 struct EditSlider: View {
     let title: String
     @Binding var value: Double
-    var range: ClosedRange<Double> = -1...1
-    var format: String?
-    var defaultValue = 0.0
-    let model: MacEditorModel
+    let range: ClosedRange<Double>
+    let format: String?
+    let defaultValue: Double
+    @ObservedObject var model: MacEditorModel
     var display: ((Double) -> String)?
     @State private var id = UUID()
-    @State private var editing = false
+    private var editing: Bool { model.activeControl == id }
     /// How bright a slider shows when it isn't being dragged (as on the iPhone): the picture
     /// leads, and the one being dragged stands out.
     private static let restingOpacity = 0.45
@@ -318,10 +315,7 @@ struct EditSlider: View {
             .contentShape(Rectangle())
             .onTapGesture(count: 2) { value = defaultValue }
             .help("Double-click to reset")
-            Slider(value: $value, in: range) { editing in
-                self.editing = editing
-                model.setDragging(editing ? id : nil)
-            }
+            Slider(value: $value, in: range) { editing in model.setDragging(editing ? id : nil) }
             .controlSize(.small)
             .tint(Color.keepers.opacity(editing ? 1 : Self.restingOpacity))
         }
@@ -333,7 +327,6 @@ struct EditSlider: View {
         return String(Int((value * 100).rounded()))
     }
 }
-
 
 /// A group title in a tool's controls, as on the iPhone: small caps-style, dimmer and spaced
 /// well above the sliders so it doesn't read as another slider's label. `first` for a tool with
@@ -383,7 +376,6 @@ private struct Note: View {
         Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 }
-
 
 // MARK: - Tools
 
@@ -524,12 +516,12 @@ private struct WhiteBalanceControls: View {
                 .disabled(model.settings.temperature == nil && model.settings.tint == nil)
             }
             EditSlider("Temperature", value: Binding(
-                get: { min(max(source.miredOffset(of: model.settings.temperature ?? source.asShotTemperature) / 150, -1), 1) },
-                set: { model.settings.temperature = abs($0) < 0.005 ? nil : source.kelvin(miredOffset: $0 * 150) }),
-                       model: model, display: { "\(Int((source.kelvin(miredOffset: $0 * 150) / 50).rounded()) * 50) K" })
+                get: { source.temperatureSlider(model.settings.temperature ?? source.asShotTemperature) },
+                set: { model.settings.temperature = abs($0) < 0.005 ? nil : source.temperature(atSlider: $0) }),
+                       model: model, display: { EditRenderer.Source.kelvinLabel(source.temperature(atSlider: $0)) })
             EditSlider("Tint", value: Binding(
-                get: { ((model.settings.tint ?? source.asShotTint) - source.asShotTint) / 100 },
-                set: { model.settings.tint = abs($0) < 0.005 ? nil : source.asShotTint + $0 * 100 }),
+                get: { source.tintSlider(model.settings.tint ?? source.asShotTint) },
+                set: { model.settings.tint = abs($0) < 0.005 ? nil : source.tint(atSlider: $0) }),
                        model: model, display: { String(format: "%+.0f", $0 * 100) })
         }
     }
@@ -666,15 +658,16 @@ private struct MaskControls: View {
             }
             if model.maskTarget == .people, model.hasFaces || model.settings.usesFaces {
                 SectionHeader("Face")
-                let whole = { (v: Double) in "\(Int((v * 100).rounded()))" }
-                EditSlider("Smooth Skin", value: $model.settings.faceSkin, range: 0...1, model: model, display: whole)
-                EditSlider("Eyes", value: $model.settings.faceEyes, range: 0...1, model: model, display: whole)
-                EditSlider("Teeth", value: $model.settings.faceTeeth, range: 0...1, model: model, display: whole)
-                EditSlider("Lips", value: $model.settings.faceLips, range: 0...1, model: model, display: whole)
-                EditSlider("Hair", value: $model.settings.faceHair, range: 0...1, model: model, display: whole)
+                ForEach(Self.face, id: \.0) { title, path in
+                    EditSlider(title, value: $model.settings[dynamicMember: path], range: 0...1, model: model)
+                }
             }
         }
     }
+
+    private static let face: [(String, WritableKeyPath<EditSettings, Double>)] = [
+        ("Smooth Skin", \.faceSkin), ("Eyes", \.faceEyes), ("Teeth", \.faceTeeth), ("Lips", \.faceLips), ("Hair", \.faceHair),
+    ]
 
     private var status: String {
         let target = model.maskTarget
@@ -779,9 +772,8 @@ private struct CropControls: View {
 private struct ColourWheel: View {
     let title: String
     @Binding var wheel: ColorGrading.Wheel
-    let model: MacEditorModel
+    @ObservedObject var model: MacEditorModel
     @State private var id = UUID()
-    @State private var dragging = false
 
     private static let hues: [Color] = stride(from: 0.0, through: 360, by: 30).map {
         Color(hue: (360 - $0).truncatingRemainder(dividingBy: 360) / 360, saturation: 0.75, brightness: 0.85)
@@ -806,7 +798,7 @@ private struct ColourWheel: View {
                 .frame(width: r * 2, height: r * 2)
                 .contentShape(Circle())
                 .gesture(DragGesture(minimumDistance: 0).onChanged { g in
-                    if !dragging { dragging = true; model.setDragging(id) }
+                    if model.activeControl != id { model.setDragging(id) }
                     let p = CGPoint(x: (g.location.x - r) / r, y: (g.location.y - r) / r)
                     let d = hypot(p.x, p.y), hold = 0.06
                     var w = wheel
@@ -818,10 +810,7 @@ private struct ColourWheel: View {
                         w.hue = angle < 0 ? angle + 360 : angle
                     }
                     wheel = w
-                }.onEnded { _ in
-                    dragging = false
-                    model.setDragging(nil)
-                })
+                }.onEnded { _ in model.setDragging(nil) })
                 .onTapGesture(count: 2) { wheel.saturation = 0 }
             }
             .aspectRatio(1, contentMode: .fit)

@@ -323,21 +323,13 @@ final class EditorModel: ObservableObject {
             }.get()
             self.source = source
             var start = saved ?? .unedited(source)
-            if start.needsBaseExposure {
-                // Made before the film stocks: it opens on Neutral (Standard), at the exposure a new edit
-                // starts at (plus its own Exposure).
-                start.baseExposure = source.filmBaseExposure
-                start.needsBaseExposure = false
-                notes.append("Made before film stocks: it opens on Neutral, and Highlights, Shadows, Whites, Blacks and looks start again. Your saved photo stays as it is until you save.")
-            }
-            if start.madeOnStack {
-                // White balance and noise were set for the stack's DNG: start them again for the
-                // RAF, keeping the other sliders.
-                start.temperature = nil
-                start.tint = nil
-                start.noise = source.tunedNoise
-                start.madeOnStack = false
-                notes.append("This edit was made on a burst stack, which Keepers no longer keeps: white balance and noise start again from the single photo.")
+            for change in start.prepareForEditing(on: source) {
+                switch change {
+                case .beforeFilmStocks:
+                    notes.append("Made before film stocks: it opens on Neutral, and Highlights, Shadows, Whites, Blacks and looks start again. Your saved photo stays as it is until you save.")
+                case .madeOnStack:
+                    notes.append("This edit was made on a burst stack, which Keepers no longer keeps: white balance and noise start again from the single photo.")
+                }
             }
             opened = start
             engine = PhotoEngine(source: source, baseExposure: start.baseExposure)
@@ -658,13 +650,9 @@ final class EditorModel: ObservableObject {
     func setAspect(_ a: CropAspect) {
         if a != aspect { Haptics.selection() }
         aspect = a
-        guard let source else { return }
-        let size = settings.orientedSize(source.size)
-        guard let ratio = cropRatio(a, imageSize: size) else { return }
-        // Normalized width / height that gives `ratio` in pixels.
-        let n = ratio * Double(size.height / size.width)
-        let (w, h) = n >= 1 ? (1.0, 1 / n) : (n, 1.0)
-        settings.shownCrop = EditSettings.Crop(x: (1 - w) / 2, y: (1 - h) / 2, width: w, height: h)
+        guard let source,
+              let crop = a.centredCrop(imageSize: settings.orientedSize(source.size), portrait: cropPortrait) else { return }
+        settings.shownCrop = crop
     }
 
     /// A quarter turn anticlockwise. The crop turns with the picture, so a fixed aspect swaps
@@ -687,37 +675,12 @@ final class EditorModel: ObservableObject {
     private func syncAspect() {
         guard let source else { return }
         // Aspects are of the picture as it shows (on its side when rotated).
-        let shown = settings.orientedSize(source.size)
-        cropPortrait = shown.height > shown.width
-        aspect = Self.aspect(of: settings.shownCrop, imageSize: shown, portrait: &cropPortrait)
-    }
-
-    /// The aspect a crop was made at (within rounding), setting `portrait` to match: Original
-    /// for no crop, free if none fits.
-    private static func aspect(of crop: EditSettings.Crop, imageSize: CGSize, portrait: inout Bool) -> CropAspect {
-        guard imageSize.width > 0, imageSize.height > 0, crop.width > 0, crop.height > 0 else { return .original }
-        let ratio = crop.width * imageSize.width / (crop.height * imageSize.height)
-        func near(_ a: Double, _ b: Double) -> Bool { abs(a / b - 1) < 0.01 }
-        if near(ratio, imageSize.width / imageSize.height) { return .original }
-        for a in CropAspect.allCases {
-            guard let r = a.ratio else { continue }
-            if near(ratio, r) { portrait = false; return a }
-            if near(ratio, 1 / r) { portrait = true; return a }
-        }
-        return .free
-    }
-
-    /// Pixel width / height for an aspect, nil for free.
-    private func cropRatio(_ a: CropAspect, imageSize: CGSize) -> Double? {
-        if a == .original { return Double(imageSize.width / imageSize.height) }
-        guard let r = a.ratio else { return nil }
-        return cropPortrait ? 1 / r : r
+        (aspect, cropPortrait) = CropAspect.matching(settings.shownCrop, imageSize: settings.orientedSize(source.size))
     }
 
     /// Normalized width / height the crop frame keeps while dragging, nil for free.
     func cropAspect(imageSize: CGSize) -> Double? {
-        guard imageSize.height > 0, let r = cropRatio(aspect, imageSize: imageSize) else { return nil }
-        return r * Double(imageSize.height / imageSize.width)
+        aspect.frameAspect(imageSize: imageSize, portrait: cropPortrait)
     }
 
     // MARK: Reading
