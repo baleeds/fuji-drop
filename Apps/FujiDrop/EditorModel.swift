@@ -353,6 +353,7 @@ final class EditorModel: ObservableObject {
 
     /// A slider's drag starts (`slider`, its id) or ends (nil).
     func setDragging(_ slider: UUID?) {
+        if (slider == nil) != (activeSlider == nil) { RenderLog.write(slider == nil ? "drag ended" : "drag began") }
         activeSlider = slider
         if slider != nil {
             Haptics.prepareNotch()
@@ -362,6 +363,13 @@ final class EditorModel: ObservableObject {
             scheduleDetail(settle: .zero)
             scheduleThumbnails()
         }
+    }
+
+    /// The owner saw a black frame: marked in the render log (`RenderLog`) with what's open.
+    func reportBlackFrame() {
+        RenderLog.report()
+        RenderLog.write("  \(name), tool \(tool.rawValue), stock \(settings.stock)")
+        Haptics.success()
     }
 
     /// Every slider back to its start (brightness match, tuned noise reduction).
@@ -872,7 +880,17 @@ final class EditorModel: ObservableObject {
             settings: s, quality: allowDecode ? .exact : .interactive, allowDecode: allowDecode,
             masks: masks.masks, overlay: overlay, scopeRegion: tool == .crop ? Self.wholePicture : visible,
             scopeZoom: scopeZoom)
-        return { engine.render(request) }
+        let dragged = activeSlider != nil
+        return {
+            let started = Date()
+            let result = engine.render(request)
+            // For the intermittent black frames (`RenderLog`).
+            RenderLog.write(String(format: "render %@ decode=%d drag=%d stock=%@ %.0f ms mean=%@",
+                                   "\(request.quality)", allowDecode ? 1 : 0, dragged ? 1 : 0, s.stock,
+                                   Date().timeIntervalSince(started) * 1000,
+                                   result.map { String(format: "%.3f", RenderLog.mean($0.image)) } ?? "none"))
+            return result
+        }
     }
 
     private func rendered(_ result: PhotoEngine.RenderResult?) {

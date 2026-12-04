@@ -208,6 +208,8 @@ struct EditorView: View {
                     if model.wasEdited, !model.autosaves {
                         Button("Revert to Original…", systemImage: "trash", role: .destructive) { confirmRevert = true }
                     }
+                    Divider()
+                    Button("Report Black Frame", systemImage: "exclamationmark.bubble") { model.reportBlackFrame() }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
