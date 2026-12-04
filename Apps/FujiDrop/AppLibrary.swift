@@ -513,7 +513,7 @@ final class AppLibrary: ObservableObject {
                     }
                     // Changed while rendering (the editor opened it, or a sync): it's still due.
                     guard await library.variant(ref.id, of: key) == variant else { continue }
-                    try? await library.storePreview(data, for: ref, version: variant.settingsHash)
+                    _ = try? await library.storePreview(data, for: ref, version: variant.settingsHash)
                 }
                 revision += 1
             }
@@ -570,15 +570,23 @@ final class AppLibrary: ObservableObject {
     }
 
     /// An editor closed: once it's the last, the Library may reload. Previews stay held back
-    /// until `catchUpPreviews` (the editor is still storing its own).
+    /// until `catchUpPreviews` (the editor may still be storing its own: `storingPreview`).
     func editorClosed() {
         editorsOpen = max(0, editorsOpen - 1)
         if editorsOpen == 0 { editorOpen = false }
     }
 
-    /// The closed editor is done: the previews held back render now rather than at the next sync.
+    /// Closed editors still storing their previews: the hold lasts until every one has.
+    private var previewsStoring = 0
+
+    /// A closed editor is storing its preview. Pair with `previewStored`, then `catchUpPreviews`.
+    func storingPreview() { previewsStoring += 1 }
+
+    func previewStored() { previewsStoring = max(0, previewsStoring - 1) }
+
+    /// The editors are done: the previews held back render now rather than at the next sync.
     func catchUpPreviews() {
-        guard !editorOpen else { return }
+        guard !editorOpen, previewsStoring == 0 else { return }
         renderHold = nil
         guard let library else { return }
         fetchMissingPreviews(library)
@@ -750,7 +758,7 @@ enum LibraryKeeping {
                                   settings: EditSettings(), variantName: "Original")
         let item = try await library.keep(request)
         if let preview = await Background.decode({ () -> Data? in previewHEIC(from: frame.jpeg) }) {
-            try? await library.storePreview(preview, for: VariantRef(key: item.key, id: item.mainVariant))
+            _ = try? await library.storePreview(preview, for: VariantRef(key: item.key, id: item.mainVariant))
         }
         await AppLibrary.shared.changed(originals: true)
         return item.key
@@ -967,7 +975,7 @@ final class LibraryMigration: ObservableObject {
             rendered = $0
         }
         if let cg = rendered?.cgImage, let data = await Background.decode({ LibraryKeeping.heic(cg) }) {
-            try? await library.storePreview(data, for: VariantRef(key: key, id: main))
+            _ = try? await library.storePreview(data, for: VariantRef(key: key, id: main))
         }
 
         // The photo in Photos counts as an export of the variant as it is now (✓, not ●).

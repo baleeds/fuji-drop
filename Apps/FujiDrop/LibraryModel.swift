@@ -367,38 +367,46 @@ extension Variant {
 /// Loads library previews from disk, downsampled, off the main thread.
 @MainActor
 enum LibraryImageLoader {
-    /// By preview version: a rewritten preview (a crop) may have another shape.
-    private static var aspects: [String: CGFloat] = [:]
-    /// The picture an editor just closed on (one at a time): the Library shows the edit at
-    /// once, while its preview file is still being written. Only for the variant as it was
-    /// then (`LibraryPicture.change`): another edit or a sync no longer matches.
-    private static var justEdited: (variant: UUID, change: String, image: CGImage)?
+    /// Each preview's shape, with the version it was read from: a rewritten preview (a crop)
+    /// may have another.
+    private static var aspects: [URL: (version: String, aspect: CGFloat)] = [:]
+    /// The pictures editors just closed on, by variant: the Library shows the edit at once,
+    /// while its preview file is still being written. Only for the variant as it was then
+    /// (`LibraryPicture.change`): another edit or a sync no longer matches.
+    private static var justEdited: [UUID: (change: String, image: CGImage)] = [:]
+    private static var memoryWarnings: NSObjectProtocol?
 
     static func showJustEdited(_ image: CGImage, for variant: Variant) {
-        justEdited = (variant.id, LibraryPicture.change(of: variant), image)
+        justEdited[variant.id] = (LibraryPicture.change(of: variant), image)
+        // Each is a full preview's worth of pixels: let go of them all when memory is short
+        // (the Library then shows the previews on disk until the new ones are written).
+        memoryWarnings = memoryWarnings ?? NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
+        ) { _ in MainActor.assumeIsolated { justEdited = [:] } }
     }
 
-    /// Its preview file is written: it loads from there from now on.
-    static func dropJustEdited(_ variant: UUID) {
-        if justEdited?.variant == variant { justEdited = nil }
+    /// `variant`'s preview file is written for `change`: it loads from there from now on. A
+    /// stand-in for a later change stays until its own file is written.
+    static func dropJustEdited(_ variant: Variant) {
+        if justEdited[variant.id]?.change == LibraryPicture.change(of: variant) { justEdited[variant.id] = nil }
     }
 
     private static func justEditedImage(for picture: LibraryPicture) -> CGImage? {
-        guard let fresh = justEdited, fresh.variant == picture.variant, fresh.change == picture.change else { return nil }
+        guard let fresh = justEdited[picture.variant], fresh.change == picture.change else { return nil }
         return fresh.image
     }
 
     static func aspect(of picture: LibraryPicture) -> CGFloat? {
         if let image = justEditedImage(for: picture) { return CGFloat(image.width) / CGFloat(max(image.height, 1)) }
-        if let known = aspects[picture.version] { return known }
         let url = picture.url
+        if let known = aspects[url], known.version == picture.version { return known.aspect }
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               var w = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
               var h = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue, h > 0 else { return nil }
         if let o = (props[kCGImagePropertyOrientation] as? NSNumber)?.intValue, o >= 5 { swap(&w, &h) }
         let aspect = CGFloat(w / h)
-        aspects[picture.version] = aspect
+        aspects[url] = (picture.version, aspect)
         return aspect
     }
 

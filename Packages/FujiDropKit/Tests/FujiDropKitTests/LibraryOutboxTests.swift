@@ -425,6 +425,26 @@ final class LibraryOutboxTests: XCTestCase {
         XCTAssertFalse(got, "the 0.5 recipe mustn't get the 0.9 picture")
     }
 
+    /// An editor closed twice in quick succession: the first close's picture, encoded last,
+    /// mustn't replace the second's preview.
+    func testAPictureOfAnOlderEditDoesNotReplaceANewerPreview() async throws {
+        let (phone, _) = try library("iPhone")
+        let request = try keepRequest(1)
+        _ = try await phone.keep(request)
+        let bw = try await phone.createVariant(of: request.key, name: "B&W", settings: exposure(0.5))
+        let ref = VariantRef(key: request.key, id: bw.id)
+        clock.advance(1)
+        try await phone.updateVariant(bw.id, of: request.key, settings: exposure(0.9))
+        let newer = try await phone.storePreview(Data("0.9".utf8), for: ref, version: LibraryCoding.hash(exposure(0.9)),
+                                                 onlyIfCurrent: true)
+        XCTAssertTrue(newer)
+        let older = try await phone.storePreview(Data("0.5".utf8), for: ref, version: LibraryCoding.hash(exposure(0.5)),
+                                                 onlyIfCurrent: true)
+        XCTAssertFalse(older)
+        let url = await phone.previewURL(for: ref)
+        XCTAssertEqual(try Data(contentsOf: url), Data("0.9".utf8))
+    }
+
     func testAVariantJustMadeElsewhereWaitsForItsOwnPreview() async throws {
         let (phone, _) = try library("iPhone")
         let request = try keepRequest(1)

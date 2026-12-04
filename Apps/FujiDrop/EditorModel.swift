@@ -1067,8 +1067,10 @@ final class EditorModel: ObservableObject {
         autosaveTask?.cancel()
         Task {
             guard let library = AppLibrary.shared.library else { return }
-            await writeVariant()
-            await storePreview(of: id, key: key, library: library)
+            guard await writeVariant() else { return }
+            if let picture = await pictureAsSaved() {
+                await storePreview(picture, of: id, key: key, library: library)
+            }
             do {
                 let copy = try await library.duplicateVariant(id, of: key)
                 libraryVariant = copy.id
@@ -1081,14 +1083,31 @@ final class EditorModel: ObservableObject {
         }
     }
 
-    /// True if stored. `flush` false: the store gets it with the next `flushOutbox`.
+    /// The edit as saved, for the variant's preview: its recipe now, at exact quality, cropped,
+    /// with no mask tint. Usually the picture on screen, from the render cache; otherwise
+    /// (closed in Crop, holding Before, a tint, a render not finished) rendered now.
+    private func pictureAsSaved() async -> (image: CGImage, settings: EditSettings)? {
+        guard let source else { return nil }
+        let s = settings, masks = self.masks.masks, cache = self.cache, whole = Self.wholePicture
+        let result = await Background.editor {
+            cache.render(source, settings: s, quality: .exact, allowDecode: true, scopeZoom: 1,
+                         scopeRegion: whole, masks: masks, overlay: nil)
+        }
+        return result.map { ($0.image, s) }
+    }
+
+    /// True if stored: not if it couldn't be encoded or written, or the variant has changed
+    /// since `picture` (a newer edit's preview is never replaced). `flush` false: the store gets
+    /// it with the next `flushOutbox`.
     @discardableResult
-    private func storePreview(of id: UUID, key: String, library: KeepersLibrary, flush: Bool = true) async -> Bool {
-        guard let image = preview?.cgImage else { return false }
-        let version = LibraryCoding.hash(settings)
+    private func storePreview(_ picture: (image: CGImage, settings: EditSettings), of id: UUID, key: String,
+                              library: KeepersLibrary, flush: Bool = true) async -> Bool {
+        let image = picture.image
         let data = await Background.editor { () -> Data? in LibraryKeeping.heic(image) }
         guard let data else { return false }
-        return (try? await library.storePreview(data, for: VariantRef(key: key, id: id), version: version, flush: flush)) != nil
+        let stored = try? await library.storePreview(data, for: VariantRef(key: key, id: id), version: LibraryCoding.hash(picture.settings),
+                                                     flush: flush, onlyIfCurrent: true)
+        return stored ?? false
     }
 
     /// The picture on screen is the edit as saved: not the uncropped Crop view, Before, or a
@@ -1107,15 +1126,20 @@ final class EditorModel: ObservableObject {
     }
 
     /// `flush` false: written on this iPhone, and sent to the store later (`flushOutbox`).
-    private func writeVariant(flush: Bool = true) async {
-        guard unsaved, conflict == nil, case .library(let key, _) = target, let id = libraryVariant,
-              let library = AppLibrary.shared.library else { return }
+    /// False if it couldn't be written (the edit is still unsaved).
+    @discardableResult
+    private func writeVariant(flush: Bool = true) async -> Bool {
+        guard unsaved else { return true }
+        guard conflict == nil, case .library(let key, _) = target, let id = libraryVariant,
+              let library = AppLibrary.shared.library else { return false }
         unsaved = false
         do {
             try await library.updateVariant(id, of: key, settings: settings, flush: flush)
+            return true
         } catch {
             unsaved = true
             say("Couldn't save the edit: \(error.localizedDescription)", .error)
+            return false
         }
     }
 
@@ -1128,11 +1152,11 @@ final class EditorModel: ObservableObject {
         AppLibrary.shared.editorClosed()
     }
 
-    /// Closing: saves any change still waiting, and stores the picture on screen as the
-    /// variant's preview. Then the library's background work carries on.
+    /// Closing: saves any change still waiting, and stores the edit as saved (`pictureAsSaved`)
+    /// as the variant's preview. Then the library's background work carries on.
     ///
     /// The Library shows the edit at once: the recipe is written on this iPhone first (Google
-    /// Drive gets it afterwards, with the preview), and the picture on screen stands in for
+    /// Drive gets it afterwards, with the preview), and the editor's picture stands in for
     /// the preview until its file is written (`LibraryImageLoader.showJustEdited`). No other
     /// previews render until it is (`AppLibrary.catchUpPreviews`).
     func finish() async {
@@ -1147,17 +1171,25 @@ final class EditorModel: ObservableObject {
         // Closed with the bar still up: nothing is written (the other device's edit stands).
         guard conflict == nil else { return }
         guard unsaved || hasChanges else { return }
-        await writeVariant(flush: false)
-        if showsEditAsSaved, let picture = preview?.cgImage, let variant = await library.variant(id, of: key) {
-            LibraryImageLoader.showJustEdited(picture, for: variant)
+        // Not saved: it says so, and the Library keeps showing the edit as it was.
+        guard await writeVariant(flush: false) else { return }
+        guard let picture = await pictureAsSaved(), let variant = await library.variant(id, of: key),
+              variant.settings == picture.settings else {
+            AppLibrary.shared.changed()
+            Task { await library.flushOutbox() }
+            return
         }
+        LibraryImageLoader.showJustEdited(picture.image, for: variant)
         AppLibrary.shared.changed()
+        AppLibrary.shared.storingPreview()
         releaseLibrary()
-        // Not stored (it couldn't be encoded): the picture on screen goes on standing in.
-        if await storePreview(of: id, key: key, library: library, flush: false) {
-            LibraryImageLoader.dropJustEdited(id)
+        // Not stored (it couldn't be encoded or written, or the variant changed since): the
+        // picture goes on standing in until a newer preview is, or memory runs short.
+        if await storePreview(picture, of: id, key: key, library: library, flush: false) {
+            LibraryImageLoader.dropJustEdited(variant)
             AppLibrary.shared.changed()   // its file is a new version
         }
+        AppLibrary.shared.previewStored()
         // Without this model: it's freed while the network takes its time.
         Task { await library.flushOutbox() }
     }

@@ -513,8 +513,12 @@ public actor KeepersLibrary {
     /// variant now (an edit that didn't save, a render that took a while). Its preview is only
     /// shared for that recipe, so another device never gets a picture under the wrong one.
     /// `flush` false: queued for the store but not waited for, as for `updateVariant`.
+    /// `onlyIfCurrent`: nothing is stored unless the variant is still at `version`, so a picture
+    /// that took a while never replaces the preview of an edit made since. True if stored.
+    @discardableResult
     public func storePreview(_ data: Data, for ref: VariantRef, share: Bool = true,
-                             version: String? = nil, flush: Bool = true) async throws {
+                             version: String? = nil, flush: Bool = true, onlyIfCurrent: Bool = false) async throws -> Bool {
+        if onlyIfCurrent, let version, entries[ref.key]?.variants[ref.id]?.settingsHash != version { return false }
         let url = previewURL(for: ref)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: url, options: .atomic)
@@ -531,6 +535,7 @@ public actor KeepersLibrary {
             queued = true
         }
         if queued, flush { await flushOutbox() }
+        return true
     }
 
     /// The variant's own preview from the store, for its recipe as it is now. True if it
@@ -542,7 +547,7 @@ public actor KeepersLibrary {
               entry.variantPreviews[ref.id] == variant.settingsHash,
               let data = try? await store.readVariantPreview(variant: ref.id, version: variant.settingsHash, of: entry.item),
               entries[ref.key]?.variants[ref.id] == variant else { return false }
-        return (try? await storePreview(data, for: ref, share: false)) != nil
+        return (try? await storePreview(data, for: ref, share: false)) ?? false
     }
 
     /// Keepers whose main variant has no preview on this device but whose store has a shared
@@ -589,7 +594,7 @@ public actor KeepersLibrary {
     /// An editor opened: until the hold is released, no previews render from originals, of any
     /// keeper. Each decodes a whole RAW, measures it and renders it on the same GPU as the
     /// editor, which must never wait for anything else. The editor stores its own keeper's
-    /// preview when it closes; everything still due renders then (`AppLibrary.editorClosed`).
+    /// preview when it closes; everything still due renders then (`AppLibrary.catchUpPreviews`).
     /// Previews another device sent are still fetched.
     public nonisolated func holdPreviewRenders() -> PreviewRenderHold {
         holds.withLock { $0 += 1 }
