@@ -38,7 +38,8 @@ public enum AutoRegionTuning {
     /// DSCF0934's (L* 94) down 0.52; "a little" (owner, Dec 2), so about half that.
     public static let skyWashedExposure = -0.30, skyBright = 85.0, skyBrightRange = 10.0
     /// Snow over this (Auto's reading) leaves the sky's exposure alone: the snow, as bright as
-    /// the sky, makes for a well-exposed sky (owner, Dec 4).
+    /// the sky, makes for a well-exposed sky (owner, Dec 4). The Sky mask's edge doesn't grow
+    /// over it either (`SkyRange`).
     public static let skySnowFloor = 0.5
     /// Without the sky's colour: the owner's medians.
     public static let sky = EditSettings.MaskAdjustments(contrast: 0.15, dehaze: 0.06, saturation: 0.10)
@@ -129,6 +130,7 @@ extension AutoAdjust {
             sky = masks.has(.sky) ? masks.coverage(.sky) ?? 0 : 0
             mountains = masks.has(.mountains) ? masks.coverage(.mountains) ?? 0 : 0
             regions = Set(MaskRegion.allCases.filter(masks.has))
+            snow = masks.classes[.snow] ?? 0
         }
     }
 

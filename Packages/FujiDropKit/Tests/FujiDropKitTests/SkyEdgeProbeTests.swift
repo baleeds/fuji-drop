@@ -20,15 +20,16 @@ final class SkyEdgeProbeTests: XCTestCase {
         let url = URL(fileURLWithPath: path)
         let name = url.deletingPathExtension().lastPathComponent
         let label = env["FUJIDROP_TEST_LABEL"] ?? "now"
-        // `FUJIDROP_SKY_OFF`: the Sky mask as fitted, without `SkyRange`.
-        SkyRange.enabled = env["FUJIDROP_SKY_OFF"] == nil
-        defer { SkyRange.enabled = true }
 
         let source = try EditRenderer.Source(url: url)
         let start = EditSettings.unedited(source)
-        let masks = try EditMasks.measure(source, baseExposure: start.baseExposure)
+        var masks = try EditMasks.measure(source, baseExposure: start.baseExposure)
         let auto = try AutoAdjust.solve(source, settings: start).withRegions(masks).settings
-        print("SKYPROBE \(name): \(SceneClassifier.describe(masks.classes)) → sky range \(SkyRange.mode(masks.classes))")
+        // `FUJIDROP_SKY_OFF`: the Sky mask as fitted, without `SkyRange` (which runs only with
+        // the classes); Auto has already read them.
+        let classes = masks.classes
+        if env["FUJIDROP_SKY_OFF"] != nil { masks.classes = [:] }
+        print("SKYPROBE \(name): \(SceneClassifier.describe(classes)) → sky range \(SkyRange.mode(masks.classes))")
         var darker = auto
         darker[.sky].exposure = min(auto[.sky].exposure, 0) - 1
 

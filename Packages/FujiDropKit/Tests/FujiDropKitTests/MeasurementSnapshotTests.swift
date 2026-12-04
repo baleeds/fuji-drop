@@ -49,6 +49,7 @@ final class MeasurementSnapshotTests: XCTestCase {
         let cg = try XCTUnwrap(EditRenderer.context.createCGImage(jpeg, from: jpeg.extent, format: .RGBA8, colorSpace: SRGB.space))
         var masks = EditMasks(people: nil, scene: try SceneMask.measure(cg), sceneError: nil, baseExposure: 0)
         masks.subject = try SubjectMask.measure(cg)
+        masks.classes = [.sun: 0.8, .snow: 0.7]
         let decodedWith = EditSettings()
 
         let snapshot = try roundTrip(try XCTUnwrap(masks.snapshot(decodedWith: decodedWith)))
@@ -57,6 +58,7 @@ final class MeasurementSnapshotTests: XCTestCase {
         XCTAssertEqual(restored.coverage(.sky), masks.coverage(.sky))
         XCTAssertEqual(restored.midtone(.sky), masks.midtone(.sky))
         XCTAssertEqual(restored.subject != nil, masks.subject != nil)
+        XCTAssertEqual(restored.classes, masks.classes, "the Sky mask's and Auto's conditions")
         XCTAssertEqual(restored.scene?.maps[.sky]?.extent, masks.scene?.maps[.sky]?.extent)
 
         var s = EditSettings()

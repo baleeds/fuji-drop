@@ -223,7 +223,7 @@ public enum AutoAdjust {
         /// picture Auto made; then Skin's and Windows' Highlights (`withMaskHighlights`).
         public func withRegions(_ masks: EditMasks, progress: Progress? = nil) -> Result {
             var found = Found(masks)
-            if let scene { (found.portraitFaces, found.snow) = (scene.faces.count, scene.classes[.snow] ?? 0) }
+            if let scene { found.portraitFaces = scene.faces.count }
             if found.sky > 0, let map = masks.scene?.maps[.sky] {
                 progress?("Measuring the sky's colour and haze")
                 found.skyColour = scene?.colour(values, in: map)
@@ -475,8 +475,7 @@ public enum AutoAdjust {
         public init(_ reading: PhotoReading, faces given: FaceParts? = nil, subject givenSubject: SubjectMask? = nil,
                     progress: Progress? = nil) throws {
             source = reading.source
-            let b = reading.settings
-            base = b
+            base = reading.settings
             progress?("Decoding the RAW")
             let full = try reading.decoded
             // The analysis (CPU), the face models and Vision's subject side by side.
@@ -485,8 +484,8 @@ public enum AutoAdjust {
             let parts = given ?? reading.faces, subject = givenSubject ?? reading.subject
             analysis = try reading.analysis
             meter = Meter.read(full, subject: subject?.subject, compensation: source.exposureCompensation)
-            let k = EditAnalysis.longEdge / max(full.extent.width, full.extent.height)
-            decoded = Self.trialDecode(full)
+            let k = Self.trialScale(full)
+            decoded = try reading.trial
             let e = decoded.extent.integral
             (width, height) = (Int(e.width), Int(e.height))
             var grid = [Float](repeating: 0, count: width * height)
@@ -510,17 +509,16 @@ public enum AutoAdjust {
             skin = grid
             faces = boxes
             faceSkin = boxSkin
-            // The scene classes from the photo as it opens (`PhotoReading.classes`), shared with
-            // the masks.
             progress?("Reading the light")
             classes = reading.classes
         }
 
         /// `full` (the reading's decode) at the trial size, `EditAnalysis.longEdge`, held.
         static func trialDecode(_ full: CIImage) -> CIImage {
-            let k = EditAnalysis.longEdge / max(full.extent.width, full.extent.height)
-            return held(full.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: k, kCIInputAspectRatioKey: 1]))
+            held(full.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: trialScale(full), kCIInputAspectRatioKey: 1]))
         }
+        /// The scale from `full` to the trial size.
+        static func trialScale(_ full: CIImage) -> CGFloat { EditAnalysis.longEdge / max(full.extent.width, full.extent.height) }
 
         /// The trial picture of `decoded` (decoded with `base`) with `v` and nothing else.
         static func picture(_ decoded: CIImage, base: EditSettings, source: EditRenderer.Source,

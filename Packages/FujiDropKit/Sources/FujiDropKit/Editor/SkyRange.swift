@@ -16,19 +16,16 @@ import Foundation
 /// indoors. With snow, which can be as bright as the sky (and makes
 /// for a well-exposed sky), the mask only shrinks: it never grows onto the snow.
 enum SkyRange {
-    /// Whether the Sky mask goes through `refine` (probes compare with and without).
-    nonisolated(unsafe) static var enabled = true
-
     enum Mode { case off, reduce, full }
-    /// The lights it runs in (`lights`), together over `lightFloor`; snow over `snowFloor` keeps
-    /// the mask from growing.
+    /// The lights it runs in, together over `lightFloor`; snow over Auto's
+    /// `AutoRegionTuning.skySnowFloor` keeps the mask from growing.
     static let lights: [AutoAdjust.SceneClass] = [.sun, .overcast, .shade, .dusk]
-    static let lightFloor = 0.5, snowFloor = 0.5
+    static let lightFloor = 0.5
 
     /// What the photo's light and content allow (`PhotoReading.classes`): off without them.
     static func mode(_ classes: [AutoAdjust.SceneClass: Double]) -> Mode {
         guard lights.reduce(0, { $0 + (classes[$1] ?? 0) }) > lightFloor else { return .off }
-        return (classes[.snow] ?? 0) > snowFloor ? .reduce : .full
+        return (classes[.snow] ?? 0) > AutoRegionTuning.skySnowFloor ? .reduce : .full
     }
     /// How far past the fitted mask the sky can reach, a fraction of the long edge.
     static let spread = 0.006
@@ -55,16 +52,12 @@ enum SkyRange {
     #include <CoreImage/CoreImage.h>
     using namespace metal;
 
-    static float ease(float a, float b, float x) {
-        float t = clamp((x - a) / (b - a), 0.0, 1.0);
-        return t * t * (3.0 - 2.0 * t);
-    }
     static float luma(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 
     // Luma times a side's weight (r) and the weight (g): sure sky for k.z = 0, sure not sky
     // for k.z = 1 (k.xy: where the fitted mask counts as sure).
     [[stitchable]] float4 skySide(coreimage::sample_t g, coreimage::sample_t m, float3 k) {
-        float s = ease(k.x, k.y, m.r);
+        float s = smoothstep(k.x, k.y, m.r);
         float w = k.z > 0.5 ? 1.0 - s : s;
         return float4(luma(g.rgb) * w, w, 0, 1);
     }
@@ -98,7 +91,7 @@ enum SkyRange {
         float share = clamp((luma(g.rgb) - other) / max(sky - other, 0.001), 0.0, 1.0);
         float v = min(k.z > 0.5 ? max(m.r, ri.r) : m.r, share);
         // Faded out where sky and foreground come close in brightness.
-        v = mix(m.r, v, ease(k.x, k.y, sky - other));
+        v = mix(m.r, v, smoothstep(k.x, k.y, sky - other));
         // The fitted mask stands well inside it.
         v = max(v, min(m.r, ri.g));
         return float4(v, v, v, 1);
@@ -109,16 +102,16 @@ enum SkyRange {
     /// brightness along its edges as `mode` allows. `mask` as it is if a kernel is missing.
     static func refine(_ mask: CIImage, guide: CIImage, mode: Mode) -> CIImage {
         let e = guide.extent
-        guard enabled, mode != .off, !e.isInfinite, e.width >= 2, e.height >= 2,
+        guard mode != .off, !e.isInfinite, e.width >= 2, e.height >= 2,
               let sideK = kernels["skySide"], let sidesK = kernels["skySides"], let rangeK = kernels["skyRange"],
               let pairK = kernels["skyPair"]
         else { return mask }
         let k = min(1, workingLongEdge / max(e.width, e.height))
-        let toWork = CGAffineTransform(translationX: -e.minX, y: -e.minY).scaledBy(x: k, y: k)
+        let origin = CGAffineTransform(translationX: -e.minX, y: -e.minY)
         let work = CGRect(x: 0, y: 0, width: (e.width * k).rounded(), height: (e.height * k).rounded())
         let workLong = max(work.width, work.height)
         func shrink(_ image: CIImage) -> CIImage {
-            image.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
+            image.transformed(by: origin).clampedToExtent()
                 .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: k, kCIInputAspectRatioKey: 1])
                 .cropped(to: work).insertingIntermediate()
         }
@@ -126,7 +119,7 @@ enum SkyRange {
             image.clampedToExtent().applyingGaussianBlur(sigma: sigma).cropped(to: work)
         }
         func enlarge(_ image: CIImage) -> CIImage {
-            image.insertingIntermediate().clampedToExtent().transformed(by: toWork.inverted()).cropped(to: e)
+            image.insertingIntermediate().clampedToExtent().transformed(by: origin.scaledBy(x: k, y: k).inverted()).cropped(to: e)
         }
         let small = shrink(mask), picture = shrink(guide)
         let near = reach * workLong, wide = wideReach * workLong, radius = max(1, spread * workLong)

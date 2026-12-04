@@ -40,6 +40,12 @@ public final class PhotoReading: @unchecked Sendable {
         } } }
     }
 
+    /// The decode at Auto's trial size (`AutoAdjust.Scene.trialDecode`), held: Auto's picture and
+    /// the classes' are made from it.
+    var trial: CIImage {
+        get throws { try _trial.get { [self] in AutoAdjust.Scene.trialDecode(try decoded) } }
+    }
+
     /// The decode as an 8-bit sRGB picture, for Vision and the models.
     public var picture: CGImage {
         get throws { try _picture.get { [self] in
@@ -86,11 +92,9 @@ public final class PhotoReading: @unchecked Sendable {
     /// The light the photo was taken in and its content (`SceneClassifier`), each class weighted
     /// by confidence; empty without the models. Read from the photo as it opens (the decode at
     /// Auto's trial size, as shot, nothing applied: what the light classifier was tested on).
-    /// Auto's scene rules and the masks' conditions (`SkyRange`) both use it.
     public var classes: [AutoAdjust.SceneClass: Double] {
         _classes.get { timed(.classes) { [self] in
-            guard let full = try? decoded, let analysis = try? analysis else { return [:] }
-            let small = AutoAdjust.Scene.trialDecode(full)
+            guard let small = try? trial, let analysis = try? analysis else { return [:] }
             var plain = AutoAdjust.Values()
             (plain.temperature, plain.tint) = (settings.temperature, settings.tint)
             let opened = AutoAdjust.Scene.picture(small, base: settings, source: source, analysis: analysis, plain)
@@ -173,6 +177,7 @@ public final class PhotoReading: @unchecked Sendable {
         var bytes = 0
         if let d = _decoded.value { bytes += Int(d.extent.width) * Int(d.extent.height) * 8 }
         if let p = _picture.value { bytes += p.bytesPerRow * p.height }
+        if let t = _trial.value { bytes += Int(t.extent.width) * Int(t.extent.height) * 8 }
         return bytes
     }
 
@@ -208,7 +213,7 @@ public final class PhotoReading: @unchecked Sendable {
     private var _sceneInputSeconds = 0.0
     private var _sceneInputFellBack = false
 
-    private let _decoded = Once<CIImage>(), _picture = Once<CGImage>(), _analysis = Once<EditAnalysis>()
+    private let _decoded = Once<CIImage>(), _trial = Once<CIImage>(), _picture = Once<CGImage>(), _analysis = Once<EditAnalysis>()
     private let _faces = Once<FaceParts?>(), _people = Once<PeopleMask?>(), _subject = Once<SubjectMask?>()
     private let _scene = Once<(mask: SceneMask?, error: String?)>()
     private let _classes = Once<[AutoAdjust.SceneClass: Double]>()
