@@ -113,13 +113,13 @@ enum SkyRange {
         func shrink(_ image: CIImage) -> CIImage {
             image.transformed(by: origin).clampedToExtent()
                 .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: k, kCIInputAspectRatioKey: 1])
-                .cropped(to: work).insertingIntermediate()
+                .cropped(to: work).insertingIntermediate(cache: false)
         }
         func blurred(_ image: CIImage, _ sigma: Double) -> CIImage {
             image.clampedToExtent().applyingGaussianBlur(sigma: sigma).cropped(to: work)
         }
         func enlarge(_ image: CIImage) -> CIImage {
-            image.insertingIntermediate().clampedToExtent().transformed(by: origin.scaledBy(x: k, y: k).inverted()).cropped(to: e)
+            image.insertingIntermediate(cache: false).clampedToExtent().transformed(by: origin.scaledBy(x: k, y: k).inverted()).cropped(to: e)
         }
         let small = shrink(mask), picture = shrink(guide)
         let near = reach * workLong, wide = wideReach * workLong, radius = max(1, spread * workLong)
