@@ -170,9 +170,10 @@ public struct PeopleMask: @unchecked Sendable {
         }
         let fs = plane(faceSkin), people = plane(person)
         let hair = plane(faces.mask(.hair)).map(FaceParts.sureHair)
-        // Lips, teeth, eyes and brows are never skin, even where a turned face's lips pass its outline.
+        // Lips, teeth, eyes, brows and accessories are never skin, even where a turned face's lips
+        // pass its outline (tinted lenses are skin coloured: 9228767335.raf).
         var features = [Float](repeating: 0, count: n)
-        for part in [FaceParts.Part.lips, .teeth, .eyeWhites, .iris, .brows] {
+        for part in FaceParts.Part.allCases where part != .skin && part != .hair {
             guard let m = faces.mask(part) else { continue }
             for (i, v) in plane(m).enumerated() where v > features[i] { features[i] = v }
         }

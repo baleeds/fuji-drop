@@ -4,19 +4,24 @@ import CoreML
 import Foundation
 import Vision
 
-/// Each face's parts (skin, eye whites, iris, lips, teeth, hair, brows), for the face tools.
+/// Each face's parts (skin, eye whites, iris, lips, teeth, hair, brows, accessories), for the
+/// face tools.
 ///
 /// Vision finds the faces (it finds the small ones in a group). Each face is cropped round its
-/// box (`cropScale` × its size), turned upright by its roll, and given to two MediaPipe models
+/// box (`cropScale` × its size), turned upright by its roll, and given to MediaPipe models
 /// converted to Core ML (tools/face-models): Face Mesh V2's 478 landmarks, from the middle of
 /// the crop, outline the face, eyes, iris, brows and lips; the hair segmenter, on the whole crop,
-/// finds hair. Teeth and eye whites are the bright, colourless pixels inside the inner lips and
+/// finds hair; the selfie multiclass segmenter, on the crop's middle, finds accessories (glasses,
+/// hats, a mug or a microphone at the mouth), which are taken out of every part but hair. Teeth and eye whites are the bright, colourless pixels inside the inner lips and
 /// the eye outlines, judged against the face's own brightness so dark and bright photos read
 /// alike. Each face's masks are laid back over the picture and flattened to one 8-bit mask per
 /// part at the picture's size; hair is taken out of every face.
 public struct FaceParts: @unchecked Sendable {
     public enum Part: String, CaseIterable, Sendable {
         case skin, eyeWhites, iris, lips, teeth, hair, brows
+        /// What's worn or held at the face. Clear glasses are only their frames (the eyes show
+        /// through); sunglasses, the whole lens.
+        case accessories
     }
 
     public struct Face: Sendable {
@@ -53,6 +58,11 @@ public struct FaceParts: @unchecked Sendable {
     /// (the model's weak edge reaches onto bright foreheads under backlit hair).
     static func sureHair(_ p: Float) -> Float { ramp(p, 0.35, 0.65) }
 
+    /// How much the accessories model's probability counts: none of the faint "others" it leaves
+    /// on bare skin (median 0.02, rarely over 0.1, across 67 faces, Dec 4), all of it on what's
+    /// really there (glasses, hats and the like read near 1).
+    static func sureAccessory(_ p: Float) -> Float { ramp(p, 0.15, 0.5) }
+
     /// Show Mask colour for each part.
     public static func tint(_ part: Part) -> (red: Double, green: Double, blue: Double, alpha: Double) {
         switch part {
@@ -63,6 +73,7 @@ public struct FaceParts: @unchecked Sendable {
         case .teeth: return (1, 1, 0, 0.95)
         case .hair: return (0, 1, 0, 0.5)
         case .brows: return (1, 0, 0, 0.75)
+        case .accessories: return (0.65, 0.15, 1, 0.6)
         }
     }
 
@@ -170,7 +181,9 @@ public struct FaceParts: @unchecked Sendable {
             return CGPoint(x: q.x, y: S - q.y)
         }
 
-        let hair = try models.hair(cropImage)
+        // Hair over `above` extra rows on top of the crop (0 unless it reaches the crop's top).
+        let (hair, above) = try Self.hair(cropImage, source: source, toCrop: toCrop, models: models)
+        let accessories = try Self.accessories(in: cropImage, models: models)
 
         // Outlines.
         let T = FaceMeshTopology.self
@@ -200,9 +213,8 @@ public struct FaceParts: @unchecked Sendable {
         let reference = lumas.isEmpty ? 0.45 : max(Double(percentile(lumas, 0.5)), 0.02)
         let norm = Float(0.45 / reference)
 
-        var parts = [Part: [Float]]()
-        for part in Part.allCases { parts[part] = [Float](repeating: 0, count: n * n) }
-        var skin = parts[.skin]!, whites = skin, iris = skin, lips = skin, teeth = skin, hairPart = skin
+        var skin = [Float](repeating: 0, count: n * n), whites = skin, iris = skin, lips = skin, teeth = skin, browPart = skin
+        var hairPart = hair
         for y in 0..<n {
             for x in 0..<n {
                 let i = y * n + x, o = y * cropImage.bytesPerRow + x * 4
@@ -215,36 +227,38 @@ public struct FaceParts: @unchecked Sendable {
                     let d = Double(hypot(CGFloat(x) - c.x, CGFloat(y) - c.y))
                     inIris = max(inIris, Float(1 - ramp(d, radius * 0.85, radius * 1.0)))
                 }
-                iris[i] = eyes[i] * inIris
-                whites[i] = eyes[i] * (1 - inIris) * Float(ramp(Double(luma), 0.30, 0.50) * (1 - ramp(Double(chroma), 0.06, 0.12)))
+                // Whatever's worn or held over the face is none of its parts.
+                let bare = 1 - accessories[i]
+                iris[i] = bare * eyes[i] * inIris
+                whites[i] = bare * eyes[i] * (1 - inIris) * Float(ramp(Double(luma), 0.30, 0.50) * (1 - ramp(Double(chroma), 0.06, 0.12)))
                 let redness = Double(cr - 0.5 * abs(cb))
-                teeth[i] = inner[i] * Float(ramp(Double(luma), 0.40, 0.58) * (1 - ramp(Double(chroma), 0.08, 0.14)) * (1 - ramp(redness, 0.04, 0.09)))
-                lips[i] = max(outer[i] - inner[i], 0)
-                hairPart[i] = hair[i] * (1 - oval[i])
-                skin[i] = oval[i] * (1 - eyes[i]) * (1 - brows[i]) * (1 - outer[i]) * (1 - sureHair(hair[i]))
+                teeth[i] = bare * inner[i] * Float(ramp(Double(luma), 0.40, 0.58) * (1 - ramp(Double(chroma), 0.08, 0.14)) * (1 - ramp(redness, 0.04, 0.09)))
+                lips[i] = bare * max(outer[i] - inner[i], 0)
+                browPart[i] = bare * brows[i]
+                let h = i + above * n
+                hairPart[h] *= 1 - oval[i]
+                skin[i] = bare * oval[i] * (1 - eyes[i]) * (1 - brows[i]) * (1 - outer[i]) * (1 - sureHair(hair[h]))
             }
         }
-        // Hair can reach the crop's edge: fade it out over the last 8 %, so it never ends in a line.
-        let margin = S * 0.08
-        for y in 0..<n {
-            let fy = min(Double(y), Double(n - 1 - y)) / margin
-            for x in 0..<n {
-                let f = min(fy, min(Double(x), Double(n - 1 - x)) / margin)
-                if f < 1 { hairPart[y * n + x] *= Float(max(f, 0)) }
-            }
-        }
-        parts = [.skin: skin, .eyeWhites: whites, .iris: iris, .lips: lips, .teeth: teeth, .hair: hairPart, .brows: brows]
+        // Hair can reach the crop's edge: faded out over its last 8 %, so it never ends in a line.
+        fadeEdges(&hairPart, width: n, height: n + above)
+        let parts: [Part: [Float]] = [.skin: skin, .eyeWhites: whites, .iris: iris, .lips: lips, .teeth: teeth,
+                                      .brows: browPart, .accessories: accessories]
 
         // Back over the picture, each mask at about the crop's size in the picture.
         let fromCrop = toCrop.inverted()
         let m = max(64, min(n, Int(side.rounded())))
-        func placed(_ v: [Float]) -> CIImage {
-            let small = m < n ? resample(v, from: n, to: m) : v
-            return EditRenderer.lumaImage(small, width: m, height: m)
-                .transformed(by: CGAffineTransform(scaleX: S / Double(m), y: S / Double(m)).concatenating(fromCrop))
+        /// A grid `above` rows taller than the crop (hair) reaches that far over its top.
+        func placed(_ v: [Float], above: Int = 0) -> CIImage {
+            let rows = n + above, mh = Int((Double(rows) * Double(m) / S).rounded())
+            let small = m < n ? resample(v, width: n, height: rows, to: m, mh) : v
+            let (w, h) = m < n ? (m, mh) : (n, rows)
+            return EditRenderer.lumaImage(small, width: w, height: h)
+                .transformed(by: CGAffineTransform(scaleX: S / Double(w), y: S / Double(w)).concatenating(fromCrop))
         }
         var masks = [Part: CIImage]()
         for (part, v) in parts where v.contains(where: { $0 > 0.05 }) { masks[part] = placed(v) }
+        if hairPart.contains(where: { $0 > 0.05 }) { masks[.hair] = placed(hairPart, above: above) }
 
         // Measurements, in the picture.
         func toPicture(_ p: CGPoint) -> CGPoint {
@@ -315,6 +329,70 @@ public struct FaceParts: @unchecked Sendable {
     /// Face-presence logit below which a crop is taken to have no face.
     static let faceScoreThreshold: Float = 0
 
+    /// Accessories (0…1) over the `cropSize` crop (rows top-down), from the selfie multiclass
+    /// segmenter on its middle `FaceModels.accessorySize` block: 1.6 face box sides at the
+    /// crop's own scale, centred on the face (the crop puts it `faceHeightInCrop` up). Tighter
+    /// than hair's crop so the face fills more of the model (at 3.2 sides thin wire frames were
+    /// lost, Dec 4); faded out over the block's last 8 %, so its edge never shows as a line.
+    static func accessories(in crop: CGImage, models: FaceModels) throws -> [Float] {
+        let n = cropSize, a = FaceModels.accessorySize
+        let x0 = (n - a) / 2, y0 = Int((Double(n) * (1 - faceHeightInCrop) - Double(a) / 2).rounded())
+        var out = [Float](repeating: 0, count: n * n)
+        guard let block = crop.cropping(to: CGRect(x: x0, y: y0, width: a, height: a)) else { return out }
+        guard var map = try models.accessories(block) else { return out }
+        map = map.map(sureAccessory)
+        fadeEdges(&map, width: a, height: a)
+        for r in 0..<a { out.replaceSubrange((y0 + r) * n + x0 ..< (y0 + r) * n + x0 + a, with: map[r * a ..< (r + 1) * a]) }
+        return out
+    }
+
+    /// Fades a `width`×`height` mask to 0 on every edge, over 8 % of its width.
+    static func fadeEdges(_ v: inout [Float], width: Int, height: Int) {
+        let margin = Double(width) * 0.08
+        for y in 0..<height {
+            let fy = min(Double(y), Double(height - 1 - y)) / margin
+            for x in 0..<width {
+                let f = min(fy, min(Double(x), Double(width - 1 - x)) / margin)
+                if f < 1 { v[y * width + x] *= Float(max(f, 0)) }
+            }
+        }
+    }
+
+    /// Hair reaching the crop's top (any of its top `hairTopBand` rows over 0.5: a big head of
+    /// hair, a head bowed) carries on past it, where the crop's edge fade would cut it off
+    /// (DSCF3575, a boy looking down: his crown was outside the crop). Then the hair model runs
+    /// again on a crop `hairLift` of its side higher, and the two are joined into one grid that
+    /// many rows taller: over their overlap the stronger of the two, each faded in from its own
+    /// edge (8 % of the side, as the mask's edge fade) so neither edge shows.
+    static let hairTopBand = 0.02
+    static let hairLift = 1.0 / 3
+
+    /// Hair (0…1) over the `cropSize` crop and `above` rows on top of it, rows top-down.
+    /// `toCrop`: picture → the crop (Core Image coordinates); `source`: the picture, clamped.
+    static func hair(_ crop: CGImage, source: CIImage, toCrop: CGAffineTransform,
+                     models: FaceModels) throws -> (hair: [Float], above: Int) {
+        let n = cropSize, S = Double(n)
+        let hair = try models.hair(crop)
+        guard hair[0..<(max(1, Int(S * hairTopBand)) * n)].contains(where: { $0 > 0.5 }) else { return (hair, 0) }
+        let k = Int(S * hairLift)
+        let rect = CGRect(x: 0, y: 0, width: S, height: S)
+        let up = toCrop.concatenating(CGAffineTransform(translationX: 0, y: -Double(k)))
+        guard let higher = EditRenderer.context.createCGImage(source.transformed(by: up).cropped(to: rect), from: rect,
+                                                              format: .RGBA8, colorSpace: SRGB.space) else { return (hair, 0) }
+        let top = try models.hair(higher)
+        // Row t: the higher crop's row t, this crop's row t − k.
+        let margin = S * 0.08
+        var out = [Float](repeating: 0, count: n * (n + k))
+        for t in 0..<(n + k) {
+            let wa = t < k ? 1 : ramp(Float(n - 1 - t), 0, Float(margin)), wb = t >= n ? 1 : ramp(Float(t - k), 0, Float(margin))
+            for x in 0..<n {
+                let a = t < n ? top[t * n + x] : 0, b = t >= k ? hair[(t - k) * n + x] : 0
+                out[t * n + x] = max(wa * a, wb * b)
+            }
+        }
+        return (out, k)
+    }
+
     // MARK: Helpers
 
     /// A mask rendered to 8 bits at `extent`'s size; nil if it's empty.
@@ -345,16 +423,17 @@ public struct FaceParts: @unchecked Sendable {
     }
 
     /// Box-averaged n×n → m×m (m < n).
-    private static func resample(_ v: [Float], from n: Int, to m: Int) -> [Float] {
-        var out = [Float](repeating: 0, count: m * m)
+    /// A `n`×`h` grid box-filtered down to `m`×`mh` (the same scale both ways).
+    private static func resample(_ v: [Float], width n: Int, height h: Int, to m: Int, _ mh: Int) -> [Float] {
+        var out = [Float](repeating: 0, count: m * mh)
         let k = Double(n) / Double(m)
-        for y in 0..<m {
-            let y0 = Int(Double(y) * k), y1 = max(y0 + 1, Int(Double(y + 1) * k))
+        for y in 0..<mh {
+            let y0 = min(Int(Double(y) * k), h - 1), y1 = max(y0 + 1, Int(Double(y + 1) * k))
             for x in 0..<m {
                 let x0 = Int(Double(x) * k), x1 = max(x0 + 1, Int(Double(x + 1) * k))
                 var sum: Float = 0
-                for yy in y0..<min(y1, n) { for xx in x0..<min(x1, n) { sum += v[yy * n + xx] } }
-                out[y * m + x] = sum / Float((min(y1, n) - y0) * (min(x1, n) - x0))
+                for yy in y0..<min(y1, h) { for xx in x0..<min(x1, n) { sum += v[yy * n + xx] } }
+                out[y * m + x] = sum / Float((min(y1, h) - y0) * (min(x1, n) - x0))
             }
         }
         return out
@@ -409,6 +488,17 @@ final class FaceModels: @unchecked Sendable {
 
     private var blendshapes_: MLModel?
     private let blendshapeLock = NSLock()
+    private var accessories_: MLModel??
+    private let accessoryLock = NSLock()
+    private func accessoryModel() -> MLModel? {
+        accessoryLock.lock()
+        defer { accessoryLock.unlock() }
+        if let accessories_ { return accessories_ }
+        let m = try? BundledModel.load("FaceAccessories")
+        accessories_ = .some(m)
+        return m
+    }
+
     private func blendshapeModel() throws -> MLModel {
         blendshapeLock.lock()
         defer { blendshapeLock.unlock() }
@@ -423,6 +513,19 @@ final class FaceModels: @unchecked Sendable {
         let out = try hairModel.prediction(from: BundledModel.input(image, for: hairModel))
         guard let hair = out.featureValue(for: "hair")?.multiArrayValue else { throw BundledModel.ModelError.missing("hair output") }
         return Self.floats(hair)
+    }
+
+    /// The accessories model's input and output side: half the face crop (`FaceParts.cropSize`).
+    static let accessorySize = 256
+
+    /// Accessories probability (the selfie multiclass segmenter's "others"), 256×256, rows top-down;
+    /// nil if the model can't load (then faces have no accessories, and every other part still
+    /// measures). The model loads on first use.
+    func accessories(_ image: CGImage) throws -> [Float]? {
+        guard let accessoryModel = accessoryModel() else { return nil }
+        let out = try accessoryModel.prediction(from: BundledModel.input(image, for: accessoryModel))
+        guard let map = out.featureValue(for: "accessories")?.multiArrayValue else { throw BundledModel.ModelError.missing("accessories output") }
+        return Self.floats(map)
     }
 
     /// A multi-array's values as Float, in logical order (shaped arrays follow its strides, which
