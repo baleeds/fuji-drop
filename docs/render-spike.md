@@ -262,3 +262,64 @@ iPhone 16, `-compareInteractive` rerun with the kernel (ms):
 | Highlights/Shadows | 12.7 | 11.7 (0.02/1/3) | 42.3 | 14.1 (0.02/1/5) |
 | Dehaze | 8.2 | 10.1 (0.03/1/8) | 34.0 | 19.5 (0.03/1/7) |
 | all | 33.0 | 32.0 (0.11/1/7) | 435.1 | 136.0 (0.23/2/8) |
+
+## Metal display prototype (Dec 3)
+
+`Apps/Spike/RenderPrototype.swift` (Spike app: "Metal render prototype", or launch with
+`-renderPrototype`). One photo (`DSCF2065.RAF`), Texture/Sharpening/Clarity 0.3, Highlights −0.4 /
+Shadows +0.3, Dehaze 0.3, Halation 0.4, Grain 0.3, Vignette −0.2; a Clarity slider; pinch, pan,
+double-tap to fit.
+
+- Decodes held as rgba16Float textures at full, ½, ¼, ⅛ (load 0.8–1.4 s on the iPhone 16).
+- Each frame: the visible part only; the nearest held size above what the screen needs,
+  resampled (Lanczos) to exactly that; half that while a slider or gesture moves, with the
+  interactive shortcuts; exact when it stops. Built and submitted on its own queue, at most two
+  frames in flight. Interacting is driven by `@GestureState` (a cancelled gesture never called
+  `onEnded`, which had left it stuck at half resolution).
+- Its Core Image context is created on the frames' command queue, working format RGBAh, no
+  intermediate cache, `memoryTarget` 1 GB (last two runs).
+
+### Timing (iPhone 16)
+
+| Run | Moving frames | Settled frames |
+|---|---|---|
+| First (main-thread rendering, sizes overshooting) | GPU 7–18 ms by size, CPU often 30–140 ms | up to 252 ms GPU at 4.1 MP |
+| Off the main thread, exact screen pixels | GPU median 18 ms, CPU 12 ms | GPU 72 ms |
+| Present after each frame finished | CPU 11 ms + GPU 5 ms (p50 14 ms, p90 21 ms) | 74 ms |
+| Apple's pattern (WWDC20 10008), 1 GB | CPU 13.9 ms + 4.3 ms submit→presented (665 frames) | CPU 47 ms + 25 ms |
+
+### Black frames
+
+The owner saw black and dimmed frames while moving, in every version. Measured:
+
+- **Core Image's output itself is black** (each frame's written pixels read back: mean 0.000
+  against ~0.32). A screen recording matches: stretches of fully black frames.
+- One session: 71 of 87 interactive frames rendered from the full-size held decode were black;
+  1 of 44 from ½; none from ¼ or ⅛. With `memoryTarget` 1 GB: 3 of 133 black (no moving frames
+  from the full size that session).
+- Not reproduced off screen in isolation on the iPhone: the zoomed frame 20–40 times per
+  variant (interactive shortcuts each off, zoom fixed or changing every frame, Lanczos or
+  bilinear): 0 black; the fitted view with each feature removed in turn: 0 black.
+- Reproduced off screen after zoomed renders while presenting to the layer: 3–5 of 40 at the
+  fitted view, whether Core Image rendered into the drawable or into a private texture
+  (measured before any copy).
+- Never on the Mac (M2 Max), same frame logic.
+- No command-buffer errors in any frame; with the console attached (`OS_ACTIVITY_DT_MODE`), no
+  Core Image warnings (no "ROI function did not allow tiling" or memory messages) in 716 frames.
+- Tried, black remained: a Core Image context on the frames' own queue; presenting only after
+  each frame's work completed; no intermediate cached across renders (`insertingIntermediate
+  (cache: false)` everywhere; reverted); rendering into a private texture and copying it into the
+  drawable (also flipped the picture: Core Image writes bottom row first; reverted);
+  `memoryTarget` 1 GB; Apple's WWDC20 pattern.
+- None of the engine's own kernels use the sampler-object form affected by the iOS 27 Core Image
+  regression Apple confirmed (forum thread 838728: `src.sample(src.coord())` returning 0).
+
+### Research (Dec 3)
+
+MetalPetal (MIT, iOS/macOS, Swift Package): last release and commit Feb 21, 2023; draws on
+demand into an `MTKView`, encodes and presents in one command buffer, heap texture pool, flushes
+caches on memory warnings; can take a `CIImage`, rendered through its own Core Image context;
+half-float textures not mentioned. darktable and vkdt: a whole-image preview pipe plus a
+visible-region pipe at display scale, cut-down processing while interacting. Apple (WWDC26 305):
+for interactive RAW editing, `memoryTarget` 512 MB–1 GB, consider caching intermediates, the
+Extended Virtual Addressing entitlement.
