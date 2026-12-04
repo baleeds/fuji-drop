@@ -41,11 +41,10 @@ public enum DetailTuning {
     /// on the owner's high-ISO frames.
     public static let cleanISO = 800.0, noisyISO = 6400.0, noisyShare = 0.2
     /// Texture and Clarity's guided filters work out their coefficients at a reduced size, then
-    /// enlarge them smoothly (fast guided filter, He & Sun 2015): the window radius, in
-    /// reduced pixels, is at least this. Nil: at full size. (Render spike, docs/render-spike.md.)
-    nonisolated(unsafe) static var guidedStep: Double? = nil
-    /// Spike: the picture the bands read made once per render (not cached across renders).
-    nonisolated(unsafe) static var holdPicture = false
+    /// enlarge them smoothly (fast guided filter, He & Sun 2015): the window radius, in reduced
+    /// pixels, is at least this. About 3–4× faster at 4K on an iPhone 16, within 2 levels of
+    /// full size on 99.9 % of pixels (docs/render-spike.md).
+    static let guidedStep = 4.0
     /// Face Enhance's Hair at full: strands defined (Texture, a little Sharpening), a little
     /// shine and body (Clarity), and richer colour (Saturation; grey hair has little to lift).
     /// Dec 2: scaled back for the subject's own detail, which reaches the hair too (Auto's
@@ -87,8 +86,9 @@ extension EditSettings.MaskAdjustments {
 extension EditRenderer {
     /// One picture's detail bands, built once and shared by every region that uses them.
     struct DetailBands {
-        /// The picture, sRGB-encoded. Only the guided filters' coefficients are cached: cached, the
-        /// picture and its slight Sharpening blur came back swapped (Core Image, Dec 2026).
+        /// The picture, sRGB-encoded, made once per render (every band and the final pass read it;
+        /// otherwise the stock was computed twice). Not cached across renders: cached, the picture
+        /// and its slight Sharpening blur came back swapped (Core Image, Dec 2026).
         let encoded: CIImage
         /// Positive Texture and Sharpening's share on this frame (`DetailTuning.noiseLimit`).
         let noiseLimit: Double
@@ -105,8 +105,7 @@ extension EditRenderer {
             let e = picture.extent
             guard !e.isInfinite, e.width >= 2, e.height >= 2, !Self.kernels.isEmpty else { return nil }
             self.noiseLimit = noiseLimit
-            let encoded = picture.applyingFilter("CILinearToSRGBToneCurve").cropped(to: e)
-            self.encoded = DetailTuning.holdPicture ? encoded.insertingIntermediate(cache: false) : encoded
+            encoded = picture.applyingFilter("CILinearToSRGBToneCurve").cropped(to: e).insertingIntermediate(cache: false)
             let long = Double(max(e.width, e.height))
             let t = DetailTuning.self
             func uses(_ test: (EditSettings.MaskAdjustments) -> Bool) -> Bool { adjustments.contains(where: test) }
@@ -132,11 +131,11 @@ extension EditRenderer {
 
         /// A self-guided filter's averaged coefficients (He, Sun & Tang), from `centred`: it runs
         /// on luminance less 0.5, so the squares stay small and the variance holds up in half floats.
-        /// With `DetailTuning.guidedStep`, worked out at a reduced size and enlarged smoothly
-        /// (fast guided filter): the detail itself still comes from the full-size picture.
+        /// Worked out at a reduced size (`DetailTuning.guidedStep`) and enlarged smoothly (fast
+        /// guided filter): the detail itself still comes from the full-size picture.
         private func guided(_ centred: CIImage?, radius: Double, epsilon: Double) -> CIImage? {
             guard let centred else { return nil }
-            let step = DetailTuning.guidedStep.map { max(1, (radius / $0).rounded(.down)) } ?? 1
+            let step = max(1, (radius / DetailTuning.guidedStep).rounded(.down))
             guard step > 1 else {
                 guard let coef = Self.kernels["dtCoef"]?.apply(extent: extent, arguments: [box(centred, radius: radius), epsilon])
                 else { return nil }

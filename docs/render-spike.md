@@ -175,3 +175,7 @@ look; not yet judged by the owner.
 Tests: with hold and step4 both on, the suite passed except one exact-equality check of a
 no-op (`testMaskDetailAddsToTheWholeFrames`), which differed by 0.0004 (half-float
 rounding of the held picture); it now compares within 0.001.
+
+Adopted Dec 3, 2026 (owner's go-ahead): the picture held once per render and `step4`
+(`DetailTuning.guidedStep = 4`) are how the detail bands always run now; the switches and
+`sweepDetail` were removed (in git history at 930c7fb).
