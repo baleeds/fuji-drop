@@ -879,15 +879,14 @@ final class EditorModel: ObservableObject {
             settings: s, quality: allowDecode ? .exact : .interactive, allowDecode: allowDecode,
             masks: masks.masks, overlay: overlay, scopeRegion: tool == .crop ? Self.wholePicture : visible,
             scopeZoom: scopeZoom)
-        let dragged = activeSlider != nil
         return {
-            let started = Date()
-            let result = engine.render(request)
-            // For the intermittent black frames (`RenderLog`).
-            RenderLog.write(String(format: "render %@ decode=%d drag=%d stock=%@ %.0f ms mean=%@",
-                                   "\(request.quality)", allowDecode ? 1 : 0, dragged ? 1 : 0, s.stock,
-                                   Date().timeIntervalSince(started) * 1000,
-                                   result.map { String(format: "%.3f", RenderLog.mean($0.image)) } ?? "none"))
+            let clock = ContinuousClock()
+            var result: PhotoEngine.RenderResult?
+            let took = clock.measure { result = engine.render(request) }
+            // For the intermittent black frames (`RenderLog`): measured off this queue.
+            let ms = Double(took.components.seconds) * 1000 + Double(took.components.attoseconds) / 1e15
+            RenderLog.render(String(format: "render %@ stock=%@ %.0f ms", "\(request.quality)", s.stock, ms),
+                             image: result?.image)
             return result
         }
     }
