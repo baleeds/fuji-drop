@@ -700,6 +700,14 @@ extension EditRenderer {
     /// for other settings): the analysis per decode, the masks per base exposure.
     public static func render(_ source: Source, settings: EditSettings, scale: Double = 1,
                               analysis: EditAnalysis? = nil, masks: EditMasks? = nil) throws -> CIImage {
+        try render(source, decoded: try decode(source, settings: settings, scale: scale), settings: settings,
+                   analysis: analysis, masks: masks)
+    }
+
+    /// `render` from a decode already made (`decode` with these settings), e.g. one held in
+    /// memory (`ZoomedRender`).
+    public static func render(_ source: Source, decoded: CIImage, settings: EditSettings,
+                              analysis: EditAnalysis? = nil, masks: EditMasks? = nil) throws -> CIImage {
         var analysis = analysis.flatMap { $0.matches(settings) ? $0 : nil }
         if analysis == nil, EditAnalysis.isNeeded(for: settings) {
             analysis = try EditAnalysis.analyze(source, settings: settings)
@@ -712,8 +720,7 @@ extension EditRenderer {
             masks = try EditMasks.measure(source, baseExposure: settings.baseExposure, scene: settings.usesScene,
                                           faces: settings.needsFaceParts, subject: settings.usesSubject)
         }
-        return finish(try decode(source, settings: settings, scale: scale), settings: settings,
-                      analysis: analysis, masks: masks, noiseISO: source.noiseISO)
+        return finish(decoded, settings: settings, analysis: analysis, masks: masks, noiseISO: source.noiseISO)
     }
 
     // MARK: Helpers

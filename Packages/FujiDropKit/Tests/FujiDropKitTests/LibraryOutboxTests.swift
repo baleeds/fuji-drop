@@ -432,13 +432,13 @@ final class LibraryOutboxTests: XCTestCase {
         XCTAssertEqual(after, before, "no request when the store has none")
     }
 
-    func testAPreviewSentFromElsewhereArrivesWhileTheKeeperIsOpenInTheEditor() async throws {
+    func testAPreviewSentFromElsewhereArrivesWhileAnEditorIsOpen() async throws {
         let (phone, _) = try library("iPhone")
         let request = try keepRequest(1)
         _ = try await phone.keep(request)
         let (mac, _) = try library("MacBook")
         try await mac.reconcile()
-        let mark = mac.markEditing(request.key)
+        let hold = mac.holdPreviewRenders()
 
         let bw = try await phone.createVariant(of: request.key, name: "B&W", settings: exposure(0.5))
         let ref = VariantRef(key: request.key, id: bw.id)
@@ -447,7 +447,7 @@ final class LibraryOutboxTests: XCTestCase {
         await mac.renderDuePreviews(with: StubRenderer())
         let local = await mac.previewURL(for: ref)
         XCTAssertEqual(try Data(contentsOf: local), Data("theirs".utf8), "fetched: no render from the original needed")
-        withExtendedLifetime(mark) {}
+        withExtendedLifetime(hold) {}
     }
 
     // MARK: Variants

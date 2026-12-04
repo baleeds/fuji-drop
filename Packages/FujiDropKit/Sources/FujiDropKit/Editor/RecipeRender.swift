@@ -3,7 +3,7 @@ import Foundation
 /// Renders a recipe on its original without an editor open: export from the Keepers library
 /// (docs/KEEPERS-LIBRARY-PLAN.md, "Export"). Decodes the RAW, measures what the recipe needs
 /// (the analysis always; masks only if it uses them), and writes the picture the editor would
-/// save. Blocking and memory-heavy: run it on `Background.raw`, one at a time.
+/// save. Blocking and memory-heavy: run it on `Background.raw` (or `.preview`), one at a time.
 public enum RecipeRender {
     /// Writes the recipe as the export sheet's `preset` asks: format, quality, long edge and
     /// location (`includeRAW` is the caller's). `quality` overrides the preset's. `settings`

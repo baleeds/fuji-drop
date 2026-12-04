@@ -4,10 +4,12 @@ import SwiftUI
 /// Vectorscope and luma waveform side by side, styled after Scopes 2 (the owner's desktop tool).
 struct ScopesPanel: View {
     @ObservedObject var model: EditorModel
+    /// Watched on its own: the traces change for each step of a pan.
+    @ObservedObject var traces: ScopeTraces
 
     var body: some View {
         HStack(spacing: 8) {
-            Vectorscope(trace: model.vectorTrace, zoom: model.scopeZoom)
+            Vectorscope(trace: traces.current.vector, zoom: model.scopeZoom)
                 .aspectRatio(1, contentMode: .fit)
                 .onTapGesture {
                     Haptics.selection()
@@ -16,7 +18,7 @@ struct ScopesPanel: View {
                 .accessibilityLabel("Vectorscope")
                 .accessibilityAddTraits(.isButton)
                 .accessibilityHint("Switches between normal and 2× zoom")
-            Waveform(trace: model.waveformTrace)
+            Waveform(trace: traces.current.waveform)
                 .accessibilityLabel("Luma waveform")
         }
     }

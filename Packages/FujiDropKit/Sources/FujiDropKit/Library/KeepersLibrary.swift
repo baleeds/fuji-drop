@@ -123,9 +123,9 @@ public actor KeepersLibrary {
     /// Keepers whose shared preview this device should write: only the device that changed
     /// the main variant writes it.
     public private(set) var sharedPreviewsDue: Set<String> = []
-    /// Keepers open in the editor, counted (`markEditing`). Locked, so the editor marks one as
-    /// it opens and closes, in that order.
-    private nonisolated let editing = Mutex<[String: Int]>([:])
+    /// Editors open, counted (`holdPreviewRenders`). Locked, so an editor takes and releases
+    /// its hold as it opens and closes, in that order.
+    private nonisolated let holds = Mutex(0)
     /// The last error writing to the store (the outbox keeps the write).
     public private(set) var lastWriteError: Error?
 
@@ -568,7 +568,7 @@ public actor KeepersLibrary {
     /// original has reached the store (or was kept here), and the variant wasn't just changed
     /// on another device, which sends its own preview with the change.
     public func shouldRenderFromOriginal(_ ref: VariantRef) -> Bool {
-        guard !isEditing(ref.key), let entry = entries[ref.key], entry.originalSeen,
+        guard !previewRendersHeld, let entry = entries[ref.key], entry.originalSeen,
               let variant = entry.variants[ref.id] else { return false }
         return variant.modified.device == device || now().timeIntervalSince(variant.modified.date) >= Self.previewWait
     }
@@ -582,24 +582,24 @@ public actor KeepersLibrary {
         }
     }
 
-    /// The editor opened the keeper: until the mark is released, none of its previews render
-    /// from the original. Autosave changes the recipe every few seconds, each render decodes the
-    /// whole RAW beside the editor's own, and the editor stores the picture on screen when it
-    /// closes; anything still due then renders at the next sync.
-    public nonisolated func markEditing(_ key: String) -> EditingMark {
-        editing.withLock { $0[key, default: 0] += 1 }
-        return EditingMark(library: self, key: key)
+    /// An editor opened: until the hold is released, no previews render from originals, of any
+    /// keeper. Each decodes a whole RAW, measures it and renders it on the same GPU as the
+    /// editor, which must never wait for anything else. The editor stores its own keeper's
+    /// preview when it closes; everything still due renders then (`AppLibrary.editorClosed`).
+    /// Previews another device sent are still fetched.
+    public nonisolated func holdPreviewRenders() -> PreviewRenderHold {
+        holds.withLock { $0 += 1 }
+        return PreviewRenderHold(library: self)
     }
 
-    /// A keeper open in the editor (`markEditing`), until this is released.
-    public final class EditingMark: Sendable {
+    /// Previews held back while an editor is open (`holdPreviewRenders`), until this is released.
+    public final class PreviewRenderHold: Sendable {
         let library: KeepersLibrary
-        let key: String
-        init(library: KeepersLibrary, key: String) { (self.library, self.key) = (library, key) }
-        deinit { library.editing.withLock { if let n = $0[key] { $0[key] = n > 1 ? n - 1 : nil } } }
+        init(library: KeepersLibrary) { self.library = library }
+        deinit { library.holds.withLock { $0 = max(0, $0 - 1) } }
     }
 
-    public nonisolated func isEditing(_ key: String) -> Bool { editing.withLock { $0[key] != nil } }
+    public nonisolated var previewRendersHeld: Bool { holds.withLock { $0 > 0 } }
 
     /// How long another device's change waits for its preview before this device makes one.
     static let previewWait: TimeInterval = 10 * 60
@@ -658,9 +658,9 @@ public actor KeepersLibrary {
             }
             // Sent by the device that made the change: no need for the original.
             if await fetchVariantPreview(ref) { continue }
-            // Not from the original while the editor has it open (checked for each: it may open
+            // Not from the original while an editor is open (checked for each: one may open
             // while an earlier one renders).
-            if isEditing(ref.key) { continue }
+            if previewRendersHeld { continue }
             let original = await originalStatus(of: ref.key) == .missing ? nil : await originalURL(of: ref.key)
             // The original is here: fill in camera details if the record has none.
             if let original { await recordCamera(of: ref.key, from: original) }
