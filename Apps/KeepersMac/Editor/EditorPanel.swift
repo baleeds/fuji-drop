@@ -78,7 +78,8 @@ private struct ScopesBlock: View {
                             .help("Luma waveform")
                     }
                 }
-                .frame(height: 120)
+                // On its own, the vectorscope takes the block's width.
+                .frame(height: vector && !wave ? 280 : 120)
             }
         }
         .padding(10)
