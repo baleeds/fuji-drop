@@ -10,7 +10,7 @@ enum SidebarItem: Hashable {
     case importDay(String)
 }
 
-/// The Library window (docs/DESKTOP-PLAN.md › Library): years, months and days in the sidebar;
+/// The Library window (docs/DESKTOP-PLAN.md › Library): each day a collage in the sidebar, by month;
 /// one tile per moment in rows by day; the viewer over it; the store's state in one footer line.
 struct LibraryBrowser: View {
     @ObservedObject var model: MacLibraryModel
@@ -24,7 +24,7 @@ struct LibraryBrowser: View {
     var body: some View {
         NavigationSplitView {
             LibrarySidebar(model: model, culling: culling, item: item, select: select, eject: eject)
-                .navigationSplitViewColumnWidth(min: 180, ideal: 210)
+                .navigationSplitViewColumnWidth(min: 200, ideal: 250, max: 360)
         } detail: {
             VStack(spacing: 0) {
                 switch item {
@@ -125,30 +125,25 @@ private struct LibrarySidebar: View {
     let item: SidebarItem
     let select: (SidebarItem) -> Void
     let eject: () -> Void
-    /// Months showing their days.
-    @State private var expanded: Set<String> = []
 
     var body: some View {
-        List(selection: Binding(get: { item }, set: { new in
-            guard let new else { return }
-            if case .library(.month(let y, let m)) = new { expanded.insert(MacLibraryModel.Month.id(year: y, month: m)) }
-            select(new)
-        })) {
+        List(selection: Binding(get: { item }, set: { if let new = $0 { select(new) } })) {
             Section("Library") {
-                row("All Keepers", count: model.listing.keepers.count, symbol: "photo.on.rectangle")
-                    .tag(SidebarItem.library(.all))
+                HStack {
+                    Label("All Keepers", systemImage: "photo.on.rectangle")
+                    Spacer()
+                    Text("\(model.listing.keepers.count)").foregroundStyle(.secondary).monospacedDigit()
+                }
+                .tag(SidebarItem.library(.all))
             }
             Section("Import") { importRows }
-            ForEach(model.years) { year in
-                Section(String(year.year)) {
-                    ForEach(year.months) { month in
-                        monthRow(month)
-                            .tag(SidebarItem.library(.month(year: month.year, month: month.month)))
-                        if expanded.contains(month.id) {
-                            ForEach(month.days) { day in
-                                row(shortTitle(day), count: day.count, symbol: nil)
-                                    .padding(.leading, 18)
-                                    .tag(SidebarItem.library(.day(day.id)))
+            ForEach(model.months) { month in
+                Section(month.title) {
+                    ForEach(month.days) { day in
+                        collageRow(.library(.day(day.id))) {
+                            DayCollage(title: day.title, subtitle: day.count == 1 ? "1 kept" : "\(day.count) kept", samples: day.sampleIDs,
+                                       selected: item == .library(.day(day.id))) { id in
+                                PreviewImage(entry: id.flatMap { model.listing.keepers[$0]?.main }, pixels: 400)
                             }
                         }
                     }
@@ -158,6 +153,14 @@ private struct LibrarySidebar: View {
         .listStyle(.sidebar)
     }
 
+    /// A day's collage: outlined when chosen, rather than the list's selection bar behind it.
+    private func collageRow(_ tag: SidebarItem, @ViewBuilder _ collage: () -> some View) -> some View {
+        collage()
+            .padding(.vertical, 3)
+            .selectionDisabled()
+            .onTapGesture { select(tag) }
+    }
+
     /// The camera or card, then its days (kept of shot), or a row to start importing.
     @ViewBuilder private var importRows: some View {
         if culling.connection == .none {
@@ -165,7 +168,7 @@ private struct LibrarySidebar: View {
                 .tag(SidebarItem.importing)
         } else {
             HStack {
-                Label(sourceTitle, systemImage: culling.source == .camera ? "camera" : "sdcard")
+                Label(culling.sourceTitle, systemImage: culling.source == .camera ? "camera" : "sdcard")
                 if culling.connection == .reconnecting { Text("unplugged").font(.caption).foregroundStyle(.orange) }
                 Spacer()
                 Button { eject() } label: { Image(systemName: "eject").foregroundStyle(.secondary) }
@@ -173,63 +176,21 @@ private struct LibrarySidebar: View {
                     .help("Eject")
             }
             .tag(SidebarItem.importing)
-            let kept = keptByDay
             ForEach(culling.days) { day in
-                HStack {
-                    Text(day.date?.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()) ?? day.title)
-                    Spacer()
-                    let n = kept[day.id] ?? 0
-                    Text(n > 0 ? "\(n)/\(day.shotIDs.count)" : "\(day.shotIDs.count)")
-                        .foregroundStyle(.secondary).monospacedDigit()
+                collageRow(.importDay(day.id)) {
+                    DayCollage(title: day.title, subtitle: subtitle(day), samples: day.sampleIDs,
+                               selected: item == .importDay(day.id)) { id in
+                        ShotThumbnail(thumbnail: id.flatMap { culling.shots[$0]?.thumbnail })
+                    }
                 }
-                .padding(.leading, 18)
-                .tag(SidebarItem.importDay(day.id))
             }
         }
     }
 
-    /// Frames kept of each day, worked out once per redraw.
-    private var keptByDay: [String: Int] {
-        Dictionary(culling.days.map { ($0.id, culling.selected(in: $0.shotIDs).count) }, uniquingKeysWith: { a, _ in a })
-    }
-
-    private var sourceTitle: String {
-        switch culling.source {
-        case .files(let name): return name
-        default: return culling.cameraID ?? "Camera"
-        }
-    }
-
-    /// A month with its own chevron (a disclosure group inside a selectable row drew its
-    /// chevron in the sidebar's vibrancy, white on some rows).
-    private func monthRow(_ month: MacLibraryModel.Month) -> some View {
-        HStack(spacing: 4) {
-            Button {
-                expanded.formSymmetricDifference([month.id])
-            } label: {
-                Image(systemName: expanded.contains(month.id) ? "chevron.down" : "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 14, height: 14)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            Text(month.title)
-            Spacer()
-            Text("\(month.count)").foregroundStyle(.secondary).monospacedDigit()
-        }
-    }
-
-    private func row(_ title: String, count: Int, symbol: String?) -> some View {
-        HStack {
-            if let symbol { Label(title, systemImage: symbol) } else { Text(title) }
-            Spacer()
-            Text("\(count)").foregroundStyle(.secondary).monospacedDigit()
-        }
-    }
-
-    private func shortTitle(_ day: LibraryListing.Day) -> String {
-        day.date?.formatted(.dateTime.weekday(.abbreviated).day()) ?? day.title
+    /// "240 shots · 12 kept".
+    private func subtitle(_ day: CullingModel.Day) -> String {
+        let kept = culling.keptCount(in: day.shotIDs)
+        return [CullingModel.shotsLabel(day), kept > 0 ? "\(kept) kept" : nil].compactMap { $0 }.joined(separator: " · ")
     }
 }
 

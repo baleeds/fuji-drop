@@ -7,8 +7,9 @@ import SwiftUI
 /// scores and flaw tips, and every decision one key:
 ///
 /// ↵ keep the frame on screen and go to the next moment · Space keep or unkeep it ·
-/// 1–9 show that frame · ← → previous / next moment · F Faces · C compare · M merge ·
-/// ⌫ skip the moment.
+/// ← → or 1–9 the moment's frames · ↑ ↓ previous / next moment · F Faces · C compare ·
+/// M merge · ⌫ skip the moment. The day's moments are listed down the left. The same actions
+/// are buttons under the frames, for the mouse; the key hints show on request.
 struct CullView: View {
     @ObservedObject var model: CullingModel
     /// The day's moments, and the one on screen.
@@ -17,6 +18,8 @@ struct CullView: View {
     @State private var showFaces = false
     @State private var comparing: Compare?
     @State private var confirmMerge: [String]?
+    /// The row of key hints under the buttons (the keyboard button), remembered.
+    @AppStorage("cullShowsKeys") private var showsKeys = false
     @FocusState private var focused: Bool
 
     struct Compare: Equatable {
@@ -31,31 +34,18 @@ struct CullView: View {
         // Worked out once per redraw and handed down.
         let moment = self.moment
         let ranking = model.ranking(of: moment)
-        VStack(spacing: 0) {
-            header(moment)
+        HStack(spacing: 0) {
+            MomentList(model: model, moments: moments, current: momentIndex, select: showMoment)
+                .frame(width: 176)
             Divider()
-            if moments.isEmpty {
-                ProgressView(model.order.isEmpty ? "" : "Reading previews · \(model.dayProcessed) of \(model.order.count)")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let comparing {
-                CompareView(model: model, compare: comparing, ranking: ranking,
-                            keep: keep, swapRight: swapRight, close: { self.comparing = nil })
-            } else {
-                frameView(ranking)
-                if showFaces {
-                    FacesPanel(model: model, ids: moment, rows: model.faceRows(moment), shown: shown, select: { shown = $0 })
-                }
-                Divider()
-                MomentStrip(model: model, ids: moment, shown: shown, ranking: ranking, select: { shown = $0 })
-            }
-            Divider()
-            keyHints
+            main(moment, ranking)
         }
         .focusable()
         .focusEffectDisabled()
         .focused($focused)
         .onAppear { focused = true; showMoment(0) }
-        .onChange(of: model.selectedDayID) { showMoment(0) }
+        // A day picked in the sidebar: its first moment, with the keys back here.
+        .onChange(of: model.selectedDayID) { showMoment(0); focused = true }
         // Moments regroup as previews arrive: keep the frame on screen if it's still there.
         .onChange(of: moments) {
             if let shown, let i = moments.firstIndex(where: { $0.contains(shown) }) { momentIndex = i } else { showMoment(momentIndex) }
@@ -71,6 +61,82 @@ struct CullView: View {
         } message: { _ in
             Text("A bracket becomes one HDR frame, a burst one cleaner frame. The merged frame joins the moment; keep it like any other.")
         }
+    }
+
+    /// The moment on screen: header, frame (or compare), faces, the moment's frames, keys.
+    private func main(_ moment: [String], _ ranking: CullingModel.Ranking?) -> some View {
+        VStack(spacing: 0) {
+            header(moment)
+            Divider()
+            if moments.isEmpty {
+                ProgressView(model.order.isEmpty ? "" : "Reading previews · \(model.dayProcessed) of \(model.order.count)")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let comparing {
+                CompareView(model: model, compare: comparing, ranking: ranking,
+                            keep: keep, swapRight: swapRight, close: { self.comparing = nil })
+            } else {
+                frameView(ranking)
+                if showFaces {
+                    FacesPanel(model: model, ids: moment, rows: model.faceRows(moment), shown: shown, select: { shown = $0 })
+                }
+                Divider()
+                MomentStrip(model: model, ids: moment, shown: shown, ranking: ranking, select: { shown = $0 },
+                            compare: { other in if let shown, other != shown { comparing = Compare(left: shown, right: other) } })
+                Divider()
+                actionBar(moment, ranking)
+            }
+            if showsKeys {
+                Divider()
+                keyHints
+            }
+        }
+    }
+
+    /// Every key as a button, for the mouse: the key is in each one's tooltip.
+    private func actionBar(_ moment: [String], _ ranking: CullingModel.Ranking?) -> some View {
+        let kept = shown.map(model.isSelected) ?? false
+        return HStack(spacing: 8) {
+            ControlGroup {
+                Button("Previous Moment", systemImage: "chevron.up") { showMoment(momentIndex - 1) }
+                    .disabled(momentIndex == 0)
+                    .help("Previous moment (↑)")
+                Button("Next Moment", systemImage: "chevron.down") { showMoment(momentIndex + 1) }
+                    .disabled(momentIndex >= moments.count - 1)
+                    .help("Next moment, without keeping (↓)")
+            }
+            .controlGroupStyle(.navigation)
+            .fixedSize()
+            Button(kept ? "Kept" : "Keep", systemImage: kept ? "checkmark.circle.fill" : "circle") {
+                if let shown { model.toggleSelection(shown) }
+            }
+            .help(kept ? "Unkeep this frame (Space)" : "Keep this frame, and stay on this moment to keep another (Space)")
+            Button("Keep & Next", systemImage: "checkmark.circle") { keepAndNext() }
+            .buttonStyle(.borderedProminent)
+            .help("Keep this frame and go to the next moment (↵)")
+            Button("Skip") { showMoment(momentIndex + 1) }
+                .help("Go to the next moment without keeping anything (⌫)")
+            Spacer()
+            Toggle("Faces", systemImage: "face.smiling", isOn: $showFaces)
+                .toggleStyle(.button)
+                .help("Each person's face in every frame, to spot closed eyes (F)")
+            Button("Compare", systemImage: "rectangle.split.2x1") {
+                if let shown, let right = model.challenger(for: shown, in: moment, ranking: ranking) {
+                    comparing = Compare(left: shown, right: right)
+                }
+            }
+            .disabled(moment.count < 2)
+            .help("Two frames side by side, zoomed together (C). Or right-click a frame below.")
+            if let group, !model.isMerged(group) {
+                Button("Merge…", systemImage: "square.stack.3d.down.right") { confirmMerge = group }
+                    .help("Merge the bracket or burst into one frame (M)")
+            }
+            Button("Keyboard Shortcuts", systemImage: "keyboard") { showsKeys.toggle() }
+                .labelStyle(.iconOnly)
+                .help(showsKeys ? "Hide the keyboard shortcuts" : "Show the keyboard shortcuts")
+        }
+        .focusable(false)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
     }
 
     // MARK: Parts
@@ -139,8 +205,8 @@ struct CullView: View {
         HStack(spacing: 14) {
             hint("↵", "keep + next")
             hint("Space", "keep")
-            hint("1–9", "frame")
-            hint("← →", "moment")
+            hint("← → 1–9", "frame")
+            hint("↑ ↓", "moment")
             hint("F", showFaces ? "hide faces" : "faces")
             hint("C", "compare")
             if group != nil { hint("M", "merge") }
@@ -181,7 +247,19 @@ struct CullView: View {
         model.focus(on: ids, next: Array(moments[(momentIndex + 1)..<min(momentIndex + 4, moments.count)]))
     }
 
+    /// ← →: the moment's previous or next frame (stops at either end).
+    private func showFrame(step: Int) {
+        guard let shown, let i = moment.firstIndex(of: shown), moment.indices.contains(i + step) else { return }
+        self.shown = moment[i + step]
+    }
+
     /// Keeps `id`, adding to any already kept in the moment (never unkeeps).
+    /// ↵ and Keep & Next: keep the frame on screen and go to the next moment.
+    private func keepAndNext() {
+        if let shown { keep(shown) }
+        showMoment(momentIndex + 1)
+    }
+
     private func keep(_ id: String) {
         if !model.isSelected(id) { model.toggleSelection(id) }
     }
@@ -215,10 +293,12 @@ struct CullView: View {
     private func handleFrame(_ press: KeyPress) -> KeyPress.Result {
         guard let shown else { return .ignored }
         switch press.key {
-        case .return: keep(shown); showMoment(momentIndex + 1)
+        case .return: keepAndNext()
         case .space: model.toggleSelection(shown)
-        case .leftArrow: showMoment(momentIndex - 1)
-        case .rightArrow, .delete, .deleteForward: showMoment(momentIndex + 1)
+        case .leftArrow: showFrame(step: -1)
+        case .rightArrow: showFrame(step: 1)
+        case .upArrow: showMoment(momentIndex - 1)
+        case .downArrow, .delete, .deleteForward: showMoment(momentIndex + 1)
         default:
             switch press.characters.lowercased() {
             case "f": showFaces.toggle()
@@ -237,14 +317,87 @@ struct CullView: View {
     }
 }
 
+/// The day's moments down the left, each as the frame that stands for it (kept, else the
+/// best), with its time and frame count, ticked when one is kept. Click opens a moment; the
+/// list follows ↑ ↓.
+private struct MomentList: View {
+    @ObservedObject var model: CullingModel
+    let moments: [[String]]
+    let current: Int
+    let select: (Int) -> Void
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 6) {
+                    // Identified by the moment's first frame only: moments regroup as previews
+                    // arrive, and a second id by position left rows drawn before then stale.
+                    ForEach(Array(moments.enumerated()), id: \.element.first) { index, ids in
+                        row(ids, current: index == current)
+                            .equatable()
+                            .onTapGesture { select(index) }
+                    }
+                }
+                .padding(8)
+            }
+            .onAppear { proxy.scrollTo(currentID, anchor: .center) }
+            .onChange(of: currentID) { withAnimation(.snappy(duration: 0.2)) { proxy.scrollTo(currentID) } }
+        }
+    }
+
+    private var currentID: String? { moments.indices.contains(current) ? moments[current].first : nil }
+
+    private func row(_ ids: [String], current: Bool) -> MomentRow {
+        let kept = model.selected(in: ids)
+        // The kept frame stands for the moment; ranking it is only needed when there's none.
+        return MomentRow(thumbnail: model.shots[kept.first ?? model.hero(of: ids)]?.thumbnail,
+                         label: ids.count > 1 ? "\(model.timeLabel(of: ids)) · \(ids.count)" : model.timeLabel(of: ids),
+                         kept: kept.isEmpty ? nil : kept.allSatisfy(model.isSaved), current: current)
+    }
+}
+
+/// One row of `MomentList`, from plain values so it redraws only when one of them changes
+/// (the culling model publishes often: every RAF copied, every score).
+private struct MomentRow: View, Equatable {
+    let thumbnail: CGImage?
+    let label: String
+    /// Nil: nothing kept; else whether every keep has finished.
+    let kept: Bool?
+    let current: Bool
+
+    var body: some View {
+        ShotThumbnail(thumbnail: thumbnail)
+            .frame(height: 104)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay {
+                RoundedRectangle(cornerRadius: 6).strokeBorder(current ? Color.accentColor : .clear, lineWidth: 3)
+            }
+            .overlay(alignment: .bottomLeading) {
+                Text(label).modifier(Badge(compact: true)).padding(4)
+            }
+            .overlay(alignment: .topTrailing) {
+                if let kept { KeptMark(kept: true, saved: kept).padding(4) }
+            }
+            .opacity(current || kept != nil ? 1 : 0.8)
+            .contentShape(Rectangle())
+    }
+
+    static func == (a: Self, b: Self) -> Bool {
+        a.thumbnail === b.thumbnail && a.label == b.label && a.kept == b.kept && a.current == b.current
+    }
+}
+
 /// The moment's frames, numbered for 1–9, each with its score and any flaw, the best one
-/// starred and kept ones ticked. Click shows a frame; double-click keeps it.
+/// starred. Click shows a frame; its circle (or a double-click) keeps it; right-click to
+/// compare it with the one shown.
 private struct MomentStrip: View {
     @ObservedObject var model: CullingModel
     let ids: [String]
     let shown: String?
     let ranking: CullingModel.Ranking?
     let select: (String) -> Void
+    /// Compares a frame with the one on screen.
+    let compare: (String) -> Void
 
     var body: some View {
         ScrollView(.horizontal) {
@@ -252,7 +405,7 @@ private struct MomentStrip: View {
                 ForEach(Array(ids.enumerated()), id: \.element) { index, id in
                     let breakdown = ranking?.breakdowns[id]
                     VStack(spacing: 4) {
-                        ShotImage(shot: model.shots[id], pixels: 400, contentMode: .fill)
+                        ShotThumbnail(thumbnail: model.shots[id]?.thumbnail)
                             .frame(width: 132, height: 88)
                             .clipShape(RoundedRectangle(cornerRadius: 5))
                             .overlay {
@@ -263,14 +416,7 @@ private struct MomentStrip: View {
                             .overlay(alignment: .topLeading) {
                                 Text("\(index + 1)").monospacedDigit().modifier(Badge(compact: true))
                             }
-                            .overlay(alignment: .topTrailing) {
-                                if model.isSelected(id) {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .symbolRenderingMode(.palette)
-                                        .foregroundStyle(.white, model.isSaved(id) ? .green : .blue)
-                                        .font(.title3).padding(4)
-                                }
-                            }
+                            .overlay(alignment: .topTrailing) { keepCircle(id) }
                             .overlay(alignment: .bottom) {
                                 if let flaw = breakdown?.flaws.first {
                                     Text(flaw.title).modifier(Badge(compact: true))
@@ -287,12 +433,47 @@ private struct MomentStrip: View {
                     .onTapGesture {
                         if NSApp.currentEvent?.clickCount == 2 { model.toggleSelection(id) } else { select(id) }
                     }
+                    .contextMenu {
+                        Button(model.isSelected(id) ? "Unkeep" : "Keep") { model.toggleSelection(id) }
+                        Button("Compare with the Frame Shown") { compare(id) }.disabled(id == shown)
+                    }
                 }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
         }
         .frame(height: 132)
+    }
+}
+
+extension MomentStrip {
+    /// Keep or unkeep with one click, as selecting in Photos: an empty circle until kept, then
+    /// ticked (blue while it's being kept, green once it is).
+    fileprivate func keepCircle(_ id: String) -> some View {
+        let kept = model.isSelected(id)
+        return Button { model.toggleSelection(id) } label: {
+            KeptMark(kept: kept, saved: kept && model.isSaved(id))
+                .shadow(color: .black.opacity(0.4), radius: 2)
+                .padding(4)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .help(kept ? "Unkeep" : "Keep")
+    }
+}
+
+/// A frame's kept tick: blue while it's being kept, green once it is; an empty circle when
+/// not kept (the strip's keep button).
+struct KeptMark: View {
+    let kept: Bool
+    let saved: Bool
+
+    var body: some View {
+        Image(systemName: kept ? "checkmark.circle.fill" : "circle")
+            .symbolRenderingMode(.palette)
+            .foregroundStyle(.white, kept ? (saved ? Color.green : .blue) : .black.opacity(0.25))
+            .font(.title3)
     }
 }
 

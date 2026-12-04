@@ -10,34 +10,24 @@ final class MacLibraryModel: ObservableObject {
     /// What the sidebar shows.
     enum Scope: Hashable {
         case all
-        case year(Int)
-        case month(year: Int, month: Int)
         case day(String)
     }
 
-    /// A year in the sidebar, its months, and their days.
-    struct Year: Identifiable {
-        let year: Int
-        var months: [Month]
-        var count: Int { months.reduce(0) { $0 + $1.count } }
-        var id: Int { year }
-    }
-
+    /// A month in the sidebar, newest first, with its days as collages.
     struct Month: Identifiable {
         let year: Int
         let month: Int
         var days: [LibraryListing.Day]
-        var count: Int { days.reduce(0) { $0 + $1.count } }
-        var id: String { Self.id(year: year, month: month) }
-        static func id(year: Int, month: Int) -> String { "\(year)-\(month)" }
+        var id: String { "\(year)-\(month)" }
+        /// "March 2026".
         var title: String {
             DateComponents(calendar: .current, year: year, month: month).date?
-                .formatted(.dateTime.month(.wide)) ?? "\(month)"
+                .formatted(.dateTime.month(.wide).year()) ?? "\(month) \(year)"
         }
     }
 
     @Published private(set) var listing = LibraryListing() { didSet { refreshShown() } }
-    @Published private(set) var years: [Year] = []
+    @Published private(set) var months: [Month] = []
     @Published private(set) var loaded = false
     /// What the sidebar picked; change it with `choose(_:)`.
     @Published private(set) var scope: Scope = .all { didSet { refreshShown() } }
@@ -75,7 +65,7 @@ final class MacLibraryModel: ObservableObject {
         guard let library = session.library else {
             // Closed (signed out, another store): nothing of the last one stays.
             listing = LibraryListing()
-            years = []
+            months = []
             loaded = false
             open = nil
             openVariant = nil
@@ -88,7 +78,7 @@ final class MacLibraryModel: ObservableObject {
             let listing = await LibraryListing.load(library, burstGap: burstGap)
             guard !Task.isCancelled, session.library === library else { return }
             self.listing = listing
-            years = Self.years(listing.days)
+            months = Self.months(listing.days)
             // Culling shows these as kept, wherever they were kept ("kept anywhere counts").
             let keys = Set(listing.keepers.keys)
             if culling.keptElsewhere != keys { culling.keptElsewhere = keys }
@@ -103,20 +93,16 @@ final class MacLibraryModel: ObservableObject {
         }
     }
 
-    private static func years(_ days: [LibraryListing.Day]) -> [Year] {
-        var years: [Year] = []
+    private static func months(_ days: [LibraryListing.Day]) -> [Month] {
+        var months: [Month] = []
         let calendar = Calendar.current
         for day in days {
             guard let date = day.date else { continue }
             let y = calendar.component(.year, from: date), m = calendar.component(.month, from: date)
-            if years.last?.year != y { years.append(Year(year: y, months: [])) }
-            if years[years.count - 1].months.last?.month != m {
-                years[years.count - 1].months.append(Month(year: y, month: m, days: []))
-            }
-            let last = years[years.count - 1].months.count - 1
-            years[years.count - 1].months[last].days.append(day)
+            if months.last?.year != y || months.last?.month != m { months.append(Month(year: y, month: m, days: [])) }
+            months[months.count - 1].days.append(day)
         }
-        return years
+        return months
     }
 
     /// The sidebar's choice. The same choice again changes nothing (writing it back would
@@ -128,15 +114,10 @@ final class MacLibraryModel: ObservableObject {
     }
 
     private func refreshShown() {
-        let calendar = Calendar.current
         shownDays = listing.days.filter { day in
             switch scope {
             case .all: return true
             case .day(let id): return day.id == id
-            case .year(let y):
-                return day.date.map { calendar.component(.year, from: $0) == y } ?? false
-            case .month(let y, let m):
-                return day.date.map { calendar.component(.year, from: $0) == y && calendar.component(.month, from: $0) == m } ?? false
             }
         }
         pageOrder = shownDays.flatMap(\.moments).flatMap { $0 }
@@ -146,9 +127,6 @@ final class MacLibraryModel: ObservableObject {
     var scopeTitle: String {
         switch scope {
         case .all: return "All Keepers"
-        case .year(let y): return String(y)
-        case .month(let y, let m):
-            return years.first { $0.year == y }?.months.first { $0.month == m }.map { "\($0.title) \(y)" } ?? ""
         case .day(let id): return listing.days.first { $0.id == id }?.title ?? ""
         }
     }

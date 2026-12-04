@@ -16,6 +16,24 @@ struct ShotImage: View {
     static func key(_ shot: CullingModel.Shot) -> String { "card:\(shot.key)" }
 }
 
+/// A card shot small (strips, lists, collages): its thumbnail, already decoded when its
+/// preview was read (512 px on the Mac), so scrolling never decodes. Filled to its frame.
+struct ShotThumbnail: View, Equatable {
+    let thumbnail: CGImage?
+
+    var body: some View {
+        Rectangle().fill(.quaternary)
+            .overlay {
+                if let thumbnail {
+                    Image(decorative: thumbnail, scale: 1).resizable().aspectRatio(contentMode: .fill)
+                }
+            }
+            .clipped()
+    }
+
+    static func == (a: Self, b: Self) -> Bool { a.thumbnail === b.thumbnail }
+}
+
 /// One face of a frame, cropped from its preview (Faces): a closed-eye face gets an orange
 /// outline.
 struct FaceCrop: View {
