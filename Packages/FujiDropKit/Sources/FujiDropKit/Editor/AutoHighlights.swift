@@ -24,6 +24,9 @@ public enum AutoHighlightTuning {
     public static let skinRaiseShare = 0.5
     /// Skin's Highlights at full strength (Auto only pulls down).
     public static let skinHighlights = -1.0
+    /// The share of the solved Skin Highlights Auto keeps (owner, Dec 4: the full amount, which
+    /// brings the skin's top all the way to the target, was a little strong).
+    public static let skinShare = 0.8
     /// Skin or windows covering less of the trial picture than this (pixels) are left alone.
     static let minPixels = 40
     /// A window region counts as blown when this percentile of its luma is over `windowBlown`;
@@ -66,7 +69,7 @@ extension AutoAdjust.Result {
             let target = plain + t.skinAllowance + t.skinRaiseShare * max(skinCap - plain, 0)
             let apply = { (e: inout EditSettings, u: Double) in e.skinHighlights = t.skinHighlights * u }
             if let found = strength(target, Array(scene.faceSkin.joined()), percentile: t.skinTop, apply) {
-                apply(&edit, found.strength)
+                apply(&edit, found.strength * t.skinShare)
                 notes.append(String(format: "skin's top %.0f over %.0f (cap %.0f, raised to %.0f): skin highlights %+.0f", found.start,
                                     target, plain, skinCap, edit.skinHighlights * 100))
             }
