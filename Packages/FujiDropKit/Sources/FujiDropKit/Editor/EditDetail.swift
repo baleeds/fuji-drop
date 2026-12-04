@@ -140,7 +140,7 @@ extension EditRenderer {
             guard step > 1 else {
                 guard let coef = Self.kernels["dtCoef"]?.apply(extent: extent, arguments: [box(centred, radius: radius), epsilon])
                 else { return nil }
-                return box(coef, radius: radius).insertingIntermediate()
+                return box(coef, radius: radius).insertingIntermediate(cache: false)
             }
             // Reduced by averaging (Lanczos would ring on d²), coefficients there, then enlarged.
             let small = centred.clampedToExtent().applyingFilter("CIBoxBlur", parameters: [kCIInputRadiusKey: step])
@@ -153,7 +153,7 @@ extension EditRenderer {
             }
             guard let coef = Self.kernels["dtCoef"]?.apply(extent: smallExtent, arguments: [smallBox(small.cropped(to: smallExtent)), epsilon])
             else { return nil }
-            return smallBox(coef).insertingIntermediate().clampedToExtent().samplingLinear()
+            return smallBox(coef).insertingIntermediate(cache: false).clampedToExtent().samplingLinear()
                 .transformed(by: CGAffineTransform(scaleX: step, y: step)).cropped(to: extent)
         }
 

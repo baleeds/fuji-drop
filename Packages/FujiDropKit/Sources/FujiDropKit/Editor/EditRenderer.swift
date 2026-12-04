@@ -31,6 +31,10 @@ public enum EditRenderer {
     }
 
     /// Half-float working format so the tone curve doesn't band. Shared: contexts are costly.
+    ///
+    /// Nothing is cached across renders, here or with `insertingIntermediate` (always
+    /// `cache: false`): on the iPhone, cached intermediates came back as the wrong picture,
+    /// black or another map (the editor's black frames, Dec 2026; docs/render-spike.md).
     nonisolated(unsafe) public static let context = CIContext(options: [
         .cacheIntermediates: false,
         .workingFormat: CIFormat.RGBAh,
@@ -222,7 +226,7 @@ extension EditRenderer {
         let fixed = abs(s.exposure) > 0.001
             ? decoded.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: -s.exposure]) : decoded
         var guide = fixed.applyingFilter("CILinearToSRGBToneCurve")
-        if keepGuide || s.needsMasks || (localTone && analysis != nil) { guide = guide.insertingIntermediate() }
+        if keepGuide || s.needsMasks || (localTone && analysis != nil) { guide = guide.insertingIntermediate(cache: false) }
 
         let standard = StockLibrary.standard
         guard let stock = StockLibrary.stock(s.stock) ?? standard else {

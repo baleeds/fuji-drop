@@ -54,14 +54,14 @@ struct GuidedMask {
         let shrunk = (s < 1
             ? origin.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: s, kCIInputAspectRatioKey: 1])
                 .cropped(to: CGRect(x: 0, y: 0, width: (full.width * s).rounded(), height: (full.height * s).rounded()))
-            : origin).insertingIntermediate()
+            : origin).insertingIntermediate(cache: false)
         let work = shrunk.extent
         guard let ii = kernels.squares.apply(extent: work, arguments: [shrunk]),
               let ij = kernels.crosses.apply(extent: work, arguments: [shrunk]) else { return nil }
         (self.guide, self.kernels, self.small, self.work) = (guide, kernels, shrunk, work)
         up = CGAffineTransform(translationX: full.minX, y: full.minY).scaledBy(x: full.width / work.width, y: full.height / work.height)
-        (mI, mII, mIJ) = (Self.box(shrunk, work).insertingIntermediate(), Self.box(ii, work).insertingIntermediate(),
-                          Self.box(ij, work).insertingIntermediate())
+        (mI, mII, mIJ) = (Self.box(shrunk, work).insertingIntermediate(cache: false), Self.box(ii, work).insertingIntermediate(cache: false),
+                          Self.box(ij, work).insertingIntermediate(cache: false))
     }
 
     private static func box(_ image: CIImage, _ work: CGRect) -> CIImage {
@@ -83,8 +83,8 @@ struct GuidedMask {
         // The small coefficient maps are intermediates too: a region's mask is rebuilt for each pass
         // that uses it (dehaze, tone, clarity, colour), and Core Image's cache then fits it once.
         func enlarged(_ image: CIImage) -> CIImage { image.clampedToExtent().transformed(by: up) }
-        let ma = Self.box(a, work).insertingIntermediate(), mb = Self.box(b, work).insertingIntermediate()
-        return k.apply.apply(extent: guide.extent, arguments: [enlarged(ma), enlarged(mb), guide, enlarged(p.insertingIntermediate())])
+        let ma = Self.box(a, work).insertingIntermediate(cache: false), mb = Self.box(b, work).insertingIntermediate(cache: false)
+        return k.apply.apply(extent: guide.extent, arguments: [enlarged(ma), enlarged(mb), guide, enlarged(p.insertingIntermediate(cache: false))])
     }
 
     /// Metal kernels, compiled once. Images carry alpha 1; values in RGB.
