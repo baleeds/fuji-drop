@@ -155,8 +155,16 @@ struct GuidedMask {
 enum MetalKernels {
     static func colorKernels(_ source: String, label: String) -> [String: CIColorKernel] {
         do {
-            let all = try CIKernel.kernels(withMetalString: source)
-            return Dictionary(uniqueKeysWithValues: all.compactMap { k in (k as? CIColorKernel).map { (k.name, $0) } })
+            let names = try CIKernel.kernels(withMetalString: source).compactMap { ($0 as? CIColorKernel)?.name }
+            // Each kernel from a library of its own: Core Image keys the programs it builds
+            // (a kernel fused with the transforms before it) by the library, so two kernels of
+            // one library could be run in each other's place.
+            var out: [String: CIColorKernel] = [:]
+            for name in names {
+                let own = try CIKernel.kernels(withMetalString: source + "\n// \(label) \(name)\n")
+                if let k = own.first(where: { $0.name == name }) as? CIColorKernel { out[name] = k }
+            }
+            return out
         } catch {
             StockLibrary.log.error("\(label, privacy: .public) kernels didn't compile: \(String(describing: error), privacy: .public)")
             return [:]
