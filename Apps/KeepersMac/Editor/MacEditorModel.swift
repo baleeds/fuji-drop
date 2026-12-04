@@ -175,6 +175,19 @@ final class MacEditorModel: ObservableObject {
     /// The slider (or wheel) being dragged: renders approximate until it's let go.
     @Published private(set) var activeControl: UUID?
     var dragging: Bool { activeControl != nil }
+
+    /// The exact picture for what's shown hasn't come yet (`isWorking`).
+    @Published private(set) var picturePending = false
+    /// The sharp zoomed area is on its way, or waiting for the analysis or masks (`isWorking`).
+    @Published private(set) var detailPending = false
+
+    /// The editor is still getting the picture ready: its exact render, the masks the edit needs,
+    /// or the sharp zoomed area. Not while a control drags (its frames are quick approximations;
+    /// the exact picture follows on release). For a small indicator over the picture.
+    var isWorking: Bool {
+        guard phase == .ready, !dragging else { return false }
+        return picturePending || detailPending || (settings.needsMasks && masks.isFinding)
+    }
     /// The picture before this edit (`\`).
     @Published var showingOriginal = false {
         didSet { if showingOriginal != oldValue { pictureChanged() } }
@@ -322,6 +335,8 @@ final class MacEditorModel: ObservableObject {
         autosaveTask?.cancel()
         thumbnailTask?.cancel()
         detailTask?.cancel()
+        picturePending = false
+        detailPending = false
         remoteWatch = nil
         engine = nil
         source = nil
@@ -833,6 +848,7 @@ final class MacEditorModel: ObservableObject {
     private func dropDetail() {
         latestDetail.set(latestDetail.get() + 1)
         detailTask?.cancel()
+        if detailPending { detailPending = false }
         picture.clearDetail()
     }
 
@@ -861,6 +877,7 @@ final class MacEditorModel: ObservableObject {
 
     private func requestRender() {
         guard phase == .ready, engine != nil else { return }
+        if !picturePending { picturePending = true }
         renderLoop.setNeedsRender()
     }
 
@@ -894,7 +911,12 @@ final class MacEditorModel: ObservableObject {
     }
 
     private func rendered(_ result: PhotoEngine.RenderResult?, request: PhotoEngine.RenderRequest, generation: Int) {
-        guard generation == self.generation, let result else { return }
+        guard generation == self.generation else { return }
+        // The exact picture of what's shown now (or its render failed): nothing more is coming.
+        if request.quality == .exact, request.settings == shownSettings, request.overlay == overlay, picturePending {
+            picturePending = false
+        }
+        guard let result else { return }
         analysis = result.analysis
         picture.show(result.image)
         if request.scopes { scopes.set(result.vectorTrace, result.waveformTrace, result.histogram) }
@@ -921,14 +943,21 @@ final class MacEditorModel: ObservableObject {
         detailTask?.cancel()
         detailWaiting = false
         let wantsDetail = visible.width < 0.9 || visible.height < 0.9
-        guard wantsDetail, showsEditAsIs, let engine else { return }
+        guard wantsDetail, showsEditAsIs, let engine else {
+            if detailPending { detailPending = false }
+            return
+        }
         let generation = latestDetail.get() + 1
         latestDetail.set(generation)
+        if !detailPending { detailPending = true }
         let region = visible, s = settings
         let longEdge = Double(max(viewPixels.width, viewPixels.height))
         detailTask = Task { [weak self] in
             if settle > .zero { try? await Task.sleep(for: settle) }
             guard let self, !Task.isCancelled, !self.dragging, generation == self.latestDetail.get() else { return }
+            // Done (shown, failed or stale) unless it waits for the analysis or masks below; a
+            // newer render, if any, has set it again.
+            defer { if generation == self.latestDetail.get(), !self.detailWaiting { self.detailPending = false } }
             let analysis = self.analysis, masks = self.masks.masks, scopes = self.showScopes
             let masksFinding = if case .finding = self.masks { true } else { false }
             guard Self.analysisFits(analysis, s), !(masksFinding && s.needsMasks) else {

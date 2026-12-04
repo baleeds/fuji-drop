@@ -152,6 +152,7 @@ struct EditorCanvas: View {
                 if zoomed, !model.cropping { pill("100 %") }
                 if model.pickingNeutral { pill("Click something grey") }
                 Spacer()
+                WorkingIndicator(active: model.isWorking)
             }
             if let message = model.message {
                 Text(message.text)
@@ -190,5 +191,32 @@ struct EditorCanvas: View {
             .font(.caption.weight(.semibold))
             .padding(.horizontal, 10).padding(.vertical, 5)
             .background(.ultraThinMaterial, in: Capsule())
+    }
+}
+
+/// A small spinner while the editor is still getting the picture ready (`MacEditorModel.isWorking`):
+/// shown only once the work has gone on a moment, so quick renders don't flicker it.
+private struct WorkingIndicator: View {
+    let active: Bool
+    @State private var shown = false
+
+    var body: some View {
+        ZStack {
+            if shown {
+                ProgressView()
+                    .controlSize(.small)
+                    .padding(7)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .help("Still getting the picture ready")
+                    .transition(.opacity)
+            }
+        }
+        .task(id: active) {
+            if active {
+                try? await Task.sleep(for: .milliseconds(400))
+                guard !Task.isCancelled else { return }
+            }
+            withAnimation(.easeInOut(duration: 0.2)) { shown = active }
+        }
     }
 }
