@@ -20,7 +20,7 @@ final class SpikeAppDelegate: NSObject, UIApplicationDelegate {
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         DriveUploads.shared.wake()
         let args = ProcessInfo.processInfo.arguments
-        if args.contains("-renderProfile") { RenderProfileRun.start() }
+        if args.contains("-renderProfile") || args.contains("-compareUpsample") { RenderProfileRun.start() }
         return true
     }
 
@@ -57,7 +57,13 @@ enum RenderProfileRun {
             let raws = (try? FileManager.default.contentsOfDirectory(at: docs, includingPropertiesForKeys: nil)) ?? []
             guard let raw = raws.first(where: { $0.pathExtension.uppercased() == "RAF" }) else { return log("No RAF in Documents") }
             log(UIDevice.current.model + " " + UIDevice.current.systemVersion)
-            do { try RenderProfile.run(raw: raw, longEdges: edges.isEmpty ? RenderProfile.longEdges : edges, log: log) } catch { log("Failed: \(error)") }
+            do {
+                if args.contains("-compareUpsample") {
+                    try RenderProfile.compareUpsample(raw: raw, log: log)
+                } else {
+                    try RenderProfile.run(raw: raw, longEdges: edges.isEmpty ? RenderProfile.longEdges : edges, log: log)
+                }
+            } catch { log("Failed: \(error)") }
             log("Done")
             DispatchQueue.main.async { UIApplication.shared.isIdleTimerDisabled = false }
         }

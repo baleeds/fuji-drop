@@ -179,3 +179,40 @@ rounding of the held picture); it now compares within 0.001.
 Adopted Dec 3, 2026 (owner's go-ahead): the picture held once per render and `step4`
 (`DetailTuning.guidedStep = 4`) are how the detail bands always run now; the switches and
 `sweepDetail` were removed (in git history at 930c7fb).
+
+## Highlights/Shadows and Dehaze (Dec 3)
+
+Both read a small map from the analysis (512 px: the base layer, the dark channel) enlarged to
+the picture by `EditRenderer.upsample`, Core Image's `CIEdgePreserveUpsampleFilter` guided by
+the full-size picture. The masks use the same `upsample`.
+
+Option: **cap** (`EditRenderer.upsampleLongEdge`, a spike switch, off): the guided upsample runs
+on the guide shrunk (Lanczos) to at most the cap on its long edge, then enlarges bilinearly. At
+or below the cap (×1.05) nothing changes.
+
+Setup: `RenderProfile.compareUpsample` (Mac: a temporary test; iPhone: Spike app
+`-compareUpsample`). GPU render time into a reused texture, middle of five, Contrast nudged.
+Highlights −0.4 / Shadows +0.3; Dehaze ±0.4; "both": those and Dehaze 0.3. Difference from
+today in 8-bit Display P3 levels as mean / 99.9 % / max.
+
+Mac (M2 Max), 3600 px:
+
+| Case | today | cap 2000 | cap 1500 | cap 1000 |
+|---|---|---|---|---|
+| Highlights/Shadows | 10.9 | 7.3 (0.01/1/5) | 7.9 (0.01/1/4) | 5.8 (0.02/1/5) |
+| Dehaze + | 16.1 | 10.5 (0.01/1/5) | 10.4 (0.01/1/6) | 9.5 (0.03/2/9) |
+| Dehaze − | 15.7 | 10.2 (0.00/1/3) | 10.0 (0.00/1/2) | 9.0 (0.02/1/4) |
+| both | 23.9 | 21.2 (0.02/1/6) | 18.1 (0.01/1/8) | 17.6 (0.04/2/10) |
+
+iPhone 16, 3600 px:
+
+| Case | today | cap 2000 | cap 1500 | cap 1000 |
+|---|---|---|---|---|
+| Highlights/Shadows | 37.5 | 21.0 (0.01/1/5) | 26.4 (0.01/1/5) | 15.5 (0.02/1/5) |
+| Dehaze + | 46.0 | 31.2 (0.01/1/5) | 27.0 (0.01/1/6) | 35.4 (0.03/2/8) |
+| Dehaze − | 41.8 | 30.8 (0.00/1/3) | 34.0 (0.00/1/3) | 35.9 (0.02/1/4) |
+| both | 74.0 | 55.1 (0.02/1/7) | 45.4 (0.01/1/8) | 46.4 (0.04/2/10) |
+
+At 1500 px every case was 3–22 ms on the iPhone and 3–7 ms on the Mac under every option, with
+no consistent order (caps of 1500 and 2000 leave a 1500 px picture unchanged; differences there
+were at most 1 level).

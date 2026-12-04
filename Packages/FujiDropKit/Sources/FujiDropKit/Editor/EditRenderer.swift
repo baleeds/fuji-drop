@@ -329,13 +329,32 @@ extension EditRenderer {
         return FilmOptics.vignette(geometry(image, settings: s), amount: s.vignette)
     }
 
+    /// Spike (docs/render-spike.md): `upsample` follows edges at no more than this long edge,
+    /// then enlarges smoothly. Nil: at the guide's own size.
+    nonisolated(unsafe) static var upsampleLongEdge: Double? = nil
+
     /// A small grey map from the analysis, upsampled to `guide`'s size following its edges.
     static func upsample(_ map: CIImage, guide: CIImage, spatialSigma: Double = 3, lumaSigma: Double = 0.12) -> CIImage {
-        guide.applyingFilter("CIEdgePreserveUpsampleFilter", parameters: [
+        let e = guide.extent
+        let long = max(e.width, e.height)
+        guard let cap = upsampleLongEdge, long > cap * 1.05 else {
+            return guide.applyingFilter("CIEdgePreserveUpsampleFilter", parameters: [
+                "inputSmallImage": map,
+                "inputSpatialSigma": spatialSigma,
+                "inputLumaSigma": lumaSigma,
+            ]).cropped(to: e)
+        }
+        let k = cap / long
+        let small = guide.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: k, kCIInputAspectRatioKey: 1])
+        let followed = small.applyingFilter("CIEdgePreserveUpsampleFilter", parameters: [
             "inputSmallImage": map,
             "inputSpatialSigma": spatialSigma,
             "inputLumaSigma": lumaSigma,
-        ]).cropped(to: guide.extent)
+        ]).cropped(to: small.extent)
+        return followed.clampedToExtent().samplingLinear()
+            .transformed(by: CGAffineTransform(scaleX: e.width / small.extent.width, y: e.height / small.extent.height))
+            .transformed(by: CGAffineTransform(translationX: e.minX, y: e.minY))
+            .cropped(to: e)
     }
 
     /// Dark-channel-prior dehaze: with haze map d and airlight A, transmission t = 1 − ω·d and

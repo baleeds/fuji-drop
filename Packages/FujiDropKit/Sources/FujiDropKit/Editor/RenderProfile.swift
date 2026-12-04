@@ -118,6 +118,103 @@ public enum RenderProfile {
         }
     }
 
+    /// A spike comparison: each case under each option, GPU render time only (middle of five,
+    /// into a reused texture) and the difference from the first option's picture (8-bit
+    /// Display P3 levels: mean, 99.9th percentile, max). `options` set whatever tuning they test
+    /// and are undone by `reset`.
+    public static func compare(raw: URL, longEdges: [Double] = [1500, 3600],
+                               cases: [(String, (inout EditSettings) -> Void)],
+                               options: [(String, () -> Void)], reset: () -> Void,
+                               log: (String) -> Void) throws {
+        defer { reset() }
+        guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { return log("No Metal device") }
+        let context = EditRenderer.context
+        let source = try EditRenderer.Source(url: raw)
+        var base = EditSettings.unedited(source)
+        if base.needsBaseExposure { base.baseExposure = source.filmBaseExposure; base.needsBaseExposure = false }
+        let analysis = try EditAnalysis.analyze(source, settings: base)
+        let long = max(source.size.width, source.size.height)
+        for edge in longEdges where edge <= long + 1 {
+            let d = try EditRenderer.decode(source, settings: base, scale: source.scale(forLongEdge: edge))
+            guard let cg = context.createCGImage(d, from: d.extent, format: .RGBAh, colorSpace: EditRenderer.linearSRGB)
+            else { continue }
+            let held = CIImage(cgImage: cg)
+            let w = Int(held.extent.width), h = Int(held.extent.height)
+            let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false)
+            desc.usage = [.renderTarget, .shaderWrite]
+            desc.storageMode = .private
+            guard let texture = device.makeTexture(descriptor: desc) else { continue }
+            var bitmap = [UInt8](repeating: 0, count: w * h * 4)
+            log(String(format: "— %d px —", Int(edge)))
+            for (name, change) in cases {
+                var s = base
+                change(&s)
+                var line = name
+                var reference: [UInt8]?
+                for (label, set) in options {
+                    reset()
+                    set()
+                    var nudge = 0.0
+                    func once() throws -> Double {
+                        nudge += 0.001
+                        var v = s
+                        v.contrast += nudge
+                        let image = EditRenderer.finish(held, settings: v, analysis: analysis, noiseISO: source.noiseISO)
+                        let t0 = Date()
+                        guard let buffer = queue.makeCommandBuffer() else { return .nan }
+                        let destination = CIRenderDestination(mtlTexture: texture, commandBuffer: buffer)
+                        destination.colorSpace = EditRenderer.displayP3
+                        try context.startTask(toRender: image, to: destination)
+                        buffer.commit()
+                        buffer.waitUntilCompleted()
+                        return Date().timeIntervalSince(t0) * 1000
+                    }
+                    _ = try once()
+                    _ = try once()
+                    let times = try (0..<5).map { _ in try once() }.sorted()
+                    line += String(format: " | %@ %.1f ms", label, times[2])
+                    let image = EditRenderer.finish(held, settings: s, analysis: analysis, noiseISO: source.noiseISO)
+                    context.render(image, toBitmap: &bitmap, rowBytes: w * 4, bounds: image.extent, format: .RGBA8,
+                                   colorSpace: EditRenderer.displayP3)
+                    if let reference {
+                        var counts = [Int](repeating: 0, count: 256), sum = 0, n = 0
+                        for i in 0..<bitmap.count where i % 4 != 3 {
+                            let d = abs(Int(bitmap[i]) - Int(reference[i]))
+                            counts[d] += 1
+                            sum += d
+                            n += 1
+                        }
+                        var seen = 0, p999 = 0
+                        for (v, c) in counts.enumerated() {
+                            seen += c
+                            if Double(seen) >= Double(n) * 0.999 { p999 = v; break }
+                        }
+                        line += String(format: " (%.2f/%d/%d)", Double(sum) / Double(n), p999, counts.lastIndex { $0 > 0 } ?? 0)
+                    } else {
+                        reference = bitmap
+                    }
+                }
+                log(line)
+            }
+        }
+    }
+
+    /// Highlights/Shadows and Dehaze (and a mask-free full edit) with `EditRenderer.upsampleLongEdge`
+    /// off and at a few caps.
+    public static func compareUpsample(raw: URL, log: (String) -> Void) throws {
+        try compare(raw: raw, cases: [
+            ("Highlights/Shadows", { $0.highlights = -0.4; $0.shadows = 0.3 }),
+            ("Dehaze +", { $0.dehaze = 0.4 }),
+            ("Dehaze −", { $0.dehaze = -0.4 }),
+            ("both", { $0.highlights = -0.4; $0.shadows = 0.3; $0.dehaze = 0.3 }),
+        ], options: [
+            ("today", {}),
+            ("2000", { EditRenderer.upsampleLongEdge = 2000 }),
+            ("1500", { EditRenderer.upsampleLongEdge = 1500 }),
+            ("1000", { EditRenderer.upsampleLongEdge = 1000 }),
+        ], reset: { EditRenderer.upsampleLongEdge = nil }, log: log)
+    }
+
     /// The fastest of three timed runs, after one to warm up.
     private static func best(_ work: () throws -> Void) rethrows -> Double {
         try work()
