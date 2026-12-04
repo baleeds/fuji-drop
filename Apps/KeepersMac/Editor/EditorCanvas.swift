@@ -123,8 +123,10 @@ struct EditorCanvas: View {
             .onEnded { g in
                 defer { panStart = nil }
                 guard hypot(g.translation.width, g.translation.height) <= 3 else { return }
-                // `g.location` is in the picture's own space (its frame is the gesture's view).
-                let p = CGPoint(x: g.location.x / frame.width, y: g.location.y / frame.height)
+                // `g.location` is in the canvas's space (the gesture is on the positioned picture,
+                // which fills the canvas), so it's taken from the picture's frame there: a picture
+                // narrower than the canvas (portrait) sits away from its left edge.
+                let p = CGPoint(x: (g.location.x - frame.minX) / frame.width, y: (g.location.y - frame.minY) / frame.height)
                 guard p.x >= 0, p.x <= 1, p.y >= 0, p.y <= 1 else { return }
                 if model.pickingNeutral {
                     model.pickNeutral(at: p)
