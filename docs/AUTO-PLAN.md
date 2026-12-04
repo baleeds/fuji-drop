@@ -511,6 +511,30 @@ these good-light edits have none of them. They wait for the owner's bad-light ba
 White balance rules need A4's white balance first (Auto keeps the edit's white balance today);
 until then the white balance column is recorded but not applied.
 
+### Skin and window highlights (Dec 4)
+
+The owner's asks (Dec 4): bring back glare and direct sun on skin without flattening the face
+(DSCF0003, the mug: the nose past 80 on Auto while the rest of the face sat well), on Auto too
+and on the beach (DSCF0765); and bring blown windows back in interiors (DSCF3478, the train),
+where Windows' Exposure ran out at −2 and its mask missed panes.
+
+- **Skin Highlights** (People › Skin, `skinHighlights`; on arms and hands too, owner's pick):
+  a soft shoulder on the light before the stock from where the stock renders luma 68, measured
+  half from each pixel and half from its region (the base layer), so hot spots come down and
+  texture and the face's shape stay (`FilmLight.maskedTone`, `FilmTuning.skinHighlights`).
+  DSCF0003 at −100: skin's 99th percentile 87 → 79, median and 90th unchanged.
+- **Windows**: Exposure −4…+2 (Sky too), a Highlights slider, tone blended in stops so a
+  darkened view has no bright rim where the mask fades (edits from 15 and earlier keep blending
+  in light: `linearMaskBlend`). The mask adds every bright pixel where the model leans window
+  (0.08–0.25 after a 2-cell widening; guide luma 0.55–0.80), widened softly over the pane's
+  out-of-focus rim (`WindowMask`). DSCF3478: the narrow pane and the far row now in, the white
+  cap and sunlit wood out (with guide luma from 0.30 both came in).
+- **Auto** (`AutoHighlights.swift`), after the region recipe, in Auto's picture with its masks:
+  Skin Highlights bring the faces' skin (the face models', not the Skin mask, which took in
+  DSCF6405's white dress) 99.5th percentile to 79 + 3 + half the cap's raise (sun, beach, mixed
+  complexions); Windows blown at their 90th percentile (> 95) come down to 88 by Exposure −3 and
+  Highlights −80 per unit strength. Auto's other values are unchanged on the 33 edits.
+
 ## Testing
 
 - **Contact sheets**: an `AutoSheetTests` like `StockSheetTests`: every sample as opened, and

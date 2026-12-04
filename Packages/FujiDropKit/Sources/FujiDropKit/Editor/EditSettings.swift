@@ -54,8 +54,15 @@ import Foundation
 ///   those alone and still open the rest; earlier edits open as they are.
 /// - 15: the Color tool's mixer and wheels (`mixer`, `grading`; `ColorTools.swift`). Only edits
 ///   that use them are saved as 15, so older apps, which would drop them, leave those alone.
+/// - 16: Highlights inside a mask (`MaskAdjustments.highlights`; the Skin mask's is
+///   `skinHighlights`); Windows' and Sky's Exposure down to −4, and their tone blended in stops
+///   (`blendsInStops`). Edits from 15 and earlier keep blending in light (`linearMaskBlend`), so
+///   they render as they did. Only edits that use a mask's Highlights, or Windows' or Sky's tone
+///   blended in stops, are saved as 16.
 public struct EditSettings: Codable, Equatable, Sendable {
-    public static let currentVersion = 15
+    public static let currentVersion = 16
+    /// The first version with Highlights inside a mask; edits without them save as an earlier one.
+    static let maskHighlightsVersion = 16
     /// The first version with the colour mixer and wheels; edits without them save as an earlier one.
     static let colorToolsVersion = 15
     /// The first version with quarter turns and a mirror; edits without them save as the one before.
@@ -67,11 +74,14 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// The first version of the film engine: earlier edits open on Standard (`decode`).
     static let filmVersion = 9
 
-    /// Adjustments inside one mask region (`MaskRegion`). Exposure in stops (−2…2), the rest
-    /// −1…1. Hue: − toward red, + toward yellow. A region shows only the sliders that suit it
+    /// Adjustments inside one mask region (`MaskRegion`). Exposure in stops (−2…2; Windows and
+    /// Sky −4…2, `MaskRegion.exposureRange`), the rest −1…1. Hue: − toward red, + toward yellow. A region shows only the sliders that suit it
     /// (`MaskRegion.sliders`).
     public struct MaskAdjustments: Codable, Equatable, Sendable {
         public var exposure: Double = 0
+        /// The region's bright end pulled down (negative) or lifted, keeping its texture
+        /// (`FilmLight.maskedTone`): glare on skin, the view through a window.
+        public var highlights: Double = 0
         public var contrast: Double = 0
         /// Removes haze (positive) or adds it, as the Light tool's Dehaze.
         public var dehaze: Double = 0
@@ -85,26 +95,32 @@ public struct EditSettings: Codable, Equatable, Sendable {
         public var saturation: Double = 0
         public var hue: Double = 0
 
-        public init(exposure: Double = 0, contrast: Double = 0, dehaze: Double = 0, clarity: Double = 0,
+        public init(exposure: Double = 0, highlights: Double = 0, contrast: Double = 0, dehaze: Double = 0, clarity: Double = 0,
                     texture: Double = 0, sharpening: Double = 0,
                     warmth: Double = 0, saturation: Double = 0, hue: Double = 0) {
-            (self.exposure, self.contrast, self.dehaze, self.clarity) = (exposure, contrast, dehaze, clarity)
+            (self.exposure, self.highlights, self.contrast, self.dehaze, self.clarity) = (exposure, highlights, contrast, dehaze, clarity)
             (self.texture, self.sharpening) = (texture, sharpening)
             (self.warmth, self.saturation, self.hue) = (warmth, saturation, hue)
         }
 
         public var isIdentity: Bool { !usesTone && !usesDehaze && !usesDetail && !usesColour }
-        var usesTone: Bool { abs(exposure) > 0.001 || abs(contrast) > 0.001 }
+        /// Exposure, Contrast or Highlights: on the light before the stock.
+        var usesTone: Bool { abs(exposure) > 0.001 || abs(contrast) > 0.001 || usesHighlights }
+        var usesHighlights: Bool { abs(highlights) > 0.001 }
         var usesDehaze: Bool { abs(dehaze) > 0.001 }
         /// Clarity, Texture or Sharpening.
         var usesDetail: Bool { usesClarity || usesTexture || usesSharpening }
         var usesColour: Bool { abs(warmth) > 0.001 || abs(saturation) > 0.001 || abs(hue) > 0.001 }
 
-        private enum CodingKeys: String, CodingKey { case exposure, contrast, dehaze, clarity, texture, sharpening, warmth, saturation, hue }
+        private enum CodingKeys: String, CodingKey {
+            case exposure, highlights, contrast, dehaze, clarity, texture, sharpening, warmth, saturation, hue
+        }
+
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             exposure = try c.decodeIfPresent(Double.self, forKey: .exposure) ?? 0
+            highlights = try c.decodeIfPresent(Double.self, forKey: .highlights) ?? 0
             contrast = try c.decodeIfPresent(Double.self, forKey: .contrast) ?? 0
             dehaze = try c.decodeIfPresent(Double.self, forKey: .dehaze) ?? 0
             clarity = try c.decodeIfPresent(Double.self, forKey: .clarity) ?? 0
@@ -181,6 +197,9 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// The masks' Clarity as a plain unsharp mask (`EditRenderer.clarity`), as edits from version
     /// 12 and earlier made it; new edits' is edge-aware (`EditDetail.swift`).
     public var unsharpClarity = false
+    /// Windows' and Sky's tone blended in light, as edits from version 15 and earlier made it;
+    /// new edits' in stops (`blendsInStops`).
+    public var linearMaskBlend = false
 
     /// Colour, −1…1 each.
     public var saturation: Double = 0
@@ -246,8 +265,10 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// People tool (Vision's person mask): exposure in stops (−2…2) and contrast (−1…1).
     public var peopleExposure: Double = 0
     public var peopleContrast: Double = 0
-    /// Skin (the person mask narrowed to skin colours), −1…1 each. Hue: − toward red, + toward
-    /// yellow.
+    /// Skin (the person mask narrowed to skin colours), −1…1 each: Highlights (glare and sun on
+    /// the skin pulled down, `FilmLight.maskedTone`), and its colour. Hue: − toward red, +
+    /// toward yellow.
+    public var skinHighlights: Double = 0
     public var skinWarmth: Double = 0
     public var skinSaturation: Double = 0
     public var skinHue: Double = 0
@@ -308,7 +329,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
             case .subject: return subject
             case .background: return background
             case .person: return MaskAdjustments(exposure: peopleExposure, contrast: peopleContrast)
-            case .skin: return MaskAdjustments(warmth: skinWarmth, saturation: skinSaturation, hue: skinHue)
+            case .skin: return MaskAdjustments(highlights: skinHighlights, warmth: skinWarmth, saturation: skinSaturation, hue: skinHue)
             }
         }
         set {
@@ -327,7 +348,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
             case .subject: subject = newValue
             case .background: background = newValue
             case .person: (peopleExposure, peopleContrast) = (newValue.exposure, newValue.contrast)
-            case .skin: (skinWarmth, skinSaturation, skinHue) = (newValue.warmth, newValue.saturation, newValue.hue)
+            case .skin:
+                (skinHighlights, skinWarmth, skinSaturation, skinHue) = (newValue.highlights, newValue.warmth, newValue.saturation, newValue.hue)
             }
         }
     }
@@ -338,6 +360,16 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var usesScene: Bool { masksInUse.contains { $0.sceneGroup != nil } }
     public var usesSubject: Bool { masksInUse.contains { $0 == .subject || $0 == .background } }
     public var usesPeople: Bool { masksInUse.contains { $0 == .person || $0 == .skin } }
+    /// Whether a mask's tone is blended in stops (version 16; Highlights are only ever).
+    var usesVersion16Masks: Bool { masksInUse.contains { blendsInStops($0) && self[$0].usesTone } }
+    /// Whether a region's tone (Exposure, Contrast, Highlights) is blended in stops rather than
+    /// in light (`FilmLight.maskedTone`): deep-exposure regions (`MaskRegion.deepExposure`)
+    /// unless the edit is from version 15 or earlier; Highlights (new in 16) always.
+    func blendsInStops(_ region: MaskRegion) -> Bool {
+        self[region].usesHighlights || (region.deepExposure && !linearMaskBlend)
+    }
+    /// Whether a mask uses Highlights (which needs the analysis's base layer).
+    public var usesMaskHighlights: Bool { masksInUse.contains { self[$0].usesHighlights } }
     /// Whether a mask uses Dehaze (which needs the analysis's haze map).
     public var usesMaskDehaze: Bool { masksInUse.contains { self[$0].usesDehaze } }
 
@@ -511,10 +543,10 @@ public struct EditSettings: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case version, baseExposure, exposure, temperature, tint, highlights, shadows, whites, blacks
-        case shadowsLocal, highlightsLocal, contrast, unsharpClarity
+        case shadowsLocal, highlightsLocal, contrast, unsharpClarity, linearMaskBlend
         case saturation, vibrance, look, lookAmount, grain, grainSize, halation, vignette, straighten, crop, dehaze
         case rotation, mirrored
-        case peopleExposure, peopleContrast, skinWarmth, skinSaturation, skinHue
+        case peopleExposure, peopleContrast, skinHighlights, skinWarmth, skinSaturation, skinHue
         case sky, mountains, greenery, water, buildings, ground, subject, background
         case flowers, walls, windows, vehicles, animals
         case noise, faceSkin, faceEyes, faceTeeth, faceLips, faceHair, texture, clarity, sharpening
@@ -542,6 +574,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         shadowsLocal = try c.decodeIfPresent(Double.self, forKey: .shadowsLocal) ?? (fixed ? FilmTuning.shadowsLocal : nil)
         highlightsLocal = try c.decodeIfPresent(Double.self, forKey: .highlightsLocal) ?? (fixed ? FilmTuning.highlightsLocal : nil)
         unsharpClarity = try c.decodeIfPresent(Bool.self, forKey: .unsharpClarity) ?? (version < Self.edgeAwareClarityVersion)
+        linearMaskBlend = try c.decodeIfPresent(Bool.self, forKey: .linearMaskBlend) ?? (version < Self.maskHighlightsVersion)
         contrast = try c.decodeIfPresent(Double.self, forKey: .contrast) ?? 0
         saturation = try c.decodeIfPresent(Double.self, forKey: .saturation) ?? 0
         vibrance = try c.decodeIfPresent(Double.self, forKey: .vibrance) ?? 0
@@ -559,6 +592,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         dehaze = try c.decodeIfPresent(Double.self, forKey: .dehaze) ?? 0
         peopleExposure = try c.decodeIfPresent(Double.self, forKey: .peopleExposure) ?? 0
         peopleContrast = try c.decodeIfPresent(Double.self, forKey: .peopleContrast) ?? 0
+        skinHighlights = try c.decodeIfPresent(Double.self, forKey: .skinHighlights) ?? 0
         skinWarmth = try c.decodeIfPresent(Double.self, forKey: .skinWarmth) ?? 0
         skinSaturation = try c.decodeIfPresent(Double.self, forKey: .skinSaturation) ?? 0
         skinHue = try c.decodeIfPresent(Double.self, forKey: .skinHue) ?? 0
@@ -607,7 +641,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
     var forStorage: EditSettings {
         var s = self
         // The newest feature it uses, else the oldest version this format is still read as.
-        let uses = [(Self.colorToolsVersion, usesColorTools), (Self.orientationVersion, rotation != 0 || mirrored)]
+        let uses = [(Self.maskHighlightsVersion, usesVersion16Masks), (Self.colorToolsVersion, usesColorTools),
+                    (Self.orientationVersion, rotation != 0 || mirrored)]
         s.version = uses.filter(\.1).map(\.0).max() ?? Self.edgeAwareClarityVersion
         return s
     }

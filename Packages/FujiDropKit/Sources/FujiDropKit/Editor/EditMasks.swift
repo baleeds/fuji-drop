@@ -33,9 +33,10 @@ public enum MaskRegion: String, CaseIterable, Sendable {
     /// ground, vehicles, animals' fur, the subject) or to soften (the background); Texture and
     /// Sharpening (`EditDetail.swift`) on every scene region and the subject and background, to
     /// crisp (foliage, fabric, stone) or soften (sky, walls); Hue where a colour is the point
-    /// (sky, foliage, flowers, water, paintwork, skin). Windows' Exposure, on the light before
-    /// the stock, brings back a bright view outside. People have tone only and skin colour only:
-    /// their keys are the People tool's, kept for saved edits.
+    /// (sky, foliage, flowers, water, paintwork, skin). Windows' Exposure and Highlights, on the
+    /// light before the stock, bring back a bright view outside; Skin's Highlights, glare and sun
+    /// on the skin. People have tone only and skin Highlights and colour only: their keys are the
+    /// People tool's, kept for saved edits.
     public var sliders: [MaskSlider] {
         switch self {
         case .sky: return [.exposure, .contrast, .dehaze, .clarity, .texture, .sharpening, .warmth, .saturation, .hue]
@@ -45,28 +46,60 @@ public enum MaskRegion: String, CaseIterable, Sendable {
         case .water: return [.exposure, .contrast, .dehaze, .texture, .sharpening, .warmth, .saturation, .hue]
         case .buildings: return [.exposure, .contrast, .dehaze, .clarity, .texture, .sharpening, .warmth, .saturation]
         case .walls: return [.exposure, .contrast, .texture, .sharpening, .warmth, .saturation]
-        case .windows: return [.exposure, .contrast, .dehaze, .warmth, .saturation]
+        case .windows: return [.exposure, .highlights, .contrast, .dehaze, .warmth, .saturation]
         case .ground: return [.exposure, .contrast, .clarity, .texture, .sharpening, .warmth, .saturation]
         case .vehicles: return [.exposure, .contrast, .clarity, .texture, .sharpening, .warmth, .saturation, .hue]
         case .animals: return [.exposure, .contrast, .clarity, .texture, .sharpening, .warmth, .saturation]
         case .background: return [.exposure, .contrast, .dehaze, .clarity, .texture, .sharpening, .warmth, .saturation]
         case .subject: return [.exposure, .contrast, .clarity, .texture, .sharpening, .warmth, .saturation]
         case .person: return [.exposure, .contrast]
-        case .skin: return [.warmth, .saturation, .hue]
+        case .skin: return [.highlights, .warmth, .saturation, .hue]
         }
+    }
+
+    /// What sits several stops over the rest (the view through a window, a bright sky): its
+    /// Exposure goes deeper (`exposureRange`), and its tone blends in stops
+    /// (`EditSettings.blendsInStops`), so darkened that far it has no bright rim where its mask fades.
+    public var deepExposure: Bool { self == .windows || self == .sky }
+
+    /// The Exposure slider's range, stops.
+    public var exposureRange: ClosedRange<Double> { deepExposure ? -4...2 : -2...2 }
+
+    /// Where its Highlights shoulder starts and how hard it bends (`FilmTuning`); nil without a
+    /// Highlights slider.
+    var highlightsTuning: FilmTuning.Shoulder? {
+        switch self {
+        case .skin: return FilmTuning.skinHighlights
+        case .windows: return FilmTuning.windowHighlights
+        default: return nil
+        }
+    }
+
+    /// The editors' sections of its sliders, in order: its light (Exposure, Highlights,
+    /// Contrast, Dehaze), its colour (Warmth, Saturation, Hue), then its detail (Texture,
+    /// Clarity, Sharpening). Skin's are one Skin section (Highlights, then its colour), so the
+    /// People mask doesn't show two Light sections in a row.
+    public var sliderSections: [(title: String, sliders: [MaskSlider])] {
+        if self == .skin { return [("Skin", sliders)] }
+        let light: [MaskSlider] = [.exposure, .highlights, .contrast, .dehaze], detail: [MaskSlider] = [.texture, .clarity, .sharpening]
+        let sections = [("Light", sliders.filter(light.contains)),
+                        ("Color", sliders.filter { !light.contains($0) && !detail.contains($0) }),
+                        ("Detail", detail.filter(sliders.contains))]
+        return sections.filter { !$0.1.isEmpty }
     }
 
     static let sceneGroups = allCases.compactMap(\.sceneGroup)
 }
 
-/// One slider of a mask region (`MaskRegion.sliders`), and when it acts: Exposure, Contrast
-/// and Dehaze on the light before the stock, the rest on the stock's picture.
+/// One slider of a mask region (`MaskRegion.sliders`), and when it acts: Exposure, Highlights,
+/// Contrast and Dehaze on the light before the stock, the rest on the stock's picture.
 public enum MaskSlider: String, CaseIterable, Sendable {
-    case exposure, contrast, dehaze, clarity, texture, sharpening, warmth, saturation, hue
+    case exposure, highlights, contrast, dehaze, clarity, texture, sharpening, warmth, saturation, hue
 
     public var keyPath: WritableKeyPath<EditSettings.MaskAdjustments, Double> {
         switch self {
         case .exposure: return \.exposure
+        case .highlights: return \.highlights
         case .contrast: return \.contrast
         case .dehaze: return \.dehaze
         case .clarity: return \.clarity

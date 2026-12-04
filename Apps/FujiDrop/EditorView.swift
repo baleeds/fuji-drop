@@ -1264,30 +1264,15 @@ private struct MaskControls: View {
     }
 }
 
-/// One region's sliders (`MaskRegion.sliders`): its light (Exposure, Contrast, Dehaze), its
-/// colour (Warmth, Saturation, Hue), then its detail (Texture, Clarity, Sharpening).
+/// One region's sliders, in its sections (`MaskRegion.sliderSections`, shared by both editors).
 private struct MaskSliders: View {
     @ObservedObject var model: EditorModel
     let region: MaskRegion
 
-    private static let light: [MaskSlider] = [.exposure, .contrast, .dehaze]
-    private static let detail: [MaskSlider] = [.texture, .clarity, .sharpening]
-
     var body: some View {
-        let light = region.sliders.filter(Self.light.contains)
-        let detail = Self.detail.filter(region.sliders.contains)
-        let colour = region.sliders.filter { !Self.light.contains($0) && !Self.detail.contains($0) }
-        if !light.isEmpty {
-            SectionHeader("Light")
-            ForEach(light, id: \.self, content: slider)
-        }
-        if !colour.isEmpty {
-            SectionHeader(region == .skin ? "Skin Tone" : "Color")
-            ForEach(colour, id: \.self, content: slider)
-        }
-        if !detail.isEmpty {
-            SectionHeader("Detail")
-            ForEach(detail, id: \.self, content: slider)
+        ForEach(region.sliderSections, id: \.title) { section in
+            SectionHeader(section.title)
+            ForEach(section.sliders, id: \.self, content: slider)
         }
     }
 
@@ -1295,7 +1280,8 @@ private struct MaskSliders: View {
         let value = Binding(get: { model.settings[region][keyPath: kind.keyPath] },
                             set: { model.settings[region][keyPath: kind.keyPath] = $0 })
         switch kind {
-        case .exposure: EditSlider("Exposure", value: value, range: -2...2, format: "%+.2f EV", model: model)
+        case .exposure: EditSlider("Exposure", value: value, range: region.exposureRange, format: "%+.2f EV", model: model)
+        case .highlights: EditSlider("Highlights", value: value, model: model)
         case .contrast: EditSlider("Contrast", value: value, model: model)
         case .dehaze: EditSlider("Dehaze", value: value, model: model)
         case .clarity: EditSlider("Clarity", value: value, model: model)

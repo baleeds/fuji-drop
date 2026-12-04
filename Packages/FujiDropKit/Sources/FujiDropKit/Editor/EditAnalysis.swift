@@ -33,9 +33,12 @@ public struct EditAnalysis: @unchecked Sendable {
     /// Whether it can be used for `s` (measured from the same decode).
     public func matches(_ s: EditSettings) -> Bool { decodedWith.sameDecode(as: s) }
 
-    /// Whether `settings` uses anything that needs an analysis.
+    /// Whether `settings` uses anything that needs an analysis: Dehaze, Highlights and Shadows,
+    /// and a mask's Highlights, which measure each pixel's region from its base layer (without it,
+    /// the pixel alone: the skin's texture flattens, and the look would change with whether some
+    /// other slider happened to ask for the analysis).
     public static func isNeeded(for s: EditSettings) -> Bool {
-        if abs(s.dehaze) > 0.001 || s.usesMaskDehaze { return true }
+        if abs(s.dehaze) > 0.001 || s.usesMaskDehaze || s.usesMaskHighlights { return true }
         return abs(s.highlights) > 0.001 || abs(s.shadows) > 0.001
     }
 

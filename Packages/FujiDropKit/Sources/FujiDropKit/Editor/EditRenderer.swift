@@ -230,9 +230,12 @@ extension EditRenderer {
             return (light, guide)
         }
         let middleGrey = stock.header.input.middleGrey
+        // The analysis' base layer laid over the picture, once: for Highlights and Shadows' local
+        // part and the masks' Highlights.
+        let needsBase = localTone || s.masksInUse.contains { s[$0].usesHighlights }
+        let base = needsBase ? analysis.map { upsample($0.base, guide: guide) } : nil
         if localTone {
-            light = FilmLight.shadowsHighlights(light, settings: s, middleGrey: middleGrey,
-                                                base: analysis.map { upsample($0.base, guide: guide) }, analysis: analysis)
+            light = FilmLight.shadowsHighlights(light, settings: s, middleGrey: middleGrey, base: base, analysis: analysis)
         }
         let layers = masks.flatMap { s.usesMasks ? MaskLayers(masks: $0, guide: guide) : nil }
         if let layers, let masks {
@@ -244,9 +247,21 @@ extension EditRenderer {
                 }
             }
             let tone = s.masksInUse.filter { s[$0].usesTone }
-            light = maskAdjust(light, layers: layers, settings: s, regions: tone) { image, region, a in
-                FilmLight.regionTone(image, exposure: a.exposure, contrast: a.contrast,
-                                     pivot: filmMidtone(masks.tones(region), settings: s))
+            // Highlights measure each pixel's region from the base layer at this decode's light
+            // (without an analysis, each pixel's own luminance).
+            let shift = analysis.map { (s.baseExposure + s.exposure) - ($0.decodedWith.baseExposure + $0.decodedWith.exposure) } ?? 0
+            // In render order (`masksInUse`), so a region sees the tone of those before it (the
+            // skin's Highlights measure it after People's or the Subject's Exposure).
+            for region in tone {
+                guard let mask = layers.mask(region) else { continue }
+                let a = s[region], pivot = filmMidtone(masks.tones(region), settings: s)
+                if s.blendsInStops(region) {
+                    light = FilmLight.maskedTone(light, mask: mask, adjustments: a, region: region, pivot: pivot,
+                                                 base: a.usesHighlights ? base ?? grey(light) : nil, shift: shift,
+                                                 stock: stock, exposure: s.baseExposure + s.exposure)
+                } else {
+                    light = blend(FilmLight.regionTone(light, exposure: a.exposure, contrast: a.contrast, pivot: pivot), over: light, mask: mask)
+                }
             }
         }
         var picture = stock.render(light, amount: s.stockAmount, standard: standard,
@@ -306,19 +321,8 @@ extension EditRenderer {
     /// as linear light in a film edit's decode: Standard's curve undone on the grey axis, then
     /// the edit's Exposure.
     static func filmMidtone(_ tones: RegionTones, settings s: EditSettings) -> Double {
-        let target = Float(tones.midtone)
-        var linear = SRGB.decode(tones.midtone) / 2
-        if let standard = StockLibrary.standard {
-            // Bisection in stops: Standard's grey axis rises monotonically.
-            var lo = -12.0, hi = 6.0
-            for _ in 0..<30 {
-                let mid = (lo + hi) / 2
-                let x = Float(0.18 * pow(2, mid))
-                let v = standard.render(linear: SIMD3(repeating: x), exposure: s.baseExposure)
-                if (v.x + v.y + v.z) / 3 < target { lo = mid } else { hi = mid }
-            }
-            linear = 0.18 * pow(2, (lo + hi) / 2)
-        }
+        let linear = StockLibrary.standard.map { FilmLight.light(rendering: tones.midtone * 100, stock: $0, exposure: s.baseExposure) }
+            ?? SRGB.decode(tones.midtone) / 2
         return linear * pow(2, s.exposure)
     }
 
@@ -488,7 +492,9 @@ extension EditRenderer {
                 return masks.subject.map { EditRenderer.upsample($0.subject, guide: guide).applyingFilter("CIColorInvert") }
             default:
                 guard let group = region.sceneGroup, let map = masks.scene?.maps[group] else { return nil }
-                return minus(guided?.refine(map) ?? EditRenderer.upsample(map, guide: guide), person)
+                var fitted = guided?.refine(map) ?? EditRenderer.upsample(map, guide: guide)
+                if region == .windows { fitted = WindowMask.refine(fitted, map: map, guide: guide) }
+                return minus(fitted, person)
             }
         }
 

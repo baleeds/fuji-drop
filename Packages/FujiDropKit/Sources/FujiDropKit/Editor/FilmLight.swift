@@ -52,6 +52,20 @@ public enum FilmTuning {
     /// Highlights and Shadows at full slider, as a multiple of the calibrated strength above
     /// (1 = the prototype's +8 / −12 L*): 1.25 after the owner's first review on the phone.
     static let toneReach = 1.25
+
+    /// A mask's Highlights (`FilmLight.maskedTone`), per region (`MaskRegion.highlightsTuning`): a soft shoulder from where the stock
+    /// renders a grey at `knee` luma (0–100, as the waveform shows it), easing in over `width`
+    /// stops, then compressing by `slope` per stop at full slider (pulling down; lifting, the
+    /// same the other way). Each pixel's stops above the knee are measured half from its own
+    /// light, half from its region's (the base layer), so the bright end comes down as a whole
+    /// and keeps its texture and shape. Skin: from the brightest normal skin, so it's glare and
+    /// direct sun that come down (owner, Dec 4: "weighted towards glare", keeping the face's
+    /// contrast). Windows: from the upper mid-tones, for a view outside several stops over.
+    typealias Shoulder = (knee: Double, width: Double, slope: Double)
+    static let skinHighlights: Shoulder = (knee: 68.0, width: 1.0, slope: 1.0)
+    static let windowHighlights: Shoulder = (knee: 55.0, width: 1.5, slope: 0.8)
+    /// The share of a pixel's stops measured from its region (`highlightsRegionShare`).
+    static let highlightsRegionShare = 0.5
 }
 
 /// The film path's Light controls (`docs/FILM-PLAN.md` M4): Highlights, Shadows and the masks'
@@ -89,6 +103,28 @@ enum FilmLight {
         float highlights = -hi.x * log2(1.0 + hi.y * y / (y + hi.z))
             + hi.w * ease(\(FilmTuning.highlightsRegion.none), \(FilmTuning.highlightsRegion.full), region);
         return float4(px.rgb * exp2(shadows + highlights), px.a);
+    }
+
+    // A mask region's Highlights, in stops: a soft shoulder above knee light k.x, k.y stops wide,
+    // k.z per stop (negative pulls down), on stops measured from the pixel (luminance y) and its
+    // region (base.r, at k.w stops less light; share r.x from the region).
+    static float regionHighlights(float y, float base, float4 k, float4 r) {
+        float region = max(base, 1e-6) * exp2(k.w);
+        float x = max(mix(log2(max(y, 1e-6) / k.x), log2(region / k.x), r.x), 0.0);
+        float shoulder = x < k.y ? x * x / (2.0 * k.y) : x - 0.5 * k.y;
+        return clamp(k.z * shoulder, -6.0, 3.0);
+    }
+
+    // A mask region's exposure, contrast (t: as filmRegionTone's p) and Highlights (k, r: as
+    // regionHighlights'; k.z 0 for none) as one gain in stops, scaled by the mask (m.r), so a
+    // half-masked pixel gets half the stops (not half the light: −4 EV at half the mask is −2,
+    // where blending the light would leave it nearly as bright as before).
+    [[stitchable]] float4 filmMaskedTone(coreimage::sample_t px, coreimage::sample_t base, coreimage::sample_t m,
+                                         float4 t, float4 k, float4 r) {
+        float y = max(luminance(px.rgb), t.z / 256.0);
+        float g = clamp(t.x + (t.y - 1.0) * log2(y / t.z), -8.0, 8.0);
+        if (k.z != 0.0) { g += regionHighlights(luminance(px.rgb) * exp2(g), base.r, k, r); }
+        return float4(px.rgb * exp2(g * clamp(m.r, 0.0, 1.0)), px.a);
     }
 
     // A mask region's exposure (p.x stops) and contrast: (p.y − 1) × its stops from its mid-tone
@@ -137,8 +173,46 @@ enum FilmLight {
     /// A mask region's exposure and contrast on linear light, around `pivot` (its mid-tone in
     /// this light).
     static func regionTone(_ light: CIImage, exposure: Double, contrast: Double, pivot: Double) -> CIImage {
-        let power = 1 + FilmTuning.contrastStrength * min(max(contrast, -1), 1)
-        return apply("filmRegionTone", light, [CIVector(x: exposure, y: power, z: max(pivot, 1e-6), w: 0)])
+        apply("filmRegionTone", light, [CIVector(x: exposure, y: contrastPower(contrast), z: max(pivot, 1e-6), w: 0)])
+    }
+
+    /// A mask's Contrast (−1…1) as the power on its stops from its mid-tone.
+    private static func contrastPower(_ contrast: Double) -> Double {
+        1 + FilmTuning.contrastStrength * min(max(contrast, -1), 1)
+    }
+
+    /// A mask region's Exposure, Contrast (around `pivot`) and Highlights (−1…1: negative pulls
+    /// its bright end down, `MaskRegion.highlightsTuning`) on linear light as one gain in stops,
+    /// scaled by `mask` (`filmMaskedTone`): blended in stops, not light, so a region darkened by
+    /// several stops has no bright rim where its mask fades. `base`: the base layer (luminance)
+    /// at `shift` stops less light than `light` (nil without Highlights, which alone read it);
+    /// `stock` and `exposure` (the edit's total): where the shoulder's knee falls in this light.
+    static func maskedTone(_ light: CIImage, mask: CIImage, adjustments a: EditSettings.MaskAdjustments, region: MaskRegion,
+                           pivot: Double, base: CIImage?, shift: Double, stock: FilmStock, exposure: Double) -> CIImage {
+        let t = CIVector(x: a.exposure, y: contrastPower(a.contrast), z: max(pivot, 1e-6), w: 0)
+        var (k, r) = (CIVector(x: 1, y: 1, z: 0, w: 0), CIVector(x: 0, y: 0, z: 0, w: 0))
+        if a.usesHighlights, base != nil, let h = region.highlightsTuning {
+            let knee = Self.light(rendering: h.knee, stock: stock, exposure: exposure)
+            // The region's light is measured after its exposure (the kernel adds it to the pixel).
+            k = CIVector(x: knee, y: h.width, z: h.slope * min(max(a.highlights, -1), 1), w: shift + a.exposure)
+            r = CIVector(x: FilmTuning.highlightsRegionShare, y: 0, z: 0, w: 0)
+        }
+        let unread = CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return apply("filmMaskedTone", light, [base ?? unread, mask, t, k, r])
+    }
+
+    /// The grey linear light `stock` renders at `luma` (0–100; mean of the encoded channels, as
+    /// the waveform reads a grey), decoded at `exposure`: bisection in stops, the stock's grey axis
+    /// rising monotonically.
+    static func light(rendering luma: Double, stock: FilmStock, exposure: Double) -> Double {
+        let target = Float(luma / 100)
+        var lo = -12.0, hi = 8.0
+        for _ in 0..<30 {
+            let mid = (lo + hi) / 2
+            let v = stock.render(linear: SIMD3(repeating: Float(0.18 * pow(2, mid))), exposure: exposure)
+            if (v.x + v.y + v.z) / 3 < target { lo = mid } else { hi = mid }
+        }
+        return 0.18 * pow(2, (lo + hi) / 2)
     }
 
     /// Whites and Blacks, −1…1, as paper levels on the stock's picture (display sRGB, encoded),
