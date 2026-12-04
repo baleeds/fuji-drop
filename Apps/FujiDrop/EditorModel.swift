@@ -367,8 +367,7 @@ final class EditorModel: ObservableObject {
 
     /// The owner saw a black frame: marked in the render log (`RenderLog`) with what's open.
     func reportBlackFrame() {
-        RenderLog.report()
-        RenderLog.write("  \(name), tool \(tool.rawValue), stock \(settings.stock)")
+        RenderLog.report("\(name), tool \(tool.rawValue), stock \(settings.stock)")
         Haptics.success()
     }
 

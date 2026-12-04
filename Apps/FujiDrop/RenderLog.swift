@@ -10,8 +10,9 @@ import os
 /// <bundle id> --source Documents/render.log --destination .`
 ///
 /// Capped on disk: past `maxBytes` the log becomes `render.old.log` (replacing the one before)
-/// and starts again, so it never holds more than twice that. Nothing is kept in memory but the
-/// open file.
+/// and starts again, so it never holds more than twice that. Each report also keeps its own copy
+/// of the renders before it (`report`), so a report is never rolled over. Nothing is kept in
+/// memory but the open file.
 enum RenderLog {
     static let maxBytes: UInt64 = 1_000_000
 
@@ -34,8 +35,43 @@ enum RenderLog {
         }
     }
 
-    /// The owner saw a black frame just now.
-    static func report() { write("REPORTED: black frame seen") }
+    /// The renders a report keeps: the log's last 128 KB, about a thousand lines (a minute or
+    /// more of dragging).
+    static let reportBytes = 128 * 1024
+    /// Reports kept; past this the oldest goes.
+    static let maxReports = 30
+
+    /// The owner saw a black frame just now: marked in the log with `details`, and the log up
+    /// to the mark copied to its own file in `Black Frame Reports`, which the log's cap never
+    /// rolls over (at most `maxReports` of them, about 4 MB).
+    static func report(_ details: String) {
+        write("REPORTED: black frame seen; \(details)")
+        lock.withLock {
+            try? handle?.synchronize()
+            let fm = FileManager.default
+            try? fm.createDirectory(at: reportsURL, withIntermediateDirectories: true)
+            let name = fileStampFormatter.string(from: Date()) + ".log"
+            try? tail(reportBytes).write(to: reportsURL.appendingPathComponent(name))
+            let reports = ((try? fm.contentsOfDirectory(at: reportsURL, includingPropertiesForKeys: nil)) ?? [])
+                .filter { $0.pathExtension == "log" }
+                .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            for old in reports.dropLast(maxReports) { try? fm.removeItem(at: old) }
+        }
+    }
+
+    /// The log's last `count` bytes, from the old log too when the current one is shorter,
+    /// starting at a whole line. Lock held.
+    private static func tail(_ count: Int) -> Data {
+        let current = (try? Data(contentsOf: url)) ?? Data()
+        var data = current.suffix(count)
+        if data.count < count, let older = try? Data(contentsOf: oldURL) {
+            data = older.suffix(count - data.count) + data
+        }
+        if data.count == count, let newline = data.firstIndex(of: UInt8(ascii: "\n")) {
+            data = data[data.index(after: newline)...]
+        }
+        return Data(data)
+    }
 
     /// The picture's mean brightness, 0…1, from a 16 × 16 draw: a black frame reads 0.
     static func mean(_ image: CGImage) -> Double {
@@ -61,11 +97,19 @@ enum RenderLog {
     private static let directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     private static let url = directory.appendingPathComponent("render.log")
     private static let oldURL = directory.appendingPathComponent("render.old.log")
+    private static let reportsURL = directory.appendingPathComponent("Black Frame Reports", isDirectory: true)
 
     private static let stampFormatter: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
+        return f
+    }()
+
+    private static let fileStampFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd HH-mm-ss"
         return f
     }()
 
