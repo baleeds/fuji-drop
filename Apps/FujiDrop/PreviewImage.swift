@@ -37,7 +37,7 @@ final class PreviewImageLoader: @unchecked Sendable {
         let missing = rects.indices.filter { rects[$0] != nil && crops[$0] == nil }
         guard !missing.isEmpty else { return crops }
         let wanted = missing.compactMap { rects[$0] }
-        let decoded = await ImagePipeline.shared.cached(Self.previewKey(url, 1920))
+        let decoded = ImagePipeline.shared.cached(Self.previewKey(url, 1920))
         let made = await Background.decode { () -> [UIImage?] in
             guard let preview = decoded ?? ImageLoading.thumbnail(at: url, maxPixelSize: 1920) else {
                 return wanted.map { _ in nil }

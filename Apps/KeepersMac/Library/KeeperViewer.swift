@@ -33,9 +33,10 @@ struct KeeperViewer: View {
         VStack(spacing: 0) {
             // The window's own background, not black: black ran under the translucent sidebar.
             ZStack {
-                PreviewImage(entry: shown, pixels: 1920, contentMode: .fit)
+                PreviewImage(entry: shown, pixels: Self.pixels, contentMode: .fit)
                     .padding(8)
                     .contextMenu { if let shown { menu(shown) } }
+                    .task(id: keeper.id) { await preloadNeighbours() }
                 pagingButtons
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -81,6 +82,19 @@ struct KeeperViewer: View {
             case .keeper: Text("Its original and every variant are deleted on every device. Files you exported stay where you put them.")
             }
         }
+    }
+
+    private static let pixels = 1920
+
+    /// The keepers either side, decoded while this one is looked at, so ← → don't flash.
+    /// Moving on cancels what hasn't started.
+    private func preloadNeighbours() async {
+        func main(_ step: Int) -> LibraryListing.VariantEntry? {
+            model.neighbour(of: keeper.id, step: step).flatMap { model.listing.keepers[$0]?.main }
+        }
+        async let next: Void = PreviewImage.preload(main(1), pixels: Self.pixels)
+        async let previous: Void = PreviewImage.preload(main(-1), pixels: Self.pixels)
+        _ = await (next, previous)
     }
 
     private var deleteTitle: String {

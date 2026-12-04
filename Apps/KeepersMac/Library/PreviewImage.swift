@@ -9,7 +9,15 @@ struct PreviewImage: View {
     var contentMode: ContentMode = .fill
 
     var body: some View {
-        PipelineImage(url: entry?.previewURL, key: "library:\(entry?.previewVersion ?? "")", pixels: pixels,
+        PipelineImage(url: entry?.previewURL, key: Self.key(entry), pixels: pixels,
                       contentMode: contentMode, subject: entry?.id.uuidString ?? "")
+    }
+
+    static func key(_ entry: LibraryListing.VariantEntry?) -> String { "library:\(entry?.previewVersion ?? "")" }
+
+    /// Decodes `entry`'s preview ahead, so it shows at once when paged to.
+    static func preload(_ entry: LibraryListing.VariantEntry?, pixels: Int) async {
+        guard let entry else { return }
+        _ = await ImagePipeline.shared.file(entry.previewURL, key: key(entry), pixels: pixels, priority: .nearby)
     }
 }

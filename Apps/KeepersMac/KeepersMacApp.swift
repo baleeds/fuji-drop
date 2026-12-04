@@ -60,8 +60,14 @@ private struct RootView: View {
     }
 }
 
-/// Saves the catalog and the store's state before Keepers quits (⌘Q gives no scene phase).
+/// Always dark, whatever the system setting: photos are judged against a dark surround. Set on
+/// the app so every window, sheet, menu and alert follows. Saves the catalog and the store's
+/// state before Keepers quits (⌘Q gives no scene phase).
 final class KeepersMacDelegate: NSObject, NSApplicationDelegate {
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         Task { @MainActor in
             await LibrarySession.shared.save()

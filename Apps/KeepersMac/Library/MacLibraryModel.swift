@@ -176,8 +176,13 @@ final class MacLibraryModel: ObservableObject {
 
     /// The viewer's ← →: the previous or next keeper of everything the sidebar shows.
     func page(_ step: Int) {
-        guard let open, let i = pageIndex[open], pageOrder.indices.contains(i + step) else { return }
-        openKeeper(pageOrder[i + step])
+        if let open, let next = neighbour(of: open, step: step) { openKeeper(next) }
+    }
+
+    /// The keeper `step` places from `key` in `pageOrder`, if there is one.
+    func neighbour(of key: String, step: Int) -> String? {
+        guard let i = pageIndex[key], pageOrder.indices.contains(i + step) else { return nil }
+        return pageOrder[i + step]
     }
 
     func closeViewer() {

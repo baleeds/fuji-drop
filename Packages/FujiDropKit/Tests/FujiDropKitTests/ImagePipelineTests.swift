@@ -79,9 +79,9 @@ final class ImagePipelineTests: XCTestCase {
         for key in ["a", "b"] {
             _ = await pipeline.image(for: .init(key: key, priority: .visible) { Self.image(10) })
         }
-        _ = await pipeline.cached("a")   // a is used again: b is now the oldest
+        _ = pipeline.cached("a")   // a is used again: b is now the oldest
         _ = await pipeline.image(for: .init(key: "c", priority: .visible) { Self.image(10) })
-        let a = await pipeline.cached("a"), b = await pipeline.cached("b"), c = await pipeline.cached("c")
+        let a = pipeline.cached("a"), b = pipeline.cached("b"), c = pipeline.cached("c")
         XCTAssertNotNil(a)
         XCTAssertNil(b)
         XCTAssertNotNil(c)
