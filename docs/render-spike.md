@@ -216,3 +216,19 @@ iPhone 16, 3600 px:
 At 1500 px every case was 3–22 ms on the iPhone and 3–7 ms on the Mac under every option, with
 no consistent order (caps of 1500 and 2000 leave a 1500 px picture unchanged; differences there
 were at most 1 level).
+
+## Exact and interactive renders (Dec 3)
+
+Full resolution (4896 px, Mac), Highlights −0.8 / Shadows +0.7 / Dehaze +0.6, upsample cap
+1500 against none: mean 0.080 levels, 99 % ≤ 1, 99.9 % ≤ 3, max 22. The amplified difference
+lies in thin outlines along high-contrast edges (e.g. white trim on dark fabric); flat areas
+barely change.
+
+Changed Dec 3 (owner's go-ahead): the shortcuts apply only to **interactive** renders
+(`EditRenderer.Quality`, `EditRenderer.interactive { }`), which the editor builds while a slider
+drags; its picture cache keys by quality, so release renders the exact picture. Exact renders
+(the still picture, the zoomed view, saves, exports) don't use the reduced-size guided filter
+or the capped upsample. The interactive upsample cap is 1000 px; `DetailTuning.guidedStep` is
+4. Holding the picture once per render applies to both (at most 1 level, half-float rounding).
+`RenderProfile.compareInteractive` (Spike app: `-compareInteractive`) times exact against
+interactive.

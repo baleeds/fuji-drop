@@ -936,8 +936,11 @@ final class EditorModel: ObservableObject {
             let cache = self.cache
             let region = tool == .crop ? Self.wholePicture : visible
             let masks = self.masks.masks, overlay = self.overlay
+            // While a slider drags: the interactive shortcuts (and no decode); the exact picture
+            // follows on release.
+            let quality: EditRenderer.Quality = allowDecode ? .exact : .interactive
             let result = await Background.editor {
-                cache.render(source, settings: s, allowDecode: allowDecode, scopeZoom: zoom,
+                cache.render(source, settings: s, quality: quality, allowDecode: allowDecode, scopeZoom: zoom,
                              scopeRegion: region, masks: masks, overlay: overlay)
             }
             if let result {
@@ -1267,6 +1270,8 @@ private final class DecodeCache: @unchecked Sendable {
     /// only the scope region or zoom changed (panning, zooming).
     private struct Key: Equatable {
         let settings: EditSettings
+        /// An interactive picture is never reused as the exact one.
+        let quality: EditRenderer.Quality
         let overlay: MaskTarget?
         let hasMasks: Bool
     }
@@ -1315,14 +1320,15 @@ private final class DecodeCache: @unchecked Sendable {
         return CIImage(cgImage: cg)
     }
 
-    func render(_ source: EditRenderer.Source, settings s: EditSettings, allowDecode: Bool, scopeZoom: Double,
-                scopeRegion r: CGRect, masks: EditMasks?, overlay: MaskTarget?) -> Result? {
+    func render(_ source: EditRenderer.Source, settings s: EditSettings, quality: EditRenderer.Quality,
+                allowDecode: Bool, scopeZoom: Double, scopeRegion r: CGRect, masks: EditMasks?,
+                overlay: MaskTarget?) -> Result? {
         lock.lock()
         defer { lock.unlock() }
         guard decodeIfNeeded(source, settings: s, allowDecode: allowDecode), let decoded, let decodedWith else { return nil }
 
         let picture: (image: CGImage, measured: CIImage)
-        let key = Key(settings: s, overlay: overlay, hasMasks: masks != nil)
+        let key = Key(settings: s, quality: quality, overlay: overlay, hasMasks: masks != nil)
         if let hit = recent.first(where: { $0.key == key }) {
             picture = (hit.image, hit.measured)
         } else {
@@ -1334,8 +1340,10 @@ private final class DecodeCache: @unchecked Sendable {
             }
             let base = decodedWith.sameDecode(as: s)
                 ? decoded : EditRenderer.approximate(decoded, decodedWith: decodedWith, as: s, source: source)
-            let (finished, guide) = EditRenderer.finishWithGuide(base, settings: s, analysis: analysis, masks: masks,
-                                                                 noiseISO: source.noiseISO, keepGuide: overlay != nil)
+            let (finished, guide) = EditRenderer.$quality.withValue(quality) {
+                EditRenderer.finishWithGuide(base, settings: s, analysis: analysis, masks: masks,
+                                             noiseISO: source.noiseISO, keepGuide: overlay != nil)
+            }
             var shown = finished
             if let overlay, let masks, let tint = overlay.tint(masks, guide: guide) {
                 // Straightened and cropped like the picture so it lines up.

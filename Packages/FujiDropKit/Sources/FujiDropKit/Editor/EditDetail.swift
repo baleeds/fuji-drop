@@ -40,10 +40,10 @@ public enum DetailTuning {
     /// by Exposure), falling in stops to `noisyShare` at `noisyISO`. First guesses: tune at 100 %
     /// on the owner's high-ISO frames.
     public static let cleanISO = 800.0, noisyISO = 6400.0, noisyShare = 0.2
-    /// Texture and Clarity's guided filters work out their coefficients at a reduced size, then
-    /// enlarge them smoothly (fast guided filter, He & Sun 2015): the window radius, in reduced
-    /// pixels, is at least this. About 3–4× faster at 4K on an iPhone 16, within 2 levels of
-    /// full size on 99.9 % of pixels (docs/render-spike.md).
+    /// Interactive renders (`EditRenderer.Quality`): Texture and Clarity's guided filters work
+    /// out their coefficients at a reduced size, then enlarge them smoothly (fast guided filter,
+    /// He & Sun 2015): the window radius, in reduced pixels, is at least this. About 3–4× faster
+    /// at 4K on an iPhone 16 (docs/render-spike.md).
     static let guidedStep = 4.0
     /// Face Enhance's Hair at full: strands defined (Texture, a little Sharpening), a little
     /// shine and body (Clarity), and richer colour (Saturation; grey hair has little to lift).
@@ -131,11 +131,12 @@ extension EditRenderer {
 
         /// A self-guided filter's averaged coefficients (He, Sun & Tang), from `centred`: it runs
         /// on luminance less 0.5, so the squares stay small and the variance holds up in half floats.
-        /// Worked out at a reduced size (`DetailTuning.guidedStep`) and enlarged smoothly (fast
-        /// guided filter): the detail itself still comes from the full-size picture.
+        /// Interactive renders work it out at a reduced size (`DetailTuning.guidedStep`) and
+        /// enlarge it smoothly (fast guided filter): the detail itself still comes from the
+        /// full-size picture.
         private func guided(_ centred: CIImage?, radius: Double, epsilon: Double) -> CIImage? {
             guard let centred else { return nil }
-            let step = max(1, (radius / DetailTuning.guidedStep).rounded(.down))
+            let step = EditRenderer.quality == .interactive ? max(1, (radius / DetailTuning.guidedStep).rounded(.down)) : 1
             guard step > 1 else {
                 guard let coef = Self.kernels["dtCoef"]?.apply(extent: extent, arguments: [box(centred, radius: radius), epsilon])
                 else { return nil }

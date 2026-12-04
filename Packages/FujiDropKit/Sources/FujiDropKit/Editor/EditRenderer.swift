@@ -329,15 +329,29 @@ extension EditRenderer {
         return FilmOptics.vignette(geometry(image, settings: s), amount: s.vignette)
     }
 
-    /// Spike (docs/render-spike.md): `upsample` follows edges at no more than this long edge,
-    /// then enlarges smoothly. Nil: at the guide's own size.
-    nonisolated(unsafe) static var upsampleLongEdge: Double? = nil
+    /// How a render is built: `exact` (the still picture, the zoomed view, saves and exports) or
+    /// `interactive` (while a slider drags: shortcuts that look nearly the same, several times
+    /// faster at large sizes; the exact picture follows on release). docs/render-spike.md.
+    public enum Quality: Sendable { case exact, interactive }
+
+    /// The quality of renders built now (`interactive`). Read while the finish is built.
+    @TaskLocal public static var quality: Quality = .exact
+
+    /// Builds `render` (`finish`, `render`) with the interactive shortcuts.
+    public static func interactive<T>(_ render: () throws -> T) rethrows -> T {
+        try $quality.withValue(.interactive, operation: render)
+    }
+
+    /// Interactive renders: `upsample` follows edges at no more than this long edge, then
+    /// enlarges smoothly.
+    static let interactiveUpsampleLongEdge = 1000.0
 
     /// A small grey map from the analysis, upsampled to `guide`'s size following its edges.
     static func upsample(_ map: CIImage, guide: CIImage, spatialSigma: Double = 3, lumaSigma: Double = 0.12) -> CIImage {
         let e = guide.extent
         let long = max(e.width, e.height)
-        guard let cap = upsampleLongEdge, long > cap * 1.05 else {
+        let cap = interactiveUpsampleLongEdge
+        guard quality == .interactive, long > cap * 1.05 else {
             return guide.applyingFilter("CIEdgePreserveUpsampleFilter", parameters: [
                 "inputSmallImage": map,
                 "inputSpatialSigma": spatialSigma,

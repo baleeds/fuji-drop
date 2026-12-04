@@ -120,13 +120,12 @@ public enum RenderProfile {
 
     /// A spike comparison: each case under each option, GPU render time only (middle of five,
     /// into a reused texture) and the difference from the first option's picture (8-bit
-    /// Display P3 levels: mean, 99.9th percentile, max). `options` set whatever tuning they test
-    /// and are undone by `reset`.
+    /// Display P3 levels: mean, 99.9th percentile, max). Each option builds the finish its way
+    /// (e.g. `EditRenderer.interactive`).
     public static func compare(raw: URL, longEdges: [Double] = [1500, 3600],
                                cases: [(String, (inout EditSettings) -> Void)],
-                               options: [(String, () -> Void)], reset: () -> Void,
+                               options: [(String, (() -> CIImage) -> CIImage)],
                                log: (String) -> Void) throws {
-        defer { reset() }
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { return log("No Metal device") }
         let context = EditRenderer.context
         let source = try EditRenderer.Source(url: raw)
@@ -151,15 +150,13 @@ public enum RenderProfile {
                 change(&s)
                 var line = name
                 var reference: [UInt8]?
-                for (label, set) in options {
-                    reset()
-                    set()
+                for (label, build) in options {
                     var nudge = 0.0
                     func once() throws -> Double {
                         nudge += 0.001
                         var v = s
                         v.contrast += nudge
-                        let image = EditRenderer.finish(held, settings: v, analysis: analysis, noiseISO: source.noiseISO)
+                        let image = build { EditRenderer.finish(held, settings: v, analysis: analysis, noiseISO: source.noiseISO) }
                         let t0 = Date()
                         guard let buffer = queue.makeCommandBuffer() else { return .nan }
                         let destination = CIRenderDestination(mtlTexture: texture, commandBuffer: buffer)
@@ -173,7 +170,7 @@ public enum RenderProfile {
                     _ = try once()
                     let times = try (0..<5).map { _ in try once() }.sorted()
                     line += String(format: " | %@ %.1f ms", label, times[2])
-                    let image = EditRenderer.finish(held, settings: s, analysis: analysis, noiseISO: source.noiseISO)
+                    let image = build { EditRenderer.finish(held, settings: s, analysis: analysis, noiseISO: source.noiseISO) }
                     context.render(image, toBitmap: &bitmap, rowBytes: w * 4, bounds: image.extent, format: .RGBA8,
                                    colorSpace: EditRenderer.displayP3)
                     if let reference {
@@ -199,20 +196,21 @@ public enum RenderProfile {
         }
     }
 
-    /// Highlights/Shadows and Dehaze (and a mask-free full edit) with `EditRenderer.upsampleLongEdge`
-    /// off and at a few caps.
-    public static func compareUpsample(raw: URL, log: (String) -> Void) throws {
+    /// Exact against interactive renders (`EditRenderer.Quality`) for the features with shortcuts.
+    public static func compareInteractive(raw: URL, log: (String) -> Void) throws {
         try compare(raw: raw, cases: [
+            ("Texture+Clarity+Sharpening", { $0.texture = 0.3; $0.clarity = 0.3; $0.sharpening = 0.3 }),
             ("Highlights/Shadows", { $0.highlights = -0.4; $0.shadows = 0.3 }),
-            ("Dehaze +", { $0.dehaze = 0.4 }),
-            ("Dehaze −", { $0.dehaze = -0.4 }),
-            ("both", { $0.highlights = -0.4; $0.shadows = 0.3; $0.dehaze = 0.3 }),
+            ("Dehaze", { $0.dehaze = 0.4 }),
+            ("all", {
+                $0.texture = 0.3; $0.clarity = 0.3; $0.sharpening = 0.3
+                $0.highlights = -0.4; $0.shadows = 0.3; $0.dehaze = 0.3
+                $0.halation = 0.4; $0.grain = 0.3; $0.vignette = -0.2
+            }),
         ], options: [
-            ("today", {}),
-            ("2000", { EditRenderer.upsampleLongEdge = 2000 }),
-            ("1500", { EditRenderer.upsampleLongEdge = 1500 }),
-            ("1000", { EditRenderer.upsampleLongEdge = 1000 }),
-        ], reset: { EditRenderer.upsampleLongEdge = nil }, log: log)
+            ("exact", { $0() }),
+            ("interactive", { build in EditRenderer.interactive(build) }),
+        ], log: log)
     }
 
     /// The fastest of three timed runs, after one to warm up.
