@@ -15,10 +15,11 @@ struct KeepersMacApp: App {
     @State private var foreground = false
     @StateObject private var library = MacLibraryModel(session: .shared, culling: .mac)
     @StateObject private var exports = MacExportQueue(session: .shared)
+    @StateObject private var editor = MacEditorModel(session: .shared)
 
     var body: some Scene {
         WindowGroup("Keepers") {
-            RootView(session: .shared, library: library, exports: exports)
+            RootView(session: .shared, library: library, exports: exports, editor: editor)
                 .frame(minWidth: 820, minHeight: 520)
                 .background(WindowFrameMemory(name: "Keepers Main Window"))
         }
@@ -94,10 +95,11 @@ private struct RootView: View {
     @ObservedObject var session: LibrarySession
     @ObservedObject var library: MacLibraryModel
     @ObservedObject var exports: MacExportQueue
+    let editor: MacEditorModel
 
     var body: some View {
         if session.isEnabled {
-            LibraryBrowser(model: library, session: session, exports: exports, culling: .mac)
+            LibraryBrowser(model: library, session: session, exports: exports, culling: .mac, editor: editor)
                 // Plugging the X-T1 in shows it under Import, wherever you are.
                 .onAppear { CullingModel.mac.camera.startIfAllowed() }
         } else {

@@ -1,0 +1,619 @@
+import FujiDropKit
+import SwiftUI
+
+/// The editor's right-hand panel (docs/DESKTOP-PLAN.md › Editing): the scopes, Auto, then a
+/// section for each part of the edit, each with a dot when it's changed from a new edit and its
+/// own Reset. The same settings and ranges as the iPhone's tools.
+struct EditorPanel: View {
+    @ObservedObject var model: MacEditorModel
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                if model.showScopes {
+                    ScopesRow(model: model, traces: model.scopes)
+                }
+                AutoRow(model: model)
+                Divider()
+                ForEach(MacEditorModel.Section.allCases) { section in
+                    EditorSection(model: model, section: section)
+                }
+            }
+            .padding(14)
+            .disabled(model.phase != .ready)
+        }
+        .scrollIndicators(.automatic)
+        .background(.background.secondary)
+    }
+}
+
+private struct ScopesRow: View {
+    @ObservedObject var model: MacEditorModel
+    @ObservedObject var traces: MacScopeTraces
+    @State private var zoom = 1.0
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Vectorscope(trace: traces.current.vector, zoom: zoom)
+                .aspectRatio(1, contentMode: .fit)
+                .onTapGesture { zoom = zoom == 1 ? 2 : 1 }
+                .help("Vectorscope (click for 2×)")
+            Waveform(trace: traces.current.waveform)
+                .help("Luma waveform")
+        }
+        .frame(height: 120)
+    }
+}
+
+/// Auto: that it ran (and whether the edit is still its values), Redo, and what it read and set.
+private struct AutoRow: View {
+    @ObservedObject var model: MacEditorModel
+    @State private var details = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if model.autoRunning {
+                ProgressView().controlSize(.small)
+                Text(model.autoStage ?? "Auto…").foregroundStyle(.secondary).lineLimit(1)
+                Spacer()
+            } else if model.autoBaseline != nil {
+                Label(model.atAuto ? "Auto applied" : "Auto, adjusted", systemImage: "wand.and.stars")
+                    .foregroundStyle(model.atAuto ? Color.accentColor : .secondary)
+                Spacer()
+                Button("Redo") { model.auto() }
+                    .help("Run Auto again from the edit as it is (⌘Z undoes it)")
+            } else {
+                Button { model.auto() } label: { Label("Auto", systemImage: "wand.and.stars") }
+                Spacer()
+            }
+            if model.autoReport != nil, !model.autoRunning {
+                Button { details = true } label: { Image(systemName: "info.circle") }
+                    .buttonStyle(.borderless)
+                    .help("What Auto read and set")
+                    .popover(isPresented: $details, arrowEdge: .leading) {
+                        if let report = model.autoReport { AutoDetails(report: report) }
+                    }
+            }
+        }
+        .font(.callout)
+        .disabled(model.readOnly)
+    }
+}
+
+private struct AutoDetails: View {
+    let report: MacEditorModel.AutoReport
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(String(format: "Auto · %.1f s", report.seconds)).font(.headline)
+                if !report.applied { Text("Not applied: the edit changed while Auto worked.").foregroundStyle(.secondary) }
+                if !report.scene.isEmpty {
+                    Text("Scene").font(.subheadline.weight(.semibold))
+                    ForEach(report.scene, id: \.name) { item in
+                        HStack {
+                            Text(item.name)
+                            Spacer()
+                            ProgressView(value: item.weight).frame(width: 80)
+                            Text(String(format: "%.0f%%", item.weight * 100)).monospacedDigit().frame(width: 40, alignment: .trailing)
+                        }
+                    }
+                }
+                if report.changes.isEmpty {
+                    Text("Nothing changed.").foregroundStyle(.secondary)
+                } else {
+                    Text("Changes").font(.subheadline.weight(.semibold))
+                    ForEach(report.changes) { c in
+                        HStack {
+                            Text("\(c.tool) · \(c.name)")
+                            Spacer()
+                            Text(c.before).foregroundStyle(.secondary)
+                            Image(systemName: "arrow.right").font(.caption2).foregroundStyle(.tertiary)
+                            Text(c.after)
+                        }
+                        .monospacedDigit()
+                    }
+                }
+                Text("Why").font(.subheadline.weight(.semibold))
+                ForEach(Array(report.notes.enumerated()), id: \.offset) { _, note in
+                    Text(note).font(.caption.monospaced()).textSelection(.enabled)
+                }
+            }
+            .padding(16)
+        }
+        .frame(width: 380, height: 460)
+    }
+}
+
+/// One section: a header (open/close, dot when changed, Reset) and its controls.
+private struct EditorSection: View {
+    @ObservedObject var model: MacEditorModel
+    let section: MacEditorModel.Section
+
+    private var isOpen: Binding<Bool> {
+        Binding(get: { model.openSections.contains(section) },
+                set: { if $0 { model.openSections.insert(section) } else { model.openSections.remove(section) } })
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .rotationEffect(.degrees(isOpen.wrappedValue ? 90 : 0))
+                    .foregroundStyle(.secondary)
+                Text(section.rawValue).font(.headline)
+                if model.isAdjusted(section) {
+                    Circle().fill(Color.accentColor).frame(width: 6, height: 6)
+                }
+                Spacer()
+                if isOpen.wrappedValue, model.isAdjusted(section) {
+                    Button("Reset") { model.reset(section) }
+                        .buttonStyle(.borderless)
+                        .font(.caption)
+                        .help(section == .masks ? "Reset the selected mask" : "Reset \(section.rawValue)")
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { withAnimation(.snappy(duration: 0.2)) { isOpen.wrappedValue.toggle() } }
+            if isOpen.wrappedValue {
+                VStack(alignment: .leading, spacing: 8) {
+                    switch section {
+                    case .look: LookControls(model: model)
+                    case .light: LightControls(model: model)
+                    case .whiteBalance: WhiteBalanceControls(model: model)
+                    case .color: ColourControls(model: model)
+                    case .detail: DetailControls(model: model)
+                    case .masks: MaskControls(model: model)
+                    case .crop: CropControls(model: model)
+                    }
+                }
+                .padding(.leading, 4)
+                .padding(.bottom, 6)
+            }
+            Divider()
+        }
+    }
+}
+
+// MARK: - Controls
+
+/// A labelled slider; −1…1 shown as −100…100 unless a format or `display` is given.
+/// Double-click the label to reset it. A drag is one undo step.
+struct EditSlider: View {
+    let title: String
+    @Binding var value: Double
+    var range: ClosedRange<Double> = -1...1
+    var format: String?
+    var defaultValue = 0.0
+    let model: MacEditorModel
+    var display: ((Double) -> String)?
+    @State private var id = UUID()
+
+    init(_ title: String, value: Binding<Double>, range: ClosedRange<Double> = -1...1, format: String? = nil,
+         defaultValue: Double = 0, model: MacEditorModel, display: ((Double) -> String)? = nil) {
+        self.title = title
+        _value = value
+        self.range = range
+        self.format = format
+        self.defaultValue = defaultValue
+        self.model = model
+        self.display = display
+    }
+
+    var body: some View {
+        VStack(spacing: 1) {
+            HStack {
+                Text(title)
+                Spacer()
+                Text(label).monospacedDigit().foregroundStyle(abs(value - defaultValue) < 1e-6 ? .secondary : .primary)
+            }
+            .font(.callout)
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) { value = defaultValue }
+            .help("Double-click to reset")
+            Slider(value: $value, in: range) { editing in model.setDragging(editing ? id : nil) }
+                .controlSize(.small)
+        }
+    }
+
+    private var label: String {
+        if let display { return display(value) }
+        if let format { return String(format: format, value) }
+        return String(Int((value * 100).rounded()))
+    }
+}
+
+private struct SubHeader: View {
+    let title: String
+    init(_ title: String) { self.title = title }
+    var body: some View {
+        Text(title.uppercased())
+            .font(.caption2.weight(.semibold))
+            .tracking(0.6)
+            .foregroundStyle(.secondary)
+            .padding(.top, 4)
+    }
+}
+
+private struct Note: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct LookControls: View {
+    @ObservedObject var model: MacEditorModel
+
+    private let columns = [GridItem(.adaptive(minimum: 78), spacing: 8)]
+
+    var body: some View {
+        let choice = StockChoice(model.settings)
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 8) {
+            ForEach(StockLibrary.all) { stock in
+                card(stock.name, choice: .stock(stock.id), selected: choice == .stock(stock.id))
+            }
+            ForEach(model.customLooks) { ref in
+                card(ref.name, choice: .custom(ref), selected: choice == .custom(ref))
+                    .contextMenu { Button("Remove Look", role: .destructive) { model.removeLook(ref) } }
+            }
+            Button { model.importLook() } label: {
+                VStack(spacing: 3) {
+                    RoundedRectangle(cornerRadius: 6).fill(.quaternary)
+                        .overlay(Image(systemName: "plus").foregroundStyle(.secondary))
+                        .aspectRatio(1, contentMode: .fit)
+                    Text("Import LUT").font(.caption).lineLimit(1)
+                }
+            }
+            .buttonStyle(.plain)
+        }
+        Note(caption(choice))
+        if let path = choice.intensity {
+            EditSlider("Intensity", value: Binding(get: { model.settings[keyPath: path] }, set: { model.settings[keyPath: path] = $0 }),
+                       range: 0...1, defaultValue: path == \EditSettings.stockAmount ? StockLibrary.defaultAmount : 1,
+                       model: model, display: { "\(Int(($0 * 100).rounded()))%" })
+        }
+        SubHeader("Optics")
+        EditSlider("Halation", value: $model.settings.halation, range: 0...1, model: model)
+        EditSlider("Vignette", value: $model.settings.vignette, model: model)
+        SubHeader("Grain")
+        EditSlider("Amount", value: $model.settings.grain, range: 0...1, model: model)
+        EditSlider("Size", value: $model.settings.grainSize, range: 0...1, defaultValue: EditSettings.defaultGrainSize, model: model,
+                   display: { $0 < 0.34 ? "Fine" : $0 < 0.67 ? "Medium" : "Coarse" })
+            .disabled(model.settings.grain <= 0.001)
+    }
+
+    private func caption(_ choice: StockChoice) -> String {
+        switch choice {
+        case .stock(let id):
+            return StockLibrary.stock(id)?.header.description ?? "Not on this Mac: shown as Neutral."
+        case .custom(let ref):
+            return model.customLookMissing
+                ? "\(ref.name) isn't on this Mac (imported on another device): import it again to see it."
+                : "Imported LUT, after Neutral. Made for Rec.709 / sRGB pictures. Right-click to remove."
+        }
+    }
+
+    private func card(_ title: String, choice: StockChoice, selected: Bool) -> some View {
+        Button { model.settings = choice.applied(to: model.settings) } label: {
+            VStack(spacing: 3) {
+                Color.gray.opacity(0.2)
+                    .aspectRatio(1, contentMode: .fit)
+                    .overlay {
+                        if let image = model.stockThumbnails[choice.id] {
+                            Image(decorative: image, scale: 1).resizable().scaledToFill()
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2))
+                Text(title).font(.caption).lineLimit(1)
+                    .foregroundStyle(selected ? Color.accentColor : .primary)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct LightControls: View {
+    @ObservedObject var model: MacEditorModel
+
+    var body: some View {
+        EditSlider("Exposure", value: $model.settings.exposure, range: -3...3, format: "%+.2f EV", model: model)
+        EditSlider("Contrast", value: $model.settings.contrast, model: model)
+        SubHeader("Tones")
+        EditSlider("Highlights", value: $model.settings.highlights, model: model)
+        EditSlider("Shadows", value: $model.settings.shadows, model: model)
+        EditSlider("Whites", value: $model.settings.whites, model: model)
+        EditSlider("Blacks", value: $model.settings.blacks, model: model)
+        SubHeader("Haze")
+        EditSlider("Dehaze", value: $model.settings.dehaze, model: model)
+    }
+}
+
+/// Temperature and tint as offsets from as shot (temperature in mireds, ±150), and the dropper.
+private struct WhiteBalanceControls: View {
+    @ObservedObject var model: MacEditorModel
+
+    var body: some View {
+        if let source = model.source {
+            HStack {
+                Toggle(isOn: $model.pickingNeutral) { Label("Pick Grey", systemImage: "eyedropper") }
+                    .toggleStyle(.button)
+                    .help("Then click something light grey or white in the photo")
+                Button("As Shot") {
+                    model.settings.temperature = nil
+                    model.settings.tint = nil
+                }
+                .disabled(model.settings.temperature == nil && model.settings.tint == nil)
+            }
+            EditSlider("Temperature", value: Binding(
+                get: { min(max(source.miredOffset(of: model.settings.temperature ?? source.asShotTemperature) / 150, -1), 1) },
+                set: { model.settings.temperature = abs($0) < 0.005 ? nil : source.kelvin(miredOffset: $0 * 150) }),
+                       model: model, display: { "\(Int((source.kelvin(miredOffset: $0 * 150) / 50).rounded()) * 50) K" })
+            EditSlider("Tint", value: Binding(
+                get: { ((model.settings.tint ?? source.asShotTint) - source.asShotTint) / 100 },
+                set: { model.settings.tint = abs($0) < 0.005 ? nil : source.asShotTint + $0 * 100 }),
+                       model: model, display: { String(format: "%+.0f", $0 * 100) })
+        }
+    }
+}
+
+private struct ColourControls: View {
+    @ObservedObject var model: MacEditorModel
+
+    var body: some View {
+        EditSlider("Vibrance", value: $model.settings.vibrance, model: model)
+        EditSlider("Saturation", value: $model.settings.saturation, model: model)
+        SubHeader("Mixer")
+        let selected = model.mixerColor
+        HStack(spacing: 0) {
+            ForEach(MixerColor.allCases) { color in
+                Button { model.mixerColor = color } label: {
+                    Circle()
+                        .fill(Color(hue: color.hue / 360, saturation: 0.8, brightness: 0.9))
+                        .frame(width: 20, height: 20)
+                        .padding(3)
+                        .overlay { if selected == color { Circle().strokeBorder(Color.primary, lineWidth: 2) } }
+                        .overlay(alignment: .topTrailing) {
+                            if !model.settings.colorMixer[color].isIdentity {
+                                Circle().fill(Color.accentColor).frame(width: 5, height: 5)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(color.name)
+            }
+        }
+        EditSlider("\(selected.name) Hue", value: $model.settings.colorMixer[selected].hue, model: model, display: { v in
+            let n = Int((v * 100).rounded())
+            return n == 0 ? "0" : String(format: "%+d %@", n, (v < 0 ? selected.previous : selected.next).name.lowercased())
+        })
+        EditSlider("\(selected.name) Saturation", value: $model.settings.colorMixer[selected].saturation, model: model)
+        EditSlider("\(selected.name) Luminance", value: $model.settings.colorMixer[selected].luminance, model: model)
+        SubHeader("Wheels")
+        HStack(alignment: .top, spacing: 10) {
+            ForEach(ColorGrading.Range.allCases) { range in
+                ColourWheel(title: range.name, wheel: $model.settings.colorGrading[range], model: model)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        ForEach(ColorGrading.Range.allCases) { range in
+            EditSlider("\(range.name) Luminance", value: $model.settings.colorGrading[range].luminance, model: model)
+        }
+        EditSlider("Balance", value: $model.settings.colorGrading.balance, model: model, display: { v in
+            let n = Int((v * 100).rounded())
+            return n == 0 ? "0" : String(format: "%+d", n)
+        })
+    }
+}
+
+/// A colour wheel: drag on it to set the tint under the pointer (red right, yellow up, as a
+/// vectorscope); the centre holds at none. Double-click clears it.
+private struct ColourWheel: View {
+    let title: String
+    @Binding var wheel: ColorGrading.Wheel
+    let model: MacEditorModel
+    @State private var id = UUID()
+    @State private var dragging = false
+
+    private static let hues: [Color] = stride(from: 0.0, through: 360, by: 30).map {
+        Color(hue: (360 - $0).truncatingRemainder(dividingBy: 360) / 360, saturation: 0.75, brightness: 0.85)
+    }
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Text(title).font(.caption)
+            GeometryReader { geo in
+                let r = min(geo.size.width, geo.size.height) / 2
+                let a = wheel.hue * .pi / 180
+                ZStack {
+                    Circle().fill(AngularGradient(colors: Self.hues, center: .center))
+                    Circle().fill(RadialGradient(colors: [Color(white: 0.55), Color(white: 0.55).opacity(0)],
+                                                 center: .center, startRadius: 0, endRadius: r))
+                    Circle().strokeBorder(Color.primary.opacity(0.35), lineWidth: 1)
+                    Circle().strokeBorder(Color.white, lineWidth: 2)
+                        .background(Circle().fill(Color.black.opacity(0.2)))
+                        .frame(width: 12, height: 12)
+                        .offset(x: cos(a) * wheel.saturation * r, y: -sin(a) * wheel.saturation * r)
+                }
+                .frame(width: r * 2, height: r * 2)
+                .contentShape(Circle())
+                .gesture(DragGesture(minimumDistance: 0).onChanged { g in
+                    if !dragging { dragging = true; model.setDragging(id) }
+                    let p = CGPoint(x: (g.location.x - r) / r, y: (g.location.y - r) / r)
+                    let d = hypot(p.x, p.y), hold = 0.06
+                    var w = wheel
+                    if d <= hold {
+                        w.saturation = 0
+                    } else {
+                        w.saturation = min((d - hold) / (1 - hold), 1)
+                        let angle = atan2(-p.y, p.x) * 180 / .pi
+                        w.hue = angle < 0 ? angle + 360 : angle
+                    }
+                    wheel = w
+                }.onEnded { _ in
+                    dragging = false
+                    model.setDragging(nil)
+                })
+                .onTapGesture(count: 2) { wheel.saturation = 0 }
+            }
+            .aspectRatio(1, contentMode: .fit)
+            .frame(maxWidth: 84)
+            Text(wheel.hasTint ? "\(Int(wheel.hue.rounded()) % 360)° · \(Int((wheel.saturation * 100).rounded()))" : "—")
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct DetailControls: View {
+    @ObservedObject var model: MacEditorModel
+
+    var body: some View {
+        EditSlider("Texture", value: $model.settings.texture, model: model)
+        EditSlider("Clarity", value: $model.settings.clarity, model: model)
+        EditSlider("Sharpening", value: $model.settings.sharpening, model: model)
+        SubHeader("Noise")
+        if let tuned = model.source?.tunedNoise {
+            slider("Noise Reduction", \.luminance, tuned)
+            slider("Color Noise", \.color, tuned)
+            slider("RAW Sharpening", \.sharpness, tuned)
+            Note("Starts tuned for \(model.source?.iso.map { "ISO \(Int($0))" } ?? "this ISO"). Click the photo to see it at 100 %.")
+        } else {
+            Note("This RAW is a DNG: there's no noise reduction or RAW sharpening for it.")
+        }
+    }
+
+    private func slider(_ title: String, _ path: WritableKeyPath<EditSettings.Noise, Double>, _ tuned: EditSettings.Noise) -> some View {
+        EditSlider(title, value: Binding(
+            get: { (model.settings.noise ?? tuned)[keyPath: path] },
+            set: {
+                var n = model.settings.noise ?? tuned
+                n[keyPath: path] = $0
+                model.settings.noise = n
+            }), range: 0...1, defaultValue: tuned[keyPath: path], model: model)
+    }
+}
+
+private struct MaskControls: View {
+    @ObservedObject var model: MacEditorModel
+
+    var body: some View {
+        let targets = model.availableTargets
+        if !targets.isEmpty {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 6)], alignment: .leading, spacing: 6) {
+                ForEach(targets) { target in
+                    Button { model.maskTarget = target } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: target.systemImage)
+                            Text(target.rawValue).lineLimit(1)
+                            if model.isAdjusted(target) { Circle().fill(Color.accentColor).frame(width: 5, height: 5) }
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(model.maskTarget == target ? .accentColor : .gray)
+                }
+            }
+        }
+        HStack {
+            if model.masks.isFinding { ProgressView().controlSize(.mini) }
+            Text(status).font(.caption).foregroundStyle(.secondary)
+            Spacer()
+            if targets.contains(model.maskTarget), model.isAvailable(model.maskTarget) {
+                Toggle("Show Mask", isOn: $model.showMask).toggleStyle(.button).controlSize(.small)
+            }
+        }
+        if targets.contains(model.maskTarget) {
+            ForEach(model.maskTarget.regions, id: \.self) { region in
+                MaskSliders(model: model, region: region)
+                    .disabled(!(model.masks.masks?.has(region) ?? false))
+            }
+            if model.maskTarget == .people, model.hasFaces || model.settings.usesFaces {
+                SubHeader("Face")
+                let whole = { (v: Double) in "\(Int((v * 100).rounded()))" }
+                EditSlider("Smooth Skin", value: $model.settings.faceSkin, range: 0...1, model: model, display: whole)
+                EditSlider("Eyes", value: $model.settings.faceEyes, range: 0...1, model: model, display: whole)
+                EditSlider("Teeth", value: $model.settings.faceTeeth, range: 0...1, model: model, display: whole)
+                EditSlider("Lips", value: $model.settings.faceLips, range: 0...1, model: model, display: whole)
+                EditSlider("Hair", value: $model.settings.faceHair, range: 0...1, model: model, display: whole)
+            }
+        }
+    }
+
+    private var status: String {
+        let target = model.maskTarget
+        switch model.masks {
+        case .unknown, .finding: return "Finding masks…"
+        case .failed: return "Couldn't find masks"
+        case .found(let masks):
+            let sceneOnly = target.regions.allSatisfy { $0.sceneGroup != nil }
+            if masks.sceneError != nil && sceneOnly { return "Sky, greenery and other scene masks failed on this photo" }
+            guard model.availableTargets.contains(target) else { return "No masks found in this photo" }
+            guard model.isAvailable(target) else { return "Not in this photo" }
+            if target == .people {
+                var parts: [String] = []
+                if masks.people != nil {
+                    parts.append("\(percent(masks.coverage(.person))) of photo")
+                    parts.append("skin \(percent(masks.coverage(.skin)))")
+                }
+                if let n = masks.faces?.faces.count, n > 0 { parts.append("\(n) face\(n == 1 ? "" : "s")") }
+                return parts.joined(separator: " · ")
+            }
+            return "\(percent(masks.coverage(target.regions[0]))) of photo"
+        }
+    }
+
+    private func percent(_ v: Double?) -> String {
+        let v = v ?? 0
+        return v < 0.01 ? "<1%" : "\(Int((v * 100).rounded()))%"
+    }
+}
+
+private struct MaskSliders: View {
+    @ObservedObject var model: MacEditorModel
+    let region: MaskRegion
+
+    var body: some View {
+        ForEach(region.sliders, id: \.self) { kind in
+            let value = Binding(get: { model.settings[region][keyPath: kind.keyPath] },
+                                set: { model.settings[region][keyPath: kind.keyPath] = $0 })
+            switch kind {
+            case .exposure: EditSlider("Exposure", value: value, range: -2...2, format: "%+.2f EV", model: model)
+            case .hue:
+                EditSlider("Hue", value: value, model: model,
+                           display: { v in v == 0 ? "0" : String(format: "%+.0f %@", v * 100, v < 0 ? "red" : "yellow") })
+            default: EditSlider(kind.rawValue.capitalized, value: value, model: model)
+            }
+        }
+    }
+}
+
+private struct CropControls: View {
+    @ObservedObject var model: MacEditorModel
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 64), spacing: 6)], alignment: .leading, spacing: 6) {
+            ForEach(CropAspect.allCases) { aspect in
+                Button(aspect.label) { model.setAspect(aspect) }
+                    .buttonStyle(.bordered)
+                    .tint(model.aspect == aspect ? .accentColor : .gray)
+            }
+        }
+        HStack {
+            if model.aspect.ratio != nil, model.aspect != .square {
+                Button { model.swapCropOrientation() } label: { Label("Swap", systemImage: "rectangle.portrait.rotate") }
+                    .help("Portrait or landscape")
+            }
+            Button { model.rotateLeft() } label: { Label("Rotate", systemImage: "rotate.left") }
+            Button { model.mirror() } label: { Label("Flip", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") }
+        }
+        .controlSize(.small)
+        EditSlider("Straighten", value: $model.settings.shownStraighten, range: -15...15, format: "%+.1f°", model: model)
+        Note("Drag the frame's corners or inside it. Close this section to see the crop.")
+    }
+}

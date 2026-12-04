@@ -41,7 +41,8 @@ targetTemplates:
 targets:
   FujiDrop:
     templates: [PhotoApp]
-    sources: [Apps/FujiDrop]
+    # Apps/Shared: SwiftUI pieces both apps' editors use.
+    sources: [Apps/FujiDrop, Apps/Shared]
     # Merged with the generated Info.plist. "Also keep RAF files" (Settings › Saving) puts
     # originals in Documents/RAF; these show that folder in the Files app.
     info:
@@ -72,7 +73,7 @@ targets:
   KeepersMac:
     type: application
     platform: macOS
-    sources: [Apps/KeepersMac]
+    sources: [Apps/KeepersMac, Apps/Shared]
     dependencies:
       - package: FujiDropKit
     info:

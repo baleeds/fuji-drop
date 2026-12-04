@@ -43,6 +43,8 @@ final class MacLibraryModel: ObservableObject {
     /// The keeper open in the viewer, and the variant shown.
     @Published var open: String?
     @Published var openVariant: UUID?
+    /// The keeper open is in the editor rather than the viewer.
+    @Published var editing = false
     /// Something asked for that failed (rename, delete…), shown once.
     @Published var failure: String?
 
@@ -84,7 +86,7 @@ final class MacLibraryModel: ObservableObject {
             if culling.keptElsewhere != keys { culling.keptElsewhere = keys }
             loaded = true
             // Gone in a sync or deleted: let go of it.
-            if let open, listing.keepers[open] == nil { self.open = nil }
+            if let open, listing.keepers[open] == nil { self.open = nil; editing = false }
             // A selected moment is known by its first keeper, which a sync can change (an earlier
             // frame kept elsewhere): follow each selected keeper to its moment's first one now.
             let head = Dictionary(listing.days.flatMap(\.moments).flatMap { m in m.map { ($0, m[0]) } },
@@ -111,6 +113,7 @@ final class MacLibraryModel: ObservableObject {
         guard new != scope else { return }
         scope = new
         if open != nil { open = nil }
+        editing = false
     }
 
     private func refreshShown() {
@@ -167,6 +170,27 @@ final class MacLibraryModel: ObservableObject {
         if let open { selection = [moment(of: open).first ?? open] }
         open = nil
         openVariant = nil
+        editing = false
+    }
+
+    // MARK: Editing
+
+    /// The day a keeper belongs to.
+    func day(of key: String) -> LibraryListing.Day? {
+        listing.days.first { $0.moments.contains { $0.contains(key) } }
+    }
+
+    /// The keepers of `key`'s day in order: what the editor pages through.
+    func dayKeepers(of key: String) -> [String] {
+        day(of: key)?.moments.flatMap { $0 } ?? []
+    }
+
+    /// The editor's ← →: the previous or next keeper of the open day.
+    func editorPage(_ step: Int) {
+        guard let open else { return }
+        let keys = dayKeepers(of: open)
+        guard let i = keys.firstIndex(of: open), keys.indices.contains(i + step) else { return }
+        openKeeper(keys[i + step])
     }
 
     // MARK: Variants

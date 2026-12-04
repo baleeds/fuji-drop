@@ -1,0 +1,1027 @@
+import AppKit
+import Combine
+import CoreImage
+import FujiDropKit
+import SwiftUI
+
+/// The Mac editor (docs/DESKTOP-PLAN.md › Editing one photo after another): one library keeper's
+/// variant at a time, paged through its day with ← →. Every change saves itself (no Save step);
+/// moving on saves what's left and stores the picture as the variant's preview. The photos either
+/// side are loaded ahead (original downloaded, RAW decoded, masks, faces and Auto's scene
+/// measured), so paging only renders.
+///
+/// The engine is the kit's (`PhotoEngine`, `PhotoEngines`, `RenderLoop`), as on the iPhone: the
+/// same settings give the same picture on both. The preview is decoded at the size the photo
+/// takes on screen; the analysis, masks and Auto come from the iPhone's sizes, so they match it.
+@MainActor
+final class MacEditorModel: ObservableObject {
+    enum Phase: Equatable {
+        case idle, loading, ready
+        case failed(String)
+    }
+
+    /// The panel's sections. `crop` open shows the whole picture with the crop frame over it.
+    enum Section: String, CaseIterable, Identifiable {
+        case look = "Look", light = "Light", whiteBalance = "White Balance", color = "Colour",
+             detail = "Detail", masks = "Faces & Masks", crop = "Crop & Straighten"
+        var id: String { rawValue }
+    }
+
+    /// The masks of the photo open, found the first time they're needed.
+    enum MasksState {
+        case unknown, finding
+        case found(EditMasks)
+        case failed(String)
+        var masks: EditMasks? { if case .found(let m) = self { return m } else { return nil } }
+        var isFinding: Bool { switch self { case .unknown, .finding: return true; default: return false } }
+    }
+
+    /// A line over the picture: a note fades, an error stays until clicked.
+    struct Message: Equatable {
+        let text: String
+        let isError: Bool
+    }
+
+    /// What Auto read and set the last time it ran on this photo, for its details popover.
+    struct AutoReport {
+        let seconds: Double
+        let scene: [(name: String, weight: Double)]
+        let changes: [AutoAdjust.Change]
+        let notes: [String]
+        let applied: Bool
+    }
+
+    /// The variant changed or was deleted on another device while open here.
+    enum Conflict: Equatable {
+        case changed(device: String, theirs: EditSettings, theirsAuto: EditSettings?)
+        case deleted
+    }
+
+    // MARK: State
+
+    let session: LibrarySession
+    @Published private(set) var phase = Phase.idle
+    /// The keeper and variant open.
+    @Published private(set) var photo: VariantRef?
+    @Published private(set) var name = ""
+    @Published private(set) var variantName: String?
+    /// Fetching the original from Google Drive (0…1).
+    @Published private(set) var downloadProgress: Double?
+    @Published private(set) var message: Message?
+
+    @Published var settings = EditSettings() {
+        didSet {
+            guard settings != oldValue else { return }
+            if !dragging, !applyingHistory { commit() }
+            pictureChanged()
+            scheduleAutosave()
+        }
+    }
+    /// What Auto set when it last ran on this variant (`Variant.auto`); nil if it never ran or
+    /// Reset cleared it.
+    @Published private(set) var autoBaseline: EditSettings? {
+        didSet { if autoBaseline != oldValue { scheduleAutosave() } }
+    }
+
+    @Published private(set) var preview: CGImage?
+    /// The visible area at full resolution, over the preview (normalized rect).
+    @Published private(set) var detail: (image: CGImage, rect: CGRect)?
+    let scopes = MacScopeTraces()
+    @Published var showScopes = true { didSet { if showScopes != oldValue { requestRender() } } }
+
+    /// Sections open in the panel.
+    @Published var openSections: Set<Section> = [.look, .light] {
+        didSet {
+            if openSections.contains(.masks), !oldValue.contains(.masks) { findMasks() }
+            if openSections.contains(.look) { scheduleThumbnails() }
+            if cropping != oldValue.contains(.crop) {
+                detail = nil
+                requestRender()
+                scheduleDetail()
+            }
+            if !openSections.contains(.masks), showMask { showMask = false }
+        }
+    }
+    var cropping: Bool { openSections.contains(.crop) }
+
+    /// The slider (or wheel) being dragged: renders approximate until it's let go.
+    @Published private(set) var activeControl: UUID?
+    var dragging: Bool { activeControl != nil }
+    /// The picture before this edit (`\`).
+    @Published var showingOriginal = false {
+        didSet { if showingOriginal != oldValue { pictureChanged() } }
+    }
+    /// The white-balance dropper is armed: the next click on the picture sets white balance.
+    @Published var pickingNeutral = false
+
+    @Published private(set) var masks = MasksState.unknown
+    @Published var maskTarget = MaskTarget.people {
+        didSet { if maskTarget != oldValue, overlay != nil { overlayChanged() } }
+    }
+    @Published var showMask = false {
+        didSet { if showMask != oldValue { overlayChanged() } }
+    }
+    @Published var mixerColor = MixerColor.red
+
+    @Published private(set) var autoRunning = false
+    @Published private(set) var autoStage: String?
+    @Published private(set) var autoReport: AutoReport?
+
+    @Published private(set) var stockThumbnails: [String: CGImage] = [:]
+    @Published private(set) var customLooks: [CustomLookRef] = CustomLooks.shared.list()
+
+    @Published var aspect = CropAspect.original
+    @Published var cropPortrait = false
+
+    @Published private(set) var conflict: Conflict?
+    /// A recipe from a newer Keepers: shown, never written.
+    @Published private(set) var readOnly = false
+
+    /// Undo and redo for the photo open: a stack of edits, kept per variant while Keepers runs.
+    @Published private(set) var canUndo = false
+    @Published private(set) var canRedo = false
+
+    private(set) var source: EditRenderer.Source?
+    private var engine: PhotoEngine?
+    /// The photo open and its neighbours, within about 2 GB.
+    private let engines = PhotoEngines(memoryBudget: 2 << 30)
+    /// A new edit of this photo: what Reset goes back to and the section dots compare with.
+    private(set) var fresh = EditSettings()
+    private var analysis: EditAnalysis?
+    /// The last exact picture of the edit as it is (no tint, not Before, not cropping): what's
+    /// stored as the variant's preview on leaving.
+    private var lastExact: (image: CGImage, settings: EditSettings)?
+    /// Bumped on each photo opened: work for an earlier one stops.
+    private var generation = 0
+    private var log = Logger.editor
+
+    init(session: LibrarySession) {
+        self.session = session
+    }
+
+    // MARK: Opening and leaving
+
+    /// Opens `variant` of `key` (nil: its main one). The photo open before saves itself first.
+    func open(_ key: String, variant wanted: UUID? = nil) {
+        guard let library = session.library else { return }
+        if let photo, photo.key == key, wanted == nil || photo.id == wanted { return }
+        leave()
+        generation += 1
+        let generation = self.generation
+        phase = .loading
+        photo = wanted.map { VariantRef(key: key, id: $0) }
+        name = key
+        resetPhotoState()
+        let downloading: @Sendable (Double) -> Void = { [weak self] fraction in
+            Task { @MainActor in
+                if self?.generation == generation { self?.downloadProgress = fraction }
+            }
+        }
+        Task {
+            do {
+                let found = if let wanted { await library.variant(wanted, of: key) } else { await library.mainVariant(of: key) }
+                guard let variant = found, !variant.deleted else { throw EditorError.notInLibrary }
+                guard generation == self.generation else { return }
+                photo = VariantRef(key: key, id: variant.id)
+                variantName = variant.name
+                name = await library.item(key)?.original.fileName ?? key
+                let raw = try await session.originalFile(for: key, progress: downloading)
+                guard generation == self.generation else { return }
+                downloadProgress = nil
+                let engines = self.engines, edge = previewLongEdge
+                let opened = try await Background.editorRAW { () -> Result<(PhotoEngine, EditSettings, [String]), Error> in
+                    Result {
+                        _ = StockLibrary.all
+                        var notes: [String] = []
+                        let engine = try engines.engine(for: raw, baseExposure: {
+                            Self.start(variant, source: $0, notes: &notes).baseExposure
+                        }, previewLongEdge: edge)
+                        var n: [String] = []
+                        let start = Self.start(variant, source: engine.source, notes: &n)
+                        return (engine, start, n)
+                    }
+                }.get()
+                guard generation == self.generation else { return }
+                let (engine, start, notes) = opened
+                self.engine = engine
+                source = engine.source
+                fresh = start.cleared
+                fresh.noise = engine.source.tunedNoise
+                readOnly = variant.isReadOnly
+                var said = notes
+                if readOnly { said.append("Edited in a newer Keepers: you can look, but changes here aren't saved.") }
+                loading = true
+                autoBaseline = variant.auto
+                settings = start
+                loading = false
+                restoreHistory()
+                syncAspect()
+                watchOtherDevices(key: key)
+                phase = .ready
+                if !said.isEmpty { say(said.joined(separator: " ")) }
+                if start.needsMasks || openSections.contains(.masks) { findMasks() }
+                requestRender()
+                // Every keeper starts from Auto (DESKTOP-PLAN › Editing): the first time it's
+                // opened unedited, Auto runs and its values are the edit.
+                if variant.isUnedited, variant.auto == nil, !readOnly { auto() }
+            } catch {
+                guard generation == self.generation else { return }
+                downloadProgress = nil
+                phase = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    /// The settings a variant opens with on `source`, with notes for edits made long ago.
+    nonisolated static func start(_ variant: Variant, source: EditRenderer.Source, notes: inout [String]) -> EditSettings {
+        var start = variant.isUnedited ? .unedited(source) : variant.settings
+        if start.needsBaseExposure {
+            start.baseExposure = source.filmBaseExposure
+            start.needsBaseExposure = false
+            notes.append("Made before film stocks: it opens on Neutral, and Highlights, Shadows, Whites, Blacks and looks start again.")
+        }
+        if start.madeOnStack {
+            start.temperature = nil
+            start.tint = nil
+            start.noise = source.tunedNoise
+            start.madeOnStack = false
+            notes.append("This edit was made on a burst stack: white balance and noise start again from the single photo.")
+        }
+        return start
+    }
+
+    private func resetPhotoState() {
+        autosaveTask?.cancel()
+        thumbnailTask?.cancel()
+        detailTask?.cancel()
+        remoteWatch = nil
+        engine = nil
+        source = nil
+        preview = nil
+        detail = nil
+        lastExact = nil
+        analysis = nil
+        masks = .unknown
+        masksTask = nil
+        autoRunning = false
+        autoStage = nil
+        autoReport = nil
+        stockThumbnails = [:]
+        thumbnailsFor = nil
+        conflict = nil
+        readOnly = false
+        unsaved = false
+        showingOriginal = false
+        pickingNeutral = false
+        showMask = false
+        message = nil
+        variantName = nil
+        downloadProgress = nil
+        scopes.set(vector: nil, waveform: nil)
+        undoStack = []
+        redoStack = []
+        updateUndoState()
+    }
+
+    /// Leaving the photo (another opened, or the editor closed): the change still waiting is
+    /// written, and the picture stored as the variant's preview so the Library shows the edit.
+    func leave() {
+        guard let photo, phase == .ready else { return }
+        saveHistory()
+        autosaveTask?.cancel()
+        guard !readOnly, conflict == nil, let library = session.library else { return }
+        let edited = unsaved || settings != openedSettings
+        let s = settings, auto = autoBaseline, write = unsaved
+        unsaved = false
+        let picture = lastExact?.settings == s ? lastExact?.image : nil
+        let session = self.session
+        Task {
+            if write { _ = try? await library.updateVariant(photo.id, of: photo.key, settings: s, auto: .some(auto)) }
+            guard edited else { return }
+            if let picture, let data = await Background.editor({ Self.previewData(picture) }) {
+                try? await library.storePreview(data, for: photo, version: LibraryCoding.hash(s))
+            }
+            session.changed()
+        }
+    }
+
+    /// The editor closed: saves, and lets the photos it held go.
+    func close() {
+        leave()
+        generation += 1
+        photo = nil
+        phase = .idle
+        resetPhotoState()
+        engines.removeAll()
+        preloading?.cancel()
+    }
+
+    /// The preview stored for the Library: the picture at the library's preview size.
+    nonisolated private static func previewData(_ image: CGImage) -> Data? {
+        let long = max(image.width, image.height)
+        let k = min(1, Double(LibraryKeeping.previewPixels) / Double(long))
+        guard k < 1 else { return LibraryKeeping.heic(image) }
+        let w = Int((Double(image.width) * k).rounded()), h = Int((Double(image.height) * k).rounded())
+        guard let space = image.colorSpace,
+              let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return LibraryKeeping.heic(image) }
+        ctx.interpolationQuality = .high
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return ctx.makeImage().flatMap(LibraryKeeping.heic)
+    }
+
+    // MARK: Messages
+
+    private var messageTimer: Task<Void, Never>?
+
+    func say(_ text: String, error: Bool = false) {
+        messageTimer?.cancel()
+        message = Message(text: text, isError: error)
+        guard !error else { return }
+        let seconds = max(4, Double(text.split(separator: " ").count) / 3)
+        messageTimer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            self?.message = nil
+        }
+    }
+
+    func dismissMessage() {
+        messageTimer?.cancel()
+        message = nil
+    }
+
+    // MARK: Undo and redo
+
+    private struct Snapshot: Equatable {
+        var settings: EditSettings
+        var auto: EditSettings?
+    }
+    private var undoStack: [Snapshot] = []
+    private var redoStack: [Snapshot] = []
+    /// The edit as of the last undo step.
+    private var committed = Snapshot(settings: EditSettings(), auto: nil)
+    private var applyingHistory = false
+    /// Each variant's undo and redo while Keepers runs, so going back to a photo keeps them.
+    private var histories: [VariantRef: (undo: [Snapshot], redo: [Snapshot])] = [:]
+
+    private var current: Snapshot { Snapshot(settings: settings, auto: autoBaseline) }
+
+    /// Makes the edit as it is now an undo step (after a click, a drag's end, Auto).
+    private func commit() {
+        guard !loading, phase == .ready, current != committed else { return }
+        undoStack.append(committed)
+        if undoStack.count > 200 { undoStack.removeFirst() }
+        redoStack = []
+        committed = current
+        updateUndoState()
+    }
+
+    func undo() {
+        commit()
+        guard let previous = undoStack.popLast() else { return }
+        redoStack.append(current)
+        apply(previous)
+    }
+
+    func redo() {
+        guard let next = redoStack.popLast() else { return }
+        undoStack.append(current)
+        apply(next)
+    }
+
+    private func apply(_ s: Snapshot) {
+        applyingHistory = true
+        autoBaseline = s.auto
+        settings = s.settings
+        applyingHistory = false
+        committed = s
+        syncAspect()
+        if s.settings.needsMasks { findMasks() }
+        updateUndoState()
+    }
+
+    private func updateUndoState() {
+        canUndo = !undoStack.isEmpty || (phase == .ready && current != committed)
+        canRedo = !redoStack.isEmpty
+    }
+
+    private func saveHistory() {
+        guard let photo else { return }
+        commit()
+        histories[photo] = (undoStack, redoStack)
+    }
+
+    private func restoreHistory() {
+        committed = current
+        openedSettings = settings
+        let h = photo.flatMap { histories[$0] }
+        undoStack = h?.undo ?? []
+        redoStack = h?.redo ?? []
+        updateUndoState()
+    }
+
+    /// The settings the photo opened with (for whether leaving stores a new preview).
+    private var openedSettings = EditSettings()
+
+    // MARK: Editing
+
+    /// A slider or wheel starts (`control`) or stops (nil) being dragged.
+    func setDragging(_ control: UUID?) {
+        activeControl = control
+        guard control == nil else { return }
+        commit()
+        requestRender()
+        scheduleDetail(settle: .zero)
+        scheduleThumbnails()
+    }
+
+    /// Every slider back to a new edit's (Auto's baseline cleared too).
+    func resetAll() {
+        autoBaseline = nil
+        settings = fresh
+        syncAspect()
+    }
+
+    /// Whether a section's values differ from a new edit's (its dot).
+    func isAdjusted(_ section: Section) -> Bool { resetting(section, settings) != settings }
+
+    func reset(_ section: Section) {
+        settings = resetting(section, settings)
+        if section == .crop { syncAspect() }
+    }
+
+    /// `s` with a section's values as a new edit has them. Faces & Masks: the selected mask.
+    private func resetting(_ section: Section, _ s: EditSettings) -> EditSettings {
+        var s = s
+        switch section {
+        case .look:
+            s.copy(.stock, from: fresh)
+        case .light:
+            s.copy(.light, from: fresh)
+        case .whiteBalance:
+            (s.temperature, s.tint) = (fresh.temperature, fresh.tint)
+        case .color:
+            let (t, tint) = (s.temperature, s.tint)
+            s.copy(.color, from: fresh)
+            (s.temperature, s.tint) = (t, tint)
+        case .detail:
+            s.copy(.detail, from: fresh)
+        case .masks:
+            for region in maskTarget.regions { s[region] = fresh[region] }
+            if maskTarget == .people {
+                (s.faceSkin, s.faceEyes, s.faceTeeth, s.faceLips, s.faceHair) =
+                    (fresh.faceSkin, fresh.faceEyes, fresh.faceTeeth, fresh.faceLips, fresh.faceHair)
+            }
+        case .crop:
+            s.copy(.geometry, from: fresh)
+        }
+        return s
+    }
+
+    /// A click on the picture with the dropper armed; `point` normalized in the picture shown.
+    func pickNeutral(at point: CGPoint) {
+        pickingNeutral = false
+        guard let source else { return }
+        let decodedPoint = EditRenderer.decodedPoint(point, settings: settings, size: source.size, cropShown: !cropping)
+        let current = settings, generation = self.generation
+        say("Setting white balance…")
+        Task {
+            let wb = await Background.editorRAW { EditRenderer.neutralWhiteBalance(source, at: decodedPoint, settings: current) }
+            guard generation == self.generation else { return }
+            if let wb {
+                settings.temperature = wb.temperature
+                settings.tint = wb.tint
+                dismissMessage()
+            } else {
+                say("Too dark or too bright there. Click something light grey or white.")
+            }
+        }
+    }
+
+    // MARK: Auto
+
+    /// Auto (`AutoAdjust`) from the edit as it is: its values become the edit and its baseline.
+    /// ⌘Z undoes it.
+    func auto() {
+        guard !autoRunning, phase == .ready, let source, let reading = engine?.reading else { return }
+        autoRunning = true
+        let before = settings, generation = self.generation
+        let finding = masksFound()
+        autoStage = "Starting"
+        let progress: AutoAdjust.Progress = { [weak self] stage in
+            Task { @MainActor in
+                if self?.autoRunning == true, self?.generation == generation { self?.autoStage = stage }
+            }
+        }
+        Task {
+            let t0 = Date()
+            let solved = await Background.editor {
+                Result { () throws -> AutoAdjust.Result in
+                    progress("Analyzing…")
+                    let scene = try reading.autoScene
+                    return scene.solve(targets: AutoTuning.targets.adjusted(for: scene.classes), settings: before, progress: progress)
+                }
+            }
+            let found = await finding?.value
+            let result = await Background.editor { solved.map { r in found.map { r.withRegions($0, progress: progress) } ?? r } }
+            guard generation == self.generation else { return }
+            autoRunning = false
+            autoStage = nil
+            let seconds = Date().timeIntervalSince(t0)
+            switch result {
+            case .success(let result):
+                let report = { (applied: Bool) in
+                    AutoReport(seconds: seconds,
+                               scene: result.classes.filter { $0.value >= 0.05 }.sorted { $0.value > $1.value }
+                                   .map { ($0.key.rawValue.capitalized, $0.value) },
+                               changes: AutoAdjust.changes(from: before, to: result.settings,
+                                                          asShot: (source.asShotTemperature, source.asShotTint)),
+                               notes: result.notes, applied: applied)
+                }
+                guard settings == before else {
+                    autoReport = report(false)
+                    return
+                }
+                autoReport = report(true)
+                autoBaseline = result.settings
+                settings = result.settings
+                log.notice("Auto on \(self.name, privacy: .public) in \(seconds, format: .fixed(precision: 2)) s")
+            case .failure(let error):
+                say("Auto didn't work on this photo.", error: true)
+                log.error("Auto failed on \(self.name, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    /// Whether the edit is still exactly what Auto set.
+    var atAuto: Bool { autoBaseline != nil && autoBaseline == settings }
+
+    // MARK: Looks
+
+    func importLook() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.init(filenameExtension: "cube") ?? .data]
+        panel.message = "Choose a .cube LUT to use as a look."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let ref = try CustomLooks.shared.importCube(from: url)
+            customLooksChanged()
+            settings = StockChoice.custom(ref).applied(to: settings)
+        } catch {
+            say("Couldn't import \(url.lastPathComponent): \(error.localizedDescription)", error: true)
+        }
+    }
+
+    func removeLook(_ ref: CustomLookRef) {
+        CustomLooks.shared.remove(ref.id)
+        customLooksChanged()
+        if settings.look == ref { settings.look = nil }
+    }
+
+    private func customLooksChanged() {
+        customLooks = CustomLooks.shared.list()
+        thumbnailsFor = nil
+        scheduleThumbnails()
+    }
+
+    var customLookMissing: Bool {
+        guard let ref = settings.look else { return false }
+        return !customLooks.contains(ref)
+    }
+
+    private var thumbnailsFor: EditSettings?
+    private var thumbnailTask: Task<Void, Never>?
+
+    /// The Look section's pictures: this photo through each stock, small, with the edit's other
+    /// settings. Made while the section is open and the sliders are still.
+    private func scheduleThumbnails() {
+        guard openSections.contains(.look), !dragging, phase == .ready, let engine else { return }
+        var shared = settings
+        (shared.stock, shared.look) = (StockLibrary.standardID, nil)
+        let key = shared
+        guard key != thumbnailsFor else { return }
+        let choices = StockLibrary.all.map { StockChoice.stock($0.id) } + customLooks.map { StockChoice.custom($0) }
+        let settle = stockThumbnails.isEmpty ? nil : Duration.milliseconds(300)
+        thumbnailTask?.cancel()
+        thumbnailTask = Task { [weak self] in
+            if let settle { try? await Task.sleep(for: settle) }
+            guard !Task.isCancelled else { return }
+            let images = await Background.editor { engine.stockThumbnails(settings: key, choices: choices, longEdge: 240) }
+            guard let self, !Task.isCancelled, self.engine === engine else { return }
+            thumbnailsFor = key
+            stockThumbnails = images
+        }
+    }
+
+    // MARK: Crop
+
+    func setAspect(_ a: CropAspect) {
+        aspect = a
+        guard let source else { return }
+        let size = settings.orientedSize(source.size)
+        guard let ratio = cropRatio(a, imageSize: size) else { return }
+        let n = ratio * Double(size.height / size.width)
+        let (w, h) = n >= 1 ? (1.0, 1 / n) : (n, 1.0)
+        settings.shownCrop = EditSettings.Crop(x: (1 - w) / 2, y: (1 - h) / 2, width: w, height: h)
+    }
+
+    func swapCropOrientation() {
+        cropPortrait.toggle()
+        setAspect(aspect)
+    }
+
+    func rotateLeft() {
+        settings.rotateLeft()
+        if aspect.ratio != nil, aspect != .square { cropPortrait.toggle() }
+    }
+
+    func mirror() { settings.mirrorShown() }
+
+    private func syncAspect() {
+        guard let source else { return }
+        let shown = settings.orientedSize(source.size)
+        cropPortrait = shown.height > shown.width
+        aspect = Self.aspect(of: settings.shownCrop, imageSize: shown, portrait: &cropPortrait)
+    }
+
+    private static func aspect(of crop: EditSettings.Crop, imageSize: CGSize, portrait: inout Bool) -> CropAspect {
+        guard imageSize.width > 0, imageSize.height > 0, crop.width > 0, crop.height > 0 else { return .original }
+        let ratio = crop.width * imageSize.width / (crop.height * imageSize.height)
+        func near(_ a: Double, _ b: Double) -> Bool { abs(a / b - 1) < 0.01 }
+        if near(ratio, imageSize.width / imageSize.height) { return .original }
+        for a in CropAspect.allCases {
+            guard let r = a.ratio else { continue }
+            if near(ratio, r) { portrait = false; return a }
+            if near(ratio, 1 / r) { portrait = true; return a }
+        }
+        return .free
+    }
+
+    private func cropRatio(_ a: CropAspect, imageSize: CGSize) -> Double? {
+        if a == .original { return Double(imageSize.width / imageSize.height) }
+        guard let r = a.ratio else { return nil }
+        return cropPortrait ? 1 / r : r
+    }
+
+    /// Normalized width / height the crop frame keeps, nil for free.
+    func cropAspect(imageSize: CGSize) -> Double? {
+        guard imageSize.height > 0, let r = cropRatio(aspect, imageSize: imageSize) else { return nil }
+        return r * Double(imageSize.height / imageSize.width)
+    }
+
+    // MARK: Masks
+
+    func findMasks() { _ = masksFound() }
+
+    private var masksTask: Task<EditMasks?, Never>?
+
+    private func masksFound() -> Task<EditMasks?, Never>? {
+        if let masksTask { return masksTask }
+        guard let reading = engine?.reading else { return nil }
+        masks = .finding
+        let generation = self.generation
+        let task = Task { () -> EditMasks? in
+            let measured = await Background.editor { Result { try reading.masks } }
+            guard generation == self.generation else { return nil }
+            switch measured {
+            case .failure(let error):
+                masks = .failed(error.localizedDescription)
+                if detailWaiting { scheduleDetail() }
+                return nil
+            case .success(let result):
+                masks = .found(result)
+                if !availableTargets.contains(maskTarget), let first = availableTargets.first { maskTarget = first }
+                pictureChanged()
+                return result
+            }
+        }
+        masksTask = task
+        return task
+    }
+
+    private var overlay: MaskTarget? { showMask && openSections.contains(.masks) ? maskTarget : nil }
+
+    private func overlayChanged() {
+        requestRender()
+        if overlay == nil, detail == nil { scheduleDetail() }
+    }
+
+    var hasFaces: Bool { !(masks.masks?.faces?.faces.isEmpty ?? true) }
+
+    func isAvailable(_ target: MaskTarget) -> Bool {
+        if target == .people, hasFaces { return true }
+        return target.regions.contains { masks.masks?.has($0) ?? false }
+    }
+
+    func isAdjusted(_ target: MaskTarget) -> Bool {
+        target.regions.contains { !settings[$0].isIdentity } || (target == .people && settings.usesFaces)
+    }
+
+    var availableTargets: [MaskTarget] {
+        guard masks.masks != nil else { return [] }
+        return MaskTarget.allCases.filter { isAvailable($0) || isAdjusted($0) }
+    }
+
+    // MARK: Preview size and zoom
+
+    /// The photo area's size in pixels (the canvas reports it).
+    private var viewPixels = CGSize(width: 2400, height: 1600)
+    /// The part of the picture on screen (normalized); the scopes measure only this.
+    private var visible = PhotoEngine.wholePicture
+
+    func setViewPixels(_ size: CGSize) {
+        guard size.width > 1, size.height > 1, size != viewPixels else { return }
+        viewPixels = size
+        requestRender()
+    }
+
+    func setVisibleRect(_ rect: CGRect) {
+        guard rect != visible else { return }
+        visible = rect
+        requestRender()
+        scheduleDetail()
+    }
+
+    /// The preview decode's long edge: the photo's long side as it fits the view, in steps of
+    /// 256 px so resizing the window doesn't decode again at every step.
+    private var previewLongEdge: Double {
+        var pictureSize = source.map { settings.orientedSize($0.size) } ?? CGSize(width: 3, height: 2)
+        if pictureSize.width <= 0 || pictureSize.height <= 0 { pictureSize = CGSize(width: 3, height: 2) }
+        let k = min(viewPixels.width / pictureSize.width, viewPixels.height / pictureSize.height)
+        let long = max(pictureSize.width, pictureSize.height) * k
+        let stepped = (long / 256).rounded(.up) * 256
+        let full = source.map { Double(max($0.size.width, $0.size.height)) } ?? 8000
+        return min(max(stepped, EditAnalysis.decodeLongEdge), full)
+    }
+
+    // MARK: Rendering
+
+    private func pictureChanged() {
+        detailTask?.cancel()
+        detail = nil
+        requestRender()
+        scheduleDetail(settle: dragging ? .milliseconds(250) : .zero)
+        scheduleThumbnails()
+        updateUndoState()
+    }
+
+    private func requestRender() {
+        guard phase == .ready, engine != nil else { return }
+        renderLoop.setNeedsRender()
+    }
+
+    private lazy var renderLoop = RenderLoop<(PhotoEngine.RenderResult?, PhotoEngine.RenderRequest, Int)>(
+        makeJob: { [weak self] in self?.renderJob() },
+        deliver: { [weak self] in self?.rendered($0.0, request: $0.1, generation: $0.2) })
+
+    /// What the picture shows now: the edit, or Before; uncropped while cropping.
+    private var shownSettings: EditSettings {
+        var s = showingOriginal ? settings.before : settings
+        if cropping { s.crop = .full }
+        return s
+    }
+
+    private func renderJob() -> RenderLoop<(PhotoEngine.RenderResult?, PhotoEngine.RenderRequest, Int)>.Job? {
+        guard let engine else { return nil }
+        let allowDecode = !dragging
+        let request = PhotoEngine.RenderRequest(
+            settings: shownSettings, quality: allowDecode ? .exact : .interactive, allowDecode: allowDecode,
+            masks: masks.masks, overlay: overlay, scopeRegion: cropping ? PhotoEngine.wholePicture : visible,
+            scopes: showScopes)
+        let edge = previewLongEdge, generation = self.generation
+        return {
+            engine.previewLongEdge = edge
+            return (engine.render(request), request, generation)
+        }
+    }
+
+    private func rendered(_ result: PhotoEngine.RenderResult?, request: PhotoEngine.RenderRequest, generation: Int) {
+        guard generation == self.generation, let result else { return }
+        analysis = result.analysis
+        if preview !== result.image { preview = result.image }
+        scopes.set(vector: result.vectorTrace, waveform: result.waveformTrace)
+        if request.quality == .exact, request.overlay == nil, request.settings == settings, !cropping, !showingOriginal {
+            lastExact = (result.image, settings)
+        }
+        if detailWaiting, Self.analysisFits(result.analysis, settings) {
+            detailWaiting = false
+            scheduleDetail()
+        }
+        engines.trim()
+        preloadNeighbours()
+    }
+
+    // MARK: Zoomed in
+
+    private var detailTask: Task<Void, Never>?
+    private var detailGeneration = 0
+    private let latestDetail = LatestGeneration()
+    private var detailWaiting = false
+
+    /// Once zoom and pan have been still a moment, renders the visible area from the full RAW.
+    private func scheduleDetail(settle: Duration = .milliseconds(200)) {
+        detailTask?.cancel()
+        detailWaiting = false
+        let wantsDetail = visible.width < 0.9 || visible.height < 0.9
+        guard wantsDetail, !cropping, !showingOriginal, overlay == nil, let engine else { return }
+        detailGeneration += 1
+        latestDetail.set(detailGeneration)
+        let generation = detailGeneration
+        let region = visible, s = settings
+        let longEdge = Double(max(viewPixels.width, viewPixels.height))
+        detailTask = Task { [weak self] in
+            if settle > .zero { try? await Task.sleep(for: settle) }
+            guard let self, !Task.isCancelled, !self.dragging, generation == self.detailGeneration else { return }
+            let analysis = self.analysis, masks = self.masks.masks, scopes = self.showScopes
+            let masksFinding = if case .finding = self.masks { true } else { false }
+            guard Self.analysisFits(analysis, s), !(masksFinding && s.needsMasks) else {
+                self.detailWaiting = true
+                return
+            }
+            let latest = self.latestDetail
+            let rendered = await Background.editorRAW {
+                engine.renderDetail(settings: s, region: region, longEdge: longEdge, analysis: analysis, masks: masks,
+                                    scopes: scopes, isCurrent: { latest.get() == generation })
+            }
+            guard !Task.isCancelled, generation == self.detailGeneration, self.engine === engine, let rendered else { return }
+            self.detail = (rendered.image, rendered.rect)
+            if region == self.visible, rendered.vectorTrace != nil || rendered.waveformTrace != nil {
+                self.scopes.set(vector: rendered.vectorTrace, waveform: rendered.waveformTrace)
+            }
+        }
+    }
+
+    nonisolated private static func analysisFits(_ analysis: EditAnalysis?, _ s: EditSettings) -> Bool {
+        analysis?.matches(s) ?? !EditAnalysis.isNeeded(for: s)
+    }
+
+    // MARK: Loading ahead
+
+    /// The keepers to load ahead of the one open (the next first), set by the editor screen.
+    var neighbours: () -> [String] = { [] }
+    private var preloading: Task<Void, Never>?
+    private var preloadedFor: VariantRef?
+
+    /// Once the photo open has rendered: the photos either side are made ready (original
+    /// downloaded, decoded and rendered, masks, faces and Auto's scene measured), one at a time,
+    /// giving way to the editor's renders.
+    private func preloadNeighbours() {
+        guard let photo, preloadedFor != photo, let library = session.library else { return }
+        preloadedFor = photo
+        preloading?.cancel()
+        let keys = neighbours(), engines = self.engines, edge = previewLongEdge, session = self.session
+        preloading = Task {
+            for key in keys {
+                guard !Task.isCancelled else { return }
+                guard let variant = await library.mainVariant(of: key), !variant.deleted,
+                      let raw = try? await session.originalFile(for: key, asked: false)
+                else { continue }
+                guard !Task.isCancelled else { return }
+                await Background.prime {
+                    var notes: [String] = []
+                    guard let engine = try? engines.engine(for: raw, baseExposure: {
+                        Self.start(variant, source: $0, notes: &notes).baseExposure
+                    }, previewLongEdge: edge) else { return }
+                    let start = Self.start(variant, source: engine.source, notes: &notes)
+                    engine.preload(settings: start, prime: [.analysis, .faces, .people, .subject, .scene, .masks, .autoScene])
+                }
+                engines.trim()
+            }
+        }
+    }
+
+    // MARK: Autosave
+
+    private var loading = false
+    private var unsaved = false
+    private var autosaveTask: Task<Void, Never>?
+
+    private func scheduleAutosave() {
+        guard !readOnly, !loading, phase == .ready, conflict == nil else { return }
+        unsaved = true
+        autosaveTask?.cancel()
+        autosaveTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            await self?.writeVariant()
+        }
+    }
+
+    private func writeVariant() async {
+        guard unsaved, conflict == nil, let photo, let library = session.library else { return }
+        unsaved = false
+        do {
+            try await library.updateVariant(photo.id, of: photo.key, settings: settings, auto: .some(autoBaseline))
+        } catch {
+            unsaved = true
+            say("Couldn't save the edit: \(error.localizedDescription)", error: true)
+        }
+    }
+
+    /// ⌘D: saves this variant, then carries on editing a copy of it.
+    func duplicateAsVariant() {
+        guard !readOnly, conflict == nil, phase == .ready, let photo, let library = session.library else { return }
+        autosaveTask?.cancel()
+        Task {
+            await writeVariant()
+            do {
+                let copy = try await library.duplicateVariant(photo.id, of: photo.key)
+                saveHistory()
+                self.photo = VariantRef(key: photo.key, id: copy.id)
+                variantName = copy.name
+                histories[VariantRef(key: photo.key, id: copy.id)] = (undoStack, redoStack)
+                session.changed()
+                say("Now editing “\(copy.name)”")
+            } catch {
+                say("Couldn't duplicate: \(error.localizedDescription)", error: true)
+            }
+        }
+    }
+
+    // MARK: Other devices
+
+    private var remoteWatch: AnyCancellable?
+
+    private func watchOtherDevices(key: String) {
+        remoteWatch = session.$remoteChanges
+            .dropFirst()
+            .filter { $0.keys.contains(key) }
+            .sink { [weak self] changes in
+                MainActor.assumeIsolated { self?.otherDevicesChanged(changes, key: key) }
+            }
+    }
+
+    private func otherDevicesChanged(_ changes: LibrarySession.RemoteChanges, key: String) {
+        guard !readOnly, conflict == nil, let ref = photo, ref.key == key else { return }
+        Task {
+            guard let library = session.library else { return }
+            let variant = await library.variant(ref.id, of: key)
+            guard photo == ref, conflict == nil else { return }
+            if variant == nil || variant?.deleted == true {
+                if await library.item(key) != nil { conflict = .deleted }
+            } else if let variant, changes.variants.contains(ref),
+                      variant.modified.device.id != library.device.id, variant.settings != settings {
+                conflict = .changed(device: variant.modified.device.name, theirs: variant.settings, theirsAuto: variant.auto)
+            }
+            if conflict != nil { autosaveTask?.cancel() }
+        }
+    }
+
+    func loadTheirs() {
+        guard case .changed(_, let theirs, let theirsAuto) = conflict else { return }
+        conflict = nil
+        unsaved = false
+        loading = true
+        autoBaseline = theirsAuto
+        settings = theirs
+        loading = false
+        committed = current
+        openedSettings = theirs
+        syncAspect()
+        if theirs.needsMasks { findMasks() }
+    }
+
+    func keepMine() {
+        guard case .changed = conflict else { return }
+        conflict = nil
+        unsaved = true
+        Task { await writeVariant() }
+    }
+
+    func keepAsNewVariant() {
+        guard conflict == .deleted, let photo, let library = session.library else { return }
+        conflict = nil
+        Task {
+            do {
+                let name = await library.defaultVariantName(for: settings, of: photo.key)
+                let variant = try await library.createVariant(of: photo.key, name: name, settings: settings, auto: autoBaseline)
+                self.photo = VariantRef(key: photo.key, id: variant.id)
+                variantName = variant.name
+                unsaved = false
+                session.changed()
+            } catch {
+                say("Couldn't keep it: \(error.localizedDescription)", error: true)
+            }
+        }
+    }
+}
+
+enum EditorError: LocalizedError {
+    case notInLibrary
+    var errorDescription: String? { "This photo isn't in the Keepers Library any more." }
+}
+
+/// The scopes' latest traces, watched only by the scopes (they change on every pan step).
+@MainActor
+final class MacScopeTraces: ObservableObject {
+    @Published private(set) var current: (vector: CGImage?, waveform: CGImage?) = (nil, nil)
+    func set(vector: CGImage?, waveform: CGImage?) { current = (vector, waveform) }
+}
+
+import os
+
+extension Logger {
+    static let editor = Logger(subsystem: "FujiDrop", category: "editor")
+}

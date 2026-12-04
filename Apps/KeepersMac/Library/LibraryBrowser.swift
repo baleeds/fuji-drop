@@ -17,6 +17,7 @@ struct LibraryBrowser: View {
     @ObservedObject var session: LibrarySession
     @ObservedObject var exports: MacExportQueue
     @ObservedObject var culling: CullingModel
+    @ObservedObject var editor: MacEditorModel
     @State private var exporting: [ExportTarget]?
     @State private var confirmEject = false
     @State private var item = SidebarItem.library(.all)
@@ -34,7 +35,9 @@ struct LibraryBrowser: View {
                     // Also when the day's session ended (ejected, another camera).
                     ImportScreen(model: culling, camera: culling.camera, openDay: { select(.importDay($0)) })
                 case .library:
-                    if let open = model.open, let keeper = model.listing.keepers[open] {
+                    if let open = model.open, let keeper = model.listing.keepers[open], model.editing {
+                        EditorScreen(library: model, editor: editor, keeper: keeper)
+                    } else if let open = model.open, let keeper = model.listing.keepers[open] {
                         KeeperViewer(model: model, keeper: keeper, export: { exporting = $0 })
                     } else {
                         MomentGrid(model: model, open: { model.openKeeper($0) })
@@ -88,6 +91,7 @@ struct LibraryBrowser: View {
 
     private var title: String {
         switch item {
+        case .library where model.editing: return ""
         case .library: return model.open.flatMap { model.listing.keepers[$0]?.name } ?? model.scopeTitle
         case .importing: return "Import"
         case .importDay(let id): return culling.days.first { $0.id == id }?.title ?? "Import"

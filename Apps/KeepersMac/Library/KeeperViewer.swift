@@ -54,10 +54,19 @@ struct KeeperViewer: View {
         .onKeyPress(.leftArrow) { model.page(-1); return .handled }
         .onKeyPress(.rightArrow) { model.page(1); return .handled }
         .onKeyPress(.escape) { model.closeViewer(); return .handled }
+        .onKeyPress(characters: .init(charactersIn: "e"), phases: .down) { press in
+            guard press.modifiers.isEmpty else { return .ignored }
+            model.editing = true
+            return .handled
+        }
         .toolbar {
             ToolbarItem(placement: .navigation) {
                 Button("Back", systemImage: "chevron.backward") { model.closeViewer() }
                     .help("Back to the Library (Esc)")
+            }
+            ToolbarItem {
+                Button("Edit", systemImage: "slider.horizontal.3") { model.editing = true }
+                    .help("Edit this photo, then the rest of its day (E)")
             }
         }
         .alert("Rename Variant", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
@@ -193,7 +202,7 @@ struct KeeperViewer: View {
 /// moments, a wider one between days), kept centred on the one shown, like the iPhone's day
 /// strip. The keeper shown opens into its variants when it has several: click one to show it,
 /// right-click to rename, make main or delete. Other keepers with variants carry a stack count.
-private struct FilmStrip<Menu: View>: View {
+struct FilmStrip<Menu: View>: View {
     let days: [LibraryListing.Day]
     let keepers: [String: LibraryListing.Keeper]
     let current: String
@@ -251,7 +260,11 @@ private struct FilmStrip<Menu: View>: View {
         let variants = keeper?.variants.count ?? 0
         return thumb(keeper?.main, highlighted: id == current)
             .overlay(alignment: .bottomTrailing) {
-                if variants > 1 { StackCount(count: variants, compact: true) }
+                if variants > 1 {
+                    StackCount(count: variants, compact: true)
+                } else if let state = keeper?.main?.state, state != .never {
+                    ExportMark(state: state).modifier(Badge(compact: true))
+                }
             }
             .overlay(alignment: .bottomLeading) {
                 if keeper?.originalStatus == .missing {
