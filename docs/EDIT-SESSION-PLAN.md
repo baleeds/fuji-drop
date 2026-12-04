@@ -219,16 +219,28 @@ each (491 tests at 9cb3fa1, one intermittent: `ZoomedRenderTests`), and build bo
 - **No undo or redo on the iPhone:** it keeps Undo Changes as today. The session's undo and
   redo stacks are used by the Mac only, and the iPhone keeps no undo history.
 
-## Open questions (for the owner)
+- **Mac undo history:** kept per variant until Keepers quits, never on disk. A variant's
+  history is dropped when a newer edit arrives from another device, or when you choose Use
+  Theirs.
+- **Shared messages are aligned:** one wording for both apps, with "Tap" or "Click" filled
+  in by device (for example the dropper's "Tap something light grey or white").
+- **The Library preview on leaving follows `claude/ecstatic-bohr-cwehhw`** ("Show a library
+  edit at once when the editor closes", bb0db04 → 1c2c17f). That branch:
+  - stores the edit as saved (its recipe, exact quality, cropped), rendered anew when the
+    editor closed in Crop, holding Before or with a tint;
+  - writes the recipe locally first, with the picture on screen standing in for the preview
+    until its file is written (`LibraryImageLoader.showJustEdited`), and one store flush after.
 
-- **Undo history across photos on the Mac:** today it's kept per variant until Keepers quits,
-  never on disk. Is that what you want? If so, should a variant's history be dropped when a
-  newer edit arrives from another device, or when you choose Use Theirs? Without that, ⌘Z
-  can step back past the other device's edit.
-- **Shared messages that differ by device:** the dropper's messages say "Tap" on the iPhone
-  and "Click" on the Mac.
-- **Fix the iPhone's Library preview on leaving:** the iPhone stores whatever picture is on
-  screen when the editor closes. With the Crop tool or Show Mask open, that picture is
-  uncropped or tinted, and it isn't downscaled. The session stores the last plain picture of
-  the edit at the Library's preview size, as the Mac does. That changes the iPhone's
-  behaviour, as a fix.
+  The session takes this over as it is. The Mac also downscales the picture to
+  `LibraryKeeping.previewPixels`: its on-screen picture can be about 5000 px.
+
+## Before step 1
+
+`claude/ecstatic-bohr-cwehhw` is off `main` (d5581ec) and isn't merged into `main` or
+`claude/mac-app` yet. It changes `Apps/FujiDrop/AppLibrary.swift`, `EditorModel.swift`,
+`LibraryModel.swift`, and the kit's `ImageLoading.swift` and `KeepersLibrary.swift`.
+- Merge it into `claude/mac-app` first.
+- On `claude/mac-app`, `AppLibrary` is a typealias for the kit's `LibrarySession`, so its
+  `AppLibrary.swift` changes are applied to `LibrarySession.swift`, as main's editor-hold
+  change was in 6158904.
+- The Mac editor's `leave()` then uses the same stand-in path.
