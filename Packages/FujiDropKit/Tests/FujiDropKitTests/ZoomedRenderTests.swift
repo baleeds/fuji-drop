@@ -146,3 +146,25 @@ final class DehazeKernelTests: XCTestCase {
         XCTAssertLessThan(zip(kernel, filters).map { abs($0 - $1) }.max() ?? 1, 0.25 / 255)
     }
 }
+
+final class BlackFrameCheckTests: XCTestCase {
+    private static func image(_ r: Double, _ g: Double, _ b: Double, format: CIFormat = .RGBA8) -> CGImage {
+        let e = CGRect(x: 0, y: 0, width: 64, height: 48)
+        let colour = CIImage(color: CIColor(red: r, green: g, blue: b)).cropped(to: e)
+        return EditRenderer.context.createCGImage(colour, from: e, format: format, colorSpace: EditRenderer.displayP3)!
+    }
+
+    /// Core Image's black frames read as black; a dark picture, one bright spot, or a half-float
+    /// decode with something in it don't.
+    func testOnlyAllBlackIsBlack() {
+        XCTAssertTrue(ZoomedRender.isBlack(Self.image(0, 0, 0)))
+        XCTAssertTrue(ZoomedRender.isBlack(Self.image(0, 0, 0, format: .RGBAh)))
+        XCTAssertFalse(ZoomedRender.isBlack(Self.image(0.03, 0.03, 0.03)))
+        XCTAssertFalse(ZoomedRender.isBlack(Self.image(0, 0, 0.2, format: .RGBAh)))
+        let e = CGRect(x: 0, y: 0, width: 64, height: 48)
+        let spot = CIImage(color: .white).cropped(to: CGRect(x: 20, y: 20, width: 8, height: 8))
+            .composited(over: CIImage(color: .black).cropped(to: e))
+        XCTAssertFalse(ZoomedRender.isBlack(EditRenderer.context.createCGImage(spot, from: e, format: .RGBA8,
+                                                                                colorSpace: EditRenderer.displayP3)!))
+    }
+}

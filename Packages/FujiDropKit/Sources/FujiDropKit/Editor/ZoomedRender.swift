@@ -21,9 +21,11 @@ public final class ZoomedRender: @unchecked Sendable {
     /// `region` (normalized, top-left origin, in the finished picture) rendered at `scale`
     /// (of the full-resolution finished picture), with the pixel rect it covers in the
     /// returned image's extent. As `EditRenderer.render` otherwise.
+    /// `note`: what went wrong and was worked round (a black decode), for the editor's log.
     public func render(_ source: EditRenderer.Source, settings s: EditSettings, scale: Double, region: CGRect,
-                       analysis: EditAnalysis?, masks: EditMasks?) throws -> (image: CIImage, rect: CGRect) {
-        let decoded = try decode(source, settings: s, scale: scale, region: region)
+                       analysis: EditAnalysis?, masks: EditMasks?,
+                       note: (String) -> Void = { _ in }) throws -> (image: CIImage, rect: CGRect) {
+        let decoded = try decode(source, settings: s, scale: scale, region: region, note: note)
         let finished = try EditRenderer.render(source, decoded: decoded, settings: s, analysis: analysis, masks: masks)
         let e = finished.extent
         return (finished, region.denormalized(in: e).integral.intersection(e))
@@ -32,22 +34,50 @@ public final class ZoomedRender: @unchecked Sendable {
     /// The decode for `s` at `scale`, right (in memory) around the part `region` shows, and
     /// stretched from its edges beyond it.
     private func decode(_ source: EditRenderer.Source, settings s: EditSettings, scale: Double,
-                        region: CGRect) throws -> CIImage {
+                        region: CGRect, note: (String) -> Void) throws -> CIImage {
         if let held, held.scale == scale, held.settings.sameDecode(as: s),
            held.rect.contains(Self.needed(region, settings: s, extent: held.extent)) {
             return held.image
         }
-        let full = try EditRenderer.decode(source, settings: s, scale: scale)
-        decodes += 1
-        let extent = full.extent
-        let rect = Self.needed(region, settings: s, extent: extent)
-        guard !rect.isEmpty, let cg = EditRenderer.context.createCGImage(full, from: rect, format: .RGBAh,
-                                                                         colorSpace: EditRenderer.linearSRGB)
-        else { throw EditRenderer.RenderError.cannotDecode(source.url.lastPathComponent) }
+        // On the iPhone, Core Image now and then gives back an all-black picture from the
+        // full-resolution RAW (docs/render-spike.md, "Black frames"): never held. Decoded once
+        // more; black again, this render fails (the preview shows instead).
+        var made: (extent: CGRect, rect: CGRect, cg: CGImage)?
+        for attempt in 0..<2 {
+            let full = try EditRenderer.decode(source, settings: s, scale: scale)
+            decodes += 1
+            let extent = full.extent
+            let rect = Self.needed(region, settings: s, extent: extent)
+            guard !rect.isEmpty, let cg = EditRenderer.context.createCGImage(full, from: rect, format: .RGBAh,
+                                                                             colorSpace: EditRenderer.linearSRGB)
+            else { throw EditRenderer.RenderError.cannotDecode(source.url.lastPathComponent) }
+            if !Self.isBlack(cg) {
+                made = (extent, rect, cg)
+                break
+            }
+            note(attempt == 0 ? "zoomed decode black: decoding again" : "zoomed decode black again: not shown")
+        }
+        guard let (extent, rect, cg) = made else { throw EditRenderer.RenderError.cannotDecode(source.url.lastPathComponent) }
         let image = CIImage(cgImage: cg).transformed(by: CGAffineTransform(translationX: rect.minX, y: rect.minY))
             .clampedToExtent().cropped(to: extent)
         held = (s, scale, extent, rect, image)
         return image
+    }
+
+    /// Whether `image` is all black (nothing over 1/255 in a 16 × 16 draw): what Core Image's
+    /// black frames give back.
+    static func isBlack(_ image: CGImage) -> Bool {
+        var px = [UInt8](repeating: 0, count: 16 * 16 * 4)
+        let drawn = px.withUnsafeMutableBytes { buffer -> Bool in
+            guard let ctx = CGContext(data: buffer.baseAddress, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 64,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: 16, height: 16))
+            return true
+        }
+        guard drawn else { return false }
+        for i in stride(from: 0, to: px.count, by: 4) where max(px[i], px[i + 1], px[i + 2]) > 1 { return false }
+        return true
     }
 
     /// Bytes the held decode takes (half float).

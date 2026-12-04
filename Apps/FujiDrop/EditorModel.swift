@@ -841,7 +841,8 @@ final class EditorModel: ObservableObject {
                 var result: PhotoEngine.DetailResult?
                 let took = clock.measure {
                     result = engine.renderDetail(settings: s, region: region, analysis: analysis, masks: masks, scopeZoom: zoom,
-                                                 isCurrent: { latest.get() == generation })
+                                                 isCurrent: { latest.get() == generation },
+                                                 note: { RenderLog.write($0) })
                 }
                 // For the intermittent black frames (`RenderLog`): the sharp zoomed area, from the
                 // full-resolution RAW, drawn over the preview.

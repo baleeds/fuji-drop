@@ -253,9 +253,14 @@ public final class PhotoEngine: @unchecked Sendable {
     /// full-resolution RAW (held around the area, `ZoomedRender`). `isCurrent` is asked once
     /// it's this render's turn: false skips it (a newer one is wanted). Nil if skipped or the RAW
     /// won't decode. `analysis` and `masks` as `EditRenderer.render` takes them.
+    ///
+    /// Never all black: Core Image now and then gives back a black picture from the
+    /// full-resolution RAW on the iPhone (docs/render-spike.md, "Black frames"), which drawn over
+    /// the preview showed as a black square. A black one is rendered again from a fresh decode;
+    /// black twice, nil (the preview shows). `note` hears about each, for the editor's log.
     public func renderDetail(settings s: EditSettings, region: CGRect, longEdge: Double = 1600,
                              analysis: EditAnalysis?, masks: EditMasks?, scopeZoom: Double = 1, scopes: Bool = true,
-                             isCurrent: () -> Bool = { true }) -> DetailResult? {
+                             isCurrent: () -> Bool = { true }, note: (String) -> Void = { _ in }) -> DetailResult? {
         detailLock.lock()
         defer { detailLock.unlock() }
         guard isCurrent() else { return nil }
@@ -263,16 +268,26 @@ public final class PhotoEngine: @unchecked Sendable {
             let full = s.finishedSize(of: source.size)
             let regionLong = max(region.width * full.width, region.height * full.height)
             let scale = min(1, longEdge / max(regionLong, 1))
-            guard let (finished, px) = try? zoomed.render(source, settings: s, scale: scale, region: region,
-                                                          analysis: analysis, masks: masks)
-            else { return nil }
-            let held = zoomed.heldBytes
-            costLock.withLock { detailBytes = held }
-            let e = finished.extent
-            guard px.width >= 1, px.height >= 1, let cg = EditRenderer.cgImage(finished.cropped(to: px)) else { return nil }
+            var made: (cg: CGImage, rect: CGRect)?
+            for attempt in 0..<2 {
+                guard let (finished, px) = try? zoomed.render(source, settings: s, scale: scale, region: region,
+                                                              analysis: analysis, masks: masks, note: note)
+                else { break }
+                let held = zoomed.heldBytes
+                costLock.withLock { detailBytes = held }
+                guard px.width >= 1, px.height >= 1, let cg = EditRenderer.cgImage(finished.cropped(to: px)) else { break }
+                if !ZoomedRender.isBlack(cg) {
+                    made = (cg, px.normalized(in: finished.extent))
+                    break
+                }
+                note(attempt == 0 ? "zoomed render black: rendering again from a fresh decode" : "zoomed render black again: not shown")
+                zoomed.release()
+                costLock.withLock { detailBytes = 0 }
+            }
+            guard let (cg, rect) = made else { return nil }
             // Scopes read the rendered pixels rather than running the chain again.
             let measured = scopes ? Scopes.measure(CIImage(cgImage: cg), zoom: scopeZoom) : nil
-            return DetailResult(image: cg, rect: px.normalized(in: e), vectorTrace: measured?.vectorImage(),
+            return DetailResult(image: cg, rect: rect, vectorTrace: measured?.vectorImage(),
                                 waveformTrace: measured?.waveformImage(), histogram: measured?.histogram)
         }
     }
