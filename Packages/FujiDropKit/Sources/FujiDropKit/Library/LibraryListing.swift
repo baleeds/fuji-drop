@@ -29,9 +29,13 @@ public struct LibraryListing: Sendable {
         public let name: String
         /// The local preview (~1920 px); may not be there yet.
         public let previewURL: URL
-        /// Changes whenever the preview does (the variant changed, or the file arrived): keys
-        /// decoded images.
+        /// Changes whenever the preview does (the variant changed, or the file was written:
+        /// fetched, or rewritten by an editor or for another device's change): keys decoded
+        /// images, so a newer preview always loads, never the one before it.
         public let previewVersion: String
+        /// The variant as of its last change, whatever its preview file (an editor's picture
+        /// stands in for the preview of exactly this change while its file is written).
+        public let change: String
         public let state: ExportState
         public let isMain: Bool
         public let isEdited: Bool
@@ -47,14 +51,20 @@ public struct LibraryListing: Sendable {
             self.key = key
             name = variant.name
             self.previewURL = previewURL
-            // Whether the file is here yet too: a preview fetched later must load, not stay blank.
-            let here = FileManager.default.fileExists(atPath: previewURL.path)
-            previewVersion = "\(variant.id.uuidString)|\(variant.modified.date.timeIntervalSince1970)|\(here)"
+            change = Self.change(of: variant)
+            let written = (try? FileManager.default.attributesOfItem(atPath: previewURL.path))?[.modificationDate] as? Date
+            let here = written != nil
+            previewVersion = "\(change)|\(written?.timeIntervalSince1970 ?? 0)"
             // Read once per preview version: a reload doesn't open every file again.
             aspect = here ? Self.aspects.value(for: previewVersion) { ImageLoading.aspect(at: previewURL) } : nil
             state = variant.exportState
             self.isMain = isMain
             isEdited = !variant.isUnedited
+        }
+
+        /// A variant as of its last change (`change`).
+        public static func change(of variant: Variant) -> String {
+            "\(variant.id.uuidString)|\(variant.modified.date.timeIntervalSince1970)"
         }
     }
 

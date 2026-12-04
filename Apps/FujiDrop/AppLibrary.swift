@@ -269,7 +269,7 @@ final class LibraryMigration: ObservableObject {
             rendered = $0
         }
         if let cg = rendered?.cgImage, let data = await Background.decode({ LibraryKeeping.heic(cg) }) {
-            try? await library.storePreview(data, for: VariantRef(key: key, id: main))
+            _ = try? await library.storePreview(data, for: VariantRef(key: key, id: main))
         }
 
         // The photo in Photos counts as an export of the variant as it is now (✓, not ●).

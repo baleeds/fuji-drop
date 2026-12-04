@@ -52,6 +52,8 @@ struct EditorScreen: View {
         .onDisappear {
             editor.close()
             library.session.editorClosed()
+            // At once if no preview is being stored; otherwise once it is.
+            library.session.catchUpPreviews()
         }
         .onChange(of: VariantChoice(key: keeper.id, variant: library.openVariant)) { editor.open(keeper.id, variant: library.openVariant) }
         // A duplicate made here: the viewer follows to it.

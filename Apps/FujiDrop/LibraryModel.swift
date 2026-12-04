@@ -317,7 +317,7 @@ enum KeeperPicture {
     @MainActor var aspect: CGFloat? {
         switch self {
         case .photos(let asset): return CGFloat(asset.pixelWidth) / CGFloat(max(asset.pixelHeight, 1))
-        case .library(let picture): return LibraryImageLoader.aspect(of: picture.url)
+        case .library(let picture): return LibraryImageLoader.aspect(of: picture)
         }
     }
 }
@@ -328,29 +328,65 @@ struct LibraryPicture {
     /// The local preview (~1920 px); may not be rendered yet.
     let url: URL
     let version: String
+    /// The variant as of its last change, whatever its preview file (`LibraryImageLoader.showJustEdited`).
+    let change: String
 
-    /// `variant`'s preview at `url`, versioned by its last change.
+    /// `variant`'s preview at `url`, versioned by its last change and by the file: a preview
+    /// fetched or rewritten later (the editor's, another device's change rendered here) loads,
+    /// never the one before it.
     init(key: String, variant: Variant, url: URL) {
         self.init(LibraryListing.VariantEntry(key: key, variant: variant, previewURL: url, isMain: false))
     }
+
+    static func change(of variant: Variant) -> String { LibraryListing.VariantEntry.change(of: variant) }
 
     init(_ entry: LibraryListing.VariantEntry) {
         key = entry.key
         variant = entry.id
         url = entry.previewURL
         version = entry.previewVersion
+        change = entry.change
     }
 }
 
 /// Loads library previews from disk, downsampled, off the main thread.
 @MainActor
 enum LibraryImageLoader {
-    private static var aspects: [URL: CGFloat] = [:]
+    /// Each preview's shape, with the version it was read from: a rewritten preview (a crop)
+    /// may have another.
+    private static var aspects: [URL: (version: String, aspect: CGFloat)] = [:]
+    /// The pictures editors just closed on, by variant: the Library shows the edit at once,
+    /// while its preview file is still being written. Only for the variant as it was then
+    /// (`LibraryPicture.change`): another edit or a sync no longer matches.
+    private static var justEdited: [UUID: (change: String, image: CGImage)] = [:]
+    private static var memoryWarnings: NSObjectProtocol?
 
-    static func aspect(of url: URL) -> CGFloat? {
-        if let known = aspects[url] { return known }
+    static func showJustEdited(_ image: CGImage, for variant: Variant) {
+        justEdited[variant.id] = (LibraryPicture.change(of: variant), image)
+        // Each is a full preview's worth of pixels: let go of them all when memory is short
+        // (the Library then shows the previews on disk until the new ones are written).
+        memoryWarnings = memoryWarnings ?? NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
+        ) { _ in MainActor.assumeIsolated { justEdited = [:] } }
+    }
+
+    /// `variant`'s preview file is written for `change`: it loads from there from now on. A
+    /// stand-in for a later change stays until its own file is written.
+    static func dropJustEdited(_ variant: Variant) {
+        if justEdited[variant.id]?.change == LibraryPicture.change(of: variant) { justEdited[variant.id] = nil }
+    }
+
+    private static func justEditedImage(for picture: LibraryPicture) -> CGImage? {
+        guard let fresh = justEdited[picture.variant], fresh.change == picture.change else { return nil }
+        return fresh.image
+    }
+
+    static func aspect(of picture: LibraryPicture) -> CGFloat? {
+        if let image = justEditedImage(for: picture) { return CGFloat(image.width) / CGFloat(max(image.height, 1)) }
+        let url = picture.url
+        if let known = aspects[url], known.version == picture.version { return known.aspect }
         guard let aspect = ImageLoading.aspect(at: url).map({ CGFloat($0) }) else { return nil }
-        aspects[url] = aspect
+        aspects[url] = (picture.version, aspect)
         return aspect
     }
 
@@ -358,8 +394,15 @@ enum LibraryImageLoader {
     /// for a pager's neighbours). Nil while it isn't rendered yet, so it's tried again later.
     static func load(_ picture: LibraryPicture, pixels: Int,
                      priority: ImagePipeline.Priority = .visible) async -> UIImage? {
-        await ImagePipeline.shared.file(picture.url, key: "library:\(picture.version)", pixels: pixels, priority: priority)
-            .map { UIImage(cgImage: $0) }
+        let image: CGImage?
+        if let fresh = justEditedImage(for: picture) {
+            image = await ImagePipeline.shared.image(for: .init(key: "justEdited:\(picture.change)@\(pixels)", priority: priority) {
+                ImageLoading.thumbnail(of: fresh, maxPixelSize: pixels)
+            })
+        } else {
+            image = await ImagePipeline.shared.file(picture.url, key: "library:\(picture.version)", pixels: pixels, priority: priority)
+        }
+        return image.map { UIImage(cgImage: $0) }
     }
 }
 

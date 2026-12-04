@@ -350,8 +350,11 @@ final class MacEditorModel: ObservableObject {
         redoStack = []
     }
 
-    /// Leaving the photo (another opened, or the editor closed): the change still waiting is
-    /// written, and the picture stored as the variant's preview so the Library shows the edit.
+    /// Leaving the photo (another opened, or the editor closed), as the iPhone's editor closes:
+    /// the change still waiting is written here first, then the edit as saved (cropped, no
+    /// tint, exact; rendered now if the picture on screen isn't it) is stored as the variant's
+    /// preview, and the store gets both with one flush. The Library's other previews wait for
+    /// it (`LibrarySession.storingPreview`).
     func leave() {
         guard let photo, phase == .ready else { return }
         saveHistory()
@@ -360,15 +363,29 @@ final class MacEditorModel: ObservableObject {
         let edited = unsaved || settings != openedSettings
         let edit = current, needsWrite = unsaved
         unsaved = false
+        guard needsWrite || edited else { return }
         let shown = lastExact?.settings == edit.settings ? lastExact?.image : nil
-        let session = self.session
+        let engine = self.engine, masks = self.masks.masks, session = self.session
+        session.storingPreview()
         Task {
-            if needsWrite { _ = await write(edit, to: photo, in: library) }
-            guard edited else { return }
-            if let shown, let data = await Background.editor({ Self.previewData(shown) }) {
-                try? await library.storePreview(data, for: photo, version: LibraryCoding.hash(edit.settings))
+            defer {
+                session.previewStored()
+                session.catchUpPreviews()
+                Task { await library.flushOutbox() }
             }
+            if needsWrite, await !write(edit, to: photo, in: library, flush: false) { return }
             session.changed()
+            guard edited else { return }
+            let picture = await Background.editor { () -> CGImage? in
+                shown ?? engine?.render(PhotoEngine.RenderRequest(settings: edit.settings, masks: masks, scopes: false,
+                                                                  interactive: false))?.image
+            }
+            guard let picture, let data = await Background.editor({ Self.previewData(picture) }) else { return }
+            // Never over a newer edit's preview (the variant changed since).
+            if (try? await library.storePreview(data, for: photo, version: LibraryCoding.hash(edit.settings),
+                                                flush: false, onlyIfCurrent: true)) == true {
+                session.changed()
+            }
         }
     }
 
@@ -383,19 +400,10 @@ final class MacEditorModel: ObservableObject {
         preloading?.cancel()
     }
 
-    /// The preview stored for the Library: the picture at the library's preview size.
+    /// The preview stored for the Library: the picture at the library's preview size (the
+    /// Mac's picture can be several times that).
     nonisolated private static func previewData(_ image: CGImage) -> Data? {
-        let long = max(image.width, image.height)
-        let k = min(1, Double(LibraryKeeping.previewPixels) / Double(long))
-        guard k < 1 else { return LibraryKeeping.heic(image) }
-        let w = Int((Double(image.width) * k).rounded()), h = Int((Double(image.height) * k).rounded())
-        guard let space = image.colorSpace,
-              let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { return LibraryKeeping.heic(image) }
-        ctx.interpolationQuality = .high
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-        return ctx.makeImage().flatMap(LibraryKeeping.heic)
+        ImageLoading.thumbnail(of: image, maxPixelSize: LibraryKeeping.previewPixels).flatMap(LibraryKeeping.heic)
     }
 
     // MARK: Messages
@@ -993,9 +1001,10 @@ final class MacEditorModel: ObservableObject {
     }
 
     /// Writes an edit to its variant (autosave, and leaving the photo). False if it couldn't.
-    private func write(_ edit: Snapshot, to photo: VariantRef, in library: KeepersLibrary) async -> Bool {
+    /// `flush` false: written here and sent to the store later (`flushOutbox`).
+    private func write(_ edit: Snapshot, to photo: VariantRef, in library: KeepersLibrary, flush: Bool = true) async -> Bool {
         do {
-            try await library.updateVariant(photo.id, of: photo.key, settings: edit.settings, auto: .some(edit.auto))
+            try await library.updateVariant(photo.id, of: photo.key, settings: edit.settings, auto: .some(edit.auto), flush: flush)
             return true
         } catch {
             say("Couldn't save the edit: \(error.localizedDescription)", error: true)

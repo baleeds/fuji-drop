@@ -50,6 +50,33 @@ final class LibraryOutboxTests: XCTestCase {
         XCTAssertEqual(renamed.settings.exposure, 0.8)
     }
 
+    /// The editor closing: the recipe and preview are written here at once and the store gets
+    /// them with the next flush, so the Library shows the edit without waiting on the network.
+    func testUnflushedWritesAreHereAtOnceAndSentWithTheNextFlush() async throws {
+        let (phone, _) = try library("iPhone")
+        let request = try keepRequest(1)
+        let item = try await phone.keep(request)
+        let ref = VariantRef(key: request.key, id: item.mainVariant)
+
+        clock.advance(1)
+        try await phone.updateVariant(item.mainVariant, of: request.key, settings: exposure(0.5), flush: false)
+        try await phone.storePreview(Data("edited".utf8), for: ref, flush: false)
+
+        let local = await phone.variant(item.mainVariant, of: request.key)
+        XCTAssertEqual(local?.settings.exposure, 0.5)
+        let url = await phone.previewURL(for: ref)
+        XCTAssertEqual(try Data(contentsOf: url), Data("edited".utf8))
+        let waiting = await phone.pendingWriteCount
+        XCTAssertGreaterThan(waiting, 0, "not sent yet")
+        let notYet = try await storedVariant(item.mainVariant, of: item)
+        XCTAssertNotEqual(notYet?.settings.exposure, 0.5)
+
+        let left = await phone.flushOutbox()
+        XCTAssertEqual(left, 0)
+        let stored = try await storedVariant(item.mainVariant, of: item)
+        XCTAssertEqual(stored?.settings.exposure, 0.5)
+    }
+
     func testKeeperDeletedDuringAFlushStaysDeleted() async throws {
         let (phone, gate) = try library("iPhone")
         let request = try keepRequest(1)
@@ -396,6 +423,26 @@ final class LibraryOutboxTests: XCTestCase {
         try await mac.reconcile()
         let got = await mac.fetchVariantPreview(ref)
         XCTAssertFalse(got, "the 0.5 recipe mustn't get the 0.9 picture")
+    }
+
+    /// An editor closed twice in quick succession: the first close's picture, encoded last,
+    /// mustn't replace the second's preview.
+    func testAPictureOfAnOlderEditDoesNotReplaceANewerPreview() async throws {
+        let (phone, _) = try library("iPhone")
+        let request = try keepRequest(1)
+        _ = try await phone.keep(request)
+        let bw = try await phone.createVariant(of: request.key, name: "B&W", settings: exposure(0.5))
+        let ref = VariantRef(key: request.key, id: bw.id)
+        clock.advance(1)
+        try await phone.updateVariant(bw.id, of: request.key, settings: exposure(0.9))
+        let newer = try await phone.storePreview(Data("0.9".utf8), for: ref, version: LibraryCoding.hash(exposure(0.9)),
+                                                 onlyIfCurrent: true)
+        XCTAssertTrue(newer)
+        let older = try await phone.storePreview(Data("0.5".utf8), for: ref, version: LibraryCoding.hash(exposure(0.5)),
+                                                 onlyIfCurrent: true)
+        XCTAssertFalse(older)
+        let url = await phone.previewURL(for: ref)
+        XCTAssertEqual(try Data(contentsOf: url), Data("0.9".utf8))
     }
 
     func testAVariantJustMadeElsewhereWaitsForItsOwnPreview() async throws {
