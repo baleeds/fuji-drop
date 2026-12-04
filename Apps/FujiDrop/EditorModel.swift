@@ -789,7 +789,10 @@ final class EditorModel: ObservableObject {
         guard rect != visible else { return }
         visible = rect
         let isZoomed = rect.width < 0.95 || rect.height < 0.95
-        if isZoomed != zoomed { zoomed = isZoomed }
+        if isZoomed != zoomed {
+            zoomed = isZoomed
+            RenderLog.write(isZoomed ? "zoomed in" : "zoomed out")
+        }
         requestRender()
         scheduleDetail()
     }
@@ -799,6 +802,7 @@ final class EditorModel: ObservableObject {
         detailGeneration += 1
         latestDetail.set(detailGeneration)
         detailTask?.cancel()
+        if detail != nil { RenderLog.write("zoomed area cleared (picture changed)") }
         detail = nil
         requestRender()
         // A tap (a stock, Auto, Undo): at once. Drags wait for the release (`setDragging`).
@@ -833,10 +837,26 @@ final class EditorModel: ObservableObject {
             // One full-resolution decode at a time (they're large), skipping any that went stale
             // while waiting their turn.
             let rendered = await Background.editorRAW {
-                engine.renderDetail(settings: s, region: region, analysis: analysis, masks: masks, scopeZoom: zoom,
-                                    isCurrent: { latest.get() == generation })
+                let clock = ContinuousClock()
+                var result: PhotoEngine.DetailResult?
+                let took = clock.measure {
+                    result = engine.renderDetail(settings: s, region: region, analysis: analysis, masks: masks, scopeZoom: zoom,
+                                                 isCurrent: { latest.get() == generation })
+                }
+                // For the intermittent black frames (`RenderLog`): the sharp zoomed area, from the
+                // full-resolution RAW, drawn over the preview.
+                let ms = Double(took.components.seconds) * 1000 + Double(took.components.attoseconds) / 1e15
+                RenderLog.render(String(format: "zoomed render %dx%d stock=%@ %.0f ms%@",
+                                        result?.image.width ?? 0, result?.image.height ?? 0, s.stock, ms,
+                                        result == nil ? " (skipped or failed)" : ""),
+                                 image: result?.image)
+                return result
             }
-            guard !Task.isCancelled, generation == self.detailGeneration, let rendered else { return }
+            guard !Task.isCancelled, generation == self.detailGeneration, let rendered else {
+                RenderLog.write("zoomed render not shown (stale)")
+                return
+            }
+            RenderLog.write("zoomed area shown")
             self.detail = (UIImage(cgImage: rendered.image), rendered.rect)
             // Scopes from the full-resolution pixels on screen, while the view stays put.
             if region == self.visible, zoom == self.scopeZoom, rendered.vectorTrace != nil || rendered.waveformTrace != nil {
