@@ -9,9 +9,8 @@ import Foundation
 /// edit doesn't make them again. Blocking; one caller at a time (the editor's RAW queue).
 public final class ZoomedRender: @unchecked Sendable {
     /// The decode around the last area, in memory, placed in the whole decode's extent.
-    private var held: (settings: EditSettings, scale: Double, extent: CGRect, rect: CGRect, image: CIImage)?
-    /// The masks over the held decode.
-    private var maps: HeldMaps?
+    /// With the masks over it (`HeldMaps`).
+    private var held: (settings: EditSettings, scale: Double, extent: CGRect, rect: CGRect, image: CIImage, maps: HeldMaps)?
 
     /// Around the area, room for the finish's widest reach (halation's blur, about 2.7 % of the
     /// long edge at three sigma; Clarity and local tone, about 2 %), as a fraction of the long edge.
@@ -29,7 +28,7 @@ public final class ZoomedRender: @unchecked Sendable {
                        analysis: EditAnalysis?, masks: EditMasks?,
                        note: (String) -> Void = { _ in }) throws -> (image: CIImage, rect: CGRect) {
         let decoded = try decode(source, settings: s, scale: scale, region: region, note: note)
-        let finished = try EditRenderer.$heldMaps.withValue(maps) {
+        let finished = try EditRenderer.$heldMaps.withValue(held?.maps) {
             try EditRenderer.render(source, decoded: decoded, settings: s, analysis: analysis, masks: masks)
         }
         let e = finished.extent
@@ -65,14 +64,29 @@ public final class ZoomedRender: @unchecked Sendable {
         guard let (extent, rect, cg) = made else { throw EditRenderer.RenderError.cannotDecode(source.url.lastPathComponent) }
         let image = CIImage(cgImage: cg).transformed(by: CGAffineTransform(translationX: rect.minX, y: rect.minY))
             .clampedToExtent().cropped(to: extent)
-        held = (s, scale, extent, rect, image)
-        maps = HeldMaps(rect: rect)
+        held = (s, scale, extent, rect, image, HeldMaps(rect: rect))
         return image
     }
 
     /// Whether `image` is all black (nothing over 1/255 in a 16 × 16 draw): what Core Image's
     /// black frames give back.
     static func isBlack(_ image: CGImage) -> Bool {
+        guard let px = thumbnail(image) else { return false }
+        for i in stride(from: 0, to: px.count, by: 4) where max(px[i], px[i + 1], px[i + 2]) > 1 { return false }
+        return true
+    }
+
+    /// The picture's mean brightness, 0…1, from a 16 × 16 draw (alpha ignored): a black frame
+    /// reads 0. Nil if it couldn't be drawn. For the editor's render log.
+    public static func meanBrightness(_ image: CGImage) -> Double? {
+        guard let px = thumbnail(image) else { return nil }
+        var sum = 0
+        for i in stride(from: 0, to: px.count, by: 4) { sum += Int(px[i]) + Int(px[i + 1]) + Int(px[i + 2]) }
+        return Double(sum) / Double(16 * 16 * 3 * 255)
+    }
+
+    /// `image` drawn at 16 × 16, RGBX 8-bit (device RGB). Nil if it couldn't be drawn.
+    private static func thumbnail(_ image: CGImage) -> [UInt8]? {
         var px = [UInt8](repeating: 0, count: 16 * 16 * 4)
         let drawn = px.withUnsafeMutableBytes { buffer -> Bool in
             guard let ctx = CGContext(data: buffer.baseAddress, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 64,
@@ -81,21 +95,16 @@ public final class ZoomedRender: @unchecked Sendable {
             ctx.draw(image, in: CGRect(x: 0, y: 0, width: 16, height: 16))
             return true
         }
-        guard drawn else { return false }
-        for i in stride(from: 0, to: px.count, by: 4) where max(px[i], px[i + 1], px[i + 2]) > 1 { return false }
-        return true
+        return drawn ? px : nil
     }
 
     /// Bytes the held decode and its masks take.
-    var heldBytes: Int { (held.map { Int($0.rect.width) * Int($0.rect.height) * 8 } ?? 0) + (maps?.bytes ?? 0) }
-    /// Masks made over held decodes (tests).
-    var mapsMade: Int { maps?.made ?? 0 }
+    var heldBytes: Int { held.map { Int($0.rect.width) * Int($0.rect.height) * 8 + $0.maps.bytes } ?? 0 }
+    /// Masks made over the held decode (tests).
+    var mapsMade: Int { held?.maps.made ?? 0 }
 
     /// Lets go of the held decode and its masks.
-    func release() {
-        held = nil
-        maps = nil
-    }
+    func release() { held = nil }
 
     /// The pixels of the decode (`extent`) that the finished picture's `region` shows, with the
     /// margin: straighten, crop, mirror and quarter turns undone.

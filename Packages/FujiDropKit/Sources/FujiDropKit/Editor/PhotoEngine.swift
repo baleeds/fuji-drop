@@ -148,9 +148,14 @@ public final class PhotoEngine: @unchecked Sendable {
             let analysis = EditAnalysis.isNeeded(for: s) ? analysisLocked(forDecode: decodedWith, held: decoded) : nil
             let base = decodedWith.sameDecode(as: s)
                 ? decoded : EditRenderer.approximate(decoded, decodedWith: decodedWith, as: s, source: source)
+            // The masks held with the decode (`HeldMaps`), when it's the held one as it is (a drag
+            // that approximates another decode, or a resized one, lays its own).
+            let maps = base === held?.image ? heldMaps : nil
             let (finished, guide) = EditRenderer.$quality.withValue(request.quality) {
-                EditRenderer.finishWithGuide(base, settings: s, analysis: analysis, masks: request.masks,
-                                             noiseISO: source.noiseISO, keepGuide: request.overlay != nil)
+                EditRenderer.$heldMaps.withValue(maps) {
+                    EditRenderer.finishWithGuide(base, settings: s, analysis: analysis, masks: request.masks,
+                                                 noiseISO: source.noiseISO, keepGuide: request.overlay != nil)
+                }
             }
             var shown = finished
             if let overlay = request.overlay, let masks = request.masks, let tint = overlay.tint(masks, guide: guide) {
@@ -320,6 +325,7 @@ public final class PhotoEngine: @unchecked Sendable {
     public func releaseMemory() {
         lock.withLock {
             held = nil
+            heldMaps = nil
             recent = []
             updatePreviewBytes()
         }
@@ -328,6 +334,9 @@ public final class PhotoEngine: @unchecked Sendable {
             costLock.withLock { detailBytes = 0 }
         }
     }
+
+    /// Masks made over the held preview decode (`HeldMaps`), for tests.
+    var previewMapsMade: Int { lock.withLock { heldMaps?.made ?? 0 } }
 
     /// Preview decodes made (RAW decodes, or the reading's decode taken up), for tests.
     public var decodes: Int { lock.withLock { previewDecodes } }
@@ -341,6 +350,8 @@ public final class PhotoEngine: @unchecked Sendable {
     /// The preview decode in memory (linear half floats), what it was decoded with, and the long
     /// edge it was decoded for.
     private var held: (image: CIImage, settings: EditSettings, longEdge: Double)?
+    /// The masks over the held decode, made by the first render that needs each and kept with it.
+    private var heldMaps: HeldMaps?
     /// The analysis for the last decode that needed one.
     private var heldAnalysis: EditAnalysis?
     private var previewDecodes = 0
@@ -397,6 +408,7 @@ public final class PhotoEngine: @unchecked Sendable {
 
     private func replaceHeld(_ new: (image: CIImage, settings: EditSettings, longEdge: Double)) {
         held = new
+        heldMaps = HeldMaps(rect: new.image.extent)
         recent = []
         previewDecodes += 1
         updatePreviewBytes()
@@ -404,7 +416,7 @@ public final class PhotoEngine: @unchecked Sendable {
 
     /// `memoryCost`'s share for the preview, from what's held now. Lock held.
     private func updatePreviewBytes() {
-        var bytes = held.map { Self.bytes($0.image.extent, perPixel: 8) } ?? 0
+        var bytes = (held.map { Self.bytes($0.image.extent, perPixel: 8) } ?? 0) + (heldMaps?.bytes ?? 0)
         for r in recent { bytes += r.image.bytesPerRow * r.image.height }
         costLock.withLock { previewBytes = bytes }
     }

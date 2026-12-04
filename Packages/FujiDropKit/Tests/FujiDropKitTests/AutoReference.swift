@@ -71,6 +71,13 @@ enum AutoReference {
         return FilmPathProbeTests.rafs + edits
     }
 
+    /// `rafs`, only those named in FUJIDROP_ONLY (comma-separated, no extension) when it's set.
+    static var selectedRAFs: [URL] {
+        guard let only = ProcessInfo.processInfo.environment["FUJIDROP_ONLY"] else { return rafs }
+        let names = Set(only.split(separator: ",").map(String.init))
+        return rafs.filter { names.contains($0.deletingPathExtension().lastPathComponent) }
+    }
+
     /// How far `values` are from the owner's, per value: exposure in EV (on top of the frame's
     /// starting exposure, so an edit re-based elsewhere still compares), temperature in mireds,
     /// tint in units, the sliders ×100.

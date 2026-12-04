@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import FujiDropKit
 import os
 
 /// A log of the editor's preview renders, for the intermittent black frames (docs/render-spike.md,
@@ -77,22 +78,8 @@ enum RenderLog {
         }
     }
 
-    /// The picture's mean brightness, 0…1, from a 16 × 16 draw (alpha ignored): a black frame
-    /// reads 0. Nil if it couldn't be drawn.
-    static func mean(_ image: CGImage) -> Double? {
-        var px = [UInt8](repeating: 0, count: 16 * 16 * 4)
-        let drawn = px.withUnsafeMutableBytes { buffer -> Bool in
-            guard let ctx = CGContext(data: buffer.baseAddress, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 64,
-                                      space: CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
-            ctx.draw(image, in: CGRect(x: 0, y: 0, width: 16, height: 16))
-            return true
-        }
-        guard drawn else { return nil }
-        var sum = 0
-        for i in stride(from: 0, to: px.count, by: 4) { sum += Int(px[i]) + Int(px[i + 1]) + Int(px[i + 2]) }
-        return Double(sum) / Double(16 * 16 * 3 * 255)
-    }
+    /// The picture's mean brightness, 0…1 (`ZoomedRender.meanBrightness`): a black frame reads 0.
+    static func mean(_ image: CGImage) -> Double? { ZoomedRender.meanBrightness(image) }
 
     // MARK: File (on `queue` only)
 

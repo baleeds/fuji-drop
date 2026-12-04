@@ -3,14 +3,14 @@ import Foundation
 
 /// The maps the finish lays over the picture along its edges (the masks, Face Enhance's parts,
 /// the analysis' base layer), made once over `rect` and kept in memory for as long as the decode
-/// they follow is (`ZoomedRender`). They follow only the guide (the decode at the base exposure)
-/// and their small measured maps, never a slider, so every edit after the first reuses them:
-/// a face-heavy zoomed area finishes about 1.7 × faster (DSCF0765 on the Mac: 125 → 75 ms,
-/// after a first render that makes them, about 250 ms).
+/// they follow is (`ZoomedRender`'s, `PhotoEngine`'s preview). They follow only the guide (the
+/// decode at the base exposure) and their small measured maps, never a slider, so every edit after
+/// the first reuses them: a face-heavy zoomed area finishes about 1.7 × faster (DSCF0765 on the
+/// Mac: 125 → 75 ms, after a first render that makes them, about 250 ms).
 ///
 /// Each is checked against the measured maps it was made from (the same objects), so new masks
 /// or a new analysis make it again. Our own memory, not Core Image's cache, which gave back wrong
-/// pictures (`EditRenderer.context`). Used from one thread at a time (the editor's RAW queue).
+/// pictures (`EditRenderer.context`). Used by one render at a time (its owner's lock or queue).
 final class HeldMaps: @unchecked Sendable {
     /// Where they're made (the held decode's pixels); outside it they stretch from the edge, as
     /// the decode does.
@@ -18,11 +18,10 @@ final class HeldMaps: @unchecked Sendable {
     private var entries: [String: (sources: [CIImage], image: CIImage, bytes: Int)] = [:]
     /// Maps made (tests).
     private(set) var made = 0
+    /// Bytes held.
+    var bytes: Int { entries.values.reduce(0) { $0 + $1.bytes } }
 
     init(rect: CGRect) { self.rect = rect.integral }
-
-    /// Bytes held.
-    private(set) var bytes = 0
 
     /// The map called `name`, made from `sources` by `make`: held from an earlier render when made
     /// from the same sources, else made now and held. `precise` keeps half floats (tone values);
@@ -32,7 +31,8 @@ final class HeldMaps: @unchecked Sendable {
            zip(entry.sources, sources).allSatisfy({ $0 === $1 }) {
             return entry.image
         }
-        let image = make()
+        // Always the exact maps, even for a drag's frame: they're kept for the exact render after.
+        let image = EditRenderer.$quality.withValue(.exact) { make() }
         let w = Int(rect.width), h = Int(rect.height)
         guard w > 0, h > 0, !image.extent.isInfinite else { return image }
         // One channel: four read about a quarter faster but take four times the memory
@@ -46,7 +46,6 @@ final class HeldMaps: @unchecked Sendable {
         let held = CIImage(bitmapData: data, bytesPerRow: w * bytesPerPixel, size: rect.size, format: format, colorSpace: nil)
             .transformed(by: CGAffineTransform(translationX: rect.minX, y: rect.minY))
             .clampedToExtent().cropped(to: image.extent)
-        bytes += w * h * bytesPerPixel - (entries[name]?.bytes ?? 0)
         entries[name] = (sources, held, w * h * bytesPerPixel)
         made += 1
         return held
@@ -61,5 +60,10 @@ extension EditRenderer {
     static func held(_ name: String, from sources: [CIImage?], precise: Bool = false, _ make: () -> CIImage) -> CIImage {
         guard let maps = heldMaps else { return make() }
         return maps.map(name, from: sources.compactMap { $0 }, precise: precise, make)
+    }
+
+    /// `map` laid over `guide` along its edges (`upsample`), held, keyed on `map` itself.
+    static func heldUpsample(_ map: CIImage, guide: CIImage, precise: Bool = false) -> CIImage {
+        held("upsample \(ObjectIdentifier(map))", from: [map], precise: precise) { upsample(map, guide: guide) }
     }
 }

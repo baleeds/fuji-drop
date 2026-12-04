@@ -794,22 +794,24 @@ final class EditorModel: ObservableObject {
             RenderLog.write(isZoomed ? "zoomed in" : "zoomed out")
         }
         // Panning or zooming: the sharp area was made for the view that was, and its edges show
-        // against the softer preview as the view moves. Gone at once, along with any render of
-        // it still under way; a new one comes when the view settles (`scheduleDetail`).
-        if detail != nil { detail = nil }
-        detailGeneration += 1
-        latestDetail.set(detailGeneration)
+        // against the softer preview as the view moves. A new one comes when the view settles.
+        dropDetail()
         requestRender()
         scheduleDetail()
     }
 
-    /// The picture's content changed: the sharp zoomed area is stale.
-    private func pictureChanged() {
+    /// The sharp zoomed area is stale: gone at once, along with any render of it under way.
+    private func dropDetail() {
         detailGeneration += 1
         latestDetail.set(detailGeneration)
         detailTask?.cancel()
+        if detail != nil { detail = nil }
+    }
+
+    /// The picture's content changed: the sharp zoomed area is stale.
+    private func pictureChanged() {
         if detail != nil { RenderLog.write("zoomed area cleared (picture changed)") }
-        detail = nil
+        dropDetail()
         requestRender()
         // A tap (a stock, Auto, Undo): at once. Drags wait for the release (`setDragging`).
         scheduleDetail(settle: .zero)
