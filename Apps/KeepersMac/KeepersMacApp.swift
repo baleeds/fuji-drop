@@ -1,4 +1,5 @@
 import AppKit
+import os
 import FujiDropKit
 import SwiftUI
 
@@ -19,6 +20,7 @@ struct KeepersMacApp: App {
         WindowGroup("Keepers") {
             RootView(session: .shared, library: library, exports: exports)
                 .frame(minWidth: 820, minHeight: 520)
+                .background(WindowFrameMemory(name: "Keepers Main Window"))
         }
         .onChange(of: scenePhase, initial: true) {
             switch scenePhase {
@@ -39,6 +41,50 @@ struct KeepersMacApp: App {
         Settings {
             LibraryStatusView(session: .shared)
                 .frame(width: 520, height: 460)
+        }
+    }
+}
+
+/// Opens the window where and at the size it was last. SwiftUI only restores windows when
+/// macOS reopens them, which "Close windows when quitting an application" (on by default)
+/// turns off, and it sizes the window itself after it appears (so AppKit's frame autosave set
+/// from here was overridden). So the frame is saved here as it moves and resizes, and put
+/// back once the window is on screen.
+private struct WindowFrameMemory: NSViewRepresentable {
+    let name: String
+
+    func makeNSView(context: Context) -> NSView { FrameView(key: "WindowFrame \(name)") }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    private final class FrameView: NSView {
+        private static let log = Logger(subsystem: "FujiDrop", category: "window")
+        let key: String
+        private var observers: [NSObjectProtocol] = []
+
+        init(key: String) { self.key = key; super.init(frame: .zero) }
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
+            guard let window else { return }
+            // After SwiftUI has placed and sized the window for its first appearance.
+            DispatchQueue.main.async { [key] in
+                if let saved = UserDefaults.standard.string(forKey: key) {
+                    let frame = NSRectFromString(saved)
+                    if frame.width > 0, frame.height > 0 {
+                        window.setFrame(window.constrainFrameRect(frame, to: window.screen), display: true)
+                        Self.log.notice("Window: restored \(saved, privacy: .public)")
+                    }
+                }
+                let save: (Notification) -> Void = { [weak window] _ in
+                    guard let window, !window.isMiniaturized, !window.styleMask.contains(.fullScreen) else { return }
+                    UserDefaults.standard.set(NSStringFromRect(window.frame), forKey: key)
+                }
+                self.observers = [NSWindow.didEndLiveResizeNotification, NSWindow.didMoveNotification, NSWindow.willCloseNotification]
+                    .map { NotificationCenter.default.addObserver(forName: $0, object: window, queue: .main, using: save) }
+            }
         }
     }
 }
