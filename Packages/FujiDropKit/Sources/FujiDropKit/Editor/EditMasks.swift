@@ -129,6 +129,10 @@ public struct EditMasks: @unchecked Sendable {
     /// Each face's parts (eyes, lips, teeth, hair…). Nil when there are no faces or the face
     /// models failed.
     public var faces: FaceParts? = nil
+    /// The light the photo was taken in and its content (`PhotoReading.classes`): the scene
+    /// regions' conditions (`SkyRange`). Empty when the scene wasn't asked for or the models
+    /// failed.
+    public var classes: [AutoAdjust.SceneClass: Double] = [:]
     /// How long each step took, for the editor's log ("decoded 0.21 s, people 0.40 s, …").
     public var timings = ""
 
@@ -139,7 +143,7 @@ public struct EditMasks: @unchecked Sendable {
                                faces wantsFaces: Bool = true, subject wantsSubject: Bool = true) throws -> EditMasks {
         let reading = PhotoReading(source, baseExposure: baseExposure)
         let cg = try reading.picture
-        reading.prime([.people] + (wantsFaces ? [.faces] : []) + (wantsSubject ? [.subject] : []) + (wantsScene ? [.scene] : []))
+        reading.prime([.people] + (wantsFaces ? [.faces] : []) + (wantsSubject ? [.subject] : []) + (wantsScene ? [.scene, .classes] : []))
         return reading.assembleMasks(picture: cg, scene: wantsScene, faces: wantsFaces, subject: wantsSubject)
     }
 

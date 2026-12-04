@@ -4,7 +4,7 @@ import Foundation
 
 /// What's known about one open photo, measured once and shared by the tools that need it: the
 /// preview decode, the tone analysis, Vision's people and subject, the face models, the scene
-/// model, the Masks tool's masks and Auto's prepared scene.
+/// model, the light and content classes, the Masks tool's masks and Auto's prepared scene.
 ///
 /// Everything is read from one decode at fixed settings (`settings`: Neutral, as shot, the base
 /// exposure and noise reduction), at `EditAnalysis.decodeLongEdge`, so it doesn't move while
@@ -14,7 +14,7 @@ import Foundation
 public final class PhotoReading: @unchecked Sendable {
     /// The pieces `prime` can measure ahead.
     public enum Piece: CaseIterable, Sendable {
-        case decoded, analysis, faces, people, subject, scene, masks, autoScene
+        case decoded, analysis, faces, people, subject, scene, classes, masks, autoScene
     }
 
     public let source: EditRenderer.Source
@@ -38,6 +38,12 @@ public final class PhotoReading: @unchecked Sendable {
             AutoAdjust.Scene.held(try EditRenderer.decode(source, settings: settings,
                                                          scale: source.scale(forLongEdge: EditAnalysis.decodeLongEdge)))
         } } }
+    }
+
+    /// The decode at Auto's trial size (`AutoAdjust.Scene.trialDecode`), held: Auto's picture and
+    /// the classes' are made from it.
+    var trial: CIImage {
+        get throws { try _trial.get { [self] in AutoAdjust.Scene.trialDecode(try decoded) } }
     }
 
     /// The decode as an 8-bit sRGB picture, for Vision and the models.
@@ -83,12 +89,26 @@ public final class PhotoReading: @unchecked Sendable {
         } }
     }
 
+    /// The light the photo was taken in and its content (`SceneClassifier`), each class weighted
+    /// by confidence; empty without the models. Read from the photo as it opens (the decode at
+    /// Auto's trial size, as shot, nothing applied: what the light classifier was tested on).
+    public var classes: [AutoAdjust.SceneClass: Double] {
+        _classes.get { timed(.classes) { [self] in
+            guard let small = try? trial, let analysis = try? analysis else { return [:] }
+            var plain = AutoAdjust.Values()
+            (plain.temperature, plain.tint) = (settings.temperature, settings.tint)
+            let opened = AutoAdjust.Scene.picture(small, base: settings, source: source, analysis: analysis, plain)
+            return EditRenderer.context.createCGImage(opened, from: small.extent.integral, format: .RGBA8, colorSpace: SRGB.space)
+                .map(SceneClassifier.classify) ?? [:]
+        } }
+    }
+
     /// The Masks tool's masks: people with skin exact on faces, the face parts' skin widened to
-    /// heads and necks, the subject and the scene.
+    /// heads and necks, the subject, the scene and the classes.
     public var masks: EditMasks {
         get throws { try _masks.get { try timed(.masks) { [self] in
             let cg = try picture
-            prime([.people, .faces, .subject, .scene])
+            prime([.people, .faces, .subject, .scene, .classes])
             return assembleMasks(picture: cg, scene: true, faces: true, subject: true)
         } } }
     }
@@ -111,6 +131,8 @@ public final class PhotoReading: @unchecked Sendable {
         let scene: (mask: SceneMask?, error: String?) = wantsScene ? self.scene : (nil, nil)
         var masks = EditMasks(people: people, scene: scene.mask, sceneError: scene.error,
                               subject: wantsSubject ? subject : nil, baseExposure: settings.baseExposure, faces: faces)
+        // The scene regions' conditions: which light, and whether there's snow (`SkyRange`).
+        if wantsScene { masks.classes = classes }
         masks.timings = timings
         return masks
     }
@@ -143,6 +165,7 @@ public final class PhotoReading: @unchecked Sendable {
         case .people: _ = people
         case .subject: _ = subject
         case .scene: _ = scene
+        case .classes: _ = classes
         case .masks: _ = try? masks
         case .autoScene: _ = try? autoScene
         }
@@ -154,6 +177,7 @@ public final class PhotoReading: @unchecked Sendable {
         var bytes = 0
         if let d = _decoded.value { bytes += Int(d.extent.width) * Int(d.extent.height) * 8 }
         if let p = _picture.value { bytes += p.bytesPerRow * p.height }
+        if let t = _trial.value { bytes += Int(t.extent.width) * Int(t.extent.height) * 8 }
         return bytes
     }
 
@@ -189,9 +213,10 @@ public final class PhotoReading: @unchecked Sendable {
     private var _sceneInputSeconds = 0.0
     private var _sceneInputFellBack = false
 
-    private let _decoded = Once<CIImage>(), _picture = Once<CGImage>(), _analysis = Once<EditAnalysis>()
+    private let _decoded = Once<CIImage>(), _trial = Once<CIImage>(), _picture = Once<CGImage>(), _analysis = Once<EditAnalysis>()
     private let _faces = Once<FaceParts?>(), _people = Once<PeopleMask?>(), _subject = Once<SubjectMask?>()
     private let _scene = Once<(mask: SceneMask?, error: String?)>()
+    private let _classes = Once<[AutoAdjust.SceneClass: Double]>()
     private let _masks = Once<EditMasks>(), _autoScene = Once<AutoAdjust.Scene>()
 
     private func timed<T>(_ piece: Piece, _ work: () throws -> T) rethrows -> T {

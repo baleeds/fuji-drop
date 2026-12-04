@@ -475,8 +475,7 @@ public enum AutoAdjust {
         public init(_ reading: PhotoReading, faces given: FaceParts? = nil, subject givenSubject: SubjectMask? = nil,
                     progress: Progress? = nil) throws {
             source = reading.source
-            let b = reading.settings
-            base = b
+            base = reading.settings
             progress?("Decoding the RAW")
             let full = try reading.decoded
             // The analysis (CPU), the face models and Vision's subject side by side.
@@ -485,8 +484,8 @@ public enum AutoAdjust {
             let parts = given ?? reading.faces, subject = givenSubject ?? reading.subject
             analysis = try reading.analysis
             meter = Meter.read(full, subject: subject?.subject, compensation: source.exposureCompensation)
-            let k = EditAnalysis.longEdge / max(full.extent.width, full.extent.height)
-            decoded = Self.held(full.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: k, kCIInputAspectRatioKey: 1]))
+            let k = Self.trialScale(full)
+            decoded = try reading.trial
             let e = decoded.extent.integral
             (width, height) = (Int(e.width), Int(e.height))
             var grid = [Float](repeating: 0, count: width * height)
@@ -510,14 +509,16 @@ public enum AutoAdjust {
             skin = grid
             faces = boxes
             faceSkin = boxSkin
-            // The scene classes from the photo as it opens (the light classifier was tested on that).
             progress?("Reading the light")
-            var plain = Values()
-            (plain.temperature, plain.tint) = (b.temperature, b.tint)
-            let opened = Self.picture(decoded, base: b, source: source, analysis: analysis, plain)
-            classes = EditRenderer.context.createCGImage(opened, from: e, format: .RGBA8, colorSpace: SRGB.space)
-                .map(SceneClassifier.classify) ?? [:]
+            classes = reading.classes
         }
+
+        /// `full` (the reading's decode) at the trial size, `EditAnalysis.longEdge`, held.
+        static func trialDecode(_ full: CIImage) -> CIImage {
+            held(full.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: trialScale(full), kCIInputAspectRatioKey: 1]))
+        }
+        /// The scale from `full` to the trial size.
+        static func trialScale(_ full: CIImage) -> CGFloat { EditAnalysis.longEdge / max(full.extent.width, full.extent.height) }
 
         /// The trial picture of `decoded` (decoded with `base`) with `v` and nothing else.
         static func picture(_ decoded: CIImage, base: EditSettings, source: EditRenderer.Source,

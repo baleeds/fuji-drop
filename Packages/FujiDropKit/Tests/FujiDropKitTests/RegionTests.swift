@@ -71,6 +71,18 @@ final class RegionRecipeTests: XCTestCase {
         XCTAssertEqual(t.sky(colour: SIMD3(70, -6, -10)).exposure, 0, "hazy but not bright")
     }
 
+    func testASnowySkyIsNotDarkened() {
+        let t = AutoRegionTuning.self, washed = SIMD3(94.0, -6, -10)
+        let snowy = t.sky(colour: washed, snow: 0.85)
+        XCTAssertEqual(snowy.exposure, 0)
+        XCTAssertEqual(snowy.contrast, t.skyContrast, "the rest of the recipe stays")
+        XCTAssertGreaterThan(snowy.dehaze, t.skyDehaze + 0.05)
+        XCTAssertLessThan(t.sky(colour: washed, snow: 0.4).exposure, -0.2, "a little snow doesn't count")
+        var found = AutoAdjust.Found(sky: 0.4)
+        (found.skyColour, found.snow) = (washed, 0.85)
+        XCTAssertEqual(AutoAdjust.regions(found, on: EditSettings()).settings[.sky].exposure, 0)
+    }
+
     func testAFaceAtTheEdgeIsEnhancedButLeavesTheLandscape() {
         let (s, _) = AutoAdjust.regions(.init(faces: 1, portraitFaces: 0, subject: true, sky: 0.4), on: EditSettings())
         XCTAssertEqual(s.faceTeeth, AutoRegionTuning.faceTeeth)

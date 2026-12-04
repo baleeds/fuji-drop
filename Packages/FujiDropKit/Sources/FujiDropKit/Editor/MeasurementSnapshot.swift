@@ -9,9 +9,10 @@ import Foundation
 /// Nothing here saves to disk: the snapshots below are plain `Codable` data, for a cache to
 /// keep next to the photo (like `SavedAnalysis` for the culling scores).
 public struct MeasurementKey: Codable, Equatable, Sendable {
-    /// 1: the first. Bump whenever what's measured changes (the analysis, masks, faces, the
-    /// scene, Auto's solve), so older saved measurements are measured again.
-    public static let currentVersion = 1
+    /// 1: the first. 2: the masks keep the scene classes (`EditMasks.classes`). Bump whenever
+    /// what's measured changes (the analysis, masks, faces, the scene, Auto's solve), so older
+    /// saved measurements are measured again.
+    public static let currentVersion = 2
 
     public var version: Int
     public var system: String
@@ -128,6 +129,8 @@ extension EditMasks {
         public var sceneError: String?
         public var subject: Subject?
         public var faces: Faces?
+        /// The light and content classes, keyed by `AutoAdjust.SceneClass.rawValue`.
+        public var classes: [String: Double]?
 
         public struct People: Codable, Sendable {
             public var person: MaskPlane
@@ -172,6 +175,7 @@ extension EditMasks {
     /// (`PhotoReading.settings`). Nil if a mask can't be read back.
     public func snapshot(decodedWith settings: EditSettings) -> Snapshot? {
         var out = Snapshot(key: MeasurementKey(decodedWith: settings), baseExposure: baseExposure, sceneError: sceneError)
+        out.classes = Dictionary(uniqueKeysWithValues: classes.map { ($0.key.rawValue, $0.value) })
         if let people {
             guard let person = MaskPlane(people.person, depth: .uint8), let skin = MaskPlane(people.skin, depth: .uint8)
             else { return nil }
@@ -229,6 +233,9 @@ extension EditMasks {
             SubjectMask(subject: $0.subject.image, coverage: $0.coverage, subjectTones: RegionTones(midtone: $0.subjectMidtone),
                         backgroundTones: RegionTones(midtone: $0.backgroundMidtone))
         }
+        classes = Dictionary(uniqueKeysWithValues: (snapshot.classes ?? [:]).compactMap { k, v in
+            AutoAdjust.SceneClass(rawValue: k).map { ($0, v) }
+        })
         faces = snapshot.faces.map { f in
             FaceParts(faces: f.faces.map { .init(bounds: $0.bounds, roll: $0.roll, eyesOpen: $0.eyesOpen,
                                                  mouthOpen: $0.mouthOpen, points: $0.points) },

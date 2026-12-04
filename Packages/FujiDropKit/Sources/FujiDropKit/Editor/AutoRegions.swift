@@ -37,6 +37,10 @@ public enum AutoRegionTuning {
     /// `skyBright` up to `skyBright + skyBrightRange`): a washed-out sky. The owner pulled
     /// DSCF0934's (L* 94) down 0.52; "a little" (owner, Dec 2), so about half that.
     public static let skyWashedExposure = -0.30, skyBright = 85.0, skyBrightRange = 10.0
+    /// Snow over this (Auto's reading) leaves the sky's exposure alone: the snow, as bright as
+    /// the sky, makes for a well-exposed sky (owner, Dec 4). The Sky mask's edge doesn't grow
+    /// over it either (`SkyRange`).
+    public static let skySnowFloor = 0.5
     /// Without the sky's colour: the owner's medians.
     public static let sky = EditSettings.MaskAdjustments(contrast: 0.15, dehaze: 0.06, saturation: 0.10)
 
@@ -51,14 +55,15 @@ public enum AutoRegionTuning {
     }
 
     /// The sky's recipe for its colour in Auto's picture (L*a*b*); the medians without one.
-    public static func sky(colour lab: SIMD3<Double>?) -> EditSettings.MaskAdjustments {
+    public static func sky(colour lab: SIMD3<Double>?, snow: Double = 0) -> EditSettings.MaskAdjustments {
         guard let lab else { return sky }
         let w = skyWarmness(lab)
         let beyond = max(abs(w) - skyWarmthDeadBand, 0) * (w < 0 ? -1 : 1)
         let warmth = min(max(beyond * skyWarmthPerUnit, -skyWarmthCap), skyWarmthCap)
         let haze = skyHaze(lab)
         let bright = min(max((lab.x - skyBright) / skyBrightRange, 0), 1)
-        return .init(exposure: skyWashedExposure * haze * bright, contrast: skyContrast, dehaze: skyDehaze + skyHazeDehaze * haze,
+        let exposure = snow > skySnowFloor ? 0 : skyWashedExposure * haze * bright
+        return .init(exposure: exposure, contrast: skyContrast, dehaze: skyDehaze + skyHazeDehaze * haze,
                      warmth: warmth, saturation: skySaturation)
     }
     public static let mountains = EditSettings.MaskAdjustments(dehaze: 0.08)
@@ -105,6 +110,8 @@ extension AutoAdjust {
         public var sky = 0.0, mountains = 0.0
         /// The sky's mean L*a*b* in Auto's picture, if measured.
         public var skyColour: SIMD3<Double>?
+        /// How sure Auto is of snow (`SceneClass.snow`), 0 without a reading.
+        public var snow = 0.0
         /// Every region found, for the detail recipe (any size).
         public var regions: Set<MaskRegion> = []
 
@@ -123,6 +130,7 @@ extension AutoAdjust {
             sky = masks.has(.sky) ? masks.coverage(.sky) ?? 0 : 0
             mountains = masks.has(.mountains) ? masks.coverage(.mountains) ?? 0 : 0
             regions = Set(MaskRegion.allCases.filter(masks.has))
+            snow = masks.classes[.snow] ?? 0
         }
     }
 
@@ -163,10 +171,11 @@ extension AutoAdjust {
             if abs(s.dehaze) < 0.001 { s.dehaze = r.landscapeDehaze }
             if abs(s.saturation) < 0.001 { s.saturation = r.landscapeSaturation }
             notes.append(String(format: "landscape: dehaze %+.2f, saturation %+.2f", s.dehaze, s.saturation))
-            let sky = r.sky(colour: found.skyColour)
+            let sky = r.sky(colour: found.skyColour, snow: found.snow)
             s[.sky] = sky
-            notes.append(String(format: "sky (%.0f%%%@): exposure %+.2f, contrast %+.2f, saturation %+.2f, warmth %+.2f, dehaze %+.2f", found.sky * 100,
+            notes.append(String(format: "sky (%.0f%%%@%@): exposure %+.2f, contrast %+.2f, saturation %+.2f, warmth %+.2f, dehaze %+.2f", found.sky * 100,
                                 found.skyColour.map { String(format: ", L* %.0f, warmness %+.0f, haze %.2f", $0.x, r.skyWarmness($0), r.skyHaze($0)) } ?? "",
+                                found.snow > r.skySnowFloor ? String(format: ", snow %.2f: not darkened", found.snow) : "",
                                 sky.exposure, sky.contrast, sky.saturation, sky.warmth, sky.dehaze))
         }
         if found.mountains >= r.mountainsCoverage {
