@@ -82,7 +82,8 @@ final class RenderPrototype: ObservableObject {
                 let loaded = Date().timeIntervalSince(t0)
                 await MainActor.run {
                     self.pictureSize = size
-                    self.stats.status = String(format: "%@ ready in %.1f s", raw.lastPathComponent, loaded)
+                    self.stats.status = String(format: "%@ ready in %.1f s%@", raw.lastPathComponent, loaded,
+                                               ProcessInfo.processInfo.arguments.contains("-cgHeld") ? " (images)" : " (textures)")
                     self.write(self.stats.status)
                     self.changed()
                     if ProcessInfo.processInfo.arguments.contains("-blackTest") {
@@ -193,11 +194,20 @@ final class RenderPrototype: ObservableObject {
             let analysis = try EditAnalysis.analyze(source, settings: s)
             let full = try EditRenderer.decode(source, settings: s, scale: 1)
             var levels: [(Double, CIImage)] = []
+            // `-cgHeld`: held as ordinary images (CGImage, half float), as Keepers' editor holds its
+            // decode, instead of GPU textures. (Black-frame test: the editor never goes black.)
+            let cgHeld = ProcessInfo.processInfo.arguments.contains("-cgHeld")
             for scale in [1.0, 0.5, 0.25, 0.125] {
                 let image = scale < 1
                     ? full.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: scale, kCIInputAspectRatioKey: 1])
                     : full
                 let e = image.extent.integral
+                if cgHeld {
+                    if let cg = context.createCGImage(image, from: e, format: .RGBAh, colorSpace: EditRenderer.linearSRGB) {
+                        levels.append((scale, CIImage(cgImage: cg)))
+                    }
+                    continue
+                }
                 let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: Int(e.width), height: Int(e.height), mipmapped: false)
                 d.usage = [.renderTarget, .shaderRead, .shaderWrite]
                 d.storageMode = .private
