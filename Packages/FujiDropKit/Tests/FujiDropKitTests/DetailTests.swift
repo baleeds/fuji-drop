@@ -54,7 +54,10 @@ final class DetailTests: XCTestCase {
         let cancel = EditSettings.MaskAdjustments(texture: -0.08).addingDetail(.init(texture: 0.08))
         XCTAssertFalse(cancel.usesDetail)
         let picture = ridge()
-        XCTAssertEqual(row(try bands(picture, whole).apply(cancel)), row(picture))
+        // Within half-float rounding (the bands hold the picture once, in the working format).
+        let cancelled = row(try bands(picture, whole).apply(cancel)), original = row(picture)
+        XCTAssertEqual(cancelled.count, original.count)
+        XCTAssertLessThan(zip(cancelled, original).map { abs($0 - $1) }.max() ?? 1, 0.001)
     }
 
     /// The Subject's and the Background's detail stop at skin, so the save measures face parts

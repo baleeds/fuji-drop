@@ -106,3 +106,72 @@ Observations (iPhone):
 - Into memory was faster than into a texture at 1500 and 1800 px with all features
   (34 vs 54 ms, 52 vs 80 ms).
 - A full-resolution decode is 165–199 ms, close to the Mac's.
+
+## Texture and Clarity (Dec 3)
+
+### Where the time goes
+
+- `CI_PRINT_TREE=4` on a 3600 px render with Texture (Mac): the stock's programs (colour
+  curves, 3D colour tables) are computed as several full-size intermediates and evaluated twice,
+  once for the detail bands' blurs and once in the final pass. The render was split into two
+  overlapping tiles (`intermediatesLimit=256MB`).
+- Building the finish (`EditRenderer.finish`, CPU) is about 3 ms at 3600 px with or without
+  detail (Mac).
+- Measurement note: probes that allocated a fresh 34 MB bitmap inside the timed section read
+  tens of ms high at 3600 px. The numbers below and in the tables above don't.
+
+### Options measured
+
+- **hold**: the picture the bands read is made once per render
+  (`insertingIntermediate(cache: false)`), not cached across renders. (A code comment records
+  that *caching* it across renders swapped the picture and its Sharpening blur.)
+- **step4**: Texture's and Clarity's guided-filter coefficients worked out at a reduced size,
+  so the window radius is at least 4 reduced pixels, then enlarged bilinearly (fast guided
+  filter, He & Sun 2015); the detail itself still comes from the full-size picture.
+  Reductions at 3600 px: Texture ×2, Clarity ×9. At 1500 px: Texture none, Clarity ×3.
+- **memoryTarget**: the Core Image context's public `.memoryTarget` (256 MB, 512 MB, 1 GB).
+
+Setup: `RenderProfile.sweepDetail` (Mac: a temporary test; iPhone: Spike app `-detailSweep`).
+GPU render into a reused texture, middle of five, Contrast nudged each pass. Texture /
+Clarity / Sharpening 0.6 alone; all three at 0.3.
+
+Mac (M2 Max), 3600 px:
+
+| Case | today | hold | 1 GB | 1 GB + hold | 1 GB + hold + step4 |
+|---|---|---|---|---|---|
+| Sharpening | 17.7 | 6.4 | 9.5 | 5.7 | 5.3 |
+| Texture | 19.3 | 10.8 | 17.7 | 12.9 | 7.9 |
+| Clarity | 18.8 | 16.1 | 18.7 | 14.0 | 8.5 |
+| all three | 41.5 | 37.4 | 32.5 | 26.0 | 19.4 |
+
+(A first run of the same sweep, with an undocumented memory option in place of `.memoryTarget`,
+read today's Texture 25.0, Clarity 27.8, all three 43.5 ms: run-to-run spread is several ms.)
+
+iPhone 16, 3600 px (ms):
+
+| Case | today | hold | hold + step4 | 256 MB + hold + step4 | 512 MB + … | 1 GB + … |
+|---|---|---|---|---|---|---|
+| Standard | 7.3 | 8.5 | 10.9 | 18.9 | 18.2 | 11.3 |
+| Sharpening | 38.3 | 17.0 | 17.9 | 21.9 | 32.8 | 26.1 |
+| Texture | 89.2 | 99.4 | 24.2 | 24.2 | 25.5 | 25.8 |
+| Clarity | 85.7 | 83.0 | 21.2 | 22.4 | 23.3 | 35.9 |
+| all three | 172.7 | 155.6 | 62.2 | 63.6 | 69.5 | 67.6 |
+
+iPhone 16, 1500 px (ms): every case 2–17 ms under every option, with no consistent order
+(e.g. all three: today 10.7, hold 5.6, hold + step4 11.7).
+
+### Difference from today's picture (step4, Mac, 8-bit Display P3 levels)
+
+| Case | 1500 px: mean / 99.9 % / max | 3600 px: mean / 99.9 % / max |
+|---|---|---|
+| Texture +0.6 | 0 / 0 / 0 | 0.29 / 2 / 6 |
+| Texture −0.6 | 0 / 0 / 1 | 0.18 / 1 / 5 |
+| Clarity +0.6 | 0.16 / 1 / 3 | 0.25 / 2 / 5 |
+
+hold alone: at most 1 level from today. 100% crops at 3600 px with Texture or Clarity +0.8
+(today beside hold + step4) showed no difference visible to the eye in the spike author's
+look; not yet judged by the owner.
+
+Tests: with hold and step4 both on, the suite passed except one exact-equality check of a
+no-op (`testMaskDetailAddsToTheWholeFrames`), which differed by 0.0004 (half-float
+rounding of the held picture); it now compares within 0.001.

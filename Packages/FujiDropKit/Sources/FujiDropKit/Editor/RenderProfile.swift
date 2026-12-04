@@ -118,6 +118,72 @@ public enum RenderProfile {
         }
     }
 
+    /// Texture, Clarity and Sharpening under each option (`DetailTuning.holdPicture`, `.guidedStep`,
+    /// the context's `memoryTarget`), GPU render time only, middle of five. Restores the tuning.
+    public static func sweepDetail(raw: URL, longEdges: [Double] = [1500, 3600], log: (String) -> Void) throws {
+        guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { return log("No Metal device") }
+        let source = try EditRenderer.Source(url: raw)
+        var base = EditSettings.unedited(source)
+        if base.needsBaseExposure { base.baseExposure = source.filmBaseExposure; base.needsBaseExposure = false }
+        let (savedHold, savedStep) = (DetailTuning.holdPicture, DetailTuning.guidedStep)
+        defer { (DetailTuning.holdPicture, DetailTuning.guidedStep) = (savedHold, savedStep) }
+        func context(_ target: Int?) -> CIContext {
+            var options: [CIContextOption: Any] = [.cacheIntermediates: false, .workingFormat: CIFormat.RGBAh]
+            if let target { options[.memoryTarget] = target }
+            return CIContext(mtlDevice: device, options: options)
+        }
+        let plain = context(nil), mb256 = context(256_000_000), mb512 = context(512_000_000), gb = context(1_000_000_000)
+        let options: [(String, CIContext, Double?, Bool)] = [
+            ("today", plain, nil, false), ("hold", plain, nil, true), ("hold+step4", plain, 4, true),
+            ("256MB+hold+step4", mb256, 4, true), ("512MB+hold+step4", mb512, 4, true), ("1GB+hold+step4", gb, 4, true),
+        ]
+        let cases: [(String, (inout EditSettings) -> Void)] = [
+            ("Standard", { _ in }), ("Sharpening", { $0.sharpening = 0.6 }), ("Texture", { $0.texture = 0.6 }),
+            ("Clarity", { $0.clarity = 0.6 }), ("Tex+Cla+Sharp", { $0.texture = 0.3; $0.clarity = 0.3; $0.sharpening = 0.3 }),
+        ]
+        let long = max(source.size.width, source.size.height)
+        for edge in longEdges where edge <= long + 1 {
+            let d = try EditRenderer.decode(source, settings: base, scale: source.scale(forLongEdge: edge))
+            guard let cg = EditRenderer.context.createCGImage(d, from: d.extent, format: .RGBAh, colorSpace: EditRenderer.linearSRGB)
+            else { continue }
+            let held = CIImage(cgImage: cg)
+            let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: Int(held.extent.width),
+                                                                height: Int(held.extent.height), mipmapped: false)
+            desc.usage = [.renderTarget, .shaderWrite]
+            desc.storageMode = .private
+            guard let texture = device.makeTexture(descriptor: desc) else { continue }
+            log(String(format: "— %d px —", Int(edge)))
+            for (name, change) in cases {
+                var s = base
+                change(&s)
+                var line = name
+                for (label, ctx, step, hold) in options {
+                    (DetailTuning.guidedStep, DetailTuning.holdPicture) = (step, hold)
+                    var nudge = 0.0
+                    func once() throws -> Double {
+                        nudge += 0.001
+                        var v = s
+                        v.contrast += nudge
+                        let image = EditRenderer.finish(held, settings: v, noiseISO: source.noiseISO)
+                        let t0 = Date()
+                        guard let buffer = queue.makeCommandBuffer() else { return .nan }
+                        let destination = CIRenderDestination(mtlTexture: texture, commandBuffer: buffer)
+                        destination.colorSpace = EditRenderer.displayP3
+                        try ctx.startTask(toRender: image, to: destination)
+                        buffer.commit()
+                        buffer.waitUntilCompleted()
+                        return Date().timeIntervalSince(t0) * 1000
+                    }
+                    _ = try once()
+                    _ = try once()
+                    let times = try (0..<5).map { _ in try once() }.sorted()
+                    line += String(format: " | %@ %.1f", label, times[2])
+                }
+                log(line)
+            }
+        }
+    }
+
     /// The fastest of three timed runs, after one to warm up.
     private static func best(_ work: () throws -> Void) rethrows -> Double {
         try work()
