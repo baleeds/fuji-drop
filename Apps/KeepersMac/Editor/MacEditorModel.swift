@@ -20,10 +20,26 @@ final class MacEditorModel: ObservableObject {
         case failed(String)
     }
 
-    /// The panel's sections. `crop` open shows the whole picture with the crop frame over it.
-    enum Section: String, CaseIterable, Identifiable {
-        case look = "Look", light = "Light", whiteBalance = "White Balance", color = "Colour",
-             detail = "Detail", masks = "Faces & Masks", crop = "Crop & Straighten"
+    /// The panel's tabs: the iPhone's tools, in its order.
+    enum Tool: String, CaseIterable, Identifiable {
+        case stock = "Stock", light = "Light", color = "Color", masks = "Masks", detail = "Detail", crop = "Crop"
+        var id: String { rawValue }
+
+        var systemImage: String {
+            switch self {
+            case .stock: return "film"
+            case .light: return "sun.max"
+            case .color: return "paintpalette"
+            case .masks: return "circle.dashed.inset.filled"
+            case .detail: return "triangle.lefthalf.filled"
+            case .crop: return "crop.rotate"
+            }
+        }
+    }
+
+    /// The Color tool's pages, as on the iPhone.
+    enum ColorPage: String, CaseIterable, Identifiable {
+        case basic = "Basic", mixer = "Mixer", wheels = "Wheels"
         var id: String { rawValue }
     }
 
@@ -89,24 +105,29 @@ final class MacEditorModel: ObservableObject {
     let scopes = MacScopeTraces()
     @Published var showScopes = true { didSet { if showScopes != oldValue { requestRender() } } }
 
-    /// Sections open in the panel.
-    @Published var openSections: Set<Section> = [.look, .light] {
+    /// The panel's tab.
+    @Published var tool = Tool.stock {
         didSet {
-            if openSections.contains(.masks), !oldValue.contains(.masks) { findMasks() }
-            if openSections.contains(.look) { scheduleThumbnails() }
-            if !openSections.contains(.masks), showMask { showMask = false }
+            guard tool != oldValue else { return }
+            if tool == .masks { findMasks() }
+            if tool == .stock { scheduleThumbnails() }
+            if tool != .masks, showMask { showMask = false }
+            if tool != .color { pickingNeutral = false }
         }
+    }
+    @Published var colorPage = ColorPage.basic {
+        didSet { if colorPage != .basic { pickingNeutral = false } }
     }
 
     /// Crop mode (C, the toolbar's Crop, or picking an aspect): the whole picture under the crop
-    /// frame. ↵, Esc or C again shows the crop. Its section's other controls (rotate, flip,
-    /// straighten) work either way; opening the section doesn't crop.
+    /// frame. ↵, Esc or C again shows the crop. Its tab's other controls (rotate, flip,
+    /// straighten) work either way; showing the tab doesn't crop.
     @Published var cropping = false {
         didSet {
             guard cropping != oldValue else { return }
             if cropping {
                 pickingNeutral = false
-                openSections.insert(.crop)
+                tool = .crop
             }
             detail = nil
             requestRender()
@@ -231,7 +252,7 @@ final class MacEditorModel: ObservableObject {
                 watchOtherDevices(key: key)
                 phase = .ready
                 if !said.isEmpty { say(said.joined(separator: " ")) }
-                if start.needsMasks || openSections.contains(.masks) { findMasks() }
+                if start.needsMasks || tool == .masks { findMasks() }
                 requestRender()
             } catch {
                 guard generation == self.generation else { return }
@@ -455,28 +476,60 @@ final class MacEditorModel: ObservableObject {
         syncAspect()
     }
 
-    /// Whether a section's values differ from a new edit's (its dot).
-    func isAdjusted(_ section: Section) -> Bool { resetting(section, settings) != settings }
-
-    func reset(_ section: Section) {
-        settings = resetting(section, settings)
-        if section == .crop { syncAspect() }
+    /// Whether a tool's values differ from a new edit's (its tab's dot).
+    func isAdjusted(_ tool: Tool) -> Bool {
+        switch tool {
+        case .color: return ColorPage.allCases.contains { isAdjusted($0) }
+        case .masks: return MaskTarget.allCases.contains { isAdjusted($0) }
+        default: return resetting(tool, settings) != settings
+        }
     }
 
-    /// `s` with a section's values as a new edit has them. Faces & Masks: the selected mask.
-    private func resetting(_ section: Section, _ s: EditSettings) -> EditSettings {
+    /// Whether a Color page's values differ from a new edit's (its chip's dot).
+    func isAdjusted(_ page: ColorPage) -> Bool { resetting(page, settings) != settings }
+
+    /// Whether the tool's Reset would change anything (Masks: the selected mask; Color: the page).
+    var canReset: Bool { resetting(tool, settings) != settings }
+
+    /// What the Reset button names: the selected mask, the Color page shown, or the tool.
+    var resetName: String {
+        switch tool {
+        case .masks: return maskTarget.rawValue
+        case .color: return colorPage.rawValue
+        default: return tool.rawValue
+        }
+    }
+
+    /// The tab's Reset: its values back to a new edit's; Masks, the selected mask's only; Color,
+    /// the page shown.
+    func resetTool() {
+        settings = resetting(tool, settings)
+        if tool == .crop { syncAspect() }
+    }
+
+    private func resetting(_ page: ColorPage, _ s: EditSettings) -> EditSettings {
         var s = s
-        switch section {
-        case .look:
+        switch page {
+        case .basic:
+            let (mixer, grading) = (s.colorMixer, s.colorGrading)
+            s.copy(.color, from: fresh)
+            (s.colorMixer, s.colorGrading) = (mixer, grading)
+        case .mixer: s.colorMixer = fresh.colorMixer
+        case .wheels: s.colorGrading = fresh.colorGrading
+        }
+        return s
+    }
+
+    /// `s` with what the tool's Reset covers as a new edit has it.
+    private func resetting(_ tool: Tool, _ s: EditSettings) -> EditSettings {
+        var s = s
+        switch tool {
+        case .stock:
             s.copy(.stock, from: fresh)
         case .light:
             s.copy(.light, from: fresh)
-        case .whiteBalance:
-            (s.temperature, s.tint) = (fresh.temperature, fresh.tint)
         case .color:
-            let (t, tint) = (s.temperature, s.tint)
-            s.copy(.color, from: fresh)
-            (s.temperature, s.tint) = (t, tint)
+            return resetting(colorPage, s)
         case .detail:
             s.copy(.detail, from: fresh)
         case .masks:
@@ -615,10 +668,10 @@ final class MacEditorModel: ObservableObject {
     private var thumbnailsFor: EditSettings?
     private var thumbnailTask: Task<Void, Never>?
 
-    /// The Look section's pictures: this photo through each stock, small, with the edit's other
-    /// settings. Made while the section is open and the sliders are still.
+    /// The Stock tab's pictures: this photo through each stock, small, with the edit's other
+    /// settings. Made while the tab is shown and the sliders are still.
     private func scheduleThumbnails() {
-        guard openSections.contains(.look), !dragging, phase == .ready, let engine else { return }
+        guard tool == .stock, !dragging, phase == .ready, let engine else { return }
         var shared = settings
         (shared.stock, shared.look) = (StockLibrary.standardID, nil)
         let key = shared
@@ -723,7 +776,7 @@ final class MacEditorModel: ObservableObject {
         return task
     }
 
-    private var overlay: MaskTarget? { showMask && openSections.contains(.masks) ? maskTarget : nil }
+    private var overlay: MaskTarget? { showMask && tool == .masks ? maskTarget : nil }
 
     private func overlayChanged() {
         requestRender()

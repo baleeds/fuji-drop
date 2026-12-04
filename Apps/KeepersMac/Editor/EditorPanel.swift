@@ -1,28 +1,34 @@
 import FujiDropKit
 import SwiftUI
 
-/// The editor's right-hand panel (docs/DESKTOP-PLAN.md › Editing): the scopes, Auto, then a
-/// section for each part of the edit, each with a dot when it's changed from a new edit and its
-/// own Reset. The same settings and ranges as the iPhone's tools.
+/// The editor's right-hand panel (docs/DESKTOP-PLAN.md › Editing): the scopes and Auto, then the
+/// iPhone's tools as tabs (one click to switch, each with a dot when it's changed from a new
+/// edit), and the tab's controls laid out as on the iPhone: its picker, the sliders in groups
+/// under small headers, then its Reset.
 struct EditorPanel: View {
     @ObservedObject var model: MacEditorModel
 
     var body: some View {
-        ScrollView {
+        VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 if model.showScopes {
                     ScopesRow(model: model, traces: model.scopes)
                 }
                 AutoRow(model: model)
-                Divider()
-                ForEach(MacEditorModel.Section.allCases) { section in
-                    EditorSection(model: model, section: section)
-                }
+                ToolTabs(model: model)
             }
-            .padding(14)
-            .disabled(model.phase != .ready)
+            .padding(.horizontal, 14)
+            .padding(.top, 14)
+            .padding(.bottom, 8)
+            Divider()
+            ScrollView {
+                ToolPanel(model: model)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+            }
+            .scrollIndicators(.automatic)
         }
-        .scrollIndicators(.automatic)
+        .disabled(model.phase != .ready)
         .background(.background.secondary)
     }
 }
@@ -126,67 +132,67 @@ private struct AutoDetails: View {
     }
 }
 
-/// One section: a header (open/close, dot when changed, Reset) and its controls.
-private struct EditorSection: View {
-    @ObservedObject var model: MacEditorModel
-    let section: MacEditorModel.Section
 
-    private var isOpen: Binding<Bool> {
-        Binding(get: { model.openSections.contains(section) },
-                set: { if $0 { model.openSections.insert(section) } else { model.openSections.remove(section) } })
-    }
+/// The tools, one tab each (⌘1–⌘6): an icon over its name, green when chosen, a dot when the
+/// tool's values differ from a new edit's.
+private struct ToolTabs: View {
+    @ObservedObject var model: MacEditorModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .rotationEffect(.degrees(isOpen.wrappedValue ? 90 : 0))
-                    .foregroundStyle(.secondary)
-                Text(section.rawValue).font(.headline)
-                if model.isAdjusted(section) {
-                    Circle().fill(Color.keepers).frame(width: 6, height: 6)
-                }
-                Spacer()
-                if section == .crop {
-                    Button(model.cropping ? "Done" : "Crop") { model.cropping.toggle() }
-                        .buttonStyle(.borderless)
-                        .font(.caption)
-                        .help(model.cropping ? "Show the crop (↵)" : "Show the whole picture with the crop frame (C)")
-                }
-                if isOpen.wrappedValue, model.isAdjusted(section) {
-                    Button("Reset") { model.reset(section) }
-                        .buttonStyle(.borderless)
-                        .font(.caption)
-                        .help(section == .masks ? "Reset the selected mask" : "Reset \(section.rawValue)")
-                }
-            }
-            .contentShape(Rectangle())
-            .onTapGesture { withAnimation(.snappy(duration: 0.2)) { isOpen.wrappedValue.toggle() } }
-            if isOpen.wrappedValue {
-                VStack(alignment: .leading, spacing: 8) {
-                    switch section {
-                    case .look: LookControls(model: model)
-                    case .light: LightControls(model: model)
-                    case .whiteBalance: WhiteBalanceControls(model: model)
-                    case .color: ColourControls(model: model)
-                    case .detail: DetailControls(model: model)
-                    case .masks: MaskControls(model: model)
-                    case .crop: CropControls(model: model)
+        HStack(spacing: 2) {
+            ForEach(Array(MacEditorModel.Tool.allCases.enumerated()), id: \.element) { index, tool in
+                let selected = model.tool == tool
+                Button { model.tool = tool } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: tool.systemImage)
+                            .font(.system(size: 15))
+                            .frame(height: 18)
+                        Text(tool.rawValue).font(.caption)
                     }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    .foregroundStyle(selected ? Color.keepers : .secondary)
+                    .background(selected ? Color.keepers.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 7))
+                    .overlay(alignment: .topTrailing) {
+                        if model.isAdjusted(tool) {
+                            Circle().fill(Color.keepers).frame(width: 5, height: 5).padding(5)
+                        }
+                    }
+                    .contentShape(Rectangle())
                 }
-                .padding(.leading, 4)
-                .padding(.bottom, 6)
+                .buttonStyle(.plain)
+                .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
+                .help("\(tool.rawValue) (⌘\(index + 1))")
             }
-            Divider()
         }
     }
 }
 
-// MARK: - Controls
+/// The tab's controls, then its Reset (Masks: the selected mask's; Color: the page shown).
+private struct ToolPanel: View {
+    @ObservedObject var model: MacEditorModel
 
-/// A labelled slider; −1…1 shown as −100…100 unless a format or `display` is given.
-/// Double-click the label to reset it. A drag is one undo step.
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            switch model.tool {
+            case .stock: StockControls(model: model)
+            case .light: LightControls(model: model)
+            case .color: ColorControls(model: model)
+            case .masks: MaskControls(model: model)
+            case .detail: DetailControls(model: model)
+            case .crop: CropControls(model: model)
+            }
+            // Not while the masks are being found: there's nothing to reset yet.
+            if !(model.tool == .masks && model.masks.isFinding) {
+                Button("Reset \(model.resetName)") { model.resetTool() }
+                    .disabled(!model.canReset)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 14)
+            }
+        }
+    }
+}
+
 struct EditSlider: View {
     let title: String
     @Binding var value: Double
@@ -239,15 +245,45 @@ struct EditSlider: View {
     }
 }
 
-private struct SubHeader: View {
+
+/// A group title in a tool's controls, as on the iPhone: small caps-style, dimmer and spaced
+/// well above the sliders so it doesn't read as another slider's label. `first` for a tool with
+/// no picker, which starts with one.
+private struct SectionHeader: View {
     let title: String
-    init(_ title: String) { self.title = title }
+    let first: Bool
+    init(_ title: String, first: Bool = false) { (self.title, self.first) = (title, first) }
+
     var body: some View {
         Text(title.uppercased())
-            .font(.caption2.weight(.semibold))
-            .tracking(0.6)
+            .font(.caption.weight(.semibold))
+            .tracking(0.8)
             .foregroundStyle(.secondary)
-            .padding(.top, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, first ? 4 : 14)
+    }
+}
+
+/// A row of chips (Pick Grey and As Shot; Rotate and Flip; Basic, Mixer and Wheels), green when
+/// selected.
+private struct Chip: View {
+    let title: String
+    var systemImage: String?
+    var selected = false
+    var dot = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                if let systemImage { Image(systemName: systemImage) }
+                Text(title).lineLimit(1)
+                if dot { Circle().fill(Color.keepers).frame(width: 5, height: 5) }
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.bordered)
+        .tint(selected ? Color.keepers : .gray)
     }
 }
 
@@ -259,7 +295,12 @@ private struct Note: View {
     }
 }
 
-private struct LookControls: View {
+
+// MARK: - Tools
+
+/// Stock: the stocks and imported LUTs as pictures of this photo, the pick's caption and
+/// Intensity, then the stock's effects.
+private struct StockControls: View {
     @ObservedObject var model: MacEditorModel
 
     private let columns = [GridItem(.adaptive(minimum: 78), spacing: 8)]
@@ -290,14 +331,15 @@ private struct LookControls: View {
                        range: 0...1, defaultValue: path == \EditSettings.stockAmount ? StockLibrary.defaultAmount : 1,
                        model: model, display: { "\(Int(($0 * 100).rounded()))%" })
         }
-        SubHeader("Optics")
+        SectionHeader("Optics")
         EditSlider("Halation", value: $model.settings.halation, range: 0...1, model: model)
         EditSlider("Vignette", value: $model.settings.vignette, model: model)
-        SubHeader("Grain")
+        SectionHeader("Grain")
         EditSlider("Amount", value: $model.settings.grain, range: 0...1, model: model)
         EditSlider("Size", value: $model.settings.grainSize, range: 0...1, defaultValue: EditSettings.defaultGrainSize, model: model,
                    display: { $0 < 0.34 ? "Fine" : $0 < 0.67 ? "Medium" : "Coarse" })
             .disabled(model.settings.grain <= 0.001)
+        Note("Click the photo to see grain and halation at 100 %: like film, they mostly disappear when the whole picture is small.")
     }
 
     private func caption(_ choice: StockChoice) -> String {
@@ -335,15 +377,43 @@ private struct LightControls: View {
     @ObservedObject var model: MacEditorModel
 
     var body: some View {
+        SectionHeader("Exposure", first: true)
         EditSlider("Exposure", value: $model.settings.exposure, range: -3...3, format: "%+.2f EV", model: model)
         EditSlider("Contrast", value: $model.settings.contrast, model: model)
-        SubHeader("Tones")
+        SectionHeader("Tones")
         EditSlider("Highlights", value: $model.settings.highlights, model: model)
         EditSlider("Shadows", value: $model.settings.shadows, model: model)
         EditSlider("Whites", value: $model.settings.whites, model: model)
         EditSlider("Blacks", value: $model.settings.blacks, model: model)
-        SubHeader("Haze")
+        SectionHeader("Haze")
         EditSlider("Dehaze", value: $model.settings.dehaze, model: model)
+    }
+}
+
+/// Color: a chip for each page (a dot on pages with edits), then the page: white balance,
+/// Vibrance and Saturation; the colour mixer; the colour wheels.
+private struct ColorControls: View {
+    @ObservedObject var model: MacEditorModel
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(MacEditorModel.ColorPage.allCases) { page in
+                Chip(title: page.rawValue, selected: model.colorPage == page, dot: model.isAdjusted(page)) {
+                    model.colorPage = page
+                }
+            }
+        }
+        switch model.colorPage {
+        case .basic:
+            WhiteBalanceControls(model: model)
+            SectionHeader("Saturation")
+            EditSlider("Vibrance", value: $model.settings.vibrance, model: model)
+            EditSlider("Saturation", value: $model.settings.saturation, model: model)
+        case .mixer:
+            MixerControls(model: model)
+        case .wheels:
+            WheelControls(model: model)
+        }
     }
 }
 
@@ -353,11 +423,12 @@ private struct WhiteBalanceControls: View {
 
     var body: some View {
         if let source = model.source {
-            HStack {
-                Toggle(isOn: $model.pickingNeutral) { Label("Pick Grey", systemImage: "eyedropper") }
-                    .toggleStyle(.button)
+            SectionHeader("White Balance")
+            HStack(spacing: 6) {
+                Chip(title: model.pickingNeutral ? "Click something grey" : "Pick Grey", systemImage: "eyedropper",
+                     selected: model.pickingNeutral) { model.pickingNeutral.toggle() }
                     .help("Then click something light grey or white in the photo")
-                Button("As Shot") {
+                Chip(title: "As Shot") {
                     model.settings.temperature = nil
                     model.settings.tint = nil
                 }
@@ -375,20 +446,19 @@ private struct WhiteBalanceControls: View {
     }
 }
 
-private struct ColourControls: View {
+/// The colour mixer: a swatch for each of the eight colours (a dot on those changed), and the
+/// selected one's Hue, Saturation and Luminance under its name.
+private struct MixerControls: View {
     @ObservedObject var model: MacEditorModel
 
     var body: some View {
-        EditSlider("Vibrance", value: $model.settings.vibrance, model: model)
-        EditSlider("Saturation", value: $model.settings.saturation, model: model)
-        SubHeader("Mixer")
         let selected = model.mixerColor
         HStack(spacing: 0) {
             ForEach(MixerColor.allCases) { color in
                 Button { model.mixerColor = color } label: {
                     Circle()
                         .fill(Color(hue: color.hue / 360, saturation: 0.8, brightness: 0.9))
-                        .frame(width: 20, height: 20)
+                        .frame(width: 22, height: 22)
                         .padding(3)
                         .overlay { if selected == color { Circle().strokeBorder(Color.primary, lineWidth: 2) } }
                         .overlay(alignment: .topTrailing) {
@@ -403,26 +473,215 @@ private struct ColourControls: View {
                 .help(color.name)
             }
         }
-        EditSlider("\(selected.name) Hue", value: $model.settings.colorMixer[selected].hue, model: model, display: { v in
+        .padding(.vertical, 4)
+        SectionHeader(selected.name)
+        EditSlider("Hue", value: $model.settings.colorMixer[selected].hue, model: model, display: { v in
             let n = Int((v * 100).rounded())
             return n == 0 ? "0" : String(format: "%+d %@", n, (v < 0 ? selected.previous : selected.next).name.lowercased())
         })
-        EditSlider("\(selected.name) Saturation", value: $model.settings.colorMixer[selected].saturation, model: model)
-        EditSlider("\(selected.name) Luminance", value: $model.settings.colorMixer[selected].luminance, model: model)
-        SubHeader("Wheels")
+        EditSlider("Saturation", value: $model.settings.colorMixer[selected].saturation, model: model)
+        EditSlider("Luminance", value: $model.settings.colorMixer[selected].luminance, model: model)
+    }
+}
+
+/// The colour wheels: Shadows, Midtones and Highlights side by side, then each range's
+/// Luminance, and Balance.
+private struct WheelControls: View {
+    @ObservedObject var model: MacEditorModel
+
+    var body: some View {
         HStack(alignment: .top, spacing: 10) {
             ForEach(ColorGrading.Range.allCases) { range in
                 ColourWheel(title: range.name, wheel: $model.settings.colorGrading[range], model: model)
                     .frame(maxWidth: .infinity)
             }
         }
+        .padding(.top, 6)
+        SectionHeader("Luminance")
         ForEach(ColorGrading.Range.allCases) { range in
-            EditSlider("\(range.name) Luminance", value: $model.settings.colorGrading[range].luminance, model: model)
+            EditSlider(range.name, value: $model.settings.colorGrading[range].luminance, model: model)
         }
         EditSlider("Balance", value: $model.settings.colorGrading.balance, model: model, display: { v in
             let n = Int((v * 100).rounded())
             return n == 0 ? "0" : String(format: "%+d", n)
         })
+        Note("Drag on a wheel to set its tint; the middle clears it, as does a double-click. Balance moves where shadows end and highlights begin.")
+    }
+}
+
+/// Detail: Texture, Clarity and Sharpening on the whole frame (each mask has its own), then
+/// noise reduction and RAW sharpening (RAFs, starting from values tuned for the ISO).
+private struct DetailControls: View {
+    @ObservedObject var model: MacEditorModel
+
+    var body: some View {
+        SectionHeader("Structure", first: true)
+        EditSlider("Texture", value: $model.settings.texture, model: model)
+        EditSlider("Clarity", value: $model.settings.clarity, model: model)
+        EditSlider("Sharpening", value: $model.settings.sharpening, model: model)
+        SectionHeader("Noise")
+        if let tuned = model.source?.tunedNoise {
+            slider("Noise Reduction", \.luminance, tuned)
+            slider("Color Noise", \.color, tuned)
+            slider("RAW Sharpening", \.sharpness, tuned)
+            Note("Starts tuned for \(model.source?.iso.map { "ISO \(Int($0))" } ?? "this ISO"). Texture and Sharpening hold back on noisy frames. Click the photo to judge at 100 %.")
+        } else {
+            Note("This RAW is a DNG: there's no noise reduction or RAW sharpening for it.")
+        }
+    }
+
+    private func slider(_ title: String, _ path: WritableKeyPath<EditSettings.Noise, Double>, _ tuned: EditSettings.Noise) -> some View {
+        EditSlider(title, value: Binding(
+            get: { (model.settings.noise ?? tuned)[keyPath: path] },
+            set: {
+                var n = model.settings.noise ?? tuned
+                n[keyPath: path] = $0
+                model.settings.noise = n
+            }), range: 0...1, defaultValue: tuned[keyPath: path], model: model)
+    }
+}
+
+/// Masks: a chip for each mask found in the photo (a dot on those adjusted), what the selected
+/// one covers with Show Mask beside it, then its sliders in groups, and for People, Face.
+private struct MaskControls: View {
+    @ObservedObject var model: MacEditorModel
+
+    var body: some View {
+        let targets = model.availableTargets
+        if !targets.isEmpty {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 6)], alignment: .leading, spacing: 6) {
+                ForEach(targets) { target in
+                    Chip(title: target.rawValue, systemImage: target.systemImage, selected: model.maskTarget == target,
+                         dot: model.isAdjusted(target)) { model.maskTarget = target }
+                }
+            }
+        }
+        HStack(spacing: 8) {
+            if model.masks.isFinding { ProgressView().controlSize(.mini) }
+            Text(status).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            Spacer(minLength: 4)
+            if targets.contains(model.maskTarget), model.isAvailable(model.maskTarget) {
+                Button(model.showMask ? "Hide Mask" : "Show Mask", systemImage: model.showMask ? "eye.slash" : "eye") {
+                    model.showMask.toggle()
+                }
+                .buttonStyle(.borderless)
+                .font(.caption)
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+        if targets.contains(model.maskTarget) {
+            ForEach(model.maskTarget.regions, id: \.self) { region in
+                MaskSliders(model: model, region: region)
+                    .disabled(!(model.masks.masks?.has(region) ?? false))
+            }
+            if model.maskTarget == .people, model.hasFaces || model.settings.usesFaces {
+                SectionHeader("Face")
+                let whole = { (v: Double) in "\(Int((v * 100).rounded()))" }
+                EditSlider("Smooth Skin", value: $model.settings.faceSkin, range: 0...1, model: model, display: whole)
+                EditSlider("Eyes", value: $model.settings.faceEyes, range: 0...1, model: model, display: whole)
+                EditSlider("Teeth", value: $model.settings.faceTeeth, range: 0...1, model: model, display: whole)
+                EditSlider("Lips", value: $model.settings.faceLips, range: 0...1, model: model, display: whole)
+                EditSlider("Hair", value: $model.settings.faceHair, range: 0...1, model: model, display: whole)
+            }
+        }
+    }
+
+    private var status: String {
+        let target = model.maskTarget
+        switch model.masks {
+        case .unknown, .finding: return "Finding masks…"
+        case .failed: return "Couldn't find masks"
+        case .found(let masks):
+            let sceneOnly = target.regions.allSatisfy { $0.sceneGroup != nil }
+            if masks.sceneError != nil && sceneOnly { return "Sky, greenery and other scene masks failed on this photo" }
+            guard model.availableTargets.contains(target) else { return "No masks found in this photo" }
+            guard model.isAvailable(target) else { return "Not in this photo" }
+            if target == .people {
+                var parts: [String] = []
+                if masks.people != nil {
+                    parts.append("\(percent(masks.coverage(.person))) of photo")
+                    parts.append("skin \(percent(masks.coverage(.skin)))")
+                }
+                if let n = masks.faces?.faces.count, n > 0 { parts.append("\(n) face\(n == 1 ? "" : "s")") }
+                return parts.joined(separator: " · ")
+            }
+            return "\(percent(masks.coverage(target.regions[0]))) of photo"
+        }
+    }
+
+    private func percent(_ v: Double?) -> String {
+        let v = v ?? 0
+        return v < 0.01 ? "<1%" : "\(Int((v * 100).rounded()))%"
+    }
+}
+
+/// One region's sliders, as on the iPhone: its light (Exposure, Contrast, Dehaze), its colour
+/// (Warmth, Saturation, Hue; Skin Tone for skin), then its detail (Texture, Clarity, Sharpening).
+private struct MaskSliders: View {
+    @ObservedObject var model: MacEditorModel
+    let region: MaskRegion
+
+    private static let light: [MaskSlider] = [.exposure, .contrast, .dehaze]
+    private static let detail: [MaskSlider] = [.texture, .clarity, .sharpening]
+
+    var body: some View {
+        let light = region.sliders.filter(Self.light.contains)
+        let detail = Self.detail.filter(region.sliders.contains)
+        let colour = region.sliders.filter { !Self.light.contains($0) && !Self.detail.contains($0) }
+        if !light.isEmpty {
+            SectionHeader("Light")
+            ForEach(light, id: \.self, content: slider)
+        }
+        if !colour.isEmpty {
+            SectionHeader(region == .skin ? "Skin Tone" : "Color")
+            ForEach(colour, id: \.self, content: slider)
+        }
+        if !detail.isEmpty {
+            SectionHeader("Detail")
+            ForEach(detail, id: \.self, content: slider)
+        }
+    }
+
+    @ViewBuilder private func slider(_ kind: MaskSlider) -> some View {
+        let value = Binding(get: { model.settings[region][keyPath: kind.keyPath] },
+                            set: { model.settings[region][keyPath: kind.keyPath] = $0 })
+        switch kind {
+        case .exposure: EditSlider("Exposure", value: value, range: -2...2, format: "%+.2f EV", model: model)
+        case .hue:
+            EditSlider("Hue", value: value, model: model,
+                       display: { v in v == 0 ? "0" : String(format: "%+.0f %@", v * 100, v < 0 ? "red" : "yellow") })
+        default: EditSlider(kind.rawValue.capitalized, value: value, model: model)
+        }
+    }
+}
+
+/// Crop: the crop frame on or off, the aspects, then Rotation (Rotate, Flip, Straighten).
+private struct CropControls: View {
+    @ObservedObject var model: MacEditorModel
+
+    var body: some View {
+        Button(model.cropping ? "Done" : "Show Crop Frame") { model.cropping.toggle() }
+            .buttonStyle(.borderedProminent)
+            .tint(model.cropping ? Color.keepers : .gray)
+            .frame(maxWidth: .infinity)
+            .help(model.cropping ? "Show the crop (↵)" : "Show the whole picture with the crop frame (C)")
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 64), spacing: 6)], alignment: .leading, spacing: 6) {
+            ForEach(CropAspect.allCases) { aspect in
+                Chip(title: aspect.label, selected: model.aspect == aspect) { model.setAspect(aspect) }
+            }
+            if model.aspect.ratio != nil, model.aspect != .square {
+                Chip(title: "Swap", systemImage: "rectangle.portrait.rotate") { model.swapCropOrientation() }
+                    .help("Portrait or landscape")
+            }
+        }
+        SectionHeader("Rotation")
+        HStack(spacing: 6) {
+            Chip(title: "Rotate", systemImage: "rotate.left") { model.rotateLeft() }
+            Chip(title: "Flip", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") { model.mirror() }
+        }
+        EditSlider("Straighten", value: $model.settings.shownStraighten, range: -15...15, format: "%+.1f°", model: model)
+        Note(model.cropping ? "Drag the frame's corners or inside it. ↵ or Done shows the crop." : "C or Show Crop Frame shows the whole picture with the crop frame.")
     }
 }
 
@@ -485,150 +744,3 @@ private struct ColourWheel: View {
     }
 }
 
-private struct DetailControls: View {
-    @ObservedObject var model: MacEditorModel
-
-    var body: some View {
-        EditSlider("Texture", value: $model.settings.texture, model: model)
-        EditSlider("Clarity", value: $model.settings.clarity, model: model)
-        EditSlider("Sharpening", value: $model.settings.sharpening, model: model)
-        SubHeader("Noise")
-        if let tuned = model.source?.tunedNoise {
-            slider("Noise Reduction", \.luminance, tuned)
-            slider("Color Noise", \.color, tuned)
-            slider("RAW Sharpening", \.sharpness, tuned)
-            Note("Starts tuned for \(model.source?.iso.map { "ISO \(Int($0))" } ?? "this ISO"). Click the photo to see it at 100 %.")
-        } else {
-            Note("This RAW is a DNG: there's no noise reduction or RAW sharpening for it.")
-        }
-    }
-
-    private func slider(_ title: String, _ path: WritableKeyPath<EditSettings.Noise, Double>, _ tuned: EditSettings.Noise) -> some View {
-        EditSlider(title, value: Binding(
-            get: { (model.settings.noise ?? tuned)[keyPath: path] },
-            set: {
-                var n = model.settings.noise ?? tuned
-                n[keyPath: path] = $0
-                model.settings.noise = n
-            }), range: 0...1, defaultValue: tuned[keyPath: path], model: model)
-    }
-}
-
-private struct MaskControls: View {
-    @ObservedObject var model: MacEditorModel
-
-    var body: some View {
-        let targets = model.availableTargets
-        if !targets.isEmpty {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 6)], alignment: .leading, spacing: 6) {
-                ForEach(targets) { target in
-                    Button { model.maskTarget = target } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: target.systemImage)
-                            Text(target.rawValue).lineLimit(1)
-                            if model.isAdjusted(target) { Circle().fill(Color.keepers).frame(width: 5, height: 5) }
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(model.maskTarget == target ? Color.keepers : .gray)
-                }
-            }
-        }
-        HStack {
-            if model.masks.isFinding { ProgressView().controlSize(.mini) }
-            Text(status).font(.caption).foregroundStyle(.secondary)
-            Spacer()
-            if targets.contains(model.maskTarget), model.isAvailable(model.maskTarget) {
-                Toggle("Show Mask", isOn: $model.showMask).toggleStyle(.button).controlSize(.small)
-            }
-        }
-        if targets.contains(model.maskTarget) {
-            ForEach(model.maskTarget.regions, id: \.self) { region in
-                MaskSliders(model: model, region: region)
-                    .disabled(!(model.masks.masks?.has(region) ?? false))
-            }
-            if model.maskTarget == .people, model.hasFaces || model.settings.usesFaces {
-                SubHeader("Face")
-                let whole = { (v: Double) in "\(Int((v * 100).rounded()))" }
-                EditSlider("Smooth Skin", value: $model.settings.faceSkin, range: 0...1, model: model, display: whole)
-                EditSlider("Eyes", value: $model.settings.faceEyes, range: 0...1, model: model, display: whole)
-                EditSlider("Teeth", value: $model.settings.faceTeeth, range: 0...1, model: model, display: whole)
-                EditSlider("Lips", value: $model.settings.faceLips, range: 0...1, model: model, display: whole)
-                EditSlider("Hair", value: $model.settings.faceHair, range: 0...1, model: model, display: whole)
-            }
-        }
-    }
-
-    private var status: String {
-        let target = model.maskTarget
-        switch model.masks {
-        case .unknown, .finding: return "Finding masks…"
-        case .failed: return "Couldn't find masks"
-        case .found(let masks):
-            let sceneOnly = target.regions.allSatisfy { $0.sceneGroup != nil }
-            if masks.sceneError != nil && sceneOnly { return "Sky, greenery and other scene masks failed on this photo" }
-            guard model.availableTargets.contains(target) else { return "No masks found in this photo" }
-            guard model.isAvailable(target) else { return "Not in this photo" }
-            if target == .people {
-                var parts: [String] = []
-                if masks.people != nil {
-                    parts.append("\(percent(masks.coverage(.person))) of photo")
-                    parts.append("skin \(percent(masks.coverage(.skin)))")
-                }
-                if let n = masks.faces?.faces.count, n > 0 { parts.append("\(n) face\(n == 1 ? "" : "s")") }
-                return parts.joined(separator: " · ")
-            }
-            return "\(percent(masks.coverage(target.regions[0]))) of photo"
-        }
-    }
-
-    private func percent(_ v: Double?) -> String {
-        let v = v ?? 0
-        return v < 0.01 ? "<1%" : "\(Int((v * 100).rounded()))%"
-    }
-}
-
-private struct MaskSliders: View {
-    @ObservedObject var model: MacEditorModel
-    let region: MaskRegion
-
-    var body: some View {
-        ForEach(region.sliders, id: \.self) { kind in
-            let value = Binding(get: { model.settings[region][keyPath: kind.keyPath] },
-                                set: { model.settings[region][keyPath: kind.keyPath] = $0 })
-            switch kind {
-            case .exposure: EditSlider("Exposure", value: value, range: -2...2, format: "%+.2f EV", model: model)
-            case .hue:
-                EditSlider("Hue", value: value, model: model,
-                           display: { v in v == 0 ? "0" : String(format: "%+.0f %@", v * 100, v < 0 ? "red" : "yellow") })
-            default: EditSlider(kind.rawValue.capitalized, value: value, model: model)
-            }
-        }
-    }
-}
-
-private struct CropControls: View {
-    @ObservedObject var model: MacEditorModel
-
-    var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 64), spacing: 6)], alignment: .leading, spacing: 6) {
-            ForEach(CropAspect.allCases) { aspect in
-                Button(aspect.label) { model.setAspect(aspect) }
-                    .buttonStyle(.bordered)
-                    .tint(model.aspect == aspect ? Color.keepers : .gray)
-            }
-        }
-        HStack {
-            if model.aspect.ratio != nil, model.aspect != .square {
-                Button { model.swapCropOrientation() } label: { Label("Swap", systemImage: "rectangle.portrait.rotate") }
-                    .help("Portrait or landscape")
-            }
-            Button { model.rotateLeft() } label: { Label("Rotate", systemImage: "rotate.left") }
-            Button { model.mirror() } label: { Label("Flip", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") }
-        }
-        .controlSize(.small)
-        EditSlider("Straighten", value: $model.settings.shownStraighten, range: -15...15, format: "%+.1f°", model: model)
-        Note(model.cropping ? "Drag the frame's corners or inside it. ↵ or Done shows the crop." : "C or Crop shows the whole picture with the crop frame.")
-    }
-}
