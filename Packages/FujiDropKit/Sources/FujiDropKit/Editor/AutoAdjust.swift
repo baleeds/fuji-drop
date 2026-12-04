@@ -205,6 +205,9 @@ public enum AutoAdjust {
         let edit: EditSettings
         /// The photo as Auto measured it, for the regions' measurements in Auto's picture.
         let scene: Scene?
+        /// The skin cap Auto held the lightest face to (luma, its raises in), for Skin's
+        /// Highlights (`withMaskHighlights`).
+        var skinCap = AutoTuning.targets.skinCap
         /// The edit with Auto's values.
         public var settings: EditSettings { values.applied(to: edit) }
         /// The light and content Auto read (class → confidence).
@@ -213,11 +216,11 @@ public enum AutoAdjust {
         /// With A5's region recipe (`AutoAdjust.regions`) where `found` says it belongs.
         public func withRegions(_ found: Found) -> Result {
             let r = AutoAdjust.regions(found, on: edit)
-            return Result(values: values, notes: notes + r.notes, edit: r.settings, scene: scene)
+            return Result(values: values, notes: notes + r.notes, edit: r.settings, scene: scene, skinCap: skinCap)
         }
 
         /// With the region recipe on what `masks` found, the sky's colour measured in the
-        /// picture Auto made.
+        /// picture Auto made; then Skin's and Windows' Highlights (`withMaskHighlights`).
         public func withRegions(_ masks: EditMasks, progress: Progress? = nil) -> Result {
             var found = Found(masks)
             if let scene { found.portraitFaces = scene.faces.count }
@@ -225,7 +228,7 @@ public enum AutoAdjust {
                 progress?("Measuring the sky's colour and haze")
                 found.skyColour = scene?.colour(values, in: map)
             }
-            return withRegions(found)
+            return withRegions(found).withMaskHighlights(masks, progress: progress)
         }
     }
 
@@ -586,7 +589,7 @@ public enum AutoAdjust {
         }
 
         /// Luma (0–100) of pixel `i` of `px`.
-        private static func luma(_ px: [UInt8], _ i: Int) -> Float {
+        static func luma(_ px: [UInt8], _ i: Int) -> Float {
             lumaTables[0][Int(px[i * 4])] + lumaTables[1][Int(px[i * 4 + 1])] + lumaTables[2][Int(px[i * 4 + 2])]
         }
 
@@ -682,7 +685,7 @@ public enum AutoAdjust {
             notes.append(String(format: "highlights %+.2f, shadows %+.2f: %@ dark end %+.2f stops", v.highlights, v.shadows,
                                 meter.subject ? "subject's" : "frame's", meter.darkEnd + v.exposure))
             let limited = v.limited(asShotTemperature: source.asShotTemperature, asShotTint: source.asShotTint)
-            return Result(values: limited, notes: notes, edit: settings, scene: self)
+            return Result(values: limited, notes: notes, edit: settings, scene: self, skinCap: skinCap)
         }
 
         /// Where the skin's edge, falling in x (set into `v` by `set`) near `x0` where it's

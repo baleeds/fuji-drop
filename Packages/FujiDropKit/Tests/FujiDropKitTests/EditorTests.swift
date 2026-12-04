@@ -320,12 +320,12 @@ final class EditRendererTests: XCTestCase {
     func testPartsCoverEveryToolValue() throws {
         var s = EditSettings()
         s.baseExposure = 0.3
-        // Every coded value except the version, base exposure, Local shares and Clarity flag
-        // (not a tool's), set away from its default through the JSON keys.
+        // Every coded value except the version, base exposure, Local shares and the Clarity and
+        // blend flags (not a tool's), set away from its default through the JSON keys.
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: s.encoded()) as? [String: Any])
-        let region: [String: Any] = ["exposure": 0.5, "contrast": 0.2, "dehaze": 0.1, "warmth": 0.1, "saturation": 0.1,
+        let region: [String: Any] = ["exposure": 0.5, "highlights": -0.3, "contrast": 0.2, "dehaze": 0.1, "warmth": 0.1, "saturation": 0.1,
                                      "hue": 0.1, "texture": 0.1, "clarity": 0.1, "sharpening": 0.1]
-        let skip: Set = ["version", "baseExposure", "shadowsLocal", "highlightsLocal", "unsharpClarity"]
+        let skip: Set = ["version", "baseExposure", "shadowsLocal", "highlightsLocal", "unsharpClarity", "linearMaskBlend"]
         for (key, value) in json where !skip.contains(key) {
             switch value {
             case let n as NSNumber where CFGetTypeID(n) == CFBooleanGetTypeID(): json[key] = !n.boolValue
@@ -345,6 +345,59 @@ final class EditRendererTests: XCTestCase {
         XCTAssertTrue(EditSettings.Part.allCases.allSatisfy { busy.differs(in: $0, from: start) })
         for part in EditSettings.Part.allCases { busy.copy(part, from: start) }
         XCTAssertEqual(busy, start)
+    }
+
+    /// Version 16: a mask's Highlights, and Windows' and Sky's tone blended in stops. Edits that
+    /// use neither save as before; edits from 15 and earlier keep blending in light.
+    func testMaskHighlightsVersion() throws {
+        var s = EditSettings()
+        s.windows.exposure = -1
+        s.linearMaskBlend = true
+        XCTAssertLessThan(s.forStorage.version, 16, "Windows' tone blended in light, as before")
+        s.linearMaskBlend = false
+        XCTAssertEqual(s.forStorage.version, 16)
+        var skin = EditSettings()
+        skin.skinHighlights = -0.5
+        XCTAssertEqual(skin.forStorage.version, 16)
+        XCTAssertEqual(skin[.skin].highlights, -0.5)
+        // A mask's Highlights read the analysis's base layer, whatever else the edit uses.
+        XCTAssertTrue(EditAnalysis.isNeeded(for: skin))
+        let back = try XCTUnwrap(EditSettings.decode(skin.encoded()))
+        XCTAssertEqual(back.skinHighlights, -0.5)
+        XCTAssertFalse(back.linearMaskBlend)
+        // An edit from 15 blends Windows and Sky in light; Highlights (new) are in stops anyway.
+        var old = try XCTUnwrap(EditSettings.decode(Data(#"{"version":15,"windows":{"exposure":-1}}"#.utf8)))
+        XCTAssertTrue(old.linearMaskBlend)
+        XCTAssertFalse(old.blendsInStops(.windows))
+        XCTAssertLessThan(old.forStorage.version, 16)
+        old.windows.highlights = -0.3
+        XCTAssertTrue(old.blendsInStops(.windows))
+        XCTAssertEqual(old.forStorage.version, 16)
+    }
+
+    /// A region's Highlights pull only its bright end: a grey well under the knee is untouched,
+    /// one well over comes down, and blending in stops darkens a half-masked pixel by half the
+    /// stops.
+    func testRegionHighlightsAndStopsBlend() throws {
+        let stock = try XCTUnwrap(StockLibrary.standard)
+        let knee = FilmLight.light(rendering: FilmTuning.skinHighlights.knee, stock: stock, exposure: 0)
+        func gained(_ y: Double, amount: Double, mask: Double = 1, exposure: Double = 0) throws -> Double {
+            let light = CIImage(color: CIColor(red: y, green: y, blue: y, colorSpace: EditRenderer.linearSRGB)!)
+                .cropped(to: CGRect(x: 0, y: 0, width: 4, height: 4))
+            // A mask's values are as they are (`EditRenderer.lumaImage`), not colour-managed.
+            let m = CIImage(color: CIColor(red: mask, green: mask, blue: mask, colorSpace: EditRenderer.linearSRGB)!).cropped(to: light.extent)
+            let out = FilmLight.maskedTone(light, mask: m, adjustments: .init(exposure: exposure, highlights: amount), region: .skin,
+                                           pivot: 0.18, base: EditRenderer.grey(light), shift: 0, stock: stock, exposure: 0)
+            var px = [Float](repeating: 0, count: 4)
+            EditRenderer.context.render(out, toBitmap: &px, rowBytes: 16, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+                                        format: .RGBAf, colorSpace: EditRenderer.linearSRGB)
+            return Double(px[1])
+        }
+        XCTAssertEqual(try gained(knee / 2, amount: -1), knee / 2, accuracy: knee * 0.01)
+        let bright = knee * 4
+        XCTAssertLessThan(try gained(bright, amount: -1), bright * 0.5)
+        XCTAssertGreaterThan(try gained(bright, amount: -1), knee, "a shoulder, not a cut")
+        XCTAssertEqual(try gained(0.5, amount: 0, mask: 0.5, exposure: -4), 0.5 * pow(2, -2), accuracy: 0.01)
     }
 
     func testFinishedSizeIsGeometrys() {

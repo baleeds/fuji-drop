@@ -39,7 +39,7 @@ final class FilmPathProbeTests: XCTestCase {
 
     /// The RAWs in `folder` (relative to the repository root) with one of `extensions`, by name.
     static func rafs(in folder: String, extensions: Set<String> = ["RAF"]) -> [URL] {
-        let files = (try? FileManager.default.contentsOfDirectory(at: repoRoot.appendingPathComponent(folder),
+        let files = (try? FileManager.default.contentsOfDirectory(at: repoRoot.appendingPathComponent(folder).resolvingSymlinksInPath(),
                                                                   includingPropertiesForKeys: nil)) ?? []
         return files.filter { extensions.contains($0.pathExtension.uppercased()) }.sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
