@@ -21,6 +21,7 @@ struct KeepersMacApp: App {
         WindowGroup("Keepers") {
             RootView(session: .shared, library: library, exports: exports, editor: editor)
                 .frame(minWidth: 820, minHeight: 520)
+                .tint(.keepers)
                 .background(WindowFrameMemory(name: "Keepers Main Window"))
         }
         .onChange(of: scenePhase, initial: true) {

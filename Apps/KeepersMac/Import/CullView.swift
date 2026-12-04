@@ -370,7 +370,7 @@ private struct MomentRow: View, Equatable {
             .frame(height: 104)
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .overlay {
-                RoundedRectangle(cornerRadius: 6).strokeBorder(current ? Color.accentColor : .clear, lineWidth: 3)
+                RoundedRectangle(cornerRadius: 6).strokeBorder(current ? Color.keepers : .clear, lineWidth: 3)
             }
             .overlay(alignment: .bottomLeading) {
                 Text(label).modifier(Badge(compact: true)).padding(4)
@@ -410,7 +410,7 @@ private struct MomentStrip: View {
                             .clipShape(RoundedRectangle(cornerRadius: 5))
                             .overlay {
                                 RoundedRectangle(cornerRadius: 6)
-                                    .strokeBorder(id == shown ? Color.accentColor : .clear, lineWidth: 3)
+                                    .strokeBorder(id == shown ? Color.keepers : .clear, lineWidth: 3)
                                     .padding(-2)
                             }
                             .overlay(alignment: .topLeading) {
@@ -504,7 +504,7 @@ private struct FacesPanel: View {
                                         .frame(width: 132, height: 88)
                                         .overlay {
                                             if id == shown {
-                                                RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 2)
+                                                RoundedRectangle(cornerRadius: 6).strokeBorder(Color.keepers, lineWidth: 2)
                                             }
                                         }
                                         .onTapGesture { select(id) }

@@ -395,8 +395,8 @@ private struct MomentTile: View, Equatable {
             }
             .overlay {
                 if selected {
-                    Rectangle().strokeBorder(Color.accentColor, lineWidth: 3)
-                    Rectangle().fill(Color.accentColor.opacity(0.12))
+                    Rectangle().strokeBorder(Color.keepers, lineWidth: 3)
+                    Rectangle().fill(Color.keepers.opacity(0.12))
                 }
             }
             .contentShape(Rectangle())

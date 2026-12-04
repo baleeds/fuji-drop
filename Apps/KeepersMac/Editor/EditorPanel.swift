@@ -145,7 +145,7 @@ private struct EditorSection: View {
                     .foregroundStyle(.secondary)
                 Text(section.rawValue).font(.headline)
                 if model.isAdjusted(section) {
-                    Circle().fill(Color.accentColor).frame(width: 6, height: 6)
+                    Circle().fill(Color.keepers).frame(width: 6, height: 6)
                 }
                 Spacer()
                 if isOpen.wrappedValue, model.isAdjusted(section) {
@@ -190,6 +190,10 @@ struct EditSlider: View {
     let model: MacEditorModel
     var display: ((Double) -> String)?
     @State private var id = UUID()
+    @State private var editing = false
+    /// How bright a slider shows when it isn't being dragged (as on the iPhone): the picture
+    /// leads, and the one being dragged stands out.
+    private static let restingOpacity = 0.45
 
     init(_ title: String, value: Binding<Double>, range: ClosedRange<Double> = -1...1, format: String? = nil,
          defaultValue: Double = 0, model: MacEditorModel, display: ((Double) -> String)? = nil) {
@@ -213,8 +217,12 @@ struct EditSlider: View {
             .contentShape(Rectangle())
             .onTapGesture(count: 2) { value = defaultValue }
             .help("Double-click to reset")
-            Slider(value: $value, in: range) { editing in model.setDragging(editing ? id : nil) }
-                .controlSize(.small)
+            Slider(value: $value, in: range) { editing in
+                self.editing = editing
+                model.setDragging(editing ? id : nil)
+            }
+            .controlSize(.small)
+            .tint(Color.keepers.opacity(editing ? 1 : Self.restingOpacity))
         }
     }
 
@@ -308,9 +316,9 @@ private struct LookControls: View {
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(selected ? Color.keepers : .clear, lineWidth: 2))
                 Text(title).font(.caption).lineLimit(1)
-                    .foregroundStyle(selected ? Color.accentColor : .primary)
+                    .foregroundStyle(selected ? Color.keepers : .primary)
             }
         }
         .buttonStyle(.plain)
@@ -379,7 +387,7 @@ private struct ColourControls: View {
                         .overlay { if selected == color { Circle().strokeBorder(Color.primary, lineWidth: 2) } }
                         .overlay(alignment: .topTrailing) {
                             if !model.settings.colorMixer[color].isIdentity {
-                                Circle().fill(Color.accentColor).frame(width: 5, height: 5)
+                                Circle().fill(Color.keepers).frame(width: 5, height: 5)
                             }
                         }
                         .frame(maxWidth: .infinity)
@@ -512,12 +520,12 @@ private struct MaskControls: View {
                         HStack(spacing: 4) {
                             Image(systemName: target.systemImage)
                             Text(target.rawValue).lineLimit(1)
-                            if model.isAdjusted(target) { Circle().fill(Color.accentColor).frame(width: 5, height: 5) }
+                            if model.isAdjusted(target) { Circle().fill(Color.keepers).frame(width: 5, height: 5) }
                         }
                         .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
-                    .tint(model.maskTarget == target ? .accentColor : .gray)
+                    .tint(model.maskTarget == target ? Color.keepers : .gray)
                 }
             }
         }
@@ -602,7 +610,7 @@ private struct CropControls: View {
             ForEach(CropAspect.allCases) { aspect in
                 Button(aspect.label) { model.setAspect(aspect) }
                     .buttonStyle(.bordered)
-                    .tint(model.aspect == aspect ? .accentColor : .gray)
+                    .tint(model.aspect == aspect ? Color.keepers : .gray)
             }
         }
         HStack {

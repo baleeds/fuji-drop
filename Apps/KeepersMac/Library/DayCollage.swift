@@ -52,7 +52,7 @@ struct DayCollage<Tile: View>: View {
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .overlay {
             RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 3)
+                .strokeBorder(selected ? Color.keepers : .clear, lineWidth: 3)
         }
     }
 }

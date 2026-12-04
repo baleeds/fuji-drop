@@ -253,7 +253,7 @@ struct FilmStrip<Menu: View>: View {
             .frame(width: Self.cell, height: Self.cell)
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .overlay {
-                if highlighted { RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 2.5) }
+                if highlighted { RoundedRectangle(cornerRadius: 6).strokeBorder(Color.keepers, lineWidth: 2.5) }
             }
     }
 
