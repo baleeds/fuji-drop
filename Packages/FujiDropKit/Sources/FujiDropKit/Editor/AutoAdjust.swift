@@ -223,7 +223,7 @@ public enum AutoAdjust {
         /// picture Auto made; then Skin's and Windows' Highlights (`withMaskHighlights`).
         public func withRegions(_ masks: EditMasks, progress: Progress? = nil) -> Result {
             var found = Found(masks)
-            if let scene { found.portraitFaces = scene.faces.count }
+            if let scene { (found.portraitFaces, found.snow) = (scene.faces.count, scene.classes[.snow] ?? 0) }
             if found.sky > 0, let map = masks.scene?.maps[.sky] {
                 progress?("Measuring the sky's colour and haze")
                 found.skyColour = scene?.colour(values, in: map)
@@ -486,7 +486,7 @@ public enum AutoAdjust {
             analysis = try reading.analysis
             meter = Meter.read(full, subject: subject?.subject, compensation: source.exposureCompensation)
             let k = EditAnalysis.longEdge / max(full.extent.width, full.extent.height)
-            decoded = Self.held(full.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: k, kCIInputAspectRatioKey: 1]))
+            decoded = Self.trialDecode(full)
             let e = decoded.extent.integral
             (width, height) = (Int(e.width), Int(e.height))
             var grid = [Float](repeating: 0, count: width * height)
@@ -510,13 +510,16 @@ public enum AutoAdjust {
             skin = grid
             faces = boxes
             faceSkin = boxSkin
-            // The scene classes from the photo as it opens (the light classifier was tested on that).
+            // The scene classes from the photo as it opens (`PhotoReading.classes`), shared with
+            // the masks.
             progress?("Reading the light")
-            var plain = Values()
-            (plain.temperature, plain.tint) = (b.temperature, b.tint)
-            let opened = Self.picture(decoded, base: b, source: source, analysis: analysis, plain)
-            classes = EditRenderer.context.createCGImage(opened, from: e, format: .RGBA8, colorSpace: SRGB.space)
-                .map(SceneClassifier.classify) ?? [:]
+            classes = reading.classes
+        }
+
+        /// `full` (the reading's decode) at the trial size, `EditAnalysis.longEdge`, held.
+        static func trialDecode(_ full: CIImage) -> CIImage {
+            let k = EditAnalysis.longEdge / max(full.extent.width, full.extent.height)
+            return held(full.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: k, kCIInputAspectRatioKey: 1]))
         }
 
         /// The trial picture of `decoded` (decoded with `base`) with `v` and nothing else.

@@ -494,6 +494,7 @@ extension EditRenderer {
                 guard let group = region.sceneGroup, let map = masks.scene?.maps[group] else { return nil }
                 var fitted = guided?.refine(map) ?? EditRenderer.upsample(map, guide: guide)
                 if region == .windows { fitted = WindowMask.refine(fitted, map: map, guide: guide) }
+                if region == .sky { fitted = SkyRange.refine(fitted, guide: guide, mode: SkyRange.mode(masks.classes)) }
                 return minus(fitted, person)
             }
         }
