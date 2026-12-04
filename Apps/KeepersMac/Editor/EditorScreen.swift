@@ -12,6 +12,8 @@ struct EditorScreen: View {
     @ObservedObject var editor: MacEditorModel
     let keeper: LibraryListing.Keeper
     @FocusState private var focused: Bool
+    /// The panel's width, dragged at its edge (`PanelResizeHandle`), kept between launches.
+    @AppStorage("editorPanelWidth") private var panelWidth = PanelResizeHandle.defaultWidth
 
     private var shown: LibraryListing.VariantEntry? {
         keeper.variants.first { $0.id == library.openVariant } ?? keeper.main
@@ -25,9 +27,9 @@ struct EditorScreen: View {
                     if let conflict = editor.conflict { ConflictBar(model: editor, conflict: conflict) }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                Divider()
+                PanelResizeHandle(width: $panelWidth)
                 EditorPanel(model: editor)
-                    .frame(width: 320)
+                    .frame(width: panelWidth)
             }
             Divider()
             FilmStrip(days: library.day(of: keeper.id).map { [$0] } ?? [], keepers: library.listing.keepers,
@@ -176,5 +178,34 @@ private struct ConflictBar: View {
             .padding(.top, 48)
             Spacer()
         }
+    }
+}
+
+/// The line between the photo and the panel, dragged to widen or narrow the panel (a
+/// double-click puts it back). Drawn as the divider it replaces, with a wider grip.
+struct PanelResizeHandle: View {
+    @Binding var width: Double
+    static let defaultWidth = 320.0
+    static let range = 280.0...640.0
+    @State private var startWidth: Double?
+
+    var body: some View {
+        Divider()
+            .overlay {
+                Color.clear
+                    .frame(width: 9)
+                    .contentShape(Rectangle())
+                    .pointerStyle(.columnResize)
+                    .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                        .onChanged { g in
+                            let start = startWidth ?? width
+                            if startWidth == nil { startWidth = start }
+                            // The panel is on the right: dragging left widens it.
+                            width = min(max(start - g.translation.width, Self.range.lowerBound), Self.range.upperBound)
+                        }
+                        .onEnded { _ in startWidth = nil })
+                    .onTapGesture(count: 2) { width = Self.defaultWidth }
+            }
+            .zIndex(1)
     }
 }
