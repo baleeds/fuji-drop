@@ -4,6 +4,7 @@ name: FujiDrop
 options:
   deploymentTarget:
     iOS: "26.0"
+    macOS: "26.0"
   createIntermediateGroups: true
   generateEmptyDirectories: true
 
@@ -40,7 +41,8 @@ targetTemplates:
 targets:
   FujiDrop:
     templates: [PhotoApp]
-    sources: [Apps/FujiDrop]
+    # Apps/Shared: SwiftUI pieces both apps' editors use.
+    sources: [Apps/FujiDrop, Apps/Shared]
     # Merged with the generated Info.plist. "Also keep RAF files" (Settings › Saving) puts
     # originals in Documents/RAF; these show that folder in the Files app.
     info:
@@ -67,6 +69,45 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).fujidrop.spike
         INFOPLIST_KEY_CFBundleDisplayName: X-T1 Spike
 
+  # Keepers on the Mac (docs/DESKTOP-PLAN.md): the same library and kit as the iPhone.
+  KeepersMac:
+    type: application
+    platform: macOS
+    sources: [Apps/KeepersMac, Apps/Shared]
+    dependencies:
+      - package: FujiDropKit
+    info:
+      path: Config/KeepersMac-Info.plist
+      properties:
+        # The OAuth client for Google Drive, from GOOGLE_CLIENT_ID in Config/Local.xcconfig
+        # (the iPhone's for now; whether the Mac needs its own is checked in Phase 0).
+        GoogleClientID: $(GOOGLE_CLIENT_ID)
+        LSApplicationCategoryType: public.app-category.photography
+    entitlements:
+      path: Config/KeepersMac.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.network.client: true
+        com.apple.security.files.user-selected.read-write: true
+        com.apple.security.personal-information.photos-library: true
+        # The X-T1 over its cable (ImageCaptureCore).
+        com.apple.security.device.usb: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).fujidrop.mac
+        # The iPhone's icon (Apps/KeepersMac/Assets.xcassets), full-bleed: macOS 26 masks it.
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # The iPhone's green (Color.keepers), not the system's accent.
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        PRODUCT_NAME: Keepers
+        INFOPLIST_KEY_CFBundleDisplayName: Keepers
+        INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "Keepers exports the photos you choose to Photos."
+        INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: "Keepers exports the photos you choose to Photos."
+        TARGETED_DEVICE_FAMILY: ""
+        ENABLE_HARDENED_RUNTIME: YES
+        # Apple silicon only: the kit's merge code uses Float16, which Intel Macs don't have.
+        ARCHS: arm64
+
 schemes:
   FujiDrop:
     build:
@@ -76,3 +117,7 @@ schemes:
     build:
       targets:
         FujiDropSpike: all
+  KeepersMac:
+    build:
+      targets:
+        KeepersMac: all

@@ -7,7 +7,9 @@ import Foundation
 /// - **The photo on screen first:** `.visible` requests run before `.nearby` ones (the
 ///   neighbours fetched ahead), a few at a time.
 /// - **Neighbours that scroll away are dropped** before they decode (`cancel(keys:)`).
-/// - **A cache bounded by bytes**, dropping the least recently used.
+/// - **A cache bounded by bytes**, dropping the least recently used, and readable without
+///   waiting (`cached`, `cachedFile`): a view shows a picture already decoded in its first
+///   frame, rather than blank for one while it asks the actor.
 ///
 /// Keys should say everything that changes the pixels: source, version and size.
 public actor ImagePipeline {
@@ -33,17 +35,10 @@ public actor ImagePipeline {
     /// For the iPhone's viewers: about 60 screen-size photos.
     public static let shared = ImagePipeline(costLimit: 400_000_000, concurrency: 2)
 
-    private let costLimit: Int
     private let concurrency: Int
     private let run: Runner
-
-    private struct Entry {
-        let image: CGImage
-        let cost: Int
-        var used: Int
-    }
-    private var cache: [String: Entry] = [:]
-    private var totalCost = 0
+    private nonisolated let cache: Cache
+    /// Orders queued requests, oldest first within a priority.
     private var clock = 0
 
     private final class Job {
@@ -63,7 +58,7 @@ public actor ImagePipeline {
 
     /// `run` does the decode off the actor (default: `Background.decode`).
     public init(costLimit: Int, concurrency: Int, run: Runner? = nil) {
-        self.costLimit = costLimit
+        self.cache = Cache(costLimit: costLimit)
         self.concurrency = concurrency
         self.run = run ?? { work in await Background.decode(work) }
     }
@@ -81,7 +76,7 @@ public actor ImagePipeline {
     }
 
     private func start(_ request: Request) async -> CGImage? {
-        if let hit = cached(request.key) { return hit }
+        if let hit = cache.image(request.key) { return hit }
         if let job = running[request.key] {
             return await withCheckedContinuation { job.waiters.append($0) }
         }
@@ -102,19 +97,22 @@ public actor ImagePipeline {
     /// An image file (a preview, a JPEG) decoded at `pixels` on its long side, upright. `key`
     /// names the file and its version (the size is added here).
     public func file(_ url: URL, key: String, pixels: Int, priority: Priority = .visible) async -> CGImage? {
-        await image(for: Request(key: "\(key)@\(pixels)", priority: priority) {
+        await image(for: Request(key: Self.fileKey(key, pixels), priority: priority) {
             ImageLoading.thumbnail(at: url, maxPixelSize: pixels)
         })
     }
 
-    /// A cached image, marked as just used.
-    public func cached(_ key: String) -> CGImage? {
-        guard var entry = cache[key] else { return nil }
-        clock += 1
-        entry.used = clock
-        cache[key] = entry
-        return entry.image
+    /// A cached image, marked as just used. Doesn't wait for the actor.
+    public nonisolated func cached(_ key: String) -> CGImage? {
+        cache.image(key)
     }
+
+    /// `file`'s image if it's already decoded, without waiting.
+    public nonisolated func cachedFile(key: String, pixels: Int) -> CGImage? {
+        cache.image(Self.fileKey(key, pixels))
+    }
+
+    private static func fileKey(_ key: String, _ pixels: Int) -> String { "\(key)@\(pixels)" }
 
     /// Drops queued `.nearby` requests for these keys (their callers get nil). Decodes already
     /// running finish and are cached.
@@ -127,8 +125,7 @@ public actor ImagePipeline {
     }
 
     public func removeAll() {
-        cache = [:]
-        totalCost = 0
+        cache.removeAll()
     }
 
     /// Tests: returns once `count` requests are waiting to start.
@@ -160,21 +157,54 @@ public actor ImagePipeline {
 
     private func finish(_ key: String, _ image: CGImage?) {
         guard let job = running.removeValue(forKey: key) else { return }
-        if let image { store(image, for: key) }
+        if let image { cache.store(image, for: key) }
         job.waiters.forEach { $0.resume(returning: image) }
         pump()
     }
 
-    private func store(_ image: CGImage, for key: String) {
-        let cost = image.width * image.height * 4
-        guard cost <= costLimit else { return }
-        clock += 1
-        if let old = cache[key] { totalCost -= old.cost }
-        cache[key] = Entry(image: image, cost: cost, used: clock)
-        totalCost += cost
-        while totalCost > costLimit, let oldest = cache.min(by: { $0.value.used < $1.value.used }) {
-            cache[oldest.key] = nil
-            totalCost -= oldest.value.cost
+    /// The decoded images, least recently used dropped first, behind a lock so they can be
+    /// read from any thread.
+    private final class Cache: @unchecked Sendable {
+        private struct Entry {
+            let image: CGImage
+            let cost: Int
+            var used: Int
+        }
+        private let lock = NSLock()
+        private let costLimit: Int
+        private var entries: [String: Entry] = [:]
+        private var totalCost = 0
+        private var clock = 0
+
+        init(costLimit: Int) { self.costLimit = costLimit }
+
+        func image(_ key: String) -> CGImage? {
+            lock.withLock {
+                guard var entry = entries[key] else { return nil }
+                clock += 1
+                entry.used = clock
+                entries[key] = entry
+                return entry.image
+            }
+        }
+
+        func store(_ image: CGImage, for key: String) {
+            let cost = image.width * image.height * 4
+            guard cost <= costLimit else { return }
+            lock.withLock {
+                clock += 1
+                if let old = entries[key] { totalCost -= old.cost }
+                entries[key] = Entry(image: image, cost: cost, used: clock)
+                totalCost += cost
+                while totalCost > costLimit, let oldest = entries.min(by: { $0.value.used < $1.value.used }) {
+                    entries[oldest.key] = nil
+                    totalCost -= oldest.value.cost
+                }
+            }
+        }
+
+        func removeAll() {
+            lock.withLock { entries = [:]; totalCost = 0 }
         }
     }
 

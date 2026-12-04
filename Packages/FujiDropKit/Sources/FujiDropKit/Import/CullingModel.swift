@@ -74,10 +74,16 @@ public final class CullingModel: ObservableObject {
         public static func key(camera: String, name: String, size: Int64) -> String { "\(camera)/\(name)-\(size)" }
         /// `Shot.key` for a merged frame.
         public static func mergeKey(camera: String, merge: String) -> String { "\(camera)/merge-\(merge)" }
+        /// A key without its camera part (`DSCF1234-33554432`): the camera is named as each
+        /// device sees it ("X-T1" over the iPhone's cable, the card's volume name, often
+        /// "Untitled", in a Mac card reader, "Phone" for files), so devices match on this.
+        public static func fileIdentity(_ key: String) -> String {
+            key.lastIndex(of: "/").map { String(key[key.index(after: $0)...]) } ?? key
+        }
         /// The file name back from a key ("Merged" for a merge), for saves made before
         /// `KeeperRecord` kept it.
         public static func name(fromKey key: String) -> String {
-            let file = key.split(separator: "/").last.map(String.init) ?? key
+            let file = fileIdentity(key)
             if file.hasPrefix("merge-") { return "Merged" }
             guard let dash = file.lastIndex(of: "-") else { return file }
             return String(file[..<dash])
@@ -133,8 +139,6 @@ public final class CullingModel: ObservableObject {
     /// Where kept frames go (Photos on the iPhone).
     public let destination: KeepDestination
     let store: CullingStore
-    /// A full-resolution decode the app already made of a RAF (compare's), reused when saving.
-    let cachedFullResolution: @MainActor (URL) -> CGImage?
 
     let cacheRoot = PreviewCache()
     /// The session camera's previews (its own folder under `cacheRoot`).
@@ -161,8 +165,9 @@ public final class CullingModel: ObservableObject {
     @Published public internal(set) var fileMessage: String?
     /// The running file scan.
     private var fileScan: (task: Task<Void, Never>, stop: LocalFiles.StopFlag)?
-    /// Picked folders or files whose security-scoped access is held for the session.
-    private var scopedURLs: [URL] = []
+    /// Picked folders or files whose security-scoped access is held for the session (the Mac
+    /// ejects the card they're on).
+    public private(set) var scopedURLs: [URL] = []
 
     @Published public internal(set) var days: [Day] = []
     @Published public internal(set) var selectedDayID: String?
@@ -175,8 +180,13 @@ public final class CullingModel: ObservableObject {
     /// Picks and keeps (see `PickBook`), written to the store as they change.
     /// Keys kept somewhere this device's picks don't know about: the Keepers library, which
     /// may hold frames kept on another device ("kept anywhere counts"). The app sets it; they
-    /// show as kept, and deselecting one removes it from the library.
-    @Published public var keptElsewhere: Set<String> = []
+    /// show as kept, and deselecting one removes it from the library. Matched by file name and
+    /// size (`keptElsewhereKey`), not the camera part of the key.
+    @Published public var keptElsewhere: Set<String> = [] {
+        didSet { keptElsewhereByFile = Dictionary(keptElsewhere.map { (Shot.fileIdentity($0), $0) }, uniquingKeysWith: { a, _ in a }) }
+    }
+    /// `keptElsewhere` by `Shot.fileIdentity`.
+    private(set) var keptElsewhereByFile: [String: String] = [:]
 
     @Published public internal(set) var book: PickBook {
         didSet { book.persist(since: oldValue, to: store) }
@@ -232,6 +242,13 @@ public final class CullingModel: ObservableObject {
     var decodeLogCount = 0
     /// Bumped whenever camera work stops, so a worker or read finishing late is ignored.
     var workerGeneration = 0
+    /// The open day's RAFs still to copy, in order (`+DayCopy`), the copy running, and how far
+    /// it's got (published as a count, not per shot).
+    var copyQueue: [String] = []
+    var copyWorker: Task<Void, Never>?
+    @Published public internal(set) var dayCopy = DayCopyProgress()
+    /// The moment on screen (`focus`), scored first.
+    var focusedMoment: [String] = []
     /// Feature-print distances by `Shot.key` pair, so they survive reconnecting.
     var distanceCache: [String: Float] = [:]
     var pendingRegroup: Task<Void, Never>?
@@ -240,22 +257,27 @@ public final class CullingModel: ObservableObject {
     ///   - destination: where kept frames go.
     ///   - store: picks, keeps and settings across launches.
     ///   - configuration: the platform's limits (`.iPhone`).
-    ///   - cachedFullResolution: a full-size decode of a RAF the app already holds, if any.
     public init(destination: KeepDestination,
                 store: CullingStore = UserDefaultsCullingStore(),
-                configuration: ImportConfiguration = .iPhone,
-                cachedFullResolution: @escaping @MainActor (URL) -> CGImage? = { _ in nil }) {
+                configuration: ImportConfiguration = .iPhone) {
         self.destination = destination
         self.store = store
         self.configuration = configuration
-        self.cachedFullResolution = cachedFullResolution
         book = PickBook(store: store)
         grouper = store.grouper
         knownMerges = store.merges
         VisionGate.limit = configuration.visionRequestsAtOnce
+        FullResolutionCache.shared.costLimit = configuration.fullResolutionCacheBytes
 
         pruneCache()
-        clearRawCache() // left over from a previous session
+        switch configuration.rawCache {
+        case .recent:
+            clearRawCache() // left over from a previous session
+        case .retained(let age):
+            // The Mac keeps a day's RAFs across launches, until ejected or unused this long.
+            let raws = rawCache
+            Task.detached(priority: .utility) { raws.prune(olderThan: age) }
+        }
         // Editor burst stacks (removed: Merge does both now) kept their DNGs here.
         Task.detached(priority: .utility) {
             let stacks = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -279,6 +301,10 @@ public final class CullingModel: ObservableObject {
     /// The camera's catalog is complete: start a session, or resume the current one.
     public func catalogReady() {
         guard let id = camera.cameraID else { return }
+        if !configuration.cameraReplacesFiles, fileStatus != nil || cameraID == Self.filesID {
+            camera.record("\(id) plugged in: staying with the files already open.")
+            return
+        }
         fileMessage = nil
         if fileStatus != nil {
             camera.record("\(id) plugged in: phone import stopped.")
@@ -449,6 +475,7 @@ public final class CullingModel: ObservableObject {
         scopedURLs.forEach { $0.stopAccessingSecurityScopedResource() }
         scopedURLs = []
         days = []; selectedDayID = nil; shots = [:]; order = []; moments = []
+        copyQueue = []; dayCopy = DayCopyProgress(); focusedMoment = []
         previewStart = nil; distanceCache = [:]
         scoreQueue = []; urgentScores = []
         brackets = []; bracketOf = [:]; groups = []; groupOf = [:]
@@ -464,6 +491,9 @@ public final class CullingModel: ObservableObject {
         worker = nil
         workerGeneration += 1
         queue = []
+        // The copy stops but keeps its place: it carries on when the camera is back.
+        copyWorker?.cancel()
+        copyWorker = nil
         rawDownloads.values.forEach { $0.cancel() }
         rawDownloads = [:]
     }
@@ -500,6 +530,7 @@ public final class CullingModel: ObservableObject {
         previewStart = (Date(), dayProcessed)
         regroup()
         enqueue(order, atFront: true)
+        startDayCopy()
     }
 
     /// Selected day's shots that have a thumbnail (or failed).

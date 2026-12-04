@@ -649,3 +649,33 @@ public struct EditSettings: Codable, Equatable, Sendable {
         return s
     }
 }
+
+extension EditSettings {
+    /// What `prepareForEditing(on:)` changed in an edit made long ago, for the editor to say.
+    public enum OpeningChange: Sendable, Equatable {
+        /// Made before the film stocks: opens on Neutral at a new edit's exposure (plus its own).
+        case beforeFilmStocks
+        /// Made on a burst stack Keepers no longer keeps: white balance and noise start again.
+        case madeOnStack
+    }
+
+    /// Makes an edit ready to open on `source` (both editors, so an old recipe opens the same
+    /// everywhere): the base exposure an edit from before the film stocks lacks, and white
+    /// balance and noise again for one made on a stack. Returns what changed.
+    public mutating func prepareForEditing(on source: EditRenderer.Source) -> [OpeningChange] {
+        var changes: [OpeningChange] = []
+        if needsBaseExposure {
+            baseExposure = source.filmBaseExposure
+            needsBaseExposure = false
+            changes.append(.beforeFilmStocks)
+        }
+        if madeOnStack {
+            temperature = nil
+            tint = nil
+            noise = source.tunedNoise
+            madeOnStack = false
+            changes.append(.madeOnStack)
+        }
+        return changes
+    }
+}

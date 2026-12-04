@@ -614,7 +614,7 @@ private struct FacesPanel: View {
         // `Self.maxHeight`: smaller tiles for more people, and past `Self.maxRows`, scroll.
         let size = min(100, max(36, (Self.maxHeight - 60) / CGFloat(max(rows.count, 1)) - 4))
         if rows.isEmpty {
-            let pending = ids.filter { if case .pending = model.faceStatus($0) { true } else { false } }.count
+            let pending = ids.filter { model.faceStatus($0).isPending }.count
             Text(pending > 0 ? "Finding faces… \(ids.count - pending) of \(ids.count) frames" : "No faces in this moment")
                 .font(.footnote)
                 .foregroundStyle(.secondary)

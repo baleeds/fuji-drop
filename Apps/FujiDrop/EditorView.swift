@@ -1,6 +1,7 @@
 import FujiDropKit
 import QuartzCore
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 /// Full-screen editor for a saved photo: the picture with Auto floating on it, a vectorscope and
@@ -801,9 +802,6 @@ private struct ColorWheel: View {
     let model: EditorModel
     /// The tint's place (in radii) when the drag began; set while the wheel is open.
     @State private var start: CGPoint?
-    /// True while a finger is down; goes back by itself when the drag ends or is cancelled (which
-    /// skips `onEnded`), so the wheel never stays open with the other controls hidden.
-    @GestureState private var pressing = false
     /// The tint's hue before VoiceOver took it down to none.
     @State private var lastHue: Double?
     /// Which control this is, for fading the others while it drags.
@@ -835,9 +833,8 @@ private struct ColorWheel: View {
                 .overlay(Circle().strokeBorder(Color.primary.opacity(0.25), lineWidth: 1))
                 .overlay {
                     // The handle: a finger-sized area over the dot.
-                    Circle().fill(Color.clear).frame(width: 44, height: 44)
-                        .contentShape(Circle())
-                        .gesture(drag)
+                    WheelHandle(onChanged: dragged, onEnded: endDrag)
+                        .frame(width: 44, height: 44)
                 }
                 .overlay {
                     if start != nil {
@@ -875,7 +872,6 @@ private struct ColorWheel: View {
         }
         .zIndex(start != nil ? 1 : 0)
         .fadesWhileSliding(except: id)
-        .onChange(of: pressing) { if !pressing { endDrag() } }
         .onDisappear { endDrag() }
     }
 
@@ -885,42 +881,97 @@ private struct ColorWheel: View {
         model.setDragging(nil)
     }
 
-    private var drag: some Gesture {
-        DragGesture(minimumDistance: 0)
-            .updating($pressing) { _, pressing, _ in pressing = true }
-            .onChanged { g in
-                if start == nil {
-                    // Where the finger's path puts the current tint: past the centre's hold.
-                    let d = Self.detentRadii
-                    let p = WheelArt.offset(wheel), s = wheel.saturation
-                    let k = s > 0.001 ? (d + s * (1 - d)) / s : 0
-                    start = CGPoint(x: p.x * k, y: p.y * k)
-                    model.setDragging(id)
-                    Haptics.selection()
-                }
-                guard let start else { return }
-                let r0 = Self.openRadius
-                // The wheel follows the finger, so the point under the dot moves the other way.
-                var p = CGPoint(x: start.x - g.translation.width / r0, y: start.y - g.translation.height / r0)
-                var r = hypot(p.x, p.y)
-                if r > 1 { p = CGPoint(x: p.x / r, y: p.y / r); r = 1 }
-                var w = wheel
-                // Held at the centre for the first few points, then from none (no jump to the
-                // detent's strength): the wheel stays put a moment, then follows.
-                let d = Self.detentRadii
-                if r <= d {
-                    w.saturation = 0
-                } else {
-                    w.saturation = (r - d) / (1 - d)
-                    let a = atan2(-p.y, p.x) * 180 / .pi
-                    w.hue = a < 0 ? a + 360 : a
-                }
-                // A tick landing on the centre or reaching the rim.
-                if wheel.hasTint, !w.hasTint { Haptics.tick() }
-                if w.saturation >= 1, wheel.saturation < 1 { Haptics.tick() }
-                wheel = w
-            }
-            .onEnded { _ in endDrag() }
+    /// The finger moved `translation` points from where it pressed the dot.
+    private func dragged(_ translation: CGSize) {
+        if start == nil {
+            // Where the finger's path puts the current tint: past the centre's hold.
+            let d = Self.detentRadii
+            let p = WheelArt.offset(wheel), s = wheel.saturation
+            let k = s > 0.001 ? (d + s * (1 - d)) / s : 0
+            start = CGPoint(x: p.x * k, y: p.y * k)
+            model.setDragging(id)
+            Haptics.selection()
+        }
+        guard let start else { return }
+        let r0 = Self.openRadius
+        // The wheel follows the finger, so the point under the dot moves the other way.
+        var p = CGPoint(x: start.x - translation.width / r0, y: start.y - translation.height / r0)
+        var r = hypot(p.x, p.y)
+        if r > 1 { p = CGPoint(x: p.x / r, y: p.y / r); r = 1 }
+        var w = wheel
+        // Held at the centre for the first few points, then from none (no jump to the
+        // detent's strength): the wheel stays put a moment, then follows.
+        let d = Self.detentRadii
+        if r <= d {
+            w.saturation = 0
+        } else {
+            w.saturation = (r - d) / (1 - d)
+            let a = atan2(-p.y, p.x) * 180 / .pi
+            w.hue = a < 0 ? a + 360 : a
+        }
+        // A tick landing on the centre or reaching the rim.
+        if wheel.hasTint, !w.hasTint { Haptics.tick() }
+        if w.saturation >= 1, wheel.saturation < 1 { Haptics.tick() }
+        // Unchanged in the centre's hold: no write, so the editor doesn't redraw for nothing.
+        if w != wheel { wheel = w }
+    }
+}
+
+/// A colour wheel's handle: a UIKit control tracking the finger, as `Slider` does, rather than a
+/// SwiftUI `DragGesture`. A `DragGesture(minimumDistance: 0)` in the tool panel's scroll view
+/// left the panel's buttons (the Color page chips) dead after a drag until the editor was
+/// reopened; sliders, tracked by UIKit, never did. Once tracking, the scroll view can't take
+/// the touch over (it doesn't cancel a control's touches), so the wheel always closes through
+/// `onEnded` (also on a cancelled touch; `ColorWheel.onDisappear` covers the page going).
+private struct WheelHandle: UIViewRepresentable {
+    /// The finger's offset, in points, from where it pressed (zero on the press itself).
+    let onChanged: (CGSize) -> Void
+    let onEnded: () -> Void
+
+    func makeUIView(context: Context) -> Control {
+        let control = Control()
+        control.isExclusiveTouch = true
+        control.isAccessibilityElement = false  // the wheel is one adjustable element
+        return control
+    }
+
+    func updateUIView(_ control: Control, context: Context) {
+        control.onChanged = onChanged
+        control.onEnded = onEnded
+    }
+
+    final class Control: UIControl {
+        var onChanged: (CGSize) -> Void = { _ in }
+        var onEnded: () -> Void = {}
+        /// Where the finger pressed, in window coordinates; set while tracking.
+        private var origin: CGPoint?
+
+        /// Round, like the dot.
+        override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+            hypot(point.x - bounds.midX, point.y - bounds.midY) <= min(bounds.width, bounds.height) / 2
+        }
+
+        override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+            origin = touch.location(in: nil)
+            onChanged(.zero)
+            return true
+        }
+
+        override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+            guard let origin else { return false }
+            let p = touch.location(in: nil)
+            onChanged(CGSize(width: p.x - origin.x, height: p.y - origin.y))
+            return true
+        }
+
+        override func endTracking(_ touch: UITouch?, with event: UIEvent?) { finish() }
+        override func cancelTracking(with event: UIEvent?) { finish() }
+
+        private func finish() {
+            guard origin != nil else { return }
+            origin = nil
+            onEnded()
+        }
     }
 }
 
@@ -948,26 +999,15 @@ private struct WhiteBalanceControls: View {
                 .disabled(model.settings.temperature == nil && model.settings.tint == nil)
             }
             EditSlider("Temperature", value: Binding(
-                get: { Self.position(model.settings.temperature ?? source.asShotTemperature, in: source) },
-                set: { model.settings.temperature = abs($0) < 0.005 ? nil : Self.kelvin($0, in: source) }),
-                       model: model, display: { Self.kelvinLabel(Self.kelvin($0, in: source)) })
+                get: { source.temperatureSlider(model.settings.temperature ?? source.asShotTemperature) },
+                set: { model.settings.temperature = abs($0) < 0.005 ? nil : source.temperature(atSlider: $0) }),
+                       model: model, display: { EditRenderer.Source.kelvinLabel(source.temperature(atSlider: $0)) })
             EditSlider("Tint", value: Binding(
-                get: { ((model.settings.tint ?? source.asShotTint) - source.asShotTint) / 100 },
-                set: { model.settings.tint = abs($0) < 0.005 ? nil : source.asShotTint + $0 * 100 }),
+                get: { source.tintSlider(model.settings.tint ?? source.asShotTint) },
+                set: { model.settings.tint = abs($0) < 0.005 ? nil : source.tint(atSlider: $0) }),
                        model: model, display: { String(format: "%+.0f", $0 * 100) })
         }
     }
-
-    /// Slider −1…1 ↔ kelvin: ±150 mired around as shot (warmer to the right).
-    static func kelvin(_ position: Double, in source: EditRenderer.Source) -> Double {
-        source.kelvin(miredOffset: position * 150)
-    }
-
-    static func position(_ kelvin: Double, in source: EditRenderer.Source) -> Double {
-        min(max(source.miredOffset(of: kelvin) / 150, -1), 1)
-    }
-
-    static func kelvinLabel(_ k: Double) -> String { "\(Int((k / 50).rounded()) * 50) K" }
 }
 
 /// A group title in a tool panel: small caps-style, dimmer and spaced well above the sliders so
@@ -1392,6 +1432,9 @@ extension EnvironmentValues {
     @Entry var activeSlider: UUID? = nil
 }
 
+/// A control that sets `activeSlider` must track its drag in UIKit (`Slider`, `WheelHandle`), not
+/// with a SwiftUI `DragGesture`: the wheel's did, and after a drag the tool panel's buttons
+/// stopped answering until the editor was reopened.
 private struct FadesWhileSliding: ViewModifier {
     /// The slider that stays (itself, on a slider).
     let except: UUID?
@@ -1426,7 +1469,7 @@ private struct ConflictBar: View {
     var body: some View {
         HStack(spacing: 10) {
             switch conflict {
-            case .changed(let device, _):
+            case .changed(let device, _, _):
                 Text("Changed on \(device)").lineLimit(1)
                 Spacer(minLength: 4)
                 Button("Load theirs", action: model.loadTheirs)

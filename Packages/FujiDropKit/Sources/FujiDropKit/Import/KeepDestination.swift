@@ -3,7 +3,7 @@ import Foundation
 /// One frame ready to keep: its RAW (RAF or DNG) and a full-size JPEG, with what the library
 /// needs to file it.
 public struct KeptFrame: Sendable {
-    /// `Shot.key`: the same on every device.
+    /// `Shot.key`: camera, name and size; the camera part is as each device named it, so devices match on `Shot.fileIdentity` (`CullingModel.keptElsewhereKey`).
     public var key: String
     /// The shot's name (DSCF1234), which the library names the files after.
     public var name: String

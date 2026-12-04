@@ -140,6 +140,9 @@ public struct RegionTones: Sendable {
 
     static let empty = RegionTones(lumas: [], weights: [])
 
+    /// Tones already measured (a saved measurement, `MeasurementSnapshot`).
+    init(midtone: Double) { self.midtone = midtone }
+
     /// `lumas` (sRGB-encoded) of the region's pixels; `weights` how much each is in it (empty:
     /// all 1). The median counts pixels at least half in.
     init(lumas: [Float], weights: [Float]) {

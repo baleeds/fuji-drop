@@ -24,6 +24,16 @@ public struct FaceBox: Equatable, Sendable, Codable {
     public var countedEyeOpenness: Float? { rect.width >= Self.minEyeWidth ? eyeOpenness : nil }
 
     /// The one closed-eyes rule, used by ranking (the "Eyes closed" tip) and the face badges.
+    /// The pixels to crop to show this face in an image `width` × `height`: its box widened
+    /// to a square 1.6 times its longer side, around its centre, inside the image. Empty if the
+    /// face is entirely outside.
+    public func cropRect(width: Int, height: Int) -> CGRect {
+        let w = CGFloat(width), h = CGFloat(height)
+        let side = max(rect.width * w, rect.height * h) * 1.6
+        return CGRect(x: rect.midX * w - side / 2, y: rect.midY * h - side / 2, width: side, height: side)
+            .intersection(CGRect(x: 0, y: 0, width: w, height: h)).integral
+    }
+
     public func eyesClosed(below threshold: Float = BestShot.FlawThresholds().eyesClosed) -> Bool {
         countedEyeOpenness.map { $0 < threshold } ?? false
     }

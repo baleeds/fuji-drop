@@ -51,6 +51,8 @@ extension CullingModel {
             self.camera.record("Preview queue: idle after \(loaded) shots (\(fromCache) from cache, \(fromCamera) read from camera).")
             self.worker = nil
             self.pruneCache()
+            // Idle: the day copy (which waits for previews) can carry on.
+            self.startCopying()
         }
     }
 
@@ -207,6 +209,8 @@ extension CullingModel {
         case measured([FaceBox])
         /// Never measured: a merged frame, or scoring failed.
         case unavailable
+
+        public var isPending: Bool { if case .pending = self { true } else { false } }
     }
 
     public func faceStatus(_ id: String) -> FaceStatus {
@@ -309,11 +313,24 @@ extension CullingModel {
         return nil
     }
 
+    /// The shot's RAW rendered at full resolution if it's already made (compare's), without
+    /// waiting.
+    public func cachedFullResolution(of id: String) -> CGImage? {
+        cachedRawURL(id).flatMap { FullResolutionCache.shared.cached(raw: $0) }
+    }
+
+    /// The shot's RAW rendered at full resolution as the editor opens it (`FullResolutionCache`,
+    /// reused when keeping): its RAF from the cache or fetched now (as `rawURL`), then rendered.
+    public func fullResolution(of id: String) async -> CGImage? {
+        guard let raw = await rawURL(id) else { return nil }
+        return await FullResolutionCache.shared.load(raw: raw)
+    }
+
     /// One RAF download, shared by concurrent callers.
     private func download(_ id: String) async -> URL? {
         guard let shot = shots[id] else { return nil }
         if let running = rawDownloads[id] { return await running.value }
-        let cache = rawCache, keep = configuration.rawCacheKeep
+        let cache = rawCache, policy = configuration.rawCache
         let task = Task { [weak self] () -> URL? in
             guard let self else { return nil }
             let started = Date()
@@ -322,7 +339,7 @@ extension CullingModel {
                 try Task.checkCancellation()
                 let url = try await Task.detached(priority: .userInitiated) {
                     let url = try cache.adopt(downloaded, name: shot.id, size: shot.size)
-                    cache.prune(keep: keep)
+                    cache.trim(policy)
                     return url
                 }.value
                 self.camera.record(String(format: "RAF %@: %.1f MB in %.2f s", shot.id,
@@ -347,6 +364,7 @@ extension CullingModel {
     /// over from a session that ended before its deletion finished.
     func clearRawCache() {
         _ = rawCache.detach()
+        FullResolutionCache.shared.removeAll() // rendered from these RAFs
         let parent = rawCache.directory.deletingLastPathComponent()
         Task.detached(priority: .utility) {
             let fm = FileManager.default
@@ -359,16 +377,16 @@ extension CullingModel {
 
     // MARK: Preview cache
 
-    /// Trims the cache (30 days unused, 500 MB cap, all cameras) off the main actor, then
+    /// Trims the cache (30 days unused, `previewCacheBytes`, all cameras) off the main actor, then
     /// refreshes usage. Runs at launch and whenever the preview queue goes idle.
     public func pruneCache() {
-        let cache = cacheRoot
+        let cache = cacheRoot, maxBytes = configuration.previewCacheBytes
         Task {
             let started = Date()
-            let result = await Task.detached(priority: .utility) { cache.prune() }.value
+            let result = await Task.detached(priority: .utility) { cache.prune(maxBytes: maxBytes) }.value
             camera.record(String(format: "Preview cache: %d previews, %lld of %lld MB; trimmed %d (%lld MB) in %.2f s.",
                                  result.remaining.files, result.remaining.bytes / 1_000_000,
-                                 PreviewCache.defaultMaxBytes / 1_000_000, result.removed.files,
+                                 maxBytes / 1_000_000, result.removed.files,
                                  result.removed.bytes / 1_000_000, Date().timeIntervalSince(started)))
             cacheUsage = result.remaining
         }
