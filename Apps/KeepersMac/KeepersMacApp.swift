@@ -1,0 +1,127 @@
+import AppKit
+import os
+import FujiDropKit
+import SwiftUI
+
+/// Keepers on the Mac (docs/DESKTOP-PLAN.md): the shared library, from a folder the owner picks
+/// or Google Drive. Phase 1: the Library (browse, view, variants, export). Culling and the
+/// editor come in later phases.
+@main
+struct KeepersMacApp: App {
+    @Environment(\.scenePhase) private var scenePhase
+    @NSApplicationDelegateAdaptor(KeepersMacDelegate.self) private var delegate
+    /// Syncing started (at launch, or back from the background): switching between apps only
+    /// makes Keepers inactive, which mustn't restart it each time.
+    @State private var foreground = false
+    @StateObject private var library = MacLibraryModel(session: .shared, culling: .mac)
+    @StateObject private var exports = MacExportQueue(session: .shared)
+    @StateObject private var editor = MacEditorModel(session: .shared)
+
+    var body: some Scene {
+        WindowGroup("Keepers") {
+            RootView(session: .shared, library: library, exports: exports, editor: editor)
+                .frame(minWidth: 820, minHeight: 520)
+                .tint(.keepers)
+                .background(WindowFrameMemory(name: "Keepers Main Window"))
+        }
+        .onChange(of: scenePhase, initial: true) {
+            switch scenePhase {
+            case .active:
+                // At launch, or back from the background (every window closed or hidden).
+                if !foreground { LibrarySession.shared.enterForeground(); foreground = true }
+            case .inactive:
+                // Another app in front: save, and carry on syncing.
+                Task { await LibrarySession.shared.save() }
+            case .background:
+                LibrarySession.shared.enterBackground()
+                foreground = false
+            @unknown default:
+                break
+            }
+        }
+
+        Settings {
+            LibraryStatusView(session: .shared)
+                .frame(width: 520, height: 460)
+        }
+    }
+}
+
+/// Opens the window where and at the size it was last. SwiftUI only restores windows when
+/// macOS reopens them, which "Close windows when quitting an application" (on by default)
+/// turns off, and it sizes the window itself after it appears (so AppKit's frame autosave set
+/// from here was overridden). So the frame is saved here as it moves and resizes, and put
+/// back once the window is on screen.
+private struct WindowFrameMemory: NSViewRepresentable {
+    let name: String
+
+    func makeNSView(context: Context) -> NSView { FrameView(key: "WindowFrame \(name)") }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    private final class FrameView: NSView {
+        private static let log = Logger(subsystem: "FujiDrop", category: "window")
+        let key: String
+        private var observers: [NSObjectProtocol] = []
+
+        init(key: String) { self.key = key; super.init(frame: .zero) }
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
+            guard let window else { return }
+            // After SwiftUI has placed and sized the window for its first appearance.
+            DispatchQueue.main.async { [key] in
+                if let saved = UserDefaults.standard.string(forKey: key) {
+                    let frame = NSRectFromString(saved)
+                    if frame.width > 0, frame.height > 0 {
+                        window.setFrame(window.constrainFrameRect(frame, to: window.screen), display: true)
+                        Self.log.notice("Window: restored \(saved, privacy: .public)")
+                    }
+                }
+                let save: (Notification) -> Void = { [weak window] _ in
+                    guard let window, !window.isMiniaturized, !window.styleMask.contains(.fullScreen) else { return }
+                    UserDefaults.standard.set(NSStringFromRect(window.frame), forKey: key)
+                }
+                self.observers = [NSWindow.didEndLiveResizeNotification, NSWindow.didMoveNotification, NSWindow.willCloseNotification]
+                    .map { NotificationCenter.default.addObserver(forName: $0, object: window, queue: .main, using: save) }
+            }
+        }
+    }
+}
+
+/// The Library once there is one; until then, choosing where it lives.
+private struct RootView: View {
+    @ObservedObject var session: LibrarySession
+    @ObservedObject var library: MacLibraryModel
+    @ObservedObject var exports: MacExportQueue
+    let editor: MacEditorModel
+
+    var body: some View {
+        if session.isEnabled {
+            LibraryBrowser(model: library, session: session, exports: exports, culling: .mac, editor: editor)
+                // Plugging the X-T1 in shows it under Import, wherever you are.
+                .onAppear { CullingModel.mac.camera.startIfAllowed() }
+        } else {
+            LibraryStatusView(session: session)
+        }
+    }
+}
+
+/// Always dark, whatever the system setting: photos are judged against a dark surround. Set on
+/// the app so every window, sheet, menu and alert follows. Saves the catalog and the store's
+/// state before Keepers quits (⌘Q gives no scene phase).
+final class KeepersMacDelegate: NSObject, NSApplicationDelegate {
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        Task { @MainActor in
+            await LibrarySession.shared.save()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+}

@@ -99,6 +99,22 @@ extension EditRenderer.Source {
     public func miredOffset(of kelvin: Double) -> Double {
         1e6 / asShotTemperature - 1e6 / kelvin
     }
+
+    // The editors' white-balance sliders (−1…1, 0 at as shot), the same on every device.
+
+    /// Temperature slider → kelvin: ±150 mired around as shot (warmer to the right), so equal
+    /// steps look like equal colour steps.
+    public func temperature(atSlider position: Double) -> Double { kelvin(miredOffset: position * 150) }
+
+    public func temperatureSlider(_ kelvin: Double) -> Double { min(max(miredOffset(of: kelvin) / 150, -1), 1) }
+
+    /// Tint slider → tint: ±100 around as shot.
+    public func tint(atSlider position: Double) -> Double { asShotTint + position * 100 }
+
+    public func tintSlider(_ tint: Double) -> Double { (tint - asShotTint) / 100 }
+
+    /// "5550 K": kelvin to the nearest 50, as the Temperature slider shows it.
+    public static func kelvinLabel(_ k: Double) -> String { "\(Int((k / 50).rounded()) * 50) K" }
 }
 
 extension EditRenderer {

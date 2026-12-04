@@ -8,7 +8,34 @@ import Foundation
 /// - Vectorscope: Cb to the right, Cr up; the outer circle is full saturation (|CbCr| = 0.5),
 ///   `zoom` 2 shows half of that. Targets for 75 % R, Mg, B, Cy, G, Yl, and the skin-tone line.
 /// - Waveform: image columns left to right, luma 0–100 % bottom to top.
+/// - Histogram: 256 bins of each sRGB-encoded channel and of Rec.709 luma.
 public struct Scopes: Sendable {
+    /// Pixel counts per level (0…255) for red, green, blue and luma.
+    public struct Histogram: Sendable, Equatable {
+        public static let bins = 256
+        public var red: [UInt32]
+        public var green: [UInt32]
+        public var blue: [UInt32]
+        public var luma: [UInt32]
+
+        public init(red: [UInt32], green: [UInt32], blue: [UInt32], luma: [UInt32]) {
+            (self.red, self.green, self.blue, self.luma) = (red, green, blue, luma)
+        }
+
+        public static var empty: Histogram {
+            let zero = [UInt32](repeating: 0, count: bins)
+            return Histogram(red: zero, green: zero, blue: zero, luma: zero)
+        }
+
+        /// The most pixels at any one level short of the ends (which hold everything clipped),
+        /// for scaling a plot.
+        public var peak: UInt32 {
+            var m: UInt32 = 0
+            for bins in [red, green, blue, luma] { for i in 1..<255 where bins[i] > m { m = bins[i] } }
+            return m
+        }
+    }
+
     public static let vectorSize = 256
     public static let waveformHeight = 128
     /// The skin-tone ("I") line, degrees counter-clockwise from +Cb.
@@ -20,12 +47,14 @@ public struct Scopes: Sendable {
     /// `waveformWidth × waveformHeight`, row 0 at the top (100 %).
     public private(set) var waveform: [UInt32]
     public let zoom: Double
+    public private(set) var histogram: Histogram
 
-    public init(vector: [UInt32], waveformWidth: Int, waveform: [UInt32], zoom: Double) {
+    public init(vector: [UInt32], waveformWidth: Int, waveform: [UInt32], zoom: Double, histogram: Histogram = .empty) {
         self.vector = vector
         self.waveformWidth = waveformWidth
         self.waveform = waveform
         self.zoom = zoom
+        self.histogram = histogram
     }
 
     /// Rec.709 luma and chroma of sRGB-encoded values (0…1).
@@ -53,11 +82,17 @@ public struct Scopes: Sendable {
         let ww = min(width, 256)
         var vector = [UInt32](repeating: 0, count: n * n)
         var waveform = [UInt32](repeating: 0, count: ww * wh)
+        // Counted into plain local arrays (not through `Histogram`'s properties) on this hot loop.
+        var red = [UInt32](repeating: 0, count: Histogram.bins), green = red, blue = red, luma = red
         let half = Double(n) / 2
         for y in 0..<height {
             for x in 0..<width {
                 let i = (y * width + x) * 4
+                red[Int(px[i])] &+= 1
+                green[Int(px[i + 1])] &+= 1
+                blue[Int(px[i + 2])] &+= 1
                 let c = Self.ycbcr(Double(px[i]) / 255, Double(px[i + 1]) / 255, Double(px[i + 2]) / 255)
+                luma[min(255, max(0, Int(c.y * 255 + 0.5)))] &+= 1
                 let vx = Int(half + c.cb / 0.5 * zoom * half), vy = Int(half - c.cr / 0.5 * zoom * half)
                 if vx >= 0, vx < n, vy >= 0, vy < n { vector[vy * n + vx] &+= 1 }
                 let col = x * ww / width
@@ -65,7 +100,8 @@ public struct Scopes: Sendable {
                 waveform[row * ww + col] &+= 1
             }
         }
-        self.init(vector: vector, waveformWidth: ww, waveform: waveform, zoom: zoom)
+        self.init(vector: vector, waveformWidth: ww, waveform: waveform, zoom: zoom,
+                  histogram: Histogram(red: red, green: green, blue: blue, luma: luma))
     }
 
     /// Scopes of a finished edit, downsampled so the long side is at most `maxSide`.

@@ -119,20 +119,42 @@ public final class PhotoReading: @unchecked Sendable {
 
     /// Measures `pieces` side by side (any already measured cost nothing) and returns when
     /// they're done. Pieces not started when `cancel()` is called are skipped.
-    public func prime(_ pieces: [Piece]) {
+    ///
+    /// `yielding`: background work that gives way to interactive renders (`EnginePriority`):
+    /// each piece waits for them before it starts, and so does each Vision request inside it.
+    /// Called from background work (a piece measuring the pieces it needs), it yields too.
+    public func prime(_ pieces: [Piece], yielding: Bool = false) {
+        let yielding = yielding || EnginePriority.isBackground
         DispatchQueue.concurrentPerform(iterations: pieces.count) { i in
-            guard !isCancelled else { return }
-            switch pieces[i] {
-            case .decoded: _ = try? decoded
-            case .analysis: _ = try? analysis
-            case .faces: _ = faces
-            case .people: _ = people
-            case .subject: _ = subject
-            case .scene: _ = scene
-            case .masks: _ = try? masks
-            case .autoScene: _ = try? autoScene
+            guard yielding else { return measure(pieces[i]) }
+            EnginePriority.background {
+                EnginePriority.yield()
+                measure(pieces[i])
             }
         }
+    }
+
+    private func measure(_ piece: Piece) {
+        guard !isCancelled else { return }
+        switch piece {
+        case .decoded: _ = try? decoded
+        case .analysis: _ = try? analysis
+        case .faces: _ = faces
+        case .people: _ = people
+        case .subject: _ = subject
+        case .scene: _ = scene
+        case .masks: _ = try? masks
+        case .autoScene: _ = try? autoScene
+        }
+    }
+
+    /// Roughly what the reading holds in memory, in bytes: its decode (half float) and its
+    /// 8-bit picture, once made. The masks and the rest are small beside them.
+    public var heldBytes: Int {
+        var bytes = 0
+        if let d = _decoded.value { bytes += Int(d.extent.width) * Int(d.extent.height) * 8 }
+        if let p = _picture.value { bytes += p.bytesPerRow * p.height }
+        return bytes
     }
 
     /// Stops `prime` starting more (what's under way finishes).

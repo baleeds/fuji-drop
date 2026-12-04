@@ -35,7 +35,7 @@ public enum OriginalStatus: Sendable, Equatable {
 
 /// What `keep` stores for a new keeper.
 public struct KeepRequest: Sendable {
-    /// `Shot.key`: name + size, the same on every device.
+    /// `Shot.key`: camera, name and size; the camera part is as each device named it, so devices match on `Shot.fileIdentity` (`CullingModel.keptElsewhereKey`).
     public var key: String
     /// DSCF1234 / DSCF2729-merged; the files are named after it.
     public var name: String
@@ -385,9 +385,10 @@ public actor KeepersLibrary {
 
     /// A new variant (Duplicate as variant).
     @discardableResult
-    public func createVariant(of key: String, name: String, settings: EditSettings) async throws -> Variant {
+    public func createVariant(of key: String, name: String, settings: EditSettings,
+                              auto: EditSettings? = nil) async throws -> Variant {
         guard entries[key] != nil else { throw LibraryError.unknownItem(key) }
-        let variant = Variant(name: name, settings: settings, modified: Stamp(date: now(), device: device))
+        let variant = Variant(name: name, settings: settings, auto: auto, modified: Stamp(date: now(), device: device))
         try storeVariant(variant, key: key)
         await flushOutbox()
         return variant
@@ -400,7 +401,7 @@ public actor KeepersLibrary {
         guard let source = entries[key]?.variants[id], !source.deleted else { throw LibraryError.unknownVariant(id) }
         guard !source.isReadOnly else { throw LibraryError.readOnly }
         let copy = try await createVariant(of: key, name: name ?? defaultVariantName(for: source.settings, of: key),
-                                           settings: source.settings)
+                                           settings: source.settings, auto: source.auto)
         let from = previewURL(for: VariantRef(key: key, id: id)), to = previewURL(for: VariantRef(key: key, id: copy.id))
         if FileManager.default.fileExists(atPath: from.path) { try? FileManager.default.copyItem(at: from, to: to) }
         return copy
@@ -423,18 +424,24 @@ public actor KeepersLibrary {
         return "Edit \(n)"
     }
 
-    /// Changes a variant's recipe or name (autosave). Nothing is written if nothing changed.
+    /// Changes a variant's recipe, Auto baseline or name (autosave). nil leaves each as it is;
+    /// `auto: .some(nil)` clears the baseline. Nothing is written if nothing changed.
+    /// `flush` false: written here and queued for the store, but not waited for (call
+    /// `flushOutbox` later), so a caller showing the change doesn't wait on the network.
     @discardableResult
-    public func updateVariant(_ id: UUID, of key: String, name: String? = nil, settings: EditSettings? = nil) async throws -> Variant {
+    public func updateVariant(_ id: UUID, of key: String, name: String? = nil, settings: EditSettings? = nil,
+                              auto: EditSettings?? = nil, flush: Bool = true) async throws -> Variant {
         guard var variant = entries[key]?.variants[id], !variant.deleted else { throw LibraryError.unknownVariant(id) }
         guard !variant.isReadOnly else { throw LibraryError.readOnly }
         let newName = name ?? variant.name, newSettings = settings ?? variant.settings
-        guard newName != variant.name || newSettings != variant.settings else { return variant }
+        let newAuto = auto ?? variant.auto
+        guard newName != variant.name || newSettings != variant.settings || newAuto != variant.auto else { return variant }
         variant.name = newName
         variant.settings = newSettings
+        variant.auto = newAuto
         variant.modified = newStamp(replacing: variant.modified)
         try storeVariant(variant, key: key)
-        await flushOutbox()
+        if flush { await flushOutbox() }
         return variant
     }
 
@@ -509,8 +516,13 @@ public actor KeepersLibrary {
     /// `version`: the recipe hash the picture was rendered from, when it may be older than the
     /// variant now (an edit that didn't save, a render that took a while). Its preview is only
     /// shared for that recipe, so another device never gets a picture under the wrong one.
+    /// `flush` false: queued for the store but not waited for, as for `updateVariant`.
+    /// `onlyIfCurrent`: nothing is stored unless the variant is still at `version`, so a picture
+    /// that took a while never replaces the preview of an edit made since. True if stored.
+    @discardableResult
     public func storePreview(_ data: Data, for ref: VariantRef, share: Bool = true,
-                             version: String? = nil) async throws {
+                             version: String? = nil, flush: Bool = true, onlyIfCurrent: Bool = false) async throws -> Bool {
+        if onlyIfCurrent, let version, entries[ref.key]?.variants[ref.id]?.settingsHash != version { return false }
         let url = previewURL(for: ref)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: url, options: .atomic)
@@ -526,7 +538,8 @@ public actor KeepersLibrary {
             enqueue(ref.key, .putPreview(data))
             queued = true
         }
-        if queued { await flushOutbox() }
+        if queued, flush { await flushOutbox() }
+        return true
     }
 
     /// The variant's own preview from the store, for its recipe as it is now. True if it
@@ -538,7 +551,7 @@ public actor KeepersLibrary {
               entry.variantPreviews[ref.id] == variant.settingsHash,
               let data = try? await store.readVariantPreview(variant: ref.id, version: variant.settingsHash, of: entry.item),
               entries[ref.key]?.variants[ref.id] == variant else { return false }
-        return (try? await storePreview(data, for: ref, share: false)) != nil
+        return (try? await storePreview(data, for: ref, share: false)) ?? false
     }
 
     /// Keepers whose main variant has no preview on this device but whose store has a shared
@@ -585,7 +598,7 @@ public actor KeepersLibrary {
     /// An editor opened: until the hold is released, no previews render from originals, of any
     /// keeper. Each decodes a whole RAW, measures it and renders it on the same GPU as the
     /// editor, which must never wait for anything else. The editor stores its own keeper's
-    /// preview when it closes; everything still due renders then (`AppLibrary.editorClosed`).
+    /// preview when it closes; everything still due renders then (`AppLibrary.catchUpPreviews`).
     /// Previews another device sent are still fetched.
     public nonisolated func holdPreviewRenders() -> PreviewRenderHold {
         holds.withLock { $0 += 1 }

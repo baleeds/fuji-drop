@@ -3,8 +3,8 @@ import SwiftUI
 import UIKit
 
 /// Decodes cached 1920 px previews at the size they're shown (through `ImagePipeline`, shared
-/// with the Library's previews), and downloaded RAFs at full resolution (~64 MB each, for
-/// compare) in a cache of their own, with face close-ups.
+/// with the Library's previews), downloaded RAFs at full resolution (~64 MB each, for compare;
+/// `FullResolutionCache`, shared with the Mac), and face close-ups in a cache of their own.
 final class PreviewImageLoader: @unchecked Sendable {
     static let shared = PreviewImageLoader()
 
@@ -37,7 +37,7 @@ final class PreviewImageLoader: @unchecked Sendable {
         let missing = rects.indices.filter { rects[$0] != nil && crops[$0] == nil }
         guard !missing.isEmpty else { return crops }
         let wanted = missing.compactMap { rects[$0] }
-        let decoded = await ImagePipeline.shared.cached(Self.previewKey(url, 1920))
+        let decoded = ImagePipeline.shared.cached(Self.previewKey(url, 1920))
         let made = await Background.decode { () -> [UIImage?] in
             guard let preview = decoded ?? ImageLoading.thumbnail(at: url, maxPixelSize: 1920) else {
                 return wanted.map { _ in nil }
@@ -54,11 +54,8 @@ final class PreviewImageLoader: @unchecked Sendable {
     }
 
     private static func crop(_ image: CGImage, to rect: CGRect, pixels: Int) -> UIImage? {
-        let w = CGFloat(image.width), h = CGFloat(image.height)
-        let side = max(rect.width * w, rect.height * h) * 1.6
-        let crop = CGRect(x: rect.midX * w - side / 2, y: rect.midY * h - side / 2, width: side, height: side)
-            .intersection(CGRect(x: 0, y: 0, width: w, height: h)).integral
-        guard let cut = image.cropping(to: crop) else { return nil }
+        let crop = FaceBox(rect: rect).cropRect(width: image.width, height: image.height)
+        guard !crop.isEmpty, let cut = image.cropping(to: crop) else { return nil }
         let scale = min(CGFloat(pixels), max(crop.width, crop.height)) / max(crop.width, crop.height)
         let size = CGSize(width: crop.width * scale, height: crop.height * scale)
         let format = UIGraphicsImageRendererFormat()
@@ -68,32 +65,16 @@ final class PreviewImageLoader: @unchecked Sendable {
             .image { _ in UIImage(cgImage: cut).draw(in: CGRect(origin: .zero, size: size)) }
     }
 
-    /// A RAF already decoded at full resolution, without waiting.
+    /// A RAF already decoded at full resolution, without waiting (`FullResolutionCache`, shared
+    /// with the Mac).
     func cachedFullResolution(raw: URL) -> UIImage? {
-        cache.object(forKey: Self.fullKey(raw))
+        FullResolutionCache.shared.cached(raw: raw).map { UIImage(cgImage: $0) }
     }
 
     /// Renders a downloaded RAF at full resolution (about 1.5 s) as the editor opens it
     /// (`RAWRenderer`: Standard stock, DR200/DR400 brightened by their DR stops).
     func loadFullResolution(raw: URL) async -> UIImage? {
-        await load(key: Self.fullKey(raw)) {
-            await Background.raw { (try? RAWRenderer.renderImage(from: raw)).map { UIImage(cgImage: $0) } }
-        }
-    }
-
-    /// Keyed by the cache folder too (`DSCF1234-<size>/DSCF1234.RAF`): the file name alone
-    /// is shared by a different photo with the same number on another card or camera.
-    private static func fullKey(_ raw: URL) -> NSString {
-        "\(raw.deletingLastPathComponent().lastPathComponent)/\(raw.lastPathComponent)@full" as NSString
-    }
-
-    private func load(key: NSString, decode: () async -> UIImage?) async -> UIImage? {
-        if let hit = cache.object(forKey: key) { return hit }
-        let image = await decode()
-        if let image {
-            cache.setObject(image, forKey: key, cost: Int(image.size.width * image.size.height * 4))
-        }
-        return image
+        await FullResolutionCache.shared.load(raw: raw).map { UIImage(cgImage: $0) }
     }
 }
 

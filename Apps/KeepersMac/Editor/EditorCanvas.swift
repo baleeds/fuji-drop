@@ -1,0 +1,194 @@
+import FujiDropKit
+import SwiftUI
+
+/// The photo in the editor. Fitted to the view; a click zooms to 100 % round the point clicked
+/// (another click fits it again), and a drag pans while zoomed. Zoomed in, the visible area is
+/// drawn from the full RAW over the preview once it's still. In crop mode the whole picture
+/// shows under the crop frame; with the dropper armed, a click sets white balance.
+struct EditorCanvas: View {
+    @ObservedObject var model: MacEditorModel
+    @ObservedObject var picture: MacEditorPicture
+    /// The Library's preview of the variant, shown until the editor's first picture.
+    let placeholder: LibraryListing.VariantEntry?
+    @Environment(\.displayScale) private var displayScale
+    @State private var zoomed = false
+    /// The point of the picture at the view's centre while zoomed (normalized).
+    @State private var center = CGPoint(x: 0.5, y: 0.5)
+    @State private var panStart: CGPoint?
+    @State private var cropControl = UUID()
+
+    private static let margin: CGFloat = 12
+
+    var body: some View {
+        GeometryReader { geo in
+            let size = geo.size
+            ZStack {
+                if let image = picture.preview {
+                    picture(image, in: size)
+                } else {
+                    PreviewImage(entry: placeholder, pixels: 1920, contentMode: .fit)
+                        .padding(Self.margin)
+                }
+                overlays
+            }
+            .frame(width: size.width, height: size.height)
+            .clipped()
+            .onChange(of: size, initial: true) {
+                model.setViewPixels(CGSize(width: (size.width - 2 * Self.margin) * displayScale,
+                                           height: (size.height - 2 * Self.margin) * displayScale))
+            }
+        }
+        .onChange(of: model.photo) { zoomed = false; center = CGPoint(x: 0.5, y: 0.5) }
+        .onChange(of: model.cropping) { if model.cropping { zoomed = false } }
+    }
+
+    // MARK: Picture
+
+    @ViewBuilder private func picture(_ image: CGImage, in size: CGSize) -> some View {
+        let space = CGSize(width: max(size.width - 2 * Self.margin, 1), height: max(size.height - 2 * Self.margin, 1))
+        let fitted = Self.fit(CGSize(width: image.width, height: image.height), in: space)
+        let shown = zoomed && !model.cropping ? CGSize(width: fitted.width * zoomScale(fitted), height: fitted.height * zoomScale(fitted)) : fitted
+        let origin = origin(shown: shown, view: size)
+        let frame = CGRect(origin: origin, size: shown)
+        ZStack(alignment: .topLeading) {
+            Image(decorative: image, scale: 1)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: shown.width, height: shown.height)
+            if let detail = picture.detail {
+                Image(decorative: detail.image, scale: 1)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: detail.rect.width * shown.width, height: detail.rect.height * shown.height)
+                    .offset(x: detail.rect.minX * shown.width, y: detail.rect.minY * shown.height)
+            }
+            if model.cropping, let source = model.source {
+                CropOverlay(crop: $model.settings.shownCrop,
+                            aspect: model.cropAspect(imageSize: model.settings.orientedSize(source.size)))
+                    .frame(width: shown.width, height: shown.height)
+                    // One undo step per drag of the frame.
+                    .simultaneousGesture(DragGesture(minimumDistance: 1)
+                        .onChanged { _ in if model.activeControl != cropControl { model.setDragging(cropControl) } }
+                        .onEnded { _ in model.setDragging(nil) })
+            }
+        }
+        .frame(width: shown.width, height: shown.height)
+        .position(x: frame.midX, y: frame.midY)
+        .contentShape(Rectangle())
+        .gesture(model.cropping ? nil : pointer(frame: frame, fitted: fitted, view: size))
+        .onChange(of: Self.visibleRect(frame, view: size), initial: true) { _, rect in model.setVisibleRect(rect) }
+        .onHover { inside in
+            if inside, model.pickingNeutral { NSCursor.crosshair.set() } else { NSCursor.arrow.set() }
+        }
+    }
+
+    /// 100 %: one RAW pixel to each screen pixel.
+    private func zoomScale(_ fitted: CGSize) -> CGFloat {
+        guard let source = model.source else { return 2 }
+        let full = model.settings.finishedSize(of: source.size)
+        let k = max(full.width, full.height) / displayScale / max(fitted.width, fitted.height)
+        return max(k, 1)
+    }
+
+    /// Where the picture's top-left sits: centred when it fits, else round `center`, never
+    /// leaving empty space at an edge.
+    private func origin(shown: CGSize, view: CGSize) -> CGPoint {
+        func axis(_ length: CGFloat, _ viewLength: CGFloat, _ c: CGFloat) -> CGFloat {
+            guard length > viewLength else { return (viewLength - length) / 2 }
+            return min(0, max(viewLength - length, viewLength / 2 - c * length))
+        }
+        return CGPoint(x: axis(shown.width, view.width, center.x), y: axis(shown.height, view.height, center.y))
+    }
+
+    private static func visibleRect(_ frame: CGRect, view: CGSize) -> CGRect {
+        let v = frame.intersection(CGRect(origin: .zero, size: view))
+        guard !v.isNull, frame.width > 0, frame.height > 0 else { return PhotoEngine.wholePicture }
+        let r = CGRect(x: (v.minX - frame.minX) / frame.width, y: (v.minY - frame.minY) / frame.height,
+                       width: v.width / frame.width, height: v.height / frame.height)
+        // Rounded, so sub-pixel jitter doesn't ask for new renders.
+        func q(_ x: CGFloat) -> CGFloat { (x * 2000).rounded() / 2000 }
+        return CGRect(x: q(r.minX), y: q(r.minY), width: q(r.width), height: q(r.height))
+    }
+
+    /// A click (no movement) zooms or picks white balance; a drag pans while zoomed.
+    private func pointer(frame: CGRect, fitted: CGSize, view: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .local)
+            .onChanged { g in
+                guard zoomed, hypot(g.translation.width, g.translation.height) > 3 else { return }
+                let start = panStart ?? center
+                if panStart == nil { panStart = start }
+                center = CGPoint(x: min(max(start.x - g.translation.width / frame.width, 0), 1),
+                                 y: min(max(start.y - g.translation.height / frame.height, 0), 1))
+            }
+            .onEnded { g in
+                defer { panStart = nil }
+                guard hypot(g.translation.width, g.translation.height) <= 3 else { return }
+                // `g.location` is in the picture's own space (its frame is the gesture's view).
+                let p = CGPoint(x: g.location.x / frame.width, y: g.location.y / frame.height)
+                guard p.x >= 0, p.x <= 1, p.y >= 0, p.y <= 1 else { return }
+                if model.pickingNeutral {
+                    model.pickNeutral(at: p)
+                } else if zoomed {
+                    zoomed = false
+                } else {
+                    center = p
+                    zoomed = true
+                }
+            }
+    }
+
+    private static func fit(_ image: CGSize, in space: CGSize) -> CGSize {
+        guard image.width > 0, image.height > 0 else { return space }
+        let k = min(space.width / image.width, space.height / image.height)
+        return CGSize(width: image.width * k, height: image.height * k)
+    }
+
+    // MARK: Overlays
+
+    @ViewBuilder private var overlays: some View {
+        VStack {
+            HStack(spacing: 8) {
+                if model.showingOriginal { pill("Before") }
+                if zoomed, !model.cropping { pill("100 %") }
+                if model.pickingNeutral { pill("Click something grey") }
+                Spacer()
+            }
+            if let message = model.message {
+                Text(message.text)
+                    .font(.callout)
+                    .padding(.horizontal, 12).padding(.vertical, 7)
+                    .background(message.isError ? AnyShapeStyle(Color.red.opacity(0.75)) : AnyShapeStyle(.ultraThinMaterial),
+                                in: Capsule())
+                    .onTapGesture { model.dismissMessage() }
+            }
+            Spacer()
+        }
+        .padding(16)
+        .allowsHitTesting(model.message != nil)
+        switch model.phase {
+        case .loading:
+            VStack(spacing: 8) {
+                if let p = model.downloadProgress {
+                    ProgressView(value: p).frame(width: 160)
+                    Text("Downloading the original…").font(.callout).foregroundStyle(.secondary)
+                } else {
+                    ProgressView()
+                }
+            }
+            .padding(16)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+        case .failed(let reason):
+            ContentUnavailableView("Can't Edit This Photo", systemImage: "exclamationmark.triangle", description: Text(reason))
+                .background(.background.opacity(0.85))
+        default:
+            EmptyView()
+        }
+    }
+
+    private func pill(_ text: String) -> some View {
+        Text(text)
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(.ultraThinMaterial, in: Capsule())
+    }
+}

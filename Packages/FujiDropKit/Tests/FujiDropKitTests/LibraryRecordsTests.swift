@@ -5,6 +5,29 @@ final class LibraryRecordsTests: XCTestCase {
     let phone = DeviceID(id: UUID(uuidString: "00000000-0000-0000-0000-00000000000A")!, name: "iPhone")
     let mac = DeviceID(id: UUID(uuidString: "00000000-0000-0000-0000-00000000000B")!, name: "MacBook")
 
+    func testAutoBaselineRoundTripsAndIsOptional() throws {
+        let stamp = Stamp(date: Date(timeIntervalSince1970: 1_764_756_000), device: phone)
+        var auto = EditSettings()
+        auto.exposure = 0.3
+        var settings = auto
+        settings.exposure = 0.6
+        let variant = Variant(name: "Edit", settings: settings, auto: auto, modified: stamp)
+        let encoder = LibraryCoding.encoder(), decoder = LibraryCoding.decoder()
+        let back = try decoder.decode(Variant.self, from: encoder.encode(variant))
+        XCTAssertEqual(back.auto?.exposure, 0.3)
+        XCTAssertEqual(back, variant)
+
+        // A record from before the baseline: no auto, still writable.
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: encoder.encode(variant)) as? [String: Any])
+        json["auto"] = nil
+        let old = try decoder.decode(Variant.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertNil(old.auto)
+        XCTAssertFalse(old.isReadOnly)
+        // And none written when there's none.
+        let text = String(decoding: try encoder.encode(old), as: UTF8.self)
+        XCTAssertFalse(text.contains("\"auto\""))
+    }
+
     func testRecordsRoundTrip() throws {
         let date = Date(timeIntervalSince1970: 1_764_756_000.123_4)
         let stamp = Stamp(date: date, device: phone)

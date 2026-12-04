@@ -42,6 +42,8 @@ public struct SceneMask: @unchecked Sendable {
         #if DEBUG
         SceneSegmenter.debugProbe(image)
         #endif
+        // Background measuring waits for the editor's renders (`EnginePriority`).
+        EnginePriority.yield()
         let result = try SceneSegmenter.shared().segment(image)
         let image = picture ?? image
         guard let bytes = EditRenderer.rgba8Bytes(image) else { return nil }

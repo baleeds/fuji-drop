@@ -1,0 +1,411 @@
+import CoreGraphics
+import CoreImage
+import Foundation
+
+/// One photo's editing engine, shared by the iPhone's and the Mac's editors: the preview held in
+/// memory, the last pictures, the sharp zoomed-in area, the Stock tool's thumbnails, and the
+/// photo's `PhotoReading` (masks, faces, Auto's scene).
+///
+/// Platform-neutral: pictures come back as `CGImage`. Blocking: call from a background queue
+/// (`Background.editor`; `renderDetail` on `Background.editorRAW`). Thread-safe: renders take
+/// turns (one lock), the zoomed area has its own, so a preview never waits for a full-resolution
+/// decode.
+///
+/// **Sizes.** The preview decode is made at `previewLongEdge`, which the caller sets from its
+/// view (1500 px on the iPhone; 3000–5000 on a Mac). The analysis (Dehaze, local Highlights and
+/// Shadows) is always measured from a decode at `EditAnalysis.decodeLongEdge`, whatever the
+/// preview's size, so it, Auto and the masks match the iPhone's exactly. At 1500 px the preview
+/// and the analysis share one decode (the reading's, when the settings decode the same).
+///
+/// **A function of the settings.** An exact render (`RenderRequest.allowDecode`) depends only
+/// on the source, the settings, the masks and the analysis, which comes from the settings' decode.
+/// While a slider drags (`allowDecode` false) the held decode is adjusted instead of decoding
+/// again (`EditRenderer.approximate`); the exact picture follows when the drag ends.
+public final class PhotoEngine: @unchecked Sendable {
+    public let source: EditRenderer.Source
+    /// What's measured of the photo, shared by the preview, the thumbnails, Masks, Auto and
+    /// saving.
+    public let reading: PhotoReading
+
+    /// `baseExposure`: the edit's (`EditSettings.baseExposure`), for the reading's fixed decode.
+    public init(source: EditRenderer.Source, baseExposure: Double,
+                previewLongEdge: Double = EditAnalysis.decodeLongEdge) {
+        self.source = source
+        reading = PhotoReading(source, baseExposure: baseExposure)
+        _previewLongEdge = Self.validLongEdge(previewLongEdge)
+    }
+
+    /// For a photo opened with `reading` already made.
+    public init(reading: PhotoReading, previewLongEdge: Double = EditAnalysis.decodeLongEdge) {
+        source = reading.source
+        self.reading = reading
+        _previewLongEdge = Self.validLongEdge(previewLongEdge)
+    }
+
+    deinit { reading.cancel() }
+
+    // MARK: Requests
+
+    /// A preview render: the settings, and what the picture should show.
+    public struct RenderRequest: @unchecked Sendable {
+        public var settings: EditSettings
+        /// The interactive shortcuts (`EditRenderer.Quality`), while a slider drags.
+        public var quality: EditRenderer.Quality
+        /// May decode the RAW again. False while a slider drags: the held decode is adjusted.
+        public var allowDecode: Bool
+        public var masks: EditMasks?
+        /// Show Mask's tint for this target.
+        public var overlay: MaskTarget?
+        /// The part of the finished picture on screen (normalized, top-left origin); the scopes
+        /// measure only this.
+        public var scopeRegion: CGRect
+        public var scopeZoom: Double
+        /// Measure the scopes (vectorscope and waveform).
+        public var scopes: Bool
+        /// Marks the render as one the user waits for (`EnginePriority`): background measuring
+        /// gives way to it. False for renders made ahead (`preload`).
+        public var interactive: Bool
+
+        public init(settings: EditSettings, quality: EditRenderer.Quality = .exact, allowDecode: Bool = true,
+                    masks: EditMasks? = nil, overlay: MaskTarget? = nil, scopeRegion: CGRect = PhotoEngine.wholePicture,
+                    scopeZoom: Double = 1, scopes: Bool = true, interactive: Bool = true) {
+            self.settings = settings
+            self.quality = quality
+            self.allowDecode = allowDecode
+            self.masks = masks
+            self.overlay = overlay
+            self.scopeRegion = scopeRegion
+            self.scopeZoom = scopeZoom
+            self.scopes = scopes
+            self.interactive = interactive
+        }
+    }
+
+    public struct RenderResult: @unchecked Sendable {
+        /// The finished picture at the preview's size, 8-bit Display P3.
+        public let image: CGImage
+        public let vectorTrace: CGImage?
+        public let waveformTrace: CGImage?
+        /// The picture's histogram (the part on screen), when the scopes were measured.
+        public let histogram: Scopes.Histogram?
+        /// The analysis the picture used (for the decode it came from), if it needed one; for
+        /// the zoomed area and saving (`EditAnalysis.matches`).
+        public let analysis: EditAnalysis?
+    }
+
+    public struct DetailResult: @unchecked Sendable {
+        /// The visible area at up to full resolution, 8-bit Display P3.
+        public let image: CGImage
+        /// What it covers, normalized in the finished picture (pixel-rounded).
+        public let rect: CGRect
+        public let vectorTrace: CGImage?
+        public let waveformTrace: CGImage?
+        public let histogram: Scopes.Histogram?
+    }
+
+    public static let wholePicture = CGRect(x: 0, y: 0, width: 1, height: 1)
+
+    // MARK: Preview size
+
+    /// The preview decode's long edge, in pixels. Changing it decodes again at the next render
+    /// that may decode; until then the held decode is resampled to it.
+    public var previewLongEdge: Double {
+        get { lock.withLock { _previewLongEdge } }
+        set {
+            lock.withLock {
+                let edge = Self.validLongEdge(newValue)
+                guard edge != _previewLongEdge else { return }
+                _previewLongEdge = edge
+                recent = []
+                updatePreviewBytes()
+            }
+        }
+    }
+
+    private static func validLongEdge(_ edge: Double) -> Double { max(64, edge.rounded()) }
+
+    // MARK: Rendering
+
+    /// The finished picture for `request`, with its scopes. Nil if the RAW won't decode (or a
+    /// drag asked before anything was decoded and it couldn't decode).
+    public func render(_ request: RenderRequest) -> RenderResult? {
+        request.interactive ? EnginePriority.interactive { renderLocked(request) } : renderLocked(request)
+    }
+
+    private func renderLocked(_ request: RenderRequest) -> RenderResult? {
+        lock.lock()
+        defer { lock.unlock() }
+        let s = request.settings
+        guard let (decoded, decodedWith) = previewDecode(for: s, allowDecode: request.allowDecode) else { return nil }
+
+        let key = Key(settings: s, quality: request.quality, overlay: request.overlay, hasMasks: request.masks != nil)
+        let picture: (image: CGImage, measured: CIImage)
+        if let hit = recent.first(where: { $0.key == key }) {
+            picture = (hit.image, hit.measured)
+        } else {
+            // Measured from the decode the picture comes from (while a drag approximates, the
+            // held one's), as the finish expects.
+            let analysis = EditAnalysis.isNeeded(for: s) ? analysisLocked(forDecode: decodedWith, held: decoded) : nil
+            let base = decodedWith.sameDecode(as: s)
+                ? decoded : EditRenderer.approximate(decoded, decodedWith: decodedWith, as: s, source: source)
+            let (finished, guide) = EditRenderer.$quality.withValue(request.quality) {
+                EditRenderer.finishWithGuide(base, settings: s, analysis: analysis, masks: request.masks,
+                                             noiseISO: source.noiseISO, keepGuide: request.overlay != nil)
+            }
+            var shown = finished
+            if let overlay = request.overlay, let masks = request.masks, let tint = overlay.tint(masks, guide: guide) {
+                // Straightened and cropped like the picture so it lines up.
+                shown = EditRenderer.geometry(tint, settings: s).composited(over: finished)
+            }
+            guard let image = EditRenderer.cgImage(shown) else { return nil }
+            // Scopes read the rendered picture, not a second pass through the chain, unless it
+            // carries the mask tint.
+            picture = (image, request.overlay != nil ? finished : CIImage(cgImage: image))
+            recent = [(key, picture.image, picture.measured)] + recent.prefix(1)
+            updatePreviewBytes()
+        }
+
+        var traces: (CGImage?, CGImage?) = (nil, nil)
+        var histogram: Scopes.Histogram?
+        if request.scopes {
+            // Scopes of what's on screen only.
+            let e = picture.measured.extent
+            let visible = request.scopeRegion.denormalized(in: e).integral.intersection(e)
+            let region = visible.width >= 2 && visible.height >= 2 ? picture.measured.cropped(to: visible) : picture.measured
+            let scopes = Scopes.measure(region, zoom: request.scopeZoom)
+            traces = (scopes?.vectorImage(), scopes?.waveformImage())
+            histogram = scopes?.histogram
+        }
+        return RenderResult(image: picture.image, vectorTrace: traces.0, waveformTrace: traces.1, histogram: histogram,
+                            analysis: heldAnalysis.flatMap { $0.matches(decodedWith) ? $0 : nil })
+    }
+
+    /// The analysis for `s` (measured from its decode at `EditAnalysis.decodeLongEdge`), or nil
+    /// if `s` doesn't need one. Kept for the decode it was measured from. Blocking.
+    public func analysis(for s: EditSettings) -> EditAnalysis? {
+        guard EditAnalysis.isNeeded(for: s) else { return nil }
+        lock.lock()
+        defer { lock.unlock() }
+        return analysisLocked(forDecode: s, held: nil)
+    }
+
+    /// The analysis for a decode with `settings`: the reading's, the held preview decode's when
+    /// it's at the analysis size, or a decode of its own at that size. Lock held.
+    private func analysisLocked(forDecode settings: EditSettings, held: CIImage?) -> EditAnalysis? {
+        if let heldAnalysis, heldAnalysis.matches(settings) { return heldAnalysis }
+        var made: EditAnalysis?
+        if reading.settings.sameDecode(as: settings) {
+            made = try? reading.analysis
+        }
+        if made == nil, let held, let preview = self.held, preview.settings.sameDecode(as: settings),
+           preview.longEdge == EditAnalysis.decodeLongEdge {
+            made = EditAnalysis.analyze(decoded: held, settings: preview.settings)
+        }
+        if made == nil, let decoded = try? EditRenderer.decode(source, settings: settings,
+                                                             scale: source.scale(forLongEdge: EditAnalysis.decodeLongEdge)) {
+            // Held in memory (half float) like the preview's and the reading's decodes, so the
+            // analysis is the same to the last bit at every preview size.
+            made = EditAnalysis.analyze(decoded: AutoAdjust.Scene.held(decoded), settings: settings)
+            analysisDecodes += 1
+        }
+        heldAnalysis = made
+        return made
+    }
+
+    /// The held decode as `s`'s light, shrunk to `longEdge` and rendered into memory: for the
+    /// Stock tool's thumbnails, so they don't decode the RAW again. Decodes first if nothing has.
+    public func thumbnailLight(settings s: EditSettings, longEdge: CGFloat) -> CIImage? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let (decoded, decodedWith) = previewDecode(for: s, allowDecode: false) else { return nil }
+        let light = decodedWith.sameDecode(as: s)
+            ? decoded : EditRenderer.approximate(decoded, decodedWith: decodedWith, as: s, source: source)
+        let k = longEdge / max(light.extent.width, light.extent.height)
+        let small = light.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: k, kCIInputAspectRatioKey: 1])
+        guard let cg = EditRenderer.context.createCGImage(small, from: small.extent.integral, format: .RGBAh,
+                                                          colorSpace: EditRenderer.linearSRGB) else { return nil }
+        return CIImage(cgImage: cg)
+    }
+
+    /// The Stock tool's pictures: `settings` through each of `choices`, keyed by
+    /// `StockChoice.id`, from the small light (`thumbnailLight`), side by side. No masks or local
+    /// tone: too small to matter.
+    public func stockThumbnails(settings s: EditSettings, choices: [StockChoice], longEdge: CGFloat = 200) -> [String: CGImage] {
+        guard let light = thumbnailLight(settings: s, longEdge: longEdge) else { return [:] }
+        let images = UnsafeMutableBufferPointer<CGImage?>.allocate(capacity: choices.count)
+        images.initialize(repeating: nil)
+        defer { images.deallocate() }
+        let noiseISO = source.noiseISO
+        DispatchQueue.concurrentPerform(iterations: choices.count) { i in
+            images[i] = EditRenderer.cgImage(EditRenderer.finish(light, settings: choices[i].applied(to: s), noiseISO: noiseISO))
+        }
+        var out: [String: CGImage] = [:]
+        for (choice, cg) in zip(choices, images) {
+            if let cg { out[choice.id] = cg }
+        }
+        return out
+    }
+
+    // MARK: Zoomed in
+
+    /// The finished picture's `region` (normalized, top-left origin) at about `longEdge` px on
+    /// its long side, or full resolution if that's less: the sharp zoomed-in area, from the
+    /// full-resolution RAW (held around the area, `ZoomedRender`). `isCurrent` is asked once
+    /// it's this render's turn: false skips it (a newer one is wanted). Nil if skipped or the RAW
+    /// won't decode. `analysis` and `masks` as `EditRenderer.render` takes them.
+    public func renderDetail(settings s: EditSettings, region: CGRect, longEdge: Double = 1600,
+                             analysis: EditAnalysis?, masks: EditMasks?, scopeZoom: Double = 1, scopes: Bool = true,
+                             isCurrent: () -> Bool = { true }) -> DetailResult? {
+        detailLock.lock()
+        defer { detailLock.unlock() }
+        guard isCurrent() else { return nil }
+        return EnginePriority.interactive {
+            let full = s.finishedSize(of: source.size)
+            let regionLong = max(region.width * full.width, region.height * full.height)
+            let scale = min(1, longEdge / max(regionLong, 1))
+            guard let (finished, px) = try? zoomed.render(source, settings: s, scale: scale, region: region,
+                                                          analysis: analysis, masks: masks)
+            else { return nil }
+            let held = zoomed.heldBytes
+            costLock.withLock { detailBytes = held }
+            let e = finished.extent
+            guard px.width >= 1, px.height >= 1, let cg = EditRenderer.cgImage(finished.cropped(to: px)) else { return nil }
+            // Scopes read the rendered pixels rather than running the chain again.
+            let measured = scopes ? Scopes.measure(CIImage(cgImage: cg), zoom: scopeZoom) : nil
+            return DetailResult(image: cg, rect: px.normalized(in: e), vectorTrace: measured?.vectorImage(),
+                                waveformTrace: measured?.waveformImage(), histogram: measured?.histogram)
+        }
+    }
+
+    // MARK: Ahead of need
+
+    /// Gets the photo ready to show with `settings` before it's opened (paging through a day):
+    /// decodes the preview, renders the exact picture (so the first render is a cache hit) and
+    /// measures `prime`'s pieces, giving way to interactive renders. Blocking: call on
+    /// `Background.prime`.
+    public func preload(settings: EditSettings, prime pieces: [PhotoReading.Piece] = []) {
+        EnginePriority.background {
+            EnginePriority.yield()
+            _ = render(RenderRequest(settings: settings, scopes: false, interactive: false))
+            if !pieces.isEmpty { reading.prime(pieces, yielding: true) }
+        }
+    }
+
+    // MARK: Memory
+
+    /// Roughly what this engine holds in memory, in bytes: the preview decode (half float), the
+    /// last pictures, the zoomed-in area's decode, and the reading's decode and picture. Never
+    /// waits for a render.
+    public var memoryCost: Int {
+        costLock.withLock { previewBytes + detailBytes } + reading.heldBytes
+    }
+
+    /// Lets go of the decodes and pictures (they're made again when next needed). The reading's
+    /// measurements stay. Waits for a render under way.
+    public func releaseMemory() {
+        lock.withLock {
+            held = nil
+            recent = []
+            updatePreviewBytes()
+        }
+        detailLock.withLock {
+            zoomed.release()
+            costLock.withLock { detailBytes = 0 }
+        }
+    }
+
+    /// Preview decodes made (RAW decodes, or the reading's decode taken up), for tests.
+    public var decodes: Int { lock.withLock { previewDecodes } }
+    /// Decodes made only to measure an analysis (the preview wasn't at its size), for tests.
+    var analysisDecodeCount: Int { lock.withLock { analysisDecodes } }
+
+    // MARK: Storage
+
+    private let lock = NSLock()
+    private var _previewLongEdge: Double
+    /// The preview decode in memory (linear half floats), what it was decoded with, and the long
+    /// edge it was decoded for.
+    private var held: (image: CIImage, settings: EditSettings, longEdge: Double)?
+    /// The analysis for the last decode that needed one.
+    private var heldAnalysis: EditAnalysis?
+    private var previewDecodes = 0
+    private var analysisDecodes = 0
+
+    /// What a picture depends on besides the decode. A picture with the same key is reused when
+    /// only the scope region or zoom changed (panning, zooming).
+    private struct Key: Equatable {
+        let settings: EditSettings
+        /// An interactive picture is never reused as the exact one.
+        let quality: EditRenderer.Quality
+        let overlay: MaskTarget?
+        let hasMasks: Bool
+    }
+    /// The last two pictures, newest first: with and without a mask tint, so Show Mask toggled
+    /// back and forth costs one render, not two.
+    private var recent: [(key: Key, image: CGImage, measured: CIImage)] = []
+
+    private let detailLock = NSLock()
+    private let zoomed = ZoomedRender()
+
+    /// What `memoryCost` reports, kept apart so asking never waits for a render.
+    private let costLock = NSLock()
+    private var previewBytes = 0
+    private var detailBytes = 0
+
+    /// The held decode for `s`, decoding (when `allowDecode`, or nothing's held) if it isn't
+    /// `s`'s decode at the preview's size. Without decoding, a held decode at another size is
+    /// resampled to it. Lock held.
+    private func previewDecode(for s: EditSettings, allowDecode: Bool) -> (CIImage, EditSettings)? {
+        let target = _previewLongEdge
+        if let held, held.longEdge == target, held.settings.sameDecode(as: s) { return (held.image, held.settings) }
+        if let held, !allowDecode {
+            guard held.longEdge != target else { return (held.image, held.settings) }
+            let e = held.image.extent
+            let k = target / max(e.width, e.height)
+            let resized = held.image.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: k, kCIInputAspectRatioKey: 1])
+            return (resized, held.settings)
+        }
+        if target == EditAnalysis.decodeLongEdge, reading.settings.sameDecode(as: s), let image = try? reading.decoded {
+            // Already held in memory; measured by (and for) everyone sharing the reading.
+            replaceHeld((image, reading.settings, target))
+            return (image, reading.settings)
+        }
+        guard let image = try? EditRenderer.decode(source, settings: s, scale: source.scale(forLongEdge: target)),
+              !image.extent.isEmpty, !image.extent.isInfinite
+        else { return nil }
+        // Rendered into memory once, so later passes don't re-decode the RAW; held the way the
+        // reading holds its decode, so either gives the same pixels (and analysis).
+        let decoded = AutoAdjust.Scene.held(image)
+        replaceHeld((decoded, s, target))
+        return (decoded, s)
+    }
+
+    private func replaceHeld(_ new: (image: CIImage, settings: EditSettings, longEdge: Double)) {
+        held = new
+        recent = []
+        previewDecodes += 1
+        updatePreviewBytes()
+    }
+
+    /// `memoryCost`'s share for the preview, from what's held now. Lock held.
+    private func updatePreviewBytes() {
+        var bytes = held.map { Self.bytes($0.image.extent, perPixel: 8) } ?? 0
+        for r in recent { bytes += r.image.bytesPerRow * r.image.height }
+        costLock.withLock { previewBytes = bytes }
+    }
+
+    private static func bytes(_ extent: CGRect, perPixel: Int) -> Int {
+        guard extent.width.isFinite, extent.height.isFinite else { return 0 }
+        return Int(extent.width) * Int(extent.height) * perPixel
+    }
+}
+
+/// A generation number shared with a background queue: the newest request wins, older ones
+/// skip their work when it's their turn.
+public final class LatestGeneration: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    public init() {}
+    public func set(_ v: Int) { lock.withLock { value = v } }
+    public func get() -> Int { lock.withLock { value } }
+}

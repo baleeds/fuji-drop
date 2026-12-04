@@ -8,12 +8,11 @@ import UIKit
 
 extension CullingModel {
     /// The iPhone's model: keepers saved to Photos (or the Keepers library, while it's on), picks in UserDefaults (the same keys as
-    /// always), the phone's limits, and compare's full-size decodes reused when saving.
+    /// always), and the phone's limits.
     static func iPhone() -> CullingModel {
         CullingModel(destination: AppKeepDestination(),
                      store: UserDefaultsCullingStore(),
-                     configuration: ImportConfiguration(daySamples: DayCollageLayout.samples),
-                     cachedFullResolution: { PreviewImageLoader.shared.cachedFullResolution(raw: $0)?.cgImage })
+                     configuration: ImportConfiguration(daySamples: DayCollageLayout.samples))
     }
 
     func selectionState(_ id: String) -> SelectionCircle.Kind {

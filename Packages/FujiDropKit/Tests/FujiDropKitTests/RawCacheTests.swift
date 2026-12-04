@@ -55,4 +55,34 @@ final class RawCacheTests: XCTestCase {
         XCTAssertNil(cache.cachedURL(name: "DSCF0001", size: 1))
         XCTAssertNil(cache.cachedURL(name: "DSCF0002", size: 1))
     }
+
+    func testPruneByAgeKeepsRecentlyUsed() throws {
+        let now = Date(timeIntervalSince1970: 2_000_000)
+        try cache.adopt(try download("DSCF0001"), name: "DSCF0001", size: 1, now: now.addingTimeInterval(-8 * 24 * 3600))
+        try cache.adopt(try download("DSCF0002"), name: "DSCF0002", size: 1, now: now.addingTimeInterval(-6 * 24 * 3600))
+        cache.prune(olderThan: 7 * 24 * 3600, now: now)
+        XCTAssertNil(cache.cachedURL(name: "DSCF0001", size: 1), "used more than a week ago")
+        XCTAssertNotNil(cache.cachedURL(name: "DSCF0002", size: 1))
+    }
+
+    func testPolicyTrimsOnlyThePhonesCache() throws {
+        let t0 = Date(timeIntervalSince1970: 1_000_000)
+        for i in 0..<3 {
+            try cache.adopt(try download("DSCF000\(i)"), name: "DSCF000\(i)", size: 1, now: t0.addingTimeInterval(Double(i)))
+        }
+        cache.trim(.retained(maxAge: 3600))
+        XCTAssertTrue((0..<3).allSatisfy { cache.contains(name: "DSCF000\($0)", size: 1) }, "the Mac keeps them all")
+        cache.trim(.recent(keep: 1))
+        XCTAssertTrue(cache.contains(name: "DSCF0002", size: 1))
+        XCTAssertFalse(cache.contains(name: "DSCF0000", size: 1))
+    }
+
+    func testContainsDoesNotMarkAsUsed() throws {
+        let t0 = Date(timeIntervalSince1970: 1_000_000)
+        try cache.adopt(try download("DSCF0001"), name: "DSCF0001", size: 1, now: t0)
+        try cache.adopt(try download("DSCF0002"), name: "DSCF0002", size: 1, now: t0.addingTimeInterval(1))
+        XCTAssertTrue(cache.contains(name: "DSCF0001", size: 1))
+        cache.prune(keep: 1)
+        XCTAssertFalse(cache.contains(name: "DSCF0001", size: 1), "still the least recently used")
+    }
 }
