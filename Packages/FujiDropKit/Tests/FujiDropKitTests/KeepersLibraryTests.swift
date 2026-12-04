@@ -553,6 +553,35 @@ final class KeepersLibraryTests: XCTestCase {
         XCTAssertTrue(macOwed.isEmpty)
     }
 
+    func testNoPreviewsRenderWhileAnEditorIsOpen() async throws {
+        let phone = try device("iPhone")
+        let open = try keepRequest(1), other = try keepRequest(2)
+        let openItem = try await phone.library.keep(open)
+        let otherItem = try await phone.library.keep(other)
+        let openRef = VariantRef(key: open.key, id: openItem.mainVariant)
+        let otherRef = VariantRef(key: other.key, id: otherItem.mainVariant)
+
+        // Reopened before the last close finished: two holds.
+        var holds = [phone.library.holdPreviewRenders(), phone.library.holdPreviewRenders()]
+        var edit = EditSettings()
+        edit.exposure = 0.4
+        try await phone.library.updateVariant(openItem.mainVariant, of: open.key, settings: edit)
+        try await phone.library.updateVariant(otherItem.mainVariant, of: other.key, settings: edit)
+        await phone.library.renderDuePreviews(with: StubRenderer())
+        let held = await phone.library.previewsDue
+        XCTAssertEqual(held, [openRef, otherRef], "not the open keeper's, nor any other's")
+        let recover = await phone.library.shouldRenderFromOriginal(otherRef)
+        XCTAssertFalse(recover)
+
+        holds.removeFirst()
+        XCTAssertTrue(phone.library.previewRendersHeld, "still open once more")
+        holds.removeAll()
+        XCTAssertFalse(phone.library.previewRendersHeld)
+        await phone.library.renderDuePreviews(with: StubRenderer())
+        let closed = await phone.library.previewsDue
+        XCTAssertTrue(closed.isEmpty, "rendered once the editor closed")
+    }
+
     // MARK: Scale
 
     func testReconcileTwoThousandKeepers() async throws {

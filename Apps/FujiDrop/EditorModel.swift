@@ -153,8 +153,9 @@ final class EditorModel: ObservableObject {
     /// A full-resolution rendering of the zoomed-in area, drawn over the preview.
     @Published private(set) var detail: (image: UIImage, rect: CGRect)?
     @Published private(set) var preview: UIImage?
-    @Published private(set) var vectorTrace: CGImage?
-    @Published private(set) var waveformTrace: CGImage?
+    /// The scopes' traces: their own object, so panning (which measures them again for each
+    /// step) redraws only the scopes, not the whole editor.
+    let scopes = ScopeTraces()
     @Published var scopeZoom: Double = 1 {
         didSet { if scopeZoom != oldValue { requestRender(); scheduleDetail() } }
     }
@@ -258,6 +259,7 @@ final class EditorModel: ObservableObject {
         folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("Editor", isDirectory: true)
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        AppLibrary.shared.editorOpened()
     }
 
     deinit {
@@ -303,7 +305,7 @@ final class EditorModel: ObservableObject {
                     notes.append("Edited in a newer Keepers: you can look, but changes here aren't saved.")
                 }
             }
-            let source = try await Background.raw { () -> Result<EditRenderer.Source, Error> in
+            let source = try await Background.editorRAW { () -> Result<EditRenderer.Source, Error> in
                 Result {
                     // Warm the film stocks here, off the main thread, before the Stock tool lists them.
                     _ = StockLibrary.all
@@ -358,7 +360,7 @@ final class EditorModel: ObservableObject {
         } else {
             updateAdjustedTools()
             requestRender()
-            scheduleDetail()
+            scheduleDetail(settle: .zero)
             scheduleThumbnails()
         }
     }
@@ -452,7 +454,7 @@ final class EditorModel: ObservableObject {
         let current = settings
         say("Setting white balance…", .progress, about: .whiteBalance)
         Task {
-            let wb = await Background.raw { EditRenderer.neutralWhiteBalance(source, at: decodedPoint, settings: current) }
+            let wb = await Background.editorRAW { EditRenderer.neutralWhiteBalance(source, at: decodedPoint, settings: current) }
             if let wb {
                 Haptics.success()
                 settings.temperature = wb.temperature
@@ -512,7 +514,7 @@ final class EditorModel: ObservableObject {
         }
         Task {
             let t0 = Date()
-            let solved = await Background.decode {
+            let solved = await Background.editor {
                 Result { () throws -> AutoAdjust.Result in
                     progress("Analyzing…")
                     let scene = try reading.autoScene
@@ -523,7 +525,7 @@ final class EditorModel: ObservableObject {
             if case .finding = masks { autoStage = "Finding masks" }
             let found = await finding?.value
             // The regions measure the sky in Auto's picture: a small render, kept off the main thread.
-            let result = await Background.decode {
+            let result = await Background.editor {
                 solved.map { r in found.map { r.withRegions($0, progress: progress) } ?? r }
             }
             autoRunning = false
@@ -618,7 +620,7 @@ final class EditorModel: ObservableObject {
             if let settle { try? await Task.sleep(for: settle) }
             guard !Task.isCancelled else { return }
             let started = Date()
-            let images = await Background.decode {
+            let images = await Background.editor {
                 cache.thumbnailLight(source, settings: key, longEdge: 200)
                     .map { Self.thumbnails($0, source: source, settings: key, choices: choices) } ?? [:]
             }
@@ -764,13 +766,15 @@ final class EditorModel: ObservableObject {
         let task = Task { () -> EditMasks? in
             let t0 = Date()
             // On the concurrent queue: the reading may already be measuring them (`primeReading`),
-            // and waiting for it mustn't hold up the RAW queue's zoomed renders.
-            let measured = await Background.decode { Result { try reading.masks } }
+            // and waiting for it mustn't hold up the editor's RAW queue (zoomed renders).
+            let measured = await Background.editor { Result { try reading.masks } }
             guard case .success(let result) = measured else {
                 if case .failure(let error) = measured {
                     masks = .failed(error.localizedDescription)
                     log("Edit \(name): masks failed: \(error.localizedDescription)")
                 }
+                // A zoomed render waiting for them goes ahead (measuring them itself).
+                if detailWaiting { scheduleDetail() }
                 return nil
             }
             masks = .found(result)
@@ -818,6 +822,9 @@ final class EditorModel: ObservableObject {
     private var detailGeneration = 0
     /// The detail render wanted now, readable from the render queue.
     private let latestDetail = LatestGeneration()
+    /// Holds the decode around the zoomed area, so a change that leaves the decode alone (a
+    /// stock, most sliders) only runs the finish again.
+    private let zoomedRender = ZoomedRender()
 
     func setVisibleRect(_ rect: CGRect) {
         guard rect != visible else { return }
@@ -835,14 +842,16 @@ final class EditorModel: ObservableObject {
         detailTask?.cancel()
         detail = nil
         requestRender()
-        scheduleDetail()
+        // A tap (a stock, Auto, Undo): at once. Drags wait for the release (`setDragging`).
+        scheduleDetail(settle: .zero)
         scheduleThumbnails()
     }
 
-    /// Once zoom, pan and sliders have been still for a moment, renders the visible area from
-    /// the full-resolution RAW (Core Image decodes only that region).
-    private func scheduleDetail() {
+    /// Once zoom and pan have been still for `settle`, renders the visible area from the
+    /// full-resolution RAW (`ZoomedRender`: only around that area, held for the next change).
+    private func scheduleDetail(settle: Duration = .milliseconds(250)) {
         detailTask?.cancel()
+        detailWaiting = false
         let wantsDetail = visible.width < 0.85 || visible.height < 0.85
         guard wantsDetail, tool != .crop, !showingOriginal, overlay == nil, let source else { return }
         detailGeneration += 1
@@ -850,40 +859,56 @@ final class EditorModel: ObservableObject {
         let generation = detailGeneration
         let region = visible, s = settings
         detailTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(250))
+            if settle > .zero { try? await Task.sleep(for: settle) }
             guard let self, !Task.isCancelled, !self.dragging, generation == self.detailGeneration else { return }
             let analysis = self.analysis, masks = self.masks.masks, zoom = self.scopeZoom
-            let latest = self.latestDetail
+            // Measured by the preview's render, or by the masks being found: wait for them
+            // rather than measure again on the queue every zoomed render shares (seconds).
+            let masksFinding = if case .finding = self.masks { true } else { false }
+            guard Self.analysisFits(analysis, s), !(masksFinding && s.needsMasks) else {
+                self.detailWaiting = true
+                return
+            }
+            let latest = self.latestDetail, zoomed = self.zoomedRender
             latest.set(generation)
             // One full-resolution decode at a time (they're large), skipping any that went stale
             // while waiting their turn.
-            let rendered = await Background.raw { () -> (image: CGImage, rect: CGRect, traces: (CGImage?, CGImage?)?)? in
+            let rendered = await Background.editorRAW { () -> (image: CGImage, rect: CGRect, traces: (CGImage?, CGImage?)?)? in
                 guard latest.get() == generation else { return nil }
                 return Self.renderDetail(source, settings: s, region: region, analysis: analysis, masks: masks,
-                                         scopeZoom: zoom)
+                                         scopeZoom: zoom, with: zoomed)
             }
             guard !Task.isCancelled, generation == self.detailGeneration, let rendered else { return }
             self.detail = (UIImage(cgImage: rendered.image), rendered.rect)
             // Scopes from the full-resolution pixels on screen, while the view stays put.
             if region == self.visible, zoom == self.scopeZoom, let traces = rendered.traces {
-                (self.vectorTrace, self.waveformTrace) = traces
+                scopes.set(vector: traces.0, waveform: traces.1)
             }
         }
+    }
+
+    /// The zoomed render is waiting for the analysis or masks: the preview's next render
+    /// (`renderLoop`) or the masks arriving (`masksFound`) schedule it again.
+    private var detailWaiting = false
+
+    /// The analysis does for `s`: measured from the same decode, or not needed.
+    nonisolated private static func analysisFits(_ analysis: EditAnalysis?, _ s: EditSettings) -> Bool {
+        analysis?.matches(s) ?? !EditAnalysis.isNeeded(for: s)
     }
 
     /// The `region` (normalized in the finished picture) at about 1600 px on its long side, or
     /// full resolution if that's less. Returns the rect actually rendered (pixel-rounded).
     nonisolated private static func renderDetail(_ source: EditRenderer.Source, settings s: EditSettings,
                                                  region: CGRect, analysis: EditAnalysis?, masks: EditMasks?,
-                                                 scopeZoom: Double)
+                                                 scopeZoom: Double, with zoomed: ZoomedRender)
         -> (image: CGImage, rect: CGRect, traces: (CGImage?, CGImage?)?)? {
         let full = s.finishedSize(of: source.size)
         let regionLong = max(region.width * full.width, region.height * full.height)
         let scale = min(1, 1600 / max(regionLong, 1))
-        guard let finished = try? EditRenderer.render(source, settings: s, scale: scale, analysis: analysis, masks: masks)
+        guard let (finished, px) = try? zoomed.render(source, settings: s, scale: scale, region: region,
+                                                      analysis: analysis, masks: masks)
         else { return nil }
         let e = finished.extent
-        let px = region.denormalized(in: e).integral.intersection(e)
         guard px.width >= 1, px.height >= 1, let cg = EditRenderer.cgImage(finished.cropped(to: px)) else { return nil }
         // Scopes read the rendered pixels rather than running the chain again.
         let scopes = Scopes.measure(CIImage(cgImage: cg), zoom: scopeZoom)
@@ -911,8 +936,11 @@ final class EditorModel: ObservableObject {
             let cache = self.cache
             let region = tool == .crop ? Self.wholePicture : visible
             let masks = self.masks.masks, overlay = self.overlay
-            let result = await Background.decode {
-                cache.render(source, settings: s, allowDecode: allowDecode, scopeZoom: zoom,
+            // While a slider drags: the interactive shortcuts (and no decode); the exact picture
+            // follows on release.
+            let quality: EditRenderer.Quality = allowDecode ? .exact : .interactive
+            let result = await Background.editor {
+                cache.render(source, settings: s, quality: quality, allowDecode: allowDecode, scopeZoom: zoom,
                              scopeRegion: region, masks: masks, overlay: overlay)
             }
             if let result {
@@ -921,7 +949,12 @@ final class EditorModel: ObservableObject {
                 analysis = result.analysis
                 // Same picture (only the scopes moved, e.g. panning): keep the image view as is.
                 if preview?.cgImage !== result.image { preview = UIImage(cgImage: result.image) }
-                (vectorTrace, waveformTrace) = (result.vectorTrace, result.waveformTrace)
+                scopes.set(vector: result.vectorTrace, waveform: result.waveformTrace)
+                // The zoomed render was waiting for this picture's measurements.
+                if detailWaiting, Self.analysisFits(result.analysis, settings) {
+                    detailWaiting = false
+                    scheduleDetail()
+                }
             }
         }
         rendering = false
@@ -1050,7 +1083,7 @@ final class EditorModel: ObservableObject {
 
     private func storePreview(of id: UUID, key: String, library: KeepersLibrary) async {
         guard let image = preview?.cgImage else { return }
-        let data = await Background.decode { () -> Data? in LibraryKeeping.heic(image) }
+        let data = await Background.editor { () -> Data? in LibraryKeeping.heic(image) }
         if let data {
             try? await library.storePreview(data, for: VariantRef(key: key, id: id), version: LibraryCoding.hash(settings))
         }
@@ -1079,9 +1112,19 @@ final class EditorModel: ObservableObject {
         }
     }
 
+    /// Until `finish`: the library holds its background work back (`AppLibrary.editorOpened`).
+    private var holdingLibrary = true
+
     /// Closing: saves any change still waiting, and stores the picture on screen as the
-    /// variant's preview, so the Library shows the edit at once.
+    /// variant's preview, so the Library shows the edit at once. Then the library's background
+    /// work carries on.
     func finish() async {
+        defer {
+            if holdingLibrary {
+                holdingLibrary = false
+                AppLibrary.shared.editorClosed()
+            }
+        }
         autosaveTask?.cancel()
         guard autosaves, !readOnly, case .library(let key, _) = target, let id = libraryVariant,
               let library = AppLibrary.shared.library else { return }
@@ -1113,7 +1156,7 @@ final class EditorModel: ObservableObject {
             stage("Preparing")
             let edit = try PhotoEditor.prepare(session, settings: s)
             stage(edit.heic ? "Rendering full-size HEIC" : "Rendering full-size JPEG (Photos won't take HEIC)")
-            let rendered = await Background.raw { () -> Result<Int, Error> in
+            let rendered = await Background.editorRAW { () -> Result<Int, Error> in
                 Result {
                     if edit.heic {
                         try EditRenderer.writeHEIC(source, settings: s, analysis: analysis, masks: masks, to: edit.url)
@@ -1227,6 +1270,8 @@ private final class DecodeCache: @unchecked Sendable {
     /// only the scope region or zoom changed (panning, zooming).
     private struct Key: Equatable {
         let settings: EditSettings
+        /// An interactive picture is never reused as the exact one.
+        let quality: EditRenderer.Quality
         let overlay: MaskTarget?
         let hasMasks: Bool
     }
@@ -1275,14 +1320,15 @@ private final class DecodeCache: @unchecked Sendable {
         return CIImage(cgImage: cg)
     }
 
-    func render(_ source: EditRenderer.Source, settings s: EditSettings, allowDecode: Bool, scopeZoom: Double,
-                scopeRegion r: CGRect, masks: EditMasks?, overlay: MaskTarget?) -> Result? {
+    func render(_ source: EditRenderer.Source, settings s: EditSettings, quality: EditRenderer.Quality,
+                allowDecode: Bool, scopeZoom: Double, scopeRegion r: CGRect, masks: EditMasks?,
+                overlay: MaskTarget?) -> Result? {
         lock.lock()
         defer { lock.unlock() }
         guard decodeIfNeeded(source, settings: s, allowDecode: allowDecode), let decoded, let decodedWith else { return nil }
 
         let picture: (image: CGImage, measured: CIImage)
-        let key = Key(settings: s, overlay: overlay, hasMasks: masks != nil)
+        let key = Key(settings: s, quality: quality, overlay: overlay, hasMasks: masks != nil)
         if let hit = recent.first(where: { $0.key == key }) {
             picture = (hit.image, hit.measured)
         } else {
@@ -1294,8 +1340,10 @@ private final class DecodeCache: @unchecked Sendable {
             }
             let base = decodedWith.sameDecode(as: s)
                 ? decoded : EditRenderer.approximate(decoded, decodedWith: decodedWith, as: s, source: source)
-            let (finished, guide) = EditRenderer.finishWithGuide(base, settings: s, analysis: analysis, masks: masks,
-                                                                 noiseISO: source.noiseISO, keepGuide: overlay != nil)
+            let (finished, guide) = EditRenderer.$quality.withValue(quality) {
+                EditRenderer.finishWithGuide(base, settings: s, analysis: analysis, masks: masks,
+                                             noiseISO: source.noiseISO, keepGuide: overlay != nil)
+            }
             var shown = finished
             if let overlay, let masks, let tint = overlay.tint(masks, guide: guide) {
                 // Straightened and cropped like the picture so it lines up.
@@ -1416,4 +1464,13 @@ extension MaskRegion {
         case .animals: return (1, 0.2, 0.9, 0.5)
         }
     }
+}
+
+/// The scopes' latest traces (`EditorModel.scopes`), watched only by the scopes.
+@MainActor
+final class ScopeTraces: ObservableObject {
+    /// Both at once: one change, not one each.
+    @Published private(set) var current: (vector: CGImage?, waveform: CGImage?) = (nil, nil)
+
+    func set(vector: CGImage?, waveform: CGImage?) { current = (vector, waveform) }
 }

@@ -37,8 +37,9 @@ struct EditorView: View {
         .preferredColorScheme(.dark)
         .task { await model.load() }
         .interactiveDismissDisabled(!model.autosaves && (model.hasChanges || model.phase == .saving))
-        // A library keeper saves itself; closing (any way) saves what's left and its preview.
-        .onDisappear { if model.autosaves { Task { [model] in await model.finish() } } }
+        // A library keeper saves itself; closing (any way) saves what's left and its preview,
+        // and lets the library's background work carry on.
+        .onDisappear { Task { [model] in await model.finish() } }
         .confirmationDialog("Leave without saving?", isPresented: $confirmDiscard, titleVisibility: .visible) {
             Button("Save to Photos") { save() }
             Button("Discard Changes", role: .destructive) { dismiss() }
@@ -80,7 +81,7 @@ struct EditorView: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: canvasHeight(in: geo.size, scopes: scopes))
                     if scopes {
-                        ScopesPanel(model: model).frame(height: Self.scopesHeight).padding(.horizontal, 8)
+                        ScopesPanel(model: model, traces: model.scopes).frame(height: Self.scopesHeight).padding(.horizontal, 8)
                             .padding(.top, Self.scopesTopPadding)
                     }
                     // Whatever the picture doesn't need goes to the sliders.

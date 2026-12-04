@@ -26,9 +26,13 @@ private struct SpikeContent: View {
     @State private var comparing: RAWProbe.Comparison?
     @State private var confirmSetClock = false
     @State private var copied = false
+    @State private var renderPrototype = ProcessInfo.processInfo.arguments.contains("-renderPrototype")
 
     var body: some View {
         List {
+            Section("Render spike") {
+                Button("Metal render prototype") { renderPrototype = true }
+            }
             checklist
             connectSection
             thumbnailSection
@@ -41,6 +45,7 @@ private struct SpikeContent: View {
             logSection
         }
         .disabled(model.busy)
+        .fullScreenCover(isPresented: $renderPrototype) { RenderPrototypeView() }
         .overlay { if model.busy { ProgressView().controlSize(.large) } }
         .onChange(of: camera.phase) { model.refreshConnectionCheck() }
         .onChange(of: camera.files.count) { model.refreshConnectionCheck() }
