@@ -243,3 +243,22 @@ Shadows +0.3, Dehaze 0.3, Halation 0.4, Grain 0.3, Vignette −0.2.
 | Highlights/Shadows | 8.8 | 7.2 (0.02/1/3) | 37.7 | 13.5 (0.02/1/5) |
 | Dehaze | 14.4 | 11.1 (0.03/2/7) | 42.2 | 23.0 (0.03/2/8) |
 | all | 40.5 | 32.7 (0.12/3/7) | 443.1 | 151.2 (0.24/3/8) |
+
+### One-pass Dehaze (Dec 3)
+
+After the haze map's upsample, Dehaze is one Metal kernel (`dhApply`) in place of five Core
+Image filters. Checked pixel by pixel against the formula, it matches within 0.002 linear; the
+filter chain was up to ~3 levels off where removing haze (its colour curve; mean 0.2 levels);
+adding haze matches the chain within 0.07 levels.
+
+Mac (M2 Max), Dehaze alone from a held decode: 3600 px exact 12.9 → 9.5 ms, interactive
+5.3 → 5.8 ms; 1500 px exact 4.8 → 3.1 ms.
+
+iPhone 16, `-compareInteractive` rerun with the kernel (ms):
+
+| Case | 1500 px exact | 1500 px interactive | 3600 px exact | 3600 px interactive |
+|---|---|---|---|---|
+| Texture + Clarity + Sharpening | 32.1 | 13.8 (0.08/1/2) | 156.6 | 63.0 (0.21/1/5) |
+| Highlights/Shadows | 12.7 | 11.7 (0.02/1/3) | 42.3 | 14.1 (0.02/1/5) |
+| Dehaze | 8.2 | 10.1 (0.03/1/8) | 34.0 | 19.5 (0.03/1/7) |
+| all | 33.0 | 32.0 (0.11/1/7) | 435.1 | 136.0 (0.23/2/8) |
