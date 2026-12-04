@@ -25,6 +25,12 @@ public struct ImportConfiguration: Sendable {
     public var keptRAFFolder: URL
     /// Copy the open day's RAFs ahead of culling (`startDayCopy`), as the Mac does.
     public var copiesOpenDay: Bool
+    /// Bytes of embedded previews kept on disk, all cameras (about 0.8 MB each).
+    public var previewCacheBytes: Int64
+    /// A camera plugged in replaces RAFs opened from files. On the iPhone, the camera takes over
+    /// from photos picked in Files. Not on the Mac: a card in a card reader shows up both as
+    /// a folder and as a camera device, and the device's catalog arriving mid-cull dropped the day.
+    public var cameraReplacesFiles: Bool
 
     public init(thumbnailPixels: Int = 360,
                 featurePrintPixels: Int = 512,
@@ -34,7 +40,9 @@ public struct ImportConfiguration: Sendable {
                 visionRequestsAtOnce: Int = 2,
                 daySamples: Int = 3,
                 keptRAFFolder: URL = ImportConfiguration.documentsRAFFolder,
-                copiesOpenDay: Bool = false) {
+                copiesOpenDay: Bool = false,
+                previewCacheBytes: Int64 = PreviewCache.defaultMaxBytes,
+                cameraReplacesFiles: Bool = true) {
         self.thumbnailPixels = thumbnailPixels
         self.featurePrintPixels = featurePrintPixels
         self.scorePixels = scorePixels
@@ -44,6 +52,8 @@ public struct ImportConfiguration: Sendable {
         self.daySamples = daySamples
         self.keptRAFFolder = keptRAFFolder
         self.copiesOpenDay = copiesOpenDay
+        self.previewCacheBytes = previewCacheBytes
+        self.cameraReplacesFiles = cameraReplacesFiles
     }
 
     /// The phone's limits, as they've always been.
@@ -51,7 +61,8 @@ public struct ImportConfiguration: Sendable {
 
     /// The Mac's (docs/DESKTOP-PLAN.md › Import and culling): bigger thumbnails, twice the
     /// Vision requests, the open day's RAFs copied ahead and kept for a week (no count limit:
-    /// a 212-frame day is about 7 GB), and about fifteen full-resolution renders.
+    /// a 212-frame day is about 7 GB), about fifteen full-resolution renders, previews of a
+    /// few whole cards (4 GB), and a card opened as a folder stays open when its device appears.
     public static let mac = ImportConfiguration(thumbnailPixels: 512,
                                                 rawCache: .retained(maxAge: 7 * 24 * 3600),
                                                 fullResolutionCacheBytes: 1_000_000_000,
@@ -59,7 +70,9 @@ public struct ImportConfiguration: Sendable {
                                                 daySamples: 4,
                                                 keptRAFFolder: URL.applicationSupportDirectory
                                                     .appendingPathComponent("Kept RAF", isDirectory: true),
-                                                copiesOpenDay: true)
+                                                copiesOpenDay: true,
+                                                previewCacheBytes: 4_000_000_000,
+                                                cameraReplacesFiles: false)
 
     /// Documents/RAF, the phone's "Also keep RAF files" folder.
     public static var documentsRAFFolder: URL {

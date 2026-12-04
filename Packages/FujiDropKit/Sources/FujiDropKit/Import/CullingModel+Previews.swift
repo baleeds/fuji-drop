@@ -377,16 +377,16 @@ extension CullingModel {
 
     // MARK: Preview cache
 
-    /// Trims the cache (30 days unused, 500 MB cap, all cameras) off the main actor, then
+    /// Trims the cache (30 days unused, `previewCacheBytes`, all cameras) off the main actor, then
     /// refreshes usage. Runs at launch and whenever the preview queue goes idle.
     public func pruneCache() {
-        let cache = cacheRoot
+        let cache = cacheRoot, maxBytes = configuration.previewCacheBytes
         Task {
             let started = Date()
-            let result = await Task.detached(priority: .utility) { cache.prune() }.value
+            let result = await Task.detached(priority: .utility) { cache.prune(maxBytes: maxBytes) }.value
             camera.record(String(format: "Preview cache: %d previews, %lld of %lld MB; trimmed %d (%lld MB) in %.2f s.",
                                  result.remaining.files, result.remaining.bytes / 1_000_000,
-                                 PreviewCache.defaultMaxBytes / 1_000_000, result.removed.files,
+                                 maxBytes / 1_000_000, result.removed.files,
                                  result.removed.bytes / 1_000_000, Date().timeIntervalSince(started)))
             cacheUsage = result.remaining
         }

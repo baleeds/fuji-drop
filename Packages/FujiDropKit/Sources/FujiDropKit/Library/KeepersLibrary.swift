@@ -34,7 +34,7 @@ public enum OriginalStatus: Sendable, Equatable {
 
 /// What `keep` stores for a new keeper.
 public struct KeepRequest: Sendable {
-    /// `Shot.key`: name + size, the same on every device.
+    /// `Shot.key`: camera, name and size; the camera part is as each device named it, so devices match on `Shot.fileIdentity` (`CullingModel.keptElsewhereKey`).
     public var key: String
     /// DSCF1234 / DSCF2729-merged; the files are named after it.
     public var name: String

@@ -107,7 +107,7 @@ public struct KeeperItem: Codable, Hashable, Sendable {
     public static let currentVersion = 1
 
     public var version = KeeperItem.currentVersion
-    /// `Shot.key` (name + size): the same on every device, so a frame kept anywhere is kept.
+    /// `Shot.key` (camera, name and size). A frame kept anywhere is kept: the camera part is as each device named it, so devices match on `Shot.fileIdentity` (`CullingModel.keptElsewhereKey`).
     public let key: String
     /// DSCF1234 / DSCF2729-merged.
     public var name: String

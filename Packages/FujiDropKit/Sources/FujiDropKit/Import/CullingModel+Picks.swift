@@ -17,7 +17,19 @@ extension CullingModel {
     public var keepers: [String: KeeperRecord] { book.keepers }
 
     public func isSelected(_ id: String) -> Bool {
-        shots[id].map { book.isSelected($0.key) || keptElsewhere.contains($0.key) } ?? false
+        shots[id].map { book.isSelected($0.key) || keptElsewhereKey($0.key) != nil } ?? false
+    }
+
+    /// The library's key for a frame kept on any device, if it is: the same file (name and
+    /// size), whatever the camera was called where it was kept.
+    public func keptElsewhereKey(_ key: String) -> String? {
+        if keptElsewhere.isEmpty { return nil }
+        return keptElsewhere.contains(key) ? key : keptElsewhereByFile[Shot.fileIdentity(key)]
+    }
+
+    /// How many of `ids` are kept (`isSelected`), without building the list.
+    public func keptCount(in ids: [String]) -> Int {
+        ids.count(where: isSelected)
     }
 
     /// Selected frames among `ids`, in their order.
@@ -26,7 +38,7 @@ extension CullingModel {
     }
 
     public func isSaved(_ id: String) -> Bool {
-        shots[id].map { book.isSaved($0.key) || keptElsewhere.contains($0.key) } ?? false
+        shots[id].map { book.isSaved($0.key) || keptElsewhereKey($0.key) != nil } ?? false
     }
 
     /// The destination's id (Photos asset) a saved frame was saved as.
@@ -41,8 +53,8 @@ extension CullingModel {
         guard let key = shots[id]?.key else { return }
         // Kept only in the library (on another device, say): deselecting removes it there. Not
         // while it's being kept here: that keep finishes and the frame counts as kept.
-        if saved[key] == nil, keptElsewhere.contains(key), !book.isWaiting(key) {
-            Task { await deleteKeeper(key: key, assetID: key) }
+        if saved[key] == nil, let libraryKey = keptElsewhereKey(key), !book.isWaiting(key) {
+            Task { await deleteKeeper(key: libraryKey, assetID: libraryKey) }
             return
         }
         guard book.isSelected(key) else {

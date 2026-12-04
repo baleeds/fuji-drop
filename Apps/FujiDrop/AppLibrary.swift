@@ -186,7 +186,7 @@ final class LibraryMigration: ObservableObject {
         let done = migrated(AppLibrary.shared.storeKind)
         // Library keeps (their id is the key) and keepers already in the library aren't in Photos
         // to move.
-        return model.saved.filter { !done.contains($0.key) && $0.value != $0.key && !model.keptElsewhere.contains($0.key) }
+        return model.saved.filter { !done.contains($0.key) && $0.value != $0.key && model.keptElsewhereKey($0.key) == nil }
             .map(\.key)
             .sorted { (model.keepers[$0]?.date ?? .distantPast, $0) < (model.keepers[$1]?.date ?? .distantPast, $1) }
     }

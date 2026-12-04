@@ -59,6 +59,23 @@ final class CullingModelTests: XCTestCase {
         try await until("the cache cleared") { !FileManager.default.fileExists(atPath: copy.path) }
     }
 
+    /// A frame kept on the iPhone, where the camera was "X-T1", shows as kept from a card
+    /// reader, where it's "Phone" (files) or the card's volume name.
+    func testKeptOnAnotherDeviceMatchesByFile() async throws {
+        let model = CullingModel(destination: RecordingDestination(), store: MemoryCullingStore(), configuration: .mac)
+        model.importFiles([folder], folder: true)
+        try await until("the card is read") { model.connection == .connected && model.days.count == 1 }
+        let id = try XCTUnwrap(model.shots.keys.sorted().first)
+        let here = try XCTUnwrap(model.shots[id]?.key)
+        let there = "X-T1/" + CullingModel.Shot.fileIdentity(here)
+        XCTAssertNotEqual(here, there)
+        model.keptElsewhere = [there]
+        XCTAssertTrue(model.isSelected(id))
+        XCTAssertTrue(model.isSaved(id))
+        XCTAssertEqual(model.keptElsewhereKey(here), there, "deselecting removes the library's keeper")
+        XCTAssertEqual(model.shots.keys.filter(model.isSelected).count, 1, "only that file")
+    }
+
     func testThePhoneCopiesNothing() async throws {
         let model = CullingModel(destination: RecordingDestination(), store: MemoryCullingStore(), configuration: .iPhone)
         model.importFiles([folder], folder: true)
