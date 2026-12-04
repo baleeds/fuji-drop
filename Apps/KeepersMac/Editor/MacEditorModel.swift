@@ -221,9 +221,6 @@ final class MacEditorModel: ObservableObject {
                 if !said.isEmpty { say(said.joined(separator: " ")) }
                 if start.needsMasks || openSections.contains(.masks) { findMasks() }
                 requestRender()
-                // Every keeper starts from Auto (DESKTOP-PLAN › Editing): the first time it's
-                // opened unedited, Auto runs and its values are the edit.
-                if variant.isUnedited, variant.auto == nil, !readOnly { auto() }
             } catch {
                 guard generation == self.generation else { return }
                 downloadProgress = nil
@@ -266,6 +263,7 @@ final class MacEditorModel: ObservableObject {
         autoRunning = false
         autoStage = nil
         autoReport = nil
+        autoUndo = nil
         stockThumbnails = [:]
         thumbnailsFor = nil
         conflict = nil
@@ -502,9 +500,21 @@ final class MacEditorModel: ObservableObject {
 
     // MARK: Auto
 
-    /// Auto (`AutoAdjust`) from the edit as it is: its values become the edit and its baseline.
-    /// ⌘Z undoes it.
+    /// The edit before the last Auto and what Auto made of it: while the edit is still Auto's,
+    /// the button undoes it; once anything changes, it solves again (as on the iPhone).
+    /// `baseline`: the Auto baseline before it, back with Undo Auto.
+    private var autoUndo: (before: EditSettings, after: EditSettings, baseline: EditSettings?)?
+    var canUndoAuto: Bool { autoUndo?.after == settings }
+
+    /// Auto (`AutoAdjust`) from the edit as it is, or Undo Auto right after it. Its values
+    /// become the edit and its baseline; ⌘Z undoes it too.
     func auto() {
+        if canUndoAuto, let undo = autoUndo {
+            autoBaseline = undo.baseline
+            settings = undo.before
+            autoUndo = nil
+            return
+        }
         guard !autoRunning, phase == .ready, let source, let reading = engine?.reading else { return }
         autoRunning = true
         let before = settings, generation = self.generation
@@ -545,6 +555,7 @@ final class MacEditorModel: ObservableObject {
                     return
                 }
                 autoReport = report(true)
+                autoUndo = (before, result.settings, autoBaseline)
                 autoBaseline = result.settings
                 settings = result.settings
                 log.notice("Auto on \(self.name, privacy: .public) in \(seconds, format: .fixed(precision: 2)) s")
@@ -554,9 +565,6 @@ final class MacEditorModel: ObservableObject {
             }
         }
     }
-
-    /// Whether the edit is still exactly what Auto set.
-    var atAuto: Bool { autoBaseline != nil && autoBaseline == settings }
 
     // MARK: Looks
 

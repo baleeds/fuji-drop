@@ -45,7 +45,9 @@ private struct ScopesRow: View {
     }
 }
 
-/// Auto: that it ran (and whether the edit is still its values), Redo, and what it read and set.
+/// Auto, as on the iPhone: one button that sets the photo's light, colour, faces and detail;
+/// right after, the same button undoes it, and once anything changes it's Auto again. While
+/// it works it shows the stage it's at; ⓘ shows what the last Auto read and set.
 private struct AutoRow: View {
     @ObservedObject var model: MacEditorModel
     @State private var details = false
@@ -56,14 +58,13 @@ private struct AutoRow: View {
                 ProgressView().controlSize(.small)
                 Text(model.autoStage ?? "Auto…").foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
-            } else if model.autoBaseline != nil {
-                Label(model.atAuto ? "Auto applied" : "Auto, adjusted", systemImage: "wand.and.stars")
-                    .foregroundStyle(model.atAuto ? Color.accentColor : .secondary)
+            } else if model.canUndoAuto {
+                Button { model.auto() } label: { Label("Undo Auto", systemImage: "arrow.uturn.backward") }
+                    .help("Back to the edit before Auto (A)")
                 Spacer()
-                Button("Redo") { model.auto() }
-                    .help("Run Auto again from the edit as it is (⌘Z undoes it)")
             } else {
                 Button { model.auto() } label: { Label("Auto", systemImage: "wand.and.stars") }
+                    .help("Set the light, colour, faces and detail for this photo (A)")
                 Spacer()
             }
             if model.autoReport != nil, !model.autoRunning {
