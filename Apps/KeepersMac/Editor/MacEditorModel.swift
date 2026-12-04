@@ -822,8 +822,18 @@ final class MacEditorModel: ObservableObject {
     func setVisibleRect(_ rect: CGRect) {
         guard rect != visible else { return }
         visible = rect
+        // Panning or zooming: the sharp area was made for the view that was, and its edges show
+        // against the softer preview as the view moves. A new one comes when the view settles.
+        dropDetail()
         requestRender()
         scheduleDetail()
+    }
+
+    /// The sharp zoomed area is stale: gone at once, along with any render of it under way.
+    private func dropDetail() {
+        latestDetail.set(latestDetail.get() + 1)
+        detailTask?.cancel()
+        picture.clearDetail()
     }
 
     /// The preview decode's long edge: the photo's long side as it fits the view, in steps of
@@ -841,8 +851,7 @@ final class MacEditorModel: ObservableObject {
     // MARK: Rendering
 
     private func pictureChanged() {
-        detailTask?.cancel()
-        picture.clearDetail()
+        dropDetail()
         requestRender()
         // Mid-drag there's no zoomed render: the drag's end schedules one (`setDragging`).
         guard !dragging else { return }

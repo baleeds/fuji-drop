@@ -9,11 +9,7 @@ final class HighlightRecoveryProbeTests: XCTestCase {
     static let longEdge = 960.0
 
     func testSkinAndWindowTones() throws {
-        var urls = AutoReference.rafs
-        if let only = ProcessInfo.processInfo.environment["FUJIDROP_ONLY"] {
-            let names = Set(only.split(separator: ",").map(String.init))
-            urls = urls.filter { names.contains($0.deletingPathExtension().lastPathComponent) }
-        }
+        let urls = AutoReference.selectedRAFs
         guard !urls.isEmpty else { throw XCTSkip("Set FUJIDROP_SAMPLES=1 (samples/*.RAF, samples/edits/) or FUJIDROP_TEST_RAF.") }
         let out = FilmPathProbeTests.repoRoot.appendingPathComponent("build/highlight-probe", isDirectory: true)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)

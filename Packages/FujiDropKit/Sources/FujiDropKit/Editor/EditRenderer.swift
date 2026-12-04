@@ -225,6 +225,8 @@ extension EditRenderer {
         let localTone = abs(s.highlights) > 0.001 || abs(s.shadows) > 0.001
         let fixed = abs(s.exposure) > 0.001
             ? decoded.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: -s.exposure]) : decoded
+        // Held maps (`HeldMaps`) follow this guide without being keyed on it: it changes only with
+        // the decode, which they're kept with.
         var guide = fixed.applyingFilter("CILinearToSRGBToneCurve")
         if keepGuide || s.needsMasks || (localTone && analysis != nil) { guide = guide.insertingIntermediate(cache: false) }
 
@@ -237,7 +239,7 @@ extension EditRenderer {
         // The analysis' base layer laid over the picture, once: for Highlights and Shadows' local
         // part and the masks' Highlights.
         let needsBase = localTone || s.masksInUse.contains { s[$0].usesHighlights }
-        let base = needsBase ? analysis.map { a in held("base", from: [a.base], precise: true) { upsample(a.base, guide: guide) } } : nil
+        let base = needsBase ? analysis.map { heldUpsample($0.base, guide: guide, precise: true) } : nil
         if localTone {
             light = FilmLight.shadowsHighlights(light, settings: s, middleGrey: middleGrey, base: base, analysis: analysis)
         }
@@ -482,31 +484,26 @@ extension EditRenderer {
         init(masks: EditMasks, guide: CIImage) {
             self.masks = masks
             self.guide = guide
-            person = masks.people.map { EditRenderer.upsample($0.person, guide: guide) }
+            person = masks.people.map { EditRenderer.heldUpsample($0.person, guide: guide) }
             guided = masks.scene?.maps.values.first.flatMap { GuidedMask(guide: guide, gridWidth: $0.extent.width) }
         }
 
-        /// The region's mask, held when the render holds its maps (`HeldMaps`).
+        /// The region's mask; held when the render holds its maps (`HeldMaps`), each keyed on the
+        /// measured maps it's made from.
         func mask(_ region: MaskRegion) -> CIImage? {
-            guard EditRenderer.heldMaps != nil, masks.has(region) else { return made(region) }
-            let scene = region.sceneGroup.flatMap { masks.scene?.maps[$0] }
-            guard let mask = made(region) else { return nil }
-            return EditRenderer.held("region \(region)", from: [masks.people?.person, masks.people?.skin, masks.subject?.subject, scene]) { mask }
-        }
-
-        private func made(_ region: MaskRegion) -> CIImage? {
             guard masks.has(region) else { return nil }
             switch region {
             case .person: return person
-            case .skin: return masks.people.map { EditRenderer.upsample($0.skin, guide: guide) }
-            case .subject: return masks.subject.map { EditRenderer.upsample($0.subject, guide: guide) }
-            case .background:
-                return masks.subject.map { EditRenderer.upsample($0.subject, guide: guide).applyingFilter("CIColorInvert") }
+            case .skin: return masks.people.map { EditRenderer.heldUpsample($0.skin, guide: guide) }
+            case .subject: return masks.subject.map { EditRenderer.heldUpsample($0.subject, guide: guide) }
+            case .background: return mask(.subject)?.applyingFilter("CIColorInvert")
             default:
                 guard let group = region.sceneGroup, let map = masks.scene?.maps[group] else { return nil }
-                var fitted = guided?.refine(map) ?? EditRenderer.upsample(map, guide: guide)
-                if region == .windows { fitted = WindowMask.refine(fitted, map: map, guide: guide) }
-                return minus(fitted, person)
+                return EditRenderer.held("region \(region)", from: [map, masks.people?.person]) {
+                    var fitted = guided?.refine(map) ?? EditRenderer.upsample(map, guide: guide)
+                    if region == .windows { fitted = WindowMask.refine(fitted, map: map, guide: guide) }
+                    return minus(fitted, person)
+                }
             }
         }
 
@@ -593,7 +590,7 @@ extension EditRenderer {
                                                  sharpening: t.hairSharpening * hair)
             if let bands = DetailBands(image, using: [a], noiseLimit: noiseLimit) {
                 let rich = colour(bands.apply(a, darkShare: t.hairDarkShare), warmth: 0, saturation: t.hairSaturation * hair, hue: 0)
-                image = blend(rich, over: image, mask: held("face hair", from: [small]) { upsample(small, guide: guide) })
+                image = blend(rich, over: image, mask: heldUpsample(small, guide: guide))
             }
         }
         guard skin + eyes + teeth + lips > 0.001, let anyMask = faces.masks.values.first, !faces.faces.isEmpty else { return image }
@@ -610,9 +607,7 @@ extension EditRenderer {
                                      width: r.width * scale, height: r.height * scale))
         }.intersection(e)
         guard !region.isEmpty else { return image }
-        func mask(_ part: FaceParts.Part) -> CIImage? {
-            faces.mask(part).map { small in held("face \(part)", from: [small]) { upsample(small, guide: guide) } }
-        }
+        func mask(_ part: FaceParts.Part) -> CIImage? { faces.mask(part).map { heldUpsample($0, guide: guide) } }
         func saturated(_ img: CIImage, _ amount: Double) -> CIImage {
             img.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1 + amount])
         }
@@ -625,7 +620,7 @@ extension EditRenderer {
         // Faces too small to smooth are judged in the picture (the fixed decode), not this
         // rendering, so the preview and the full-size save agree.
         if skin > 0.001, pictureFaceWidth * 0.035 >= 1.5, let small = faces.mask(.skin) {
-            let m = held("face skin", from: [small]) { upsample(small, guide: guide) }
+            let m = heldUpsample(small, guide: guide)
             let core = held("face skin core", from: [small]) { upsample(skinCore(small, reach: coarse / scale), guide: guide) }
             out = blend(smoothSkin(out, fine: fine, coarse: coarse, wide: wide, amount: skin, skin: m), over: out, mask: core)
         }

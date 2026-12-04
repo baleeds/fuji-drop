@@ -18,11 +18,10 @@ final class HeldMaps: @unchecked Sendable {
     private var entries: [String: (sources: [CIImage], image: CIImage, bytes: Int)] = [:]
     /// Maps made (tests).
     private(set) var made = 0
+    /// Bytes held.
+    var bytes: Int { entries.values.reduce(0) { $0 + $1.bytes } }
 
     init(rect: CGRect) { self.rect = rect.integral }
-
-    /// Bytes held.
-    private(set) var bytes = 0
 
     /// The map called `name`, made from `sources` by `make`: held from an earlier render when made
     /// from the same sources, else made now and held. `precise` keeps half floats (tone values);
@@ -46,7 +45,6 @@ final class HeldMaps: @unchecked Sendable {
         let held = CIImage(bitmapData: data, bytesPerRow: w * bytesPerPixel, size: rect.size, format: format, colorSpace: nil)
             .transformed(by: CGAffineTransform(translationX: rect.minX, y: rect.minY))
             .clampedToExtent().cropped(to: image.extent)
-        bytes += w * h * bytesPerPixel - (entries[name]?.bytes ?? 0)
         entries[name] = (sources, held, w * h * bytesPerPixel)
         made += 1
         return held
@@ -61,5 +59,10 @@ extension EditRenderer {
     static func held(_ name: String, from sources: [CIImage?], precise: Bool = false, _ make: () -> CIImage) -> CIImage {
         guard let maps = heldMaps else { return make() }
         return maps.map(name, from: sources.compactMap { $0 }, precise: precise, make)
+    }
+
+    /// `map` laid over `guide` along its edges (`upsample`), held, keyed on `map` itself.
+    static func heldUpsample(_ map: CIImage, guide: CIImage, precise: Bool = false) -> CIImage {
+        held("upsample \(ObjectIdentifier(map))", from: [map], precise: precise) { upsample(map, guide: guide) }
     }
 }

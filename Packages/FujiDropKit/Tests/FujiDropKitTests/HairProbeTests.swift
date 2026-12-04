@@ -9,11 +9,7 @@ final class HairProbeTests: XCTestCase {
     static let longEdge = 1800.0
 
     func testHairBrightness() throws {
-        var urls = AutoReference.rafs
-        if let only = ProcessInfo.processInfo.environment["FUJIDROP_ONLY"] {
-            let names = Set(only.split(separator: ",").map(String.init))
-            urls = urls.filter { names.contains($0.deletingPathExtension().lastPathComponent) }
-        }
+        let urls = AutoReference.selectedRAFs
         guard !urls.isEmpty else { throw XCTSkip("Set FUJIDROP_SAMPLES=1.") }
         let out = FilmPathProbeTests.repoRoot.appendingPathComponent("build/hair-probe", isDirectory: true)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)

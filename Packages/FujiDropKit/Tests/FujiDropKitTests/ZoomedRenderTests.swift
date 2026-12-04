@@ -86,7 +86,6 @@ final class ZoomedRenderTests: XCTestCase {
         func map(_ inside: (Int, Int) -> Bool) -> CIImage {
             EditRenderer.lumaImage((0..<(w * h)).map { inside($0 % w, $0 / w) ? 1 : 0 }, width: w, height: h)
         }
-        let person = map { x, _ in x > 34 }
         func masks(_ person: CIImage) -> EditMasks {
             var m = EditMasks(people: PeopleMask(person: person, skin: map { x, y in x > 40 && y < 20 }, personCoverage: 0.4,
                                                  skinCoverage: 0.1, personTones: .empty),
@@ -111,10 +110,10 @@ final class ZoomedRenderTests: XCTestCase {
             let worst = zip(a, b).map { abs($0 - $1) }.max() ?? 1
             XCTAssertLessThan(worst, 0.006, "\(label): differs from the whole render by \(worst)")
         }
-        let first = masks(person)
+        let first = masks(map { x, _ in x > 34 })
         try check(s, first, "first")
         let made = zoomed.mapsMade
-        XCTAssertGreaterThanOrEqual(made, 4, "the base layer and the person, subject and background masks")
+        XCTAssertEqual(made, 3, "the base layer and the person and subject masks (the background is the subject's inverse)")
         var stock = s
         stock.stock = StockLibrary.all.first { $0.id != s.stock }!.id
         stock[.person].exposure = -0.3
