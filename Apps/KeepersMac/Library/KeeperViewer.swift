@@ -64,10 +64,7 @@ struct KeeperViewer: View {
                 Button("Back", systemImage: "chevron.backward") { model.closeViewer() }
                     .help("Back to the Library (Esc)")
             }
-            ToolbarItem {
-                Button("Edit", systemImage: "slider.horizontal.3") { model.editing = true }
-                    .help("Edit this photo, then the rest of its day (E)")
-            }
+
         }
         .alert("Rename Variant", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $newName)
@@ -128,6 +125,7 @@ struct KeeperViewer: View {
     }
 
     @ViewBuilder private func menu(_ variant: LibraryListing.VariantEntry) -> some View {
+        Button("Edit") { model.openVariant = variant.id; model.edit(keeper.id) }
         Button("Export…") { export([ExportTarget(key: keeper.id, variant: variant.id)]) }
         Divider()
         Button("Rename…") { newName = variant.name; renaming = variant }
@@ -152,6 +150,10 @@ struct KeeperViewer: View {
             if let camera = keeper.camera.map(Self.cameraLine), !camera.isEmpty { Text(camera) }
             Spacer()
             originalStatus
+            Button { model.edit(keeper.id) } label: { Label("Edit", systemImage: "slider.horizontal.3") }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .help("Edit this photo, then the rest of its day (E)")
             if let i = model.position(of: keeper.id) { Text("\(i + 1) of \(model.pageOrder.count)").monospacedDigit() }
         }
         .font(.callout)

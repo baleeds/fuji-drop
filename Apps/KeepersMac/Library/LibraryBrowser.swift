@@ -54,6 +54,15 @@ struct LibraryBrowser: View {
                             .help("End the import: frames you didn't keep are removed from this Mac, and a card is ejected.")
                     }
                 }
+                if case .library = item, !model.editing {
+                    ToolbarItem {
+                        Button { if let key = model.keeperToEdit { model.edit(key) } } label: {
+                            Label("Edit", systemImage: "slider.horizontal.3").labelStyle(.titleAndIcon)
+                        }
+                        .disabled(model.keeperToEdit == nil)
+                        .help("Edit the photo, then the rest of its day (E)")
+                    }
+                }
                 ToolbarItem {
                     Button("Export…", systemImage: "square.and.arrow.up") { exporting = currentTargets }
                         .disabled(currentTargets.isEmpty || exports.isRunning)
@@ -246,6 +255,10 @@ private struct MomentGrid: View {
                                                     .equatable()
                                                     .frame(width: tile.width, height: row.height)
                                                     .onTapGesture { click(tile.id, in: days) }
+                                                    .contextMenu {
+                                                        Button("Edit") { model.edit(tile.id) }
+                                                        Button("Open") { open(tile.id) }
+                                                    }
                                             }
                                         }
                                     }
@@ -268,6 +281,11 @@ private struct MomentGrid: View {
         .onKeyPress(.return) {
             guard let first = model.selectedKeepers.first else { return .ignored }
             open(first)
+            return .handled
+        }
+        .onKeyPress(characters: .init(charactersIn: "e"), phases: .down) { press in
+            guard press.modifiers.isEmpty, let first = model.selectedKeepers.first else { return .ignored }
+            model.edit(first)
             return .handled
         }
         .onKeyPress(characters: .init(charactersIn: "a"), phases: .down) { press in

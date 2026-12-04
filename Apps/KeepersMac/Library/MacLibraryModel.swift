@@ -175,6 +175,15 @@ final class MacLibraryModel: ObservableObject {
 
     // MARK: Editing
 
+    /// Opens `key` in the editor.
+    func edit(_ key: String) {
+        if open != key { openKeeper(key) }
+        editing = true
+    }
+
+    /// What Edit opens from the grid: the first selected keeper.
+    var keeperToEdit: String? { open ?? selectedKeepers.first }
+
     /// The day a keeper belongs to.
     func day(of key: String) -> LibraryListing.Day? {
         listing.days.first { $0.moments.contains { $0.contains(key) } }
