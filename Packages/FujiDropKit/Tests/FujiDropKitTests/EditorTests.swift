@@ -146,6 +146,18 @@ final class ScopesTests: XCTestCase {
         XCTAssertLessThan(hypot(r.x, r.y), 1)
     }
 
+    func testHistogramCountsEachChannelAndLuma() {
+        let h = Scopes(rgba: pixels([(255, 0, 0), (0, 0, 0), (128, 128, 128)]), width: 3, height: 1).histogram
+        XCTAssertEqual(h.red[255], 1)
+        XCTAssertEqual(h.red[0], 1)
+        XCTAssertEqual(h.green[0], 2)
+        XCTAssertEqual(h.blue[128], 1)
+        // Grey's luma is its level; pure red's is Rec.709's 0.2126.
+        XCTAssertEqual(h.luma[128], 1)
+        XCTAssertEqual(h.luma[54], 1)
+        XCTAssertEqual(h.luma.reduce(0, +), 3)
+    }
+
     func testZoomDoublesDistance() {
         let n = Scopes.vectorSize
         let px = pixels([(128, 128, 160)])

@@ -103,7 +103,27 @@ final class MacEditorModel: ObservableObject {
     /// The visible area at full resolution, over the preview (normalized rect).
     @Published private(set) var detail: (image: CGImage, rect: CGRect)?
     let scopes = MacScopeTraces()
-    @Published var showScopes = true { didSet { if showScopes != oldValue { requestRender() } } }
+    /// The scopes shown above the panel, each turned on or off there; remembered on this Mac.
+    /// None shown: none are measured.
+    @Published var shownScopes: Set<ScopeKind> = MacEditorModel.savedScopes {
+        didSet {
+            guard shownScopes != oldValue else { return }
+            UserDefaults.standard.set(shownScopes.map(\.rawValue), forKey: Self.scopesKey)
+            if shownScopes.isEmpty != oldValue.isEmpty { requestRender(); scheduleDetail() }
+        }
+    }
+    var showScopes: Bool { !shownScopes.isEmpty }
+
+    enum ScopeKind: String, CaseIterable, Identifiable {
+        case histogram = "Histogram", vectorscope = "Vectorscope", waveform = "Waveform"
+        var id: String { rawValue }
+    }
+
+    private static let scopesKey = "editor.scopes"
+    private static var savedScopes: Set<ScopeKind> {
+        guard let saved = UserDefaults.standard.stringArray(forKey: scopesKey) else { return Set(ScopeKind.allCases) }
+        return Set(saved.compactMap(ScopeKind.init(rawValue:)))
+    }
 
     /// The panel's tab.
     @Published var tool = Tool.stock {
@@ -309,7 +329,7 @@ final class MacEditorModel: ObservableObject {
         message = nil
         variantName = nil
         downloadProgress = nil
-        scopes.set(vector: nil, waveform: nil)
+        scopes.set(vector: nil, waveform: nil, histogram: nil)
         undoStack = []
         redoStack = []
         updateUndoState()
@@ -876,7 +896,7 @@ final class MacEditorModel: ObservableObject {
         guard generation == self.generation, let result else { return }
         analysis = result.analysis
         if preview !== result.image { preview = result.image }
-        scopes.set(vector: result.vectorTrace, waveform: result.waveformTrace)
+        scopes.set(vector: result.vectorTrace, waveform: result.waveformTrace, histogram: result.histogram)
         if request.quality == .exact, request.overlay == nil, request.settings == settings, !cropping, !showingOriginal {
             lastExact = (result.image, settings)
         }
@@ -923,7 +943,7 @@ final class MacEditorModel: ObservableObject {
             guard !Task.isCancelled, generation == self.detailGeneration, self.engine === engine, let rendered else { return }
             self.detail = (rendered.image, rendered.rect)
             if region == self.visible, rendered.vectorTrace != nil || rendered.waveformTrace != nil {
-                self.scopes.set(vector: rendered.vectorTrace, waveform: rendered.waveformTrace)
+                self.scopes.set(vector: rendered.vectorTrace, waveform: rendered.waveformTrace, histogram: rendered.histogram)
             }
         }
     }
@@ -1091,8 +1111,8 @@ enum EditorError: LocalizedError {
 /// The scopes' latest traces, watched only by the scopes (they change on every pan step).
 @MainActor
 final class MacScopeTraces: ObservableObject {
-    @Published private(set) var current: (vector: CGImage?, waveform: CGImage?) = (nil, nil)
-    func set(vector: CGImage?, waveform: CGImage?) { current = (vector, waveform) }
+    @Published private(set) var current: (vector: CGImage?, waveform: CGImage?, histogram: Scopes.Histogram?) = (nil, nil, nil)
+    func set(vector: CGImage?, waveform: CGImage?, histogram: Scopes.Histogram?) { current = (vector, waveform, histogram) }
 }
 
 import os

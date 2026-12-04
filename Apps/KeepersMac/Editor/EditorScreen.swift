@@ -116,8 +116,6 @@ struct EditorScreen: View {
                     Button("Duplicate as Variant") { editor.duplicateAsVariant() }
                         .keyboardShortcut("d", modifiers: .command)
                     Button("Reset to Original") { editor.resetAll() }
-                    Divider()
-                    Toggle("Scopes", isOn: $editor.showScopes)
                 } label: {
                     Label("Edit", systemImage: "ellipsis.circle")
                 }

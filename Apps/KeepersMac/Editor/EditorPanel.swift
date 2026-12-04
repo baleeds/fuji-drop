@@ -10,10 +10,8 @@ struct EditorPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            ScopesBlock(model: model, traces: model.scopes)
             VStack(alignment: .leading, spacing: 10) {
-                if model.showScopes {
-                    ScopesRow(model: model, traces: model.scopes)
-                }
                 AutoRow(model: model)
                 ToolTabs(model: model)
             }
@@ -33,21 +31,111 @@ struct EditorPanel: View {
     }
 }
 
-private struct ScopesRow: View {
+/// The scopes in one black block across the top of the panel: the histogram, then the
+/// vectorscope and waveform side by side. Each turns on and off from the row of names; with none
+/// on, nothing is measured.
+private struct ScopesBlock: View {
     @ObservedObject var model: MacEditorModel
     @ObservedObject var traces: MacScopeTraces
     @State private var zoom = 1.0
 
     var body: some View {
-        HStack(spacing: 6) {
-            Vectorscope(trace: traces.current.vector, zoom: zoom)
-                .aspectRatio(1, contentMode: .fit)
-                .onTapGesture { zoom = zoom == 1 ? 2 : 1 }
-                .help("Vectorscope (click for 2×)")
-            Waveform(trace: traces.current.waveform)
-                .help("Luma waveform")
+        VStack(spacing: 8) {
+            HStack(spacing: 4) {
+                ForEach(MacEditorModel.ScopeKind.allCases) { kind in
+                    let on = model.shownScopes.contains(kind)
+                    Button {
+                        if on { model.shownScopes.remove(kind) } else { model.shownScopes.insert(kind) }
+                    } label: {
+                        Text(kind.rawValue)
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 7).padding(.vertical, 3)
+                            .foregroundStyle(on ? Color.white : Color.white.opacity(0.4))
+                            .background(on ? Color.white.opacity(0.14) : .clear, in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help(on ? "Hide the \(kind.rawValue.lowercased())" : "Show the \(kind.rawValue.lowercased())")
+                }
+                Spacer()
+            }
+            if model.shownScopes.contains(.histogram) {
+                HistogramView(histogram: traces.current.histogram)
+                    .frame(height: 70)
+                    .help("Red, green and blue, with luma in white")
+            }
+            let vector = model.shownScopes.contains(.vectorscope), wave = model.shownScopes.contains(.waveform)
+            if vector || wave {
+                HStack(spacing: 6) {
+                    if vector {
+                        Vectorscope(trace: traces.current.vector, zoom: zoom)
+                            .aspectRatio(1, contentMode: .fit)
+                            .onTapGesture { zoom = zoom == 1 ? 2 : 1 }
+                            .help("Vectorscope (click for 2×)")
+                    }
+                    if wave {
+                        Waveform(trace: traces.current.waveform)
+                            .help("Luma waveform")
+                    }
+                }
+                .frame(height: 120)
+            }
         }
-        .frame(height: 120)
+        .padding(10)
+        .frame(maxWidth: .infinity)
+        .background(Color.black)
+    }
+}
+
+/// Red, green and blue as filled curves that add where they overlap (white where all three
+/// do), and luma as a white line over them. Scaled so the tallest level short of the ends
+/// fills it; clipped ends (pure black or white) are marked along the edges.
+private struct HistogramView: View {
+    let histogram: Scopes.Histogram?
+
+    var body: some View {
+        Canvas { ctx, size in
+            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.black))
+            // Quarter lines.
+            for i in 1..<4 {
+                let x = size.width * CGFloat(i) / 4
+                ctx.stroke(Path { $0.move(to: CGPoint(x: x, y: 0)); $0.addLine(to: CGPoint(x: x, y: size.height)) },
+                           with: .color(.white.opacity(0.08)), lineWidth: 1)
+            }
+            guard let h = histogram else { return }
+            let all = [h.red, h.green, h.blue, h.luma]
+            // The ends hold every clipped pixel: leave them out of the scale.
+            let peak = all.flatMap { $0[1..<255] }.max() ?? 0
+            guard peak > 0 else { return }
+            func curve(_ bins: [UInt32], closed: Bool) -> Path {
+                var p = Path()
+                let n = bins.count
+                for (i, count) in bins.enumerated() {
+                    let x = size.width * CGFloat(i) / CGFloat(n - 1)
+                    let y = size.height * (1 - min(1, CGFloat(count) / CGFloat(peak)))
+                    if i == 0 { p.move(to: CGPoint(x: x, y: closed ? size.height : y)) }
+                    p.addLine(to: CGPoint(x: x, y: y))
+                }
+                if closed { p.addLine(to: CGPoint(x: size.width, y: size.height)); p.closeSubpath() }
+                return p
+            }
+            ctx.drawLayer { layer in
+                layer.blendMode = .plusLighter
+                layer.fill(curve(h.red, closed: true), with: .color(Color(red: 0.9, green: 0.2, blue: 0.2).opacity(0.75)))
+                layer.fill(curve(h.green, closed: true), with: .color(Color(red: 0.2, green: 0.85, blue: 0.3).opacity(0.75)))
+                layer.fill(curve(h.blue, closed: true), with: .color(Color(red: 0.25, green: 0.4, blue: 1).opacity(0.75)))
+            }
+            ctx.stroke(curve(h.luma, closed: false), with: .color(.white.opacity(0.9)), lineWidth: 1)
+            // Clipping: a mark at each end, as bright as the share of pixels there.
+            let total = Double(h.luma.reduce(0, +))
+            if total > 0 {
+                for (end, x) in [(h.luma[0], 0.0), (h.luma[255], size.width - 3)] where end > 0 {
+                    let share = min(1, Double(end) / total * 20)
+                    ctx.fill(Path(CGRect(x: x, y: 0, width: 3, height: size.height)),
+                             with: .color(.white.opacity(0.25 + 0.75 * share)))
+                }
+            }
+        }
     }
 }
 

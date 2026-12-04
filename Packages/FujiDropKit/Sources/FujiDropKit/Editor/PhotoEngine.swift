@@ -86,6 +86,8 @@ public final class PhotoEngine: @unchecked Sendable {
         public let image: CGImage
         public let vectorTrace: CGImage?
         public let waveformTrace: CGImage?
+        /// The picture's histogram (the part on screen), when the scopes were measured.
+        public let histogram: Scopes.Histogram?
         /// The analysis the picture used (for the decode it came from), if it needed one; for
         /// the zoomed area and saving (`EditAnalysis.matches`).
         public let analysis: EditAnalysis?
@@ -98,6 +100,7 @@ public final class PhotoEngine: @unchecked Sendable {
         public let rect: CGRect
         public let vectorTrace: CGImage?
         public let waveformTrace: CGImage?
+        public let histogram: Scopes.Histogram?
     }
 
     public static let wholePicture = CGRect(x: 0, y: 0, width: 1, height: 1)
@@ -163,6 +166,7 @@ public final class PhotoEngine: @unchecked Sendable {
         }
 
         var traces: (CGImage?, CGImage?) = (nil, nil)
+        var histogram: Scopes.Histogram?
         if request.scopes {
             // Scopes of what's on screen only.
             let e = picture.measured.extent
@@ -170,8 +174,9 @@ public final class PhotoEngine: @unchecked Sendable {
             let region = visible.width >= 2 && visible.height >= 2 ? picture.measured.cropped(to: visible) : picture.measured
             let scopes = Scopes.measure(region, zoom: request.scopeZoom)
             traces = (scopes?.vectorImage(), scopes?.waveformImage())
+            histogram = scopes?.histogram
         }
-        return RenderResult(image: picture.image, vectorTrace: traces.0, waveformTrace: traces.1,
+        return RenderResult(image: picture.image, vectorTrace: traces.0, waveformTrace: traces.1, histogram: histogram,
                             analysis: heldAnalysis.flatMap { $0.matches(decodedWith) ? $0 : nil })
     }
 
@@ -268,7 +273,7 @@ public final class PhotoEngine: @unchecked Sendable {
             // Scopes read the rendered pixels rather than running the chain again.
             let measured = scopes ? Scopes.measure(CIImage(cgImage: cg), zoom: scopeZoom) : nil
             return DetailResult(image: cg, rect: px.normalized(in: e), vectorTrace: measured?.vectorImage(),
-                                waveformTrace: measured?.waveformImage())
+                                waveformTrace: measured?.waveformImage(), histogram: measured?.histogram)
         }
     }
 
