@@ -1,4 +1,5 @@
 import CoreImage
+import simd
 import XCTest
 @testable import FujiDropKit
 
@@ -106,5 +107,42 @@ final class InteractiveRenderTests: XCTestCase {
         let mean = diffs.reduce(0, +) / Float(diffs.count)
         XCTAssertGreaterThan(diffs.max() ?? 0, 0, "the shortcuts were taken")
         XCTAssertLessThan(mean, 1 / 255, "close to exact: under a level on average (\(mean * 255))")
+    }
+}
+
+final class DehazeKernelTests: XCTestCase {
+    /// The one-pass Dehaze is the formula, pixel by pixel: d = min(haze map, own haze),
+    /// g = 1 / max(1 − ω·d, 0.35) (removing) or 1 − k·d (adding), out = colour·g + A·(1 − g).
+    /// (The separate filters it replaced were up to ~3 levels off where removing haze: their
+    /// colour curve gave a slightly different g.)
+    func testOnePassIsTheFormula() throws {
+        let source = try ZoomedRenderTests.fixture()
+        var s = EditSettings()
+        s.dehaze = 0.5
+        let analysis = try EditAnalysis.analyze(source, settings: s)
+        let light = try EditRenderer.decode(source, settings: s)
+        let haze = EditRenderer.upsample(analysis.darkChannel, guide: light)
+        let a = analysis.airlight
+        func at(_ image: CIImage, _ x: Int, _ y: Int) -> SIMD3<Double> {
+            var b = [Float](repeating: 0, count: 4)
+            EditRenderer.context.render(image, toBitmap: &b, rowBytes: 16, bounds: CGRect(x: x, y: y, width: 1, height: 1),
+                                        format: .RGBAf, colorSpace: EditRenderer.linearSRGB)
+            return SIMD3(Double(b[0]), Double(b[1]), Double(b[2]))
+        }
+        for amount in [0.8, 0.3, -0.5] {
+            let out = EditRenderer.dehaze(light, amount: amount, analysis: analysis)
+            for (x, y) in [(50, 50), (300, 200), (410, 250), (550, 350), (100, 380)] {
+                let c = at(light, x, y), map = at(haze, x, y).x
+                let d = min(map, c.x / a.x, c.y / a.y, c.z / a.z)
+                let g = amount > 0 ? 1 / max(1 - 0.92 * amount * min(max(d, 0), 1), 0.35) : 1 - 0.6 * -amount * d
+                let expected = c * g + a * (1 - g), got = at(out, x, y)
+                XCTAssertLessThan(simd_reduce_max(simd_abs(got - expected)), 0.002, "Dehaze \(amount) at (\(x), \(y))")
+            }
+        }
+        // Adding haze has no curve: the same as the filters.
+        let e = light.extent
+        let kernel = ZoomedRenderTests.pixels(EditRenderer.dehaze(light, amount: -0.5, analysis: analysis), e)
+        let filters = ZoomedRenderTests.pixels(EditRenderer.dehazeWithFilters(light, amount: -0.5, analysis: analysis), e)
+        XCTAssertLessThan(zip(kernel, filters).map { abs($0 - $1) }.max() ?? 1, 0.25 / 255)
     }
 }

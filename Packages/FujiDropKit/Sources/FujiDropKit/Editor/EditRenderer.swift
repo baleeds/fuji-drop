@@ -374,6 +374,38 @@ extension EditRenderer {
     /// Dark-channel-prior dehaze: with haze map d and airlight A, transmission t = 1 − ω·d and
     /// the scene is J = (I − A)/t + A = I·g + A·(1 − g), g = 1/t. Negative amounts blend toward A.
     static func dehaze(_ image: CIImage, amount: Double, analysis: EditAnalysis) -> CIImage {
+        // One pass after the haze map's upsample (`dehazeWithFilters` is the same as separate
+        // Core Image filters, each its own pass: the reference, and the fallback).
+        guard let kernel = dehazeKernel else { return dehazeWithFilters(image, amount: amount, analysis: analysis) }
+        let e = image.extent
+        let a = analysis.airlight
+        let haze = upsample(analysis.darkChannel, guide: image)
+        let positive = amount > 0
+        let strength = positive ? 0.92 * min(amount, 1) : 0.6 * min(-amount, 1)
+        return kernel.apply(extent: e, arguments: [
+            image, haze, CIVector(x: 1 / a.x, y: 1 / a.y, z: 1 / a.z), CIVector(x: a.x, y: a.y, z: a.z),
+            strength, positive ? 1.0 : 0.0,
+        ])?.cropped(to: e) ?? dehazeWithFilters(image, amount: amount, analysis: analysis)
+    }
+
+    private static let dehazeKernel = MetalKernels.colorKernels("""
+        #include <CoreImage/CoreImage.h>
+        using namespace metal;
+
+        // As dehazeWithFilters: d = min(haze map, own haze = min over channels of colour / A);
+        // g = 1 / max(1 − ω·clamp(d, 0, 1), 0.35) to remove haze, 1 − k·d to add it;
+        // out = colour·g + A·(1 − g), alpha 1.
+        [[stitchable]] float4 dhApply(coreimage::sample_t px, coreimage::sample_t map, float3 inverseA, float3 a,
+                                      float strength, float positive) {
+            float3 c = px.rgb * inverseA;
+            float d = min(map.r, min(c.r, min(c.g, c.b)));
+            float g = positive > 0.5 ? 1.0 / max(1.0 - strength * clamp(d, 0.0, 1.0), 0.35) : 1.0 - strength * d;
+            return float4(px.rgb * g + a * (1.0 - g), 1.0);
+        }
+        """, label: "Dehaze")["dhApply"]
+
+    /// `dehaze` as separate Core Image filters.
+    static func dehazeWithFilters(_ image: CIImage, amount: Double, analysis: EditAnalysis) -> CIImage {
         let e = image.extent
         let a = analysis.airlight
         // Each pixel's own haze value (min over channels of colour / airlight) caps the smooth
