@@ -48,9 +48,10 @@ The goals (owner):
 | Reference exposure | **Metered**: normalised so the picture's midtone hits a target, not the camera's exposure. A shot 3 stops dark still gives the models a normal picture (`PhotoReading` already notes that dark, flat decodes give worse masks). Still deterministic per photo. |
 | Ownership | **Auto masks belong to the photo (keeper)**: one set shared by every variant. **Drawn masks and all refinements belong to the edit (variant).** A variant refers to auto masks by id. |
 | Persistence | An auto mask is stored once, with the model version that made it. A new model or iOS version **never** replaces it. Only **Regenerate** (per mask or all) does, and it writes a new mask version. Variants opt in to the new version, so other variants don't change under the user. |
-| What refinements read | The **reference decode**, not the current render. A luminance range keeps selecting the same pixels when Exposure moves. This is what keeps export identical to the editor. |
-| Exactness | A mask is **stored pixels + a list of refinement steps**. Each step is a deterministic function of (mask, reference decode). Editor, zoomed view and export all use **one function** to resolve a mask at a given output size. |
-| Resolution | Stored at the reference size (1500 px long edge, as `EditAnalysis.decodeLongEdge` now). Larger outputs use **guided upsampling** against the reference decode at that size (`GuidedMask`'s fast guided filter), the same in the zoomed editor and in export. So the mask is the same at every size, not just at 1500 px. |
+| What refinements read | The **reference decode**, not the current render, when they're resolved. A luminance range keeps selecting the same pixels when Exposure moves. This is what keeps export identical to the editor. |
+| Exactness | A mask is **source pixels + a list of refinement steps** (what the user edits) **+ the baked result** (what renders). Each step is a deterministic function of (mask, reference decode). When a mask's steps change, the editor resolves them once and saves the result as a **baked mask**. Everything that renders (the editor's preview, zoomed view, variant previews, export, other devices) loads the baked mask: the same pixels, never recomputed. |
+| Baked masks | Saved per variant at the reference size, content-addressed like auto masks. A layer with no refinements and no drawing needs none: its auto mask is already the baked mask. **Brush strokes bake** into the layer's pixels (nobody edits a stroke parametrically); gradients and the other steps stay as parameters, and the baked mask is rebuilt from them. |
+| Resolution | Stored and baked at the reference size (1500 px long edge, as `EditAnalysis.decodeLongEdge` now). Larger outputs upsample the baked mask the same way in the zoomed editor and in export: **guided by the picture being rendered** when the original is there, bilinear when it isn't (a preview-only device renders at preview size anyway). Check in M4 how much softer an edge refinement baked at 1500 px looks at full size than one run at full size. |
 | Storage | **8-bit grayscale, cropped to its bounding box plus a soft margin, compressed (PNG, or HEIF if it proves smaller)**, with the box in reference-decode coordinates. Scene maps stay at their 96×64 grid. Face parts are stored as their 512 px crops and transform, before flattening. |
 | Derived masks | **Not stored.** Background = inverse of Subject, as now (`EditRenderer.swift:499`). Any mask that's a combination of others (invert, intersect, subtract) is stored as the combination. |
 | Sync | Mask files are **content-addressed** (named by their hash), written once and never changed. Records refer to the hash, so two devices measuring the same photo can't produce conflicting files, only duplicate ones. |
@@ -116,24 +117,28 @@ edit-version bump: 16 → 17 or later, whatever's current when this lands.
 
 ## Rendering
 
-One resolver, used everywhere:
+Two paths: **resolving** (editing a mask) and **rendering** (everything else).
 
 ```
-resolve(layer, at outputSize) =
-    source pixels (stored; or drawn; or the combination)
-    → upsample to outputSize, guided by the reference decode at that size
-    → each refinement in order, reading the reference decode at that size
+resolve(layer) =                       // only when a layer's source or steps change
+    source pixels (auto mask; or the layer's baked strokes; or the combination)
+    → each refinement in order, reading the reference decode, at the reference size
     → invert if set
+    → save as the layer's baked mask (hash in the layer)
+
+render(layer, at outputSize) =         // preview, zoom, variant previews, export
+    baked mask → upsample to outputSize (guided by the picture being rendered)
 ```
 
-- The editor caches resolved masks per (layer, refinements hash, size), so slider moves on a
-  mask's adjustments don't resolve it again.
-- `EditRenderer.finish` takes resolved masks instead of `EditMasks`. `HeldMaps` keeps holding
-  the flattened maps for the preview, keyed by the layer's hash.
-- Export (`RecipeRender`) loads the stored masks and resolves them at the export size. It
-  **never measures** unless the photo has no measurements yet (an old edit, or one never
-  opened since this landed). Then it measures once and saves the result, as the editor would.
-- The mask overlay (`MaskTarget` colours) shows the resolved mask, so what you see is what's
+- While a refinement slider is dragged, the editor resolves live on the held reference decode
+  (in memory, no disk) and bakes once when the drag ends, as edits are saved now.
+- `EditRenderer.finish` takes baked masks instead of `EditMasks`. `HeldMaps` keeps holding
+  the flattened maps for the preview, keyed by the baked mask's hash.
+- Export (`RecipeRender`) loads the baked masks and upsamples them at the export size. It
+  **never measures or resolves**, unless the photo has no measurements yet (an old edit, or
+  one never opened since this landed). Then it measures and bakes once and saves the result,
+  as the editor would.
+- The mask overlay (`MaskTarget` colours) shows the baked mask, so what you see is what's
   exported.
 
 ## Storage and sync
@@ -145,8 +150,10 @@ resolve(layer, at outputSize) =
 - Size estimate (not measured): an 8-bit 1500 × 1000 map is 1.5 MB raw. Cropped and
   compressed, these maps are mostly flat, so I expect about 50–200 KB each, and a few hundred
   KB per photo with people, a subject and some face parts. Measure this in M1.
-- Drawn masks are vector (strokes, gradients) in `EditSettings` and synced with the edit,
-  so they cost nothing to store as pixels.
+- Baked masks: one file per refined or drawn layer per variant, same format and size range.
+  A refinement change writes a new one (the old one goes when no variant or undo step uses
+  it); dragging writes nothing until the drag ends.
+- Gradients are parameters in `EditSettings` (bytes); brush strokes are baked into pixels.
 - In memory, keep masks as 8-bit too. Today person and subject are float maps (`.Lf`, 6 MB
   each at 1500 × 1000). Check in M1 that 8 bits makes no visible difference as blend weights,
   using the save-matches-preview tests.
@@ -183,7 +190,7 @@ from the reference decode will move masked areas a little.
 | M1 | **Reference decode** and **8-bit masks.** Build the metered decode; measure masks from it; store them 8-bit; measure the real file sizes. | Masks don't change when Exposure, white balance or noise reduction move. The save-matches-preview tests pass with 8-bit masks. Sizes known. |
 | M2 | **Persisted auto masks and attributes.** `PhotoMeasurements`, mask files, store records and sync. Editor and export load them instead of measuring. Regenerate (all). | Export of a masked edit doesn't measure. A second device shows the same masks. A model change doesn't change an existing edit. |
 | M3 | **Mask layers in `EditSettings`.** Edit-version bump and migration from per-region adjustments (R2). The one resolver. Editor UI lists masks as items. Regenerate per mask. | Old edits open and render as before (within the chosen tolerance). Editor and export compare pixel-equal at the same size. |
-| M4 | **Refinements**: edges, luminance, colour, feather, choke. Mask combinations. | Each refinement has a test that it resolves the same in the editor and in export, and doesn't move with Exposure. |
+| M4 | **Refinements and baked masks**: edges, luminance, colour, feather, choke; mask combinations; the resolver bakes, everything renders from baked masks. | Export and a second device render from baked masks without the reference decode, pixel-equal to the editor at the same size. Refinements don't move with Exposure. Baked-at-1500 edge softness at full size measured and accepted. |
 | M5 | **Drawn masks** (Mac first): brush, linear and radial gradient, then brush refinement on any mask. | Drawn masks sync and export as drawn. |
 | M6 | **Attributes used**: Auto reads stored attributes; optional XMP export (R4); library filters later. | Auto on a measured photo runs without measuring. |
 
@@ -197,7 +204,8 @@ from the reference decode will move masked areas a little.
 - **R3** Refinements reading the reference decode (chosen) vs. the current render. Revisit if
   luminance ranges feel wrong after big exposure changes.
 - **R4** Which attributes, if any, go into exported files' XMP, and under what namespace.
-- **R5** A photo without its original on this device: show stored masks unrefined, or disable
-  mask editing there.
+- **R5** ~~A photo without its original on this device~~ Resolved by baked masks: it renders
+  them as saved. Editing a mask's refinements there still needs the original (the reference
+  decode), so mask editing is disabled until it's downloaded.
 - **R6** Keep every auto mask version a variant uses, or ask before regenerating if other
   variants still use the old one.
