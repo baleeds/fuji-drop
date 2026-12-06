@@ -131,6 +131,8 @@ extension EditMasks {
         public var faces: Faces?
         /// The light and content classes, keyed by `AutoAdjust.SceneClass.rawValue`.
         public var classes: [String: Double]?
+        /// `EditMasks.asShot`: Kelvin, tint.
+        public var asShot: [Double]?
 
         public struct People: Codable, Sendable {
             public var person: MaskPlane
@@ -176,6 +178,7 @@ extension EditMasks {
     public func snapshot(decodedWith settings: EditSettings) -> Snapshot? {
         var out = Snapshot(key: MeasurementKey(decodedWith: settings), baseExposure: baseExposure, sceneError: sceneError)
         out.classes = Dictionary(uniqueKeysWithValues: classes.map { ($0.key.rawValue, $0.value) })
+        out.asShot = [asShot.kelvin, asShot.tint]
         if let people {
             guard let person = MaskPlane(people.person, depth: .uint8), let skin = MaskPlane(people.skin, depth: .uint8)
             else { return nil }
@@ -236,6 +239,7 @@ extension EditMasks {
         classes = Dictionary(uniqueKeysWithValues: (snapshot.classes ?? [:]).compactMap { k, v in
             AutoAdjust.SceneClass(rawValue: k).map { ($0, v) }
         })
+        if let a = snapshot.asShot, a.count == 2 { asShot = (a[0], a[1]) }
         faces = snapshot.faces.map { f in
             FaceParts(faces: f.faces.map { .init(bounds: $0.bounds, roll: $0.roll, eyesOpen: $0.eyesOpen,
                                                  mouthOpen: $0.mouthOpen, points: $0.points) },

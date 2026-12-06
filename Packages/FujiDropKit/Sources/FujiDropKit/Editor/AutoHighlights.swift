@@ -10,7 +10,8 @@ import Foundation
 ///   so the face keeps its own contrast and only the hot spots come down. Measured on the faces'
 ///   skin (the face models', as the cap is), not the Skin mask, which in flat light takes in
 ///   white clothes (DSCF6405's dress); the slider then acts on all the skin.
-/// - Windows: a view outside that's blown in Auto's picture (`windowBlown`) is brought down
+/// - Windows: first their own white balance, for the light outside (`AutoWindowBalance.swift`);
+///   then a view outside that's blown in Auto's picture (`windowBlown`) is brought down
 ///   until it isn't, by Exposure and Highlights together (`windowExposure`, `windowHighlights`
 ///   per unit of strength): bright still, as the view from a room is, but with its detail.
 public enum AutoHighlightTuning {
@@ -49,9 +50,9 @@ extension AutoAdjust.Result {
         let t = AutoHighlightTuning.self
         var edit = self.edit, notes = self.notes
         /// The strength (0…1) where the luma at `percentile` of `pixels` (with `set` at that
-        /// strength, falling with it) reaches `target`, `start` being it at 0; nil unless that's
-        /// over `threshold` (`target` when nil).
-        func strength(_ target: Double, over threshold: Double? = nil, _ pixels: [Int], percentile: Double,
+        /// strength, falling with it) reaches `target`, `start` being it at 0 (measured, unless
+        /// `known`); nil unless that's over `threshold` (`target` when nil).
+        func strength(_ target: Double, over threshold: Double? = nil, _ pixels: [Int], percentile: Double, start known: Double? = nil,
                       _ set: @escaping (inout EditSettings, Double) -> Void) -> (strength: Double, start: Double)? {
             guard pixels.count >= t.minPixels else { return nil }
             let f = { (u: Double) -> Double in
@@ -59,7 +60,7 @@ extension AutoAdjust.Result {
                 set(&e, u)
                 return scene.luma(self.values, edit: e, masks: masks, at: pixels, percentile: percentile)
             }
-            let start = f(0)
+            let start = known ?? f(0)
             guard start > (threshold ?? target + 0.5) else { return nil }
             return (Self.solve(start: start, target: target, f), start)
         }
@@ -75,18 +76,20 @@ extension AutoAdjust.Result {
             }
         }
         if masks.has(.windows), (masks.coverage(.windows) ?? 0) >= t.windowCoverage {
+            // The view's own light first, so its highlights are measured as it will look.
+            let pixels = scene.pixels(in: .windows, masks: masks)
+            let view = balancingWindows(pixels, scene: scene, masks: masks, edit: &edit, notes: &notes)
             progress?("Bringing back the view through the windows")
             let apply = { (e: inout EditSettings, u: Double) in
                 (e.windows.exposure, e.windows.highlights) = (t.windowExposure * u, t.windowHighlights * u)
             }
-            let pixels = scene.pixels(in: .windows, masks: masks)
-            if let found = strength(t.windowTarget, over: t.windowBlown, pixels, percentile: t.windowPercentile, apply) {
+            if let found = strength(t.windowTarget, over: t.windowBlown, pixels, percentile: t.windowPercentile, start: view, apply) {
                 apply(&edit, found.strength)
                 notes.append(String(format: "windows blown (%.0f at the %.0fth): exposure %+.2f, highlights %+.0f", found.start,
                                     t.windowPercentile * 100, edit.windows.exposure, edit.windows.highlights * 100))
             }
         }
-        return AutoAdjust.Result(values: values, notes: notes, edit: edit, scene: scene, skinCap: skinCap)
+        return AutoAdjust.Result(values: self.values, notes: notes, edit: edit, scene: scene, skinCap: skinCap)
     }
 
     /// The strength in 0…1 where `f` (falling as it rises; `start` at 0) reaches `target`:

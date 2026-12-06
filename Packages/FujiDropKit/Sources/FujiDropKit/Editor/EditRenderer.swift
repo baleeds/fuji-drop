@@ -96,29 +96,52 @@ public enum EditRenderer {
 extension EditRenderer.Source {
     /// White balance as a mired offset from this file's as-shot (positive: warmer), so it
     /// carries over between files that read as-shot differently. Kept within 2000–50000 K.
-    public func kelvin(miredOffset: Double) -> Double {
-        min(max(1e6 / max(1e6 / asShotTemperature - miredOffset, 20), 2000), 50000)
+    public func kelvin(miredOffset: Double) -> Double { Self.kelvin(asShotTemperature, miredOffset: miredOffset) }
+
+    /// `base` Kelvin moved `miredOffset` mireds (positive: bluer light, so a warmer picture),
+    /// kept within 2000–50000 K.
+    static func kelvin(_ base: Double, miredOffset: Double) -> Double {
+        min(max(1e6 / max(1e6 / base - miredOffset, 20), 2000), 50000)
     }
 
     public func miredOffset(of kelvin: Double) -> Double {
         1e6 / asShotTemperature - 1e6 / kelvin
     }
 
-    // The editors' white-balance sliders (−1…1, 0 at as shot), the same on every device.
+    // The editors' white-balance sliders (−1…1, 0 at as shot), the same on every device, and a
+    // mask's (`MaskAdjustments.temperature`, `tint`, 0 at the edit's own).
 
-    /// Temperature slider → kelvin: ±150 mired around as shot (warmer to the right), so equal
-    /// steps look like equal colour steps.
-    public func temperature(atSlider position: Double) -> Double { kelvin(miredOffset: position * 150) }
+    /// Temperature slider: ±150 mired (warmer to the right), so equal steps look like equal
+    /// colour steps. Tint slider: ±100.
+    public static let temperatureSliderMireds = 150.0
+    public static let tintSliderUnits = 100.0
 
-    public func temperatureSlider(_ kelvin: Double) -> Double { min(max(miredOffset(of: kelvin) / 150, -1), 1) }
+    public func temperature(atSlider position: Double) -> Double { kelvin(miredOffset: position * Self.temperatureSliderMireds) }
 
-    /// Tint slider → tint: ±100 around as shot.
-    public func tint(atSlider position: Double) -> Double { asShotTint + position * 100 }
+    public func temperatureSlider(_ kelvin: Double) -> Double {
+        min(max(miredOffset(of: kelvin) / Self.temperatureSliderMireds, -1), 1)
+    }
 
-    public func tintSlider(_ tint: Double) -> Double { (tint - asShotTint) / 100 }
+    public func tint(atSlider position: Double) -> Double { asShotTint + position * Self.tintSliderUnits }
+
+    public func tintSlider(_ tint: Double) -> Double { (tint - asShotTint) / Self.tintSliderUnits }
+
+    /// A mask's Temperature slider as the Kelvin its region is balanced for, the edit's own
+    /// being `edit` (nil: as shot).
+    public func regionTemperature(slider v: Double, edit: Double?) -> Double {
+        Self.kelvin(edit ?? asShotTemperature, miredOffset: v * Self.temperatureSliderMireds)
+    }
 
     /// "5550 K": kelvin to the nearest 50, as the Temperature slider shows it.
     public static func kelvinLabel(_ k: Double) -> String { "\(Int((k / 50).rounded()) * 50) K" }
+
+    /// "+12": a Tint slider's position as it shows it.
+    public static func tintLabel(_ position: Double) -> String { String(format: "%+.0f", position * 100) }
+
+    /// A mask's Temperature slider as its region's Kelvin, the edit's own being `edit`.
+    public func regionTemperatureLabel(slider v: Double, edit: Double?) -> String {
+        Self.kelvinLabel(regionTemperature(slider: v, edit: edit))
+    }
 }
 
 extension EditRenderer {
@@ -189,13 +212,18 @@ extension EditRenderer {
         let oldT = old.temperature ?? source.asShotTemperature, oldTint = old.tint ?? source.asShotTint
         let newT = new.temperature ?? source.asShotTemperature, newTint = new.tint ?? source.asShotTint
         if abs(oldT - newT) > 1 || abs(oldTint - newTint) > 0.1 {
-            let wb = CIFilter.temperatureAndTint()
-            wb.inputImage = image
-            wb.neutral = CIVector(x: CGFloat(newT), y: CGFloat(newTint))
-            wb.targetNeutral = CIVector(x: CGFloat(oldT), y: CGFloat(oldTint))
-            image = wb.outputImage ?? image
+            image = whiteBalance(image, from: (oldT, oldTint), to: (newT, newTint))
         }
         return image
+    }
+
+    /// `light` decoded at white balance `from` (Kelvin, tint) as if decoded at `to`.
+    static func whiteBalance(_ light: CIImage, from: (kelvin: Double, tint: Double), to: (kelvin: Double, tint: Double)) -> CIImage {
+        let wb = CIFilter.temperatureAndTint()
+        wb.inputImage = light
+        wb.neutral = CIVector(x: CGFloat(to.kelvin), y: CGFloat(to.tint))
+        wb.targetNeutral = CIVector(x: CGFloat(from.kelvin), y: CGFloat(from.tint))
+        return wb.outputImage ?? light
     }
 
     /// Step 2 (`filmFinish`): `analysis` (from `EditAnalysis.analyze`) is needed for dehaze and
@@ -259,7 +287,11 @@ extension EditRenderer {
         }
         let layers = masks.flatMap { s.usesMasks ? MaskLayers(masks: $0, guide: guide) : nil }
         if let layers, let masks {
-            // Each region's haze removed, then its tone.
+            // Each region's own white balance, then its haze removed, then its tone.
+            let balanced = s.masksInUse.filter { s[$0].usesBalance }
+            light = maskAdjust(light, layers: layers, settings: s, regions: balanced) { image, _, a in
+                lightBalance(image, adjustments: a, settings: s, asShot: masks.asShot)
+            }
             if let analysis {
                 let hazy = s.masksInUse.filter { s[$0].usesDehaze }
                 light = maskAdjust(light, layers: layers, settings: s, regions: hazy) { image, _, a in
@@ -568,6 +600,16 @@ extension EditRenderer {
         return adjusted.applyingFilter("CISRGBToneCurveToLinear").cropped(to: e)
     }
 
+    /// `light` (decoded at the edit's white balance, `asShot` where it has none) as if decoded at
+    /// a region's own (`MaskAdjustments.temperature`, `tint`).
+    static func lightBalance(_ light: CIImage, adjustments a: EditSettings.MaskAdjustments, settings s: EditSettings,
+                             asShot: EditMasks.WhiteBalance) -> CIImage {
+        let edit = (kelvin: s.temperature ?? asShot.kelvin, tint: s.tint ?? asShot.tint)
+        let region = (kelvin: Source.kelvin(edit.kelvin, miredOffset: a.temperature * Source.temperatureSliderMireds),
+                      tint: edit.tint + a.tint * Source.tintSliderUnits)
+        return whiteBalance(light, from: edit, to: region)
+    }
+
     /// Warmth, saturation and hue, −1…1 each.
     static func colour(_ image: CIImage, warmth: Double, saturation: Double, hue: Double) -> CIImage {
         var adjusted = image
@@ -861,10 +903,24 @@ extension EditRenderer {
                 rgb += SIMD3<Double>(r, g, b) / 25.0
             }
             guard rgb.min() > 0.002, rgb.max() < 0.98 else { return nil }
-            return SIMD2(log(rgb.x / rgb.y), log(rgb.z / rgb.y))
+            return greyRatios(rgb)
         }
-        var t = settings.temperature ?? source.asShotTemperature
-        var tint = settings.tint ?? source.asShotTint
+        return solveNeutral(from: settings.temperature ?? source.asShotTemperature, tint: settings.tint ?? source.asShotTint, ratios)
+    }
+
+    /// How far `rgb` (linear) is from grey: log(R/G) and log(B/G), 0 for grey. Nil unless every
+    /// channel is positive.
+    static func greyRatios(_ rgb: SIMD3<Double>) -> SIMD2<Double>? {
+        guard rgb.min() > 0 else { return nil }
+        return SIMD2(log(rgb.x / rgb.y), log(rgb.z / rgb.y))
+    }
+
+    /// The temperature and tint where `ratios` (a grey's log(R/G) and log(B/G) at a white
+    /// balance; nil where it can't be measured) are both 0, from `t0`, `tint0`: Newton steps
+    /// from a finite-difference Jacobian, then Broyden updates.
+    static func solveNeutral(from t0: Double, tint tint0: Double,
+                             _ ratios: (Double, Double) -> SIMD2<Double>?) -> (temperature: Double, tint: Double)? {
+        var t = t0, tint = tint0
         guard var f = ratios(t, tint) else { return nil }
         // Finite-difference Jacobian once (kelvin steps scale with temperature), then Broyden
         // updates: one decode per step.
