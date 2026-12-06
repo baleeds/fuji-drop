@@ -336,7 +336,7 @@ final class EditorModel: ObservableObject {
             // The keeper's saved masks (docs/MASKS-PLAN.md M2): never measured again here.
             if case .library(let key, _) = target, let library = AppLibrary.shared.library,
                await library.useSavedMasks(of: key, in: engine.reading) {
-                log("Edit \(name): masks saved with the photo")
+                maskLog("Edit \(name): masks saved with the photo, used on open")
             }
             self.engine = engine
             fresh = start.cleared
@@ -799,7 +799,7 @@ final class EditorModel: ObservableObject {
             let cover = MaskRegion.allCases
                 .map { String(format: "%@ %.0f%%", $0.rawValue, (result.coverage($0) ?? 0) * 100) }
                 .joined(separator: ", ")
-            log(String(format: "Edit %@: masks in %.2f s: %@%@", name, Date().timeIntervalSince(t0), cover,
+            maskLog(String(format: "Edit %@: masks in %.2f s: %@%@", name, Date().timeIntervalSince(t0), cover,
                        result.sceneError.map { " (scene masks failed: \($0))" } ?? ""))
             log("Edit \(name): mask timings: \(result.timings)")
             pictureChanged()
@@ -807,6 +807,17 @@ final class EditorModel: ObservableObject {
         }
         masksTask = task
         return task
+    }
+
+    /// Mask events in the app's log and `render.log` (with the library's unsent writes), so a
+    /// device run shows whether saved masks were used and sent.
+    private func maskLog(_ line: String) {
+        log(line)
+        let library = AppLibrary.shared.library
+        Task {
+            let pending = await library?.pendingWriteCount ?? 0
+            RenderLog.write("\(line) [library writes waiting: \(pending)]")
+        }
     }
 
     /// Regenerate Masks (docs/MASKS-PLAN.md, R6): the keeper's auto masks measured again and
@@ -834,7 +845,7 @@ final class EditorModel: ObservableObject {
                 masksTask = Task { result }
                 masks = .found(result)
                 if !availableTargets.contains(maskTarget), let first = availableTargets.first { maskTarget = first }
-                log(String(format: "Edit %@: masks regenerated in %.2f s", name, Date().timeIntervalSince(t0)))
+                maskLog(String(format: "Edit %@: masks regenerated in %.2f s", name, Date().timeIntervalSince(t0)))
                 pictureChanged()
                 return result
             } catch {
