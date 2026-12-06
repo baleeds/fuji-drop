@@ -154,14 +154,28 @@ extension EditRenderer {
     ///   the deepest shadows by up to several stops; at 0 the decode matches the raw values
     ///   (black level subtracted) to within ~0.05 stop down to 8 levels of 16383.
     /// Values below zero (sensor noise around black) are kept.
+    ///
+    /// Exposure over `maxDecoderExposure` is a gain on the decoded light instead: asked for more,
+    /// Core Image caps the light near 3 (linear), so a view through a window or a bright sky lost
+    /// most of a brightened photo's lift and came out flat once its mask pulled it back down
+    /// (DSCF3806 at Auto's +1.99: the window's light at 1–2 rose 1.2 stops, at 2+ 0.45).
     public static func decodeLinear(_ source: Source, settings: EditSettings, scale: Double = 1) throws -> CIImage {
-        let f = try rawFilter(source, settings: settings, scale: scale)
+        var decoderSettings = settings
+        let total = settings.baseExposure + settings.exposure
+        let gain = max(total - maxDecoderExposure, 0)
+        if gain > 0 { (decoderSettings.baseExposure, decoderSettings.exposure) = (maxDecoderExposure, 0) }
+        let f = try rawFilter(source, settings: decoderSettings, scale: scale)
         f.boostAmount = 0
         f.localToneMapAmount = 0
         f.shadowBias = 0
         guard let image = f.outputImage else { throw RenderError.cannotDecode(source.url.lastPathComponent) }
-        return image
+        guard gain > 0 else { return image }
+        return image.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: gain])
     }
+
+    /// The most exposure (stops) `decodeLinear` asks Core Image for. At 0 the decode's light
+    /// keeps its full range (to the sensor's clip); from about +1 it starts to cap.
+    static let maxDecoderExposure = 0.0
 
     /// Stands in for re-decoding while exposure or white balance are being dragged: `decoded`
     /// was made with `old`; returns roughly what decoding with `new` would give.
