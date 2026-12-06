@@ -33,7 +33,8 @@ struct EditorPanel: View {
 
 /// The scopes in one black block across the top of the panel: the histogram, then the
 /// vectorscope and waveform side by side. Each turns on and off from the row of names; with none
-/// on, nothing is measured.
+/// on, nothing is measured. They measure what's on screen, or the area marked with Area (a patch
+/// of skin, say), until it's cleared.
 private struct ScopesBlock: View {
     @ObservedObject var model: MacEditorModel
     @ObservedObject var traces: MacScopeTraces
@@ -58,6 +59,7 @@ private struct ScopesBlock: View {
                     .help(on ? "Hide the \(kind.rawValue.lowercased())" : "Show the \(kind.rawValue.lowercased())")
                 }
                 Spacer()
+                ScopeAreaButtons(model: model)
             }
             if model.shownScopes.contains(.histogram) {
                 HistogramView(histogram: traces.current.histogram)
@@ -86,6 +88,48 @@ private struct ScopesBlock: View {
         .padding(10)
         .frame(maxWidth: .infinity)
         .background(Color.black)
+    }
+}
+
+/// Area: arms a drag over the picture to mark what the scopes measure; with an area marked, a
+/// cross clears it (back to what's on screen).
+private struct ScopeAreaButtons: View {
+    @ObservedObject var model: MacEditorModel
+
+    var body: some View {
+        HStack(spacing: 2) {
+            let armed = model.selectingScopeRegion, marked = model.scopeRegion != nil
+            Button {
+                model.selectingScopeRegion.toggle()
+            } label: {
+                Label("Area", systemImage: "viewfinder")
+                    .labelStyle(.titleAndIcon)
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .foregroundStyle(armed || marked ? Color.white : Color.white.opacity(0.4))
+                    .background(armed ? Color.accentColor.opacity(0.6) : marked ? Color.white.opacity(0.14) : .clear,
+                                in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(model.cropping)
+            .help(armed ? "Drag over the picture to mark the area (R; a click goes back to the whole view)"
+                  : marked ? "Measuring the marked area: mark another (R)"
+                  : "Measure only part of the picture: drag over it (R)")
+            if marked {
+                Button {
+                    model.scopeRegion = nil
+                    model.selectingScopeRegion = false
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(Color.white.opacity(0.6))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Measure what's on screen again")
+            }
+        }
     }
 }
 
