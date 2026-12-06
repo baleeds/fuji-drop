@@ -761,6 +761,9 @@ private struct MaskControls: View {
             }
             .buttonStyle(.borderless)
             .help(item.main.inverted ? "Inverted: click to adjust inside the mask" : "Invert: adjust everything outside the mask")
+            // People's person and skin go together: no Invert (kept in place so the rows line up).
+            .opacity(item.isPeople ? 0 : 1)
+            .disabled(item.isPeople)
         }
         .contextMenu {
             Button("Rename…") {
@@ -768,8 +771,10 @@ private struct MaskControls: View {
                 renaming = item.id
                 nameFocused = true
             }
-            Button(item.main.inverted ? "Don't Invert" : "Invert") { model.invertMask(item) }
-            if !item.isPeople { Button("Duplicate") { model.duplicateMask(item) } }
+            if !item.isPeople {
+                Button(item.main.inverted ? "Don't Invert" : "Invert") { model.invertMask(item) }
+                Button("Duplicate") { model.duplicateMask(item) }
+            }
             Button("Regenerate Mask") { model.regenerateMasks(item) }.disabled(!model.canRegenerateMasks)
             Divider()
             Button("Delete") { model.deleteMask(item) }

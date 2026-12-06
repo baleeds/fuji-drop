@@ -525,6 +525,7 @@ public final class LibrarySession: ObservableObject {
                 for (ref, variant) in group {
                     // An editor may have opened since (`holdPreviewRenders`).
                     if library.previewRendersHeld { break render }
+                    let version = await library.previewVersion(variant, of: key)
                     let masks = await library.masks(for: variant, of: key, original: original, background: true)
                     if library.previewRendersHeld { break render }
                     guard let data = try? await LibraryPreviewRenderer().preview(of: variant, item: item, original: original,
@@ -532,8 +533,10 @@ public final class LibrarySession: ObservableObject {
                         failedRenders.insert(Self.renderSlot(ref, variant))
                         continue
                     }
-                    // Changed while rendering (the editor opened it, or a sync): it's still due.
-                    guard await library.variant(ref.id, of: key) == variant else { continue }
+                    // Changed while rendering (the editor opened it, a sync, or Regenerate's new
+                    // masks): it's still due.
+                    guard await library.variant(ref.id, of: key) == variant,
+                          await library.previewVersion(variant, of: key) == version else { continue }
                     _ = try? await library.storePreview(data, for: ref, version: variant.settingsHash)
                 }
                 revision += 1

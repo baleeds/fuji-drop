@@ -1268,8 +1268,8 @@ private struct MaskControls: View {
                 newName = item.main.name ?? ""
                 renaming = item
             }
-            Button(item.main.inverted ? "Don't Invert" : "Invert", systemImage: "circle.lefthalf.filled") { model.invertMask(item) }
             if !item.isPeople {
+                Button(item.main.inverted ? "Don't Invert" : "Invert", systemImage: "circle.lefthalf.filled") { model.invertMask(item) }
                 Button("Duplicate", systemImage: "plus.square.on.square") { model.duplicateMask(item) }
             }
             if case .library = model.target {

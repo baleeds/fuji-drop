@@ -44,9 +44,10 @@ extension EditSettings {
         set { if let i = layerIndex(id: id) { layers[i].adjustments = newValue } }
     }
 
-    /// Inverts the layer with `id`, or back.
+    /// Inverts the layer with `id`, or back. Not People's: its person and skin go together, and
+    /// skin warmth on everything but the skin isn't a People edit.
     public mutating func toggleInverted(id: UUID) {
-        if let i = layerIndex(id: id) { layers[i].inverted.toggle() }
+        if let i = layerIndex(id: id), !layers[i].mask.kind.isPeople { layers[i].inverted.toggle() }
     }
 
     /// Names the layer with `id`; blank goes back to its mask's own name.

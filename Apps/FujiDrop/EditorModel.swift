@@ -787,7 +787,7 @@ final class EditorModel: ObservableObject {
         if let masksTask { return masksTask }
         guard let reading else { return nil }
         masks = .finding
-        let name = self.name
+        let name = self.name, versions = settings.maskVersions
         let task = Task { () -> EditMasks? in
             let t0 = Date()
             // On the concurrent queue: the reading may already be measuring them (`primeReading`),
@@ -801,7 +801,7 @@ final class EditorModel: ObservableObject {
                 let saving = !readOnly
                 do {
                     measured = .success(try await library.editorMasks(of: key, reading: reading, saving: saving,
-                                                                      versions: settings.maskVersions))
+                                                                      versions: versions))
                 } catch {
                     measured = .failure(error)
                 }
@@ -818,7 +818,7 @@ final class EditorModel: ObservableObject {
                 return nil
             }
             masks = .found(result)
-            loadedMaskVersions = settings.maskVersions
+            loadedMaskVersions = versions
             let cover = MaskRegion.allCases
                 .map { String(format: "%@ %.0f%%", $0.rawValue, (result.coverage($0) ?? 0) * 100) }
                 .joined(separator: ", ")
@@ -826,6 +826,8 @@ final class EditorModel: ObservableObject {
                        result.sceneError.map { " (scene masks failed: \($0))" } ?? ""))
             log("Edit \(name): mask timings: \(result.timings)")
             pictureChanged()
+            // An undo or redo while they loaded named other versions: those, now.
+            if settings.maskVersions != versions { reloadMasksForVersions() }
             return result
         }
         masksTask = task
@@ -843,17 +845,24 @@ final class EditorModel: ObservableObject {
         }
     }
 
-    /// The mask versions the masks in hand are for (`EditSettings.maskVersions`).
+    /// The mask versions the masks in hand are for, or being loaded for
+    /// (`EditSettings.maskVersions`).
     private var loadedMaskVersions: [String: Int] = [:]
 
     /// The edit names other mask versions than the masks in hand (an undo back to before a
-    /// Regenerate, or back again): the keeper's masks at those versions.
+    /// Regenerate, or back again): the keeper's masks at those versions. While the masks are
+    /// still loading, they check when they're in (`masksFound`).
     private func reloadMasksForVersions() {
+        guard masks.masks != nil, case .library(let key, _) = target, let library = AppLibrary.shared.library else { return }
         let versions = settings.maskVersions
         loadedMaskVersions = versions
-        guard masks.masks != nil, case .library(let key, _) = target, let library = AppLibrary.shared.library else { return }
         Task {
-            guard let saved = await library.savedMasks(of: key, versions: versions), settings.maskVersions == versions else { return }
+            guard let saved = await library.savedMasks(of: key, versions: versions) else {
+                maskLog("Edit \(name): masks at \(versions) couldn't be read; the ones in hand stay")
+                say("Couldn't load the masks this edit was made on.", .error)
+                return
+            }
+            guard settings.maskVersions == versions else { return }
             masksTask = Task { saved.masks }
             masks = .found(saved.masks)
             pictureChanged()

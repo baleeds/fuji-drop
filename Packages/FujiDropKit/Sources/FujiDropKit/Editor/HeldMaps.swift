@@ -20,6 +20,8 @@ final class HeldMaps: @unchecked Sendable {
     private(set) var made = 0
     /// Bytes held.
     var bytes: Int { entries.values.reduce(0) { $0 + $1.bytes } }
+    /// Each map held and its bytes (probes).
+    var held: [(name: String, bytes: Int)] { entries.map { ($0.key, $0.value.bytes) }.sorted { $0.name < $1.name } }
 
     init(rect: CGRect) { self.rect = rect.integral }
 

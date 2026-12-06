@@ -258,6 +258,31 @@ final class PhotoMeasurementsTests: XCTestCase {
         XCTAssertTrue(dueOnMac.contains(ref), "the other device makes it again too")
     }
 
+    /// The first masks saved change what a masked variant's preview is shared under: its preview
+    /// is made again, here and on the other device, so devices without the original find one.
+    func testFirstMasksMakeMaskPreviewsAgain() async throws {
+        let source = try ZoomedRenderTests.fixture()
+        let phone = try library("iPhone"), mac = try library("Mac")
+        let request = try keepRequest(1)
+        let item = try await phone.keep(request)
+        var s = EditSettings.unedited(source)
+        s[.person].exposure = 0.5
+        try await phone.updateVariant(item.mainVariant, of: request.key, settings: s)
+        try await sent(phone)
+        try await mac.reconcile()
+        let ref = VariantRef(key: request.key, id: item.mainVariant)
+        for library in [phone, mac] {
+            try await library.storePreview(Data("measured masks".utf8), for: ref, share: false)
+        }
+        _ = await phone.saveMeasured(Self.masks(source), source: source, of: request.key)
+        let due = await phone.previewsDue
+        XCTAssertTrue(due.contains(ref))
+        try await sent(phone)
+        try await mac.reconcile()
+        let dueOnMac = await mac.previewsDue
+        XCTAssertTrue(dueOnMac.contains(ref), "the other device makes it again too")
+    }
+
     // MARK: Per-mask versions (M3)
 
     /// The masks again with a different sky (the grid turned over) and people's coverage.

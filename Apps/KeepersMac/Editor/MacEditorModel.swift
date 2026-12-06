@@ -907,6 +907,8 @@ final class MacEditorModel: ObservableObject {
                 masks = .found(result)
                 loadedMaskVersions = versions
                 pictureChanged()
+                // An undo or redo while they loaded named other versions: those, now.
+                if settings.maskVersions != versions { reloadMasksForVersions() }
                 return result
             }
         }
@@ -914,19 +916,26 @@ final class MacEditorModel: ObservableObject {
         return task
     }
 
-    /// The mask versions the masks in hand are for (`EditSettings.maskVersions`).
+    /// The mask versions the masks in hand are for, or being loaded for
+    /// (`EditSettings.maskVersions`).
     private var loadedMaskVersions: [String: Int] = [:]
 
     /// The edit names other mask versions than the masks in hand (an undo back to before a
-    /// Regenerate, or a redo): the keeper's masks at those versions.
+    /// Regenerate, or a redo): the keeper's masks at those versions. While the masks are still
+    /// loading, they check when they're in (`masksFound`).
     private func reloadMasksForVersions() {
+        guard masks.masks != nil, let key = photo?.key, let library = session.library else { return }
         let versions = settings.maskVersions
         loadedMaskVersions = versions
-        guard masks.masks != nil, let key = photo?.key, let library = session.library else { return }
         let generation = self.generation
         Task {
-            guard let saved = await library.savedMasks(of: key, versions: versions),
-                  generation == self.generation, settings.maskVersions == versions else { return }
+            let saved = await library.savedMasks(of: key, versions: versions)
+            guard generation == self.generation else { return }
+            guard let saved else {
+                say("Couldn't load the masks this edit was made on.", error: true)
+                return
+            }
+            guard settings.maskVersions == versions else { return }
             masksTask = Task { saved.masks }
             masks = .found(saved.masks)
             pictureChanged()
@@ -1259,9 +1268,6 @@ final class MacEditorModel: ObservableObject {
     private var preloading: Task<Void, Never>?
     private var preloadedFor: VariantRef?
 
-    /// Once the photo open has rendered: the photos either side are made ready, giving way to the
-    /// editor's renders. Their originals download together; then each is decoded and rendered,
-    /// and its masks, faces and Auto's scene measured, one at a time, the next photo first.
     /// Regenerate Masks (docs/MASKS-PLAN.md M3, R6): the keeper's auto masks measured again and
     /// saved for every variant; `item`'s only (People: the person, skin and faces), or all. Undo
     /// goes back to the masks before.
@@ -1289,11 +1295,12 @@ final class MacEditorModel: ObservableObject {
                 masksTask = Task { result }
                 masks = .found(result)
                 // The edits undo and redo go back to keep the masks they were made on; this one
-                // moves on, as an undo step.
+                // moves on, as an undo step. Changes not yet committed (mid-drag) become a step
+                // first, so they're pinned with the rest.
+                commit()
                 func pin(_ s: Snapshot) -> Snapshot { Snapshot(settings: s.settings.pinningMasks(before), auto: s.auto?.pinningMasks(before)) }
                 undoStack = undoStack.map(pin)
                 redoStack = redoStack.map(pin)
-                commit()
                 committed = pin(committed)
                 let moved = settings.unpinningMasks(Set(before.keys))
                 loadedMaskVersions = moved.maskVersions
@@ -1311,6 +1318,9 @@ final class MacEditorModel: ObservableObject {
         }
     }
 
+    /// Once the photo open has rendered: the photos either side are made ready, giving way to the
+    /// editor's renders. Their originals download together; then each is decoded and rendered,
+    /// and its masks, faces and Auto's scene measured, one at a time, the next photo first.
     private func preloadNeighbours() {
         guard let photo, preloadedFor != photo, let library = session.library else { return }
         preloadedFor = photo

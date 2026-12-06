@@ -307,23 +307,21 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// The masks (docs/MASKS-PLAN.md M3), in the order they render. People is a person layer
     /// with its skin layer straight after (`addLayer`); scene masks leave the people out.
     public var layers: [MaskLayer] = []
+    /// The stored edit had layers this app can't read (a newer app's mask kind), left out of
+    /// `layers`: it opens read-only (`isFromNewerApp`), so they aren't lost. Not stored.
+    public private(set) var hasUnreadableLayers = false
 
-    /// The adjustments of the first layer taking the region's behaviour (`MaskLayer.region`;
-    /// none: no change). Set: that layer's, or a new layer on the region (`addLayer`) when there
-    /// is none; set back to no change, the region's layer goes (People's person and skin when both
-    /// are none). For Auto and code that thinks in regions; the editors edit `layers`.
+    /// The adjustments of the first layer taking the region's behaviour (`layerIndex`; none: no
+    /// change). Set: that layer's, or a new layer on the region (`addLayer`) when there is none
+    /// and the value changes something. A layer set back to no change stays (it may be one the
+    /// user named or moved); with no adjustments it renders nothing. For Auto and code that
+    /// thinks in regions; the editors edit `layers`.
     public subscript(region: MaskRegion) -> MaskAdjustments {
         get { layerIndex(region).map { layers[$0].adjustments } ?? MaskAdjustments() }
         set {
             let newValue = region.keeping(newValue)
             if let i = layerIndex(region) {
                 layers[i].adjustments = newValue
-                guard newValue.isIdentity else { return }
-                if region.isPeople {
-                    if !layers.contains(where: { $0.region.isPeople && $0.isActive }) { removeLayer(id: layers[i].id) }
-                } else {
-                    layers.remove(at: i)
-                }
             } else if !newValue.isIdentity {
                 addLayer(region)
                 if let i = layerIndex(region) { layers[i].adjustments = newValue }
@@ -538,7 +536,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
     }
 
     /// A layer, or nothing for one this app can't read (a newer app's mask kind): the edit still
-    /// opens, as a newer app's, read-only (`isFromNewerApp`).
+    /// opens, as a newer app's, read-only (`hasUnreadableLayers`, `isFromNewerApp`).
     private struct DecodedLayer: Decodable {
         let layer: MaskLayer?
         init(from decoder: Decoder) throws { layer = try? MaskLayer(from: decoder) }
@@ -576,10 +574,14 @@ public struct EditSettings: Codable, Equatable, Sendable {
         rotation = ((try c.decodeIfPresent(Int.self, forKey: .rotation) ?? 0) % 4 + 4) % 4
         mirrored = try c.decodeIfPresent(Bool.self, forKey: .mirrored) ?? false
         dehaze = try c.decodeIfPresent(Double.self, forKey: .dehaze) ?? 0
+        let migrated: Bool
         if let decoded = try c.decodeIfPresent([DecodedLayer].self, forKey: .layers) {
             layers = decoded.compactMap(\.layer)
+            hasUnreadableLayers = layers.count < decoded.count
+            migrated = false
         } else {
             layers = try Self.decodeRegions(decoder)
+            migrated = true
         }
         noise = try c.decodeIfPresent(Noise.self, forKey: .noise)
         faceSkin = try c.decodeIfPresent(Double.self, forKey: .faceSkin) ?? 0
@@ -606,6 +608,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
         madeOnStack = removed.contains(.stack)
         // Version-6 film edits kept an imported look under its own key.
         if let ref = try removed.decodeIfPresent(CustomLookRef.self, forKey: .customLook) { look = ref }
+        // Face Enhance's sliders are People's: an old edit with only Face Enhance gets People.
+        if migrated, usesFaces, layerIndex(.person) == nil { addLayer(.person) }
     }
 
     /// An edit from version 16 or earlier: its regions' adjustments as layers (`migratedLayers`).
@@ -664,7 +668,9 @@ public struct EditSettings: Codable, Equatable, Sendable {
 
     /// An edit from a newer app (a newer version, or a stock this app doesn't have): shown as it
     /// is, never written back, so an older app can't downgrade it.
-    public var isFromNewerApp: Bool { version > Self.currentVersion || StockLibrary.stock(stock) == nil }
+    public var isFromNewerApp: Bool {
+        version > Self.currentVersion || StockLibrary.stock(stock) == nil || hasUnreadableLayers
+    }
 
     /// `decode` for an edit already decoded (as a library variant's recipe is, inside its file).
     static func opened(_ decoded: EditSettings) -> EditSettings? {

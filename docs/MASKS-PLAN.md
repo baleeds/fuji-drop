@@ -151,8 +151,9 @@ edit-version bump: 16 → 17 or later, whatever's current when this lands.
   (`AutoMaskRef`: kind, version), an optional name, inverted, and the `MaskAdjustments` as
   before. They render in list order. Edit version 17; only edits with layers save as 17. The
   per-region fields are gone; `settings[region]` reads and writes the first layer that behaves
-  as that region (Auto and older code use it). Setting a region back to no change removes its
-  layer, and People's person and skin keep only their old sliders.
+  as that region and doesn't invert its mask (Auto and older code use it), so Auto's Sky never
+  lands on an inverted Sky. Setting a region back to no change keeps its layer, with nothing
+  to render. People's person and skin keep only their old sliders.
 - **Differs from the sketch above:** no `refinements` yet (M4), and only auto masks as a source
   (no drawn or combined, M5). A layer's `version` is optional: nil means the photo's current
   version. Only an editor pins a number, on the edits it keeps for undo across a Regenerate.
@@ -161,10 +162,11 @@ edit-version bump: 16 → 17 or later, whatever's current when this lands.
   with Face Enhance. Face Enhance stays whole-edit fields.
 - **Migration:** an edit from 16 or earlier gets one layer per region in use, in the old
   render order, on the current masks. Background becomes Subject, inverted. People gets both
-  layers when either is in use. Region layers have a fixed id per region, so an old edit
-  decodes to equal settings every time and its previews don't change from decoding alone. A
-  layer whose kind this app doesn't know (a newer app's) is skipped, and the edit is a newer
-  app's, so it is read-only.
+  layers when either is in use, or when Face Enhance is (its sliders are People's). Region
+  layers have a fixed id per region, so an old edit decodes to equal settings every time and
+  its previews don't change from decoding alone. A layer whose kind this app doesn't know (a
+  newer app's) is skipped, and the edit opens as a newer app's, read-only, even saved as 17
+  (`hasUnreadableLayers`).
 - **The one resolver:** `EditRenderer.MaskResolver.mask(layer)` gives a layer's mask: the
   auto mask, inverted if set. It is used by the render, Show Mask (`MaskOverlay`) and export.
   An inverted mask other than the Subject has no measured tones, so its Contrast pivots at
@@ -181,6 +183,17 @@ edit-version bump: 16 → 17 or later, whatever's current when this lands.
   in 177,873 of 6,000,000 bytes, by up to 8, with or without masks (measured on the same
   layered edit). A full-size export now holds each mask it uses at 1 byte per pixel (about
   26 MB per mask on a 26 MP frame).
+- **Export memory, Mac (`ExportMemoryProbeTests`, DSCF0765 at full size, 3264×4896, 16 MP):**
+  one Sky layer holds 2 maps, 30 MB (each 15.2 MB, 8-bit). A heavy edit (8 layers: People with
+  Face Enhance, Subject, Background, three Sky layers, greenery with Highlights) holds 8 maps,
+  137 MB: seven 8-bit at 15.2 MB and one half float at 30.5 MB. `createCGImage` renders only
+  when its pixels are read, so the probe reads them. Core Image keeps the memory of its first
+  full-size render as a pool (not given back after `clearCaches`; the same render again reuses
+  it), so each path runs in its own process, the light edit first, then the heavy. Peak
+  footprint over the start of each edit, two runs each: light, direct (masks blended straight,
+  as before M3) 3,710 and 3,705 MB, held 4,079 and 4,054 MB; heavy after it, direct 835 and
+  833 MB, held 1,214 and 1,207 MB. Rendering the plain decode to pixels alone took 608 MB (to
+  a CGImage) and 545 MB (to an 8-bit bitmap) over the start. Not yet measured on the iPhone.
 - **Per-mask versions:** `PhotoMeasurements.versions` (by group: "people" for the person, skin
   and faces; "subject"; "scene.<group>"; absent means 1) and `earlier`: each group's version
   before its last Regenerate, with its values and mask files. One is kept per group, until that
@@ -193,13 +206,19 @@ edit-version bump: 16 → 17 or later, whatever's current when this lands.
   version on; the rest are untouched. Other variants that pin a version of those groups go
   back to the current one. The editor pins its undo history (Mac: undo and redo; iPhone: Undo
   Changes and Undo Auto) to the versions before, then unpins the edit, as one undo step. Undo
-  reloads the masks at the pinned versions. The ⋯ menu entry (iPhone) and Edit menu entry
-  (Mac) are now Regenerate All Masks. Replaced files stay in the store.
+  reloads the masks at the pinned versions, also when the undo comes while the masks are
+  still loading; if they can't be read, the editor says so and keeps the masks in hand. The ⋯
+  menu entry (iPhone) and Edit menu entry (Mac) are now Regenerate All Masks. Replaced files
+  stay in the store.
+- **Previews and masks:** a masked variant's preview is made again whenever the keeper's
+  masks change, the first save included (the preview is shared under the masks' record). A
+  background preview rendered while the masks changed isn't stored or shared; it stays due.
 - **Masks tool (owner, Dec 6):** iPhone: a chip per item in render order, then + listing the
   masks found (People, Subject, Background, scene regions). The selected item's ⋯ offers
-  Rename, Invert, Duplicate (not People), Regenerate Mask and Delete. Mac: a Layers list with
-  the name, coverage and an Invert button. Drag reorders (People's two layers move together);
-  + adds; a right-click offers Rename, Invert, Duplicate, Regenerate Mask and Delete. Both:
+  Rename, Invert and Duplicate (neither for People), Regenerate Mask and Delete. Mac: a Layers
+  list with the name, coverage and an Invert button (none for People). Drag reorders (People's
+  two layers move together); + adds; a right-click offers Rename, Invert and Duplicate (not
+  People), Regenerate Mask and Delete. Both:
   Reset clears the selected item's adjustments and keeps the layer. Show Mask tints the
   selected item through the resolver. New layers from + go on top (end of the list); layers
   made through `settings[region]` (Auto) go in the old region order.

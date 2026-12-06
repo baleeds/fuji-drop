@@ -701,12 +701,16 @@ public actor KeepersLibrary {
             // The original is here: fill in camera details if the record has none.
             if let original { await recordCamera(of: ref.key, from: original) }
             do {
+                let version = previewVersion(variant, of: ref.key)
                 let masks = await masks(for: variant, of: ref.key, original: original, background: true)
                 // An editor opened while the masks were measured: later.
                 if previewRendersHeld { continue }
                 let data = try await renderer.preview(of: variant, item: item, original: original, masks: masks)
-                // The variant may have changed while rendering; then it's still due.
-                if entries[ref.key]?.variants[ref.id] == variant { try await storePreview(data, for: ref, share: false) }
+                // The variant, or the masks it uses (Regenerate), may have changed while
+                // rendering; then it's still due.
+                if entries[ref.key]?.variants[ref.id] == variant, previewVersion(variant, of: ref.key) == version {
+                    try await storePreview(data, for: ref, share: false)
+                }
             } catch {
                 Self.log.error("Preview for \(ref.key, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
             }
@@ -901,10 +905,11 @@ public actor KeepersLibrary {
             try? data.write(to: folder.appendingPathComponent(name), options: .atomic)
             enqueue(key, .putMeasurementFile(name: name, data: data))
         }
-        let replaced = item.measurements != nil
         item.measurements = ref
         try? storeItem(item)
-        if replaced { masksChanged(key) }
+        // Replaced, or the first: either way the variants' previews are shared under the new
+        // masks (`previewVersion`), so they're made again with them.
+        masksChanged(key)
         // Sent in the background: the editor and export go on with this device's copies, and
         // never wait on the rest of the outbox (originals uploading, say).
         Task { await self.flushOutbox() }
@@ -1290,7 +1295,7 @@ public actor KeepersLibrary {
                           previewTag: stored.previewTag, originalSeen: old?.originalSeen ?? false,
                           firstSeen: old?.firstSeen ?? now(), variantPreviews: stored.variantPreviews)
         entries[key] = entry
-        if let before = old?.item.measurements, before != entry.item.measurements { masksChanged(key) }
+        if let old, old.item.measurements != entry.item.measurements { masksChanged(key) }
 
         var changed = false
         for (id, variant) in entry.variants where old?.variants[id] != variant {

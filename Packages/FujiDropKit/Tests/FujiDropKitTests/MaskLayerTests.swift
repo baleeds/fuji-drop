@@ -36,12 +36,46 @@ final class MaskLayerTests: XCTestCase {
     }
 
     /// A layer on a mask kind this app doesn't know (a newer app's) doesn't stop the edit
-    /// decoding; the edit is a newer app's, so it isn't written back.
+    /// decoding; the edit is a newer app's, so it isn't written back, even saved as version 17.
     func testANewerAppsLayerIsSkipped() throws {
-        let json = #"{"version":99,"layers":[{"id":"6D61736B-0000-4000-8000-000000000001","mask":{"kind":"clouds","version":1},"inverted":false,"adjustments":{"exposure":1}},{"id":"6D61736B-0000-4000-8000-000000000002","mask":{"kind":"sky","version":2},"inverted":false,"adjustments":{"exposure":-1}}]}"#
+        let json = #"{"version":17,"stock":"standard","layers":[{"id":"6D61736B-0000-4000-8000-000000000001","mask":{"kind":"clouds","version":1},"inverted":false,"adjustments":{"exposure":1}},{"id":"6D61736B-0000-4000-8000-000000000002","mask":{"kind":"sky","version":2},"inverted":false,"adjustments":{"exposure":-1}}]}"#
         let s = try JSONDecoder().decode(EditSettings.self, from: Data(json.utf8))
         XCTAssertEqual(s.layers.map(\.mask), [AutoMaskRef(.sky, version: 2)])
+        XCTAssertTrue(s.hasUnreadableLayers)
         XCTAssertTrue(s.isFromNewerApp)
+        XCTAssertNil(EditSettings.decode(Data(json.utf8)), "not opened for editing")
+    }
+
+    /// An old edit with only Face Enhance: People is there, so its sliders can be reached.
+    func testOldFaceEnhanceOnlyEditsGetPeople() throws {
+        let s = try XCTUnwrap(EditSettings.decode(Data(#"{"version":16,"faceSkin":0.5}"#.utf8)))
+        XCTAssertEqual(s.layers.map(\.region), [.person, .skin])
+        XCTAssertEqual(s.maskItems.count, 1)
+        XCTAssertTrue(s.isAdjusted(s.maskItems[0]))
+        XCTAssertEqual(EditSettings.decode(Data(#"{"version":16,"faceSkin":0.5}"#.utf8)), s, "the same every time")
+    }
+
+    /// Auto's regions leave an inverted layer alone: an inverted Sky adjusts everything but the
+    /// sky, so Auto's sky recipe goes on a Sky layer of its own.
+    func testRegionsSkipInvertedLayers() {
+        var s = EditSettings()
+        _ = s.addMaskItem(.sky)
+        s.layers[0].inverted = true
+        s.layers[0].adjustments.exposure = 0.3
+        s[.sky].exposure = -0.5
+        XCTAssertEqual(s.layers.count, 2)
+        XCTAssertEqual(s.layers[0].adjustments.exposure, 0.3, "the inverted layer is as the user left it")
+        XCTAssertEqual(s[.sky].exposure, -0.5)
+        XCTAssertFalse(s.layers[1].inverted)
+    }
+
+    /// People's person and skin go together: Invert doesn't apply to it.
+    func testPeopleDoesNotInvert() throws {
+        var s = EditSettings()
+        _ = s.addMaskItem(.person)
+        let item = try XCTUnwrap(s.maskItems.first)
+        s.toggleInverted(id: item.id)
+        XCTAssertFalse(s.layers.contains(where: \.inverted))
     }
 
     func testRegionsAddAndRemoveLayers() {
@@ -50,14 +84,16 @@ final class MaskLayerTests: XCTestCase {
         s[.subject].clarity = 0.2
         s[.windows].exposure = -1
         XCTAssertEqual(s.layers.map(\.region), [.sky, .windows, .subject], "placed in region order")
+        s.layers[0].name = "Top"
         s[.sky] = .init()
-        XCTAssertEqual(s.layers.map(\.region), [.windows, .subject], "back to no change, the layer goes")
+        XCTAssertEqual(s.layers.map(\.region), [.sky, .windows, .subject], "back to no change, the layer stays (named, say)")
+        XCTAssertEqual(s.masksInUse, [.windows, .subject], "and changes nothing")
+        s.removeLayer(id: s.layers[0].id)
         s[.skin].hue = 0.2
         XCTAssertEqual(s.layers.map(\.region), [.windows, .subject, .person, .skin], "People: the person and their skin")
-        s[.person].exposure = 0.4
         s[.skin] = .init()
-        XCTAssertEqual(s.layers.count, 4, "People stays while its person is adjusted")
-        s[.person] = .init()
+        XCTAssertEqual(s.layers.count, 4, "People stays")
+        s.removeLayer(id: s.layers[2].id)
         XCTAssertEqual(s.layers.map(\.region), [.windows, .subject])
         s.addLayer(.skin)
         s.addLayer(.person)
