@@ -1,4 +1,5 @@
 import Foundation
+import XCTest
 @testable import FujiDropKit
 
 /// The owner's own Keepers edits, as ground truth for Auto (`docs/AUTO-PLAN.md`, Testing).
@@ -69,6 +70,20 @@ enum AutoReference {
     static var rafs: [URL] {
         let edits = ProcessInfo.processInfo.environment["FUJIDROP_SAMPLES"] == "1" ? FilmPathProbeTests.rafs(in: "samples/edits", extensions: ["RAF", "DNG"]) : []
         return FilmPathProbeTests.rafs + edits
+    }
+
+    /// RAFs and DNGs anywhere under FUJIDROP_RAF_DIR (not in `edits-excluded` or a backup),
+    /// only those named in FUJIDROP_ONLY when it's set; skips the test without the folder.
+    static func rafsUnderFolder() throws -> [URL] {
+        let env = ProcessInfo.processInfo.environment
+        guard let dir = env["FUJIDROP_RAF_DIR"] else { throw XCTSkip("Set FUJIDROP_RAF_DIR.") }
+        let names = env["FUJIDROP_ONLY"].map { Set($0.split(separator: ",").map(String.init)) }
+        return (FileManager.default.enumerator(at: URL(fileURLWithPath: dir), includingPropertiesForKeys: nil)?.allObjects ?? [])
+            .compactMap { $0 as? URL }
+            .filter { ["RAF", "DNG"].contains($0.pathExtension.uppercased()) }
+            .filter { !$0.path.contains("excluded") && !$0.path.contains("backup") }
+            .filter { names?.contains($0.deletingPathExtension().lastPathComponent) ?? true }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
 
     /// `rafs`, only those named in FUJIDROP_ONLY (comma-separated, no extension) when it's set.

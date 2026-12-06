@@ -134,9 +134,20 @@ extension EditRenderer {
     /// A mask (0…1 per pixel, rows top first) as an 8-bit one-channel image: what masks are kept
     /// as (`docs/MASKS-PLAN.md`), a quarter of `lumaImage`'s memory; a level is 1/255 of a blend.
     static func maskImage(_ values: [Float], width w: Int, height h: Int) -> CIImage {
-        let bytes = values.map { UInt8((min(max($0, 0), 1) * 255).rounded()) }
-        return CIImage(bitmapData: Data(bytes), bytesPerRow: w, size: CGSize(width: w, height: h), format: .L8, colorSpace: nil)
+        var bytes = Data(count: values.count)
+        bytes.withUnsafeMutableBytes { out in
+            for i in values.indices { out[i] = maskLevel(values[i]) }
+        }
+        return maskImage(bytes, width: w, height: h)
     }
+
+    /// 8-bit mask levels (rows top first) as a one-channel image.
+    static func maskImage(_ bytes: Data, width w: Int, height h: Int) -> CIImage {
+        CIImage(bitmapData: bytes, bytesPerRow: w, size: CGSize(width: w, height: h), format: .L8, colorSpace: nil)
+    }
+
+    /// A mask value 0…1 as its 8-bit level: how every mask is kept and saved.
+    static func maskLevel(_ value: Float) -> UInt8 { UInt8((min(max(value, 0), 1) * 255).rounded()) }
 }
 
 /// A mask region's mid-tone in `EditMasks`' fixed decode (Apple's render), the pivot for its

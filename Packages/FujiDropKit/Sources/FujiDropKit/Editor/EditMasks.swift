@@ -129,8 +129,6 @@ public struct EditMasks: @unchecked Sendable {
     public let sceneError: String?
     /// Nil when not asked for, or when Vision finds no subject.
     public var subject: SubjectMask? = nil
-    /// The decode they were measured from (`ReferenceDecode`); nil for masks made by hand (tests).
-    public var reference: ReferenceDecode.Key? = nil
     /// Each face's parts (eyes, lips, teeth, hair…). Nil when there are no faces or the face
     /// models failed.
     public var faces: FaceParts? = nil

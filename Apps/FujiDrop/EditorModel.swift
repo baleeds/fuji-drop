@@ -372,8 +372,8 @@ final class EditorModel: ObservableObject {
     }
 
     /// Developer: the masks plan's baseline timings on this photo (`RenderTimings`,
-    /// docs/MASKS-PLAN.md, P0): about a minute, best left untouched meanwhile. Each report is
-    /// added to Documents/render-timings.txt and shown when done.
+    /// docs/MASKS-PLAN.md, P0): a few minutes, best left untouched meanwhile. Each line goes to
+    /// `RenderLog` as it's measured ("render timings: …"); the report is shown when done.
     func timeRenders() {
         guard let engine, !timingRenders else { return }
         let source = engine.source
@@ -385,20 +385,12 @@ final class EditorModel: ObservableObject {
             let report = await Background.decode { () -> String in
                 // The editor's decodes and pictures go (made again after), so the probe has the room.
                 engine.releaseMemory()
-                let text: String
                 do {
-                    text = try RenderTimings.measure(source) { RenderLog.write("render timings: \($0)") }
-                } catch { text = "RENDER TIMINGS failed: \(error)" }
-                let url = URL.documentsDirectory.appendingPathComponent("render-timings.txt")
-                let entry = Data((ISO8601DateFormatter().string(from: Date()) + "\n" + text + "\n").utf8)
-                if let handle = try? FileHandle(forWritingTo: url) {
-                    _ = try? handle.seekToEnd()
-                    try? handle.write(contentsOf: entry)
-                    try? handle.close()
-                } else {
-                    try? entry.write(to: url)
+                    return try RenderTimings.measure(source) { RenderLog.write("render timings: \($0)") }
+                } catch {
+                    RenderLog.write("render timings: failed: \(error)")
+                    return "RENDER TIMINGS failed: \(error)"
                 }
-                return text
             }
             RenderLog.write("render timings: done")
             UIApplication.shared.isIdleTimerDisabled = false

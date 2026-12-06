@@ -223,7 +223,8 @@ full-frame render with detail in a small mask.
 Measured with `RenderTimings` (`Editor/RenderTimings.swift`): on the Mac by
 `RenderTimingsTests` (optimised build, `FUJIDROP_TEST_RAF=…/DSCF0765.RAF swift test -c release
 -Xswiftc -enable-testing --filter RenderTimingsTests`), on the phone by the editor's ⋯ menu,
-Time Renders (report in Documents/render-timings.txt). The edit is made by the probe, not taken
+Time Renders (each line in render.log as "render timings: …"; the Dec 6 phone run also wrote
+Documents/render-timings.txt, since removed). The edit is made by the probe, not taken
 from the editor: Auto with its regions on the opened photo. Each figure is the median of 5 runs
 after a warm-up (3 for the first zoomed render and panning; the whole frame, the mean of 2 after
 one warm-up). Mask coverage, to pick the smallest, is measured at 1500 px. Preview renders
@@ -277,14 +278,14 @@ phone: within the run-to-run spread of the whole-frame finish (phone runs, in or
 ### M1 results (Dec 6)
 
 - **The reference decode** (`ReferenceDecode`): version 1, the photo's base exposure and tuned
-  noise reduction, Neutral, as shot, 1500 px; `ReferenceDecode.Key` names it. `PhotoReading`
+  noise reduction, Neutral, as shot, 1500 px (`ReferenceDecode.settings(for:)`). `PhotoReading`
   measures the models' pieces (picture, faces, people, subject, scene, classes, masks) from it
   whatever its own settings: a reading for an edit that decodes otherwise (an old edit's base
   exposure, the edit's noise reduction) holds a second reading at the reference settings for
-  those. `EditMasks` carries the key instead of the edit's base exposure; `EditMasks.measure`
-  takes no exposure; `EditRenderer.render` keeps given masks whatever the edit (it measured
-  again when the base exposure differed); the masks' snapshot is keyed on the photo's reference
-  decode. `ReferenceDecodeTests`: the models' picture is byte-identical for edits with another
+  those. `EditMasks` no longer carries the edit's base exposure; `EditMasks.measure` takes no
+  exposure; `EditRenderer.render` keeps given masks whatever the edit (it measured again when
+  the base exposure differed); the masks' snapshot is keyed on the reference decode's settings
+  and `ReferenceDecode.version`. `ReferenceDecodeTests`: the models' picture is byte-identical for edits with another
   base exposure or noise reduction, and given masks are kept with another base exposure,
   Exposure, white balance or noise reduction.
 - **8-bit masks** (`MaskDepthProbeTests`): the same Auto edit (regions and Face Enhance)

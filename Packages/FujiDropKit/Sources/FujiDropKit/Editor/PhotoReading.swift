@@ -24,8 +24,6 @@ public final class PhotoReading: @unchecked Sendable {
     /// What's decoded: `EditSettings()` with the base exposure and noise reduction.
     public let settings: EditSettings
 
-    /// The reference decode the models' pieces are measured from (`ReferenceDecode`).
-    public let reference: ReferenceDecode.Key
     /// At the reference settings, when `settings` decode otherwise: the models' pieces come from it.
     private let referenceReading: PhotoReading?
 
@@ -36,7 +34,6 @@ public final class PhotoReading: @unchecked Sendable {
         s.baseExposure = baseExposure
         s.noise = noise ?? source.tunedNoise
         settings = s
-        reference = ReferenceDecode.key(for: source)
         let referenceSettings = ReferenceDecode.settings(for: source)
         referenceReading = s.sameDecode(as: referenceSettings)
             ? nil : PhotoReading(source, baseExposure: referenceSettings.baseExposure, noise: .some(referenceSettings.noise))
@@ -156,7 +153,7 @@ public final class PhotoReading: @unchecked Sendable {
         }
         let scene: (mask: SceneMask?, error: String?) = wantsScene ? self.scene : (nil, nil)
         var masks = EditMasks(people: people, scene: scene.mask, sceneError: scene.error,
-                              subject: wantsSubject ? subject : nil, reference: reference, faces: faces)
+                              subject: wantsSubject ? subject : nil, faces: faces)
         // The scene regions' conditions: which light, and whether there's snow (`SkyRange`).
         if wantsScene { masks.classes = classes }
         masks.timings = timings

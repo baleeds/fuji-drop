@@ -17,28 +17,25 @@ public enum RenderTimings {
         var out = Report(emit: progress)
         out.line("RENDER TIMINGS \(source.url.lastPathComponent), \(Self.machine)")
 
-        // The reading, cold: today's fixed decode (what the reference decode replaces) and every
-        // model.
-        progress("reading")
+        // The reading, cold: the reference decode and every model.
+        out.emit("reading")
         let opened = EditSettings.unedited(source)
         let reading = PhotoReading(source, baseExposure: opened.baseExposure)
         let clock = ContinuousClock()
         var masks: EditMasks!
         let readingTime = try clock.measure { masks = try reading.masks }
-        out.line(String(format: "reading, cold: masks ready in %.0f ms (pieces side by side: %@)", ms(readingTime), reading.timings))
+        out.line(String(format: "reading, cold: masks ready in %.0f ms (pieces side by side: %@)", readingTime / .milliseconds(1),
+                        reading.timings))
         let faces = masks.faces?.faces ?? []
 
-        // The reference decode's cost: the reading's decode made again, at 1500 px, held in memory.
-        progress("reference decode")
-        let referenceDecode = median(of: 3) {
-            if let d = try? EditRenderer.decode(source, settings: opened, scale: source.scale(forLongEdge: EditAnalysis.decodeLongEdge)) {
-                _ = AutoAdjust.Scene.held(d)
-            }
-        }
-        out.line(String(format: "1500 px decode, held in memory (as the reference decode would be): %.0f ms", referenceDecode))
+        // The reference decode alone, as a fresh reading makes it (1500 px, held in memory).
+        out.emit("reference decode")
+        let referenceDecode = median(of: 3) { _ in _ = try? PhotoReading(reference: source).decoded }
+        out.line(String(format: "reference decode, 1500 px, held in memory: %.0f ms", referenceDecode))
 
-        progress("auto")
-        let s = try AutoAdjust.solve(source, settings: opened, faces: masks.faces).withRegions(masks).settings
+        out.emit("auto")
+        // Auto takes the faces as measured, not widened to heads and necks as the masks' are.
+        let s = try AutoAdjust.solve(source, settings: opened, faces: reading.faces).withRegions(masks).settings
         out.line("edit: Auto with its regions; masks in use \(s.masksInUse.map { "\($0)" }.sorted()), \(faces.count) faces"
                  + ", Face Enhance \(s.faceSkin > 0 ? "on" : "off")")
 
@@ -50,7 +47,7 @@ public enum RenderTimings {
         precondition(!bare.needsMasks)
 
         // The preview, at the reference size (the phone's preview size).
-        progress("preview")
+        out.emit("preview")
         let engine = PhotoEngine(reading: reading, previewLongEdge: EditAnalysis.decodeLongEdge)
         func preview(_ v: EditSettings, quality: EditRenderer.Quality = .exact, decode: Bool = true, masks m: EditMasks?) {
             let r = engine.render(.init(settings: v, quality: quality, allowDecode: decode, masks: m, scopes: false))
@@ -58,33 +55,30 @@ public enum RenderTimings {
         }
         preview(s, masks: masks)  // decodes and holds the preview's masks
         out.section("preview, 1500 px, ms (median of 5 after a warm-up; scopes off)")
-        // Each frame a new value, as a drag gives: the picture cache never hits.
-        func frames(_ label: String, quality: EditRenderer.Quality, decode: Bool, masks m: EditMasks?,
-                    _ change: (inout EditSettings, Double) -> Void) {
-            var i = 0.0
-            let t = median(of: 5) {
-                i += 1
-                var v = m == nil ? bare : s
-                change(&v, i)
-                preview(v, quality: quality, decode: decode, masks: m)
-            }
-            out.row(label, t)
-        }
-        let exposure: (inout EditSettings, Double) -> Void = { $0.exposure = s.exposure + 0.02 * $1 }
+        // Each frame a new value (the run's number), as a drag gives: the picture cache never hits.
+        typealias Change = (inout EditSettings, Double) -> Void
+        let exposure: Change = { $0.exposure = s.exposure + 0.02 * $1 }
         let mireds = s.temperature.map(source.miredOffset(of:)) ?? 0
-        let warmth: (inout EditSettings, Double) -> Void = { $0.temperature = source.kelvin(miredOffset: mireds + 3 * $1) }
-        let contrast: (inout EditSettings, Double) -> Void = { $0.contrast = s.contrast + 0.01 * $1 }
-        frames("Contrast drag frame (held decode, masks held)", quality: .interactive, decode: false, masks: masks, contrast)
-        frames("Contrast drag frame, no masks", quality: .interactive, decode: false, masks: nil, contrast)
-        frames("Exposure drag frame (masks fitted each frame)", quality: .interactive, decode: false, masks: masks, exposure)
-        frames("Exposure drag frame, no masks", quality: .interactive, decode: false, masks: nil, exposure)
-        frames("White balance drag frame (masks fitted)", quality: .interactive, decode: false, masks: masks, warmth)
-        frames("White balance drag frame, no masks", quality: .interactive, decode: false, masks: nil, warmth)
-        frames("Exposure drag ends (decode, masks fitted, exact)", quality: .exact, decode: true, masks: masks, exposure)
-        frames("Exposure drag ends, no masks", quality: .exact, decode: true, masks: nil, exposure)
+        let warmth: Change = { $0.temperature = source.kelvin(miredOffset: mireds + 3 * $1) }
+        let contrast: Change = { $0.contrast = s.contrast + 0.01 * $1 }
+        let drags: [(String, EditRenderer.Quality, Bool, Change)] = [
+            ("Contrast drag frame (held decode, masks held)", .interactive, false, contrast),
+            ("Exposure drag frame (masks fitted each frame)", .interactive, false, exposure),
+            ("White balance drag frame (masks fitted)", .interactive, false, warmth),
+            ("Exposure drag ends (decode, masks fitted, exact)", .exact, true, exposure),
+        ]
+        for (label, quality, decode, change) in drags {
+            for m in [masks, nil] as [EditMasks?] {
+                out.row(m == nil ? "… no masks" : label, median(of: 5) { i in
+                    var v = m == nil ? bare : s
+                    change(&v, Double(i))
+                    preview(v, quality: quality, decode: decode, masks: m)
+                })
+            }
+        }
 
         // The zoomed area over the faces (the phone's area: 1250 × 1443 full-resolution pixels).
-        progress("zoomed")
+        out.emit("zoomed")
         let full = s.finishedSize(of: source.size)
         let region = zoomedRegion(faces: faces, picture: reading, full: full)
         let analysis = engine.analysis(for: s)
@@ -97,31 +91,25 @@ public enum RenderTimings {
             // First: a fresh decode of the area and its masks fitted; then an edit on the same
             // decode; then panning a third of the area (a new decode).
             let base = m == nil ? bare : s
-            let first = median(of: 3) {
+            let first = median(of: 3) { _ in
                 engine.releaseMemory()
                 zoomed(base, region, masks: m)
             }
             out.row("first render\(label)", first)
-            var i = 0.0
-            out.row("later render, Contrast changed\(label)", median(of: 5) {
-                i += 1
+            out.row("later render, Contrast changed\(label)", median(of: 5) { i in
                 var v = base
-                contrast(&v, i)
+                contrast(&v, Double(i))
                 zoomed(v, region, masks: m)
             })
-            var step = 0.0
-            out.row("pan by a third (new decode)\(label)", median(of: 3) {
-                step += 1
-                let dx = region.width / 3 * (step.truncatingRemainder(dividingBy: 2) == 0 ? 1 : -1)
-                zoomed(base, region.offsetBy(dx: dx, dy: 0).clamped, masks: m)
+            out.row("pan by a third (new decode)\(label)", median(of: 3) { i in
+                zoomed(base, region.offsetBy(dx: region.width / 3 * (i % 2 == 0 ? 1 : -1), dy: 0).clamped, masks: m)
             })
         }
         engine.releaseMemory()
 
         // The whole full-resolution frame with detail in the smallest mask in use.
-        progress("full frame")
+        out.emit("full frame")
         try autoreleasepool { try fullFrame(source, s, bare: bare, masks: masks, reading: reading, out: &out) }
-        progress("done")
         return out.text
     }
 
@@ -137,13 +125,12 @@ public enum RenderTimings {
         let layers = EditRenderer.MaskLayers(masks: masks, guide: guide)
         let candidates = MaskRegion.allCases.filter { $0.sliders.contains(.texture) && masks.has($0) }
         let sized = candidates.compactMap { r in layers.mask(r).map { (r, mean($0)) } }.filter { $0.1 > 0.001 }
-        let analysis = try EditAnalysis.analyze(source, settings: s)
-        let decoded = try EditRenderer.decode(source, settings: s, scale: 1)
-        let held = AutoAdjust.Scene.held(decoded)
         guard let (region, coverage) = sized.min(by: { $0.1 < $1.1 }) else {
             out.section("whole frame: no mask that takes detail")
             return
         }
+        let analysis = try EditAnalysis.analyze(source, settings: s)
+        let held = AutoAdjust.Scene.held(try EditRenderer.decode(source, settings: s, scale: 1))
         var withDetail = s
         withDetail[region].texture = 0.3
         withDetail[region].clarity = 0.3
@@ -151,18 +138,19 @@ public enum RenderTimings {
         out.section(String(format: "whole frame %.0f × %.0f, detail (Texture, Clarity 0.3) in %@ (%.1f %% of the frame), ms (mean of 2 after a warm-up)",
                            e.width, e.height, "\(region)", 100 * coverage))
         // Slow on the phone (each render fits every mask at full size): one warm-up for all, then
-        // two timed runs each, every run logged as it ends.
+        // two timed runs each, every run logged as it ends. One buffer for every draw.
         let clock = ContinuousClock()
+        var buffer = [UInt8](repeating: 0, count: Int(e.width) * Int(e.height) * 4)
         func run(_ v: EditSettings, _ m: EditMasks?) -> Double {
-            ms(clock.measure { autoreleasepool {
-                draw(EditRenderer.finish(held, settings: v, analysis: analysis, masks: m, noiseISO: source.noiseISO), e)
-            } })
+            clock.measure { autoreleasepool {
+                draw(EditRenderer.finish(held, settings: v, analysis: analysis, masks: m, noiseISO: source.noiseISO), e, into: &buffer)
+            } } / .milliseconds(1)
         }
-        out.progress(String(format: "whole frame warm-up %.0f ms", run(withDetail, masks)))
+        out.emit(String(format: "whole frame warm-up %.0f ms", run(withDetail, masks)))
         func finish(_ v: EditSettings, masks m: EditMasks? = masks) -> Double {
-            let times = (0..<2).map { i -> Double in
+            let times = (1...2).map { i -> Double in
                 let t = run(v, m)
-                out.progress(String(format: "whole frame run %d: %.0f ms", i + 1, t))
+                out.emit(String(format: "whole frame run %d: %.0f ms", i, t))
                 return t
             }
             return times.reduce(0, +) / 2
@@ -187,18 +175,15 @@ public enum RenderTimings {
         return CGRect(x: centre.x - size.width / 2, y: centre.y - size.height / 2, width: size.width, height: size.height).clamped
     }
 
-    /// Milliseconds `run` takes: the median of `n` after one warm-up run.
-    private static func median(of n: Int, _ run: () -> Void) -> Double {
+    /// Milliseconds `run` takes: the median of `n` after one warm-up run. `run` is given its
+    /// number (0 for the warm-up).
+    private static func median(of n: Int, _ run: (Int) -> Void) -> Double {
         let clock = ContinuousClock()
         // Each run's pictures let go as it ends: the whole probe runs in one block on a queue
         // whose pool would otherwise hold every one until the end.
-        autoreleasepool { run() }
-        let times = (0..<n).map { _ in ms(clock.measure { autoreleasepool { run() } }) }.sorted()
+        autoreleasepool { run(0) }
+        let times = (1...n).map { i in clock.measure { autoreleasepool { run(i) } } / .milliseconds(1) }.sorted()
         return times[times.count / 2]
-    }
-
-    private static func ms(_ d: Duration) -> Double {
-        Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15
     }
 
     /// Makes sure a `CGImage` from Core Image has been drawn (`createCGImage` may return before
@@ -207,32 +192,29 @@ public enum RenderTimings {
         _ = image?.dataProvider?.data.map(CFDataGetLength)
     }
 
-    /// `rect` of `image` drawn into memory, 8-bit sRGB.
-    private static func draw(_ image: CIImage, _ rect: CGRect) {
-        var px = [UInt8](repeating: 0, count: Int(rect.width) * Int(rect.height) * 4)
-        EditRenderer.context.render(image, toBitmap: &px, rowBytes: Int(rect.width) * 4, bounds: rect, format: .RGBA8,
+    /// `rect` of `image` drawn into `buffer` (`rect`'s size, 8-bit RGBA), sRGB.
+    private static func draw(_ image: CIImage, _ rect: CGRect, into buffer: inout [UInt8]) {
+        EditRenderer.context.render(image, toBitmap: &buffer, rowBytes: Int(rect.width) * 4, bounds: rect, format: .RGBA8,
                                     colorSpace: SRGB.space)
     }
 
-    /// A one-channel map's mean, 0…1.
-    private static func mean(_ map: CIImage) -> Double {
+    /// The picture's mean, 0…1, of red, green and blue (a one-channel map's value).
+    static func mean(_ image: CIImage) -> Double {
         var px = [Float](repeating: 0, count: 4)
-        let average = map.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: map.extent)])
+        let average = image.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: image.extent)])
         EditRenderer.context.render(average, toBitmap: &px, rowBytes: 16, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
                                     format: .RGBAf, colorSpace: nil)
-        return Double(px[0])
+        return Double(px[0] + px[1] + px[2]) / 3
     }
 
     /// The hardware model ("iPhone17,3", "Mac16,1").
     static var machine: String {
+        #if os(iOS)
+        let key = "hw.machine"
+        #else
+        let key = "hw.model"
+        #endif
         var size = 0
-        let key = ProcessInfo.processInfo.isiOSAppOnMac ? "hw.model" : {
-            #if os(iOS)
-            return "hw.machine"
-            #else
-            return "hw.model"
-            #endif
-        }()
         sysctlbyname(key, nil, &size, nil, 0)
         var name = [CChar](repeating: 0, count: max(size, 1))
         sysctlbyname(key, &name, &size, nil, 0)
@@ -240,9 +222,9 @@ public enum RenderTimings {
     }
 
     private struct Report {
+        /// Hears every line as it's added, and the progress notes.
         let emit: (String) -> Void
         var text = ""
-        func progress(_ s: String) { emit(s) }
         mutating func line(_ s: String) {
             text += s + "\n"
             emit(s)

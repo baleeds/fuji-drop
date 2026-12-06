@@ -13,11 +13,7 @@ final class MaskSizeProbeTests: XCTestCase {
     struct Size { var raw = 0, png = 0, heif = 0, heifError = 0 }
 
     func testMaskSizes() throws {
-        guard let dir = ProcessInfo.processInfo.environment["FUJIDROP_RAF_DIR"] else { throw XCTSkip("Set FUJIDROP_RAF_DIR.") }
-        let files = FileManager.default.enumerator(at: URL(fileURLWithPath: dir), includingPropertiesForKeys: nil)!
-            .compactMap { $0 as? URL }.filter { ["RAF", "DNG"].contains($0.pathExtension.uppercased()) }
-            .filter { !$0.path.contains("excluded") && !$0.path.contains("backup") }
-            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        let files = try AutoReference.rafsUnderFolder()
         var byKind: [String: [Size]] = [:]
         var report = "MASK SIZES (KB): per photo, masks, raw full-frame, cropped raw, PNG, HEIF (largest HEIF error, levels)\n"
         var photoPNG: [Int] = [], photoHEIF: [Int] = []
@@ -46,7 +42,7 @@ final class MaskSizeProbeTests: XCTestCase {
             report += String(format: "  %@  %2d masks  %6d  %6d  %5d  %5d (%d)\n", url.lastPathComponent, planes.count, fullRaw / 1024,
                              total.raw / 1024, total.png / 1024, total.heif / 1024, total.heifError)
         }
-        func median(_ v: [Int]) -> Int { v.isEmpty ? 0 : v.sorted()[v.count / 2] }
+        func median(_ v: [Int]) -> Int { v.isEmpty ? 0 : Int(FilmPathProbeTests.median(v.map(Double.init))) }
         report += String(format: "per photo, median: PNG %d KB, HEIF %d KB; largest PNG %d KB\n", median(photoPNG) / 1024,
                          median(photoHEIF) / 1024, (photoPNG.max() ?? 0) / 1024)
         report += "per mask, median (largest) KB: cropped raw, PNG, HEIF\n"

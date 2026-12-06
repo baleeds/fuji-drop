@@ -9,17 +9,9 @@ import Foundation
 /// Not stored: rebuilt from the RAW when needed (`PhotoReading` at `settings(for:)`).
 public enum ReferenceDecode {
     /// 1: the first (Dec 2026): the decode `PhotoReading` made for masks when the edit's base
-    /// exposure was the photo's. Bump only when the decode itself changes; masks keep the
-    /// version they were measured from (`Key`).
+    /// exposure was the photo's. Bump only when the decode itself changes; saved masks keep the
+    /// version they were measured from (`EditMasks.Snapshot.referenceVersion`).
     public static let version = 1
-
-    /// What a mask was measured from: enough to tell whether two masks came from the same decode.
-    public struct Key: Codable, Equatable, Sendable {
-        public var version: Int
-        public var exposure: Double
-        public var noise: EditSettings.Noise?
-        public var longEdge: Double
-    }
 
     /// The decode's settings for `source`.
     public static func settings(for source: EditRenderer.Source) -> EditSettings {
@@ -27,11 +19,5 @@ public enum ReferenceDecode {
         s.baseExposure = source.filmBaseExposure
         s.noise = source.tunedNoise
         return s
-    }
-
-    /// The key of `source`'s reference decode, now.
-    public static func key(for source: EditRenderer.Source) -> Key {
-        let s = settings(for: source)
-        return Key(version: version, exposure: s.baseExposure, noise: s.noise, longEdge: EditAnalysis.decodeLongEdge)
     }
 }

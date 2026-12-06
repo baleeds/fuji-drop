@@ -55,7 +55,6 @@ final class MeasurementSnapshotTests: XCTestCase {
 
         let snapshot = try roundTrip(try XCTUnwrap(masks.snapshot(of: source)))
         let restored = try XCTUnwrap(EditMasks(snapshot, of: source))
-        XCTAssertEqual(restored.reference, ReferenceDecode.key(for: source))
         XCTAssertTrue(restored.has(.sky))
         XCTAssertEqual(restored.coverage(.sky), masks.coverage(.sky))
         XCTAssertEqual(restored.midtone(.sky), masks.midtone(.sky))
@@ -73,7 +72,7 @@ final class MeasurementSnapshotTests: XCTestCase {
         XCTAssertLessThanOrEqual(try maxLevels(a, b), 2)
 
         var older = snapshot
-        older.reference.version -= 1
+        older.referenceVersion -= 1
         XCTAssertNil(EditMasks(older, of: source), "masks of another reference decode")
         var elsewhere = snapshot
         elsewhere.key.system = "Version 1.0"

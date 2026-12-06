@@ -15,13 +15,9 @@ final class ReferenceMasksProbeTests: XCTestCase {
     static let target = -1.3, band = 1.0
 
     func testDarkFramesMasks() throws {
-        guard let dir = ProcessInfo.processInfo.environment["FUJIDROP_RAF_DIR"] else { throw XCTSkip("Set FUJIDROP_RAF_DIR.") }
-        let names = ProcessInfo.processInfo.environment["FUJIDROP_ONLY"].map { $0.split(separator: ",").map(String.init) } ?? Self.dark
-        let files = FileManager.default.enumerator(at: URL(fileURLWithPath: dir), includingPropertiesForKeys: nil)!
-            .compactMap { $0 as? URL }.filter { ["RAF", "DNG"].contains($0.pathExtension.uppercased()) }
-            .filter { !$0.path.contains("excluded") && !$0.path.contains("backup") }
-            .filter { names.contains($0.deletingPathExtension().lastPathComponent) }
-            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        let all = try AutoReference.rafsUnderFolder()
+        let onlySet = ProcessInfo.processInfo.environment["FUJIDROP_ONLY"] != nil
+        let files = onlySet ? all : all.filter { Self.dark.contains($0.deletingPathExtension().lastPathComponent) }
         let out = FilmPathProbeTests.repoRoot.appendingPathComponent("build/reference-masks")
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         var report = "MASKS AT BASE EXPOSURE VS BRIGHTENED (target \(Self.target) stops from 0.18, band ±\(Self.band))\n"
@@ -30,7 +26,7 @@ final class ReferenceMasksProbeTests: XCTestCase {
         for url in files {
             let source = try EditRenderer.Source(url: url)
             let base = source.filmBaseExposure
-            let logAverage = try Self.logAverage(source)
+            let logAverage = try ReferenceExposureProbeTests.levels(source).logAverage
             let excess = max(0, (Self.target - Self.band) - logAverage)
             let full = max(0, Self.target - logAverage)
             let name = url.deletingPathExtension().lastPathComponent
@@ -60,23 +56,6 @@ final class ReferenceMasksProbeTests: XCTestCase {
         }
         try (html + "</body></html>").write(to: out.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
         print(report)
-    }
-
-    /// The whole frame's log-average luminance at the base exposure, stops from 0.18 (as
-    /// `ReferenceExposureProbeTests`).
-    static func logAverage(_ source: EditRenderer.Source) throws -> Double {
-        let reading = PhotoReading(source, baseExposure: source.filmBaseExposure)
-        let image = try EditRenderer.decode(source, settings: reading.settings, scale: source.scale(forLongEdge: 256))
-        let e = image.extent.integral
-        var px = [Float](repeating: 0, count: Int(e.width) * Int(e.height) * 4)
-        EditRenderer.context.render(image, toBitmap: &px, rowBytes: Int(e.width) * 16, bounds: e, format: .RGBAf,
-                                    colorSpace: EditRenderer.linearSRGB)
-        var sum = 0.0
-        for i in stride(from: 0, to: px.count, by: 4) {
-            let y = 0.2126 * Double(px[i]) + 0.7152 * Double(px[i + 1]) + 0.0722 * Double(px[i + 2])
-            sum += log2(max(y, 1.0 / 4096))
-        }
-        return sum / Double(px.count / 4) - log2(0.18)
     }
 
     /// The models' picture with people, subject, sky and the face parts tinted over it.

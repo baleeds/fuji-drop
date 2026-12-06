@@ -73,22 +73,22 @@ public struct MaskPlane: Codable, Sendable, Equatable {
         self.depth = depth
         switch depth {
         case .uint8:
-            data = Data((0..<n).map { UInt8((min(max(px[$0 * 4], 0), 1) * 255).rounded()) })
+            data = Data((0..<n).map { EditRenderer.maskLevel(px[$0 * 4]) })
         case .float32:
             let values = (0..<n).map { px[$0 * 4] }
             data = values.withUnsafeBufferPointer { Data(buffer: $0) }
         }
     }
 
-    /// Back as a one-channel float image (as the measurements make them), at its place.
+    /// Back as a one-channel image (8-bit or float, as saved), at its place.
     public var image: CIImage {
-        let values: [Float]
+        let image: CIImage
         switch depth {
-        case .uint8: values = data.map { Float($0) / 255 }
-        case .float32: values = data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+        case .uint8: image = EditRenderer.maskImage(data, width: width, height: height)
+        case .float32:
+            image = EditRenderer.lumaImage(data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }, width: width, height: height)
         }
-        return EditRenderer.lumaImage(values, width: width, height: height)
-            .transformed(by: CGAffineTransform(translationX: x, y: y))
+        return image.transformed(by: CGAffineTransform(translationX: x, y: y))
     }
 }
 
@@ -124,7 +124,8 @@ extension EditMasks {
     public struct Snapshot: Codable, Sendable {
         /// The models and system, and the reference decode's settings (`ReferenceDecode`).
         public var key: MeasurementKey
-        public var reference: ReferenceDecode.Key
+        /// `ReferenceDecode.version` when measured.
+        public var referenceVersion: Int
         public var people: People?
         public var scene: Scene?
         public var sceneError: String?
@@ -178,7 +179,7 @@ extension EditMasks {
     /// Nil if a mask can't be read back.
     public func snapshot(of source: EditRenderer.Source) -> Snapshot? {
         var out = Snapshot(key: MeasurementKey(decodedWith: ReferenceDecode.settings(for: source)),
-                           reference: reference ?? ReferenceDecode.key(for: source), sceneError: sceneError)
+                           referenceVersion: ReferenceDecode.version, sceneError: sceneError)
         out.classes = Dictionary(uniqueKeysWithValues: classes.map { ($0.key.rawValue, $0.value) })
         out.asShot = [asShot.kelvin, asShot.tint]
         if let people {
@@ -220,7 +221,7 @@ extension EditMasks {
     /// Saved masks of `source`, if still good: measured from its reference decode as it is now,
     /// with these models on this system (`MeasurementKey`).
     public init?(_ snapshot: Snapshot, of source: EditRenderer.Source) {
-        guard snapshot.key.matches(ReferenceDecode.settings(for: source)), snapshot.reference == ReferenceDecode.key(for: source)
+        guard snapshot.key.matches(ReferenceDecode.settings(for: source)), snapshot.referenceVersion == ReferenceDecode.version
         else { return nil }
         let people = snapshot.people.map {
             PeopleMask(person: $0.person.image, skin: $0.skin.image, personCoverage: $0.personCoverage,
@@ -234,7 +235,7 @@ extension EditMasks {
                              confident: groups(s.confident), tones: groups(s.midtones).mapValues { RegionTones(midtone: $0) },
                              inferenceSeconds: s.inferenceSeconds)
         }
-        self.init(people: people, scene: scene, sceneError: snapshot.sceneError, reference: snapshot.reference)
+        self.init(people: people, scene: scene, sceneError: snapshot.sceneError)
         subject = snapshot.subject.map {
             SubjectMask(subject: $0.subject.image, coverage: $0.coverage, subjectTones: RegionTones(midtone: $0.subjectMidtone),
                         backgroundTones: RegionTones(midtone: $0.backgroundMidtone))

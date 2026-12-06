@@ -24,17 +24,14 @@ final class MaskDepthProbeTests: XCTestCase {
             if let data = try? Data(contentsOf: json) {
                 s = try JSONDecoder().decode(EditSettings.self, from: data)
             } else {
-                s = try AutoAdjust.solve(source, settings: opened, faces: masks.faces).withRegions(masks).settings
+                s = try AutoAdjust.solve(source, settings: opened, faces: reading.faces).withRegions(masks).settings
                 try JSONEncoder().encode(s).write(to: json)
             }
             let decoded = try reading.decoded
             let finished = EditRenderer.finish(decoded, settings: s, analysis: try reading.analysis, masks: masks,
                                                noiseISO: source.noiseISO)
             let e = decoded.extent.integral
-            var px = [UInt8](repeating: 0, count: Int(e.width) * Int(e.height) * 4)
-            EditRenderer.context.render(finished, toBitmap: &px, rowBytes: Int(e.width) * 4, bounds: e, format: .RGBA8,
-                                        colorSpace: SRGB.space)
-            try Data(px).write(to: dir.appendingPathComponent("\(name).rgba"))
+            try Data(RenderCostProbeTests.draw(finished, e)).write(to: dir.appendingPathComponent("\(name).rgba"))
             print("MASK DEPTH rendered \(name) \(Int(e.width))×\(Int(e.height)), masks in use \(s.masksInUse.map { "\($0)" }.sorted())")
         }
     }
