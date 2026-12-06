@@ -141,6 +141,56 @@ render(layer, at outputSize) =         // preview, zoom, variant previews, expor
 - The mask overlay (`MaskTarget` colours) shows the baked mask, so what you see is what's
   exported.
 
+## Rendering performance
+
+Baked masks take the costly mask work out of the moments the editor repeats most.
+
+**Today** (code as of Dec 6):
+
+- Masks are fitted to each decode: people, skin and subject by edge-preserving upsample,
+  scene regions by `GuidedMask`'s colour fit, then `SkyRange` / `WindowMask`, then minus the
+  person (`EditRenderer.MaskLayers`). `HeldMaps` keeps the fitted maps only as long as that
+  decode (`PhotoEngine.replaceHeld`, `ZoomedRender.decode`).
+- A new decode comes with any change to total exposure, white balance or noise
+  (`EditSettings.sameDecode`), so each of those **fits every mask again**.
+- While one of those sliders is dragged, `PhotoEngine` approximates the decode and passes
+  `maps = nil`: with masks in use, **every drag frame fits every mask from scratch**.
+- Zoom: each new area or scale is a new decode with new `HeldMaps`. First zoomed render about
+  250 ms, later ones 75–125 ms (DSCF0765 on the Mac, `HeldMaps` comment): mostly the fitting.
+- Each region's adjustment is computed over the whole frame and blended by its mask
+  (`blend(adjust(…), over:, mask:)`), even when the mask is one face. Detail in masks: 0.48 s
+  against 0.16 s without, on a full 16 MP frame on the Mac (`docs/NOISE-PLAN.md`).
+
+**After:**
+
+1. **Preview: no fitting per frame.** The preview decodes at 1500 px, the reference size, so a
+   baked mask *is* the preview's mask: no upsample, no guide. Dragging Exposure, white balance
+   or noise reads one 8-bit map per region. The guide is kept as an intermediate only when local
+   tone needs it (`filmFinish`), no longer for masks. Masks also stop following white balance
+   (today's guide does, so edges shift a little).
+2. **Zoom: one cheap upsample.** The colour fit, sky and window rules and the person
+   subtraction are already baked, so the zoomed view runs one edge-preserving upsample of the
+   baked mask against the zoomed decode. Optional: bake a 2× copy of small masks (faces, a small
+   subject) so 100 % stays crisp with less upsampling; a few hundred KB each, in memory or
+   stored (decide on measurement).
+3. **Bounding boxes limit the work.** A mask whose box (plus reach) misses the zoomed area is
+   skipped entirely. A region's adjusted picture is cropped to its mask's box before blending,
+   so Core Image computes it only there: detail and Face Enhance on small subjects stop paying
+   for the whole frame. Reach: `ZoomedRender.margin` (5 % of the long edge) covers the widest
+   blur.
+4. **Packing (later, on profiling).** `HeldMaps` notes four-channel maps read about a quarter
+   faster but take four times the memory. Baked masks are 8-bit and the same size, so four
+   *different* masks share one RGBA image: the speed without the memory. Further: one
+   Core Image kernel applying every region's tone and colour from packed masks, instead of a
+   blend per region.
+
+Not faster: a mask's own adjustment sliders (the work around them is), and dragging a
+refinement (a live resolve on the reference decode, only while editing that mask).
+
+**Measured against** (record in P0, on the Mac and the phone): a drag frame of Exposure and of
+white balance with masks in use; the first and later zoomed renders on a face-heavy area; a
+full-frame render with detail in a small mask.
+
 ## Storage and sync
 
 - New store records next to the item: `measurements` (the `PhotoMeasurements` JSON) and
@@ -187,12 +237,16 @@ from the reference decode will move masked areas a little.
 
 | Step | What | Done when |
 | --- | --- | --- |
+| P0 | **Baseline timings** (Rendering performance, "Measured against") with `RenderLog` and the `PhotoReading` timings, Mac and phone. Also the reference decode's cost on the phone. | Numbers in this doc. |
 | M1 | **Reference decode** and **8-bit masks.** Build the metered decode; measure masks from it; store them 8-bit; measure the real file sizes. | Masks don't change when Exposure, white balance or noise reduction move. The save-matches-preview tests pass with 8-bit masks. Sizes known. |
 | M2 | **Persisted auto masks and attributes.** `PhotoMeasurements`, mask files, store records and sync. Editor and export load them instead of measuring. Regenerate (all). | Export of a masked edit doesn't measure. A second device shows the same masks. A model change doesn't change an existing edit. |
 | M3 | **Mask layers in `EditSettings`.** Edit-version bump and migration from per-region adjustments (R2). The one resolver. Editor UI lists masks as items. Regenerate per mask. | Old edits open and render as before (within the chosen tolerance). Editor and export compare pixel-equal at the same size. |
-| M4 | **Refinements and baked masks**: edges, luminance, colour, feather, choke; mask combinations; the resolver bakes, everything renders from baked masks. | Export and a second device render from baked masks without the reference decode, pixel-equal to the editor at the same size. Refinements don't move with Exposure. Baked-at-1500 edge softness at full size measured and accepted. |
+| M4 | **Refinements and baked masks**: edges, luminance, colour, feather, choke; mask combinations; the resolver bakes, everything renders from baked masks. | Export and a second device render from baked masks without the reference decode, pixel-equal to the editor at the same size. Refinements don't move with Exposure. Baked-at-1500 edge softness at full size measured and accepted. **Performance 1 and 2:** no mask fitting in a drag frame or a preview render; the zoomed view does one upsample per mask. Drag frame and first zoomed render compared with P0. |
+| P1 | **Bounding boxes** (Rendering performance, 3): skip masks outside the zoomed area; crop each region's adjusted picture to its box plus reach. | Same pixels as without (test). Detail-in-a-small-mask render compared with P0. |
 | M5 | **Drawn masks** (Mac first): brush, linear and radial gradient, then brush refinement on any mask. | Drawn masks sync and export as drawn. |
 | M6 | **Attributes used**: Auto reads stored attributes; optional XMP export (R4); library filters later. | Auto on a measured photo runs without measuring. |
+| P2 | **2× baked copies** of small masks for zoom, if M4's numbers show the zoomed upsample still costs or 100 % edges look soft. | Measured against M4. |
+| P3 | **Packed masks**, then one kernel for every region's tone and colour, if profiling after P1 shows the per-region blends matter. | Measured against P1; same pixels. |
 
 ## Open questions
 
