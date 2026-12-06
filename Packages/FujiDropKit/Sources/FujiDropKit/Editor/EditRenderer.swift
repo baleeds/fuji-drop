@@ -545,12 +545,24 @@ extension EditRenderer {
             case .background: return mask(.subject)?.applyingFilter("CIColorInvert")
             default:
                 guard let group = region.sceneGroup, let map = masks.scene?.maps[group] else { return nil }
-                // The sky's refine follows the photo's light and content too (`SkyRange.mode`).
-                let sky = region == .sky ? SkyRange.mode(masks.classes) : .off
-                return EditRenderer.held("region \(region) \(sky)", from: [map, masks.people?.person]) {
-                    var fitted = guided?.refine(map) ?? EditRenderer.upsample(map, guide: guide)
-                    if region == .windows { fitted = WindowMask.refine(fitted, map: map, guide: guide) }
-                    if region == .sky { fitted = SkyRange.refine(fitted, guide: guide, mode: sky) }
+                // Edge blend's settings follow the photo's light and content too (`EdgeBlend.settings`).
+                let blend = EdgeBlend.settings(region, classes: masks.classes)
+                let probe = EdgeBlend.probe[region]
+                return EditRenderer.held("region \(region) \(String(describing: blend)) \(String(describing: probe))",
+                                         from: [map, masks.people?.person]) {
+                    var fitted = probe == .unsnapped ? EditRenderer.upsample(map, guide: guide)
+                        : guided?.refine(map) ?? EditRenderer.upsample(map, guide: guide)
+                    switch probe {
+                    case nil, .current?:
+                        if region == .windows { fitted = WindowMask.refine(fitted, map: map, guide: guide) }
+                        if let blend { fitted = EdgeBlend.refine(fitted, guide: guide, blend) }
+                    case .none?, .unsnapped?: break
+                    case .rule?:
+                        if region == .windows { fitted = WindowMask.refine(fitted, map: map, guide: guide) }
+                    case .blend(let settings)?:
+                        if region == .windows { fitted = WindowMask.refine(fitted, map: map, guide: guide) }
+                        fitted = EdgeBlend.refine(fitted, guide: guide, settings)
+                    }
                     return minus(fitted, person)
                 }
             }
