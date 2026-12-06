@@ -1,0 +1,203 @@
+# Masks
+
+Written Dec 6, 2026. A revamp of masks: masks become **first-class items saved with the
+photo**, measured once from a fixed **reference decode**, refined with editable steps,
+and rendered **the same in the editor and in export**. Models supply **starting values that
+persist** with an edit; they are not re-run behind its back.
+
+Read `docs/AUTO-PLAN.md` (Auto writes mask values) and `docs/KEEPERS-LIBRARY-PLAN.md`
+(variants, sync, export) first.
+
+## Status
+
+Plan only. Nothing built.
+
+## Why
+
+How it works today:
+
+- Masks are **measured again at every render that has none in hand**. The editor measures them
+  when a photo opens (`PhotoReading.masks`). Library export measures them again for every
+  photo whose recipe uses them (`RecipeRender.prepare`). Nothing is kept on disk.
+- Masks depend on the edit. They're measured from a decode at the edit's `baseExposure`, and
+  `EditRenderer` throws away masks measured at another one (`EditRenderer.swift`, around
+  line 814). `MeasurementKey` keys measurements on exposure, white balance and noise.
+- The regions are fixed. `MaskRegion` (sky … skin) and `MaskTarget` group them, and
+  `EditSettings` holds one `MaskAdjustments` per region. There is no way to draw, combine or
+  refine a mask.
+- Nothing promises that export shows the editor's mask. Export measures again, at the
+  recipe's base exposure, and a new model or iOS release can change the result.
+
+The goals (owner):
+
+1. Masks are first-class items. Drawn masks come later, on the Mac at least.
+2. Richer refinement: edge-aware, by luminance, by colour, and so on.
+3. **Masks persist.** An auto mask, once made, stays the same for that photo until the user
+   regenerates it. It is a starting point. Masks don't depend on exposure: they're measured
+   from a basic metered picture.
+4. Export renders exactly the mask the editor showed.
+5. The photo's attributes are saved in its metadata, including lighting conditions and the
+   auto masks found.
+6. In general, models calculate starting values that persist with the edit.
+
+## Decisions
+
+| Topic | Decision |
+| --- | --- |
+| What masks are measured from | One **reference decode** per photo (below). It is fixed for the photo and independent of the edit's sliders. Masks, attributes and refinements all read it. |
+| Reference exposure | **Metered**: normalised so the picture's midtone hits a target, not the camera's exposure. A shot 3 stops dark still gives the models a normal picture (`PhotoReading` already notes that dark, flat decodes give worse masks). Still deterministic per photo. |
+| Ownership | **Auto masks belong to the photo (keeper)**: one set shared by every variant. **Drawn masks and all refinements belong to the edit (variant).** A variant refers to auto masks by id. |
+| Persistence | An auto mask is stored once, with the model version that made it. A new model or iOS version **never** replaces it. Only **Regenerate** (per mask or all) does, and it writes a new mask version. Variants opt in to the new version, so other variants don't change under the user. |
+| What refinements read | The **reference decode**, not the current render. A luminance range keeps selecting the same pixels when Exposure moves. This is what keeps export identical to the editor. |
+| Exactness | A mask is **stored pixels + a list of refinement steps**. Each step is a deterministic function of (mask, reference decode). Editor, zoomed view and export all use **one function** to resolve a mask at a given output size. |
+| Resolution | Stored at the reference size (1500 px long edge, as `EditAnalysis.decodeLongEdge` now). Larger outputs use **guided upsampling** against the reference decode at that size (`GuidedMask`'s fast guided filter), the same in the zoomed editor and in export. So the mask is the same at every size, not just at 1500 px. |
+| Storage | **8-bit grayscale, cropped to its bounding box plus a soft margin, compressed (PNG, or HEIF if it proves smaller)**, with the box in reference-decode coordinates. Scene maps stay at their 96×64 grid. Face parts are stored as their 512 px crops and transform, before flattening. |
+| Derived masks | **Not stored.** Background = inverse of Subject, as now (`EditRenderer.swift:499`). Any mask that's a combination of others (invert, intersect, subtract) is stored as the combination. |
+| Sync | Mask files are **content-addressed** (named by their hash), written once and never changed. Records refer to the hash, so two devices measuring the same photo can't produce conflicting files, only duplicate ones. |
+| Attributes | Per photo, measured once from the reference decode: lighting, scene classes, faces, the auto masks found and their coverage. This is `MeasurementSnapshot` made persistent and re-keyed to the reference decode. |
+| Starting values | Auto and the model-driven defaults write **plain settings** into the edit, as Auto already does (`docs/AUTO-PLAN.md`). An edit never changes because a model changed. Re-running Auto is the user's choice. |
+
+## The reference decode
+
+- Built from the RAW with **as-shot white balance**, the **default noise reduction**, no user
+  sliders, and an exposure that brings the picture's metered midtone to a target (choice of
+  target and meter: R1). Size: 1500 px long edge.
+- It has its own version, `ReferenceDecode.version`. Bump it only when the decode itself
+  changes. A bump doesn't touch masks already stored: they keep the version they were made
+  from, and the reference decode for an old version is rebuilt with that version's code where
+  it still exists. Otherwise the user is offered Regenerate (R1).
+- Not stored. It's rebuilt from the RAW when needed (about a second's decode, unmeasured),
+  so storage only pays for masks and attributes. A photo with no original on this device
+  shows its stored masks, but refinements that read the reference decode can't be
+  re-resolved without it (R5).
+
+## Data model
+
+Sketch. Names aren't final.
+
+```swift
+/// Per photo (keeper), synced as a record next to the item.
+struct PhotoMeasurements: Codable {
+    var reference: ReferenceDecode.Key   // decode version, metered exposure, size
+    var attributes: PhotoAttributes      // lighting, scene classes, faces, coverage, …
+    var autoMasks: [AutoMask]            // every version kept while a variant uses it
+}
+
+struct AutoMask: Codable, Identifiable {
+    var id: UUID
+    var kind: AutoMaskKind               // subject, person, skin, sky, …, facePart(face, part)
+    var version: Int                     // 1, then +1 per Regenerate
+    var made: MaskProvenance             // model fingerprint, system, date
+    var pixels: MaskPixels               // content hash, box in reference coords, size
+}
+
+/// Per variant, in EditSettings.
+struct MaskLayer: Codable, Identifiable {
+    var id: UUID
+    var name: String?
+    var source: MaskSource               // .auto(id, version) | .drawn(DrawnMask) | .combined(op, [ids])
+    var refinements: [Refinement]        // applied in order
+    var inverted: Bool
+    var adjustments: EditSettings.MaskAdjustments   // as now
+}
+
+enum Refinement: Codable {
+    case edges(radius: Double, strength: Double)     // guided filter against the reference
+    case luminance(range: ClosedRange<Double>, feather: Double)
+    case colour(hue: Double, width: Double, feather: Double)
+    case feather(radius: Double)
+    case choke(amount: Double)                        // grow or shrink
+    case brush(BrushStrokes)                          // add / subtract, drawn
+}
+```
+
+`EditSettings.masks: [MaskLayer]` replaces the per-`MaskRegion` `MaskAdjustments`. It's an
+edit-version bump: 16 → 17 or later, whatever's current when this lands.
+
+## Rendering
+
+One resolver, used everywhere:
+
+```
+resolve(layer, at outputSize) =
+    source pixels (stored; or drawn; or the combination)
+    → upsample to outputSize, guided by the reference decode at that size
+    → each refinement in order, reading the reference decode at that size
+    → invert if set
+```
+
+- The editor caches resolved masks per (layer, refinements hash, size), so slider moves on a
+  mask's adjustments don't resolve it again.
+- `EditRenderer.finish` takes resolved masks instead of `EditMasks`. `HeldMaps` keeps holding
+  the flattened maps for the preview, keyed by the layer's hash.
+- Export (`RecipeRender`) loads the stored masks and resolves them at the export size. It
+  **never measures** unless the photo has no measurements yet (an old edit, or one never
+  opened since this landed). Then it measures once and saves the result, as the editor would.
+- The mask overlay (`MaskTarget` colours) shows the resolved mask, so what you see is what's
+  exported.
+
+## Storage and sync
+
+- New store records next to the item: `measurements` (the `PhotoMeasurements` JSON) and
+  `mask/<hash>` files. `LibraryStore` gets `putMask` and `readMask` like `putVariantPreview`.
+  Masks are written once and removed only with the keeper, or when no variant uses that
+  version.
+- Size estimate (not measured): an 8-bit 1500 × 1000 map is 1.5 MB raw. Cropped and
+  compressed, these maps are mostly flat, so I expect about 50–200 KB each, and a few hundred
+  KB per photo with people, a subject and some face parts. Measure this in M1.
+- Drawn masks are vector (strokes, gradients) in `EditSettings` and synced with the edit,
+  so they cost nothing to store as pixels.
+- In memory, keep masks as 8-bit too. Today person and subject are float maps (`.Lf`, 6 MB
+  each at 1500 × 1000). Check in M1 that 8 bits makes no visible difference as blend weights,
+  using the save-matches-preview tests.
+
+## Attributes (metadata)
+
+`PhotoAttributes`, measured once from the reference decode and saved in `PhotoMeasurements`:
+
+- Lighting: the scene-light classes Auto uses (daylight, golden, blue hour, indoor lamp,
+  candle, night, …) with their scores.
+- Content: scene classes (`EditMasks.classes`), face count and sizes, subject coverage.
+- The auto masks found, with their coverage and confidence (`SceneMask.coverage` and
+  `confident`).
+- Provenance: model fingerprints and system, as `MeasurementKey` has now.
+
+Uses: Auto reads them instead of measuring; the library can filter on them later; export can
+write a few to XMP (R4).
+
+## Migration
+
+Existing edits were tuned against masks measured at their own base exposure. Measuring them
+from the reference decode will move masked areas a little.
+
+- **Decision needed (R2):** either accept the shift once, with a note in the release, or the
+  first time an old edit opens, measure its masks the old way (at its base exposure), store
+  them as its auto masks, and freeze them like any other.
+- `MaskAdjustments` per `MaskRegion` become one `MaskLayer` per region in use, sourced from
+  the matching auto mask, with no refinements. `.background` becomes Subject, inverted.
+
+## Steps
+
+| Step | What | Done when |
+| --- | --- | --- |
+| M1 | **Reference decode** and **8-bit masks.** Build the metered decode; measure masks from it; store them 8-bit; measure the real file sizes. | Masks don't change when Exposure, white balance or noise reduction move. The save-matches-preview tests pass with 8-bit masks. Sizes known. |
+| M2 | **Persisted auto masks and attributes.** `PhotoMeasurements`, mask files, store records and sync. Editor and export load them instead of measuring. Regenerate (all). | Export of a masked edit doesn't measure. A second device shows the same masks. A model change doesn't change an existing edit. |
+| M3 | **Mask layers in `EditSettings`.** Edit-version bump and migration from per-region adjustments (R2). The one resolver. Editor UI lists masks as items. Regenerate per mask. | Old edits open and render as before (within the chosen tolerance). Editor and export compare pixel-equal at the same size. |
+| M4 | **Refinements**: edges, luminance, colour, feather, choke. Mask combinations. | Each refinement has a test that it resolves the same in the editor and in export, and doesn't move with Exposure. |
+| M5 | **Drawn masks** (Mac first): brush, linear and radial gradient, then brush refinement on any mask. | Drawn masks sync and export as drawn. |
+| M6 | **Attributes used**: Auto reads stored attributes; optional XMP export (R4); library filters later. | Auto on a measured photo runs without measuring. |
+
+## Open questions
+
+- **R1** The reference decode's metering: what target midtone and which meter (whole frame,
+  centre-weighted, or the subject meter Auto uses). What to do with stored masks when
+  `ReferenceDecode.version` changes and the old code is gone.
+- **R2** Migration: accept a small one-time shift in old masked edits, or measure them the old
+  way once and freeze that.
+- **R3** Refinements reading the reference decode (chosen) vs. the current render. Revisit if
+  luminance ranges feel wrong after big exposure changes.
+- **R4** Which attributes, if any, go into exported files' XMP, and under what namespace.
+- **R5** A photo without its original on this device: show stored masks unrefined, or disable
+  mask editing there.
+- **R6** Keep every auto mask version a variant uses, or ask before regenerating if other
+  variants still use the old one.
