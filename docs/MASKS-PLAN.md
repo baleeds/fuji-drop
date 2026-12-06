@@ -46,7 +46,7 @@ The goals (owner):
 | Topic | Decision |
 | --- | --- |
 | What masks are measured from | One **reference decode** per photo (below). It is fixed for the photo and independent of the edit's sliders. Masks, attributes and refinements all read it. |
-| Reference exposure | **Base exposure plus a correction** (owner, Dec 6; R1): start from the photo's base exposure, the stock constant plus the DR stops, which masks are measured at today. Correct toward mid-grey by the whole frame's log-average only where it's more than 1 stop off, capped at ±3 EV. A shot 3 stops dark still gives the models a normal picture (`PhotoReading` already notes that dark, flat decodes give worse masks); a well-exposed one gets today's decode. No models, deterministic per photo. |
+| Reference exposure | **The photo's base exposure, no correction** (owner, Dec 6; R1): the stock constant plus the DR stops (`Source.filmBaseExposure`), which masks are measured at today. It depends only on the photo, so it's fixed per photo. A metered correction was tried and dropped: on the darkest samples it found nothing more and lost a face (results under "The reference decode"). |
 | Ownership | **Auto masks belong to the photo (keeper)**: one set shared by every variant. **Drawn masks and all refinements belong to the edit (variant).** A variant refers to auto masks by id. |
 | Persistence | An auto mask is stored once, with the model version that made it. A new model or iOS version **never** replaces it. Only **Regenerate** (per mask or all) does, and it writes a new mask version. **Regenerate applies to every variant** (owner, Dec 6; R6): each variant's layers on that mask move to the new version and their baked masks are resolved again. The old version is kept only while an undo step uses it. |
 | What refinements read | The **reference decode**, not the current render, when they're resolved (owner confirmed, Dec 6; R3). A luminance range keeps selecting the same pixels when Exposure moves. This is what keeps export identical to the editor. A range's controls show the reference picture's scale. |
@@ -62,8 +62,8 @@ The goals (owner):
 ## The reference decode
 
 - Built from the RAW with **as-shot white balance**, the **default noise reduction**, no user
-  sliders, and the base exposure, corrected toward mid-grey by the whole frame's log-average
-  where that's more than 1 stop off, capped at ±3 EV (R1). Size: 1500 px long edge.
+  sliders, and the photo's base exposure (R1). Size: 1500 px long edge. This is the decode
+  `PhotoReading` makes today when the edit's base exposure is the photo's.
 - It has its own version, `ReferenceDecode.version`. Bump it only when the decode itself
   changes. A bump doesn't touch masks already stored: they keep the version they were made
   from and render exactly as saved (baked). Old versions' code isn't kept (owner, Dec 6; R1):
@@ -74,6 +74,30 @@ The goals (owner):
   shows its stored masks, but refinements that read the reference decode can't be
   re-resolved without it (R5).
 
+### Spike: does a dark decode give worse masks? (Dec 6)
+
+`ReferenceExposureProbeTests`: the whole frame's log-average luminance (geometric mean of
+linear Rec.709 Y, 256 px decode at the reading's settings) of the 41 samples at their base
+exposure, in stops from 0.18: median −1.30, middle half −2.03 to −0.36, range −7.13 (DSCF2099)
+to +1.16 (DSCF0267). With the camera's exposure compensation (EXIF) undone: median −0.88,
+middle half −1.47 to −0.15; 18 of the 41 record compensation (−1 to +0.67).
+
+`ReferenceMasksProbeTests` (contact sheet `build/reference-masks/index.html`): the 7 samples
+more than 1 stop below that median, measured by every model at the base exposure, brightened by
+the excess beyond the band, and brightened to the median (each capped at +3 EV).
+
+| Photo | Log-average | Lift | Result |
+| --- | --- | --- | --- |
+| DSCF2063 | −2.62 | +0.32, +1.32 | No faces at any; coverage unchanged |
+| DSCF3339 | −2.56 | +0.26, +1.26 | 1 face at each; skin 4 % → 6 % at +1.26; rest unchanged |
+| DSCF3641 | −2.37 | +0.07, +1.07 | 1 face at each; coverage within 1 point |
+| DSCF4840 | −3.22 | +0.92, +1.92 | 2 faces, 2, then **1** (the toddler's lost at +1.92); coverage within 2 points |
+| DSCF3478 | −3.98 | +1.68, +2.68 | 2 faces at each; person 37 % → 35 % |
+| DSCF2120 | −5.47 | +3 | 2 faces at each; coverage within 1 point |
+| DSCF2099 | −7.13 | +3 | No faces; the view through the tunnel blown, and called the subject (11 %, none at base); light class dusk 0.53 → indoor 0.42 |
+
+The scene model's coverage was the same at every lift on every photo.
+
 ## Data model
 
 Sketch. Names aren't final.
@@ -81,7 +105,7 @@ Sketch. Names aren't final.
 ```swift
 /// Per photo (keeper), synced as a record next to the item.
 struct PhotoMeasurements: Codable {
-    var reference: ReferenceDecode.Key   // decode version, metered exposure, size
+    var reference: ReferenceDecode.Key   // decode version, base exposure, size
     var attributes: PhotoAttributes      // lighting, scene classes, faces, coverage, …
     var autoMasks: [AutoMask]            // the current version of each; an old one while undo uses it
 }
@@ -272,8 +296,9 @@ Existing edits were tuned against masks measured at their own base exposure. Mea
 from the reference decode will move masked areas a little.
 
 - **Accept the shift once** (owner, Dec 6; R2), with a note in the release: old edits get their
-  masks from the reference decode like any photo. With the base-plus-correction exposure (R1),
-  a frame within a stop of mid-grey is decoded as today; the models' other inputs may differ.
+  masks from the reference decode like any photo. Its exposure is the photo's base exposure
+  (R1), which today's masks are measured at, so the shift is only where an old edit's base
+  exposure or noise reduction isn't the photo's.
 - `MaskAdjustments` per `MaskRegion` become one `MaskLayer` per region in use, sourced from
   the matching auto mask, with no refinements. `.background` becomes Subject, inverted.
 
@@ -282,7 +307,7 @@ from the reference decode will move masked areas a little.
 | Step | What | Done when |
 | --- | --- | --- |
 | P0 | **Baseline timings** (Rendering performance, "Measured against") with `RenderLog` and the `PhotoReading` timings, Mac and phone. Also the reference decode's cost on the phone. | Numbers in this doc. |
-| M1 | **Reference decode** and **8-bit masks.** Build the metered decode; measure masks from it; store them 8-bit; measure the real file sizes. | Masks don't change when Exposure, white balance or noise reduction move. The save-matches-preview tests pass with 8-bit masks. Sizes known. |
+| M1 | **Reference decode** and **8-bit masks.** Build the reference decode; measure masks from it; store them 8-bit; measure the real file sizes. | Masks don't change when Exposure, white balance or noise reduction move. The save-matches-preview tests pass with 8-bit masks. Sizes known. |
 | M2 | **Persisted auto masks and attributes.** `PhotoMeasurements`, mask files, store records and sync. Editor and export load them instead of measuring. Regenerate (all). | Export of a masked edit doesn't measure. A second device shows the same masks. A model change doesn't change an existing edit. |
 | M3 | **Mask layers in `EditSettings`.** Edit-version bump and migration from per-region adjustments (R2). The one resolver. Editor UI lists masks as items. Regenerate per mask. | Old edits open with every adjustment on the matching layer; masked areas may shift once (R2). Editor and export compare pixel-equal at the same size. |
 | M4 | **Refinements and baked masks**: edges, luminance, colour, feather, choke; mask combinations; the resolver bakes, everything renders from baked masks. | Export and a second device render from baked masks without the reference decode, pixel-equal to the editor at the same size. Refinements don't move with Exposure. Baked-at-1500 edge softness at full size measured and accepted. **Performance 1 and 2:** no mask fitting in a drag frame or a preview render; the zoomed view does one upsample per mask. Drag frame and first zoomed render compared with P0. |
@@ -296,8 +321,8 @@ from the reference decode will move masked areas a little.
 
 Answered by the owner on Dec 6 (folded into the sections above):
 
-- **R1** Metering: the base exposure, corrected toward mid-grey by the whole frame's
-  log-average only beyond 1 stop, capped at ±3 EV. On a `ReferenceDecode.version` bump with the
+- **R1** Exposure: the photo's base exposure, no correction (after the spike under "The
+  reference decode"). On a `ReferenceDecode.version` bump with the
   old code gone: stored masks render as saved; editing a refinement resolves against the current
   decode; Regenerate offered, never forced.
 - **R2** Migration: accept the one-time shift, with a note in the release.
