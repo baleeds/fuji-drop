@@ -10,7 +10,8 @@ Read `docs/AUTO-PLAN.md` (Auto writes mask values) and `docs/KEEPERS-LIBRARY-PLA
 
 ## Status
 
-Plan only. Nothing built.
+P0 done Dec 6: baseline timings on the Mac and the phone ("Baseline (P0)", under Rendering
+performance). Nothing else built.
 
 ## Why
 
@@ -45,10 +46,10 @@ The goals (owner):
 | Topic | Decision |
 | --- | --- |
 | What masks are measured from | One **reference decode** per photo (below). It is fixed for the photo and independent of the edit's sliders. Masks, attributes and refinements all read it. |
-| Reference exposure | **Metered**: normalised so the picture's midtone hits a target, not the camera's exposure. A shot 3 stops dark still gives the models a normal picture (`PhotoReading` already notes that dark, flat decodes give worse masks). Still deterministic per photo. |
+| Reference exposure | **Base exposure plus a correction** (owner, Dec 6; R1): start from the photo's base exposure, the stock constant plus the DR stops, which masks are measured at today. Correct toward mid-grey by the whole frame's log-average only where it's more than 1 stop off, capped at ±3 EV. A shot 3 stops dark still gives the models a normal picture (`PhotoReading` already notes that dark, flat decodes give worse masks); a well-exposed one gets today's decode. No models, deterministic per photo. |
 | Ownership | **Auto masks belong to the photo (keeper)**: one set shared by every variant. **Drawn masks and all refinements belong to the edit (variant).** A variant refers to auto masks by id. |
-| Persistence | An auto mask is stored once, with the model version that made it. A new model or iOS version **never** replaces it. Only **Regenerate** (per mask or all) does, and it writes a new mask version. Variants opt in to the new version, so other variants don't change under the user. |
-| What refinements read | The **reference decode**, not the current render, when they're resolved. A luminance range keeps selecting the same pixels when Exposure moves. This is what keeps export identical to the editor. |
+| Persistence | An auto mask is stored once, with the model version that made it. A new model or iOS version **never** replaces it. Only **Regenerate** (per mask or all) does, and it writes a new mask version. **Regenerate applies to every variant** (owner, Dec 6; R6): each variant's layers on that mask move to the new version and their baked masks are resolved again. The old version is kept only while an undo step uses it. |
+| What refinements read | The **reference decode**, not the current render, when they're resolved (owner confirmed, Dec 6; R3). A luminance range keeps selecting the same pixels when Exposure moves. This is what keeps export identical to the editor. A range's controls show the reference picture's scale. |
 | Exactness | A mask is **source pixels + a list of refinement steps** (what the user edits) **+ the baked result** (what renders). Each step is a deterministic function of (mask, reference decode). When a mask's steps change, the editor resolves them once and saves the result as a **baked mask**. Everything that renders (the editor's preview, zoomed view, variant previews, export, other devices) loads the baked mask: the same pixels, never recomputed. |
 | Baked masks | Saved per variant at the reference size, content-addressed like auto masks. A layer with no refinements and no drawing needs none: its auto mask is already the baked mask. **Brush strokes bake** into the layer's pixels (nobody edits a stroke parametrically); gradients and the other steps stay as parameters, and the baked mask is rebuilt from them. |
 | Resolution | Stored and baked at the reference size (1500 px long edge, as `EditAnalysis.decodeLongEdge` now). Larger outputs upsample the baked mask the same way in the zoomed editor and in export: **guided by the picture being rendered** when the original is there, bilinear when it isn't (a preview-only device renders at preview size anyway). Check in M4 how much softer an edge refinement baked at 1500 px looks at full size than one run at full size. |
@@ -61,12 +62,13 @@ The goals (owner):
 ## The reference decode
 
 - Built from the RAW with **as-shot white balance**, the **default noise reduction**, no user
-  sliders, and an exposure that brings the picture's metered midtone to a target (choice of
-  target and meter: R1). Size: 1500 px long edge.
+  sliders, and the base exposure, corrected toward mid-grey by the whole frame's log-average
+  where that's more than 1 stop off, capped at ±3 EV (R1). Size: 1500 px long edge.
 - It has its own version, `ReferenceDecode.version`. Bump it only when the decode itself
   changes. A bump doesn't touch masks already stored: they keep the version they were made
-  from, and the reference decode for an old version is rebuilt with that version's code where
-  it still exists. Otherwise the user is offered Regenerate (R1).
+  from and render exactly as saved (baked). Old versions' code isn't kept (owner, Dec 6; R1):
+  when the user next edits a refinement on such a mask, it resolves against the current
+  decode, so that mask may shift slightly then. Regenerate is offered, never forced.
 - Not stored. It's rebuilt from the RAW when needed (about a second's decode, unmeasured),
   so storage only pays for masks and attributes. A photo with no original on this device
   shows its stored masks, but refinements that read the reference decode can't be
@@ -81,7 +83,7 @@ Sketch. Names aren't final.
 struct PhotoMeasurements: Codable {
     var reference: ReferenceDecode.Key   // decode version, metered exposure, size
     var attributes: PhotoAttributes      // lighting, scene classes, faces, coverage, …
-    var autoMasks: [AutoMask]            // every version kept while a variant uses it
+    var autoMasks: [AutoMask]            // the current version of each; an old one while undo uses it
 }
 
 struct AutoMask: Codable, Identifiable {
@@ -191,12 +193,54 @@ refinement (a live resolve on the reference decode, only while editing that mask
 white balance with masks in use; the first and later zoomed renders on a face-heavy area; a
 full-frame render with detail in a small mask.
 
+### Baseline (P0)
+
+Measured with `RenderTimings` (`Editor/RenderTimings.swift`): on the Mac by
+`RenderTimingsTests` (optimised build, `FUJIDROP_TEST_RAF=…/DSCF0765.RAF swift test -c release
+-Xswiftc -enable-testing --filter RenderTimingsTests`), on the phone by the editor's ⋯ menu,
+Time Renders (report in Documents/render-timings.txt). The edit is made by the probe, not taken
+from the editor: Auto with its regions on the opened photo. Each figure is the median of 5 runs
+after a warm-up (3 for the first zoomed render and panning; the whole frame, the mean of 2 after
+one warm-up). Mask coverage, to pick the smallest, is measured at 1500 px. Preview renders
+go through `PhotoEngine` at 1500 px with scopes off; zoomed ones through `renderDetail`. "No
+masks" is the same edit with every region and Face Enhance off.
+
+DSCF0765 (the beach, 9 faces; masks in use: background, buildings, greenery, ground, skin, sky,
+subject, water; Face Enhance on). Mac: Mac14,5; phone: iPhone 16 (iPhone17,3), screen kept awake
+and untouched during the run; both Dec 6.
+
+| Measurement | Mac, ms | Phone, ms |
+| --- | --- | --- |
+| Reading, cold, until the masks are ready, pieces side by side (Mac: faces 2.49 s, people 0.40, scene 0.32, classes 0.22, subject 0.19, decode 0.10; phone: faces 3.34 s, scene 0.32, classes 0.23, people 0.20, decode 0.18, subject 0.14) | 2680 | 3600 |
+| 1500 px decode held in memory (the reference decode's cost, less metering) | 68 | 97 |
+| Preview, Contrast drag frame (held decode, masks held) | 28 | 39 |
+| … no masks | 5 | 4 |
+| Preview, Exposure drag frame (masks fitted each frame) | 46 | 81 |
+| … no masks | 7 | 9 |
+| Preview, white balance drag frame (masks fitted each frame) | 47 | 85 |
+| … no masks | 7 | 9 |
+| Preview, Exposure drag ends (new decode, masks fitted, exact) | 197 | 368 |
+| … no masks | 121 | 136 |
+| Zoomed over the faces (1250 × 1443 px), first render | 266 | 802 |
+| … no masks | 91 | 114 |
+| Zoomed, later render (Contrast changed) | 75 | 373 |
+| … no masks | 11 | 11 |
+| Zoomed, pan by a third (new decode) | 276 | 947 |
+| … no masks | 89 | 150 |
+| Whole frame 3264 × 4896, Texture and Clarity 0.3 in ground (0.4 % of the frame) | 1188 | 12854 |
+| … without that detail | 1189 | 13522 |
+| … no masks or Face Enhance | 39 | 170 |
+
+The detail in the 0.4 % mask measured +49, −13 and −1 ms on three Mac runs, and −668 ms on the
+phone: within the run-to-run spread of the whole-frame finish (phone runs, in order: warm-up
+13579 with the detail; 12893, 12815 with it; 13158, 13887 without; 213, 127 with no masks).
+
 ## Storage and sync
 
 - New store records next to the item: `measurements` (the `PhotoMeasurements` JSON) and
   `mask/<hash>` files. `LibraryStore` gets `putMask` and `readMask` like `putVariantPreview`.
-  Masks are written once and removed only with the keeper, or when no variant uses that
-  version.
+  Masks are written once and removed with the keeper, or when Regenerate has replaced that
+  version and no undo step uses it (R6).
 - Size estimate (not measured): an 8-bit 1500 × 1000 map is 1.5 MB raw. Cropped and
   compressed, these maps are mostly flat, so I expect about 50–200 KB each, and a few hundred
   KB per photo with people, a subject and some face parts. Measure this in M1.
@@ -219,17 +263,17 @@ full-frame render with detail in a small mask.
   `confident`).
 - Provenance: model fingerprints and system, as `MeasurementKey` has now.
 
-Uses: Auto reads them instead of measuring; the library can filter on them later; export can
-write a few to XMP (R4).
+Uses: Auto reads them instead of measuring; the library can filter on them later. None go into
+exported files for now (owner, Dec 6; R4): decided again at M6.
 
 ## Migration
 
 Existing edits were tuned against masks measured at their own base exposure. Measuring them
 from the reference decode will move masked areas a little.
 
-- **Decision needed (R2):** either accept the shift once, with a note in the release, or the
-  first time an old edit opens, measure its masks the old way (at its base exposure), store
-  them as its auto masks, and freeze them like any other.
+- **Accept the shift once** (owner, Dec 6; R2), with a note in the release: old edits get their
+  masks from the reference decode like any photo. With the base-plus-correction exposure (R1),
+  a frame within a stop of mid-grey is decoded as today; the models' other inputs may differ.
 - `MaskAdjustments` per `MaskRegion` become one `MaskLayer` per region in use, sourced from
   the matching auto mask, with no refinements. `.background` becomes Subject, inverted.
 
@@ -240,26 +284,27 @@ from the reference decode will move masked areas a little.
 | P0 | **Baseline timings** (Rendering performance, "Measured against") with `RenderLog` and the `PhotoReading` timings, Mac and phone. Also the reference decode's cost on the phone. | Numbers in this doc. |
 | M1 | **Reference decode** and **8-bit masks.** Build the metered decode; measure masks from it; store them 8-bit; measure the real file sizes. | Masks don't change when Exposure, white balance or noise reduction move. The save-matches-preview tests pass with 8-bit masks. Sizes known. |
 | M2 | **Persisted auto masks and attributes.** `PhotoMeasurements`, mask files, store records and sync. Editor and export load them instead of measuring. Regenerate (all). | Export of a masked edit doesn't measure. A second device shows the same masks. A model change doesn't change an existing edit. |
-| M3 | **Mask layers in `EditSettings`.** Edit-version bump and migration from per-region adjustments (R2). The one resolver. Editor UI lists masks as items. Regenerate per mask. | Old edits open and render as before (within the chosen tolerance). Editor and export compare pixel-equal at the same size. |
+| M3 | **Mask layers in `EditSettings`.** Edit-version bump and migration from per-region adjustments (R2). The one resolver. Editor UI lists masks as items. Regenerate per mask. | Old edits open with every adjustment on the matching layer; masked areas may shift once (R2). Editor and export compare pixel-equal at the same size. |
 | M4 | **Refinements and baked masks**: edges, luminance, colour, feather, choke; mask combinations; the resolver bakes, everything renders from baked masks. | Export and a second device render from baked masks without the reference decode, pixel-equal to the editor at the same size. Refinements don't move with Exposure. Baked-at-1500 edge softness at full size measured and accepted. **Performance 1 and 2:** no mask fitting in a drag frame or a preview render; the zoomed view does one upsample per mask. Drag frame and first zoomed render compared with P0. |
 | P1 | **Bounding boxes** (Rendering performance, 3): skip masks outside the zoomed area; crop each region's adjusted picture to its box plus reach. | Same pixels as without (test). Detail-in-a-small-mask render compared with P0. |
 | M5 | **Drawn masks** (Mac first): brush, linear and radial gradient, then brush refinement on any mask. | Drawn masks sync and export as drawn. |
-| M6 | **Attributes used**: Auto reads stored attributes; optional XMP export (R4); library filters later. | Auto on a measured photo runs without measuring. |
+| M6 | **Attributes used**: Auto reads stored attributes; decide on XMP export (R4); library filters later. | Auto on a measured photo runs without measuring. |
 | P2 | **2× baked copies** of small masks for zoom, if M4's numbers show the zoomed upsample still costs or 100 % edges look soft. | Measured against M4. |
 | P3 | **Packed masks**, then one kernel for every region's tone and colour, if profiling after P1 shows the per-region blends matter. | Measured against P1; same pixels. |
 
 ## Open questions
 
-- **R1** The reference decode's metering: what target midtone and which meter (whole frame,
-  centre-weighted, or the subject meter Auto uses). What to do with stored masks when
-  `ReferenceDecode.version` changes and the old code is gone.
-- **R2** Migration: accept a small one-time shift in old masked edits, or measure them the old
-  way once and freeze that.
-- **R3** Refinements reading the reference decode (chosen) vs. the current render. Revisit if
-  luminance ranges feel wrong after big exposure changes.
-- **R4** Which attributes, if any, go into exported files' XMP, and under what namespace.
+Answered by the owner on Dec 6 (folded into the sections above):
+
+- **R1** Metering: the base exposure, corrected toward mid-grey by the whole frame's
+  log-average only beyond 1 stop, capped at ±3 EV. On a `ReferenceDecode.version` bump with the
+  old code gone: stored masks render as saved; editing a refinement resolves against the current
+  decode; Regenerate offered, never forced.
+- **R2** Migration: accept the one-time shift, with a note in the release.
+- **R3** Refinements read the reference decode. Revisit only if ranges feel wrong in use.
+- **R4** No attributes in exported files for now; decided again at M6.
 - **R5** ~~A photo without its original on this device~~ Resolved by baked masks: it renders
   them as saved. Editing a mask's refinements there still needs the original (the reference
   decode), so mask editing is disabled until it's downloaded.
-- **R6** Keep every auto mask version a variant uses, or ask before regenerating if other
-  variants still use the old one.
+- **R6** Regenerate applies to every variant; the old version is kept only while an undo step
+  uses it.

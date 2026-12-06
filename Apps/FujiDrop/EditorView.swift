@@ -48,6 +48,14 @@ struct EditorView: View {
         } message: {
             Text("Your changes haven't been saved to Photos.")
         }
+        .sheet(isPresented: Binding(get: { model.timingReport != nil }, set: { if !$0 { model.timingReport = nil } })) {
+            ScrollView([.vertical, .horizontal]) {
+                Text(model.timingReport ?? "")
+                    .font(.system(size: 9, design: .monospaced))
+                    .textSelection(.enabled)
+                    .padding()
+            }
+        }
         .confirmationDialog("Revert to the photo as saved?", isPresented: $confirmRevert, titleVisibility: .visible) {
             Button("Revert to Original", role: .destructive) {
                 Task { if await model.revertInPhotos() { dismiss() } }
@@ -210,6 +218,8 @@ struct EditorView: View {
                     }
                     Divider()
                     Button("Report Black Frame", systemImage: "exclamationmark.bubble") { model.reportBlackFrame() }
+                    Button(model.timingRenders ? "Timing Renders…" : "Time Renders", systemImage: "stopwatch") { model.timeRenders() }
+                        .disabled(model.timingRenders)
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }

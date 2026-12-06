@@ -371,6 +371,48 @@ final class EditorModel: ObservableObject {
         Haptics.success()
     }
 
+    /// Developer: the masks plan's baseline timings on this photo (`RenderTimings`,
+    /// docs/MASKS-PLAN.md, P0): about a minute, best left untouched meanwhile. Each report is
+    /// added to Documents/render-timings.txt and shown when done.
+    func timeRenders() {
+        guard let engine, !timingRenders else { return }
+        let source = engine.source
+        timingRenders = true
+        // The screen stays on while it runs: a touch to wake the phone would be timed with it.
+        UIApplication.shared.isIdleTimerDisabled = true
+        RenderLog.write("render timings: started on \(name)")
+        Task {
+            let report = await Background.decode { () -> String in
+                // The editor's decodes and pictures go (made again after), so the probe has the room.
+                engine.releaseMemory()
+                let text: String
+                do {
+                    text = try RenderTimings.measure(source) { RenderLog.write("render timings: \($0)") }
+                } catch { text = "RENDER TIMINGS failed: \(error)" }
+                let url = URL.documentsDirectory.appendingPathComponent("render-timings.txt")
+                let entry = Data((ISO8601DateFormatter().string(from: Date()) + "\n" + text + "\n").utf8)
+                if let handle = try? FileHandle(forWritingTo: url) {
+                    _ = try? handle.seekToEnd()
+                    try? handle.write(contentsOf: entry)
+                    try? handle.close()
+                } else {
+                    try? entry.write(to: url)
+                }
+                return text
+            }
+            RenderLog.write("render timings: done")
+            UIApplication.shared.isIdleTimerDisabled = false
+            timingRenders = false
+            timingReport = report
+            Haptics.success()
+        }
+    }
+
+    /// `timeRenders` is running.
+    @Published private(set) var timingRenders = false
+    /// The last `timeRenders` report, shown until dismissed.
+    @Published var timingReport: String?
+
     /// Every slider back to its start (brightness match, tuned noise reduction).
     func reset() {
         if settings != fresh { Haptics.reset() }
