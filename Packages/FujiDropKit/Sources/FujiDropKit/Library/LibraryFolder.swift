@@ -9,6 +9,8 @@ import Foundation
 /// <root>/2026/2026-12-03/DSCF1234.keepers/item.json
 ///                                         variant-<uuid>.json
 ///                                         preview.heic
+///                                         measured-<hash>.json, measured-<hash>.png
+///                                             (the auto masks, `PhotoMeasurements`)
 /// ```
 public struct LibraryFolder: Sendable {
     public let root: URL
@@ -63,6 +65,9 @@ public struct LibraryFolder: Sendable {
     static func variantPreviewName(_ id: UUID) -> String { "preview-\(id.uuidString).heic" }
     static func variantPreviewVersionName(_ id: UUID) -> String { "preview-\(id.uuidString).version" }
 
+    /// A measurement file of the keeper (`PhotoMeasurements`' record, or a mask).
+    static func measurementFileName(_ name: String) -> String { "measured-\(name)" }
+    static func isMeasurementFile(_ name: String) -> Bool { name.hasPrefix("measured-") }
     /// The variant a `preview-<id>.version` file is for.
     static func variantPreviewID(versionFile name: String) -> UUID? { uuid(in: name, between: "preview-", and: ".version") }
 

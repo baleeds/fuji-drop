@@ -354,6 +354,9 @@ final class MacEditorModel: ObservableObject {
                 }.get()
                 guard generation == self.generation else { return }
                 let (engine, start, notes) = opened
+                // The keeper's saved masks (docs/MASKS-PLAN.md M2): never measured again here.
+                await library.useSavedMasks(of: key, in: engine.reading)
+                guard generation == self.generation else { return }
                 self.engine = engine
                 engine.heldDecodes = comparing ? 2 : 1
                 source = engine.source
@@ -877,9 +880,20 @@ final class MacEditorModel: ObservableObject {
         if let masksTask { return masksTask }
         guard let reading = engine?.reading else { return nil }
         masks = .finding
-        let generation = self.generation
+        let generation = self.generation, key = photo?.key, library = session.library, readOnly = self.readOnly
         let task = Task { () -> EditMasks? in
-            let measured = await Background.editor { Result { try reading.masks } }
+            // The keeper's saved masks (fetched if this Mac has no copies yet), else measured and
+            // saved with it (every variant, device and export then uses them), used as saved.
+            let measured: Result<EditMasks, Error>
+            if let key, let library {
+                do {
+                    measured = .success(try await library.editorMasks(of: key, reading: reading, saving: !readOnly))
+                } catch {
+                    measured = .failure(error)
+                }
+            } else {
+                measured = await Background.editor { Result { try reading.masks } }
+            }
             guard generation == self.generation else { return nil }
             switch measured {
             case .failure(let error):
@@ -1210,6 +1224,43 @@ final class MacEditorModel: ObservableObject {
     /// Once the photo open has rendered: the photos either side are made ready, giving way to the
     /// editor's renders. Their originals download together; then each is decoded and rendered,
     /// and its masks, faces and Auto's scene measured, one at a time, the next photo first.
+    /// Regenerate Masks (docs/MASKS-PLAN.md, R6): the keeper's auto masks measured again and
+    /// saved for every variant.
+    var canRegenerateMasks: Bool {
+        guard photo != nil, !readOnly, source != nil, !regeneratingMasks else { return false }
+        if case .finding = masks { return false }
+        return true
+    }
+
+    @Published private(set) var regeneratingMasks = false
+
+    func regenerateMasks() {
+        guard canRegenerateMasks, let key = photo?.key, let library = session.library, let source else { return }
+        regeneratingMasks = true
+        let previous = masks, previousTask = masksTask
+        masks = .finding
+        let generation = self.generation
+        Task { () -> EditMasks? in
+            defer { regeneratingMasks = false }
+            do {
+                let result = try await library.regenerateMasks(of: key, source: source)
+                guard generation == self.generation else { return nil }
+                masksTask = Task { result }
+                masks = .found(result)
+                if !availableTargets.contains(maskTarget), let first = availableTargets.first { maskTarget = first }
+                pictureChanged()
+                return result
+            } catch {
+                guard generation == self.generation else { return nil }
+                // The masks in use stay.
+                masks = previous
+                masksTask = previousTask
+                say("Couldn't regenerate the masks: \(error.localizedDescription)", error: true)
+                return nil
+            }
+        }
+    }
+
     private func preloadNeighbours() {
         guard let photo, preloadedFor != photo, let library = session.library else { return }
         preloadedFor = photo
@@ -1217,17 +1268,22 @@ final class MacEditorModel: ObservableObject {
         let keys = neighbours(), engines = self.engines, edge = previewLongEdge, session = self.session
         preloading = Task {
             let downloads = keys.map { key in
-                Task { () -> (Variant, URL)? in
+                Task { () -> (String, Variant, URL)? in
                     guard let variant = await library.mainVariant(of: key), !variant.deleted,
                           let raw = try? await session.originalFile(for: key, asked: false) else { return nil }
-                    return (variant, raw)
+                    return (key, variant, raw)
                 }
             }
             for download in downloads {
-                guard !Task.isCancelled, let (variant, raw) = await download.value else { continue }
-                await Background.prime {
+                guard !Task.isCancelled, let (key, variant, raw) = await download.value else { continue }
+                guard let (engine, start) = await Background.prime({ () -> (PhotoEngine, EditSettings)? in
                     guard let (engine, start, _) = try? Self.engine(for: variant, raw: raw, in: engines, previewLongEdge: edge)
-                    else { return }
+                    else { return nil }
+                    return (engine, start)
+                }) else { continue }
+                // Saved masks instead of measuring them.
+                await library.useSavedMasks(of: key, in: engine.reading)
+                await Background.prime {
                     engine.preload(settings: start, prime: [.analysis, .faces, .people, .subject, .scene, .masks, .autoScene])
                 }
                 engines.trim()

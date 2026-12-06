@@ -12,7 +12,9 @@ Read `docs/AUTO-PLAN.md` (Auto writes mask values) and `docs/KEEPERS-LIBRARY-PLA
 
 P0 done Dec 6: baseline timings on the Mac and the phone ("Baseline (P0)", under Rendering
 performance). M1 done Dec 6: the reference decode, masks keyed on it, 8-bit masks, sizes
-measured ("M1 results", under Storage and sync). Nothing persisted yet (M2).
+measured ("M1 results", under Storage and sync). M2 built Dec 6: auto masks saved with the
+keeper, synced, loaded by the editors and export; Regenerate ("M2 results", under Storage and
+sync).
 
 ## Why
 
@@ -54,7 +56,7 @@ The goals (owner):
 | Exactness | A mask is **source pixels + a list of refinement steps** (what the user edits) **+ the baked result** (what renders). Each step is a deterministic function of (mask, reference decode). When a mask's steps change, the editor resolves them once and saves the result as a **baked mask**. Everything that renders (the editor's preview, zoomed view, variant previews, export, other devices) loads the baked mask: the same pixels, never recomputed. |
 | Baked masks | Saved per variant at the reference size, content-addressed like auto masks. A layer with no refinements and no drawing needs none: its auto mask is already the baked mask. **Brush strokes bake** into the layer's pixels (nobody edits a stroke parametrically); gradients and the other steps stay as parameters, and the baked mask is rebuilt from them. |
 | Resolution | Stored and baked at the reference size (1500 px long edge, as `EditAnalysis.decodeLongEdge` now). Larger outputs upsample the baked mask the same way in the zoomed editor and in export: **guided by the picture being rendered** when the original is there, bilinear when it isn't (a preview-only device renders at preview size anyway). Check in M4 how much softer an edge refinement baked at 1500 px looks at full size than one run at full size. |
-| Storage | **8-bit grayscale, cropped to its bounding box plus a soft margin, compressed (PNG, or HEIF if it proves smaller)**, with the box in reference-decode coordinates. Scene maps stay at their 96×64 grid. Face parts are stored as their 512 px crops and transform, before flattening. |
+| Storage | **8-bit grayscale, cropped to its bounding box plus a soft margin, compressed as PNG** (owner, Dec 6: lossless by definition; HEIF measured about 25 % smaller), with the box in reference-decode coordinates. Scene maps stay at their 96×64 grid. Face parts are stored as their 512 px crops and transform, before flattening. |
 | Derived masks | **Not stored.** Background = inverse of Subject, as now (`EditRenderer.swift:499`). Any mask that's a combination of others (invert, intersect, subtract) is stored as the combination. |
 | Sync | Mask files are **content-addressed** (named by their hash), written once and never changed. Records refer to the hash, so two devices measuring the same photo can't produce conflicting files, only duplicate ones. |
 | Attributes | Per photo, measured once from the reference decode: lighting, scene classes, faces, the auto masks found and their coverage. This is `MeasurementSnapshot` made persistent and re-keyed to the reference decode. |
@@ -274,6 +276,59 @@ phone: within the run-to-run spread of the whole-frame finish (phone runs, in or
 - Gradients are parameters in `EditSettings` (bytes); brush strokes are baked into pixels.
 - In memory, masks are 8-bit too (M1): person, skin, head skin and subject are `.L8`
   (`EditRenderer.maskImage`), as face parts already were; scene maps stay float at their grid.
+
+### M2 results (Dec 6)
+
+- **Record and files.** `PhotoMeasurements` (`Editor/PhotoMeasurements.swift`): generation
+  (1, + 1 per Regenerate), when and on which device measured, the masks' snapshot without its
+  planes (coverage, tones, faces, classes, scene error; its `MeasurementKey` kept as
+  provenance), and each mask's `MaskFile` (hash, frame, crop box). Each mask is a grayscale PNG
+  cropped to what's over 0 plus 8 px, named `<sha256>.png` from its frame, box and pixels; an
+  all-0 mask has no file. The record is itself a file, `<sha256>.json`. `KeeperItem.measurements`
+  holds only a `PhotoMeasurements.Ref` (generation, made, device, the record's file name):
+  163 bytes in the item for DSCF0765, against 409 KB for the record (mostly face points) and
+  810 KB for its 21 mask files.
+- **Differs from the sketch above:** the record is a content-addressed file referred to from
+  the item, not a separate store record; masks are keyed by kind ("person", "skin", "subject",
+  "scene.<group>", "face.<part>"), with no per-mask id or version yet (M3); face parts are
+  stored flattened at the picture's size, not as 512 px crops.
+- **Store:** `LibraryStore.putMeasurementFile` / `readMeasurementFile` (written once, by name).
+  Folder: `<name>.keepers/measured-<file>`, carried over when one frame filed under two days is
+  merged. Drive: `Measurements/`, one file per name with `appProperties` key, file and kind,
+  looked up by key and file anywhere in the library (two devices may each make the folder; not
+  followed in the change feed; older apps ignore it). Memory store too. Outbox operation
+  `putMeasurementFile`, sent in the background; the item's write waits until its measurement
+  files are in the store. This device keeps copies in the catalog's `Measurements/`.
+- **Sync rule:** `KeeperItem.filled(from:)` keeps, of every copy's reference, the latest
+  generation, then the first measured, then the lowest device ID (`Ref.preferred`), on every
+  merge path (`LibraryMerge.pickItem`). Measuring writes no new stamp, as camera details don't.
+- **Never replaced by a model or system change:** saved masks load whatever the system, models
+  or `ReferenceDecode.version` now (`EditMasks(restoring:)`, no key check). Only Regenerate
+  replaces them.
+- **Editor (iPhone library photos, Mac):** on open, `KeepersLibrary.useSavedMasks` gives the
+  reading the saved masks from this device's copies (`PhotoReading.use(savedMasks:)`), so
+  neither the masks nor, when primed, Vision's people or the scene model run; opening never
+  waits on the store. When the masks are first needed (`editorMasks`), copies missing here are
+  fetched from the store; without saved masks the editor measures as before, saves them and
+  uses the copy read back, as every other device and export will. The Mac's neighbour preload uses saved masks too. Photos opened from
+  Apple Photos don't save masks. Auto still measures faces and subject itself (M6).
+- **Export and previews from the original:** `KeepersLibrary.masks(for:of:original:)` gives
+  `RecipeRender` the saved masks; it measures (and saves) only for a keeper with none yet,
+  previews on the preview queue and not while an editor is open. A variant's shared preview is
+  versioned by its recipe and, when it uses masks, the saved masks' record, so changed masks
+  make previews again on every device.
+- **Regenerate Masks:** iPhone ⋯ menu and Mac Edit menu, library photos only. Measures again,
+  saves generation + 1 for every variant; other devices take it on their next sync, and previews
+  of variants using masks are made again. If it fails, the masks in use stay. Not undoable in
+  M2. Replaced files stay in the store until the keeper is removed.
+- **Tests:** `PhotoMeasurementsTests` (files come back byte for byte, an empty mask has no file,
+  crops, the sync rule, a second device renders the same masks from the store and an export
+  uses them without measuring, saved masks outlive a system/model/reference-version change,
+  priming skips people and scene; DSCF0765's real masks come back exactly and render the same
+  pixels read back twice; the item waits for its files; Regenerate makes previews again here
+  and on the other device); `StoreContractTests.testMeasurementFilesAreWrittenOnceAndReadByName`
+  on the memory, folder and Drive stores; `KeepersLibraryTests.testMergingTwoDayFoldersKeepsMeasurementFiles`.
+  Full kit suite: 524 tests, 0 failures (57 skipped: samples). Not yet run on a device.
 
 ### M1 results (Dec 6)
 

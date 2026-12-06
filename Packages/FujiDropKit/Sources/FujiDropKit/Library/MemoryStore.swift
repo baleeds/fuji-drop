@@ -95,6 +95,16 @@ public actor MemoryStore {
         return stored.data
     }
 
+    /// Key → name → measurement file.
+    private var measurementFiles: [String: [String: Data]] = [:]
+
+    func putMeasurementFile(_ data: Data, named name: String, key: String) throws {
+        try check()
+        if measurementFiles[key]?[name] == nil { measurementFiles[key, default: [:]][name] = data }
+    }
+
+    func measurementFile(named name: String, key: String) -> Data? { measurementFiles[key]?[name] }
+
     func read(_ record: RecordName, key: String) -> Data? {
         guard let k = keepers[key] else { return nil }
         switch record {
@@ -169,6 +179,7 @@ public actor MemoryStore {
         keepers[item.key] = nil
         claims[item.key] = nil
         variantPreviews[item.key] = nil
+        measurementFiles[item.key] = nil
         for name in [item.original.fileName, item.original.keptRAF].compactMap({ $0 }) {
             originals["\(item.key)/\(name)"] = nil
         }
@@ -232,6 +243,14 @@ public actor MemoryStoreDevice: LibraryStore {
 
     public func readVariantPreview(variant: UUID, version: String, of item: KeeperItem) async throws -> Data? {
         await store.variantPreview(key: item.key, variant: variant, version: version)
+    }
+
+    public func putMeasurementFile(_ data: Data, named name: String, of item: KeeperItem) async throws {
+        try await store.putMeasurementFile(data, named: name, key: item.key)
+    }
+
+    public func readMeasurementFile(named name: String, of item: KeeperItem) async throws -> Data? {
+        await store.measurementFile(named: name, key: item.key)
     }
 
     public func remove(_ item: KeeperItem) async throws {

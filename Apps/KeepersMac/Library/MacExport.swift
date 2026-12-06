@@ -138,7 +138,8 @@ final class MacExportQueue: ObservableObject {
             }
             if run == runID { progress?.status = nil }
         }
-        try await LibraryExportRender.write(variant, original: original, preview: preview, to: picture, preset: preset)
+        let masks = await library.masks(for: variant, of: target.key, original: original)
+        try await LibraryExportRender.write(variant, original: original, masks: masks, preview: preview, to: picture, preset: preset)
         var raw: URL?
         if preset.includeRAW, let original {
             let link = Self.free(into.appendingPathComponent(picture.deletingPathExtension().lastPathComponent)

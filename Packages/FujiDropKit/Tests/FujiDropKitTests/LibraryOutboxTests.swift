@@ -601,6 +601,9 @@ actor GatedStore: LibraryStore {
     init(_ base: LibraryStore) { self.base = base }
 
     func setFailWrites(_ fail: Bool) { failWrites = fail }
+    /// Only measurement files fail (an upload blip while the rest goes through).
+    private var failMeasurementFiles = false
+    func setFailMeasurementFiles(_ fail: Bool) { failMeasurementFiles = fail }
     func hold() { holding = true }
     func release() {
         holding = false
@@ -677,6 +680,16 @@ actor GatedStore: LibraryStore {
     func putPreview(_ data: Data, of item: KeeperItem) async throws {
         try await gate()
         try await base.putPreview(data, of: item)
+    }
+
+    func putMeasurementFile(_ data: Data, named name: String, of item: KeeperItem) async throws {
+        try await gate()
+        if failMeasurementFiles { throw CocoaError(.fileWriteNoPermission) }
+        try await base.putMeasurementFile(data, named: name, of: item)
+    }
+
+    func readMeasurementFile(named name: String, of item: KeeperItem) async throws -> Data? {
+        try await base.readMeasurementFile(named: name, of: item)
     }
 
     func remove(_ item: KeeperItem) async throws {

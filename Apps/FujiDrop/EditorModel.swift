@@ -332,7 +332,13 @@ final class EditorModel: ObservableObject {
                 }
             }
             opened = start
-            engine = PhotoEngine(source: source, baseExposure: start.baseExposure)
+            let engine = PhotoEngine(source: source, baseExposure: start.baseExposure)
+            // The keeper's saved masks (docs/MASKS-PLAN.md M2): never measured again here.
+            if case .library(let key, _) = target, let library = AppLibrary.shared.library,
+               await library.useSavedMasks(of: key, in: engine.reading) {
+                log("Edit \(name): masks saved with the photo")
+            }
+            self.engine = engine
             fresh = start.cleared
             fresh.noise = source.tunedNoise
             wasEdited = hadEdit
@@ -763,7 +769,21 @@ final class EditorModel: ObservableObject {
             let t0 = Date()
             // On the concurrent queue: the reading may already be measuring them (`primeReading`),
             // and waiting for it mustn't hold up the editor's RAW queue (zoomed renders).
-            let measured = await Background.editor { Result { try reading.masks } }
+            // A library photo's saved masks (fetched if this iPhone has no copies yet), else
+            // measured and saved with the keeper (every variant, device and export then uses
+            // them), and used as saved.
+            let library = AppLibrary.shared.library
+            let measured: Result<EditMasks, Error>
+            if case .library(let key, _) = target, let library {
+                let saving = !readOnly
+                do {
+                    measured = .success(try await library.editorMasks(of: key, reading: reading, saving: saving))
+                } catch {
+                    measured = .failure(error)
+                }
+            } else {
+                measured = await Background.editor { Result { try reading.masks } }
+            }
             guard case .success(let result) = measured else {
                 if case .failure(let error) = measured {
                     masks = .failed(error.localizedDescription)
@@ -787,6 +807,45 @@ final class EditorModel: ObservableObject {
         }
         masksTask = task
         return task
+    }
+
+    /// Regenerate Masks (docs/MASKS-PLAN.md, R6): the keeper's auto masks measured again and
+    /// saved for every variant. Library photos only, not while masks are being found.
+    var canRegenerateMasks: Bool {
+        guard case .library = target, !readOnly, source != nil else { return false }
+        if case .finding = masks { return false }
+        return !regeneratingMasks
+    }
+
+    @Published private(set) var regeneratingMasks = false
+
+    func regenerateMasks() {
+        guard canRegenerateMasks, case .library(let key, _) = target, let library = AppLibrary.shared.library,
+              let source else { return }
+        regeneratingMasks = true
+        let previous = masks, previousTask = masksTask
+        masks = .finding
+        let name = self.name
+        Task { () -> EditMasks? in
+            defer { regeneratingMasks = false }
+            let t0 = Date()
+            do {
+                let result = try await library.regenerateMasks(of: key, source: source)
+                masksTask = Task { result }
+                masks = .found(result)
+                if !availableTargets.contains(maskTarget), let first = availableTargets.first { maskTarget = first }
+                log(String(format: "Edit %@: masks regenerated in %.2f s", name, Date().timeIntervalSince(t0)))
+                pictureChanged()
+                return result
+            } catch {
+                // The masks in use stay.
+                masks = previous
+                masksTask = previousTask
+                say("Couldn't regenerate the masks: \(error.localizedDescription)", .error)
+                log("Edit \(name): regenerating masks failed: \(error.localizedDescription)")
+                return nil
+            }
+        }
     }
 
     /// Whether any of the target's regions (for People, or a face) was found in this photo.

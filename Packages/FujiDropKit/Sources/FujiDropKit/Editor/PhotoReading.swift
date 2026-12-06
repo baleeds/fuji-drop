@@ -136,6 +136,14 @@ public final class PhotoReading: @unchecked Sendable {
         }
     }
 
+    /// Gives the reading the photo's saved masks (`PhotoMeasurements`), so `masks` returns them
+    /// instead of measuring. False if masks were already measured, or are being.
+    @discardableResult
+    public func use(savedMasks masks: EditMasks) -> Bool {
+        if let referenceReading { return referenceReading.use(savedMasks: masks) }
+        return _masks.provide(masks)
+    }
+
     /// Auto's prepared photo (`AutoAdjust.Scene`), from this reading's decode, analysis, faces
     /// and subject.
     public var autoScene: AutoAdjust.Scene {
@@ -163,8 +171,8 @@ public final class PhotoReading: @unchecked Sendable {
 
     // MARK: Priming
 
-    /// Measures `pieces` side by side (any already measured cost nothing) and returns when
-    /// they're done. Pieces not started when `cancel()` is called are skipped.
+    /// Measures `pieces` side by side (any already measured cost nothing; people and the scene
+    /// none once the masks are in hand, `use(savedMasks:)`) and returns when they're done. Pieces not started when `cancel()` is called are skipped.
     ///
     /// `yielding`: background work that gives way to interactive renders (`EnginePriority`):
     /// each piece waits for them before it starts, and so does each Vision request inside it.
@@ -186,9 +194,10 @@ public final class PhotoReading: @unchecked Sendable {
         case .decoded: _ = try? decoded
         case .analysis: _ = try? analysis
         case .faces: _ = faces
-        case .people: _ = people
+        // Only the masks need these: not measured ahead when the photo's saved masks are in hand.
+        case .people: if !hasMasks { _ = people }
         case .subject: _ = subject
-        case .scene: _ = scene
+        case .scene: if !hasMasks { _ = scene }
         case .classes: _ = classes
         case .masks: _ = try? masks
         case .autoScene: _ = try? autoScene
@@ -212,6 +221,9 @@ public final class PhotoReading: @unchecked Sendable {
     }
 
     private var isCancelled: Bool { lock.withLock { cancelled } }
+
+    /// Whether the masks are in hand (measured, or saved ones given).
+    private var hasMasks: Bool { (referenceReading ?? self)._masks.value != nil }
 
     /// How long each piece took, for logs ("decoded 0.21 s, faces 0.40 s, …").
     public var timings: String {
@@ -282,6 +294,15 @@ final class Once<T>: @unchecked Sendable {
     func get(_ make: () -> T) -> T {
         // Can't throw: `make` doesn't.
         try! get { () throws -> T in make() }
+    }
+
+    /// Sets the value unless it's worked out or being worked out. True if set.
+    func provide(_ value: T) -> Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        guard result == nil, !running else { return false }
+        result = .success(value)
+        return true
     }
 
     /// The value, if worked out (without waiting or working it out).

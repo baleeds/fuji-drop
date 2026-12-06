@@ -218,6 +218,11 @@ struct EditorView: View {
                     }
                     Divider()
                     Button("Report Black Frame", systemImage: "exclamationmark.bubble") { model.reportBlackFrame() }
+                    if case .library = model.target {
+                        Button(model.regeneratingMasks ? "Regenerating Masks…" : "Regenerate Masks",
+                               systemImage: "arrow.triangle.2.circlepath") { model.regenerateMasks() }
+                            .disabled(!model.canRegenerateMasks)
+                    }
                     Button(model.timingRenders ? "Timing Renders…" : "Time Renders", systemImage: "stopwatch") { model.timeRenders() }
                         .disabled(model.timingRenders)
                 } label: {

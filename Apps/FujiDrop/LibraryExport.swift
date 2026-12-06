@@ -239,7 +239,8 @@ final class LibraryExportQueue: ObservableObject {
                 }
             }
             progress?.status = nil
-            try await LibraryExportRender.write(variant, original: original, preview: preview, to: picture, preset: preset)
+            let masks = await library.masks(for: variant, of: job.key, original: original)
+            try await LibraryExportRender.write(variant, original: original, masks: masks, preview: preview, to: picture, preset: preset)
             if preset.includeRAW {
                 // Named after the keeper, as Photos and the share sheet show the file's name.
                 let link = folder.appendingPathComponent(base).appendingPathExtension(original.pathExtension)
@@ -247,7 +248,7 @@ final class LibraryExportQueue: ObservableObject {
                 raw = link
             }
         } else {
-            try await LibraryExportRender.write(variant, original: nil, preview: preview, to: picture, preset: preset)
+            try await LibraryExportRender.write(variant, original: nil, masks: nil, preview: preview, to: picture, preset: preset)
         }
         if to == .photos {
             let assetID = try await PhotoSaver.savePair(jpeg: picture, raw: raw, creationDate: item.captureDate,

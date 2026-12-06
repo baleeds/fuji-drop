@@ -7,6 +7,10 @@ import os
 /// - `Originals/`: the RAF/DNG files, flat across all days, each with `appProperties.key`;
 /// - `Records/`: one JSON per keeper with its item and all its variants (`DriveRecordFile`);
 /// - `Previews/`: each keeper's shared `preview.heic`, as `<name>.heic`;
+/// - `Measurements/`: the keepers' measurement files (`PhotoMeasurements`' records and masks),
+///   as `<name>-<file>`, each with `appProperties` key, file and kind "measurement"; looked up
+///   by key and file anywhere in the library (two devices may each have made the folder), not
+///   followed in the feed;
 /// - `snapshot.json`: every record and the change-feed page token it was made at, so a new
 ///   device reads one file instead of thousands.
 ///
@@ -36,6 +40,7 @@ public actor DriveStore: LibraryStore {
     /// Each variant's own preview, apart from `Previews/` (the keepers' shared ones), so the
     /// change feed and the shared-preview lookups never mistake one for the other.
     static let variantPreviewsName = "Variant Previews"
+    static let measurementsName = "Measurements"
     static let snapshotName = "snapshot.json"
 
     public struct Options: Sendable {
@@ -103,6 +108,8 @@ public actor DriveStore: LibraryStore {
         var records: String?
         var previews: String?
         var variantPreviews: String?
+        /// `Measurements/`, made when first written to (nil: not looked for yet).
+        var measurements: String?
         var snapshot: String?
         var pageToken: String?
         /// Key → its preview file.
@@ -921,6 +928,44 @@ public actor DriveStore: LibraryStore {
         do { return try await client.download(ref.id) } catch DriveError.notFound { return nil }
     }
 
+    // MARK: Measurement files
+
+    /// `Measurements/`, found or made on first use (not in `ensureFolders`: older state has no field).
+    private func measurementsFolder() async throws -> String {
+        try await ensureFolders()
+        if let id = state.measurements { return id }
+        let query = DriveQuery().inParent(state.library!).named(Self.measurementsName).folders().notTrashed()
+        var id = try await client.list(query).min(by: { $0.id < $1.id })?.id
+        if id == nil { id = try await client.createFolder(Self.measurementsName, parent: state.library!).id }
+        state.measurements = id
+        return id!
+    }
+
+    static let measurementKind = "measurement"
+
+    /// The file by key and name in whichever `Measurements/` it went to; the lowest ID, as
+    /// everywhere, if two devices wrote it at once.
+    private func measurementFile(_ name: String, of item: KeeperItem) async throws -> DriveFile? {
+        try await client.list(DriveQuery().property("key", item.key).property("file", name)
+            .property("kind", Self.measurementKind).notTrashed())
+            .min(by: { $0.id < $1.id })
+    }
+
+    public func putMeasurementFile(_ data: Data, named name: String, of item: KeeperItem) async throws {
+        guard try await measurementFile(name, of: item) == nil else { return }
+        let folder = try await measurementsFolder()
+        let mimeType = name.hasSuffix(".png") ? "image/png" : "application/json"
+        _ = try await client.create("\(item.name)-\(name)", parent: folder,
+                                    appProperties: ["key": item.key, "file": name, "kind": Self.measurementKind],
+                                    data: data, mimeType: mimeType)
+    }
+
+    public func readMeasurementFile(named name: String, of item: KeeperItem) async throws -> Data? {
+        try await ensureFolders()
+        guard let file = try await measurementFile(name, of: item) else { return nil }
+        do { return try await client.download(file.id) } catch DriveError.notFound { return nil }
+    }
+
     // MARK: Removing
 
     public func remove(_ item: KeeperItem) async throws {
@@ -931,6 +976,8 @@ public actor DriveStore: LibraryStore {
         for folder in [state.records!, state.previews!, state.variantPreviews!, state.originals!] {
             for file in try await client.list(DriveQuery().inParent(folder).property("key", key).notTrashed()) { ids.insert(file.id) }
         }
+        let measurements = DriveQuery().property("key", key).property("kind", Self.measurementKind).notTrashed()
+        for file in try await client.list(measurements) { ids.insert(file.id) }
         if let preview = state.previewFiles[key] { ids.insert(preview.id) }
         for ref in state.originalFiles.values where ref.key == key { ids.insert(ref.id) }
         // Trashed rather than deleted: the owner can restore from Drive's trash, and every

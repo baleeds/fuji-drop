@@ -133,7 +133,14 @@ public protocol LibraryStore: Sendable {
     /// no use), else nil.
     func readVariantPreview(variant: UUID, version: String, of item: KeeperItem) async throws -> Data?
 
-    /// Removes the keeper: records, preview and originals.
+    /// A measurement file of the keeper (`PhotoMeasurements`' record, or a mask as PNG), named
+    /// by the hash of its content ("<hash>.json", "<hash>.png"): written once, never changed. A
+    /// file already there under the name is left alone (the same content).
+    func putMeasurementFile(_ data: Data, named name: String, of item: KeeperItem) async throws
+    /// The measurement file called `name`, if the store has it.
+    func readMeasurementFile(named name: String, of item: KeeperItem) async throws -> Data?
+
+    /// Removes the keeper: records, previews, measurement files and originals.
     func remove(_ item: KeeperItem) async throws
 
     /// Saves the store's sync state (called when the library saves its catalog).
