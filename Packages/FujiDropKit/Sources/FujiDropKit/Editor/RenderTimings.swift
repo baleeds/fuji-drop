@@ -122,7 +122,7 @@ public enum RenderTimings {
         let small = try reading.decoded
         let smallAnalysis = EditAnalysis.analyze(decoded: small, settings: s)
         let guide = EditRenderer.finishWithGuide(small, settings: s, analysis: smallAnalysis, masks: masks, keepGuide: true).guide
-        let layers = EditRenderer.MaskLayers(masks: masks, guide: guide)
+        let layers = EditRenderer.MaskResolver(masks: masks, guide: guide)
         let candidates = MaskRegion.allCases.filter { $0.sliders.contains(.texture) && masks.has($0) }
         let sized = candidates.compactMap { r in layers.mask(r).map { (r, mean($0)) } }.filter { $0.1 > 0.001 }
         guard let (region, coverage) = sized.min(by: { $0.1 < $1.1 }) else {

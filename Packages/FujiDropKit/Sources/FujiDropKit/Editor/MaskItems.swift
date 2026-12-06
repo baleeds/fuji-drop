@@ -1,0 +1,239 @@
+import CoreImage
+import Foundation
+
+/// An item of the Masks tool (docs/MASKS-PLAN.md M3; both editors): one layer, or People (the
+/// person layer, its skin layer and Face Enhance) as one.
+public struct MaskItem: Identifiable, Equatable, Sendable {
+    /// The layer; People: the person, then the skin.
+    public fileprivate(set) var layers: [MaskLayer]
+
+    public var id: UUID { layers[0].id }
+    /// The layer the item's name, Invert and Show Mask colour follow (People: the person).
+    public var main: MaskLayer { layers[0] }
+    public var isPeople: Bool { main.mask.kind.isPeople }
+    public var title: String { main.title }
+    public var systemImage: String { main.region.systemImage }
+    /// The mask group Regenerate measures again for it (`MaskRegion.maskGroup`).
+    public var group: String { main.mask.group }
+}
+
+extension EditSettings {
+    /// The Masks tool's items, in render order: each layer, People's skin joined to its person.
+    public var maskItems: [MaskItem] {
+        var items: [MaskItem] = []
+        for layer in layers {
+            if layer.mask.kind == .skin, let last = items.last, last.main.mask.kind == .person, last.layers.count == 1 {
+                items[items.count - 1].layers.append(layer)
+            } else {
+                items.append(MaskItem(layers: [layer]))
+            }
+        }
+        return items
+    }
+
+    /// The item holding the layer `selected` (an editor's selection), else the first.
+    public func maskItem(selected: UUID?) -> MaskItem? {
+        let items = maskItems
+        return items.first { $0.layers.contains { $0.id == selected } } ?? items.first
+    }
+
+    /// The adjustments of the layer with `id` (none if there's no such layer; set: ignored then):
+    /// what a layer's sliders bind to.
+    public subscript(layer id: UUID) -> MaskAdjustments {
+        get { layerIndex(id: id).map { layers[$0].adjustments } ?? MaskAdjustments() }
+        set { if let i = layerIndex(id: id) { layers[i].adjustments = newValue } }
+    }
+
+    /// Inverts the layer with `id`, or back.
+    public mutating func toggleInverted(id: UUID) {
+        if let i = layerIndex(id: id) { layers[i].inverted.toggle() }
+    }
+
+    /// Names the layer with `id`; blank goes back to its mask's own name.
+    public mutating func renameLayer(id: UUID, to name: String) {
+        guard let i = layerIndex(id: id) else { return }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        layers[i].name = trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// Deletes an item: its layers, and People's Face Enhance with them.
+    public mutating func removeMaskItem(_ item: MaskItem) {
+        removeLayer(id: item.id)
+        if item.isPeople { resetMaskItem(item) }
+    }
+
+    /// Whether the item changes the picture (People: or Face Enhance).
+    public func isAdjusted(_ item: MaskItem) -> Bool {
+        item.layers.contains(where: \.isActive) || (item.isPeople && usesFaces)
+    }
+
+    /// The Masks tool's +: a new layer on the region's mask, on top of the rest (People: its
+    /// person and skin, where they go, or the People there is). Returns its id.
+    @discardableResult
+    public mutating func addMaskItem(_ region: MaskRegion) -> UUID {
+        if region.isPeople { return layers[addLayer(.person)].id }
+        let layer = fresh(region)
+        layers.append(layer)
+        return layer.id
+    }
+
+    /// The index of the layer with `id`.
+    public func layerIndex(id: UUID) -> Int? { layers.firstIndex { $0.id == id } }
+
+    /// A copy of the layer straight after it, on a new id (not People: there's one). Returns the
+    /// copy's id.
+    @discardableResult
+    public mutating func duplicateLayer(id: UUID) -> UUID? {
+        guard let i = layerIndex(id: id), !layers[i].mask.kind.isPeople else { return nil }
+        var copy = layers[i]
+        copy.id = UUID()
+        layers.insert(copy, at: i + 1)
+        return copy.id
+    }
+
+    /// Moves items (as `maskItems` indexes them, the way a list moves rows): People's two layers
+    /// move together.
+    public mutating func moveMaskItems(fromOffsets source: IndexSet, toOffset destination: Int) {
+        var items = maskItems
+        let moving = source.sorted().map { items[$0] }
+        let before = source.filter { $0 < destination }.count
+        for i in source.sorted(by: >) { items.remove(at: i) }
+        items.insert(contentsOf: moving, at: destination - before)
+        layers = items.flatMap(\.layers)
+    }
+
+    /// The item's adjustments back to none (People: and Face Enhance); the layers stay.
+    public mutating func resetMaskItem(_ item: MaskItem) {
+        for layer in item.layers { if let i = layerIndex(id: layer.id) { layers[i].adjustments = MaskAdjustments() } }
+        if item.isPeople { (faceSkin, faceEyes, faceTeeth, faceLips, faceHair) = (0, 0, 0, 0, 0) }
+    }
+}
+
+extension EditMasks {
+    /// What the Masks tool's + offers: People (when there are people or faces), the Subject and
+    /// Background, then the scene regions found.
+    public var addableRegions: [MaskRegion] {
+        var out: [MaskRegion] = []
+        if hasPeople { out.append(.person) }
+        if subject != nil { out += [.subject, .background] }
+        out += MaskRegion.allCases.filter { $0.sceneGroup != nil && has($0) }
+        return out
+    }
+
+    /// Whether the item's mask was found in this photo (People: or a face).
+    public func has(_ item: MaskItem) -> Bool {
+        item.isPeople ? hasPeople : has(item.main.mask.kind)
+    }
+
+    /// What the Masks tool says of an item: what it covers (People: the person's and skin's share
+    /// and the faces), that it isn't in this photo, or that the scene model failed. `named`: a
+    /// mask's share after its title.
+    public func summary(of item: MaskItem, named: Bool = false) -> String {
+        if sceneError != nil, item.main.mask.kind.sceneGroup != nil {
+            return "Sky, greenery and other scene masks failed on this photo"
+        }
+        guard has(item) else { return "Not in this photo" }
+        guard item.isPeople else { return (named ? "\(item.title): " : "") + "\(Self.percent(coverage(item.main))) of photo" }
+        var parts: [String] = []
+        if people != nil {
+            parts.append("\(Self.percent(coverage(item.main))) of photo")
+            parts.append("skin \(Self.percent(coverage(.skin)))")
+        }
+        if let n = faces?.faces.count, n > 0 { parts.append("\(n) face\(n == 1 ? "" : "s")") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// An item's share of the photo, as the Masks list shows it.
+    public func coverageText(of item: MaskItem) -> String {
+        has(item) ? Self.percent(coverage(item.main)) : "—"
+    }
+
+    private static func percent(_ v: Double?) -> String {
+        let v = v ?? 0
+        return v < 0.01 ? "<1%" : "\(Int((v * 100).rounded()))%"
+    }
+}
+
+/// Show Mask (both editors): an item's layers tinted over the picture, everything outside them
+/// dimmed so what they cover stands out whatever its colour; straight over the picture before
+/// geometry. People adds each face's parts on top.
+public struct MaskOverlay: Equatable, Sendable {
+    public var layers: [MaskLayer]
+    public var faces: Bool
+
+    public init(_ item: MaskItem) {
+        layers = item.layers
+        faces = item.isPeople
+    }
+
+    public func tint(_ masks: EditMasks, guide: CIImage) -> CIImage? {
+        let resolver = EditRenderer.MaskResolver(masks: masks, guide: guide)
+        let found = layers.compactMap { layer in resolver.mask(layer).map { (layer.region, $0) } }
+        let extent = guide.extent
+        var tints = found.map { region, mask -> CIImage in
+            let c = region.tint
+            return EditRenderer.maskOverlay(mask, red: c.red, green: c.green, blue: c.blue, alpha: c.alpha)
+        }
+        // People can have faces with no person or skin mask: their parts still show (undimmed).
+        if faces, let parts = masks.faces?.overlay(over: extent) { tints.append(parts) }
+        var below: CIImage?
+        if let first = found.first?.1 {
+            let union = found.dropFirst().reduce(first) {
+                $0.applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: $1.1])
+            }
+            .composited(over: CIImage(color: .black).cropped(to: extent))
+            // Black at `outsideDim` where the masks are empty, clear where they're full.
+            below = EditRenderer.maskOverlay(union.applyingFilter("CIColorInvert"), red: 0, green: 0, blue: 0,
+                                             alpha: Self.outsideDim).cropped(to: extent)
+        }
+        return tints.reduce(below) { below, layer in below.map { layer.composited(over: $0) } ?? layer }
+    }
+
+    /// How dark Show Mask makes the picture outside the mask.
+    public static let outsideDim = 0.6
+}
+
+extension MaskRegion {
+    /// The SF Symbol for its item.
+    public var systemImage: String {
+        switch self {
+        case .person, .skin: return "person.2"
+        case .subject: return "viewfinder"
+        case .background: return "person.and.background.dotted"
+        case .sky: return "cloud.sun"
+        case .mountains: return "mountain.2"
+        case .greenery: return "leaf"
+        case .water: return "drop"
+        case .buildings: return "building.2"
+        case .ground: return "road.lanes"
+        case .flowers: return "camera.macro"
+        case .walls: return "square.split.bottomrightquarter"
+        case .windows: return "window.casement"
+        case .vehicles: return "car"
+        case .animals: return "pawprint"
+        }
+    }
+
+    /// Show Mask colour: saturated, and far from what the region usually holds, so it shows
+    /// against it (greenery magenta, sky and water orange, ground and buildings cyan). People
+    /// are yellow with their skin blue, so the two read apart.
+    public var tint: (red: Double, green: Double, blue: Double, alpha: Double) {
+        switch self {
+        case .person: return (1, 0.85, 0.1, 0.5)
+        case .skin: return (0.25, 0.5, 1, 0.55)
+        case .subject: return (1, 0.25, 0.4, 0.5)
+        case .background: return (0.25, 0.55, 1, 0.5)
+        case .sky: return (1, 0.5, 0.05, 0.55)
+        case .mountains: return (1, 0.85, 0.1, 0.5)
+        case .greenery: return (1, 0.15, 0.75, 0.55)
+        case .flowers: return (0.15, 1, 0.45, 0.5)
+        case .water: return (1, 0.45, 0.05, 0.55)
+        case .buildings: return (0.1, 0.9, 1, 0.5)
+        case .walls: return (0.35, 0.45, 1, 0.55)
+        case .windows: return (1, 0.25, 0.25, 0.55)
+        case .ground: return (0.1, 0.85, 1, 0.5)
+        case .vehicles: return (0.65, 1, 0.1, 0.5)
+        case .animals: return (1, 0.2, 0.9, 0.5)
+        }
+    }
+}

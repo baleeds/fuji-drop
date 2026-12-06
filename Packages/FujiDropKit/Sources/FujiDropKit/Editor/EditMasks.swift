@@ -155,6 +155,11 @@ public struct EditMasks: @unchecked Sendable {
         return reading.assembleMasks(picture: cg, scene: wantsScene, faces: wantsFaces, subject: wantsSubject)
     }
 
+    /// Whether faces were found.
+    public var hasFaces: Bool { !(faces?.faces.isEmpty ?? true) }
+    /// Whether People has anything to adjust: people or faces.
+    public var hasPeople: Bool { people != nil || hasFaces }
+
     /// Whether the region was found in this photo.
     public func has(_ region: MaskRegion) -> Bool {
         if let group = region.sceneGroup { return scene?.has(group) ?? false }
@@ -183,6 +188,18 @@ public struct EditMasks: @unchecked Sendable {
         case .background: return subject?.backgroundTones ?? .empty
         default: return region.sceneGroup.flatMap { scene?.tones[$0] } ?? .empty
         }
+    }
+
+    /// A layer's tones: its region's (the Background's for the Subject inverted); an inverted mask
+    /// has none measured, so the default.
+    func tones(_ layer: MaskLayer) -> RegionTones {
+        layer.invertsMask ? .empty : tones(layer.region)
+    }
+
+    /// Share of the picture a layer covers, if measured.
+    public func coverage(_ layer: MaskLayer) -> Double? {
+        guard layer.invertsMask else { return coverage(layer.region) }
+        return coverage(layer.mask.kind).map { 1 - $0 }
     }
 
     /// The region's median sRGB-encoded luminance: its Contrast pivot.

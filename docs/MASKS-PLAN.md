@@ -14,7 +14,8 @@ P0 done Dec 6: baseline timings on the Mac and the phone ("Baseline (P0)", under
 performance). M1 done Dec 6: the reference decode, masks keyed on it, 8-bit masks, sizes
 measured ("M1 results", under Storage and sync). M2 built Dec 6: auto masks saved with the
 keeper, synced, loaded by the editors and export; Regenerate ("M2 results", under Storage and
-sync).
+sync). M3 built Dec 6: mask layers in the edit, per-mask versions and Regenerate, the Masks tool
+as layers on both apps ("M3 results", under Data model).
 
 ## Why
 
@@ -143,6 +144,77 @@ enum Refinement: Codable {
 
 `EditSettings.masks: [MaskLayer]` replaces the per-`MaskRegion` `MaskAdjustments`. It's an
 edit-version bump: 16 → 17 or later, whatever's current when this lands.
+
+### M3 results (Dec 6)
+
+- **Layers.** `EditSettings.layers: [MaskLayer]` (`Editor/MaskLayer.swift`): id, the auto mask
+  (`AutoMaskRef`: kind, version), an optional name, inverted, and the `MaskAdjustments` as
+  before. They render in list order. Edit version 17; only edits with layers save as 17. The
+  per-region fields are gone; `settings[region]` reads and writes the first layer that behaves
+  as that region (Auto and older code use it). Setting a region back to no change removes its
+  layer, and People's person and skin keep only their old sliders.
+- **Differs from the sketch above:** no `refinements` yet (M4), and only auto masks as a source
+  (no drawn or combined, M5). A layer's `version` is optional: nil means the photo's current
+  version. Only an editor pins a number, on the edits it keeps for undo across a Regenerate.
+  So Auto, old edits and new layers always follow the latest mask, and R6 holds without
+  rewriting every variant. People is two layers, the person then its skin, shown as one item
+  with Face Enhance. Face Enhance stays whole-edit fields.
+- **Migration:** an edit from 16 or earlier gets one layer per region in use, in the old
+  render order, on the current masks. Background becomes Subject, inverted. People gets both
+  layers when either is in use. Region layers have a fixed id per region, so an old edit
+  decodes to equal settings every time and its previews don't change from decoding alone. A
+  layer whose kind this app doesn't know (a newer app's) is skipped, and the edit is a newer
+  app's, so it is read-only.
+- **The one resolver:** `EditRenderer.MaskResolver.mask(layer)` gives a layer's mask: the
+  auto mask, inverted if set. It is used by the render, Show Mask (`MaskOverlay`) and export.
+  An inverted mask other than the Subject has no measured tones, so its Contrast pivots at
+  the default mid-tone (0.45). Its coverage is 1 − the mask's.
+- **Editor and export pixel-equal:** both now hold their masks the same way. Export
+  (`EditRenderer.render(_:decoded:…)`) holds them at 8 bits over its own decode (`HeldMaps`),
+  as the editor does. Before this, the same edit from the same decode differed in up to 0.3 %
+  of bytes per mask, by up to 5 levels (export blended float masks). On DSCF0765 at 1000×1500,
+  a layered edit renders 0 differing bytes in the editor and export from the same decode:
+  inverted Subject, two Sky layers, an inverted Sky with Texture, People, Face Enhance
+  (`MaskLayerTests.testEditorAndExportRenderLayersAlike`). Rendered alone, Sky Warmth differed
+  in 23 bytes by up to 2 and Face Enhance in 3 bytes by 1. Separate from masks: the editor
+  renders from its held decode (`AutoAdjust.Scene.held`) and export decodes again. Those differ
+  in 177,873 of 6,000,000 bytes, by up to 8, with or without masks (measured on the same
+  layered edit). A full-size export now holds each mask it uses at 1 byte per pixel (about
+  26 MB per mask on a 26 MP frame).
+- **Per-mask versions:** `PhotoMeasurements.versions` (by group: "people" for the person, skin
+  and faces; "subject"; "scene.<group>"; absent means 1) and `earlier`: each group's version
+  before its last Regenerate, with its values and mask files. One is kept per group, until that
+  group is regenerated again. Records from M2 read with every group at 1.
+  `masks(for: versions)` takes a group's earlier version when an edit names it, and otherwise
+  the current one.
+- **Regenerate per mask:** `KeepersLibrary.regenerateMasks(of:groups:source:editing:)`
+  measures only what the groups need (the scene model, the subject, faces). It fails without
+  changing anything if the scene model fails on a scene group. Each regenerated group moves a
+  version on; the rest are untouched. Other variants that pin a version of those groups go
+  back to the current one. The editor pins its undo history (Mac: undo and redo; iPhone: Undo
+  Changes and Undo Auto) to the versions before, then unpins the edit, as one undo step. Undo
+  reloads the masks at the pinned versions. The ⋯ menu entry (iPhone) and Edit menu entry
+  (Mac) are now Regenerate All Masks. Replaced files stay in the store.
+- **Masks tool (owner, Dec 6):** iPhone: a chip per item in render order, then + listing the
+  masks found (People, Subject, Background, scene regions). The selected item's ⋯ offers
+  Rename, Invert, Duplicate (not People), Regenerate Mask and Delete. Mac: a Layers list with
+  the name, coverage and an Invert button. Drag reorders (People's two layers move together);
+  + adds; a right-click offers Rename, Invert, Duplicate, Regenerate Mask and Delete. Both:
+  Reset clears the selected item's adjustments and keeps the layer. Show Mask tints the
+  selected item through the resolver. New layers from + go on top (end of the list); layers
+  made through `settings[region]` (Auto) go in the old region order.
+- **Tests:** `MaskLayerTests`: migration and re-decoding, saving as 17 only with layers, a
+  newer app's layer skipped, regions adding and removing layers, titles, items grouping and
+  moving People, an inverted layer acting outside its mask (equal to the old Background), two
+  layers on one mask, and editor against export on DSCF0765. `PhotoMeasurementsTests`:
+  regenerating one group keeps the one before, an edit naming it renders it, a third
+  Regenerate drops version 1; Regenerate moves other variants to the new mask but not the one
+  being edited. Full kit suite: 535 tests, 24 skipped, 4 failing. All 4 fail the same way on
+  13a4f6b, before M3: `AutoSheetTests.testAutoOnTheSamples` (Auto exposure error 0.6113
+  against the owner's 0.6108), `RegionTests.testRecipeAgainstTheOwner` (error 49.7 against a
+  limit of 45.7, on 1 edit), `FilmPathProbeTests.testStartingExposureMatchesCameraJPEG` and
+  `FullResolutionCacheTests.testSharesOneRenderAndKeepsIt` (a 3264 px image where it wants
+  over 4000). Not yet run on a device.
 
 ## Rendering
 

@@ -176,8 +176,54 @@ extension EditMasks {
         }
 
         static let person = "person", skin = "skin", subject = "subject"
+        /// The mask group of the person, skin and face parts (`MaskRegion.maskGroup`).
+        static let people = "people"
         static func scene(_ group: String) -> String { "scene.\(group)" }
         static func face(_ part: String) -> String { "face.\(part)" }
+        /// The scene group a kind (or mask group) "scene.<group>" names; nil for any other.
+        static func sceneGroup(ofKind kind: String) -> String? {
+            kind.hasPrefix("scene.") ? String(kind.dropFirst(6)) : nil
+        }
+
+        /// The mask group (`MaskRegion.maskGroup`) a plane's kind belongs to: "people" (person,
+        /// skin, the face parts), "subject", or "scene.<group>" (its own kind).
+        public static func group(ofKind kind: String) -> String {
+            if kind == person || kind == skin || kind.hasPrefix("face.") { return people }
+            return kind
+        }
+
+        /// The mask groups of `kinds` (planes' or files' kinds), and the people's and subject's
+        /// when found.
+        func groups<C: Collection<String>>(kinds: C) -> Set<String> {
+            var out = Set(kinds.map(Self.group(ofKind:)))
+            if people != nil || faces != nil { out.insert(Self.people) }
+            if subject != nil { out.insert(Self.subject) }
+            return out
+        }
+
+        /// `group`'s values (and its planes, when kept here) as `other` has them: Regenerate of
+        /// one mask (docs/MASKS-PLAN.md M3). One not in `other` (not found this time) goes.
+        mutating func take(_ group: String, from other: Snapshot) {
+            planes = planes.replacingGroup(group, from: other.planes)
+            switch group {
+            case Self.people: (people, faces) = (other.people, other.faces)
+            case Self.subject: subject = other.subject
+            default:
+                guard let g = Self.sceneGroup(ofKind: group) else { return }
+                var mine = scene ?? Scene(coverage: [:], confident: [:], midtones: [:], inferenceSeconds: other.scene?.inferenceSeconds ?? 0)
+                mine.coverage[g] = other.scene?.coverage[g]
+                mine.confident[g] = other.scene?.confident[g]
+                mine.midtones[g] = other.scene?.midtones[g]
+                scene = mine
+            }
+        }
+
+        /// Only `group`'s values (and planes): what a record keeps of a group's earlier version.
+        func only(_ group: String) -> Snapshot {
+            var out = Snapshot(key: key, referenceVersion: referenceVersion, sceneError: nil)
+            out.take(group, from: self)
+            return out
+        }
     }
 
     /// The masks as plain data, measured from `source`'s reference decode (`ReferenceDecode`).
@@ -242,7 +288,7 @@ extension EditMasks {
         }
         let scene = snapshot.scene.map { s -> SceneMask in
             let maps = Dictionary(uniqueKeysWithValues: planes.compactMap { kind, plane -> (SceneGroup, CIImage)? in
-                guard kind.hasPrefix("scene."), let group = SceneGroup(rawValue: String(kind.dropFirst(6))) else { return nil }
+                guard let name = S.sceneGroup(ofKind: kind), let group = SceneGroup(rawValue: name) else { return nil }
                 return (group, plane.image)
             })
             return SceneMask(maps: maps, coverage: groups(s.coverage), confident: groups(s.confident),
@@ -295,5 +341,16 @@ extension AutoAdjust {
 
         /// `edit` with Auto's values.
         public func settings(on edit: EditSettings) -> EditSettings { values.applied(to: edit) }
+    }
+}
+
+extension Dictionary where Key == String {
+    /// The entries whose kind (a plane's or mask file's) is in mask `group`
+    /// (`EditMasks.Snapshot.group(ofKind:)`).
+    func inGroup(_ group: String) -> Self { filter { EditMasks.Snapshot.group(ofKind: $0.key) == group } }
+
+    /// `group`'s entries as `other` has them, the rest as they are.
+    func replacingGroup(_ group: String, from other: Self) -> Self {
+        filter { EditMasks.Snapshot.group(ofKind: $0.key) != group }.merging(other.inGroup(group)) { $1 }
     }
 }

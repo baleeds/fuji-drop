@@ -409,9 +409,9 @@ final class SkyMottleProbeTests: XCTestCase {
             let auto = result.settings
             guard let map = masks.scene?.maps[.sky], let (cx, cy) = DetailSamples.surestCell(map, floor: 0) else { continue }
             var plainSky = auto, noSat = auto, soft = auto
-            plainSky.sky = .init()
-            noSat.sky.saturation = 0
-            soft.sky.texture = -0.4
+            plainSky[.sky] = .init()
+            noSat[.sky].saturation = 0
+            soft[.sky].texture = -0.4
             let variants = [("untouched", start), ("Auto, sky untouched", plainSky), ("Auto", auto),
                             ("Auto, sky saturation 0", noSat), ("Auto, sky texture -40", soft)]
             for (label, s) in variants {

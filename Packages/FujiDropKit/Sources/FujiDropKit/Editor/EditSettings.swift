@@ -59,8 +59,15 @@ import Foundation
 ///   (`blendsInStops`). Edits from 15 and earlier keep blending in light (`linearMaskBlend`), so
 ///   they render as they did. Only edits that use a mask's Highlights, or Windows' or Sky's tone
 ///   blended in stops, are saved as 16.
+/// - 17: mask layers (`layers`, `MaskLayer`; docs/MASKS-PLAN.md M3): each mask an item on one of
+///   the photo's auto masks, invertible and named, in the order they render. An edit from 16 or
+///   earlier opens with one layer per region it adjusts (`migratedLayers`); its masked areas may
+///   shift once, as masks now come from the reference decode. Only edits with layers are saved as
+///   17, so older apps, which would drop them, leave those alone.
 public struct EditSettings: Codable, Equatable, Sendable {
-    public static let currentVersion = 16
+    public static let currentVersion = 17
+    /// The first version with mask layers; edits without them save as an earlier one.
+    static let layersVersion = 17
     /// The first version with Highlights inside a mask; edits without them save as an earlier one.
     static let maskHighlightsVersion = 16
     /// The first version with the colour mixer and wheels; edits without them save as an earlier one.
@@ -266,22 +273,11 @@ public struct EditSettings: Codable, Equatable, Sendable {
     }
     /// A mask's own detail that goes through the bands: an edit from version 12 or earlier keeps
     /// its masks' Clarity as it made it (the unsharp one, applied by the renderer separately).
-    func bandDetail(_ region: MaskRegion) -> MaskAdjustments {
-        var d = self[region].detail
+    func bandDetail(_ adjustments: MaskAdjustments) -> MaskAdjustments {
+        var d = adjustments.detail
         if unsharpClarity { d.clarity = 0 }
         return d
     }
-
-    /// People tool (Vision's person mask): exposure in stops (−2…2) and contrast (−1…1).
-    public var peopleExposure: Double = 0
-    public var peopleContrast: Double = 0
-    /// Skin (the person mask narrowed to skin colours), −1…1 each: Highlights (glare and sun on
-    /// the skin pulled down, `FilmLight.maskedTone`), and its colour. Hue: − toward red, +
-    /// toward yellow.
-    public var skinHighlights: Double = 0
-    public var skinWarmth: Double = 0
-    public var skinSaturation: Double = 0
-    public var skinHue: Double = 0
 
     /// Face Enhance, 0…1 each, from the face parts (`FaceParts`): skin evened out; eyes (whites
     /// cleaner and brighter, irises livelier); teeth whiter; lips livelier.
@@ -299,89 +295,60 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// Background's detail stop at skin, so they need it exact too: without the face parts skin
     /// is the colour rule, which takes in pale clothes, and the save would differ from the preview.
     public var needsMasks: Bool { usesMasks || usesFaces }
+    /// Skin is exact on faces with the face parts; a mask's detail stops at skin, so a layer that
+    /// takes in people (the Subject, an inverted mask) needs them too: without, skin is the colour
+    /// rule, which takes in pale clothes, and the save would differ from the preview.
     public var needsFaceParts: Bool {
-        masksInUse.contains(.skin) || usesFaces
-            || [MaskRegion.subject, .background].contains { bandDetail($0).usesDetail }
+        usesFaces || activeLayers.contains {
+            $0.mask.kind == .skin || (bandDetail($0.adjustments).usesDetail && ($0.mask.kind == .subject || $0.inverted))
+        }
     }
 
-    /// Scene masks (the scene model's regions), each minus the people.
-    public var sky = MaskAdjustments()
-    public var mountains = MaskAdjustments()
-    public var greenery = MaskAdjustments()
-    public var flowers = MaskAdjustments()
-    public var water = MaskAdjustments()
-    public var buildings = MaskAdjustments()
-    public var walls = MaskAdjustments()
-    public var windows = MaskAdjustments()
-    public var ground = MaskAdjustments()
-    public var vehicles = MaskAdjustments()
-    public var animals = MaskAdjustments()
-    /// Vision's foreground subject, and everything else.
-    public var subject = MaskAdjustments()
-    public var background = MaskAdjustments()
+    /// The masks (docs/MASKS-PLAN.md M3), in the order they render. People is a person layer
+    /// with its skin layer straight after (`addLayer`); scene masks leave the people out.
+    public var layers: [MaskLayer] = []
 
-    /// Every mask region's adjustments. People and skin read and write the People fields above
-    /// (kept as they are for saved edits); people have tone only, skin colour only.
+    /// The adjustments of the first layer taking the region's behaviour (`MaskLayer.region`;
+    /// none: no change). Set: that layer's, or a new layer on the region (`addLayer`) when there
+    /// is none; set back to no change, the region's layer goes (People's person and skin when both
+    /// are none). For Auto and code that thinks in regions; the editors edit `layers`.
     public subscript(region: MaskRegion) -> MaskAdjustments {
-        get {
-            switch region {
-            case .sky: return sky
-            case .mountains: return mountains
-            case .greenery: return greenery
-            case .water: return water
-            case .buildings: return buildings
-            case .flowers: return flowers
-            case .walls: return walls
-            case .windows: return windows
-            case .vehicles: return vehicles
-            case .animals: return animals
-            case .ground: return ground
-            case .subject: return subject
-            case .background: return background
-            case .person: return MaskAdjustments(exposure: peopleExposure, contrast: peopleContrast)
-            case .skin: return MaskAdjustments(highlights: skinHighlights, warmth: skinWarmth, saturation: skinSaturation, hue: skinHue)
-            }
-        }
+        get { layerIndex(region).map { layers[$0].adjustments } ?? MaskAdjustments() }
         set {
-            switch region {
-            case .sky: sky = newValue
-            case .mountains: mountains = newValue
-            case .greenery: greenery = newValue
-            case .water: water = newValue
-            case .buildings: buildings = newValue
-            case .flowers: flowers = newValue
-            case .walls: walls = newValue
-            case .windows: windows = newValue
-            case .vehicles: vehicles = newValue
-            case .animals: animals = newValue
-            case .ground: ground = newValue
-            case .subject: subject = newValue
-            case .background: background = newValue
-            case .person: (peopleExposure, peopleContrast) = (newValue.exposure, newValue.contrast)
-            case .skin:
-                (skinHighlights, skinWarmth, skinSaturation, skinHue) = (newValue.highlights, newValue.warmth, newValue.saturation, newValue.hue)
+            let newValue = region.keeping(newValue)
+            if let i = layerIndex(region) {
+                layers[i].adjustments = newValue
+                guard newValue.isIdentity else { return }
+                if region.isPeople {
+                    if !layers.contains(where: { $0.region.isPeople && $0.isActive }) { removeLayer(id: layers[i].id) }
+                } else {
+                    layers.remove(at: i)
+                }
+            } else if !newValue.isIdentity {
+                addLayer(region)
+                if let i = layerIndex(region) { layers[i].adjustments = newValue }
             }
         }
     }
 
-    /// Regions with adjustments, in render order.
-    public var masksInUse: [MaskRegion] { MaskRegion.allCases.filter { !self[$0].isIdentity } }
-    public var usesMasks: Bool { !masksInUse.isEmpty }
-    public var usesScene: Bool { masksInUse.contains { $0.sceneGroup != nil } }
-    public var usesSubject: Bool { masksInUse.contains { $0 == .subject || $0 == .background } }
-    public var usesPeople: Bool { masksInUse.contains { $0 == .person || $0 == .skin } }
+    /// The regions of the layers with adjustments, in render order.
+    public var masksInUse: [MaskRegion] { activeLayers.map(\.region) }
+    public var usesMasks: Bool { !activeLayers.isEmpty }
+    public var usesScene: Bool { activeLayers.contains { $0.mask.kind.sceneGroup != nil } }
+    public var usesSubject: Bool { activeLayers.contains { $0.mask.kind == .subject } }
+    public var usesPeople: Bool { activeLayers.contains { $0.mask.kind.isPeople } }
     /// Whether a mask's tone is blended in stops (version 16; Highlights are only ever).
-    var usesVersion16Masks: Bool { masksInUse.contains { blendsInStops($0) && self[$0].usesTone } }
-    /// Whether a region's tone (Exposure, Contrast, Highlights) is blended in stops rather than
+    var usesVersion16Masks: Bool { activeLayers.contains { blendsInStops($0) && $0.adjustments.usesTone } }
+    /// Whether a layer's tone (Exposure, Contrast, Highlights) is blended in stops rather than
     /// in light (`FilmLight.maskedTone`): deep-exposure regions (`MaskRegion.deepExposure`)
     /// unless the edit is from version 15 or earlier; Highlights (new in 16) always.
-    func blendsInStops(_ region: MaskRegion) -> Bool {
-        self[region].usesHighlights || (region.deepExposure && !linearMaskBlend)
+    func blendsInStops(_ layer: MaskLayer) -> Bool {
+        layer.adjustments.usesHighlights || (layer.region.deepExposure && !linearMaskBlend)
     }
     /// Whether a mask uses Highlights (which needs the analysis's base layer).
-    public var usesMaskHighlights: Bool { masksInUse.contains { self[$0].usesHighlights } }
+    public var usesMaskHighlights: Bool { activeLayers.contains { $0.adjustments.usesHighlights } }
     /// Whether a mask uses Dehaze (which needs the analysis's haze map).
-    public var usesMaskDehaze: Bool { masksInUse.contains { self[$0].usesDehaze } }
+    public var usesMaskDehaze: Bool { activeLayers.contains { $0.adjustments.usesDehaze } }
 
     /// Degrees, −45…45; positive turns the picture counter-clockwise.
     public var straighten: Double = 0
@@ -516,7 +483,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
             (temperature, tint, vibrance, saturation) = (o.temperature, o.tint, o.vibrance, o.saturation)
             (mixer, grading) = (o.mixer, o.grading)
         case .masks:
-            for region in MaskRegion.allCases { self[region] = o[region] }
+            layers = o.layers
             (faceSkin, faceEyes, faceTeeth, faceLips, faceHair) = (o.faceSkin, o.faceEyes, o.faceTeeth, o.faceLips, o.faceHair)
         case .detail:
             (texture, clarity, sharpening, noise) = (o.texture, o.clarity, o.sharpening, o.noise)
@@ -556,9 +523,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         case shadowsLocal, highlightsLocal, contrast, unsharpClarity, linearMaskBlend
         case saturation, vibrance, look, lookAmount, grain, grainSize, halation, vignette, straighten, crop, dehaze
         case rotation, mirrored
-        case peopleExposure, peopleContrast, skinHighlights, skinWarmth, skinSaturation, skinHue
-        case sky, mountains, greenery, water, buildings, ground, subject, background
-        case flowers, walls, windows, vehicles, animals
+        case layers
         case noise, faceSkin, faceEyes, faceTeeth, faceLips, faceHair, texture, clarity, sharpening
         case stock, stockAmount
         case mixer, grading
@@ -566,6 +531,17 @@ public struct EditSettings: Codable, Equatable, Sendable {
 
     private enum RemovedKeys: String, CodingKey {
         case stack, faceEnhance, customLook, faceMouth
+        // Version 16 and earlier: each region's adjustments, People's in their own fields.
+        case peopleExposure, peopleContrast, skinHighlights, skinWarmth, skinSaturation, skinHue
+        case sky, mountains, greenery, water, buildings, ground, subject, background
+        case flowers, walls, windows, vehicles, animals
+    }
+
+    /// A layer, or nothing for one this app can't read (a newer app's mask kind): the edit still
+    /// opens, as a newer app's, read-only (`isFromNewerApp`).
+    private struct DecodedLayer: Decodable {
+        let layer: MaskLayer?
+        init(from decoder: Decoder) throws { layer = try? MaskLayer(from: decoder) }
     }
 
     public init(from decoder: Decoder) throws {
@@ -600,17 +576,10 @@ public struct EditSettings: Codable, Equatable, Sendable {
         rotation = ((try c.decodeIfPresent(Int.self, forKey: .rotation) ?? 0) % 4 + 4) % 4
         mirrored = try c.decodeIfPresent(Bool.self, forKey: .mirrored) ?? false
         dehaze = try c.decodeIfPresent(Double.self, forKey: .dehaze) ?? 0
-        peopleExposure = try c.decodeIfPresent(Double.self, forKey: .peopleExposure) ?? 0
-        peopleContrast = try c.decodeIfPresent(Double.self, forKey: .peopleContrast) ?? 0
-        skinHighlights = try c.decodeIfPresent(Double.self, forKey: .skinHighlights) ?? 0
-        skinWarmth = try c.decodeIfPresent(Double.self, forKey: .skinWarmth) ?? 0
-        skinSaturation = try c.decodeIfPresent(Double.self, forKey: .skinSaturation) ?? 0
-        skinHue = try c.decodeIfPresent(Double.self, forKey: .skinHue) ?? 0
-        // Each region's own adjustments (people and skin are the People fields above).
-        for region in MaskRegion.allCases where region != .person && region != .skin {
-            if let key = CodingKeys(stringValue: region.rawValue) {
-                self[region] = try c.decodeIfPresent(MaskAdjustments.self, forKey: key) ?? MaskAdjustments()
-            }
+        if let decoded = try c.decodeIfPresent([DecodedLayer].self, forKey: .layers) {
+            layers = decoded.compactMap(\.layer)
+        } else {
+            layers = try Self.decodeRegions(decoder)
         }
         noise = try c.decodeIfPresent(Noise.self, forKey: .noise)
         faceSkin = try c.decodeIfPresent(Double.self, forKey: .faceSkin) ?? 0
@@ -639,6 +608,22 @@ public struct EditSettings: Codable, Equatable, Sendable {
         if let ref = try removed.decodeIfPresent(CustomLookRef.self, forKey: .customLook) { look = ref }
     }
 
+    /// An edit from version 16 or earlier: its regions' adjustments as layers (`migratedLayers`).
+    private static func decodeRegions(_ decoder: Decoder) throws -> [MaskLayer] {
+        let c = try decoder.container(keyedBy: RemovedKeys.self)
+        func value(_ key: RemovedKeys) throws -> Double { try c.decodeIfPresent(Double.self, forKey: key) ?? 0 }
+        var regions: [MaskRegion: MaskAdjustments] = [:]
+        regions[.person] = MaskAdjustments(exposure: try value(.peopleExposure), contrast: try value(.peopleContrast))
+        regions[.skin] = MaskAdjustments(highlights: try value(.skinHighlights), warmth: try value(.skinWarmth),
+                                         saturation: try value(.skinSaturation), hue: try value(.skinHue))
+        for region in MaskRegion.allCases where region != .person && region != .skin {
+            if let key = RemovedKeys(stringValue: region.rawValue) {
+                regions[region] = try c.decodeIfPresent(MaskAdjustments.self, forKey: key)
+            }
+        }
+        return migratedLayers(regions)
+    }
+
     /// JSON for the Photos adjustment data.
     public func encoded() throws -> Data {
         let encoder = JSONEncoder()
@@ -651,7 +636,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
     var forStorage: EditSettings {
         var s = self
         // The newest feature it uses, else the oldest version this format is still read as.
-        let uses = [(Self.maskHighlightsVersion, usesVersion16Masks), (Self.colorToolsVersion, usesColorTools),
+        let uses = [(Self.layersVersion, !layers.isEmpty), (Self.maskHighlightsVersion, usesVersion16Masks), (Self.colorToolsVersion, usesColorTools),
                     (Self.orientationVersion, rotation != 0 || mirrored)]
         s.version = uses.filter(\.1).map(\.0).max() ?? Self.edgeAwareClarityVersion
         return s

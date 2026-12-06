@@ -52,7 +52,7 @@ final class PhotoMeasurementsTests: XCTestCase {
         let source = try ZoomedRenderTests.fixture()
         let masks = Self.masks(source)
         let (measurements, files) = try XCTUnwrap(PhotoMeasurements.make(masks, of: source, device: "a"))
-        XCTAssertEqual(Set(files.keys), measurements.files)
+        XCTAssertEqual(Set(files.keys), measurements.files())
         XCTAssertTrue(try XCTUnwrap(measurements.masks["subject"]).isEmpty, "an empty mask")
         XCTAssertEqual(files.count, 3, "person, skin, sky")
         XCTAssertTrue(measurements.measured.planes.isEmpty, "planes are files")
@@ -125,7 +125,7 @@ final class PhotoMeasurementsTests: XCTestCase {
 
         // Rendered with the masks as saved, twice over: the same pixels.
         var s = EditSettings.unedited(source)
-        (s.peopleExposure, s.sky.exposure, s.subject.exposure, s.faceEyes, s.faceSkin) = (0.5, -0.5, 0.3, 0.6, 0.5)
+        (s[.person].exposure, s[.sky].exposure, s[.subject].exposure, s.faceEyes, s.faceSkin) = (0.5, -0.5, 0.3, 0.6, 0.5)
         let (again, againFiles) = try XCTUnwrap(PhotoMeasurements.make(restored, of: source, device: "b"))
         let twice = try XCTUnwrap(again.masks(files: { againFiles[$0] }))
         let decoded = try reading.decoded, analysis = try reading.analysis
@@ -165,7 +165,7 @@ final class PhotoMeasurementsTests: XCTestCase {
         // An export on the Mac: the saved masks, no measuring (the original isn't even a RAW).
         let found = await mac.variant(item.mainVariant, of: request.key)
         var variant = try XCTUnwrap(found)
-        variant.settings.peopleExposure = 0.5
+        variant.settings[.person].exposure = 0.5
         XCTAssertTrue(variant.settings.needsMasks)
         let forExport = await mac.masks(for: variant, of: request.key, original: request.original)
         XCTAssertEqual(try XCTUnwrap(forExport?.snapshot(of: source)), expected)
@@ -231,7 +231,7 @@ final class PhotoMeasurementsTests: XCTestCase {
         let request = try keepRequest(1)
         let item = try await phone.keep(request)
         var s = EditSettings.unedited(source)
-        s.peopleExposure = 0.5
+        s[.person].exposure = 0.5
         try await phone.updateVariant(item.mainVariant, of: request.key, settings: s)
         _ = await phone.saveMeasured(Self.masks(source), source: source, of: request.key)
         try await sent(phone)
@@ -256,6 +256,83 @@ final class PhotoMeasurementsTests: XCTestCase {
         try await mac.reconcile()
         let dueOnMac = await mac.previewsDue
         XCTAssertTrue(dueOnMac.contains(ref), "the other device makes it again too")
+    }
+
+    // MARK: Per-mask versions (M3)
+
+    /// The masks again with a different sky (the grid turned over) and people's coverage.
+    static func otherMasks(_ source: EditRenderer.Source) -> EditMasks {
+        var m = masks(source)
+        let grid = EditRenderer.lumaImage((0..<96 * 64).map { 1 - Float($0 / 96) / 63 }, width: 96, height: 64)
+        m = EditMasks(people: m.people.map { PeopleMask(person: $0.person, skin: $0.skin, personCoverage: 0.5, skinCoverage: 0.1,
+                                                         personTones: RegionTones(midtone: 0.3)) },
+                      scene: SceneMask(maps: [.sky: grid], coverage: [.sky: 0.45], confident: [.sky: 0.8],
+                                       tones: [.sky: RegionTones(midtone: 0.7)], inferenceSeconds: 0.1),
+                      sceneError: nil)
+        return m
+    }
+
+    /// Regenerate of one mask: only that group changes and moves a version on; its version
+    /// before is kept, and an edit naming it renders it.
+    func testRegeneratingOneMaskKeepsTheOneBefore() throws {
+        let source = try ZoomedRenderTests.fixture()
+        let (first, firstFiles) = try XCTUnwrap(PhotoMeasurements.make(Self.masks(source), of: source, device: "a"))
+        let (fresh, freshFiles) = try XCTUnwrap(PhotoMeasurements.make(Self.otherMasks(source), of: source, generation: 2, device: "a"))
+        XCTAssertEqual(first.groups, ["people", "subject", "scene.sky"])
+        let next = first.regenerating(["scene.sky"], from: fresh)
+        XCTAssertEqual(next.generation, 2)
+        XCTAssertEqual(next.version(of: "scene.sky"), 2)
+        XCTAssertEqual(next.version(of: "people"), 1)
+        XCTAssertEqual(next.masks["scene.sky"], fresh.masks["scene.sky"])
+        XCTAssertEqual(next.masks["person"], first.masks["person"], "people untouched")
+        XCTAssertEqual(next.measured.people, first.measured.people)
+        XCTAssertEqual(next.measured.scene?.coverage["sky"], 0.45)
+        XCTAssertEqual(next.earlier["scene.sky"]?.version, 1)
+        let coded = try LibraryCoding.decoder().decode(PhotoMeasurements.self, from: LibraryCoding.encoder().encode(next))
+        XCTAssertEqual(coded, next)
+
+        let all = firstFiles.merging(freshFiles) { a, _ in a }
+        func sky(_ m: EditMasks) -> [Float] {
+            EditRenderer.rgbaFloats(m.scene!.maps[.sky]!, bounds: CGRect(x: 0, y: 0, width: 96, height: 64), colorSpace: nil)
+        }
+        let now = try XCTUnwrap(next.masks(files: { all[$0] }))
+        let undone = try XCTUnwrap(next.masks(for: ["scene.sky": 1], files: { all[$0] }))
+        XCTAssertEqual(sky(now), sky(try XCTUnwrap(fresh.masks(files: { all[$0] }))))
+        XCTAssertEqual(sky(undone), sky(try XCTUnwrap(first.masks(files: { all[$0] }))), "the edit's version before")
+        XCTAssertEqual(undone.coverage(.sky), 0.5)
+        XCTAssertEqual(next.masks(for: ["scene.sky": 7], files: { all[$0] }).map(sky), sky(now), "a version not kept: the current")
+        XCTAssertTrue(next.files(for: ["scene.sky": 1]).isSuperset(of: next.files()))
+        XCTAssertEqual(next.allFiles, next.files(for: ["scene.sky": 1]))
+        // Again: the version before is now 2; 1 is gone.
+        let third = next.regenerating(["scene.sky"], from: first)
+        XCTAssertEqual(third.version(of: "scene.sky"), 3)
+        XCTAssertEqual(third.earlier["scene.sky"]?.version, 2)
+    }
+
+    /// An edit kept from before a Regenerate names the versions it was made on; undone, it
+    /// renders them; Regenerate moves every other variant that names one back to the current.
+    func testRegenerateMovesOtherVariantsToTheNewMask() async throws {
+        let source = try ZoomedRenderTests.fixture()
+        let phone = try library("iPhone")
+        let request = try keepRequest(1)
+        let item = try await phone.keep(request)
+        var s = EditSettings.unedited(source)
+        s[.sky].exposure = -0.5
+        _ = await phone.saveMeasured(Self.masks(source), source: source, of: request.key)
+        let pinned = s.pinningMasks(["scene.sky": 1, "people": 1])
+        XCTAssertEqual(pinned.maskVersions, ["scene.sky": 1], "only the layers it has")
+        XCTAssertEqual(pinned.unpinningMasks(["scene.sky"]), s)
+        try await phone.updateVariant(item.mainVariant, of: request.key, settings: pinned)
+        let second = try await phone.duplicateVariant(item.mainVariant, of: request.key)
+        let (_, before) = try await phone.regenerateMasks(of: request.key, groups: ["scene.sky"], source: source,
+                                                          editing: item.mainVariant)
+        XCTAssertEqual(before, ["scene.sky": 1])
+        let saved = await phone.savedMeasurements(of: request.key)
+        XCTAssertEqual(saved?.version(of: "scene.sky"), 2)
+        let moved = await phone.variant(second.id, of: request.key)
+        XCTAssertEqual(moved?.settings.maskVersions, [:], "the other variant is on the new mask")
+        let editing = await phone.variant(item.mainVariant, of: request.key)
+        XCTAssertEqual(editing?.settings.maskVersions, ["scene.sky": 1], "the one being edited is its editor's")
     }
 
     /// Saved masks stay whatever the models, system or reference decode are now: only

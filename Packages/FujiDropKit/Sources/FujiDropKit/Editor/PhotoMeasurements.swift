@@ -27,6 +27,66 @@ public struct PhotoMeasurements: Codable, Sendable, Equatable {
     public var measured: EditMasks.Snapshot
     /// Each mask's file, by kind (as `EditMasks.Snapshot.planes`).
     public var masks: [String: MaskFile]
+    /// Each mask group's version (`MaskRegion.maskGroup`: People, the Subject, a scene group),
+    /// which layers name (`AutoMaskRef`): 1 when first measured (absent), + 1 per Regenerate of it.
+    public var versions: [String: Int] = [:]
+    /// A group's version before its last Regenerate, so undoing it renders as before: one per
+    /// group, until the group is regenerated again.
+    public var earlier: [String: Earlier] = [:]
+
+    /// A group's earlier version: its values (`measured`, that group's only) and mask files.
+    public struct Earlier: Codable, Sendable, Equatable {
+        public var version: Int
+        public var measured: EditMasks.Snapshot
+        public var masks: [String: MaskFile]
+    }
+
+    public init(version: Int = PhotoMeasurements.currentVersion, generation: Int, made: Date, device: String,
+                measured: EditMasks.Snapshot, masks: [String: MaskFile]) {
+        (self.version, self.generation, self.made, self.device, self.measured, self.masks) = (version, generation, made, device, measured, masks)
+    }
+
+    private enum CodingKeys: String, CodingKey { case version, generation, made, device, measured, masks, versions, earlier }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decode(Int.self, forKey: .version)
+        generation = try c.decode(Int.self, forKey: .generation)
+        made = try c.decode(Date.self, forKey: .made)
+        device = try c.decode(String.self, forKey: .device)
+        measured = try c.decode(EditMasks.Snapshot.self, forKey: .measured)
+        masks = try c.decode([String: MaskFile].self, forKey: .masks)
+        // Records from before per-mask versions: every group at 1.
+        versions = try c.decodeIfPresent([String: Int].self, forKey: .versions) ?? [:]
+        earlier = try c.decodeIfPresent([String: Earlier].self, forKey: .earlier) ?? [:]
+    }
+
+    /// The version of a mask group (`MaskRegion.maskGroup`).
+    public func version(of group: String) -> Int { versions[group] ?? 1 }
+
+    /// Every mask group measured.
+    public var groups: Set<String> { measured.groups(kinds: masks.keys) }
+
+    /// Regenerate of `groups` (docs/MASKS-PLAN.md M3; R6): those groups as `fresh` (measured
+    /// now) has them, each a version on and its current version kept as `earlier`; the rest as
+    /// they are. The next generation, made by `fresh`'s device at its time.
+    public func regenerating(_ groups: Set<String>, from fresh: PhotoMeasurements) -> PhotoMeasurements {
+        var out = self
+        (out.generation, out.made, out.device) = (generation + 1, fresh.made, fresh.device)
+        for group in groups {
+            out.earlier[group] = Earlier(version: version(of: group), measured: measured.only(group), masks: masks.inGroup(group))
+            out.measured.take(group, from: fresh.measured)
+            out.masks = out.masks.replacingGroup(group, from: fresh.masks)
+            out.versions[group] = version(of: group) + 1
+        }
+        return out
+    }
+
+    /// The groups whose earlier version `versions` (an edit's, `EditSettings.maskVersions`) asks
+    /// for: the ones it names at a version this record keeps as earlier.
+    func earlierGroups(for versions: [String: Int]) -> [String] {
+        versions.compactMap { group, v in v != version(of: group) && earlier[group]?.version == v ? group : nil }
+    }
 
     /// What the keeper's item holds (`KeeperItem.measurements`): the record's file and what
     /// settles two devices' measurements without reading it.
@@ -58,12 +118,13 @@ public struct PhotoMeasurements: Codable, Sendable, Equatable {
     public var isReadable: Bool { version <= Self.currentVersion }
 
     /// `masks` measured from `source`'s reference decode, as a record and its mask files (PNG,
-    /// by file name, "<hash>.png"). Nil if a mask can't be read.
-    public static func make(_ masks: EditMasks, of source: EditRenderer.Source, generation: Int = 1,
+    /// by file name, "<hash>.png"); only `groups`' masks when given (Regenerate of some). Nil if
+    /// a mask can't be read.
+    public static func make(_ masks: EditMasks, of source: EditRenderer.Source, groups: Set<String>? = nil, generation: Int = 1,
                             device: String, made: Date = Date()) -> (PhotoMeasurements, [String: Data])? {
         guard var snapshot = masks.snapshot(of: source) else { return nil }
         var files: [String: MaskFile] = [:], data: [String: Data] = [:]
-        for (kind, plane) in snapshot.planes {
+        for (kind, plane) in snapshot.planes where groups?.contains(EditMasks.Snapshot.group(ofKind: kind)) ?? true {
             guard let (file, png) = MaskFile.make(plane) else { return nil }
             files[kind] = file
             if let png { data[file.fileName] = png }
@@ -74,14 +135,30 @@ public struct PhotoMeasurements: Codable, Sendable, Equatable {
                                   masks: files), data)
     }
 
-    /// The files the masks need, by name (none for an empty mask).
-    public var files: Set<String> { Set(masks.values.compactMap { $0.isEmpty ? nil : $0.fileName }) }
+    /// The files the masks need, by name (none for an empty mask): the current versions', and the
+    /// earlier versions `versions` asks for (`earlierGroups`).
+    public func files(for versions: [String: Int] = [:]) -> Set<String> {
+        Self.names(masks.values, earlierGroups(for: versions).compactMap { earlier[$0] })
+    }
 
-    /// The masks back, from their files (`file(name)`, PNG). Nil if one is missing or unreadable.
-    public func masks(files file: (String) -> Data?) -> EditMasks? {
+    /// Every file the record names, its earlier versions' too.
+    public var allFiles: Set<String> { Self.names(masks.values, Array(earlier.values)) }
+
+    private static func names(_ current: Dictionary<String, MaskFile>.Values, _ earlier: [Earlier]) -> Set<String> {
+        Set((Array(current) + earlier.flatMap(\.masks.values)).compactMap { $0.isEmpty ? nil : $0.fileName })
+    }
+
+    /// The masks back, from their files (`file(name)`, PNG), each group at the version `versions`
+    /// names when it's one kept (`earlier`), else the current. Nil if one is missing or unreadable.
+    public func masks(for versions: [String: Int] = [:], files file: (String) -> Data?) -> EditMasks? {
         guard isReadable else { return nil }
-        var snapshot = measured
-        for (kind, ref) in masks {
+        var snapshot = measured, files = masks
+        for group in earlierGroups(for: versions) {
+            guard let old = earlier[group] else { continue }
+            snapshot.take(group, from: old.measured)
+            files = files.replacingGroup(group, from: old.masks)
+        }
+        for (kind, ref) in files {
             guard let plane = ref.plane(ref.isEmpty ? nil : file(ref.fileName)) else { return nil }
             snapshot.planes[kind] = plane
         }

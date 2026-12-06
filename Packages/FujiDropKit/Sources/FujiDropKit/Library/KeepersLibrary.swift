@@ -740,23 +740,32 @@ public actor KeepersLibrary {
     }
 
     /// The keeper's saved auto masks (docs/MASKS-PLAN.md M2), from this device's copies of
-    /// their files or else (`fetching`) the store's. Nil when the keeper has none yet, or a file
-    /// isn't to be had.
-    public func savedMasks(of key: String, fetching: Bool = true) async -> (masks: EditMasks, measurements: PhotoMeasurements)? {
-        guard let item = entries[key]?.item, let ref = item.measurements,
-              let record = await measurementFile(ref.file, of: item, fetching: fetching),
-              let measurements = try? decoder.decode(PhotoMeasurements.self, from: record), measurements.isReadable else { return nil }
+    /// their files or else (`fetching`) the store's, each group at the version `versions` names
+    /// (an edit's, `EditSettings.maskVersions`) when the record keeps it, else the current. Nil
+    /// when the keeper has none yet, or a file isn't to be had.
+    public func savedMasks(of key: String, fetching: Bool = true,
+                           versions: [String: Int] = [:]) async -> (masks: EditMasks, measurements: PhotoMeasurements)? {
+        guard let measurements = await savedMeasurements(of: key, fetching: fetching),
+              let item = entries[key]?.item else { return nil }
         var files: [String: Data] = [:]
-        for name in measurements.files {
+        for name in measurements.files(for: versions) {
             guard let data = await measurementFile(name, of: item, fetching: fetching) else { return nil }
             files[name] = data
         }
         // A few small PNGs: milliseconds.
-        guard let masks = measurements.masks(files: { files[$0] }) else {
+        guard let masks = measurements.masks(for: versions, files: { files[$0] }) else {
             Self.log.error("Saved masks of \(key, privacy: .public) didn't read back")
             return nil
         }
         return (masks, measurements)
+    }
+
+    /// The keeper's measurements record, without its masks.
+    public func savedMeasurements(of key: String, fetching: Bool = true) async -> PhotoMeasurements? {
+        guard let item = entries[key]?.item, let ref = item.measurements,
+              let record = await measurementFile(ref.file, of: item, fetching: fetching),
+              let measurements = try? decoder.decode(PhotoMeasurements.self, from: record), measurements.isReadable else { return nil }
+        return measurements
     }
 
     /// The masks to render `variant` with from `original`: none if its recipe doesn't use them
@@ -766,13 +775,13 @@ public actor KeepersLibrary {
     /// at all while an editor holds preview renders (nil then: skip the render).
     public func masks(for variant: Variant, of key: String, original: URL?, background: Bool = false) async -> EditMasks? {
         guard let original, !variant.isUnedited, variant.settings.needsMasks else { return nil }
-        return await masks(of: key, original: original, background: background)
+        return await masks(of: key, original: original, background: background, versions: variant.settings.maskVersions)
     }
 
     /// The keeper's saved masks, else measured from `original` now and saved. The masks returned
     /// are always the saved ones (read back), as every device will render them.
-    public func masks(of key: String, original: URL, background: Bool = false) async -> EditMasks? {
-        if let saved = await savedMasks(of: key) { return saved.masks }
+    public func masks(of key: String, original: URL, background: Bool = false, versions: [String: Int] = [:]) async -> EditMasks? {
+        if let saved = await savedMasks(of: key, versions: versions) { return saved.masks }
         guard entries[key] != nil, !(background && previewRendersHeld) else { return nil }
         let measure = { @Sendable () -> (EditMasks, EditRenderer.Source)? in
             guard let source = try? EditRenderer.Source(url: original), let masks = try? EditMasks.measure(source) else { return nil }
@@ -787,16 +796,18 @@ public actor KeepersLibrary {
     /// measures them. `fetching` false (opening the photo): only this device's copies, so opening
     /// never waits on the network. False when there are none to be had (then `editorMasks`).
     @discardableResult
-    public func useSavedMasks(of key: String, in reading: PhotoReading, fetching: Bool = false) async -> Bool {
-        guard let saved = await savedMasks(of: key, fetching: fetching) else { return false }
+    public func useSavedMasks(of key: String, in reading: PhotoReading, fetching: Bool = false,
+                              versions: [String: Int] = [:]) async -> Bool {
+        guard let saved = await savedMasks(of: key, fetching: fetching, versions: versions) else { return false }
         return reading.use(savedMasks: saved.masks)
     }
 
     /// The masks for an editor's Masks tool and Auto: the keeper's saved ones (fetched from the
     /// store if this device has no copies yet), else measured by `reading` and saved
     /// (`saveMeasured`).
-    public func editorMasks(of key: String, reading: PhotoReading, saving: Bool) async throws -> EditMasks {
-        if let saved = await savedMasks(of: key, fetching: true) {
+    public func editorMasks(of key: String, reading: PhotoReading, saving: Bool,
+                            versions: [String: Int] = [:]) async throws -> EditMasks {
+        if let saved = await savedMasks(of: key, fetching: true, versions: versions) {
             reading.use(savedMasks: saved.masks)
             return saved.masks
         }
@@ -818,29 +829,57 @@ public actor KeepersLibrary {
         return await savedMasks(of: key)?.masks ?? masks
     }
 
-    /// Regenerate (docs/MASKS-PLAN.md, R6): measures the keeper's masks again from `source` and
-    /// saves them as the next generation, for every variant. Returns them, read back. Throws
-    /// `MasksNotSaved` when they were measured but couldn't be saved.
-    public func regenerateMasks(of key: String, source: EditRenderer.Source) async throws -> EditMasks {
+    /// Regenerate (docs/MASKS-PLAN.md M3, R6): measures `groups` of the keeper's masks again
+    /// from `source` (nil: all of them), each a version on, for every variant: layers on the
+    /// current version move with it, and variants that name an earlier version (kept from an
+    /// undo) are moved back to the current, all but `editing`'s (its editor does that, as an
+    /// undo step). The versions before are kept (`PhotoMeasurements.earlier`) for the editor's
+    /// undo. Returns the masks, read back, and the versions before (`EditSettings.pinningMasks`).
+    /// Throws `MasksNotSaved` when they were measured but couldn't be saved, and
+    /// `MasksNotMeasured` when the scene model failed on a scene mask asked for.
+    public func regenerateMasks(of key: String, groups: Set<String>? = nil, source: EditRenderer.Source,
+                                editing: UUID? = nil) async throws -> (masks: EditMasks, before: [String: Int]) {
         guard let item = entries[key]?.item else { throw LibraryError.unknownItem(key) }
         guard !item.isReadOnly else { throw LibraryError.readOnly }
+        async let current = savedMeasurements(of: key)
         let generation = (item.measurements?.generation ?? 0) + 1
         let device = self.device.id.uuidString
+        let wantsScene = groups?.contains { EditMasks.Snapshot.sceneGroup(ofKind: $0) != nil } ?? true
+        let wantsSubject = groups?.contains(EditMasks.Snapshot.subject) ?? true
+        let wantsFaces = groups?.contains(EditMasks.Snapshot.people) ?? true
         let made = try await Background.raw { () -> Result<(EditMasks, (PhotoMeasurements, [String: Data])?), Error> in
             Result {
-                let masks = try EditMasks.measure(source)
-                return (masks, PhotoMeasurements.make(masks, of: source, generation: generation, device: device))
+                let masks = try EditMasks.measure(source, scene: wantsScene, faces: wantsFaces, subject: wantsSubject)
+                return (masks, PhotoMeasurements.make(masks, of: source, groups: groups, generation: generation, device: device))
             }
         }.get()
-        guard let (measurements, files) = made.1,
-              await recordMeasurements(measurements, files: files, of: key, regenerated: true)?.generation == generation,
+        guard let (fresh, files) = made.1 else { throw MasksNotSaved() }
+        if wantsScene, let error = made.0.sceneError { throw MasksNotMeasured(reason: error) }
+        var measurements = fresh, before: [String: Int] = [:]
+        if let current = await current {
+            let regenerated = groups ?? current.groups.union(fresh.groups)
+            measurements = current.regenerating(regenerated, from: fresh)
+            before = Dictionary(uniqueKeysWithValues: regenerated.map { ($0, current.version(of: $0)) })
+        }
+        guard await recordMeasurements(measurements, files: files, of: key, regenerated: true)?.generation == generation,
               let saved = await savedMasks(of: key, fetching: false) else { throw MasksNotSaved() }
-        return saved.masks
+        let moved = groups ?? measurements.groups
+        for variant in variants(of: key) where variant.id != editing && !variant.isReadOnly {
+            let settings = variant.settings.unpinningMasks(moved)
+            if settings != variant.settings { _ = try? await updateVariant(variant.id, of: key, settings: settings, flush: false) }
+        }
+        return (saved.masks, before)
     }
 
     /// Regenerate measured the masks but couldn't save them.
     public struct MasksNotSaved: LocalizedError {
         public var errorDescription: String? { "The new masks couldn't be saved." }
+    }
+
+    /// Regenerate couldn't measure a mask asked for (the scene model failed): nothing changed.
+    public struct MasksNotMeasured: LocalizedError {
+        public var reason: String
+        public var errorDescription: String? { "The masks couldn't be measured again: \(reason)" }
     }
 
     /// Saves measurements of the keeper: the record and its mask files as measurement files
@@ -857,7 +896,7 @@ public actor KeepersLibrary {
         guard let (ref, record) = measurements.stored() else { return nil }
         let folder = measurementFolder(key)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let needed = files.filter { measurements.files.contains($0.key) }
+        let needed = files.filter { measurements.allFiles.contains($0.key) }
         for (name, data) in needed.sorted(by: { $0.key < $1.key }) + [(ref.file, record)] {
             try? data.write(to: folder.appendingPathComponent(name), options: .atomic)
             enqueue(key, .putMeasurementFile(name: name, data: data))

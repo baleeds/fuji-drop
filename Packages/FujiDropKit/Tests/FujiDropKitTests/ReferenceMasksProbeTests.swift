@@ -62,8 +62,10 @@ final class ReferenceMasksProbeTests: XCTestCase {
     static func writeSheet(_ cg: CGImage, masks: EditMasks, to url: URL) throws {
         let picture = CIImage(cgImage: cg)
         var shown = picture
-        for target in [MaskTarget.sky, .subject, .people] {
-            if let tint = target.tint(masks, guide: picture) { shown = tint.composited(over: shown) }
+        var s = EditSettings()
+        for region in [MaskRegion.sky, .subject, .person] { s.addLayer(region) }
+        for item in s.maskItems {
+            if let tint = MaskOverlay(item).tint(masks, guide: picture) { shown = tint.composited(over: shown) }
         }
         if let faces = masks.faces?.overlay(over: picture.extent) { shown = faces.composited(over: shown) }
         let out = try XCTUnwrap(EditRenderer.context.createCGImage(shown.cropped(to: picture.extent), from: picture.extent,

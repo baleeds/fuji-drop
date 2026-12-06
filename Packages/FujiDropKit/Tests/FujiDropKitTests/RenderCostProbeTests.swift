@@ -159,7 +159,7 @@ final class RenderCostProbeTests: XCTestCase {
             }
             report += Self.line("analysis base upsampled", Self.time(rect) { EditRenderer.upsample(p.analysis.base, guide: guide) })
             for region in s.masksInUse {
-                report += Self.line("mask \(region)", Self.time(rect) { EditRenderer.MaskLayers(masks: masks, guide: guide).mask(region) })
+                report += Self.line("mask \(region)", Self.time(rect) { EditRenderer.MaskResolver(masks: masks, guide: guide).mask(region) })
             }
         }
         // Held over the area with the zoomed render's margin: made by the first render.

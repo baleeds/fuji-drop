@@ -55,7 +55,7 @@ public final class PhotoEngine: @unchecked Sendable {
         public var allowDecode: Bool
         public var masks: EditMasks?
         /// Show Mask's tint for this target.
-        public var overlay: MaskTarget?
+        public var overlay: MaskOverlay?
         /// The part of the finished picture on screen (normalized, top-left origin); the scopes
         /// measure only this.
         public var scopeRegion: CGRect
@@ -67,7 +67,7 @@ public final class PhotoEngine: @unchecked Sendable {
         public var interactive: Bool
 
         public init(settings: EditSettings, quality: EditRenderer.Quality = .exact, allowDecode: Bool = true,
-                    masks: EditMasks? = nil, overlay: MaskTarget? = nil, scopeRegion: CGRect = PhotoEngine.wholePicture,
+                    masks: EditMasks? = nil, overlay: MaskOverlay? = nil, scopeRegion: CGRect = PhotoEngine.wholePicture,
                     scopeZoom: Double = 1, scopes: Bool = true, interactive: Bool = true) {
             self.settings = settings
             self.quality = quality
@@ -411,7 +411,7 @@ public final class PhotoEngine: @unchecked Sendable {
         let settings: EditSettings
         /// An interactive picture is never reused as the exact one.
         let quality: EditRenderer.Quality
-        let overlay: MaskTarget?
+        let overlay: MaskOverlay?
         let hasMasks: Bool
     }
     /// The last two pictures, newest first: with and without a mask tint, so Show Mask toggled

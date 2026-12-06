@@ -280,35 +280,35 @@ extension EditRenderer {
         let middleGrey = stock.header.input.middleGrey
         // The analysis' base layer laid over the picture, once: for Highlights and Shadows' local
         // part and the masks' Highlights.
-        let needsBase = localTone || s.masksInUse.contains { s[$0].usesHighlights }
+        let needsBase = localTone || s.usesMaskHighlights
         let base = needsBase ? analysis.map { heldUpsample($0.base, guide: guide, precise: true) } : nil
         if localTone {
             light = FilmLight.shadowsHighlights(light, settings: s, middleGrey: middleGrey, base: base, analysis: analysis)
         }
-        let layers = masks.flatMap { s.usesMasks ? MaskLayers(masks: $0, guide: guide) : nil }
+        let layers = masks.flatMap { s.usesMasks ? MaskResolver(masks: $0, guide: guide) : nil }
         if let layers, let masks {
-            // Each region's own white balance, then its haze removed, then its tone.
-            let balanced = s.masksInUse.filter { s[$0].usesBalance }
-            light = maskAdjust(light, layers: layers, settings: s, regions: balanced) { image, _, a in
+            // Each layer's own white balance, then its haze removed, then its tone.
+            let balanced = s.activeLayers.filter(\.adjustments.usesBalance)
+            light = maskAdjust(light, layers: layers, of: balanced) { image, a in
                 lightBalance(image, adjustments: a, settings: s, asShot: masks.asShot)
             }
             if let analysis {
-                let hazy = s.masksInUse.filter { s[$0].usesDehaze }
-                light = maskAdjust(light, layers: layers, settings: s, regions: hazy) { image, _, a in
+                let hazy = s.activeLayers.filter(\.adjustments.usesDehaze)
+                light = maskAdjust(light, layers: layers, of: hazy) { image, a in
                     dehaze(image, amount: a.dehaze, analysis: analysis)
                 }
             }
-            let tone = s.masksInUse.filter { s[$0].usesTone }
+            let tone = s.activeLayers.filter(\.adjustments.usesTone)
             // Highlights measure each pixel's region from the base layer at this decode's light
             // (without an analysis, each pixel's own luminance).
             let shift = analysis.map { (s.baseExposure + s.exposure) - ($0.decodedWith.baseExposure + $0.decodedWith.exposure) } ?? 0
-            // In render order (`masksInUse`), so a region sees the tone of those before it (the
+            // In render order (`layers`), so a layer sees the tone of those before it (the
             // skin's Highlights measure it after People's or the Subject's Exposure).
-            for region in tone {
-                guard let mask = layers.mask(region) else { continue }
-                let a = s[region], pivot = filmMidtone(masks.tones(region), settings: s)
-                if s.blendsInStops(region) {
-                    light = FilmLight.maskedTone(light, mask: mask, adjustments: a, region: region, pivot: pivot,
+            for layer in tone {
+                guard let mask = layers.mask(layer) else { continue }
+                let a = layer.adjustments, pivot = filmMidtone(masks.tones(layer), settings: s)
+                if s.blendsInStops(layer) {
+                    light = FilmLight.maskedTone(light, mask: mask, adjustments: a, region: layer.region, pivot: pivot,
                                                  base: a.usesHighlights ? base ?? grey(light) : nil, shift: shift,
                                                  stock: stock, exposure: s.baseExposure + s.exposure)
                 } else {
@@ -334,31 +334,31 @@ extension EditRenderer {
         let whole = s.detail
         // A mask's own detail; an edit from version 12 or earlier keeps its masks' Clarity as it
         // made it (below), the rest goes through the bands like any edit's.
-        let own = s.bandDetail
-        let regions = layers == nil ? [] : s.masksInUse.filter { own($0).usesDetail }
-        if whole.usesDetail || !regions.isEmpty,
-           let bands = DetailBands(picture, using: [whole] + regions.map { own($0).addingDetail(whole) }, noiseLimit: noiseLimit) {
+        func own(_ layer: MaskLayer) -> EditSettings.MaskAdjustments { s.bandDetail(layer.adjustments) }
+        let detailed = layers == nil ? [] : s.activeLayers.filter { own($0).usesDetail }
+        if whole.usesDetail || !detailed.isEmpty,
+           let bands = DetailBands(picture, using: [whole] + detailed.map { own($0).addingDetail(whole) }, noiseLimit: noiseLimit) {
             if whole.usesDetail { picture = bands.apply(whole) }
             if let layers {
                 // Skin is left to Face Enhance: a mask's detail stops at it (the subject's Texture
                 // for clothes and hair made faces' pores show; owner, Dec 2). It keeps the whole
                 // frame's.
                 let skin = layers.mask(.skin)
-                for region in regions {
-                    guard let mask = layers.mask(region).map({ layers.minus($0, skin) }) else { continue }
-                    picture = blend(bands.apply(own(region).addingDetail(whole)), over: picture, mask: mask)
+                for layer in detailed {
+                    guard let mask = layers.mask(layer).map({ layers.minus($0, skin) }) else { continue }
+                    picture = blend(bands.apply(own(layer).addingDetail(whole)), over: picture, mask: mask)
                 }
             }
         }
         if let layers {
             if s.unsharpClarity {
-                let legacy = s.masksInUse.filter { s[$0].usesClarity }
-                picture = maskAdjust(picture, layers: layers, settings: s, regions: legacy) { image, _, a in
+                let legacy = s.activeLayers.filter(\.adjustments.usesClarity)
+                picture = maskAdjust(picture, layers: layers, of: legacy) { image, a in
                     clarity(image, amount: a.clarity)
                 }
             }
-            let colour = s.masksInUse.filter { s[$0].usesColour }
-            picture = maskAdjust(picture, layers: layers, settings: s, regions: colour) { image, _, a in
+            let colour = s.activeLayers.filter(\.adjustments.usesColour)
+            picture = maskAdjust(picture, layers: layers, of: colour) { image, a in
                 Self.colour(image, warmth: a.warmth, saturation: a.saturation, hue: a.hue)
             }
         }
@@ -504,14 +504,13 @@ extension EditRenderer {
             .cropped(to: e).settingAlphaOne(in: e)
     }
 
-    /// Each of `regions` (in `MaskRegion` order: scene regions, then people on top) adjusted by
-    /// `adjust` inside its mask.
-    static func maskAdjust(_ image: CIImage, layers: MaskLayers, settings s: EditSettings, regions: [MaskRegion],
-                           adjust: (CIImage, MaskRegion, EditSettings.MaskAdjustments) -> CIImage) -> CIImage {
+    /// Each of `edit` (in the edit's order) adjusted by `adjust` inside its mask.
+    static func maskAdjust(_ image: CIImage, layers: MaskResolver, of edit: [MaskLayer],
+                           adjust: (CIImage, EditSettings.MaskAdjustments) -> CIImage) -> CIImage {
         var out = image
-        for region in regions {
-            guard let mask = layers.mask(region) else { continue }
-            out = blend(adjust(out, region, s[region]), over: out, mask: mask)
+        for layer in edit {
+            guard let mask = layers.mask(layer) else { continue }
+            out = blend(adjust(out, layer.adjustments), over: out, mask: mask)
         }
         return out
     }
@@ -520,7 +519,7 @@ extension EditRenderer {
     /// shared: it's a region itself, and it's taken out of every scene region (Vision's mask is
     /// far finer than the scene model's), so sky edits don't touch someone against the sky. The
     /// background is the subject's inverse.
-    struct MaskLayers {
+    struct MaskResolver {
         let masks: EditMasks
         let guide: CIImage
         let person: CIImage?
@@ -556,6 +555,12 @@ extension EditRenderer {
             }
         }
 
+        /// The one resolver (docs/MASKS-PLAN.md M3): a layer's mask, its auto mask inverted if
+        /// it says so. The editor, Show Mask and export all take a layer's mask from here.
+        func mask(_ layer: MaskLayer) -> CIImage? {
+            mask(layer.region).map { layer.invertsMask ? $0.applyingFilter("CIColorInvert").cropped(to: guide.extent) : $0 }
+        }
+
         /// `mask` less `other` (as it is without one).
         func minus(_ mask: CIImage, _ other: CIImage?) -> CIImage {
             guard let other else { return mask }
@@ -567,12 +572,12 @@ extension EditRenderer {
 
     /// A region's mask at `guide`'s size (for Show Mask). Nil if the region wasn't found.
     public static func maskImage(_ region: MaskRegion, masks: EditMasks, guide: CIImage) -> CIImage? {
-        MaskLayers(masks: masks, guide: guide).mask(region)
+        MaskResolver(masks: masks, guide: guide).mask(region)
     }
 
     /// Several regions' masks, in order, sharing one set of layers. Regions not found are left out.
     public static func maskImages(_ regions: [MaskRegion], masks: EditMasks, guide: CIImage) -> [(MaskRegion, CIImage)] {
-        let layers = MaskLayers(masks: masks, guide: guide)
+        let layers = MaskResolver(masks: masks, guide: guide)
         return regions.compactMap { region in layers.mask(region).map { (region, $0) } }
     }
 
@@ -876,7 +881,12 @@ extension EditRenderer {
             masks = try EditMasks.measure(source, scene: settings.usesScene,
                                           faces: settings.needsFaceParts, subject: settings.usesSubject)
         }
-        return finish(decoded, settings: settings, analysis: analysis, masks: masks, noiseISO: source.noiseISO)
+        // Masks held over this decode as the editor holds them over its own (8 bits each,
+        // `HeldMaps`), so export blends with the editor's very weights (docs/MASKS-PLAN.md M3).
+        let maps = heldMaps ?? (masks != nil && settings.needsMasks ? HeldMaps(rect: decoded.extent) : nil)
+        return $heldMaps.withValue(maps) {
+            finish(decoded, settings: settings, analysis: analysis, masks: masks, noiseISO: source.noiseISO)
+        }
     }
 
     // MARK: Helpers

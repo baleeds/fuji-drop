@@ -63,9 +63,9 @@ final class MeasurementSnapshotTests: XCTestCase {
         XCTAssertEqual(restored.scene?.maps[.sky]?.extent, masks.scene?.maps[.sky]?.extent)
 
         var s = EditSettings()
-        s.sky.exposure = 1
-        s.sky.saturation = 0.5
-        if restored.subject != nil { s.subject.exposure = 0.5 }
+        s[.sky].exposure = 1
+        s[.sky].saturation = 0.5
+        if restored.subject != nil { s[.subject].exposure = 0.5 }
         let picture = CIImage(cgImage: cg)
         let a = EditRenderer.finish(picture, settings: s, masks: masks)
         let b = EditRenderer.finish(picture, settings: s, masks: restored)

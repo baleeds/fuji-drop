@@ -70,11 +70,11 @@ extension AutoAdjust.Result {
             progress?("Bringing back the skin's highlights")
             let plain = AutoTuning.targets.skinCap
             let target = min(t.skinTarget + skinTop + t.skinRaiseShare * max(skinCap - plain, 0), AutoTuning.skinCapMax)
-            let apply = { (e: inout EditSettings, u: Double) in e.skinHighlights = t.skinHighlights * u }
+            let apply = { (e: inout EditSettings, u: Double) in e[.skin].highlights = t.skinHighlights * u }
             if let found = strength(target, Array(scene.faceSkin.joined()), percentile: t.skinTop, apply) {
                 apply(&edit, found.strength * t.skinShare)
                 notes.append(String(format: "skin's top %.0f over %.0f (%.0f, %+.0f the light, cap raised to %.0f by faces): skin highlights %+.0f",
-                                    found.start, target, t.skinTarget, skinTop, skinCap, edit.skinHighlights * 100))
+                                    found.start, target, t.skinTarget, skinTop, skinCap, edit[.skin].highlights * 100))
             }
         }
         if masks.has(.windows), (masks.coverage(.windows) ?? 0) >= t.windowCoverage {
@@ -83,12 +83,12 @@ extension AutoAdjust.Result {
             let view = balancingWindows(pixels, scene: scene, masks: masks, edit: &edit, notes: &notes)
             progress?("Bringing back the view through the windows")
             let apply = { (e: inout EditSettings, u: Double) in
-                (e.windows.exposure, e.windows.highlights) = (t.windowExposure * u, t.windowHighlights * u)
+                (e[.windows].exposure, e[.windows].highlights) = (t.windowExposure * u, t.windowHighlights * u)
             }
             if let found = strength(t.windowTarget, over: t.windowBlown, pixels, percentile: t.windowPercentile, start: view, apply) {
                 apply(&edit, found.strength)
                 notes.append(String(format: "windows blown (%.0f at the %.0fth): exposure %+.2f, highlights %+.0f", found.start,
-                                    t.windowPercentile * 100, edit.windows.exposure, edit.windows.highlights * 100))
+                                    t.windowPercentile * 100, edit[.windows].exposure, edit[.windows].highlights * 100))
             }
         }
         return AutoAdjust.Result(values: self.values, notes: notes, edit: edit, scene: scene, skinCap: skinCap, skinTop: skinTop)

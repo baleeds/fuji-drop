@@ -104,6 +104,7 @@ final class MacEditorModel: ObservableObject {
             if !dragging, replacing == nil { commit() }
             // The scopes' area is a place in the finished picture: re-framed, it's somewhere else.
             if scopeRegion != nil, settings.differs(in: .geometry, from: oldValue) { scopeRegion = nil }
+            if settings.maskVersions != loadedMaskVersions { reloadMasksForVersions() }
             pictureChanged()
             // Mid-drag only marked: the save is scheduled when it ends (`setDragging`).
             if dragging { unsaved = true } else { scheduleAutosave() }
@@ -265,9 +266,12 @@ final class MacEditorModel: ObservableObject {
     }
 
     @Published private(set) var masks = MasksState.unknown
-    @Published var maskTarget = MaskTarget.people {
-        didSet { if maskTarget != oldValue, overlay != nil { overlayChanged() } }
+    /// The Masks tool's selected item (a layer's id; docs/MASKS-PLAN.md M3); nil: the first.
+    @Published var selectedMask: UUID? {
+        didSet { if selectedMask != oldValue, overlay != nil { overlayChanged() } }
     }
+    /// The item the Masks tool is adjusting: the selected one, else the first.
+    var selectedItem: MaskItem? { settings.maskItem(selected: selectedMask) }
     @Published var showMask = false {
         didSet { if showMask != oldValue { overlayChanged() } }
     }
@@ -355,7 +359,7 @@ final class MacEditorModel: ObservableObject {
                 guard generation == self.generation else { return }
                 let (engine, start, notes) = opened
                 // The keeper's saved masks (docs/MASKS-PLAN.md M2): never measured again here.
-                await library.useSavedMasks(of: key, in: engine.reading)
+                await library.useSavedMasks(of: key, in: engine.reading, versions: start.maskVersions)
                 guard generation == self.generation else { return }
                 self.engine = engine
                 engine.heldDecodes = comparing ? 2 : 1
@@ -637,7 +641,7 @@ final class MacEditorModel: ObservableObject {
     func isAdjusted(_ tool: Tool) -> Bool {
         switch tool {
         case .color: return ColorPage.allCases.contains { isAdjusted($0) }
-        case .masks: return MaskTarget.allCases.contains { isAdjusted($0) }
+        case .masks: return settings.maskItems.contains { settings.isAdjusted($0) }
         default: return settings.differs(in: tool.part, from: fresh)
         }
     }
@@ -651,7 +655,7 @@ final class MacEditorModel: ObservableObject {
     /// What the Reset button names: the selected mask, the Color page shown, or the tool.
     var resetName: String {
         switch tool {
-        case .masks: return maskTarget.rawValue
+        case .masks: return selectedItem?.title ?? tool.rawValue
         case .color: return colorPage.rawValue
         default: return tool.rawValue
         }
@@ -684,11 +688,8 @@ final class MacEditorModel: ObservableObject {
         case .color:
             return resetting(colorPage, s)
         case .masks:
-            for region in maskTarget.regions { s[region] = fresh[region] }
-            if maskTarget == .people {
-                (s.faceSkin, s.faceEyes, s.faceTeeth, s.faceLips, s.faceHair) =
-                    (fresh.faceSkin, fresh.faceEyes, fresh.faceTeeth, fresh.faceLips, fresh.faceHair)
-            }
+            // The selected mask's adjustments at none; the layer stays.
+            if let item = selectedItem { s.resetMaskItem(item) }
         default:
             s.copy(tool.part, from: fresh)
         }
@@ -881,13 +882,15 @@ final class MacEditorModel: ObservableObject {
         guard let reading = engine?.reading else { return nil }
         masks = .finding
         let generation = self.generation, key = photo?.key, library = session.library, readOnly = self.readOnly
+        let versions = settings.maskVersions
         let task = Task { () -> EditMasks? in
             // The keeper's saved masks (fetched if this Mac has no copies yet), else measured and
             // saved with it (every variant, device and export then uses them), used as saved.
             let measured: Result<EditMasks, Error>
             if let key, let library {
                 do {
-                    measured = .success(try await library.editorMasks(of: key, reading: reading, saving: !readOnly))
+                    measured = .success(try await library.editorMasks(of: key, reading: reading, saving: !readOnly,
+                                                                      versions: versions))
                 } catch {
                     measured = .failure(error)
                 }
@@ -902,7 +905,7 @@ final class MacEditorModel: ObservableObject {
                 return nil
             case .success(let result):
                 masks = .found(result)
-                if !availableTargets.contains(maskTarget), let first = availableTargets.first { maskTarget = first }
+                loadedMaskVersions = versions
                 pictureChanged()
                 return result
             }
@@ -911,27 +914,62 @@ final class MacEditorModel: ObservableObject {
         return task
     }
 
-    private var overlay: MaskTarget? { showMask && tool == .masks ? maskTarget : nil }
+    /// The mask versions the masks in hand are for (`EditSettings.maskVersions`).
+    private var loadedMaskVersions: [String: Int] = [:]
+
+    /// The edit names other mask versions than the masks in hand (an undo back to before a
+    /// Regenerate, or a redo): the keeper's masks at those versions.
+    private func reloadMasksForVersions() {
+        let versions = settings.maskVersions
+        loadedMaskVersions = versions
+        guard masks.masks != nil, let key = photo?.key, let library = session.library else { return }
+        let generation = self.generation
+        Task {
+            guard let saved = await library.savedMasks(of: key, versions: versions),
+                  generation == self.generation, settings.maskVersions == versions else { return }
+            masksTask = Task { saved.masks }
+            masks = .found(saved.masks)
+            pictureChanged()
+        }
+    }
+
+    private var overlay: MaskOverlay? {
+        guard showMask, tool == .masks, let item = selectedItem else { return nil }
+        return MaskOverlay(item)
+    }
 
     private func overlayChanged() {
         requestRender()
         if overlay == nil, picture.detail == nil { scheduleDetail() }
     }
 
-    var hasFaces: Bool { !(masks.masks?.faces?.faces.isEmpty ?? true) }
+    var hasFaces: Bool { masks.masks?.hasFaces ?? false }
 
-    func isAvailable(_ target: MaskTarget) -> Bool {
-        if target == .people, hasFaces { return true }
-        return target.regions.contains { masks.masks?.has($0) ?? false }
+    /// Whether the item's mask (for People, or a face) was found in this photo.
+    func isAvailable(_ item: MaskItem) -> Bool { masks.masks?.has(item) ?? false }
+
+    /// What the Masks list's + offers: the masks found in this photo. None until they're found.
+    var addableRegions: [MaskRegion] { masks.masks?.addableRegions ?? [] }
+
+    /// The Masks list's +: a new layer on the region's mask (People: the one there is), selected.
+    func addMask(_ region: MaskRegion) { selectedMask = settings.addMaskItem(region) }
+
+    func invertMask(_ item: MaskItem) { settings.toggleInverted(id: item.id) }
+
+    func duplicateMask(_ item: MaskItem) {
+        if let id = settings.duplicateLayer(id: item.id) { selectedMask = id }
     }
 
-    func isAdjusted(_ target: MaskTarget) -> Bool {
-        target.regions.contains { !settings[$0].isIdentity } || (target == .people && settings.usesFaces)
+    func renameMask(_ item: MaskItem, to name: String) { settings.renameLayer(id: item.id, to: name) }
+
+    func deleteMask(_ item: MaskItem) {
+        settings.removeMaskItem(item)
+        selectedMask = nil
     }
 
-    var availableTargets: [MaskTarget] {
-        guard masks.masks != nil else { return [] }
-        return MaskTarget.allCases.filter { isAvailable($0) || isAdjusted($0) }
+    /// The list's drag to reorder: the order masks render in.
+    func moveMasks(fromOffsets source: IndexSet, toOffset destination: Int) {
+        settings.moveMaskItems(fromOffsets: source, toOffset: destination)
     }
 
     // MARK: Preview size and zoom
@@ -1224,8 +1262,9 @@ final class MacEditorModel: ObservableObject {
     /// Once the photo open has rendered: the photos either side are made ready, giving way to the
     /// editor's renders. Their originals download together; then each is decoded and rendered,
     /// and its masks, faces and Auto's scene measured, one at a time, the next photo first.
-    /// Regenerate Masks (docs/MASKS-PLAN.md, R6): the keeper's auto masks measured again and
-    /// saved for every variant.
+    /// Regenerate Masks (docs/MASKS-PLAN.md M3, R6): the keeper's auto masks measured again and
+    /// saved for every variant; `item`'s only (People: the person, skin and faces), or all. Undo
+    /// goes back to the masks before.
     var canRegenerateMasks: Bool {
         guard photo != nil, !readOnly, source != nil, !regeneratingMasks else { return false }
         if case .finding = masks { return false }
@@ -1234,8 +1273,9 @@ final class MacEditorModel: ObservableObject {
 
     @Published private(set) var regeneratingMasks = false
 
-    func regenerateMasks() {
-        guard canRegenerateMasks, let key = photo?.key, let library = session.library, let source else { return }
+    func regenerateMasks(_ item: MaskItem? = nil) {
+        guard canRegenerateMasks, let photo, let library = session.library, let source else { return }
+        let key = photo.key, groups = item.map { Set([$0.group]) }
         regeneratingMasks = true
         let previous = masks, previousTask = masksTask
         masks = .finding
@@ -1243,11 +1283,21 @@ final class MacEditorModel: ObservableObject {
         Task { () -> EditMasks? in
             defer { regeneratingMasks = false }
             do {
-                let result = try await library.regenerateMasks(of: key, source: source)
+                let (result, before) = try await library.regenerateMasks(of: key, groups: groups, source: source,
+                                                                         editing: photo.id)
                 guard generation == self.generation else { return nil }
                 masksTask = Task { result }
                 masks = .found(result)
-                if !availableTargets.contains(maskTarget), let first = availableTargets.first { maskTarget = first }
+                // The edits undo and redo go back to keep the masks they were made on; this one
+                // moves on, as an undo step.
+                func pin(_ s: Snapshot) -> Snapshot { Snapshot(settings: s.settings.pinningMasks(before), auto: s.auto?.pinningMasks(before)) }
+                undoStack = undoStack.map(pin)
+                redoStack = redoStack.map(pin)
+                commit()
+                committed = pin(committed)
+                let moved = settings.unpinningMasks(Set(before.keys))
+                loadedMaskVersions = moved.maskVersions
+                settings = moved
                 pictureChanged()
                 return result
             } catch {
@@ -1282,7 +1332,7 @@ final class MacEditorModel: ObservableObject {
                     return (engine, start)
                 }) else { continue }
                 // Saved masks instead of measuring them.
-                await library.useSavedMasks(of: key, in: engine.reading)
+                await library.useSavedMasks(of: key, in: engine.reading, versions: start.maskVersions)
                 await Background.prime {
                     engine.preload(settings: start, prime: [.analysis, .faces, .people, .subject, .scene, .masks, .autoScene])
                 }

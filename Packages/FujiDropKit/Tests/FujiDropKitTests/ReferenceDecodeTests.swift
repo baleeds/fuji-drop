@@ -41,7 +41,7 @@ final class ReferenceDecodeTests: XCTestCase {
         for change in [{ (s: inout EditSettings) in s.baseExposure += 1 }, { $0.exposure = 0.7 }, { $0.temperature = 3500 },
                        { $0.noise = .init(luminance: 0.9, color: 0.2, sharpness: 0.1) }] {
             var s = EditSettings.unedited(source)
-            s.peopleExposure = 1
+            s[.person].exposure = 1
             change(&s)
             let withGiven = try EditRenderer.render(source, settings: s, scale: 0.5, masks: given)
             let measured = try EditRenderer.render(source, settings: s, scale: 0.5)
