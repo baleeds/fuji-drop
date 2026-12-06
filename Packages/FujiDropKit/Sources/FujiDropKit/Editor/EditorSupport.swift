@@ -130,6 +130,13 @@ extension EditRenderer {
         let data = values.withUnsafeBufferPointer { Data(buffer: $0) }
         return CIImage(bitmapData: data, bytesPerRow: w * 4, size: CGSize(width: w, height: h), format: .Lf, colorSpace: nil)
     }
+
+    /// A mask (0…1 per pixel, rows top first) as an 8-bit one-channel image: what masks are kept
+    /// as (`docs/MASKS-PLAN.md`), a quarter of `lumaImage`'s memory; a level is 1/255 of a blend.
+    static func maskImage(_ values: [Float], width w: Int, height h: Int) -> CIImage {
+        let bytes = values.map { UInt8((min(max($0, 0), 1) * 255).rounded()) }
+        return CIImage(bitmapData: Data(bytes), bytesPerRow: w, size: CGSize(width: w, height: h), format: .L8, colorSpace: nil)
+    }
 }
 
 /// A mask region's mid-tone in `EditMasks`' fixed decode (Apple's render), the pivot for its

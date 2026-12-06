@@ -105,7 +105,7 @@ final class AutoSheetTests: XCTestCase {
                     analysis = a
                 }
                 if masks == nil, s.needsMasks {
-                    masks = try EditMasks.measure(source, baseExposure: s.baseExposure, scene: s.usesScene,
+                    masks = try EditMasks.measure(source, scene: s.usesScene,
                                                   faces: s.needsFaceParts, subject: s.usesSubject)
                 }
                 let image = try EditRenderer.render(source, settings: s, scale: scale, analysis: analysis, masks: masks)
@@ -118,7 +118,7 @@ final class AutoSheetTests: XCTestCase {
             let opened = EditSettings.unedited(source)
             let start = Date()
             // Auto with its regions (A5), from the masks the editor would find.
-            let all = try EditMasks.measure(source, baseExposure: opened.baseExposure)
+            let all = try EditMasks.measure(source)
             masks = all
             let auto = try AutoAdjust.solve(source, settings: opened).withRegions(all)
             let seconds = Date().timeIntervalSince(start)

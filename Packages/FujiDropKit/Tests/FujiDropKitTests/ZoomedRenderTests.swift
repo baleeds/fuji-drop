@@ -114,7 +114,7 @@ final class ZoomedRenderTests: XCTestCase {
     static func masks(_ person: CIImage) -> EditMasks {
         var m = EditMasks(people: PeopleMask(person: person, skin: map { x, y in x > 40 && y < 20 }, personCoverage: 0.4,
                                              skinCoverage: 0.1, personTones: .empty),
-                          scene: nil, sceneError: nil, baseExposure: 0)
+                          scene: nil, sceneError: nil)
         m.subject = SubjectMask(subject: map { x, y in (15..<45).contains(x) && (8..<32).contains(y) }, coverage: 0.4,
                                 subjectTones: .empty, backgroundTones: .empty)
         return m

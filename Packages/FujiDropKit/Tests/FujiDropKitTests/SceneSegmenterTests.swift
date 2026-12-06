@@ -104,7 +104,7 @@ final class MaskRegionTests: XCTestCase {
     }
 
     private func masks(_ image: CGImage) throws -> EditMasks {
-        EditMasks(people: try PeopleMask.measure(image), scene: try SceneMask.measure(image), sceneError: nil, baseExposure: 0)
+        EditMasks(people: try PeopleMask.measure(image), scene: try SceneMask.measure(image), sceneError: nil)
     }
 
     func testMeasuresSkyAndItsMidtone() throws {
@@ -232,7 +232,7 @@ final class MaskRegionTests: XCTestCase {
         let values = (0..<(w * h)).map { Float($0 % w < w / 4 ? 1 : 0) }
         let subject = SubjectMask(subject: EditRenderer.lumaImage(values, width: w, height: h), coverage: 0.25,
                                   subjectTones: .empty, backgroundTones: .empty)
-        var m = EditMasks(people: nil, scene: nil, sceneError: nil, baseExposure: 0)
+        var m = EditMasks(people: nil, scene: nil, sceneError: nil)
         XCTAssertFalse(m.has(.subject) || m.has(.background))
         m.subject = subject
         XCTAssertTrue(m.has(.subject) && m.has(.background))

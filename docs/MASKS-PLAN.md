@@ -11,7 +11,8 @@ Read `docs/AUTO-PLAN.md` (Auto writes mask values) and `docs/KEEPERS-LIBRARY-PLA
 ## Status
 
 P0 done Dec 6: baseline timings on the Mac and the phone ("Baseline (P0)", under Rendering
-performance). Nothing else built.
+performance). M1 done Dec 6: the reference decode, masks keyed on it, 8-bit masks, sizes
+measured ("M1 results", under Storage and sync). Nothing persisted yet (M2).
 
 ## Why
 
@@ -265,16 +266,50 @@ phone: within the run-to-run spread of the whole-frame finish (phone runs, in or
   `mask/<hash>` files. `LibraryStore` gets `putMask` and `readMask` like `putVariantPreview`.
   Masks are written once and removed with the keeper, or when Regenerate has replaced that
   version and no undo step uses it (R6).
-- Size estimate (not measured): an 8-bit 1500 × 1000 map is 1.5 MB raw. Cropped and
-  compressed, these maps are mostly flat, so I expect about 50–200 KB each, and a few hundred
-  KB per photo with people, a subject and some face parts. Measure this in M1.
+- Sizes: measured in M1 (below): a median of 198 KB per photo as PNG, 151 KB as HEIF.
 - Baked masks: one file per refined or drawn layer per variant, same format and size range.
   A refinement change writes a new one (the old one goes when no variant or undo step uses
   it); dragging writes nothing until the drag ends.
 - Gradients are parameters in `EditSettings` (bytes); brush strokes are baked into pixels.
-- In memory, keep masks as 8-bit too. Today person and subject are float maps (`.Lf`, 6 MB
-  each at 1500 × 1000). Check in M1 that 8 bits makes no visible difference as blend weights,
-  using the save-matches-preview tests.
+- In memory, masks are 8-bit too (M1): person, skin, head skin and subject are `.L8`
+  (`EditRenderer.maskImage`), as face parts already were; scene maps stay float at their grid.
+
+### M1 results (Dec 6)
+
+- **The reference decode** (`ReferenceDecode`): version 1, the photo's base exposure and tuned
+  noise reduction, Neutral, as shot, 1500 px; `ReferenceDecode.Key` names it. `PhotoReading`
+  measures the models' pieces (picture, faces, people, subject, scene, classes, masks) from it
+  whatever its own settings: a reading for an edit that decodes otherwise (an old edit's base
+  exposure, the edit's noise reduction) holds a second reading at the reference settings for
+  those. `EditMasks` carries the key instead of the edit's base exposure; `EditMasks.measure`
+  takes no exposure; `EditRenderer.render` keeps given masks whatever the edit (it measured
+  again when the base exposure differed); the masks' snapshot is keyed on the photo's reference
+  decode. `ReferenceDecodeTests`: the models' picture is byte-identical for edits with another
+  base exposure or noise reduction, and given masks are kept with another base exposure,
+  Exposure, white balance or noise reduction.
+- **8-bit masks** (`MaskDepthProbeTests`): the same Auto edit (regions and Face Enhance)
+  rendered at 1500 px with 8-bit masks and, on main, with float ones. Values differing: DSCF0765
+  0.48 %, DSCF3478 0.25 %, DSCF0934 0.02 %; none by more than 1 level of 255. Full kit suite: 510
+  tests, 0 failures (53 skipped: samples).
+- **Sizes** (`MaskSizeProbeTests`, all 41 samples): each mask 8-bit, cropped to what's over 0
+  plus 8 px, PNG and HEIF (quality 1; HEIC won't take one channel, so from an RGB copy). HEIF
+  read back differed from the crop by 0 levels on every mask.
+
+  | Per photo | PNG | HEIF |
+  | --- | --- | --- |
+  | Median | 198 KB | 151 KB |
+  | Largest (DSCF0575) | 853 KB | 659 KB |
+  | Without people (11 masks: scene grids, subject) | 7–16 KB | 9–16 KB |
+
+  | Per mask, median (largest) | Cropped raw | PNG | HEIF |
+  | --- | --- | --- | --- |
+  | Person (28) | 1153 KB | 65 (255) KB | 42 (195) KB |
+  | Skin (28) | 631 KB | 82 (312) KB | 65 (290) KB |
+  | Subject (31) | 688 KB | 37 (93) KB | 25 (65) KB |
+  | Face part, each (181) | 57 KB | 1 (171) KB | 1 (123) KB |
+  | Scene map at its grid (380) | 6 KB | under 1 (4) KB | 1 (5) KB |
+
+  Face parts were measured flattened at the picture's size, not as the plan's 512 px crops.
 
 ## Attributes (metadata)
 

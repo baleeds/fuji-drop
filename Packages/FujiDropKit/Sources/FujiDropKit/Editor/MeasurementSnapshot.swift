@@ -122,8 +122,9 @@ extension EditAnalysis {
 extension EditMasks {
     /// The masks, faces and the scene as plain data, the masks 8-bit.
     public struct Snapshot: Codable, Sendable {
+        /// The models and system, and the reference decode's settings (`ReferenceDecode`).
         public var key: MeasurementKey
-        public var baseExposure: Double
+        public var reference: ReferenceDecode.Key
         public var people: People?
         public var scene: Scene?
         public var sceneError: String?
@@ -173,10 +174,11 @@ extension EditMasks {
         }
     }
 
-    /// The masks as plain data, measured from the fixed decode at `settings`' base exposure
-    /// (`PhotoReading.settings`). Nil if a mask can't be read back.
-    public func snapshot(decodedWith settings: EditSettings) -> Snapshot? {
-        var out = Snapshot(key: MeasurementKey(decodedWith: settings), baseExposure: baseExposure, sceneError: sceneError)
+    /// The masks as plain data, measured from `source`'s reference decode (`ReferenceDecode`).
+    /// Nil if a mask can't be read back.
+    public func snapshot(of source: EditRenderer.Source) -> Snapshot? {
+        var out = Snapshot(key: MeasurementKey(decodedWith: ReferenceDecode.settings(for: source)),
+                           reference: reference ?? ReferenceDecode.key(for: source), sceneError: sceneError)
         out.classes = Dictionary(uniqueKeysWithValues: classes.map { ($0.key.rawValue, $0.value) })
         out.asShot = [asShot.kelvin, asShot.tint]
         if let people {
@@ -215,10 +217,11 @@ extension EditMasks {
         return out
     }
 
-    /// Saved masks, if still good (`MeasurementKey.matches` the fixed decode they came from:
-    /// `PhotoReading(source, baseExposure:).settings`).
-    public init?(_ snapshot: Snapshot, decodedWith settings: EditSettings) {
-        guard snapshot.key.matches(settings), snapshot.baseExposure == settings.baseExposure else { return nil }
+    /// Saved masks of `source`, if still good: measured from its reference decode as it is now,
+    /// with these models on this system (`MeasurementKey`).
+    public init?(_ snapshot: Snapshot, of source: EditRenderer.Source) {
+        guard snapshot.key.matches(ReferenceDecode.settings(for: source)), snapshot.reference == ReferenceDecode.key(for: source)
+        else { return nil }
         let people = snapshot.people.map {
             PeopleMask(person: $0.person.image, skin: $0.skin.image, personCoverage: $0.personCoverage,
                        skinCoverage: $0.skinCoverage, personTones: RegionTones(midtone: $0.personMidtone))
@@ -231,7 +234,7 @@ extension EditMasks {
                              confident: groups(s.confident), tones: groups(s.midtones).mapValues { RegionTones(midtone: $0) },
                              inferenceSeconds: s.inferenceSeconds)
         }
-        self.init(people: people, scene: scene, sceneError: snapshot.sceneError, baseExposure: snapshot.baseExposure)
+        self.init(people: people, scene: scene, sceneError: snapshot.sceneError, reference: snapshot.reference)
         subject = snapshot.subject.map {
             SubjectMask(subject: $0.subject.image, coverage: $0.coverage, subjectTones: RegionTones(midtone: $0.subjectMidtone),
                         backgroundTones: RegionTones(midtone: $0.backgroundMidtone))

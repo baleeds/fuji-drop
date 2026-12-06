@@ -23,7 +23,7 @@ final class SkyEdgeProbeTests: XCTestCase {
 
         let source = try EditRenderer.Source(url: url)
         let start = EditSettings.unedited(source)
-        var masks = try EditMasks.measure(source, baseExposure: start.baseExposure)
+        var masks = try EditMasks.measure(source)
         let auto = try AutoAdjust.solve(source, settings: start).withRegions(masks).settings
         // `FUJIDROP_SKY_OFF`: the Sky mask as fitted, without `SkyRange` (which runs only with
         // the classes); Auto has already read them.

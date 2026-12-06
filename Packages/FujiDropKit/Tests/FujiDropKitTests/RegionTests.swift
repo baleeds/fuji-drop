@@ -157,7 +157,7 @@ final class RegionTests: XCTestCase {
         let rows: [[String: Any]] = try AutoReference.eachPhoto(urls) { url in
             let owner = AutoReference.edit(for: url)!
             let source = try EditRenderer.Source(url: url)
-            let masks = try EditMasks.measure(source, baseExposure: owner.baseExposure)
+            let masks = try EditMasks.measure(source)
             var found: [String: Double] = [:]
             for region in MaskRegion.allCases where masks.has(region) {
                 found[region.rawValue] = masks.coverage(region) ?? 0

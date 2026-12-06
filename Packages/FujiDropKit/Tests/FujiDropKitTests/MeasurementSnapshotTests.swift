@@ -5,7 +5,8 @@ import XCTest
 @testable import FujiDropKit
 
 /// Measurements as plain data (`MeasurementSnapshot.swift`): what a disk cache would keep comes
-/// back rendering the same, and only for the decode, system and models it was measured with.
+/// back rendering the same, and only for the decode, system and models it was measured with
+/// (masks: the photo's reference decode, whatever the edit).
 final class MeasurementSnapshotTests: XCTestCase {
     private func roundTrip<T: Codable>(_ value: T) throws -> T {
         try PropertyListDecoder().decode(T.self, from: PropertyListEncoder().encode(value))
@@ -47,13 +48,14 @@ final class MeasurementSnapshotTests: XCTestCase {
         let url = try XCTUnwrap(Bundle.module.url(forResource: "scene-landscape", withExtension: "jpg", subdirectory: "Fixtures"))
         let jpeg = try XCTUnwrap(CIImage(contentsOf: url))
         let cg = try XCTUnwrap(EditRenderer.context.createCGImage(jpeg, from: jpeg.extent, format: .RGBA8, colorSpace: SRGB.space))
-        var masks = EditMasks(people: nil, scene: try SceneMask.measure(cg), sceneError: nil, baseExposure: 0)
+        var masks = EditMasks(people: nil, scene: try SceneMask.measure(cg), sceneError: nil)
         masks.subject = try SubjectMask.measure(cg)
         masks.classes = [.sun: 0.8, .snow: 0.7]
-        let decodedWith = EditSettings()
+        let source = try ZoomedRenderTests.fixture(width: 1800, height: 1200)
 
-        let snapshot = try roundTrip(try XCTUnwrap(masks.snapshot(decodedWith: decodedWith)))
-        let restored = try XCTUnwrap(EditMasks(snapshot, decodedWith: decodedWith))
+        let snapshot = try roundTrip(try XCTUnwrap(masks.snapshot(of: source)))
+        let restored = try XCTUnwrap(EditMasks(snapshot, of: source))
+        XCTAssertEqual(restored.reference, ReferenceDecode.key(for: source))
         XCTAssertTrue(restored.has(.sky))
         XCTAssertEqual(restored.coverage(.sky), masks.coverage(.sky))
         XCTAssertEqual(restored.midtone(.sky), masks.midtone(.sky))
@@ -70,9 +72,12 @@ final class MeasurementSnapshotTests: XCTestCase {
         let b = EditRenderer.finish(picture, settings: s, masks: restored)
         XCTAssertLessThanOrEqual(try maxLevels(a, b), 2)
 
-        var moved = decodedWith
-        moved.baseExposure = 1
-        XCTAssertNil(EditMasks(snapshot, decodedWith: moved), "masks of another fixed decode")
+        var older = snapshot
+        older.reference.version -= 1
+        XCTAssertNil(EditMasks(older, of: source), "masks of another reference decode")
+        var elsewhere = snapshot
+        elsewhere.key.system = "Version 1.0"
+        XCTAssertNil(EditMasks(elsewhere, of: source), "masks from another system")
     }
 
     func testAutoSolveAndClassesComeBack() throws {

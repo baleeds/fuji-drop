@@ -17,7 +17,7 @@ final class HighlightRecoveryProbeTests: XCTestCase {
             let source = try EditRenderer.Source(url: url)
             let name = url.deletingPathExtension().lastPathComponent
             let opened = EditSettings.unedited(source)
-            let masks = try EditMasks.measure(source, baseExposure: opened.baseExposure)
+            let masks = try EditMasks.measure(source)
             let auto = try AutoAdjust.solve(source, settings: opened).withRegions(masks)
             let s = auto.settings
             let scale = source.scale(forLongEdge: Self.longEdge)

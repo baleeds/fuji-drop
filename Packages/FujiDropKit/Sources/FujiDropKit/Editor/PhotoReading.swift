@@ -8,7 +8,10 @@ import Foundation
 ///
 /// Everything is read from one decode at fixed settings (`settings`: Neutral, as shot, the base
 /// exposure and noise reduction), at `EditAnalysis.decodeLongEdge`, so it doesn't move while
-/// sliders are dragged. Each piece is measured on first request, on the caller's thread; a
+/// sliders are dragged. What the models see (the picture, faces, people, subject, scene, classes,
+/// masks) comes from the photo's reference decode (`ReferenceDecode`) whatever the edit: when
+/// `settings` decode otherwise (an old edit's base exposure, the edit's own noise reduction), a
+/// second reading at the reference settings measures those. Each piece is measured on first request, on the caller's thread; a
 /// second caller waits for the first rather than measure again. `prime` measures pieces ahead of
 /// need, side by side.
 public final class PhotoReading: @unchecked Sendable {
@@ -21,6 +24,11 @@ public final class PhotoReading: @unchecked Sendable {
     /// What's decoded: `EditSettings()` with the base exposure and noise reduction.
     public let settings: EditSettings
 
+    /// The reference decode the models' pieces are measured from (`ReferenceDecode`).
+    public let reference: ReferenceDecode.Key
+    /// At the reference settings, when `settings` decode otherwise: the models' pieces come from it.
+    private let referenceReading: PhotoReading?
+
     /// `noise`: the photo's tuned noise reduction unless given (`EditSettings.Noise?`).
     public init(_ source: EditRenderer.Source, baseExposure: Double, noise: EditSettings.Noise?? = nil) {
         self.source = source
@@ -28,6 +36,16 @@ public final class PhotoReading: @unchecked Sendable {
         s.baseExposure = baseExposure
         s.noise = noise ?? source.tunedNoise
         settings = s
+        reference = ReferenceDecode.key(for: source)
+        let referenceSettings = ReferenceDecode.settings(for: source)
+        referenceReading = s.sameDecode(as: referenceSettings)
+            ? nil : PhotoReading(source, baseExposure: referenceSettings.baseExposure, noise: .some(referenceSettings.noise))
+    }
+
+    /// A reading at the photo's reference decode, whose pieces don't depend on any edit.
+    public convenience init(reference source: EditRenderer.Source) {
+        let s = ReferenceDecode.settings(for: source)
+        self.init(source, baseExposure: s.baseExposure, noise: .some(s.noise))
     }
 
     // MARK: Pieces
@@ -46,14 +64,17 @@ public final class PhotoReading: @unchecked Sendable {
         get throws { try _trial.get { [self] in AutoAdjust.Scene.trialDecode(try decoded) } }
     }
 
-    /// The decode as an 8-bit sRGB picture, for Vision and the models.
+    /// The reference decode as an 8-bit sRGB picture, for Vision and the models.
     public var picture: CGImage {
-        get throws { try _picture.get { [self] in
-            let d = try decoded
-            guard let cg = EditRenderer.context.createCGImage(d, from: d.extent, format: .RGBA8, colorSpace: SRGB.space)
-            else { throw EditRenderer.RenderError.cannotDecode(source.url.lastPathComponent) }
-            return cg
-        } }
+        get throws {
+            if let referenceReading { return try referenceReading.picture }
+            return try _picture.get { [self] in
+                let d = try decoded
+                guard let cg = EditRenderer.context.createCGImage(d, from: d.extent, format: .RGBA8, colorSpace: SRGB.space)
+                else { throw EditRenderer.RenderError.cannotDecode(source.url.lastPathComponent) }
+                return cg
+            }
+        }
     }
 
     public var analysis: EditAnalysis {
@@ -63,17 +84,18 @@ public final class PhotoReading: @unchecked Sendable {
     }
 
     /// Each face's parts, skin on the face only (what Auto was fitted on); nil without faces.
-    public var faces: FaceParts? { _faces.get { timed(.faces) { [self] in (try? picture).flatMap { try? FaceParts.measure($0) } } } }
+    public var faces: FaceParts? { if let r = referenceReading { return r.faces }; return _faces.get { timed(.faces) { [self] in (try? picture).flatMap { try? FaceParts.measure($0) } } } }
 
     /// Vision's people (skin not yet refined with the faces); nil without people.
-    public var people: PeopleMask? { _people.get { timed(.people) { [self] in (try? picture).flatMap { try? PeopleMask.measure($0) } } } }
+    public var people: PeopleMask? { if let r = referenceReading { return r.people }; return _people.get { timed(.people) { [self] in (try? picture).flatMap { try? PeopleMask.measure($0) } } } }
 
     /// Vision's foreground subject; nil without one.
-    public var subject: SubjectMask? { _subject.get { timed(.subject) { [self] in (try? picture).flatMap { try? SubjectMask.measure($0) } } } }
+    public var subject: SubjectMask? { if let r = referenceReading { return r.subject }; return _subject.get { timed(.subject) { [self] in (try? picture).flatMap { try? SubjectMask.measure($0) } } } }
 
     /// The scene model's regions, or why there are none.
     public var scene: (mask: SceneMask?, error: String?) {
-        _scene.get { timed(.scene) { [self] in
+        if let r = referenceReading { return r.scene }
+        return _scene.get { timed(.scene) { [self] in
             guard let cg = try? picture else { return (nil, "The photo didn't decode") }
             // The model sees the RAW as a finished photo; tones come from the fixed decode.
             let t0 = Date()
@@ -93,7 +115,8 @@ public final class PhotoReading: @unchecked Sendable {
     /// by confidence; empty without the models. Read from the photo as it opens (the decode at
     /// Auto's trial size, as shot, nothing applied: what the light classifier was tested on).
     public var classes: [AutoAdjust.SceneClass: Double] {
-        _classes.get { timed(.classes) { [self] in
+        if let r = referenceReading { return r.classes }
+        return _classes.get { timed(.classes) { [self] in
             guard let small = try? trial, let analysis = try? analysis else { return [:] }
             var plain = AutoAdjust.Values()
             (plain.temperature, plain.tint) = (settings.temperature, settings.tint)
@@ -106,11 +129,14 @@ public final class PhotoReading: @unchecked Sendable {
     /// The Masks tool's masks: people with skin exact on faces, the face parts' skin widened to
     /// heads and necks, the subject, the scene and the classes.
     public var masks: EditMasks {
-        get throws { try _masks.get { try timed(.masks) { [self] in
-            let cg = try picture
-            prime([.people, .faces, .subject, .scene, .classes])
-            return assembleMasks(picture: cg, scene: true, faces: true, subject: true)
-        } } }
+        get throws {
+            if let referenceReading { return try referenceReading.masks }
+            return try _masks.get { try timed(.masks) { [self] in
+                let cg = try picture
+                prime([.people, .faces, .subject, .scene, .classes])
+                return assembleMasks(picture: cg, scene: true, faces: true, subject: true)
+            } }
+        }
     }
 
     /// Auto's prepared photo (`AutoAdjust.Scene`), from this reading's decode, analysis, faces
@@ -130,7 +156,7 @@ public final class PhotoReading: @unchecked Sendable {
         }
         let scene: (mask: SceneMask?, error: String?) = wantsScene ? self.scene : (nil, nil)
         var masks = EditMasks(people: people, scene: scene.mask, sceneError: scene.error,
-                              subject: wantsSubject ? subject : nil, baseExposure: settings.baseExposure, faces: faces)
+                              subject: wantsSubject ? subject : nil, reference: reference, faces: faces)
         // The scene regions' conditions: which light, and whether there's snow (`SkyRange`).
         if wantsScene { masks.classes = classes }
         masks.timings = timings
@@ -179,11 +205,14 @@ public final class PhotoReading: @unchecked Sendable {
         if let d = _decoded.value { bytes += Int(d.extent.width) * Int(d.extent.height) * 8 }
         if let p = _picture.value { bytes += p.bytesPerRow * p.height }
         if let t = _trial.value { bytes += Int(t.extent.width) * Int(t.extent.height) * 8 }
-        return bytes
+        return bytes + (referenceReading?.heldBytes ?? 0)
     }
 
     /// Stops `prime` starting more (what's under way finishes).
-    public func cancel() { lock.withLock { cancelled = true } }
+    public func cancel() {
+        lock.withLock { cancelled = true }
+        referenceReading?.cancel()
+    }
 
     private var isCancelled: Bool { lock.withLock { cancelled } }
 
@@ -195,6 +224,7 @@ public final class PhotoReading: @unchecked Sendable {
         if t[.scene] != nil {
             line += String(format: " (scene input %.2f s%@)", input, fellBack ? ", fell back to the fixed decode" : "")
         }
+        if let r = referenceReading?.timings, !r.isEmpty { line += (line.isEmpty ? "" : "; ") + "reference decode: " + r }
         return line
     }
 

@@ -129,7 +129,8 @@ public struct EditMasks: @unchecked Sendable {
     public let sceneError: String?
     /// Nil when not asked for, or when Vision finds no subject.
     public var subject: SubjectMask? = nil
-    let baseExposure: Double
+    /// The decode they were measured from (`ReferenceDecode`); nil for masks made by hand (tests).
+    public var reference: ReferenceDecode.Key? = nil
     /// Each face's parts (eyes, lips, teeth, hair…). Nil when there are no faces or the face
     /// models failed.
     public var faces: FaceParts? = nil
@@ -146,11 +147,11 @@ public struct EditMasks: @unchecked Sendable {
     public var timings = ""
 
     /// Measures people (the scene when `scene` is set, face parts when `faces` is, the subject
-    /// when `subject` is) from one decode (`PhotoReading`, at the photo's tuned noise reduction);
-    /// Vision, the face models and the scene model run side by side.
-    public static func measure(_ source: EditRenderer.Source, baseExposure: Double, scene wantsScene: Bool = true,
+    /// when `subject` is) from the photo's reference decode (`ReferenceDecode`), whatever the
+    /// edit; Vision, the face models and the scene model run side by side.
+    public static func measure(_ source: EditRenderer.Source, scene wantsScene: Bool = true,
                                faces wantsFaces: Bool = true, subject wantsSubject: Bool = true) throws -> EditMasks {
-        let reading = PhotoReading(source, baseExposure: baseExposure)
+        let reading = PhotoReading(reference: source)
         let cg = try reading.picture
         reading.prime([.people] + (wantsFaces ? [.faces] : []) + (wantsSubject ? [.subject] : []) + (wantsScene ? [.scene, .classes] : []))
         return reading.assembleMasks(picture: cg, scene: wantsScene, faces: wantsFaces, subject: wantsSubject)

@@ -52,8 +52,8 @@ public struct PeopleMask: @unchecked Sendable {
         guard personCoverage > 0.002 else { return nil }
         // Soften speckle in the skin mask.
         skin = EditAnalysis.blur(skin, width: w, height: h, sigma: 2.5)
-        return PeopleMask(person: EditRenderer.lumaImage(person, width: w, height: h),
-                          skin: EditRenderer.lumaImage(skin, width: w, height: h),
+        return PeopleMask(person: EditRenderer.maskImage(person, width: w, height: h),
+                          skin: EditRenderer.maskImage(skin, width: w, height: h),
                           personCoverage: personCoverage,
                           skinCoverage: Double(skin.reduce(0, +)) / Double(n),
                           personTones: RegionTones(lumas: lumas, weights: weights))
@@ -272,10 +272,10 @@ public struct PeopleMask: @unchecked Sendable {
             return (0..<n).map { max(soft[$0], fs[$0]) * (1 - features[$0]) }
         }
         skinOut = finished(skinOut)
-        let refined = PeopleMask(person: person, skin: EditRenderer.lumaImage(skinOut, width: w, height: h),
+        let refined = PeopleMask(person: person, skin: EditRenderer.maskImage(skinOut, width: w, height: h),
                                  personCoverage: personCoverage, skinCoverage: Double(skinOut.reduce(0, +)) / Double(n),
                                  personTones: personTones)
-        return (refined, EditRenderer.lumaImage(finished(headOut), width: w, height: h))
+        return (refined, EditRenderer.maskImage(finished(headOut), width: w, height: h))
     }
 
     /// How skin-like an sRGB-encoded colour is, 0…1: hue within about ±25° of the skin-tone

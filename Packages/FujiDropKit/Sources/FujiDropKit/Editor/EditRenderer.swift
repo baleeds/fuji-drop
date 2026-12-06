@@ -867,12 +867,13 @@ extension EditRenderer {
         if analysis == nil, EditAnalysis.isNeeded(for: settings) {
             analysis = try EditAnalysis.analyze(source, settings: settings)
         }
-        var masks = masks.flatMap { $0.baseExposure == settings.baseExposure ? $0 : nil }
-        // Given masks measured without the scene don't do for scene edits.
+        // Masks come from the photo's reference decode, whatever the edit, so given ones do,
+        // unless measured without the scene (or subject) an edit uses.
+        var masks = masks
         if settings.usesScene, masks?.scene == nil, masks?.sceneError == nil { masks = nil }
         if settings.usesSubject, masks?.subject == nil { masks = nil }
         if masks == nil, settings.needsMasks {
-            masks = try EditMasks.measure(source, baseExposure: settings.baseExposure, scene: settings.usesScene,
+            masks = try EditMasks.measure(source, scene: settings.usesScene,
                                           faces: settings.needsFaceParts, subject: settings.usesSubject)
         }
         return finish(decoded, settings: settings, analysis: analysis, masks: masks, noiseISO: source.noiseISO)

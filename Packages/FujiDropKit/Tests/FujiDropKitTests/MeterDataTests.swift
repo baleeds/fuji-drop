@@ -19,7 +19,7 @@ final class MeterDataTests: XCTestCase {
             let decoded = try EditRenderer.decode(source, settings: base, scale: source.scale(forLongEdge: EditAnalysis.decodeLongEdge))
             let e = decoded.extent.integral
             let grid = AutoAdjust.Meter.Grid(decoded)
-            let masks = try EditMasks.measure(source, baseExposure: owner.baseExposure)
+            let masks = try EditMasks.measure(source)
             // Vision's scene labels, for the scene's key (snow, beach, night…).
             let labels = EditRenderer.context.createCGImage(decoded, from: e, format: .RGBA8, colorSpace: SRGB.space)
                 .map { (SceneClassifier.visionLabels($0) ?? [:]).filter { $0.value > 0.1 } } ?? [:]
