@@ -240,6 +240,11 @@ final class LibraryExportQueue: ObservableObject {
             }
             progress?.status = nil
             let masks = await library.masks(for: variant, of: job.key, original: original)
+            let meter = MemoryMeter.start()
+            defer {
+                RenderLog.exportMemory("library export \(job.key) \(preset.format) long edge \(preset.longEdge.map(String.init) ?? "full")",
+                                       settings: variant.isUnedited ? nil : variant.settings, meter.stop())
+            }
             try await LibraryExportRender.write(variant, original: original, masks: masks, preview: preview, to: picture, preset: preset)
             if preset.includeRAW {
                 // Named after the keeper, as Photos and the share sheet show the file's name.

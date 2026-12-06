@@ -193,7 +193,12 @@ edit-version bump: 16 → 17 or later, whatever's current when this lands.
   footprint over the start of each edit, two runs each: light, direct (masks blended straight,
   as before M3) 3,710 and 3,705 MB, held 4,079 and 4,054 MB; heavy after it, direct 835 and
   833 MB, held 1,214 and 1,207 MB. Rendering the plain decode to pixels alone took 608 MB (to
-  a CGImage) and 545 MB (to an 8-bit bitmap) over the start. Not yet measured on the iPhone.
+  a CGImage) and 545 MB (to an 8-bit bitmap) over the start.
+- **Export memory, iPhone 16 (Dec 6, owner):** a library export of DSCF0659 (7 layers in use)
+  as full-size JPEG, once each way (`EditRenderer.holdsExportMasks`, the editor's ⋯ menu
+  "Export Holds Masks", removed after; `MemoryMeter` in `render.log`, kept). Held: footprint 253 → peak 1,054 MB
+  (+802 MB), least left before the system would end the app 2,322 MB, 5.6 s. Direct: 285 →
+  1,159 MB (+874 MB), least left 2,217 MB, 6.2 s.
 - **Per-mask versions:** `PhotoMeasurements.versions` (by group: "people" for the person, skin
   and faces; "subject"; "scene.<group>"; absent means 1) and `earlier`: each group's version
   before its last Regenerate, with its values and mask files. One is kept per group, until that

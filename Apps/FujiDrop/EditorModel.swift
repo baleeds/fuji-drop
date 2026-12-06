@@ -1341,6 +1341,7 @@ final class EditorModel: ObservableObject {
             stage("Preparing")
             let edit = try PhotoEditor.prepare(session, settings: s)
             stage(edit.heic ? "Rendering full-size HEIC" : "Rendering full-size JPEG (Photos won't take HEIC)")
+            let meter = MemoryMeter.start()
             let rendered = await Background.editorRAW { () -> Result<Int, Error> in
                 Result {
                     if edit.heic {
@@ -1351,6 +1352,7 @@ final class EditorModel: ObservableObject {
                     return (try? edit.url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
                 }
             }
+            RenderLog.exportMemory("save \(name) full size \(edit.heic ? "HEIC" : "JPEG")", settings: s, meter.stop())
             let bytes = try rendered.get()
             log(String(format: "Edit %@: rendered %.1f MB", name, Double(bytes) / 1e6))
             stage("Saving to Photos")
