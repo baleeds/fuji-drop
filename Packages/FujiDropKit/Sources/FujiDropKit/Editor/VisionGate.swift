@@ -28,7 +28,21 @@ public enum VisionGate {
         }
     }
 
+    /// Vision's semantic segmentations (`VNGeneratePersonSegmentationRequest`) one at a time:
+    /// two loading their model at once crash inside Vision, in
+    /// `+[VNGenerateSemanticSegmentationCompoundRequest detectorTypeForSemanticSegmentationRequest]`
+    /// (EXC_BAD_ACCESS in `objc_release`; the Auto-sheet tests, Dec 4 twice and Dec 6, each time
+    /// with two `PeopleMask.segment` passes in flight).
+    private static let segmentation = NSLock()
+
     static func perform(_ requests: [VNRequest], on handler: VNImageRequestHandler) throws {
+        guard requests.contains(where: { $0 is VNGeneratePersonSegmentationRequest }) else { return try gated(requests, on: handler) }
+        segmentation.lock()
+        defer { segmentation.unlock() }
+        try gated(requests, on: handler)
+    }
+
+    private static func gated(_ requests: [VNRequest], on handler: VNImageRequestHandler) throws {
         // Background measuring waits for the editor's renders (`EnginePriority`).
         EnginePriority.yield()
         condition.lock()
