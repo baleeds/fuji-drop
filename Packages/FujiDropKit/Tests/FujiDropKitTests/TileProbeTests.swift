@@ -237,6 +237,12 @@ final class TileProbeTests: XCTestCase {
                     let t = clock.measure { stored = EditRenderer.eightBit(Self.refined(region, input, guide: sg, masks: masks))! }
                     let enlarged = EditRenderer.upsample(stored, guide: guide)
                     enlargedBySize[size] = enlarged
+                    // Plain enlargement (Lanczos), not along the picture's edges.
+                    let plain = stored.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: rect.width / stored.extent.width,
+                                                                                            kCIInputAspectRatioKey: (rect.height / stored.extent.height) / (rect.width / stored.extent.width)])
+                    let pl = BakedEdgeProbeTests.compare(g, BakedEdgeProbeTests.levels(plain.cropped(to: rect), rect))
+                    report += String(format: "    %4.0f plain enlarge vs gated full: mean %.2f, %.3f%% > 8\n", size, pl.mean, pl.over8 * 100)
+                    if region.deepExposure, size == 2448 { enlargedBySize[-1] = plain }
                     let e = BakedEdgeProbeTests.levels(enlarged, rect)
                     let vsU = BakedEdgeProbeTests.compare(u, e), vsG = BakedEdgeProbeTests.compare(g, e)
                     let kb = Double(Self.pngSize(stored)) / 1024
@@ -275,6 +281,7 @@ final class TileProbeTests: XCTestCase {
                     let stem = "\(name)-\(region.rawValue)-\(n)"
                     let panels: [(String, CIImage, Bool)] = [("picture", full.applyingFilter("CILinearToSRGBToneCurve"), true), ("ungated", ungatedFull, false)]
                         + Self.middleSizes.map { ("\(Int($0))", enlargedBySize[$0]!, false) } + [("gated", gatedFull, false)]
+                        + (enlargedBySize[-1].map { [("2448-plain", $0, false)] } ?? [])
                     for (label, image, colour) in panels {
                         try Self.png(image, crop, out.appendingPathComponent("\(stem)-\(label).png"), colour: colour, zoom: 1)
                     }
