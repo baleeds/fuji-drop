@@ -406,7 +406,7 @@ final class EditorModel: ObservableObject {
     /// Developer: the masks plan's baseline timings on this photo (`RenderTimings`,
     /// docs/MASKS-PLAN.md, P0): a few minutes, best left untouched meanwhile. Each line goes to
     /// `RenderLog` as it's measured ("render timings: …"); the report is shown when done.
-    func timeRenders() {
+    func timeRenders(refinements: Bool = false) {
         guard let engine, !timingRenders else { return }
         let source = engine.source
         timingRenders = true
@@ -418,6 +418,9 @@ final class EditorModel: ObservableObject {
                 // The editor's decodes and pictures go (made again after), so the probe has the room.
                 engine.releaseMemory()
                 do {
+                    if refinements {
+                        return try RefinementTimings.measure(source) { RenderLog.write("refinement timings: \($0)") }
+                    }
                     return try RenderTimings.measure(source) { RenderLog.write("render timings: \($0)") }
                 } catch {
                     RenderLog.write("render timings: failed: \(error)")

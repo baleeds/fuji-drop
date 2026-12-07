@@ -225,6 +225,8 @@ struct EditorView: View {
                     }
                     Button(model.timingRenders ? "Timing Renders…" : "Time Renders", systemImage: "stopwatch") { model.timeRenders() }
                         .disabled(model.timingRenders)
+                    Button("Time Refinements", systemImage: "stopwatch") { model.timeRenders(refinements: true) }
+                        .disabled(model.timingRenders)
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
