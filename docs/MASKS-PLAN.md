@@ -492,6 +492,25 @@ enlarged base where over a share of their pixels differ by more than 8 levels.
   in grass (DSCF2065 Greenery), snowflakes and tattoo outlines (DSCF9535, 9228767335 Person). The
   enlarged base is smooth in the same places. Much of the difference the tiles hold is that
   texture.
+- **Middle sizes** (`TileProbeTests.testMiddleSizes`, same 8 photos): the mask refined at a long
+  edge of 2000, 2448 or 3000 px over a decode at that size, stored there, and enlarged to full
+  size as renders do. Medians over the regions (24 matted, 6 Edge blend):
+
+  | Stored at | Matting, PNG | Over 8 levels vs gated full size | vs ungated full size | Edge blend, PNG |
+  | --- | --- | --- | --- | --- |
+  | 1500 | 108 KB (max 374) | 1.81 % | 5.06 % | 78 KB |
+  | 2000 | 176 KB (max 568) | 1.62 % | 4.97 % | 126 KB |
+  | 2448 | 256 KB (max 817) | 1.35 % | 4.88 % | 197 KB |
+  | 3000 | 372 KB (max 1172) | 1.18 % | 4.81 % | 298 KB |
+  | Full size | 987 KB (max 2869) | 0 | (gated vs ungated 0.7–13 %) | 803 KB |
+
+  PNG size grows about with the area. Neither full-size reference is the truth: the ungated one
+  keeps hair strands but spills widely into the background, and it differs from every gated mask
+  by about as much as the sizes differ from each other. By eye (`build/middle-probe/index.html`),
+  2448 and 3000 are sharper than 1500 along hair, a boy's crown and tattooed skin, and smooth
+  where the gated full size carves texture; 3000 starts to show the tattoo's outline. Mac decode
+  at these sizes 0.08–0.12 s (0.26–0.71 s on the 6240 px portrait); refine 0.03–0.11 s per
+  region at every size.
 
 **Split:**
 

@@ -169,6 +169,116 @@ final class TileProbeTests: XCTestCase {
         print(report)
     }
 
+    /// Middle sizes: the mask refined at a long edge between 1500 px and full size, stored there,
+    /// and enlarged to full size as renders do; against full-size matting without the gate (what
+    /// the picture's edges hold) and with it. PNG sizes, the differences, and crops of the tiles
+    /// where 1500 px loses most. Files: FUJIDROP_TILE_FILES; out: `build/middle-probe`.
+    static let middleSizes: [Double] = [1500, 2000, 2448, 3000]
+
+    func testMiddleSizes() throws {
+        guard let list = ProcessInfo.processInfo.environment["FUJIDROP_TILE_FILES"] else { throw XCTSkip("Set FUJIDROP_TILE_FILES.") }
+        let files = list.split(separator: ":").map { URL(fileURLWithPath: String($0)) }
+        let out = FilmPathProbeTests.repoRoot.appendingPathComponent("build/middle-probe")
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let finite = MetalKernels.colorKernels(Self.finiteSource, label: "Probe finite")["probeFinite"]!
+        var report = "MIDDLE SIZES: refined at a long edge, enlarged to full size; against full-size matting without the gate and with it\n"
+        var html = "<html><body style='background:#222;color:#ddd;font:12px -apple-system'><h2>Refined masks stored at middle sizes</h2>"
+            + "<p>Each row, a 512 px tile at full size where the 1500 px mask loses most against full-size matting without the gate: "
+            + "the picture; full size, ungated; " + Self.middleSizes.map { "\(Int($0)) px enlarged" }.joined(separator: "; ") + "; full size, gated.</p>"
+        // Per region kind and size: KB, % over 8 against ungated full, against gated full.
+        var summary: [String: [(kb: Double, ungated: Double, gated: Double)]] = [:]
+        let clock = ContinuousClock()
+        for url in files {
+            let name = url.deletingPathExtension().lastPathComponent
+            let source = try EditRenderer.Source(url: url)
+            let reading = PhotoReading(reference: source)
+            let masks = try reading.masks
+            let smallGuide = EditRenderer.maskGuide(try reading.decoded)
+            let settings = ReferenceDecode.settings(for: source)
+            func decoded(_ scale: Double) throws -> CIImage {
+                let d = AutoAdjust.Scene.held(try EditRenderer.decode(source, settings: settings, scale: scale))
+                return AutoAdjust.Scene.held(finite.apply(extent: d.extent, arguments: [d])!)
+            }
+            let full = try decoded(1)
+            let guide = EditRenderer.maskGuide(full)
+            let rect = guide.extent.integral
+            let w = Int(rect.width), h = Int(rect.height), long = Double(max(w, h))
+            var guides: [Double: CIImage] = [1500: smallGuide]
+            var decodeTimes: [Double: Double] = [:]
+            for size in Self.middleSizes where size != 1500 {
+                var g: CIImage!
+                decodeTimes[size] = try clock.measure { g = EditRenderer.maskGuide(try decoded(size / long)) } / .seconds(1)
+                guides[size] = g
+            }
+            report += "\n\(name) \(w)×\(h); decodes " + Self.middleSizes.dropFirst().map { s in
+                let e = guides[s]!.extent
+                return String(format: "%.0f×%.0f %.2f s", e.width, e.height, decodeTimes[s]!)
+            }.joined(separator: ", ") + ":\n"
+            for region in Self.regions {
+                guard let laid = EditRenderer.maskImage(region, masks: masks, guide: smallGuide), let raw = EditRenderer.eightBit(laid),
+                      RenderTimings.mean(raw) > 0.002 else { continue }
+                let fullInput = EditRenderer.eightBit(EditRenderer.upsample(raw, guide: guide))!
+                let gatedFull = EditRenderer.eightBit(Self.refined(region, fullInput, guide: guide, masks: masks))!
+                let ungatedFull = region.deepExposure ? gatedFull
+                    : EditRenderer.eightBit(GuidedMatte.refine(fullInput, guide: guide, { var g = RefinementTimings.matting; g.gate = nil; return g }()))!
+                let u = BakedEdgeProbeTests.levels(ungatedFull, rect), g = BakedEdgeProbeTests.levels(gatedFull, rect)
+                let fullKB = Double(MaskFile.encodePNG(Data(g), width: w, height: h)?.count ?? 0) / 1024
+                report += String(format: "  %@ (%@): full size gated %.0f KB", region.rawValue, region.deepExposure ? "edge blend" : "matting", fullKB)
+                if !region.deepExposure {
+                    let c = BakedEdgeProbeTests.compare(u, g)
+                    report += String(format: ", gated vs ungated %.3f%% > 8", c.over8 * 100)
+                }
+                report += "\n"
+                var enlargedBySize: [Double: CIImage] = [:], losses: [Int] = []
+                for size in Self.middleSizes {
+                    let sg = guides[size]!
+                    let input = size == 1500 ? raw : EditRenderer.eightBit(EditRenderer.upsample(raw, guide: sg))!
+                    var stored: CIImage!
+                    let t = clock.measure { stored = EditRenderer.eightBit(Self.refined(region, input, guide: sg, masks: masks))! }
+                    let enlarged = EditRenderer.upsample(stored, guide: guide)
+                    enlargedBySize[size] = enlarged
+                    let e = BakedEdgeProbeTests.levels(enlarged, rect)
+                    let vsU = BakedEdgeProbeTests.compare(u, e), vsG = BakedEdgeProbeTests.compare(g, e)
+                    let kb = Double(Self.pngSize(stored)) / 1024
+                    report += String(format: "    %4.0f: %4.0f KB, refine %.2f s; enlarged vs ungated full mean %.2f, %.3f%% > 8, %.3f%% > 32; vs gated full mean %.2f, %.3f%% > 8\n",
+                                     size, kb, t / .seconds(1), vsU.mean, vsU.over8 * 100, vsU.over32 * 100, vsG.mean, vsG.over8 * 100)
+                    let kind = region.deepExposure ? "edge blend" : "matting"
+                    summary["\(kind) \(Int(size))", default: []].append((kb, vsU.over8, vsG.over8))
+                    if size == 1500 {
+                        // Per 512 px tile, the 1500 px mask's loss against ungated full size.
+                        let cols = (w + 511) / 512, rows = (h + 511) / 512
+                        losses = [Int](repeating: 0, count: cols * rows)
+                        for y in 0..<h { for x in 0..<w { losses[(y / 512) * cols + x / 512] += abs(Int(u[y * w + x]) - Int(e[y * w + x])) } }
+                    }
+                }
+                summary["\(region.deepExposure ? "edge blend" : "matting") full", default: []].append((fullKB, 0, 0))
+                let cols = (w + 511) / 512
+                let worst = losses.indices.sorted { losses[$0] > losses[$1] }.prefix(2).filter { losses[$0] > 0 }
+                for (n, t) in worst.enumerated() {
+                    let crop = CGRect(x: rect.minX + CGFloat((t % cols) * 512), y: rect.maxY - CGFloat((t / cols) * 512) - 512, width: 512, height: 512).intersection(rect)
+                    let stem = "\(name)-\(region.rawValue)-\(n)"
+                    let panels: [(String, CIImage, Bool)] = [("picture", full.applyingFilter("CILinearToSRGBToneCurve"), true), ("ungated", ungatedFull, false)]
+                        + Self.middleSizes.map { ("\(Int($0))", enlargedBySize[$0]!, false) } + [("gated", gatedFull, false)]
+                    for (label, image, colour) in panels {
+                        try Self.png(image, crop, out.appendingPathComponent("\(stem)-\(label).png"), colour: colour, zoom: 1)
+                    }
+                    html += "<p>\(name) \(region.rawValue), tile \(n + 1)</p>" + panels.map { "<img src='\(stem)-\($0.0).png' width=256 title='\($0.0)'>" }.joined(separator: " ")
+                }
+            }
+        }
+        report += "\nSUMMARY, medians over photos and regions: KB, % over 8 vs ungated full, % over 8 vs gated full\n"
+        func median(_ x: [Double]) -> Double { x.sorted()[x.count / 2] }
+        for key in summary.keys.sorted() {
+            let v = summary[key]!
+            report += String(format: "  %@: %d, %.0f KB (max %.0f), %.3f%%, %.3f%%\n", key, v.count, median(v.map(\.kb)), v.map(\.kb).max()!,
+                             median(v.map(\.ungated)) * 100, median(v.map(\.gated)) * 100)
+        }
+        html += "</body></html>"
+        try html.write(to: out.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+        try report.write(to: out.appendingPathComponent("report.txt"), atomically: true, encoding: .utf8)
+        print(report)
+    }
+
     /// `mask` refined over `guide` as M4b would: Edge blend for regions blended in stops, gated
     /// matting for the rest (`RefinementTimings`).
     static func refined(_ region: MaskRegion, _ mask: CIImage, guide: CIImage, masks: EditMasks) -> CIImage {
