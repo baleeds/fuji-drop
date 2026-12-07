@@ -84,7 +84,7 @@ struct EditorScreen: View {
             switch press.characters.lowercased() {
             case "\\": editor.showingOriginal.toggle()
             case "c": if editor.phase == .ready { editor.cropping.toggle() }
-            case "r": if editor.phase == .ready { editor.selectingScopeRegion.toggle() }
+            case "r": if editor.phase == .ready, !editor.cropping { editor.selectingScopeRegion.toggle() }
             default: editor.auto()
             }
             return .handled

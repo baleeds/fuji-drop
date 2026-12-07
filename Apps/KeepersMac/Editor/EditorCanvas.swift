@@ -17,8 +17,9 @@ struct EditorCanvas: View {
     /// The point of the picture at the view's centre while zoomed (normalized).
     @State private var center = CGPoint(x: 0.5, y: 0.5)
     @State private var panStart: CGPoint?
-    /// The scopes' area being dragged out (normalized in the picture).
-    @State private var areaDrag: CGRect?
+    /// The scopes' area being dragged out (normalized in the picture); gone if the drag is
+    /// cancelled.
+    @GestureState private var areaDrag: CGRect?
     @State private var cropControl = UUID()
 
     private static let margin: CGFloat = 12
@@ -87,9 +88,7 @@ struct EditorCanvas: View {
         .contentShape(Rectangle())
         .gesture(model.cropping ? nil : pointer(frame: frame, fitted: fitted, view: size))
         .onChange(of: Self.visibleRect(frame, view: size), initial: true) { _, rect in model.setVisibleRect(rect) }
-        .onHover { inside in
-            if inside, model.pickingNeutral || model.selectingScopeRegion { NSCursor.crosshair.set() } else { NSCursor.arrow.set() }
-        }
+        .pointerStyle(model.pickingNeutral || model.selectingScopeRegion ? .rectSelection : nil)
     }
 
     /// 100 %: one RAW pixel to each screen pixel.
@@ -130,26 +129,28 @@ struct EditorCanvas: View {
             CGPoint(x: (point.x - frame.minX) / frame.width, y: (point.y - frame.minY) / frame.height)
         }
         func clamped(_ p: CGPoint) -> CGPoint { CGPoint(x: min(max(p.x, 0), 1), y: min(max(p.y, 0), 1)) }
+        func area(_ g: DragGesture.Value) -> CGRect {
+            let a = clamped(inPicture(g.startLocation)), b = clamped(inPicture(g.location))
+            return CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
+        }
         return DragGesture(minimumDistance: 0, coordinateSpace: .local)
+            .updating($areaDrag) { g, drag, _ in
+                if model.selectingScopeRegion { drag = area(g) }
+            }
             .onChanged { g in
-                if model.selectingScopeRegion {
-                    let a = clamped(inPicture(g.startLocation)), b = clamped(inPicture(g.location))
-                    areaDrag = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
-                    return
-                }
-                guard zoomed, hypot(g.translation.width, g.translation.height) > 3 else { return }
+                guard !model.selectingScopeRegion, zoomed, hypot(g.translation.width, g.translation.height) > 3 else { return }
                 let start = panStart ?? center
                 if panStart == nil { panStart = start }
                 center = CGPoint(x: min(max(start.x - g.translation.width / frame.width, 0), 1),
                                  y: min(max(start.y - g.translation.height / frame.height, 0), 1))
             }
             .onEnded { g in
-                defer { panStart = nil; areaDrag = nil }
+                defer { panStart = nil }
                 if model.selectingScopeRegion {
                     // A few points across at least (fewer is a click: back to the view), so even at 100 % it
                     // spans some of the preview's pixels.
-                    let area = areaDrag.flatMap { $0.width * frame.width >= 8 && $0.height * frame.height >= 8 ? $0 : nil }
-                    model.scopeRegion = area
+                    let dragged = area(g)
+                    model.scopeRegion = dragged.width * frame.width >= 8 && dragged.height * frame.height >= 8 ? dragged : nil
                     return
                 }
                 guard hypot(g.translation.width, g.translation.height) <= 3 else { return }

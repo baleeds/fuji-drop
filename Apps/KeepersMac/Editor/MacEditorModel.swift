@@ -126,12 +126,14 @@ final class MacEditorModel: ObservableObject {
             guard shownScopes != oldValue else { return }
             UserDefaults.standard.set(shownScopes.map(\.rawValue), forKey: Self.scopesKey)
             guard shownScopes.isEmpty != oldValue.isEmpty else { return }
-            if shownScopes.isEmpty { scopes.clear() }
+            if shownScopes.isEmpty { scopes.clear(); lastShownScopes = oldValue }
             requestRender()
             scheduleDetail()
         }
     }
     var showScopes: Bool { !shownScopes.isEmpty }
+    /// The scopes shown before they were all hidden: what marking an area brings back.
+    private var lastShownScopes = Set(ScopeKind.allCases)
 
     /// The part of the picture the scopes measure (normalized, in the finished picture), drawn
     /// over the picture; nil: they measure what's on screen. Dragged out with the scopes' Area
@@ -142,7 +144,7 @@ final class MacEditorModel: ObservableObject {
             selectingScopeRegion = false
             guard scopeRegion != oldValue else { return }
             // Shown now, they measure it (`shownScopes` renders).
-            if scopeRegion != nil, !showScopes { shownScopes = Set(ScopeKind.allCases); return }
+            if scopeRegion != nil, !showScopes { shownScopes = lastShownScopes; return }
             guard showScopes else { return }
             requestRender()
             scheduleDetail(settle: .zero)
@@ -956,7 +958,11 @@ final class MacEditorModel: ObservableObject {
         guard let result else { return }
         analysis = result.analysis
         picture.show(result.image)
-        if request.scopes { scopes.set(result.vectorTrace, result.waveformTrace, result.histogram) }
+        // Not over the zoomed render's sharper measure of the same thing, if that came first.
+        let sharper = picture.detail != nil && sharpScopes.map {
+            $0.area == request.scopeRegion && $0.settings == request.settings
+        } == true
+        if request.scopes, !sharper { scopes.set(result.vectorTrace, result.waveformTrace, result.histogram) }
         if request.quality == .exact, request.settings == settings, showsEditAsIs {
             lastExact = (result.image, settings)
         }
@@ -974,6 +980,9 @@ final class MacEditorModel: ObservableObject {
     /// The zoomed render wanted now, readable from the render queue.
     private let latestDetail = LatestGeneration()
     private var detailWaiting = false
+    /// What the zoomed render's scopes last measured (area and edit): a preview render of the
+    /// same, landing after it, doesn't replace them with its coarser measure.
+    private var sharpScopes: (area: CGRect, settings: EditSettings)?
 
     /// Once zoom and pan have been still a moment, renders the visible area from the full RAW.
     private func scheduleDetail(settle: Duration = .milliseconds(200)) {
@@ -1013,6 +1022,7 @@ final class MacEditorModel: ObservableObject {
             // the area isn't within the zoomed view (the preview's measure stands).
             if region == self.visible, scopeRegion == self.scopeRegion, scopes, rendered.histogram != nil {
                 self.scopes.set(rendered.vectorTrace, rendered.waveformTrace, rendered.histogram)
+                self.sharpScopes = (scopeRegion ?? region, s)
             }
         }
     }

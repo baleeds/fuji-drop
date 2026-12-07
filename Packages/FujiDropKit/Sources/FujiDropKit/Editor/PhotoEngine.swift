@@ -175,7 +175,13 @@ public final class PhotoEngine: @unchecked Sendable {
         if request.scopes {
             // Scopes of what's on screen only.
             let e = picture.measured.extent
-            let visible = request.scopeRegion.denormalized(in: e).integral.intersection(e)
+            var visible = request.scopeRegion.denormalized(in: e).integral.intersection(e)
+            // A tiny area (a swatch marked zoomed far in) is still measured, at 2 px at least,
+            // rather than the whole picture.
+            if !visible.isNull, visible.width < 2 || visible.height < 2 {
+                visible = visible.insetBy(dx: min(0, visible.width - 2) / 2, dy: min(0, visible.height - 2) / 2)
+                    .integral.intersection(e)
+            }
             let region = visible.width >= 2 && visible.height >= 2 ? picture.measured.cropped(to: visible) : picture.measured
             let scopes = Scopes.measure(region, zoom: request.scopeZoom)
             traces = (scopes?.vectorImage(), scopes?.waveformImage())
