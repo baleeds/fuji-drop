@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import FujiDropKit
 import Foundation
@@ -250,6 +251,18 @@ final class MacLibraryModel: ObservableObject {
                 failure = "\(title): \(error.localizedDescription)"
             }
         }
+    }
+
+    /// Find Original…: asks for the keeper's original, then relinks it. The viewer, its menu and
+    /// the editor's bar all ask from here.
+    func findOriginal(of key: String) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.message = "Find the original of \(listing.keepers[key]?.name ?? key)."
+        panel.prompt = "Use This File"
+        if panel.runModal() == .OK, let url = panel.url { relink(key, to: url) }
     }
 
     /// Find Original…: `file` is the keeper's original.

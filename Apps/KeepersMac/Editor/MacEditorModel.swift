@@ -237,6 +237,8 @@ final class MacEditorModel: ObservableObject {
     private var lastExact: (image: CGImage, settings: EditSettings)?
     /// Bumped on each photo opened: work for an earlier one stops.
     private var generation = 0
+    /// What `open` was last asked for, for `retry`.
+    private var asked: (key: String, variant: UUID?)?
     private static let log = Logger(subsystem: "FujiDrop", category: "editor")
 
     init(session: LibrarySession) {
@@ -250,6 +252,7 @@ final class MacEditorModel: ObservableObject {
         guard let library = session.library else { return }
         if let photo, photo.key == key, wanted == nil || photo.id == wanted { return }
         leave()
+        asked = (key, wanted)
         generation += 1
         let generation = self.generation
         phase = .loading
@@ -404,9 +407,24 @@ final class MacEditorModel: ObservableObject {
         }
     }
 
+    /// Opens again the photo that couldn't be opened (its original found, or arrived).
+    func retry() {
+        guard case .failed = phase, let asked else { return }
+        photo = nil
+        open(asked.key, variant: asked.variant)
+    }
+
+    /// Writes the change still waiting now, rather than after autosave's pause (before an export).
+    func saveNow() async {
+        guard phase == .ready, !readOnly else { return }
+        autosaveTask?.cancel()
+        await writeVariant()
+    }
+
     /// The editor closed: saves, and lets the photos it held go.
     func close() {
         leave()
+        asked = nil
         generation += 1
         photo = nil
         phase = .idle

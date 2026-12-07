@@ -3,14 +3,19 @@ import SwiftUI
 
 /// Editing one photo after another (docs/DESKTOP-PLAN.md › Editing): the photo, the panel on
 /// the right, the open day's keepers in the film strip below. ← → move through the day (every
-/// change saves itself), Esc goes back to the viewer.
+/// change saves itself); Done, last in the toolbar where the viewer has Edit, goes back to the
+/// viewer. A photo whose original isn't here stays in view, with why and Find Original… over it,
+/// and opens for editing once its original is found or arrives.
 ///
 /// Keys: ← → next photo, `\` before/after, ⌘Z / ⇧⌘Z undo and redo, ⌘D duplicate as variant,
-/// A Auto, Esc back.
+/// A Auto, C crop, E or Esc done.
 struct EditorScreen: View {
     @ObservedObject var library: MacLibraryModel
     @ObservedObject var editor: MacEditorModel
     let keeper: LibraryListing.Keeper
+    let export: ([ExportTarget]) -> Void
+    /// An export is running: another waits for it.
+    let exportDisabled: Bool
     @FocusState private var focused: Bool
     /// The panel's width, dragged at its edge (`PanelResizeHandle`), kept between launches.
     @AppStorage("editorPanelWidth") private var panelWidth = PanelResizeHandle.defaultWidth
@@ -25,6 +30,10 @@ struct EditorScreen: View {
                 ZStack {
                     EditorCanvas(model: editor, picture: editor.picture, placeholder: shown)
                     if let conflict = editor.conflict { ConflictBar(model: editor, conflict: conflict) }
+                    if case .failed(let reason) = editor.phase {
+                        ViewOnlyBar(keeper: keeper, reason: reason,
+                                    findOriginal: { library.findOriginal(of: keeper.id) }, retry: { editor.retry() })
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 PanelResizeHandle(width: $panelWidth)
@@ -58,6 +67,8 @@ struct EditorScreen: View {
             library.session.catchUpPreviews()
         }
         .onChange(of: VariantChoice(key: keeper.id, variant: library.openVariant)) { editor.open(keeper.id, variant: library.openVariant) }
+        // Its original found (Find Original…) or arrived from another device: open it for editing.
+        .onChange(of: keeper.originalStatus) { if keeper.originalStatus.isAvailable { editor.retry() } }
         // A duplicate made here: the viewer follows to it.
         .onChange(of: editor.photo) { if let p = editor.photo, p.key == keeper.id, library.openVariant != p.id { library.openVariant = p.id } }
         .onKeyPress(.leftArrow) { library.editorPage(-1); return .handled }
@@ -68,7 +79,7 @@ struct EditorScreen: View {
             } else if editor.pickingNeutral {
                 editor.pickingNeutral = false
             } else {
-                library.editing = false
+                done()
             }
             return .handled
         }
@@ -77,27 +88,21 @@ struct EditorScreen: View {
             editor.cropping = false
             return .handled
         }
-        .onKeyPress(characters: .init(charactersIn: "\\aAcC"), phases: .down) { press in
+        .onKeyPress(characters: .init(charactersIn: "\\aAcCeE"), phases: .down) { press in
             guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
             switch press.characters.lowercased() {
             case "\\": editor.showingOriginal.toggle()
             case "c": if editor.phase == .ready { editor.cropping.toggle() }
+            case "e": done()
             default: editor.auto()
             }
             return .handled
         }
         .toolbar {
+            // As the viewer's: ‹ › first, then (after the editor's own tools) More, Export… and the
+            // mode button, Done where the viewer has Edit.
             ToolbarItem(placement: .navigation) {
-                Button("Back", systemImage: "chevron.backward") { library.editing = false }
-                    .help("Back to the viewer (Esc)")
-            }
-            ToolbarItemGroup {
-                Button("Previous", systemImage: "chevron.left") { library.editorPage(-1) }
-                    .disabled(position.index == 0)
-                    .help("Previous photo of the day (←)")
-                Button("Next", systemImage: "chevron.right") { library.editorPage(1) }
-                    .disabled(position.index >= position.count - 1)
-                    .help("Next photo of the day (→); this one is saved")
+                PagingButtons(index: position.index, count: position.count, scope: "photo of the day") { library.editorPage($0) }
             }
             ToolbarItemGroup {
                 Button("Undo", systemImage: "arrow.uturn.backward") { editor.undo() }
@@ -108,22 +113,57 @@ struct EditorScreen: View {
                     .keyboardShortcut("z", modifiers: [.command, .shift])
                     .disabled(!editor.canRedo)
                     .help("Redo (⇧⌘Z)")
+            }
+            ToolbarItemGroup {
                 Toggle(isOn: $editor.cropping) { Label("Crop", systemImage: "crop.rotate") }
                     .disabled(editor.phase != .ready)
                     .help("Crop: the whole picture with the crop frame (C; ↵ when done)")
                 Toggle(isOn: $editor.showingOriginal) { Label("Before", systemImage: "square.split.2x1") }
+                    .disabled(editor.phase != .ready)
                     .help("Before and after (\\)")
+            }
+            ToolbarItem {
                 Menu {
                     Button("Duplicate as Variant") { editor.duplicateAsVariant() }
                         .keyboardShortcut("d", modifiers: .command)
+                    Divider()
                     Button("Reset to Original") { editor.resetAll() }
                 } label: {
-                    Label("Edit", systemImage: "ellipsis.circle")
+                    Label("More", systemImage: "ellipsis.circle")
                 }
+                .menuIndicator(.hidden)
                 .disabled(editor.phase != .ready || editor.readOnly)
+                .help("Duplicate as a variant, or reset the edit")
+            }
+            ToolbarItem {
+                Button("Export…", systemImage: "square.and.arrow.up") { exportShown() }
+                    .disabled(exportTarget == nil || exportDisabled)
+                    .keyboardShortcut("e", modifiers: .command)
+                    .help("Export this photo as edited (⌘E)")
+            }
+            ToolbarItem {
+                EditModeButton(editing: true) { done() }
             }
         }
-        .navigationTitle(title)
+    }
+
+    /// Back to the viewer, on the photo and variant edited last. Leaving saves (`onDisappear`).
+    private func done() {
+        library.editing = false
+    }
+
+    /// The variant open, as Export… exports it.
+    private var exportTarget: ExportTarget? {
+        (editor.photo ?? shown.map { VariantRef(key: keeper.id, id: $0.id) }).map { ExportTarget(key: $0.key, variant: $0.id) }
+    }
+
+    /// Exports the variant open, its latest change written first.
+    private func exportShown() {
+        guard let target = exportTarget else { return }
+        Task {
+            await editor.saveNow()
+            export([target])
+        }
     }
 
     private var position: (index: Int, count: Int) { library.dayPosition(of: keeper.id) ?? (0, 1) }
@@ -134,18 +174,11 @@ struct EditorScreen: View {
         let variant: UUID?
     }
 
-    /// "Edit · Sat 29 Nov · 6 of 14".
-    private var title: String {
-        let day = library.day(of: keeper.id)?.title ?? ""
-        let p = position
-        return "Edit · \(day) · \(p.index + 1) of \(p.count)"
-    }
-
     private var hints: some View {
         HStack(spacing: 14) {
             Text(editor.variantName.map { "\(editor.name) · \($0)" } ?? editor.name)
             Spacer()
-            Text("← → next photo (saves)   A Auto   C crop   \\ before   ⌘Z undo   ⌘D new variant   click to zoom")
+            Text("← → next photo (saves)   A Auto   C crop   \\ before   ⌘Z undo   ⌘D new variant   click to zoom   E done")
                 .foregroundStyle(.secondary)
         }
         .font(.callout)

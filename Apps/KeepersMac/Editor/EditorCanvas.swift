@@ -151,6 +151,9 @@ struct EditorCanvas: View {
         VStack {
             HStack(spacing: 8) {
                 if model.showingOriginal { pill("Before") }
+                if model.readOnly {
+                    pill("View only").help("Edited in a newer Keepers: you can look, but changes here aren't saved.")
+                }
                 if zoomed, !model.cropping { pill("100 %") }
                 if model.pickingNeutral { pill("Click something grey") }
                 Spacer()
@@ -180,10 +183,9 @@ struct EditorCanvas: View {
             }
             .padding(16)
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
-        case .failed(let reason):
-            ContentUnavailableView("Can't Edit This Photo", systemImage: "exclamationmark.triangle", description: Text(reason))
-                .background(.background.opacity(0.85))
         default:
+            // A photo that can't be opened stays in view (the placeholder): `EditorScreen` puts
+            // why, and the way to fix it, over it.
             EmptyView()
         }
     }
