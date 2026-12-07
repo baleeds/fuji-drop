@@ -445,6 +445,20 @@ The first region of each method pays for compiling its Metal kernels at run time
 0.1 s on the Mac. After that, a region costs about 50–60 ms on the phone, about twice the Mac.
 Mac, other photos, all in a row: DSCF2828 229 ms (6 regions), DSCF1700 213 ms (3).
 
+**Precompiled kernels (Dec 7):** every Core Image kernel is now compiled when the app is built,
+one Metal library per kernel (`tools/build-kernels.sh`, `MetalKernels`). The same run on the
+phone, DSCF0765, iPhone 16, after the photo opened in the editor:
+
+| Run | Masks ready (reading, cold) | 7 regions in a row, first use | Per region after |
+| --- | --- | --- | --- |
+| Compiled at run time (above) | 3469 ms | 9965 ms | 47–57 ms; Sky 11 |
+| Precompiled, first run after install | **9642 ms** | 439 ms (Sky 56, Person 134) | 49–58 ms; Sky 12 |
+| Precompiled, after the app was quit and opened again | 3558 ms | **362 ms** (Sky 22, Person 76) | |
+
+The first run after an install pays once for building every kernel's GPU program (about 6 s);
+iOS keeps them across launches after that. Compiled from source at run time, the existing kernels
+were already in that cache, which is why only the two new methods cost seconds above.
+
 **Split:**
 
 - **M4b1:** photo-level matted masks (Edge blend moved out of the bake; gated matting for the
