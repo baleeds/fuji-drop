@@ -627,6 +627,11 @@ Each ends with a gate, as in the film plan.
   lightest face's skin is **capped** at 79 (never pushed up to it: complexion-safe).
   Lowered to **75** on Dec 6 (owner: Auto comes in too bright). On the edits (`AutoSheetTests`):
   exposure error 0.30 EV at 75, 0.29 at 79; highlights 10.5 / 10.4, shadows 9.3 / 9.0.
+  Sun's and beach's +10 moved off this cap onto Skin's Highlights' target (owner, Dec 6: the
+  light's allowance is for highlights, not the faces' exposure): the target is 80 + the light's
+  raise + half the mixed-complexion raise, at most 90. Exposure error on the edits unchanged
+  (0.30 EV; highlights 10.5, shadows 9.3); DSCF0659 +0.62 → +0.37 EV, DSCF1700 (no edit) −0.06 →
+  −0.53.
   - Found by testing (`MeterDataTests`, offline): a full re-meter to one target, any weighting
     (average, centre, subject ×3/9/30, faces, sky down), did worse than +0.5 EV on every photo
     (0.79–1.02 vs 0.48): the X-T1's own 256-zone matrix meter already set the exposure, and the

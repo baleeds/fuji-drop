@@ -16,11 +16,12 @@ import Foundation
 public enum AutoHighlightTuning {
     /// The skin's top: this percentile of the Skin mask's luma (0–100, as the waveform shows it).
     public static let skinTop = 0.995
-    /// Where the skin's top is brought to, plus `skinRaiseShare` of what the light and mixed
-    /// complexions raised the skin cap by. Exposure lets sunlit skin go bright (owner, Dec 1:
-    /// blown skin in contrasty sun is fine), but glare on it still comes down (owner, Dec 4: the
-    /// beach, DSCF0765, should get it). Owner, Dec 6: 80, set on its own (it was the skin cap
-    /// plus 3, 82, until the cap went from 79 to 75).
+    /// Where the skin's top is brought to, plus the light's raise (`Offsets.skinTop`: sun and
+    /// beach, owner: blown skin in contrasty sun is fine) and `skinRaiseShare` of what mixed
+    /// complexions raised the skin cap by, the whole held to `AutoTuning.skinCapMax`. Glare on
+    /// sunlit skin still comes down (owner, Dec 4: the beach, DSCF0765, should get it). Owner,
+    /// Dec 6: 80, set on its own (it was the skin cap plus 3, 82, until the cap went from 79 to
+    /// 75); the light's raise moved here from exposure's skin cap.
     public static let skinTarget = 80.0
     public static let skinRaiseShare = 0.5
     /// Skin's Highlights at full strength (Auto only pulls down).
@@ -67,12 +68,12 @@ extension AutoAdjust.Result {
         if masks.has(.skin), masks.faces != nil, !scene.faces.isEmpty {
             progress?("Bringing back the skin's highlights")
             let plain = AutoTuning.targets.skinCap
-            let target = t.skinTarget + t.skinRaiseShare * max(skinCap - plain, 0)
+            let target = min(t.skinTarget + skinTop + t.skinRaiseShare * max(skinCap - plain, 0), AutoTuning.skinCapMax)
             let apply = { (e: inout EditSettings, u: Double) in e.skinHighlights = t.skinHighlights * u }
             if let found = strength(target, Array(scene.faceSkin.joined()), percentile: t.skinTop, apply) {
                 apply(&edit, found.strength * t.skinShare)
-                notes.append(String(format: "skin's top %.0f over %.0f (cap %.0f, raised to %.0f): skin highlights %+.0f", found.start,
-                                    target, plain, skinCap, edit.skinHighlights * 100))
+                notes.append(String(format: "skin's top %.0f over %.0f (%.0f, %+.0f the light, cap raised to %.0f by faces): skin highlights %+.0f",
+                                    found.start, target, t.skinTarget, skinTop, skinCap, edit.skinHighlights * 100))
             }
         }
         if masks.has(.windows), (masks.coverage(.windows) ?? 0) >= t.windowCoverage {
@@ -87,7 +88,7 @@ extension AutoAdjust.Result {
                                     t.windowPercentile * 100, edit.windows.exposure, edit.windows.highlights * 100))
             }
         }
-        return AutoAdjust.Result(values: values, notes: notes, edit: edit, scene: scene, skinCap: skinCap)
+        return AutoAdjust.Result(values: values, notes: notes, edit: edit, scene: scene, skinCap: skinCap, skinTop: skinTop)
     }
 
     /// The strength in 0…1 where `f` (falling as it rises; `start` at 0) reaches `target`:

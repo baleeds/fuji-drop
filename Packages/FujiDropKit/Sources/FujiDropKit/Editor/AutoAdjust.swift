@@ -23,7 +23,8 @@ public enum AutoTuning {
     /// Faces whose centre is this close to the frame's edge (fraction of each side) don't cap
     /// exposure: usually people cut off at the edge, not the subject (DSCF4431).
     public static let faceEdgeMargin = 0.08
-    /// The skin cap with its raises (scene rules, faces' spread) is held at or under this.
+    /// The skin cap with its raise for mixed complexions (`skinSpreadShare`), and Skin's
+    /// Highlights' target with the light's raise (`Offsets.skinTop`), are held at or under this.
     public static let skinCapMax = 90.0
     /// White balance (A4): where the owner's edits put the skin's yellow edge on the vectorscope
     /// (`Scene.skinHue`, a few degrees over `Scopes.skinToneAngle`): 127° ± 5.0 on 17 portraits
@@ -80,17 +81,18 @@ public enum AutoTuning {
     /// fire and stage have nothing to test against yet: the plan's values, unproven. Contrast and
     /// white balance wait (Auto doesn't set Contrast; white balance is A4).
     public static let sceneRules: [AutoAdjust.SceneClass: AutoAdjust.Offsets] = [
-        // Owner: in bright contrasty sun (and on a beach) blown skin is fine, expected without HDR.
+        // Owner: in bright contrasty sun (and on a beach) blown skin is fine, expected without HDR:
+        // Skin's Highlights leave more of it (skinTop); exposure holds faces to the plain cap (Dec 6).
         // White balance (warmth, mireds warmer than as shot): the owner's edits by light (Dec 1):
         // sun as shot or a nudge (+3 beats 0: the classifier spreads sun photos onto shade and
         // golden), shade +19 to +21 every time, golden and dusk warmer still. Shade has no lean
         // (owner, Dec 6): its portraits' warmth comes from the skin rules (`whiteBalance`).
-        .sun: .init(skinCap: 10, warmth: 3),
+        .sun: .init(skinTop: 10, warmth: 3),
         // The skin's move toward its edge held back (skinHeld): indoor 30 % (owner, Dec 1: keep
         // some tungsten), golden half, dusk and fire all of it (their mood).
         .golden: .init(warmth: 9, skinHeld: 0.5),
         .indoor: .init(skinHeld: 0.3),
-        .beach: .init(skinCap: 10),
+        .beach: .init(skinTop: 10),
         // Overcast (Dec 2): flat light has little range, so less shadow lift; the owner lifted
         // less than Auto on all six (−4 to −20). The +0.25 EV it had came from two no-subject
         // frames (the meter's weak spot, not the light); the portraits asked for nothing.
@@ -177,16 +179,17 @@ public enum AutoAdjust {
     /// A scene rule's offsets to Auto's result.
     public struct Offsets: Equatable, Sendable {
         public var exposure = 0.0, highlights = 0.0, shadows = 0.0, vibrance = 0.0
-        /// Raises the skin cap (luma, 0–100), held to `AutoTuning.skinCapMax`.
-        public var skinCap = 0.0
+        /// Raises Skin's Highlights' target (luma, 0–100; `AutoHighlightTuning.skinTarget`), the
+        /// whole held to `AutoTuning.skinCapMax`. Exposure's skin cap is left alone.
+        public var skinTop = 0.0
         /// White balance warmer than as shot, mireds: the light's lean.
         public var warmth = 0.0
         /// The share of the skin's white balance move held back (the light's mood), 0…1.
         public var skinHeld = 0.0
         public init(exposure: Double = 0, highlights: Double = 0, shadows: Double = 0, vibrance: Double = 0,
-                    skinCap: Double = 0, warmth: Double = 0, skinHeld: Double = 0) {
+                    skinTop: Double = 0, warmth: Double = 0, skinHeld: Double = 0) {
             (self.exposure, self.highlights, self.shadows, self.vibrance) = (exposure, highlights, shadows, vibrance)
-            (self.skinCap, self.warmth, self.skinHeld) = (skinCap, warmth, skinHeld)
+            (self.skinTop, self.warmth, self.skinHeld) = (skinTop, warmth, skinHeld)
         }
 
         /// The rules for `weights` (class → confidence, 0…1), each scaled by its weight and summed.
@@ -198,7 +201,7 @@ public enum AutoAdjust {
                 sum.highlights += w.value * r.highlights
                 sum.shadows += w.value * r.shadows
                 sum.vibrance += w.value * r.vibrance
-                sum.skinCap += w.value * r.skinCap
+                sum.skinTop += w.value * r.skinTop
                 sum.warmth += w.value * r.warmth
                 sum.skinHeld += w.value * r.skinHeld
             }
@@ -216,9 +219,11 @@ public enum AutoAdjust {
         let edit: EditSettings
         /// The photo as Auto measured it, for the regions' measurements in Auto's picture.
         let scene: Scene?
-        /// The skin cap Auto held the lightest face to (luma, its raises in), for Skin's
-        /// Highlights (`withMaskHighlights`).
+        /// The skin cap Auto held the lightest face to (luma, its raise for mixed complexions
+        /// in), and the light's raise to Skin's Highlights' target (`Targets.skinTop`), for
+        /// `withMaskHighlights`.
         var skinCap = AutoTuning.targets.skinCap
+        var skinTop = 0.0
         /// The edit with Auto's values.
         public var settings: EditSettings { values.applied(to: edit) }
         /// The light and content Auto read (class → confidence).
@@ -227,7 +232,7 @@ public enum AutoAdjust {
         /// With A5's region recipe (`AutoAdjust.regions`) where `found` says it belongs.
         public func withRegions(_ found: Found) -> Result {
             let r = AutoAdjust.regions(found, on: edit)
-            return Result(values: values, notes: notes + r.notes, edit: r.settings, scene: scene, skinCap: skinCap)
+            return Result(values: values, notes: notes + r.notes, edit: r.settings, scene: scene, skinCap: skinCap, skinTop: skinTop)
         }
 
         /// With the region recipe on what `masks` found, the sky's colour measured in the
@@ -263,14 +268,15 @@ public enum AutoAdjust {
         /// than as shot) and the share of the skin's move to its edge that Auto makes.
         public var warmth = 0.0
         public var skinShare = 1.0
+        /// The light's raise to Skin's Highlights' target (`Offsets.skinTop`), luma.
+        public var skinTop = 0.0
         public init(highlights: ToneFit, shadows: ToneFit, skinCap: Double, meter: MeterFit, vibrance: Double) {
             (self.highlights, self.shadows, self.skinCap, self.meter) = (highlights, shadows, skinCap, meter)
             self.vibrance = vibrance
         }
 
         /// These targets with the scene rules for `classes` (class → confidence) blended in:
-        /// each offset shifts its line's intercept (the meter is linear in its intercept), and
-        /// the skin cap's raise is held to `AutoTuning.skinCapMax`.
+        /// each offset shifts its line's intercept (the meter is linear in its intercept).
         public func adjusted(for classes: [SceneClass: Double], rules: [SceneClass: Offsets] = AutoTuning.sceneRules) -> Targets {
             let o = Offsets.blended(classes, rules: rules)
             var t = self
@@ -278,7 +284,7 @@ public enum AutoAdjust {
             t.highlights.intercept += o.highlights
             t.shadows.intercept += o.shadows
             t.vibrance += o.vibrance
-            t.skinCap = min(skinCap + o.skinCap, max(skinCap, AutoTuning.skinCapMax))
+            t.skinTop = o.skinTop
             t.warmth = o.warmth
             t.skinShare = clamp(1 - o.skinHeld, 0...1)
             return t
@@ -697,7 +703,7 @@ public enum AutoAdjust {
             notes.append(String(format: "highlights %+.2f, shadows %+.2f: %@ dark end %+.2f stops", v.highlights, v.shadows,
                                 meter.subject ? "subject's" : "frame's", meter.darkEnd + v.exposure))
             let limited = v.limited(asShotTemperature: source.asShotTemperature, asShotTint: source.asShotTint)
-            return Result(values: limited, notes: notes, edit: settings, scene: self, skinCap: skinCap)
+            return Result(values: limited, notes: notes, edit: settings, scene: self, skinCap: skinCap, skinTop: t.skinTop)
         }
 
         /// Where the skin's edge, falling in x (set into `v` by `set`) near `x0` where it's

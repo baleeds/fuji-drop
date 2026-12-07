@@ -90,8 +90,8 @@ public enum SceneClassifier {
             .map { String(format: "%@ %.2f", $0.key.rawValue, $0.value) }.joined(separator: ", ")
         let o = AutoAdjust.Offsets.blended(classes)
         return o == AutoAdjust.Offsets() ? named + ": no rule applies" : named + String(
-            format: ": exposure %+.2f, highlights %+.2f, shadows %+.2f, vibrance %+.2f, skin cap %+.0f, warmth %+.0f mireds, skin held %.0f%%",
-            o.exposure, o.highlights, o.shadows, o.vibrance, o.skinCap, o.warmth, 100 * o.skinHeld)
+            format: ": exposure %+.2f, highlights %+.2f, shadows %+.2f, vibrance %+.2f, skin highlights' target %+.0f, warmth %+.0f mireds, skin held %.0f%%",
+            o.exposure, o.highlights, o.shadows, o.vibrance, o.skinTop, o.warmth, 100 * o.skinHeld)
     }
 
     /// One probability per light class (they sum to 1), from the centre square, as the model was

@@ -15,11 +15,12 @@ final class SceneOffsetTests: XCTestCase {
         XCTAssertEqual(AutoAdjust.Offsets.blended([:]), AutoAdjust.Offsets())
     }
 
-    func testAdjustedTargetsHoldTheSkinCap() {
-        let rules: [AutoAdjust.SceneClass: AutoAdjust.Offsets] = [.sun: .init(exposure: 0.1, skinCap: 10), .beach: .init(skinCap: 10)]
+    func testTheLightRaisesSkinHighlightsNotTheSkinCap() {
+        let rules: [AutoAdjust.SceneClass: AutoAdjust.Offsets] = [.sun: .init(exposure: 0.1, skinTop: 10), .beach: .init(skinTop: 10)]
         let base = AutoTuning.targets
-        let t = base.adjusted(for: [.sun: 1, .beach: 1], rules: rules)
-        XCTAssertEqual(t.skinCap, AutoTuning.skinCapMax)
+        let t = base.adjusted(for: [.sun: 1, .beach: 0.5], rules: rules)
+        XCTAssertEqual(t.skinCap, base.skinCap)
+        XCTAssertEqual(t.skinTop, 15, accuracy: 1e-9)
         XCTAssertEqual(t.meter.intercept, base.meter.intercept + 0.1, accuracy: 1e-9)
         XCTAssertEqual(base.adjusted(for: [:], rules: rules), base)
     }
