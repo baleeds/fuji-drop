@@ -365,8 +365,9 @@ Dec 7; the measurements marked "to measure" test it as it's built.
 | --- | --- |
 | Sky | On (Edge blend), when `SkyRange.mode`'s light check passes; decided once, at creation |
 | Windows | On (Edge blend) |
-| Person, Subject, Greenery, Buildings | On (gated matting) |
-| Water, Ground, Animals, Skin | Off (no gain on Water; Ground and Skin not tested; Animals too coarse) |
+| Subject | On (learned matting, Measurement 3) |
+| Person | On (Subject's matte where they overlap, gated matting for the rest) |
+| Greenery, Buildings, Water, Ground, Animals, Skin | None (vague sections, not distinct things; owner, Dec 7) |
 
 A layer from an edit saved before M4b keeps today's look: Edges on for Sky and Windows, off for
 the rest. Gated matting reaches an old edit only when Auto is run again or the layer is added
@@ -537,7 +538,11 @@ the long edge of its edge, or where it's soft):
 
 **Decision (owner, Dec 7):** learned matting on **Subject only** (the subject is usually the
 person); Sky keeps Edge blend. If it's slow on the phone, it's an opt-in refinement that Auto
-can also run.
+can also run. **Person** takes the Subject's matted edge where the two overlap, and gated
+matting for the rest (other people). **Greenery, Buildings and the other scene regions get no
+edge refinement:** their masks are vague sections of the photo, not distinct things, so a fine
+edge doesn't help them. This replaces "On (gated matting)" for Greenery and Buildings in the
+defaults table above.
 
 **Split:**
 
