@@ -544,6 +544,13 @@ edge refinement:** their masks are vague sections of the photo, not distinct thi
 edge doesn't help them. This replaces "On (gated matting)" for Greenery and Buildings in the
 defaults table above.
 
+**Decision (owner, Dec 7): storage of matted masks.** Sky and Windows (Edge blend): run and
+stored at **full size** (Measurement 2: 0.36–1.1 MB a Sky mask as PNG, Windows 0.7 MB on
+DSCF4840; Edge blend at full size keeps single branches and strands that 1500 and 2448 px
+enlarged blur, and adds no texture). Subject (learned matting): stored at **2448 px**, the size it
+runs at (Measurement 3). No detail tiles: they cost 75–90 % of a whole full-size mask
+(Measurement 2).
+
 **Split:**
 
 - **M4b1:** photo-level matted masks (Edge blend moved out of the bake; gated matting for the
@@ -551,7 +558,8 @@ defaults table above.
   variant masks. Measurement 1.
 - **M4b2:** Luminance and Colour ranges, with a histogram of the reference picture under the
   mask and an eyedropper.
-- **M4b3:** detail tiles, after measurement 2.
+- **M4b3:** ~~detail tiles~~ dropped (owner, Dec 7): Sky and Windows stored at full size,
+  Subject at 2448 px instead.
 
 ## Rendering performance
 
