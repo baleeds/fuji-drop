@@ -80,8 +80,11 @@ private struct ScopesBlock: View {
                             .help("Luma waveform")
                     }
                 }
-                // On its own, the vectorscope takes the block's width.
-                .frame(height: vector && !wave ? 280 : 120)
+                // They grow with the panel's width, in the shape they have at its default (280
+                // and 120 tall there); on its own, the vectorscope takes the block's width. Up to
+                // a height, as the tools below them share what's left of the window.
+                .aspectRatio(vector && !wave ? 300 / 280 : 300 / 120, contentMode: .fit)
+                .frame(maxWidth: .infinity, maxHeight: vector && !wave ? 480 : 220)
             }
         }
         .padding(10)
