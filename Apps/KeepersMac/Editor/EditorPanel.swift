@@ -133,8 +133,9 @@ private struct ScopeAreaButtons: View {
 }
 
 /// Red, green and blue as filled curves that add where they overlap (white where all three
-/// do), and luma as a white line over them. Scaled so the tallest level short of the ends
-/// fills it; clipped ends (pure black or white) are marked along the edges.
+/// do), and luma as a white line over them. Scaled to the tallest hill short of the ends
+/// (`Scopes.Histogram.peak`: a narrow spike runs off the top); clipped ends (pure black or
+/// white) are marked along the edges.
 private struct HistogramView: View, Equatable {
     let histogram: Scopes.Histogram?
 

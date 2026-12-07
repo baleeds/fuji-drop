@@ -158,6 +158,21 @@ final class ScopesTests: XCTestCase {
         XCTAssertEqual(h.luma.reduce(0, +), 3)
     }
 
+    func testHistogramPeakIgnoresANarrowSpike() {
+        var h = Scopes.Histogram.empty
+        // A broad hill 40 levels wide, 100 tall, and a spike 3 levels wide near black.
+        for i in 100..<140 { h.luma[i] = 100 }
+        for i in 3..<6 { h.luma[i] = 10_000 }
+        h.luma[0] = 50_000  // clipped: never counts
+        XCTAssertEqual(h.peak, 100)
+        // A hill alone scales to its top.
+        h.luma[3..<6] = [0, 0, 0]
+        h.luma[120] = 130
+        XCTAssertEqual(h.peak, 100)
+        for i in 118..<128 { h.luma[i] = 130 }
+        XCTAssertEqual(h.peak, 130)
+    }
+
     func testZoomDoublesDistance() {
         let n = Scopes.vectorSize
         let px = pixels([(128, 128, 160)])

@@ -27,13 +27,18 @@ public struct Scopes: Sendable {
             return Histogram(red: zero, green: zero, blue: zero, luma: zero)
         }
 
-        /// The most pixels at any one level short of the ends (which hold everything clipped),
-        /// for scaling a plot.
+        /// The height to scale a plot to: per channel, the `spikeWidth`-th tallest level short
+        /// of the ends (which hold everything clipped), the most of those. A broad hill's top is
+        /// about its tallest level; a spike narrower than that (a crushed black, a flat wall)
+        /// runs off the top instead of flattening everything else.
         public var peak: UInt32 {
-            var m: UInt32 = 0
-            for bins in [red, green, blue, luma] { for i in 1..<255 where bins[i] > m { m = bins[i] } }
-            return m
+            [red, green, blue, luma].map { bins in
+                bins[1..<(Self.bins - 1)].sorted(by: >)[Self.spikeWidth - 1]
+            }.max() ?? 0
         }
+
+        /// Spikes up to this many levels wide don't set the plot's scale (`peak`).
+        public static let spikeWidth = 8
     }
 
     public static let vectorSize = 256
