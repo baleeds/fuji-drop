@@ -17,7 +17,8 @@ keeper, synced, loaded by the editors and export; Regenerate ("M2 results", unde
 sync). M3 built Dec 6: mask layers in the edit, per-mask versions and Regenerate, the Masks tool
 as layers on both apps ("M3 results", under Data model). M4a built Dec 6: scene masks baked over
 the reference decode and saved; every render lays baked masks ("M4a results", under Rendering;
-timings under "After M4a").
+timings under "After M4a"). M4b planned Dec 7: edges measured once per photo, cheap live
+steps, detail tiles ("M4b: refinements", under Rendering).
 
 ## Why
 
@@ -58,7 +59,7 @@ The goals (owner):
 | What refinements read | The **reference decode**, not the current render, when they're resolved (owner confirmed, Dec 6; R3). A luminance range keeps selecting the same pixels when Exposure moves. This is what keeps export identical to the editor. A range's controls show the reference picture's scale. |
 | Exactness | A mask is **source pixels + a list of refinement steps** (what the user edits) **+ the baked result** (what renders). Each step is a deterministic function of (mask, reference decode). When a mask's steps change, the editor resolves them once and saves the result as a **baked mask**. Everything that renders (the editor's preview, zoomed view, variant previews, export, other devices) loads the baked mask: the same pixels, never recomputed. |
 | Baked masks | Saved per variant at the reference size, content-addressed like auto masks. A layer with no refinements and no drawing needs none: its auto mask is already the baked mask. **Brush strokes bake** into the layer's pixels (nobody edits a stroke parametrically); gradients and the other steps stay as parameters, and the baked mask is rebuilt from them. |
-| Resolution | Stored and baked at the reference size (1500 px long edge, as `EditAnalysis.decodeLongEdge` now). Larger outputs upsample the baked mask the same way in the zoomed editor and in export: **guided by the picture being rendered** when the original is there, bilinear when it isn't (a preview-only device renders at preview size anyway). Check in M4 how much softer an edge refinement baked at 1500 px looks at full size than one run at full size. |
+| Resolution | Stored and baked at the reference size (1500 px long edge, as `EditAnalysis.decodeLongEdge` now). Larger outputs upsample the baked mask the same way in the zoomed editor and in export: **guided by the picture being rendered** when the original is there, bilinear when it isn't (a preview-only device renders at preview size anyway). Check in M4 how much softer an edge refinement baked at 1500 px looks at full size than one run at full size. Matted masks add **full-size detail tiles** in their unsure band where the 1500 px base loses detail (M4b). |
 | Storage | **8-bit grayscale, cropped to its bounding box plus a soft margin, compressed as PNG** (owner, Dec 6: lossless by definition; HEIF measured about 25 % smaller), with the box in reference-decode coordinates. Scene maps stay at their 96×64 grid. Face parts are stored as their 512 px crops and transform, before flattening. |
 | Derived masks | **Not stored.** Background = inverse of Subject, as now (`EditRenderer.swift:499`). Any mask that's a combination of others (invert, intersect, subtract) is stored as the combination. |
 | Sync | Mask files are **content-addressed** (named by their hash), written once and never changed. Records refer to the hash, so two devices measuring the same photo can't produce conflicting files, only duplicate ones. |
@@ -129,18 +130,19 @@ struct MaskLayer: Codable, Identifiable {
     var id: UUID
     var name: String?
     var source: MaskSource               // .auto(id, version) | .drawn(DrawnMask) | .combined(op, [ids])
-    var refinements: [Refinement]        // applied in order
+    var refinements: Refinements
     var inverted: Bool
     var adjustments: EditSettings.MaskAdjustments   // as now
 }
 
-enum Refinement: Codable {
-    case edges(radius: Double, strength: Double)     // guided filter against the reference
-    case luminance(range: ClosedRange<Double>, feather: Double)
-    case colour(hue: Double, width: Double, feather: Double)
-    case feather(radius: Double)
-    case choke(amount: Double)                        // grow or shrink
-    case brush(BrushStrokes)                          // add / subtract, drawn
+/// Fixed order, one slot each (M4b): additive steps, then subtractive ones.
+struct Refinements: Codable {
+    var edges: Bool                                   // the photo's matted mask, made once per photo
+    var choke: Double?                                // grow or shrink, px at the reference size
+    var feather: Double?                              // radius
+    var luminance: (range: ClosedRange<Double>, softness: Double)?
+    var colour: (hue: Double, width: Double, softness: Double)?
+    // brush strokes: M5
 }
 ```
 
@@ -249,7 +251,8 @@ Two paths: **resolving** (editing a mask) and **rendering** (everything else).
 ```
 resolve(layer) =                       // only when a layer's source or steps change
     source pixels (auto mask; or the layer's baked strokes; or the combination)
-    → each refinement in order, reading the reference decode, at the reference size
+    → Edges: the photo's matted mask, made once per photo (M4b)
+    → choke, feather, luminance, colour, reading the reference decode, at the reference size
     → invert if set
     → save as the layer's baked mask (hash in the layer)
 
@@ -327,6 +330,111 @@ M4 is split: M4a baked masks and Performance 1 and 2 (this), M4b refinements, M4
 - **Sizes** (`MaskSizeProbeTests`, all 41 samples, as in M1): a baked scene mask is a median of
   46 KB as PNG (largest 212 KB; 132 masks). Per photo, every mask with the baked ones: a median of
   359 KB as PNG (M1, without them: 198 KB), largest 990 KB.
+
+### M4b: refinements (plan, owner, Dec 7)
+
+From the research in `docs/MASK-REFINEMENT-RESEARCH.md` (branch `claude/edge-blend`): Edge blend
+for Sky and Windows, gated guided matting for the linearly blended masks. Agreed in chat on
+Dec 7; the measurements marked "to measure" test it as it's built.
+
+**Edges are measured once per photo, never per edit.**
+
+- Edge refinement reads only the photo's auto mask, the reference decode and fixed settings, so
+  nothing in an edit can change it. It runs **once per photo and region**, the first time a
+  layer on that region uses it, and is saved next to the auto mask as a second file
+  ("matted"). Every variant shares it, other devices fetch it like the auto masks, and
+  Regenerate makes it again once per photo, not once per variant.
+- In an edit, **Edges is on or off** per layer: it picks the raw or the matted mask. No sliders,
+  so nothing to re-run. A region that needs other settings gets a new fixed default, not a
+  slider.
+- The method follows how the layer's edit blends:
+  - Sky and Windows (edits blend in stops): **Edge blend**, colour, brighter inside (Sky: reach
+    0.006, depth 3, grows, shrink-only with snow; Windows: depth 0.5, shrink only).
+  - Everything else (linear blend): **gated guided matting** (band 3 % of the long edge, window
+    radius 32 at 1536 px, eps 1e-3, grow reach 0.6 %, protect depth 1 %).
+  - If converting the matte's linear share to stops works later, Sky and Windows can move to
+    matting without the control changing.
+- **Edge blend comes out of the photo's baked Sky and Windows masks** (M4a bakes it in): the
+  raw file is the model's map fitted to the reference decode (and `WindowMask`'s rule for
+  Windows), the Edge-blended one is the matted file. The bake version goes up; records from M4a
+  are baked again from their saved grids (0.02 s for five on the Mac).
+
+**Defaults.** A layer made **from now on** (Auto, or added by hand) gets Edges:
+
+| Region | Edges on a new layer |
+| --- | --- |
+| Sky | On (Edge blend), when `SkyRange.mode`'s light check passes; decided once, at creation |
+| Windows | On (Edge blend) |
+| Person, Subject, Greenery, Buildings | On (gated matting) |
+| Water, Ground, Animals, Skin | Off (no gain on Water; Ground and Skin not tested; Animals too coarse) |
+
+A layer from an edit saved before M4b keeps today's look: Edges on for Sky and Windows, off for
+the rest. Gated matting reaches an old edit only when Auto is run again or the layer is added
+again ("an edit never changes because a model changed").
+
+**The steps after Edges are cheap and live.** Fixed order, one slot each (not a free list):
+additive steps first, subtractive ones last, so a range trims what growing pulled in (grow
+into the treeline, then "blue only" takes the trees back out).
+
+```
+photo's mask (raw or matted; both saved once per photo)
+  → Choke (grow or shrink, px at the reference size) → Feather (radius)   widen and soften
+  → Luminance range (low, high, softness) → Colour range (hue, width, softness)   multiply
+  → minus Person (at render, as M4a) → invert
+```
+
+- The two ranges multiply the mask, so their order between them doesn't matter. They act over
+  the whole region, not only its edge: "blue only" on a sky also takes out ropes and wires deep
+  inside it. Each has its own softness, since Feather comes before them.
+- They read the reference decode (R3) and are simple operations on the 1500 px mask, applied
+  live on every drag frame. When a slider is let go, the result is saved as the variant's baked
+  mask, content-addressed by (photo's mask file, steps, reference version), so variants with the
+  same steps share one file and an existing file skips the work. A layer with only Edges (or
+  nothing) uses the photo's file directly. Export and other devices never resolve.
+- Regenerate (R6) makes the matted mask once, then lays every variant's cheap steps over it again.
+
+**Detail tiles for full size.** A blurred edge changes slowly and 1500 px holds it; hair and
+sharp edges change within a pixel and lose strands when the 1500 px mask is enlarged (M4a's
+softness probe). A matted mask gets full-size tiles where it needs them:
+
+```
+mask = base (1500 px, 8-bit PNG, cropped, as now)
+     + detail tiles (256 px at full size, only in the unsure band, only where the base can't hold the edge)
+```
+
+- **Which tiles:** in the trimap's unsure band (the band matting already uses), where the
+  full-size matte differs from the enlarged base by more than a threshold (a start: over 8 levels
+  on over 1 % of the tile). Sure inside and outside are runs of 0 and 255 that PNG already
+  compresses, so a stored trimap adds nothing; it decides where full size is spent.
+- **Made** in the same one-time step: matting at full size inside those tiles only, over a
+  full-size decode at the reference settings (new: the reference decode is 1500 px).
+- **Rendering:** at 1500 px or below, the base only. Above, the base enlarged along the
+  picture's edges as now, and each overlapping tile replaces it exactly. The zoomed view loads
+  the visible tiles, export all of them.
+- **Saved** as content-addressed files listed in the mask's record with their positions. Choke
+  and Feather apply to base and tiles at their own scale, so a variant's baked mask carries
+  tiles too; a feathered one may drop them. Edge blend's masks likely need none (blurred by
+  nature); to measure.
+
+**To measure:**
+
+1. Phone: gated matting at 1500 px, one region and five; a Regenerate over about 5 variants;
+   against the 30 s cap. If it's slow, keep it on by default only for Person and Subject, where
+   the gain was largest.
+2. Tiles on the samples with people: tiles per matted Person and Subject mask, their size as
+   PNG, the full-size render difference with tiles against M4a's probe (0.167 % of bytes over 2
+   levels), and the full-size decode's time on the phone.
+3. Whether Sky still needs `SkyRange.mode`'s light gate with brighter inside on (golden-hour,
+   indoor and night photos with sky).
+
+**Split:**
+
+- **M4b1:** photo-level matted masks (Edge blend moved out of the bake; gated matting for the
+  linear regions), Edges on or off per layer with the defaults above, Choke and Feather, baked
+  variant masks. Measurement 1.
+- **M4b2:** Luminance and Colour ranges, with a histogram of the reference picture under the
+  mask and an eyedropper.
+- **M4b3:** detail tiles, after measurement 2.
 
 ## Rendering performance
 
@@ -586,7 +694,7 @@ from the reference decode will move masked areas a little.
 | M1 | **Reference decode** and **8-bit masks.** Build the reference decode; measure masks from it; store them 8-bit; measure the real file sizes. | Masks don't change when Exposure, white balance or noise reduction move. The save-matches-preview tests pass with 8-bit masks. Sizes known. |
 | M2 | **Persisted auto masks and attributes.** `PhotoMeasurements`, mask files, store records and sync. Editor and export load them instead of measuring. Regenerate (all). | Export of a masked edit doesn't measure. A second device shows the same masks. A model change doesn't change an existing edit. |
 | M3 | **Mask layers in `EditSettings`.** Edit-version bump and migration from per-region adjustments (R2). The one resolver. Editor UI lists masks as items. Regenerate per mask. | Old edits open with every adjustment on the matching layer; masked areas may shift once (R2). Editor and export compare pixel-equal at the same size. |
-| M4 | **Refinements and baked masks**: edges, luminance, colour, feather, choke; mask combinations; the resolver bakes, everything renders from baked masks. | Export and a second device render from baked masks without the reference decode, pixel-equal to the editor at the same size. Refinements don't move with Exposure. Baked-at-1500 edge softness at full size measured and accepted. **Performance 1 and 2:** no mask fitting in a drag frame or a preview render; the zoomed view does one upsample per mask. Drag frame and first zoomed render compared with P0. |
+| M4 | **Refinements and baked masks**: edges, luminance, colour, feather, choke; mask combinations; the resolver bakes, everything renders from baked masks. Split: M4a baked masks (done), M4b1 edges and choke/feather, M4b2 ranges, M4b3 detail tiles ("M4b: refinements"), M4c combinations. | Export and a second device render from baked masks without the reference decode, pixel-equal to the editor at the same size. Refinements don't move with Exposure. Baked-at-1500 edge softness at full size measured and accepted. **Performance 1 and 2:** no mask fitting in a drag frame or a preview render; the zoomed view does one upsample per mask. Drag frame and first zoomed render compared with P0. |
 | P1 | **Bounding boxes** (Rendering performance, 3): skip masks outside the zoomed area; crop each region's adjusted picture to its box plus reach. | Same pixels as without (test). Detail-in-a-small-mask render compared with P0. |
 | M5 | **Drawn masks** (Mac first): brush, linear and radial gradient, then brush refinement on any mask. | Drawn masks sync and export as drawn. |
 | M6 | **Attributes used**: Auto reads stored attributes; decide on XMP export (R4); library filters later. | Auto on a measured photo runs without measuring. |
