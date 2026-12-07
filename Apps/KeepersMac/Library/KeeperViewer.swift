@@ -22,6 +22,7 @@ struct KeeperViewer: View {
     /// own views watch it.
     let editor: MacEditorModel
     let keeper: LibraryListing.Keeper
+    /// Writes the edit's latest change first, while editing.
     let export: ([ExportTarget]) -> Void
     /// An export is running: another waits for it.
     let exportDisabled: Bool
@@ -91,11 +92,7 @@ struct KeeperViewer: View {
         .onKeyPress(.escape) {
             if !editing {
                 model.closeViewer()
-            } else if editor.cropping {
-                editor.cropping = false
-            } else if editor.pickingNeutral {
-                editor.pickingNeutral = false
-            } else {
+            } else if !editor.cancelMode() {
                 model.editing = false
             }
             return .handled
@@ -159,7 +156,9 @@ struct KeeperViewer: View {
                               : "Rename, make main, find the original, delete")
             }
             ToolbarItem {
-                Button("Export…", systemImage: "square.and.arrow.up") { exportShown() }
+                Button("Export…", systemImage: "square.and.arrow.up") {
+                    if let shown { export([ExportTarget(key: keeper.id, variant: shown.id)]) }
+                }
                     .disabled(shown == nil || exportDisabled)
                     .keyboardShortcut("e", modifiers: .command)
                     .help(editing ? "Export this photo as edited (⌘E)" : "Export the photo shown (⌘E)")
@@ -216,28 +215,13 @@ struct KeeperViewer: View {
     /// there too: the picture stays, with the reason and Find Original… over it. Going out
     /// saves (`EditorStage` closes the editor).
     private func toggleEditing() {
-        if editing {
-            model.editing = false
-        } else {
-            if let shown { model.openVariant = shown.id }
-            model.edit(keeper.id)
-        }
-    }
-
-    /// Exports the variant shown; while editing, its latest change is written first.
-    private func exportShown() {
-        guard let shown else { return }
-        let target = ExportTarget(key: keeper.id, variant: shown.id)
-        Task {
-            await editor.saveNow()
-            export([target])
-        }
+        if editing { model.editing = false } else { model.edit(keeper.id) }
     }
 
     /// Right-click on the photo or a variant: Edit and Export… first, then the toolbar's ⋯.
     @ViewBuilder private func menu(_ variant: LibraryListing.VariantEntry) -> some View {
         if !editing {
-            Button("Edit") { model.openVariant = variant.id; model.edit(keeper.id) }
+            Button("Edit") { model.edit(keeper.id, variant: variant.id) }
         }
         Button("Export…") { export([ExportTarget(key: keeper.id, variant: variant.id)]) }.disabled(exportDisabled)
         Divider()
@@ -296,7 +280,8 @@ struct KeeperViewer: View {
         case .missing:
             HStack(spacing: 6) {
                 Label("Original missing", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                Button("Find Original…") { model.findOriginal(of: keeper.id) }
+                // While editing, the bar over the photo has it.
+                if !editing { Button("Find Original…") { model.findOriginal(of: keeper.id) } }
             }
             .help("Editing and full-size export need the original RAW")
         case .notArrivedYet: Label("Original on its way", systemImage: "clock").help("Editing waits for it")

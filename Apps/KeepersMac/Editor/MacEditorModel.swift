@@ -407,6 +407,13 @@ final class MacEditorModel: ObservableObject {
         }
     }
 
+    /// Esc: ends crop mode or the white-balance dropper. False if neither was on.
+    func cancelMode() -> Bool {
+        if cropping { cropping = false; return true }
+        if pickingNeutral { pickingNeutral = false; return true }
+        return false
+    }
+
     /// Opens again the photo that couldn't be opened (its original found, or arrived).
     func retry() {
         guard case .failed = phase, let asked else { return }
@@ -544,7 +551,6 @@ final class MacEditorModel: ObservableObject {
 
     /// Every slider back to a new edit's (Auto's baseline cleared too).
     func resetAll() {
-        guard phase == .ready, !readOnly else { return }
         autoBaseline = nil
         settings = fresh
         syncAspect()

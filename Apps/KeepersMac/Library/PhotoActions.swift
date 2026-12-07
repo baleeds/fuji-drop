@@ -8,11 +8,10 @@ extension LibraryListing.Keeper {
     /// Why this keeper can only be viewed, not edited, right now: the editor works on the
     /// original RAW only. Nil when it can be edited (an original in the cloud is downloaded first).
     var viewOnlyReason: String? {
-        switch originalStatus {
-        case .missing: return "The original RAW isn't in the library, so this photo can only be viewed. Find it to edit."
-        case .notArrivedYet: return "The original RAW is still on its way from another device. Editing opens once it arrives."
-        case .onDevice, .inCloud, .waitingToUpload: return nil
-        }
+        guard !originalStatus.isAvailable else { return nil }
+        return originalStatus == .missing
+            ? "The original RAW isn't in the library, so this photo can only be viewed. Find it to edit."
+            : "The original RAW is still on its way from another device. Editing opens once it arrives."
     }
 
     /// The Edit button's tooltip.
@@ -49,7 +48,8 @@ struct PagingButtons: View {
 /// to cross the line between looking and editing, whichever side you're on.
 struct EditModeButton: View {
     let editing: Bool
-    var help = ""
+    /// Edit's tooltip (Done has its own).
+    let help: String
     let toggle: () -> Void
 
     var body: some View {

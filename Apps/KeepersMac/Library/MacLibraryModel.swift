@@ -178,13 +178,20 @@ final class MacLibraryModel: ObservableObject {
 
     /// Opens `key` in the editor: the viewer with the editor's panel in, paging (← →) and the
     /// film strip as they were.
-    func edit(_ key: String) {
+    /// `variant`: that one rather than the one shown (the keeper's main, if it wasn't open).
+    func edit(_ key: String, variant: UUID? = nil) {
         if open != key { openKeeper(key) }
+        if let variant { openVariant = variant }
         editing = true
     }
 
-    /// What Edit opens from the grid: the first selected keeper.
-    var keeperToEdit: String? { open ?? selectedKeepers.first }
+    /// What the grid's Edit opens: the first selected keeper.
+    var keeperToEdit: String? { selectedKeepers.first }
+
+    /// Each keeper's main variant, as Export… exports keepers from the grid.
+    func mainTargets(_ keys: [String]) -> [ExportTarget] {
+        keys.compactMap { key in listing.keepers[key].map { ExportTarget(key: key, variant: $0.mainVariant) } }
+    }
 
     // MARK: Variants
 
