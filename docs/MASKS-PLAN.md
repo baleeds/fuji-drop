@@ -459,6 +459,40 @@ The first run after an install pays once for building every kernel's GPU program
 iOS keeps them across launches after that. Compiled from source at run time, the existing kernels
 were already in that cache, which is why only the two new methods cost seconds above.
 
+**Measurement 2, Dec 7** (`TileProbeTests`, Mac, 8 photos: 9228767335, DSCF0003, 9535, 2828,
+0765, 2065, 1945, 4840). Per region, the mask as the renderer lays it at 1500 px, refined there
+("base") and enlarged as renders do (`EditRenderer.upsample`), against the same mask enlarged to
+full size and refined there (the reference); full-size tiles of the reference replace the
+enlarged base where over a share of their pixels differ by more than 8 levels.
+
+- **Non-finite pixels in the full-size decode.** The portrait 9228767335's full-size decode
+  (`decodeLinear` at scale 1) holds 6 non-finite pixels; its 1500 px decode, and the other 7
+  photos' full-size decodes, none. Shrunk to Edge blend's working size they become 1092, and the
+  blurs in `EdgeBlend.sides` spread them into rectangles where the inside's colour is missing;
+  the gate there pulled the Person mask to 0 (hair and skin dropped, hard-edged blocks). The
+  probe zeroes them before refining; the renderer doesn't yet.
+- **Storage, PNG, 8-bit** (medians over the photos with the region, max in brackets):
+
+  | Region | Raw at 1500 | Base at 1500 | Whole full-size refined | Tiles 256 px, over 1 % | Over 8 levels: before → after tiles |
+  | --- | --- | --- | --- | --- | --- |
+  | Person (7) | 47–256 KB | 97–374 KB | 0.8–2.9 MB | 76 tiles, 1204 KB (137, 2501) | 2.35 % → 0.013 % |
+  | Subject (7) | 41–94 KB | 94–219 KB | 0.8–1.9 MB | 67 tiles, 835 KB (112, 1719) | 1.83 % → 0.015 % |
+  | Greenery (8) | 18–111 KB | 29–241 KB | 0.25–2.1 MB | 29 tiles, 597 KB (123, 1854) | 1.81 % → 0.016 % |
+  | Sky, Edge blend (5) | 17–111 KB | 35–142 KB | 0.36–1.1 MB | 19 tiles, 346 KB (37, 700) | 0.51 % → 0.005 % |
+
+  Tiles cost about 75–90 % of the whole full-size mask as PNG: the sure inside and outside
+  already compress to almost nothing. 512 px tiles cost a little more; keeping tiles only over
+  5 % saves 10–40 % and leaves 0.15–0.29 % over 8 levels.
+- **Mac time:** full-size decode 0.10–0.30 s; full-size refine 0.06–0.20 s per matted region,
+  0.02–0.03 s for Edge blend.
+- **What the full-size reference looks like** (the 3 most-differing 512 px tiles per region,
+  `build/tile-probe/index.html`): ungated matting at full size keeps single strands of the
+  portrait's hair that the enlarged base blurs. With the gate, the reference also carves the
+  picture's texture into the mask: wood grain beside a hand (DSCF0765 Person), rings and speckle
+  in grass (DSCF2065 Greenery), snowflakes and tattoo outlines (DSCF9535, 9228767335 Person). The
+  enlarged base is smooth in the same places. Much of the difference the tiles hold is that
+  texture.
+
 **Split:**
 
 - **M4b1:** photo-level matted masks (Edge blend moved out of the bake; gated matting for the
