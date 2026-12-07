@@ -74,7 +74,10 @@ struct KeeperViewer: View {
                 }
             }
             .clipped()
-            .task(id: keeper.id) { await preloadNeighbours() }
+            // Only while viewing: the editor loads its own neighbours ahead.
+            .task(id: PreloadKey(key: keeper.id, editing: editing)) {
+                if !editing { await preloadNeighbours() }
+            }
             // The photo's details right under it, then the strip.
             infoLine
             Divider()
@@ -110,7 +113,7 @@ struct KeeperViewer: View {
         .onKeyPress(characters: .init(charactersIn: "\\aAcC"), phases: .down) { press in
             guard editing, press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
             switch press.characters.lowercased() {
-            case "\\": editor.showingOriginal.toggle()
+            case "\\": if editor.phase == .ready { editor.showingOriginal.toggle() }
             case "c": if editor.phase == .ready { editor.cropping.toggle() }
             default: editor.auto()
             }
@@ -193,6 +196,11 @@ struct KeeperViewer: View {
 
     private static let pixels = 1920
 
+    private struct PreloadKey: Equatable {
+        let key: String
+        let editing: Bool
+    }
+
     /// The keepers either side, decoded while this one is looked at, so ← → don't flash.
     /// Moving on cancels what hasn't started.
     private func preloadNeighbours() async {
@@ -215,7 +223,9 @@ struct KeeperViewer: View {
     /// there too: the picture stays, with the reason and Find Original… over it. Going out
     /// saves (`EditorStage` closes the editor).
     private func toggleEditing() {
-        if editing { model.editing = false } else { model.edit(keeper.id) }
+        // The variant shown, named: `openVariant` can still name one another device deleted
+        // (the viewer then shows the main one).
+        if editing { model.editing = false } else { model.edit(keeper.id, variant: shown?.id) }
     }
 
     /// Right-click on the photo or a variant: Edit and Export… first, then the toolbar's ⋯.

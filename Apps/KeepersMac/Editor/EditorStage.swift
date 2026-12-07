@@ -19,7 +19,7 @@ struct EditorStage: View {
             if let conflict = editor.conflict { ConflictBar(model: editor, conflict: conflict) }
             if case .failed(let reason) = editor.phase {
                 ViewOnlyBar(keeper: keeper, reason: reason,
-                            findOriginal: { library.findOriginal(of: keeper.id) }, retry: { editor.retry() })
+                            findOriginal: { library.findOriginal(of: keeper.id) }, retry: { editor.retry(keeper.id) })
             }
         }
         .onAppear {
@@ -40,7 +40,7 @@ struct EditorStage: View {
         }
         .onChange(of: VariantChoice(key: keeper.id, variant: library.openVariant)) { editor.open(keeper.id, variant: library.openVariant) }
         // Its original found (Find Original…) or arrived from another device: open it for editing.
-        .onChange(of: keeper.originalStatus) { if keeper.originalStatus.isAvailable { editor.retry() } }
+        .onChange(of: keeper.originalStatus) { if keeper.originalStatus.isAvailable { editor.retry(keeper.id) } }
         // A duplicate made here: the viewer follows to it.
         .onChange(of: editor.photo) { if let p = editor.photo, p.key == keeper.id, library.openVariant != p.id { library.openVariant = p.id } }
     }

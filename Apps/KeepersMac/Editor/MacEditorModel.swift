@@ -292,13 +292,12 @@ final class MacEditorModel: ObservableObject {
                 fresh = start.cleared
                 fresh.noise = engine.source.tunedNoise
                 readOnly = variant.isReadOnly
-                var said = notes
-                if readOnly { said.append("Edited in a newer Keepers: you can look, but changes here aren't saved.") }
                 replaceEdit(Snapshot(settings: start, auto: variant.auto), saves: false)
                 restoreHistory()
                 watchOtherDevices(key: key)
                 phase = .ready
-                if !said.isEmpty { say(said.joined(separator: " ")) }
+                // A read-only variant says so in its "View only" pill (`EditorCanvas`), not here.
+                if !notes.isEmpty { say(notes.joined(separator: " ")) }
                 if tool == .masks { findMasks() }
                 requestRender()
             } catch {
@@ -414,9 +413,10 @@ final class MacEditorModel: ObservableObject {
         return false
     }
 
-    /// Opens again the photo that couldn't be opened (its original found, or arrived).
-    func retry() {
-        guard case .failed = phase, let asked else { return }
+    /// Opens again `key`, if it's the photo that couldn't be opened (its original found, or
+    /// arrived). Another key (asked while paging on) is left alone.
+    func retry(_ key: String) {
+        guard case .failed = phase, let asked, asked.key == key else { return }
         photo = nil
         open(asked.key, variant: asked.variant)
     }

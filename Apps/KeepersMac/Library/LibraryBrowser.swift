@@ -290,7 +290,8 @@ private struct MomentGrid: View {
             return .handled
         }
         .onKeyPress(characters: .init(charactersIn: "e"), phases: .down) { press in
-            guard press.modifiers.isEmpty, let first = model.selectedKeepers.first else { return .ignored }
+            guard press.modifiers.isDisjoint(with: [.command, .control, .option]),
+                  let first = model.selectedKeepers.first else { return .ignored }
             model.edit(first)
             return .handled
         }

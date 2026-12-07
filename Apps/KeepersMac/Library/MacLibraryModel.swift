@@ -109,11 +109,13 @@ final class MacLibraryModel: ObservableObject {
     }
 
     /// The sidebar's choice. The same choice again changes nothing (writing it back would
-    /// redraw everything); a new one closes the viewer.
+    /// redraw everything); a new one closes the viewer and clears the selection, which may
+    /// hold moments the new scope doesn't show (Export… is enabled by the selection alone).
     func choose(_ new: Scope) {
         guard new != scope else { return }
         scope = new
         if open != nil { open = nil }
+        if !selection.isEmpty { selection = [] }
         editing = false
     }
 
