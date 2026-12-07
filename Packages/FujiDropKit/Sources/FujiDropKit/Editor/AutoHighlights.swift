@@ -16,7 +16,7 @@ import Foundation
 public enum AutoHighlightTuning {
     /// The skin's top: this percentile of the Skin mask's luma (0–100, as the waveform shows it).
     public static let skinTop = 0.995
-    /// Where the skin's top is brought to: Auto's plain skin cap (79) plus this, plus
+    /// Where the skin's top is brought to: Auto's plain skin cap (75) plus this, plus
     /// `skinRaiseShare` of what the light and mixed complexions raised the cap by. Exposure lets
     /// sunlit skin go bright (owner, Dec 1: blown skin in contrasty sun is fine), but glare on it
     /// still comes down (owner, Dec 4: the beach, DSCF0765, should get it).

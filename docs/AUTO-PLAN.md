@@ -126,6 +126,17 @@ What changes in the plan:
    weighted as the skin cap is; mixed complexions share one line.
 3. **Per-light lean** on top, from the classifier (Vision-checked): shade +20, golden and dusk
    +10, sun +4, overcast 0 (landscapes) — each tested against the owner's edits like A8's rules.
+   Skin rules revised Dec 6 (`whiteBalance`): edge red of the band → toward the line by at most
+   16°, chroma held (floor 8), temperature and tint solved together; edge yellow of the band →
+   temperature alone (cooler only); chroma outside 8–18 → temperature alone, then tint holds the
+   edge in the band. Shade's +20 lean removed (owner, Dec 6: the skin makes the difference).
+   On the 33 edits (`WhiteBalanceTests`): temperature error 6.4 mireds, tint 2.21 (as shot 9.3 /
+   2.36; with shade's +20 kept, 5.8 / 2.01; a temperature-only skin solve with a fixed 0.46
+   tint-per-mired ratio, tried first, 6.9 / 2.29 with shade at +10). Without the lean DSCF4840
+   reaches the line mostly by tint: +4 mireds, tint −18 (owner +21, −8). The 16° cap changes nothing on the 33; on DSCF3757 (owner 5600 K, Tint
+   slider −6) Auto gives 5841 K / −7 with it, 5921 K / −18 without. Tried and dropped: frame
+   estimates (bright neutrals 18.0 mireds / 7.13 tint, grey-edge 39.3 / 25.2, against as shot
+   10.7 / 2.36); holding chroma whenever the edge moves (tint 3.53).
 4. **Keep the mood for natural low light and fire**: golden, dusk and fire skip or soften the
    skin solve. **Indoor goes 70 % of the way** (owner, Dec 1: "I might have overdone it a bit;
    tone back my correction by 30 % so we keep some of that tungsten tonality"): Auto makes 70 %
@@ -613,6 +624,8 @@ Each ends with a gate, as in the film plan.
   every rule tried, constant, mean only, sky removed, other percentiles, landed within noise):
   needs ~10 more landscape edits (under trees, mist, overcast) before a rule of their own. Then the
   lightest face's skin is **capped** at 79 (never pushed up to it: complexion-safe).
+  Lowered to **75** on Dec 6 (owner: Auto comes in too bright). On the edits (`AutoSheetTests`):
+  exposure error 0.30 EV at 75, 0.29 at 79; highlights 10.5 / 10.4, shadows 9.3 / 9.0.
   - Found by testing (`MeterDataTests`, offline): a full re-meter to one target, any weighting
     (average, centre, subject ×3/9/30, faces, sky down), did worse than +0.5 EV on every photo
     (0.79–1.02 vs 0.48): the X-T1's own 256-zone matrix meter already set the exposure, and the

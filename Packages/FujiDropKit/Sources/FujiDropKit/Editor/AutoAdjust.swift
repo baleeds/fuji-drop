@@ -17,7 +17,7 @@ public enum AutoTuning {
     /// (Dec 1: the newer edits pull highlights harder and lift shadows less; leave-one-out 10.7
     /// and 9.5).
     public static let targets = AutoAdjust.Targets(highlights: .init(intercept: -0.064, slope: 0.056),
-                                                   shadows: .init(intercept: 0.010, slope: -0.059), skinCap: 79,
+                                                   shadows: .init(intercept: 0.010, slope: -0.059), skinCap: 75,
                                                    meter: .init(intercept: 0.711, mean: -0.170, brightEnd: -0.405),
                                                    vibrance: 0)
     /// Faces whose centre is this close to the frame's edge (fraction of each side) don't cap
@@ -33,6 +33,14 @@ public enum AutoTuning {
     /// stage light): the owner's own edges scatter ±5°, about ±15 mireds, more than the
     /// camera's error, so near the line the light's lean does better (Dec 1).
     public static let skinHueDeadBand = 6.0
+    /// Skin's chroma (`SkinHue.chroma`, median ×100): Auto warms skin paler than this and cools
+    /// skin richer, by temperature (owner's portraits, Dec 6: pale skin in flat light, 5–8, was
+    /// warmed to 8–11; rich tungsten skin, 21–25, cooled to about 18; between, left alone).
+    public static let skinChromaRange = 8.0...18.0
+    /// Skin red of the line moves toward it by at most this (degrees): the owner's far-off
+    /// portraits moved about 16° and stopped short (DSCF3757 97° → 114°, DSCF2828 101° → 118°,
+    /// DSCF4489 96° → 112°), with tint toward green holding the chroma.
+    public static let skinEdgeMaxMove = 16.0
     /// What counts as skin colour (`Scene.skinHue`): luma (0–100) away from black and clipping,
     /// and hues between red and yellow (past those it's lips, eyes or noise), degrees from +Cb.
     static let skinHueLuma = 15.0...90.0
@@ -72,9 +80,9 @@ public enum AutoTuning {
         // Owner: in bright contrasty sun (and on a beach) blown skin is fine, expected without HDR.
         // White balance (warmth, mireds warmer than as shot): the owner's edits by light (Dec 1):
         // sun as shot or a nudge (+3 beats 0: the classifier spreads sun photos onto shade and
-        // golden), shade +19 to +21 every time, golden and dusk warmer still.
+        // golden), shade +19 to +21 every time, golden and dusk warmer still. Shade has no lean
+        // (owner, Dec 6): its portraits' warmth comes from the skin rules (`whiteBalance`).
         .sun: .init(skinCap: 10, warmth: 3),
-        .shade: .init(warmth: 20),
         // The skin's move toward its edge held back (skinHeld): indoor 30 % (owner, Dec 1: keep
         // some tungsten), golden half, dusk and fire all of it (their mood).
         .golden: .init(warmth: 9, skinHeld: 0.5),
@@ -714,34 +722,122 @@ public enum AutoAdjust {
             return best.x
         }
 
-        /// White balance (A4) into `v`, from the camera's: the light's lean (`t.warmth`). With
-        /// skin far off its edge (`AutoTuning.skinHueDeadBand`), temperature moves it to
-        /// `AutoTuning.skinHueEdge`, `t.skinShare` of the way. Otherwise, where the lean warms,
-        /// tint holds the edge (`holdSkinWithTint`).
+        /// White balance (A4) into `v`, from the camera's: the light's lean (`t.warmth`). Then the
+        /// skin, the owner's way (`t.skinShare` of the way):
+        /// - edge red of the band (`AutoTuning.skinHueDeadBand` around `AutoTuning.skinHueEdge`):
+        ///   toward the line by at most `AutoTuning.skinEdgeMaxMove`, its chroma held (at least
+        ///   the range's floor), temperature and tint solved together;
+        /// - edge yellow of the band: temperature alone brings it to the line;
+        /// - chroma outside `AutoTuning.skinChromaRange`: temperature alone brings it to the
+        ///   range, then tint holds the edge inside the band;
+        /// - otherwise, where the lean warms, tint holds the edge (`holdSkinWithTint`).
         private func whiteBalance(_ v: inout Values, targets t: Targets) -> String {
-            let asShot = 1e6 / source.asShotTemperature
+            let asShot = 1e6 / source.asShotTemperature, shotTint = source.asShotTint
             var mireds = asShot - t.warmth
             var why = abs(t.warmth) < 0.5 ? "as shot" : String(format: "%+.0f mireds warmer (the light)", t.warmth)
             defer { if abs(mireds - asShot) >= 0.5 { v.temperature = source.kelvin(miredOffset: asShot - mireds) } }
             var u = v
             u.temperature = source.kelvin(miredOffset: t.warmth)
-            guard let edge = skinHue(u)?.edge else { return note(mireds, why) }
-            let target = AutoTuning.skinHueEdge
-            if t.skinShare > 0, abs(edge - target) > AutoTuning.skinHueDeadBand {
-                let cap = AutoTuning.temperatureCapMireds
-                let solved = skinSolve(u, from: mireds, edge: edge, target: target, step: 10, within: (asShot - cap)...(asShot + cap)) {
-                    $0.temperature = source.kelvin(miredOffset: asShot - $1)
+            guard let hue = skinHue(u) else { return note(mireds, why) }
+            let line = AutoTuning.skinHueEdge, band = AutoTuning.skinHueDeadBand
+            let (lower, upper) = (line - band, line + band)
+            let chroma = AutoTuning.skinChromaRange
+            var solved: (mireds: Double, tint: Double)?
+            var aim = ""
+            if hue.edge < lower {
+                let edge = min(line, hue.edge + AutoTuning.skinEdgeMaxMove), c = max(hue.chroma, chroma.lowerBound)
+                solved = skinSolve(u, mireds: mireds, targets: (edge, c))
+                aim = String(format: "skin's edge %.0f° → %.0f°, chroma %.1f → %.1f", hue.edge, edge, hue.chroma, c)
+            } else if hue.edge > upper {
+                solved = temperatureSolve(u, mireds: mireds, target: line, cooler: true) { $0.edge }
+                aim = String(format: "skin's edge %.0f° → %.0f°", hue.edge, line)
+            } else if !chroma.contains(hue.chroma) {
+                let c = clamp(hue.chroma, chroma)
+                if var s = temperatureSolve(u, mireds: mireds, target: c, cooler: hue.chroma > c, { $0.chroma }) {
+                    var w = u
+                    w.temperature = source.kelvin(miredOffset: asShot - s.mireds)
+                    if let e = skinHue(w)?.edge, !(lower...upper).contains(e) {
+                        s = skinSolve(w, mireds: s.mireds, targets: (clamp(e, lower...upper), c)) ?? s
+                    }
+                    solved = s
                 }
-                if abs(solved - mireds) >= 0.5 {
-                    mireds += t.skinShare * (solved - mireds)
-                    why += String(format: "; skin's edge %.0f° toward %.0f°%@", edge, target,
-                                  t.skinShare < 1 ? String(format: ", %.0f%% of the way (the light)", 100 * t.skinShare) : "")
-                }
-            } else if t.skinShare > 0, t.warmth > 0.5, let held = holdSkinWithTint(u, edge: edge, shotEdge: skinHue(v)?.edge) {
+                aim = String(format: "skin's chroma %.1f → %.1f", hue.chroma, c)
+            }
+            if t.skinShare > 0, let solved {
+                mireds += t.skinShare * (solved.mireds - mireds)
+                let tint = shotTint + t.skinShare * (solved.tint - shotTint)
+                if abs(tint - shotTint) >= 0.5 { v.tint = tint }
+                why += String(format: "; %@: tint %+.0f%@", aim, tint - shotTint,
+                              t.skinShare < 1 ? String(format: ", %.0f%% of the way (the light)", 100 * t.skinShare) : "")
+            } else if solved == nil, t.skinShare > 0, t.warmth > 0.5,
+                      let held = holdSkinWithTint(u, edge: hue.edge, shotEdge: skinHue(v)?.edge) {
                 v.tint = held.tint
-                why += String(format: "; tint %+.0f holds the skin's edge at %.0f°", held.tint - source.asShotTint, held.edge)
+                why += String(format: "; tint %+.0f holds the skin's edge at %.0f°", held.tint - shotTint, held.edge)
             }
             return note(mireds, why)
+        }
+
+        /// Temperature alone (mireds, from `m0`; tint as shot) where `metric` of the skin reaches
+        /// `target`, searching only `cooler` or warmer than `m0`: secant steps, each held to ±25
+        /// mireds and the whole within the cap; the trial nearest wins. Nil when the skin can't be
+        /// measured or nothing moves.
+        private func temperatureSolve(_ v: Values, mireds m0: Double, target: Double, cooler: Bool,
+                                      _ metric: (SkinHue) -> Double) -> (mireds: Double, tint: Double)? {
+            let asShot = 1e6 / source.asShotTemperature, cap = AutoTuning.temperatureCapMireds
+            // More mireds is cooler.
+            let allowed = cooler ? m0...(asShot + cap) : (asShot - cap)...m0
+            func f(_ m: Double) -> Double? {
+                var u = v
+                u.temperature = source.kelvin(miredOffset: asShot - m)
+                return skinHue(u).map { metric($0) - target }
+            }
+            guard var f1 = f(m0) else { return nil }
+            var (x1, x2) = (m0, clamp(m0 + (cooler ? 5 : -5), allowed))
+            guard var f2 = f(x2) else { return nil }
+            var best = abs(f1) <= abs(f2) ? (x: x1, miss: abs(f1)) : (x: x2, miss: abs(f2))
+            for _ in 0..<6 {
+                guard abs(f2 - f1) > 1e-6, best.miss > 0.25 else { break }
+                let next = clamp(clamp(x2 - f2 * (x2 - x1) / (f2 - f1), (x2 - 25)...(x2 + 25)), allowed)
+                guard let fn = f(next) else { break }
+                (x1, f1, x2, f2) = (x2, f2, next, fn)
+                if abs(fn) < best.miss { best = (next, abs(fn)) }
+            }
+            return abs(best.x - m0) < 0.5 ? nil : (best.x, source.asShotTint)
+        }
+
+        /// Temperature (mireds, from `mireds`) and tint (from as shot) that bring the skin's edge
+        /// and chroma to `targets`: Newton steps on a finite-difference Jacobian, each step held
+        /// to ±25 mireds and ±12 tint and the whole within Auto's caps. The trial nearest the
+        /// targets wins (edge in degrees, chroma ×2); nil when the skin can't be measured.
+        private func skinSolve(_ v: Values, mireds m0: Double, targets: (edge: Double, chroma: Double)) -> (mireds: Double, tint: Double)? {
+            let asShot = 1e6 / source.asShotTemperature, shotTint = source.asShotTint
+            let (mCap, tCap) = (AutoTuning.temperatureCapMireds, AutoTuning.tintCap)
+            func f(_ x: SIMD2<Double>) -> SIMD2<Double>? {
+                var u = v
+                u.temperature = source.kelvin(miredOffset: asShot - x.x)
+                u.tint = x.y
+                return skinHue(u).map { SIMD2($0.edge - targets.edge, $0.chroma - targets.chroma) }
+            }
+            func miss(_ r: SIMD2<Double>) -> Double { abs(r.x) + 2 * abs(r.y) }
+            var x = SIMD2(m0, shotTint)
+            guard var fx = f(x) else { return nil }
+            var best = (x: x, miss: miss(fx))
+            let (dm, dt) = (-5.0, -3.0)
+            for _ in 0..<5 {
+                if abs(fx.x) < 0.5, abs(fx.y) < 0.25 { break }
+                guard let fm = f(x + SIMD2(dm, 0)), let ft = f(x + SIMD2(0, dt)) else { break }
+                let (a, c) = ((fm.x - fx.x) / dm, (fm.y - fx.y) / dm)
+                let (b, d) = ((ft.x - fx.x) / dt, (ft.y - fx.y) / dt)
+                let det = a * d - b * c
+                guard abs(det) > 1e-9 else { break }
+                var step = SIMD2((-fx.x * d + fx.y * b) / det, (fx.x * c - fx.y * a) / det)
+                step = SIMD2(clamp(step.x, -25...25), clamp(step.y, -12...12))
+                x = SIMD2(clamp(x.x + step.x, (asShot - mCap)...(asShot + mCap)), clamp(x.y + step.y, (shotTint - tCap)...(shotTint + tCap)))
+                guard let next = f(x) else { break }
+                fx = next
+                if miss(fx) < best.miss { best = (x, miss(fx)) }
+            }
+            return best.x == SIMD2(m0, shotTint) ? nil : (best.x.x, best.x.y)
         }
 
         /// The owner's way: warmth for life in the skin, tint to keep it on the line. The warming
