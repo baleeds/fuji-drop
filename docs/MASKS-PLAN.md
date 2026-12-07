@@ -130,7 +130,7 @@ struct AutoMask: Codable, Identifiable {
 struct MaskLayer: Codable, Identifiable {
     var id: UUID
     var name: String?
-    var source: MaskSource               // .auto(id, version) | .selected(SelectedThing) | .drawn(DrawnMask) | .combined(op, [ids])
+    var source: MaskSource               // .auto(id, version) | .drawn(DrawnMask) | .combined(op, [ids]); a selected thing is a photo mask, so .auto (M5)
     var refinements: Refinements
     var inverted: Bool
     var adjustments: EditSettings.MaskAdjustments   // as now
@@ -343,7 +343,7 @@ region, or how the mask was made, decides the kind.
 
 | Kind | From the photo's auto masks | Added by hand | Edge |
 | --- | --- | --- | --- |
-| **Thing** | Subject, Person | A selected thing: tap, box or scribble on it (M5) | **Learned matting** |
+| **Thing** | Subject, Person | A selected thing: tap, box or scribble on it; it joins the photo's masks (M5) | **Learned matting** |
 | **Bright area** | Sky, Windows | Not for now | **Edge blend** |
 | **Region** | Greenery, Buildings, Water, Ground, Animals, Skin | Brush and gradients (M5) | None |
 
@@ -353,7 +353,8 @@ region, or how the mask was made, decides the kind.
   The auto ones are vague sections of the photo, not distinct things, so a fine edge doesn't
   help them; a drawn one has the edge the owner drew.
 
-**Auto things and bright areas are matted once per photo, never per edit.**
+**Things and bright areas are matted once per photo, never per edit** (a selected thing is one of
+the photo's masks, M5).
 
 - Matting reads only the photo's auto masks and a **half-size decode** at the reference settings
   (half the long edge: 2448 px on the X-T1), so nothing in an edit can change it. It runs once
@@ -799,7 +800,7 @@ from the reference decode will move masked areas a little.
 | M3 | **Mask layers in `EditSettings`.** Edit-version bump and migration from per-region adjustments (R2). The one resolver. Editor UI lists masks as items. Regenerate per mask. | Old edits open with every adjustment on the matching layer; masked areas may shift once (R2). Editor and export compare pixel-equal at the same size. |
 | M4 | **Refinements and baked masks**: edges, luminance, colour, feather, choke; mask combinations; the resolver bakes, everything renders from baked masks. Split: M4a baked masks (done), M4b1 matted Sky and Windows and choke/feather, M4b2 learned matting for Subject and Person, M4b3 ranges ("M4b: refinements"), M4c combinations. | Export and a second device render from baked masks without the reference decode, pixel-equal to the editor at the same size. Refinements don't move with Exposure. Things and bright areas matted at half size, regions baked at 1500. **Performance 1 and 2:** no mask fitting in a drag frame or a preview render; the zoomed view does one upsample per mask. Drag frame and first zoomed render compared with P0. |
 | P1 | **Bounding boxes** (Rendering performance, 3): skip masks outside the zoomed area; crop each region's adjusted picture to its box plus reach. | Same pixels as without (test). Detail-in-a-small-mask render compared with P0. |
-| M5 | **Masks added by hand** (Mac first). A **selected thing** (a thing, M4b): tap, box or scribble on it; Vision's `GenerateIterativeSegmentationRequest` (iOS 27, macOS 27; model downloaded on first use) gives its mask, refined with more taps to include or exclude; learned matting gives its edge when the selection is done. A **drawn region** (a region): brush, linear and radial gradient. Then brush refinement on any mask. | Hand-made masks sync and export as made. A selected thing saves its matted mask as pixels (the taps alone can't remake it on a device without iOS 27, or after the model changes), content-addressed so variants with the same selection share it. |
+| M5 | **Masks added by hand** (Mac first). A **selected thing** (a thing, M4b): tap, box or scribble on it; Vision's `GenerateIterativeSegmentationRequest` (iOS 27, macOS 27; model downloaded on first use) gives its mask, refined with more taps to include or exclude; learned matting gives its edge when the selection is done. It becomes **one of the photo's masks**, beside the auto ones: saved and matted once per photo, synced like them, listed with them, and any variant's layer refers to it as it does to Subject. A **drawn region** (a region): brush, linear and radial gradient. Then brush refinement on any mask. | Hand-made masks sync and export as made. A selected thing is saved as its matted pixels (the taps alone can't remake it on a device without iOS 27, or after the model changes); a device without iOS 27 renders and uses it, but can't select a new one. |
 | M6 | **Attributes used**: Auto reads stored attributes; decide on XMP export (R4); library filters later. | Auto on a measured photo runs without measuring. |
 | P2 | **2× baked copies** of small masks for zoom, if M4's numbers show the zoomed upsample still costs or 100 % edges look soft. | Measured against M4. |
 | P3 | **Packed masks**, then one kernel for every region's tone and colour, if profiling after P1 shows the per-region blends matter. | Measured against P1; same pixels. |
