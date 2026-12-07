@@ -1007,7 +1007,7 @@ private struct WhiteBalanceControls: View {
             EditSlider("Tint", value: Binding(
                 get: { source.tintSlider(model.settings.tint ?? source.asShotTint) },
                 set: { model.settings.tint = abs($0) < 0.005 ? nil : source.tint(atSlider: $0) }),
-                       model: model, display: { String(format: "%+.0f", $0 * 100) })
+                       model: model, display: EditRenderer.Source.tintLabel)
         }
     }
 }
@@ -1288,6 +1288,11 @@ private struct MaskSliders: View {
         case .texture: EditSlider("Texture", value: value, model: model)
         case .sharpening: EditSlider("Sharpening", value: value, model: model)
         case .warmth: EditSlider("Warmth", value: value, model: model)
+        case .temperature:
+            EditSlider("Temperature", value: value, model: model, display: { v in
+                model.source?.regionTemperatureLabel(slider: v, edit: model.settings.temperature) ?? EditRenderer.Source.tintLabel(v)
+            })
+        case .tint: EditSlider("Tint", value: value, model: model, display: EditRenderer.Source.tintLabel)
         case .saturation: EditSlider("Saturation", value: value, model: model)
         case .hue:
             EditSlider("Hue", value: value, model: model,

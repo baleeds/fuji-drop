@@ -94,6 +94,13 @@ public struct EditSettings: Codable, Equatable, Sendable {
         public var warmth: Double = 0
         public var saturation: Double = 0
         public var hue: Double = 0
+        /// The region's own white balance, from the edit's, on the editors' white balance scale
+        /// (−1…1, `Source.temperatureSliderMireds`, `tintSliderUnits`): Temperature ±150 mireds, positive balancing it for bluer light than the rest
+        /// (daylight through a window in a lamp-lit room) so it renders warmer; Tint ±100. On
+        /// the light before the stock, as the edit's white balance is (`EditRenderer.lightBalance`),
+        /// not a tint on the finished picture as Warmth is.
+        public var temperature: Double = 0
+        public var tint: Double = 0
 
         public init(exposure: Double = 0, highlights: Double = 0, contrast: Double = 0, dehaze: Double = 0, clarity: Double = 0,
                     texture: Double = 0, sharpening: Double = 0,
@@ -103,7 +110,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
             (self.warmth, self.saturation, self.hue) = (warmth, saturation, hue)
         }
 
-        public var isIdentity: Bool { !usesTone && !usesDehaze && !usesDetail && !usesColour }
+        public var isIdentity: Bool { !usesTone && !usesDehaze && !usesDetail && !usesColour && !usesBalance }
+        var usesBalance: Bool { abs(temperature) > 0.001 || abs(tint) > 0.001 }
         /// Exposure, Contrast or Highlights: on the light before the stock.
         var usesTone: Bool { abs(exposure) > 0.001 || abs(contrast) > 0.001 || usesHighlights }
         var usesHighlights: Bool { abs(highlights) > 0.001 }
@@ -113,7 +121,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         var usesColour: Bool { abs(warmth) > 0.001 || abs(saturation) > 0.001 || abs(hue) > 0.001 }
 
         private enum CodingKeys: String, CodingKey {
-            case exposure, highlights, contrast, dehaze, clarity, texture, sharpening, warmth, saturation, hue
+            case exposure, highlights, contrast, dehaze, clarity, texture, sharpening, warmth, saturation, hue, temperature, tint
         }
 
 
@@ -129,6 +137,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
             warmth = try c.decodeIfPresent(Double.self, forKey: .warmth) ?? 0
             saturation = try c.decodeIfPresent(Double.self, forKey: .saturation) ?? 0
             hue = try c.decodeIfPresent(Double.self, forKey: .hue) ?? 0
+            temperature = try c.decodeIfPresent(Double.self, forKey: .temperature) ?? 0
+            tint = try c.decodeIfPresent(Double.self, forKey: .tint) ?? 0
         }
     }
 

@@ -134,6 +134,7 @@ public final class PhotoReading: @unchecked Sendable {
         // The scene regions' conditions: which light, and whether there's snow (`SkyRange`).
         if wantsScene { masks.classes = classes }
         masks.timings = timings
+        masks.asShot = (source.asShotTemperature, source.asShotTint)
         return masks
     }
 
