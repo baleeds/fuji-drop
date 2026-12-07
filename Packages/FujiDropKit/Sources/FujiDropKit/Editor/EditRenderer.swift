@@ -461,7 +461,9 @@ extension EditRenderer {
         ])?.cropped(to: e) ?? dehazeWithFilters(image, amount: amount, analysis: analysis)
     }
 
-    private static let dehazeKernel = MetalKernels.colorKernels("""
+    private static let dehazeKernel = MetalKernels.colorKernels(dehazeSource, label: "Dehaze")["dhApply"]
+
+    static let dehazeSource = """
         #include <CoreImage/CoreImage.h>
         using namespace metal;
 
@@ -475,7 +477,7 @@ extension EditRenderer {
             float g = positive > 0.5 ? 1.0 / max(1.0 - strength * clamp(d, 0.0, 1.0), 0.35) : 1.0 - strength * d;
             return float4(px.rgb * g + a * (1.0 - g), 1.0);
         }
-        """, label: "Dehaze")["dhApply"]
+        """
 
     /// `dehaze` as separate Core Image filters.
     static func dehazeWithFilters(_ image: CIImage, amount: Double, analysis: EditAnalysis) -> CIImage {

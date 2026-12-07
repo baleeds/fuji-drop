@@ -171,7 +171,7 @@ enum GuidedMatte {
     }
 
     /// Metal kernels, compiled once. Images carry alpha 1; values in RGB.
-    private struct Kernels: @unchecked Sendable {
+    struct Kernels: @unchecked Sendable {
         let product, squares, crosses, slope, intercept, unsure, apply: CIColorKernel
         let square1, variance, slopeW, error, apply3, gate: CIColorKernel
 

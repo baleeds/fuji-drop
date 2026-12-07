@@ -82,7 +82,7 @@ enum EdgeBlend {
     private static let kernels = MetalKernels.colorKernels(source, label: "Edge blend")
 
     // Every image keeps alpha 1: Core Image treats alpha as coverage, not as a data channel.
-    private static let source = """
+    static let source = """
     #include <CoreImage/CoreImage.h>
     using namespace metal;
 
