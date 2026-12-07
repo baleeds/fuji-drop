@@ -427,6 +427,24 @@ mask = base (1500 px, 8-bit PNG, cropped, as now)
 3. Whether Sky still needs `SkyRange.mode`'s light gate with brighter inside on (golden-hour,
    indoor and night photos with sky).
 
+**Measurement 1, Dec 7** (`RefinementTimings`: each found region's mask as the renderer lays it,
+refined over the 1500 px reference decode and read back at 8 bits; Sky by Edge blend with its
+settings, the rest by gated matting `gmg:0.03:32:1e-3`. Mac: `RefinementTimingsTests`; phone:
+the editor's ⋯ menu, Time Refinements, owner, render.log. One run each, ms):
+
+| DSCF0765 (7 regions) | Mac14,5, first use | Mac, median of 5 | iPhone 16, first use | iPhone, median of 5 |
+| --- | --- | --- | --- | --- |
+| Sky, Edge blend | 94 | 6 | **4087** | 11 |
+| Person, matting | 89 | 26 | **5599** | 50 |
+| Subject, matting | 29 | 28 | 59 | 47 |
+| Greenery, Buildings, Water, Ground, matting | 26–27 each | 27–28 | 52–57 each | 52–57 |
+| All 7 in a row | 316 | | 9965 | |
+
+The first region of each method pays for compiling its Metal kernels at run time
+(`MetalKernels.colorKernels`, one compile per kernel): about 4–5.5 s each on the phone, under
+0.1 s on the Mac. After that, a region costs about 50–60 ms on the phone, about twice the Mac.
+Mac, other photos, all in a row: DSCF2828 229 ms (6 regions), DSCF1700 213 ms (3).
+
 **Split:**
 
 - **M4b1:** photo-level matted masks (Edge blend moved out of the bake; gated matting for the
