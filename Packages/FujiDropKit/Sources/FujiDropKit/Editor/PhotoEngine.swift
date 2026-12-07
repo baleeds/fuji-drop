@@ -175,7 +175,13 @@ public final class PhotoEngine: @unchecked Sendable {
         if request.scopes {
             // Scopes of what's on screen only.
             let e = picture.measured.extent
-            let visible = request.scopeRegion.denormalized(in: e).integral.intersection(e)
+            var visible = request.scopeRegion.denormalized(in: e).integral.intersection(e)
+            // A tiny area (a swatch marked zoomed far in) is still measured, at 2 px at least,
+            // rather than the whole picture.
+            if !visible.isNull, visible.width < 2 || visible.height < 2 {
+                visible = visible.insetBy(dx: min(0, visible.width - 2) / 2, dy: min(0, visible.height - 2) / 2)
+                    .integral.intersection(e)
+            }
             let region = visible.width >= 2 && visible.height >= 2 ? picture.measured.cropped(to: visible) : picture.measured
             let scopes = Scopes.measure(region, zoom: request.scopeZoom)
             traces = (scopes?.vectorImage(), scopes?.waveformImage())
@@ -263,8 +269,12 @@ public final class PhotoEngine: @unchecked Sendable {
     /// full-resolution RAW on the iPhone (docs/render-spike.md, "Black frames"), which drawn over
     /// the preview showed as a black square. A black one is rendered again from a fresh decode;
     /// black twice, nil (the preview shows). `note` hears about each, for the editor's log.
+    ///
+    /// The scopes measure `scopeRegion` (normalized in the finished picture) if given, else the
+    /// whole of `region`; none if `scopeRegion` isn't within the area rendered.
     public func renderDetail(settings s: EditSettings, region: CGRect, longEdge: Double = 1600,
-                             analysis: EditAnalysis?, masks: EditMasks?, scopeZoom: Double = 1, scopes: Bool = true,
+                             analysis: EditAnalysis?, masks: EditMasks?, scopeRegion: CGRect? = nil,
+                             scopeZoom: Double = 1, scopes: Bool = true,
                              isCurrent: () -> Bool = { true }, note: (String) -> Void = { _ in }) -> DetailResult? {
         detailLock.lock()
         defer { detailLock.unlock() }
@@ -291,7 +301,26 @@ public final class PhotoEngine: @unchecked Sendable {
             }
             guard let (cg, rect) = made else { return nil }
             // Scopes read the rendered pixels rather than running the chain again.
-            let measured = scopes ? Scopes.measure(CIImage(cgImage: cg), zoom: scopeZoom) : nil
+            var measured: Scopes?
+            if scopes {
+                let rendered = CIImage(cgImage: cg)
+                if let scopeRegion {
+                    // The whole finished picture at the rendered pixels' scale, and the rendered
+                    // pixels placed where they sit in it.
+                    let full = CGRect(x: 0, y: 0, width: CGFloat(cg.width) / rect.width, height: CGFloat(cg.height) / rect.height)
+                    let at = rect.denormalized(in: full).origin
+                    let placed = rendered.transformed(by: CGAffineTransform(translationX: at.x, y: at.y))
+                    let area = scopeRegion.denormalized(in: full).integral
+                    // Only if the area is all (to a pixel or two) within what was rendered.
+                    let inside = area.intersection(placed.extent)
+                    if inside.width >= 2, inside.height >= 2,
+                       inside.width >= area.width - 2, inside.height >= area.height - 2 {
+                        measured = Scopes.measure(placed.cropped(to: inside), zoom: scopeZoom)
+                    }
+                } else {
+                    measured = Scopes.measure(rendered, zoom: scopeZoom)
+                }
+            }
             return DetailResult(image: cg, rect: rect, vectorTrace: measured?.vectorImage(),
                                 waveformTrace: measured?.waveformImage(), histogram: measured?.histogram)
         }

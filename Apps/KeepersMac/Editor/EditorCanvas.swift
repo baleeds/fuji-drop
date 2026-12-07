@@ -4,7 +4,9 @@ import SwiftUI
 /// The photo in the editor. Fitted to the view; a click zooms to 100 % round the point clicked
 /// (another click fits it again), and a drag pans while zoomed. Zoomed in, the visible area is
 /// drawn from the full RAW over the preview once it's still. In crop mode the whole picture
-/// shows under the crop frame; with the dropper armed, a click sets white balance.
+/// shows under the crop frame; with the dropper armed, a click sets white balance. With the
+/// scopes' Area armed, a drag marks the part of the picture the scopes measure (a click goes
+/// back to measuring the view); the area stays outlined over the picture.
 struct EditorCanvas: View {
     @ObservedObject var model: MacEditorModel
     @ObservedObject var picture: MacEditorPicture
@@ -15,6 +17,9 @@ struct EditorCanvas: View {
     /// The point of the picture at the view's centre while zoomed (normalized).
     @State private var center = CGPoint(x: 0.5, y: 0.5)
     @State private var panStart: CGPoint?
+    /// The scopes' area being dragged out (normalized in the picture); gone if the drag is
+    /// cancelled.
+    @GestureState private var areaDrag: CGRect?
     @State private var cropControl = UUID()
 
     private static let margin: CGFloat = 12
@@ -71,15 +76,19 @@ struct EditorCanvas: View {
                         .onChanged { _ in if model.activeControl != cropControl { model.setDragging(cropControl) } }
                         .onEnded { _ in model.setDragging(nil) })
             }
+            if !model.cropping, let area = areaDrag ?? model.scopeRegion {
+                ScopeAreaOutline()
+                    .frame(width: max(area.width * shown.width, 1), height: max(area.height * shown.height, 1))
+                    .offset(x: area.minX * shown.width, y: area.minY * shown.height)
+                    .allowsHitTesting(false)
+            }
         }
         .frame(width: shown.width, height: shown.height)
         .position(x: frame.midX, y: frame.midY)
         .contentShape(Rectangle())
         .gesture(model.cropping ? nil : pointer(frame: frame, fitted: fitted, view: size))
         .onChange(of: Self.visibleRect(frame, view: size), initial: true) { _, rect in model.setVisibleRect(rect) }
-        .onHover { inside in
-            if inside, model.pickingNeutral { NSCursor.crosshair.set() } else { NSCursor.arrow.set() }
-        }
+        .pointerStyle(model.pickingNeutral || model.selectingScopeRegion ? .rectSelection : nil)
     }
 
     /// 100 %: one RAW pixel to each screen pixel.
@@ -110,11 +119,26 @@ struct EditorCanvas: View {
         return CGRect(x: q(r.minX), y: q(r.minY), width: q(r.width), height: q(r.height))
     }
 
-    /// A click (no movement) zooms or picks white balance; a drag pans while zoomed.
+    /// A click (no movement) zooms or picks white balance; a drag pans while zoomed, or marks the
+    /// scopes' area while that's armed.
     private func pointer(frame: CGRect, fitted: CGSize, view: CGSize) -> some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .local)
+        // `g.location` is in the canvas's space (the gesture is on the positioned picture, which
+        // fills the canvas), so it's taken from the picture's frame there: a picture narrower
+        // than the canvas (portrait) sits away from its left edge.
+        func inPicture(_ point: CGPoint) -> CGPoint {
+            CGPoint(x: (point.x - frame.minX) / frame.width, y: (point.y - frame.minY) / frame.height)
+        }
+        func clamped(_ p: CGPoint) -> CGPoint { CGPoint(x: min(max(p.x, 0), 1), y: min(max(p.y, 0), 1)) }
+        func area(_ g: DragGesture.Value) -> CGRect {
+            let a = clamped(inPicture(g.startLocation)), b = clamped(inPicture(g.location))
+            return CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
+        }
+        return DragGesture(minimumDistance: 0, coordinateSpace: .local)
+            .updating($areaDrag) { g, drag, _ in
+                if model.selectingScopeRegion { drag = area(g) }
+            }
             .onChanged { g in
-                guard zoomed, hypot(g.translation.width, g.translation.height) > 3 else { return }
+                guard !model.selectingScopeRegion, zoomed, hypot(g.translation.width, g.translation.height) > 3 else { return }
                 let start = panStart ?? center
                 if panStart == nil { panStart = start }
                 center = CGPoint(x: min(max(start.x - g.translation.width / frame.width, 0), 1),
@@ -122,11 +146,15 @@ struct EditorCanvas: View {
             }
             .onEnded { g in
                 defer { panStart = nil }
+                if model.selectingScopeRegion {
+                    // A few points across at least (fewer is a click: back to the view), so even at 100 % it
+                    // spans some of the preview's pixels.
+                    let dragged = area(g)
+                    model.scopeRegion = dragged.width * frame.width >= 8 && dragged.height * frame.height >= 8 ? dragged : nil
+                    return
+                }
                 guard hypot(g.translation.width, g.translation.height) <= 3 else { return }
-                // `g.location` is in the canvas's space (the gesture is on the positioned picture,
-                // which fills the canvas), so it's taken from the picture's frame there: a picture
-                // narrower than the canvas (portrait) sits away from its left edge.
-                let p = CGPoint(x: (g.location.x - frame.minX) / frame.width, y: (g.location.y - frame.minY) / frame.height)
+                let p = inPicture(g.location)
                 guard p.x >= 0, p.x <= 1, p.y >= 0, p.y <= 1 else { return }
                 if model.pickingNeutral {
                     model.pickNeutral(at: p)
@@ -153,6 +181,7 @@ struct EditorCanvas: View {
                 if model.showingOriginal { pill("Before") }
                 if zoomed, !model.cropping { pill("100 %") }
                 if model.pickingNeutral { pill("Click something grey") }
+                if model.selectingScopeRegion { pill("Drag over the part for the scopes to measure") }
                 Spacer()
                 WorkingIndicator(active: model.isWorking)
             }
@@ -193,6 +222,17 @@ struct EditorCanvas: View {
             .font(.caption.weight(.semibold))
             .padding(.horizontal, 10).padding(.vertical, 5)
             .background(.ultraThinMaterial, in: Capsule())
+    }
+}
+
+/// The scopes' area over the picture: a thin white line with a dark edge, so it shows on light
+/// and dark alike, and dashed, so it doesn't read as part of the photo.
+private struct ScopeAreaOutline: View {
+    var body: some View {
+        ZStack {
+            Rectangle().stroke(Color.black.opacity(0.6), lineWidth: 3)
+            Rectangle().stroke(Color.white, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+        }
     }
 }
 

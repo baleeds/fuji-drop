@@ -6,7 +6,7 @@ import SwiftUI
 /// change saves itself), Esc goes back to the viewer.
 ///
 /// Keys: ← → next photo, `\` before/after, ⌘Z / ⇧⌘Z undo and redo, ⌘D duplicate as variant,
-/// A Auto, Esc back.
+/// A Auto, R mark the scopes' area, Esc back.
 struct EditorScreen: View {
     @ObservedObject var library: MacLibraryModel
     @ObservedObject var editor: MacEditorModel
@@ -67,6 +67,8 @@ struct EditorScreen: View {
                 editor.cropping = false
             } else if editor.pickingNeutral {
                 editor.pickingNeutral = false
+            } else if editor.selectingScopeRegion {
+                editor.selectingScopeRegion = false
             } else {
                 library.editing = false
             }
@@ -77,11 +79,12 @@ struct EditorScreen: View {
             editor.cropping = false
             return .handled
         }
-        .onKeyPress(characters: .init(charactersIn: "\\aAcC"), phases: .down) { press in
+        .onKeyPress(characters: .init(charactersIn: "\\aAcCrR"), phases: .down) { press in
             guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
             switch press.characters.lowercased() {
             case "\\": editor.showingOriginal.toggle()
             case "c": if editor.phase == .ready { editor.cropping.toggle() }
+            case "r": if editor.phase == .ready, !editor.cropping { editor.selectingScopeRegion.toggle() }
             default: editor.auto()
             }
             return .handled
@@ -145,7 +148,7 @@ struct EditorScreen: View {
         HStack(spacing: 14) {
             Text(editor.variantName.map { "\(editor.name) · \($0)" } ?? editor.name)
             Spacer()
-            Text("← → next photo (saves)   A Auto   C crop   \\ before   ⌘Z undo   ⌘D new variant   click to zoom")
+            Text("← → next photo (saves)   A Auto   C crop   R scopes area   \\ before   ⌘Z undo   ⌘D new variant   click to zoom")
                 .foregroundStyle(.secondary)
         }
         .font(.callout)
