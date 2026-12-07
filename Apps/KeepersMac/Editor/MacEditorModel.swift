@@ -6,7 +6,7 @@ import FujiDropKit
 import SwiftUI
 
 /// The Mac editor (docs/DESKTOP-PLAN.md › Editing one photo after another): one library keeper's
-/// variant at a time, paged through its day with ← →. Every change saves itself (no Save step);
+/// variant at a time, paged with ← → through what the viewer shows. Every change saves itself (no Save step);
 /// moving on saves what's left and stores the picture as the variant's preview. The photos either
 /// side are loaded ahead (original downloaded, RAW decoded, masks, faces and Auto's scene
 /// measured), so paging only renders.
@@ -544,6 +544,7 @@ final class MacEditorModel: ObservableObject {
 
     /// Every slider back to a new edit's (Auto's baseline cleared too).
     func resetAll() {
+        guard phase == .ready, !readOnly else { return }
         autoBaseline = nil
         settings = fresh
         syncAspect()

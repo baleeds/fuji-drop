@@ -1,10 +1,9 @@
 import FujiDropKit
 import SwiftUI
 
-/// What the viewer and the editor share, so crossing from one to the other keeps every button
-/// where it was: ‹ › in the same place, Export… next to the mode button, and the mode button
-/// last, Edit in the viewer and Done (prominent) in the editor. Only the editor's own tools come
-/// and go between them.
+/// What viewing and editing share (`KeeperViewer`), so crossing from one to the other keeps
+/// every button where it was: Back and ‹ › on the left, More, Export… and the mode button last,
+/// Edit when viewing and Done (prominent) when editing. Only the editor's own tools come and go.
 extension LibraryListing.Keeper {
     /// Why this keeper can only be viewed, not edited, right now: the editor works on the
     /// original RAW only. Nil when it can be edited (an original in the cloud is downloaded first).
@@ -21,29 +20,26 @@ extension LibraryListing.Keeper {
         switch originalStatus {
         case .missing: return "Editing needs the original RAW: Find Original… first (E)"
         case .notArrivedYet: return "Editing needs the original RAW, still on its way (E)"
-        case .inCloud: return "Edit this photo, then the rest of its day: the original downloads first (E)"
-        case .onDevice, .waitingToUpload: return "Edit this photo, then the rest of its day (E)"
+        case .inCloud: return "Edit this photo: the original downloads first (E)"
+        case .onDevice, .waitingToUpload: return "Edit this photo (E)"
         }
     }
 }
 
-/// ‹ › in the toolbar: the viewer pages through everything the sidebar shows, the editor
-/// through the open day.
+/// ‹ › in the toolbar: through everything the sidebar shows, editing or not.
 struct PagingButtons: View {
     let index: Int
     let count: Int
-    /// What ‹ › move to, for their tooltips.
-    var scope = "photo"
     let page: (Int) -> Void
 
     var body: some View {
         ControlGroup {
             Button("Previous", systemImage: "chevron.left") { page(-1) }
                 .disabled(index <= 0)
-                .help("Previous \(scope) (←)")
+                .help("Previous photo (←)")
             Button("Next", systemImage: "chevron.right") { page(1) }
                 .disabled(index >= count - 1)
-                .help("Next \(scope) (→)")
+                .help("Next photo (→)")
         }
         .controlGroupStyle(.navigation)
     }
@@ -60,7 +56,7 @@ struct EditModeButton: View {
         if editing {
             Button(action: toggle) { Text("Done").padding(.horizontal, 4) }
                 .buttonStyle(.borderedProminent)
-                .help("Finish editing: back to the viewer (E or Esc). Every change is already saved.")
+                .help("Finish editing: the panel slides away (E or Esc). Every change is already saved.")
         } else {
             Button(action: toggle) { Label("Edit", systemImage: "slider.horizontal.3").labelStyle(.titleAndIcon) }
                 .help(help)

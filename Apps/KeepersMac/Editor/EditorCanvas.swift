@@ -17,7 +17,8 @@ struct EditorCanvas: View {
     @State private var panStart: CGPoint?
     @State private var cropControl = UUID()
 
-    private static let margin: CGFloat = 12
+    /// Round the picture; the viewer keeps the same, so the photo stays put between them.
+    static let margin: CGFloat = 12
 
     var body: some View {
         GeometryReader { geo in
@@ -184,7 +185,7 @@ struct EditorCanvas: View {
             .padding(16)
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
         default:
-            // A photo that can't be opened stays in view (the placeholder): `EditorScreen` puts
+            // A photo that can't be opened stays in view (the placeholder): `EditorStage` puts
             // why, and the way to fix it, over it.
             EmptyView()
         }

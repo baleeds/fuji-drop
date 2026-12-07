@@ -2,13 +2,25 @@ import AppKit
 import FujiDropKit
 import SwiftUI
 
-/// One keeper, large (docs/DESKTOP-PLAN.md › Library): ← → page through everything the
-/// sidebar shows (All Keepers: every keeper), Esc goes back to the grid, E (or Edit, last in the
-/// toolbar) crosses into the editor, whose Done sits in the same place. Below: a line with the
-/// date, the camera's settings and the original's status, then the film strip (moments, and the
-/// shown keeper's variants). The toolbar's ⋯ holds what else can be done to the photo.
+/// One keeper, large (docs/DESKTOP-PLAN.md › Library), and editing it, in one screen: E (or
+/// Edit, last in the toolbar) slides the editor's panel in beside the photo and turns Edit into
+/// Done; E, Esc or Done slides it out again. Nothing else moves: ← → page through everything the
+/// sidebar shows (All Keepers: every keeper) either way (in the editor every change saves
+/// itself first), the line under the photo and the film strip stay, and Back goes to the grid.
+/// Only the editor's own tools (undo, crop, before) join the toolbar while it's in.
+///
+/// Below the photo: a line with the date, the camera's settings and the original's status,
+/// then the film strip (moments, and the shown keeper's variants). A photo whose original isn't
+/// here can be looked at but not edited: the editor keeps it in view with why, and Find
+/// Original… (`ViewOnlyBar`).
+///
+/// Keys: ← → page, E edit or done, Esc done or back, ⌘E export, ⌘⌫ delete (viewing). Editing:
+/// `\` before/after, ⌘Z / ⇧⌘Z undo and redo, ⌘D duplicate as variant, A Auto, C crop.
 struct KeeperViewer: View {
     @ObservedObject var model: MacLibraryModel
+    /// Not watched here (each change while editing would redraw the whole screen): the editor's
+    /// own views watch it.
+    let editor: MacEditorModel
     let keeper: LibraryListing.Keeper
     let export: ([ExportTarget]) -> Void
     /// An export is running: another waits for it.
@@ -17,6 +29,8 @@ struct KeeperViewer: View {
     @State private var renaming: LibraryListing.VariantEntry?
     @State private var newName = ""
     @State private var confirmDelete: DeleteRequest?
+    /// The panel's width, dragged at its edge (`PanelResizeHandle`), kept between launches.
+    @AppStorage("editorPanelWidth") private var panelWidth = PanelResizeHandle.defaultWidth
 
     private enum DeleteRequest: Identifiable {
         case variant(LibraryListing.VariantEntry), keeper
@@ -32,14 +46,34 @@ struct KeeperViewer: View {
         keeper.variants.first { $0.id == model.openVariant } ?? keeper.main
     }
 
+    private var editing: Bool { model.editing }
+
     var body: some View {
         VStack(spacing: 0) {
-            // The window's own background, not black: black ran under the translucent sidebar.
-            PreviewImage(entry: shown, pixels: Self.pixels, contentMode: .fit)
-                .padding(8)
-                .contextMenu { if let shown { menu(shown) } }
-                .task(id: keeper.id) { await preloadNeighbours() }
+            HStack(spacing: 0) {
+                // The window's own background, not black: black ran under the translucent sidebar.
+                // The same margin as the editor's picture, so the photo doesn't jump between them.
+                Group {
+                    if editing {
+                        EditorStage(library: model, editor: editor, keeper: keeper, placeholder: shown)
+                    } else {
+                        PreviewImage(entry: shown, pixels: Self.pixels, contentMode: .fit)
+                            .padding(EditorCanvas.margin)
+                            .contextMenu { if let shown { menu(shown) } }
+                    }
+                }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if editing {
+                    HStack(spacing: 0) {
+                        PanelResizeHandle(width: $panelWidth)
+                        EditorPanel(model: editor)
+                            .frame(width: panelWidth)
+                    }
+                    .transition(.move(edge: .trailing))
+                }
+            }
+            .clipped()
+            .task(id: keeper.id) { await preloadNeighbours() }
             // The photo's details right under it, then the strip.
             infoLine
             Divider()
@@ -47,50 +81,91 @@ struct KeeperViewer: View {
                       current: keeper.id, currentVariant: shown?.id,
                       selectKeeper: { model.openKeeper($0) }, selectVariant: { model.openVariant = $0 }, menu: menu)
         }
+        .animation(.snappy(duration: 0.3), value: editing)
         .focusable()
         .focusEffectDisabled()
         .focused($focused)
         .onAppear { focused = true }
         .onKeyPress(.leftArrow) { model.page(-1); return .handled }
         .onKeyPress(.rightArrow) { model.page(1); return .handled }
-        .onKeyPress(.escape) { model.closeViewer(); return .handled }
-        .onKeyPress(characters: .init(charactersIn: "e"), phases: .down) { press in
-            guard press.modifiers.isEmpty else { return .ignored }
-            edit()
+        .onKeyPress(.escape) {
+            if !editing {
+                model.closeViewer()
+            } else if editor.cropping {
+                editor.cropping = false
+            } else if editor.pickingNeutral {
+                editor.pickingNeutral = false
+            } else {
+                model.editing = false
+            }
+            return .handled
+        }
+        .onKeyPress(.return) {
+            guard editing, editor.cropping else { return .ignored }
+            editor.cropping = false
+            return .handled
+        }
+        .onKeyPress(characters: .init(charactersIn: "eE"), phases: .down) { press in
+            guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
+            toggleEditing()
+            return .handled
+        }
+        .onKeyPress(characters: .init(charactersIn: "\\aAcC"), phases: .down) { press in
+            guard editing, press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
+            switch press.characters.lowercased() {
+            case "\\": editor.showingOriginal.toggle()
+            case "c": if editor.phase == .ready { editor.cropping.toggle() }
+            default: editor.auto()
+            }
             return .handled
         }
         .onKeyPress(.delete, phases: .down) { press in
-            guard press.modifiers == .command else { return .ignored }
+            guard !editing, press.modifiers == .command else { return .ignored }
             confirmDelete = .keeper
             return .handled
         }
         .toolbar {
+            // Back and ‹ › on the left, More, Export… and Edit or Done on the right, whether
+            // editing or not; the editor's own tools come in between while it's in.
             ToolbarItem(placement: .navigation) {
                 Button("Back", systemImage: "chevron.backward") { model.closeViewer() }
-                    .help("Back to the Library (Esc)")
+                    .help("Back to the Library (Esc when not editing)")
             }
             ToolbarItem(placement: .navigation) {
                 PagingButtons(index: model.position(of: keeper.id) ?? 0, count: model.pageOrder.count) { model.page($0) }
             }
+            if editing {
+                ToolbarItemGroup {
+                    EditorToolbarButton(kind: .undo, editor: editor)
+                    EditorToolbarButton(kind: .redo, editor: editor)
+                }
+                ToolbarItemGroup {
+                    EditorToolbarButton(kind: .crop, editor: editor)
+                    EditorToolbarButton(kind: .before, editor: editor)
+                }
+            }
             ToolbarItem {
                 Menu {
+                    if editing {
+                        EditorMenuItems(editor: editor)
+                        Divider()
+                    }
                     if let shown { moreMenu(shown) }
                 } label: {
                     Label("More", systemImage: "ellipsis.circle")
                 }
                 .menuIndicator(.hidden)
-                .help("Rename, make main, find the original, delete")
+                .help(editing ? "Duplicate as a variant, reset the edit, rename, make main"
+                              : "Rename, make main, find the original, delete")
             }
             ToolbarItem {
-                Button("Export…", systemImage: "square.and.arrow.up") {
-                    if let shown { export([ExportTarget(key: keeper.id, variant: shown.id)]) }
-                }
-                .disabled(shown == nil || exportDisabled)
-                .keyboardShortcut("e", modifiers: .command)
-                .help("Export the photo shown (⌘E)")
+                Button("Export…", systemImage: "square.and.arrow.up") { exportShown() }
+                    .disabled(shown == nil || exportDisabled)
+                    .keyboardShortcut("e", modifiers: .command)
+                    .help(editing ? "Export this photo as edited (⌘E)" : "Export the photo shown (⌘E)")
             }
             ToolbarItem {
-                EditModeButton(editing: false, help: keeper.editHelp) { edit() }
+                EditModeButton(editing: editing, help: keeper.editHelp) { toggleEditing() }
             }
         }
         .alert("Rename Variant", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
@@ -137,22 +212,40 @@ struct KeeperViewer: View {
         }
     }
 
-    /// Into the editor, on the variant shown. A photo without its original opens there too:
-    /// the picture stays, with the reason and Find Original… over it.
-    private func edit() {
-        if let shown { model.openVariant = shown.id }
-        model.edit(keeper.id)
+    /// The editor's panel in or out, on the variant shown. A photo without its original opens
+    /// there too: the picture stays, with the reason and Find Original… over it. Going out
+    /// saves (`EditorStage` closes the editor).
+    private func toggleEditing() {
+        if editing {
+            model.editing = false
+        } else {
+            if let shown { model.openVariant = shown.id }
+            model.edit(keeper.id)
+        }
+    }
+
+    /// Exports the variant shown; while editing, its latest change is written first.
+    private func exportShown() {
+        guard let shown else { return }
+        let target = ExportTarget(key: keeper.id, variant: shown.id)
+        Task {
+            await editor.saveNow()
+            export([target])
+        }
     }
 
     /// Right-click on the photo or a variant: Edit and Export… first, then the toolbar's ⋯.
     @ViewBuilder private func menu(_ variant: LibraryListing.VariantEntry) -> some View {
-        Button("Edit") { model.openVariant = variant.id; model.edit(keeper.id) }
+        if !editing {
+            Button("Edit") { model.openVariant = variant.id; model.edit(keeper.id) }
+        }
         Button("Export…") { export([ExportTarget(key: keeper.id, variant: variant.id)]) }.disabled(exportDisabled)
         Divider()
         moreMenu(variant)
     }
 
-    /// The toolbar's ⋯: what else can be done to the variant shown and its keeper.
+    /// The toolbar's ⋯: what else can be done to the variant shown and its keeper. Deleting
+    /// waits until the editor is out (it holds the variant open).
     @ViewBuilder private func moreMenu(_ variant: LibraryListing.VariantEntry) -> some View {
         Button(keeper.variants.count > 1 ? "Rename “\(variant.name)”…" : "Rename…") { newName = variant.name; renaming = variant }
         Button("Make Main") { model.makeMain(variant.id, of: keeper.id) }.disabled(variant.isMain)
@@ -160,12 +253,14 @@ struct KeeperViewer: View {
             Divider()
             Button("Find Original…") { model.findOriginal(of: keeper.id) }
         }
-        Divider()
-        if keeper.variants.count > 1 {
-            Button("Delete “\(variant.name)”…", role: .destructive) { confirmDelete = .variant(variant) }
+        if !editing {
+            Divider()
+            if keeper.variants.count > 1 {
+                Button("Delete “\(variant.name)”…", role: .destructive) { confirmDelete = .variant(variant) }
+            }
+            Button("Delete Keeper…", role: .destructive) { confirmDelete = .keeper }
+                .keyboardShortcut(.delete, modifiers: .command)
         }
-        Button("Delete Keeper…", role: .destructive) { confirmDelete = .keeper }
-            .keyboardShortcut(.delete, modifiers: .command)
     }
 
     private var infoLine: some View {
@@ -181,6 +276,11 @@ struct KeeperViewer: View {
             if let camera = keeper.camera.map(Self.cameraLine), !camera.isEmpty { Text(camera) }
             Spacer()
             originalStatus
+            if editing {
+                Image(systemName: "keyboard")
+                    .help("← → next photo (saves)   A Auto   C crop   \\ before   ⌘Z undo   ⌘D new variant   click to zoom   E done")
+                    .transition(.opacity)
+            }
         }
         .font(.callout)
         .foregroundStyle(.secondary)
@@ -191,7 +291,7 @@ struct KeeperViewer: View {
     @ViewBuilder private var originalStatus: some View {
         switch keeper.originalStatus {
         case .onDevice: EmptyView()
-        case .inCloud: Label("Original in the cloud", systemImage: "icloud").help("Exporting full size downloads it first")
+        case .inCloud: Label("Original in the cloud", systemImage: "icloud").help("Editing and exporting full size download it first")
         case .waitingToUpload: Label("Original uploading", systemImage: "arrow.up.circle")
         case .missing:
             HStack(spacing: 6) {

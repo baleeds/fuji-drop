@@ -37,12 +37,9 @@ struct LibraryBrowser: View {
                     ImportScreen(model: culling, camera: culling.camera, openDay: { select(.importDay($0)) })
                 case .library:
                     if let open = model.open, let keeper = model.listing.keepers[open] {
-                        if model.editing {
-                            EditorScreen(library: model, editor: editor, keeper: keeper,
-                                         export: { exporting = $0 }, exportDisabled: exports.isRunning)
-                        } else {
-                            KeeperViewer(model: model, keeper: keeper, export: { exporting = $0 }, exportDisabled: exports.isRunning)
-                        }
+                        // Viewing and editing alike: editing slides the editor's panel in.
+                        KeeperViewer(model: model, editor: editor, keeper: keeper,
+                                     export: { exporting = $0 }, exportDisabled: exports.isRunning)
                     } else {
                         MomentGrid(model: model, open: { model.openKeeper($0) }, export: { exporting = $0 },
                                    exportDisabled: exports.isRunning)
@@ -67,7 +64,7 @@ struct LibraryBrowser: View {
                     ToolbarItem {
                         EditModeButton(editing: false,
                                        help: model.keeperToEdit.flatMap { model.listing.keepers[$0]?.editHelp }
-                                           ?? "Select a photo to edit it, then the rest of its day (E)") {
+                                           ?? "Select a photo to edit it (E)") {
                             if let key = model.keeperToEdit { model.edit(key) }
                         }
                         .disabled(model.keeperToEdit == nil)
@@ -108,8 +105,7 @@ struct LibraryBrowser: View {
         }
     }
 
-    /// The photo's name in the viewer and the editor alike: crossing between them only swaps
-    /// the subtitle (where it sits, and since the editor works through a day, which day).
+    /// The photo's name, editing or not.
     private var title: String {
         switch item {
         case .library: return model.open.flatMap { model.listing.keepers[$0]?.name } ?? model.scopeTitle
@@ -123,15 +119,11 @@ struct LibraryBrowser: View {
         return true
     }
 
-    /// "12 of 240" in the viewer; "Editing · Sat 29 Nov · 6 of 14" in the editor.
+    /// "12 of 240", or "Editing · 12 of 240".
     private var subtitle: String {
-        guard case .library = item, let open = model.open else { return "" }
-        if model.editing {
-            guard let day = model.day(of: open), let p = model.dayPosition(of: open) else { return "Editing" }
-            return "Editing · \(day.title) · \(p.index + 1) of \(p.count)"
-        }
-        guard let i = model.position(of: open) else { return "" }
-        return "\(i + 1) of \(model.pageOrder.count)"
+        guard case .library = item, let open = model.open, let i = model.position(of: open) else { return "" }
+        let place = "\(i + 1) of \(model.pageOrder.count)"
+        return model.editing ? "Editing · \(place)" : place
     }
 
     /// Ejects, asking first while keeps are still being copied into the library.
