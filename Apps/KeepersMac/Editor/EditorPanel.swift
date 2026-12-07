@@ -119,7 +119,6 @@ private struct ScopeAreaButtons: View {
             if marked {
                 Button {
                     model.scopeRegion = nil
-                    model.selectingScopeRegion = false
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.caption)

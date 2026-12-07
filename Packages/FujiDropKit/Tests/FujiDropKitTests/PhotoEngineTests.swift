@@ -188,6 +188,25 @@ final class PhotoEngineTests: XCTestCase {
         XCTAssertNotNil(detail.waveformTrace)
     }
 
+    /// A scope area within the zoomed area is measured from its pixels alone; one outside it
+    /// isn't measured at all.
+    func testDetailMeasuresOnlyItsScopeArea() throws {
+        let source = try Self.source()
+        let s = Self.edit(source)
+        let engine = PhotoEngine(source: source, baseExposure: s.baseExposure)
+        let region = CGRect(x: 0.3, y: 0.2, width: 0.4, height: 0.4)
+        let analysis = engine.analysis(for: s)
+        let whole = try XCTUnwrap(engine.renderDetail(settings: s, region: region, analysis: analysis, masks: nil))
+        let area = CGRect(x: 0.4, y: 0.3, width: 0.02, height: 0.02)
+        let part = try XCTUnwrap(engine.renderDetail(settings: s, region: region, analysis: analysis, masks: nil,
+                                                     scopeRegion: area))
+        let (wholeCount, partCount) = try (XCTUnwrap(whole.histogram).luma.reduce(0, +), XCTUnwrap(part.histogram).luma.reduce(0, +))
+        XCTAssertLessThan(partCount, wholeCount, "fewer pixels measured")
+        let outside = try XCTUnwrap(engine.renderDetail(settings: s, region: region, analysis: analysis, masks: nil,
+                                                        scopeRegion: CGRect(x: 0.05, y: 0.05, width: 0.1, height: 0.1)))
+        XCTAssertNil(outside.histogram)
+    }
+
     /// Background work waits while interactive renders run, and a little after.
     func testBackgroundWorkGivesWayToInteractiveRenders() {
         let started = expectation(description: "render started")

@@ -148,12 +148,8 @@ struct EditorCanvas: View {
                 if model.selectingScopeRegion {
                     // A few points across at least (fewer is a click: back to the view), so even at 100 % it
                     // spans some of the preview's pixels.
-                    if let area = areaDrag, area.width * frame.width >= 8, area.height * frame.height >= 8 {
-                        model.scopeRegion = area
-                    } else {
-                        model.scopeRegion = nil
-                    }
-                    model.selectingScopeRegion = false
+                    let area = areaDrag.flatMap { $0.width * frame.width >= 8 && $0.height * frame.height >= 8 ? $0 : nil }
+                    model.scopeRegion = area
                     return
                 }
                 guard hypot(g.translation.width, g.translation.height) <= 3 else { return }
