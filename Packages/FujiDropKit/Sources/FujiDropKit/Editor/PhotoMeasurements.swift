@@ -33,6 +33,22 @@ public struct PhotoMeasurements: Codable, Sendable, Equatable {
     /// A group's version before its last Regenerate, so undoing it renders as before: one per
     /// group, until the group is regenerated again.
     public var earlier: [String: Earlier] = [:]
+    /// Whether its current scene masks are baked (`EditMasks.baked`, files "baked.scene.<group>";
+    /// docs/MASKS-PLAN.md M4). False for records from before M4, until baked (`baking`).
+    public var baked = false
+
+    /// Whether every found scene group (`SceneMask.has`) has its baked file.
+    var scenesBaked: Bool {
+        typealias S = EditMasks.Snapshot
+        guard let scene = measured.scene else { return true }
+        func groups(_ d: [String: Double]) -> [SceneGroup: Double] {
+            Dictionary(uniqueKeysWithValues: d.compactMap { k, v in SceneGroup(rawValue: k).map { ($0, v) } })
+        }
+        let coverage = groups(scene.coverage), confident = groups(scene.confident)
+        return MaskRegion.sceneGroups.allSatisfy { g in
+            !SceneMask.found(g, coverage: coverage, confident: confident) || masks[S.baked(S.scene(g.rawValue))] != nil
+        }
+    }
 
     /// A group's earlier version: its values (`measured`, that group's only) and mask files.
     public struct Earlier: Codable, Sendable, Equatable {
@@ -46,7 +62,7 @@ public struct PhotoMeasurements: Codable, Sendable, Equatable {
         (self.version, self.generation, self.made, self.device, self.measured, self.masks) = (version, generation, made, device, measured, masks)
     }
 
-    private enum CodingKeys: String, CodingKey { case version, generation, made, device, measured, masks, versions, earlier }
+    private enum CodingKeys: String, CodingKey { case version, generation, made, device, measured, masks, versions, earlier, baked }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -59,6 +75,7 @@ public struct PhotoMeasurements: Codable, Sendable, Equatable {
         // Records from before per-mask versions: every group at 1.
         versions = try c.decodeIfPresent([String: Int].self, forKey: .versions) ?? [:]
         earlier = try c.decodeIfPresent([String: Earlier].self, forKey: .earlier) ?? [:]
+        baked = try c.decodeIfPresent(Bool.self, forKey: .baked) ?? false
     }
 
     /// The version of a mask group (`MaskRegion.maskGroup`).
@@ -79,6 +96,7 @@ public struct PhotoMeasurements: Codable, Sendable, Equatable {
             out.masks = out.masks.replacingGroup(group, from: fresh.masks)
             out.versions[group] = version(of: group) + 1
         }
+        out.baked = out.scenesBaked
         return out
     }
 
@@ -96,6 +114,8 @@ public struct PhotoMeasurements: Codable, Sendable, Equatable {
         public var device: String
         /// The record's file, "<hash>.json".
         public var file: String
+        /// The record's `baked`; nil from before M4.
+        public var baked: Bool? = nil
 
         /// Of two devices' measurements, the one every device keeps: the latest generation, then
         /// the first measured (then the device, so it's never a tie).
@@ -103,6 +123,8 @@ public struct PhotoMeasurements: Codable, Sendable, Equatable {
             if a.generation != b.generation { return a.generation > b.generation ? a : b }
             if a.made != b.made { return a.made < b.made ? a : b }
             if a.device != b.device { return a.device < b.device ? a : b }
+            // The same measurement, baked (docs/MASKS-PLAN.md M4) over not yet.
+            if (a.baked ?? false) != (b.baked ?? false) { return a.baked == true ? a : b }
             return a.file <= b.file ? a : b
         }
     }
@@ -111,7 +133,7 @@ public struct PhotoMeasurements: Codable, Sendable, Equatable {
     public func stored() -> (ref: Ref, data: Data)? {
         guard let data = try? LibraryCoding.encoder().encode(self) else { return nil }
         let name = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() + ".json"
-        return (Ref(generation: generation, made: made, device: device, file: name), data)
+        return (Ref(generation: generation, made: made, device: device, file: name, baked: baked), data)
     }
 
     /// Written by a newer app: kept as it is, not read.
@@ -131,8 +153,28 @@ public struct PhotoMeasurements: Codable, Sendable, Equatable {
         }
         snapshot.planes = [:]
         // Rounded as the library's dates are, so the record reads back equal.
-        return (PhotoMeasurements(generation: generation, made: LibraryCoding.rounded(made), device: device, measured: snapshot,
-                                  masks: files), data)
+        var record = PhotoMeasurements(generation: generation, made: LibraryCoding.rounded(made), device: device, measured: snapshot,
+                                       masks: files)
+        record.baked = !masks.needsBaking
+        return (record, data)
+    }
+
+    /// A record from before M4 with `masks`' baked scene masks added (`EditMasks.baking`, over
+    /// the reference decode), and their files (PNG, by name): the same masks, generation and
+    /// versions. Nil if a mask can't be read, or `masks` still need baking.
+    public func baking(_ masks: EditMasks) -> (PhotoMeasurements, [String: Data])? {
+        guard !masks.needsBaking else { return nil }
+        typealias S = EditMasks.Snapshot
+        var out = self, data: [String: Data] = [:]
+        for (group, image) in masks.baked {
+            let kind = S.baked(S.scene(group.rawValue))
+            guard out.masks[kind] == nil else { continue }
+            guard let plane = MaskPlane(image, depth: .uint8), let (file, png) = MaskFile.make(plane) else { return nil }
+            out.masks[kind] = file
+            if let png { data[file.fileName] = png }
+        }
+        out.baked = true
+        return (out, data)
     }
 
     /// The files the masks need, by name (none for an empty mask): the current versions', and the

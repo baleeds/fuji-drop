@@ -8,7 +8,7 @@ import XCTest
 /// from its reference decode, each 8-bit, cropped to its bounding box (any pixel over 0) plus an
 /// 8 px margin, compressed as PNG (lossless) and as HEIF (quality 1, from an RGB copy: HEIC won't
 /// take one channel; with its largest error).
-/// Scene maps at their grid. RAFs (and DNGs) from FUJIDROP_RAF_DIR and its subfolders.
+/// Scene maps at their grid, and baked at the reference size (M4). RAFs (and DNGs) from FUJIDROP_RAF_DIR and its subfolders.
 final class MaskSizeProbeTests: XCTestCase {
     struct Size { var raw = 0, png = 0, heif = 0, heifError = 0 }
 
@@ -25,12 +25,13 @@ final class MaskSizeProbeTests: XCTestCase {
             if let s = masks.subject { planes.append(("subject", s.subject)) }
             for (part, image) in masks.faces?.masks ?? [:] { planes.append(("face \(part)", image)) }
             for (group, image) in masks.scene?.maps ?? [:] { planes.append(("scene \(group) (grid)", image)) }
+            for (group, image) in masks.baked { planes.append(("scene \(group) (baked)", image)) }
             var total = Size(), fullRaw = 0
             for (kind, image) in planes {
                 guard let plane = MaskPlane(image, depth: .uint8) else { continue }
                 fullRaw += plane.data.count
                 guard let size = try Self.sizes(plane) else { continue }
-                byKind[kind.hasPrefix("scene") ? "scene (grid)" : kind.hasPrefix("face") ? "face parts (each)" : kind, default: []]
+                byKind[kind.hasPrefix("scene") ? (kind.hasSuffix("(baked)") ? "scene (baked, each)" : "scene (grid)") : kind.hasPrefix("face") ? "face parts (each)" : kind, default: []]
                     .append(size)
                 total.raw += size.raw
                 total.png += size.png

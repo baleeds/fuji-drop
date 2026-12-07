@@ -141,6 +141,9 @@ public struct EditMasks: @unchecked Sendable {
     /// Daylight for masks made without a photo (tests, measurements saved before it was kept).
     public var asShot = WhiteBalance(kelvin: 5500, tint: 0)
     public typealias WhiteBalance = (kelvin: Double, tint: Double)
+    /// The found scene groups' masks baked over the reference decode (`baking`), at its size,
+    /// 8-bit. Empty for masks saved before M4: those are fitted at each render, as before.
+    public var baked: [SceneGroup: CIImage] = [:]
     /// How long each step took, for the editor's log ("decoded 0.21 s, people 0.40 s, …").
     public var timings = ""
 

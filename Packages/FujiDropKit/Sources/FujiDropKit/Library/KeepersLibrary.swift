@@ -1,3 +1,4 @@
+import CoreImage
 import Foundation
 import os
 import Synchronization
@@ -785,7 +786,14 @@ public actor KeepersLibrary {
     /// The keeper's saved masks, else measured from `original` now and saved. The masks returned
     /// are always the saved ones (read back), as every device will render them.
     public func masks(of key: String, original: URL, background: Bool = false, versions: [String: Int] = [:]) async -> EditMasks? {
-        if let saved = await savedMasks(of: key, versions: versions) { return saved.masks }
+        let read = entries[key]?.item.measurements
+        if let saved = await savedMasks(of: key, versions: versions) {
+            // Baked (and saved, so once) unless an editor holds the preview renders: then rendered as saved.
+            guard !(background && previewRendersHeld) else { return saved.masks }
+            return await baking(saved, read: read, of: key, versions: versions, saving: true,
+                                reference: { try PhotoReading(reference: EditRenderer.Source(url: original)).decoded },
+                                on: { background ? await Background.preview($0) : await Background.raw($0) })
+        }
         guard entries[key] != nil, !(background && previewRendersHeld) else { return nil }
         let measure = { @Sendable () -> (EditMasks, EditRenderer.Source)? in
             guard let source = try? EditRenderer.Source(url: original), let masks = try? EditMasks.measure(source) else { return nil }
@@ -802,8 +810,12 @@ public actor KeepersLibrary {
     @discardableResult
     public func useSavedMasks(of key: String, in reading: PhotoReading, fetching: Bool = false,
                               versions: [String: Int] = [:]) async -> Bool {
+        let read = entries[key]?.item.measurements
         guard let saved = await savedMasks(of: key, fetching: fetching, versions: versions) else { return false }
-        return reading.use(savedMasks: saved.masks)
+        // Baked now if saved before M4 (saved so by `editorMasks`), so everything the reading serves lays them.
+        let masks = await baking(saved, read: read, of: key, versions: versions, saving: false,
+                                 reference: { try reading.referenceDecoded }, on: { await Background.editor($0) })
+        return reading.use(savedMasks: masks)
     }
 
     /// The masks for an editor's Masks tool and Auto: the keeper's saved ones (fetched from the
@@ -811,12 +823,36 @@ public actor KeepersLibrary {
     /// (`saveMeasured`).
     public func editorMasks(of key: String, reading: PhotoReading, saving: Bool,
                             versions: [String: Int] = [:]) async throws -> EditMasks {
+        let read = entries[key]?.item.measurements
         if let saved = await savedMasks(of: key, fetching: true, versions: versions) {
-            reading.use(savedMasks: saved.masks)
-            return saved.masks
+            let masks = await baking(saved, read: read, of: key, versions: versions, saving: saving, reference: { try reading.referenceDecoded },
+                                     on: { await Background.editor($0) })
+            reading.use(savedMasks: masks)
+            return masks
         }
         let measured = try await Background.editor { Result { try reading.masks } }.get()
         return saving ? await saveMeasured(measured, source: reading.source, of: key) : measured
+    }
+
+    /// Saved masks from before M4 baked now over the reference decode (`reference`, made by work
+    /// run `on` a background queue; docs/MASKS-PLAN.md M4), so renders lay them as they are. When
+    /// `saving` and they're the current versions, the keeper's record is saved again with the
+    /// baked masks added, so later renders, here and on every device, don't bake them. As saved
+    /// when there's nothing to bake or the decode fails. `read`: the keeper's reference before
+    /// `saved` was read; the record is saved only over that one.
+    private func baking(_ saved: (masks: EditMasks, measurements: PhotoMeasurements), read: PhotoMeasurements.Ref?,
+                        of key: String, versions: [String: Int],
+                        saving: Bool, reference: @escaping @Sendable () throws -> CIImage,
+                        on run: (@escaping @Sendable () -> EditMasks?) async -> EditMasks?) async -> EditMasks {
+        let masks = saved.masks, record = saved.measurements
+        guard masks.needsBaking else { return masks }
+        guard let baked = await run({ (try? reference()).map { masks.baking(reference: $0) } }), !baked.needsBaking else { return masks }
+        // Only over the record read, and never an earlier version's masks as the current ones.
+        guard saving, record.earlierGroups(for: versions).isEmpty, let item = entries[key]?.item, !item.isReadOnly,
+              let old = item.measurements, old == read, old.baked != true,
+              let (upgraded, files) = await Background.decode({ record.baking(baked) }) else { return baked }
+        await recordMeasurements(upgraded, files: files, of: key, replacing: old)
+        return baked
     }
 
     /// Masks measured from `source`'s reference decode, saved as the keeper's if it has none
@@ -890,13 +926,14 @@ public actor KeepersLibrary {
     /// (named by their content, kept here and sent to the store first: the item's write waits
     /// until they're there, `flushOutbox`), then the item's reference to them. They stay until Regenerate: `regenerated` false keeps measurements the
     /// keeper already has (another device's, say); true replaces them if `measurements` is a
-    /// later generation. Returns the keeper's reference after; nil for an unknown or read-only
+    /// later generation. `replacing`: the keeper's reference that `measurements` replaces whatever
+    /// its generation (the same masks baked, `baking`). Returns the keeper's reference after; nil for an unknown or read-only
     /// keeper, or a record that won't encode.
     @discardableResult
     public func recordMeasurements(_ measurements: PhotoMeasurements, files: [String: Data], of key: String,
-                                   regenerated: Bool = false) async -> PhotoMeasurements.Ref? {
+                                   regenerated: Bool = false, replacing: PhotoMeasurements.Ref? = nil) async -> PhotoMeasurements.Ref? {
         guard var item = entries[key]?.item, !item.isReadOnly else { return nil }
-        if let kept = item.measurements, !regenerated || kept.generation >= measurements.generation { return kept }
+        if let kept = item.measurements, kept != replacing, !regenerated || kept.generation >= measurements.generation { return kept }
         guard let (ref, record) = measurements.stored() else { return nil }
         let folder = measurementFolder(key)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

@@ -23,16 +23,31 @@ final class HeldMaps: @unchecked Sendable {
     /// Each map held and its bytes (probes).
     var held: [(name: String, bytes: Int)] { entries.map { ($0.key, $0.value.bytes) }.sorted { $0.name < $1.name } }
 
-    init(rect: CGRect) { self.rect = rect.integral }
+    /// For a render that only reads `held` (a drag frame over an approximated decode): maps it
+    /// holds come from it; maps it hasn't are made for this render only, never added to it.
+    private let lookup: HeldMaps?
+
+    init(rect: CGRect) {
+        self.rect = rect.integral
+        lookup = nil
+    }
+
+    init(readingFrom held: HeldMaps) {
+        rect = held.rect
+        lookup = held
+    }
+
+    private func entry(_ name: String, _ sources: [CIImage]) -> CIImage? {
+        guard let entry = entries[name], entry.sources.count == sources.count,
+              zip(entry.sources, sources).allSatisfy({ $0 === $1 }) else { return nil }
+        return entry.image
+    }
 
     /// The map called `name`, made from `sources` by `make`: held from an earlier render when made
     /// from the same sources, else made now and held. `precise` keeps half floats (tone values);
     /// masks are blend weights, 8 bits each.
     func map(_ name: String, from sources: [CIImage], precise: Bool, _ make: () -> CIImage) -> CIImage {
-        if let entry = entries[name], entry.sources.count == sources.count,
-           zip(entry.sources, sources).allSatisfy({ $0 === $1 }) {
-            return entry.image
-        }
+        if let image = lookup?.entry(name, sources) ?? entry(name, sources) { return image }
         // Always the exact maps, even for a drag's frame: they're kept for the exact render after.
         let image = EditRenderer.$quality.withValue(.exact) { make() }
         let w = Int(rect.width), h = Int(rect.height)

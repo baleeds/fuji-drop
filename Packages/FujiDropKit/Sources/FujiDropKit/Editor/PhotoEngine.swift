@@ -160,9 +160,13 @@ public final class PhotoEngine: @unchecked Sendable {
             let analysis = EditAnalysis.isNeeded(for: s) ? analysisLocked(forDecode: decodedWith) : nil
             let base = decodedWith.sameDecode(as: s)
                 ? decoded : EditRenderer.approximate(decoded, decodedWith: decodedWith, as: s, source: source)
-            // The masks held with the decode (`HeldMaps`), when it's the held one as it is (a drag
-            // that approximates another decode, or a resized one, lays its own).
-            let maps = held.first { $0.image === base }?.maps
+            // The masks held with the decode (`HeldMaps`). A drag that approximates another decode
+            // from it reads them too (masks are baked over the reference decode, not this one), so
+            // its frames fit none; it adds none, since a map made over the approximation would
+            // follow its guide. A resized decode lays its own.
+            let entry = held.first { $0.image === decoded }
+            let maps = base === decoded ? entry?.maps
+                : base.extent == decoded.extent ? entry.map { HeldMaps(readingFrom: $0.maps) } : nil
             let (finished, guide) = EditRenderer.$quality.withValue(request.quality) {
                 EditRenderer.$heldMaps.withValue(maps) {
                     EditRenderer.finishWithGuide(base, settings: s, analysis: analysis, masks: request.masks,

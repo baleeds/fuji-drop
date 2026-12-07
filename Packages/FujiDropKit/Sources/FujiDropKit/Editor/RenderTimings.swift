@@ -63,9 +63,9 @@ public enum RenderTimings {
         let contrast: Change = { $0.contrast = s.contrast + 0.01 * $1 }
         let drags: [(String, EditRenderer.Quality, Bool, Change)] = [
             ("Contrast drag frame (held decode, masks held)", .interactive, false, contrast),
-            ("Exposure drag frame (masks fitted each frame)", .interactive, false, exposure),
-            ("White balance drag frame (masks fitted)", .interactive, false, warmth),
-            ("Exposure drag ends (decode, masks fitted, exact)", .exact, true, exposure),
+            ("Exposure drag frame (masks in use)", .interactive, false, exposure),
+            ("White balance drag frame (masks in use)", .interactive, false, warmth),
+            ("Exposure drag ends (new decode, exact)", .exact, true, exposure),
         ]
         for (label, quality, decode, change) in drags {
             for m in [masks, nil] as [EditMasks?] {
@@ -88,7 +88,7 @@ public enum RenderTimings {
             force(engine.renderDetail(settings: v, region: r, analysis: analysis, masks: m, scopes: false)?.image)
         }
         for (label, m) in [("", masks), (", no masks", nil)] as [(String, EditMasks?)] {
-            // First: a fresh decode of the area and its masks fitted; then an edit on the same
+            // First: a fresh decode of the area and its masks laid over it; then an edit on the same
             // decode; then panning a third of the area (a new decode).
             let base = m == nil ? bare : s
             let first = median(of: 3) { _ in
@@ -137,7 +137,7 @@ public enum RenderTimings {
         let e = held.extent
         out.section(String(format: "whole frame %.0f × %.0f, detail (Texture, Clarity 0.3) in %@ (%.1f %% of the frame), ms (mean of 2 after a warm-up)",
                            e.width, e.height, "\(region)", 100 * coverage))
-        // Slow on the phone (each render fits every mask at full size): one warm-up for all, then
+        // Slow on the phone (each render lays every mask at full size): one warm-up for all, then
         // two timed runs each, every run logged as it ends. One buffer for every draw.
         let clock = ContinuousClock()
         var buffer = [UInt8](repeating: 0, count: Int(e.width) * Int(e.height) * 4)

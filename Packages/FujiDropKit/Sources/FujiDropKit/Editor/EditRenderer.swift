@@ -2,6 +2,7 @@ import CoreImage
 import CoreImage.CIFilterBuiltins
 import Foundation
 import ImageIO
+import Synchronization
 import UniformTypeIdentifiers
 
 /// Renders an `EditSettings` from a RAW file (RAF, or one of our DNGs) through its film stock
@@ -269,7 +270,7 @@ extension EditRenderer {
             ? decoded.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: -s.exposure]) : decoded
         // Held maps (`HeldMaps`) follow this guide without being keyed on it: it changes only with
         // the decode, which they're kept with.
-        var guide = fixed.applyingFilter("CILinearToSRGBToneCurve")
+        var guide = maskGuide(fixed)
         if keepGuide || s.needsMasks || (localTone && analysis != nil) { guide = guide.insertingIntermediate(cache: false) }
 
         let standard = StockLibrary.standard
@@ -515,22 +516,25 @@ extension EditRenderer {
         return out
     }
 
-    /// Region masks laid over one picture along its edges. The person mask is upsampled once and
-    /// shared: it's a region itself, and it's taken out of every scene region (Vision's mask is
-    /// far finer than the scene model's), so sky edits don't touch someone against the sky. The
-    /// background is the subject's inverse.
+    /// Region masks laid over one picture. Baked masks (`BakedMasks.swift`) as they are at the
+    /// reference size, else upsampled once along the picture's edges; a scene map saved before M4
+    /// (no baked mask) is fitted here, as then. The person mask is shared: it's a region itself,
+    /// and it's taken out of every scene region (Vision's mask is far finer than the scene
+    /// model's), so sky edits don't touch someone against the sky. The background is the
+    /// subject's inverse.
     struct MaskResolver {
         let masks: EditMasks
         let guide: CIImage
         let person: CIImage?
-        /// The scene maps' colour-guided upsampling, sharing the picture's part across regions.
+        /// The scene maps' colour-guided fitting, sharing the picture's part across regions: only
+        /// for maps without a baked mask.
         let guided: GuidedMask?
 
         init(masks: EditMasks, guide: CIImage) {
             self.masks = masks
             self.guide = guide
-            person = masks.people.map { EditRenderer.heldUpsample($0.person, guide: guide) }
-            guided = masks.scene?.maps.values.first.flatMap { GuidedMask(guide: guide, gridWidth: $0.extent.width) }
+            person = masks.people.map { EditRenderer.heldMask($0.person, guide: guide) }
+            guided = masks.needsBaking ? masks.scene?.maps.values.first.flatMap { GuidedMask(guide: guide, gridWidth: $0.extent.width) } : nil
         }
 
         /// The region's mask; held when the render holds its maps (`HeldMaps`), each keyed on the
@@ -539,18 +543,20 @@ extension EditRenderer {
             guard masks.has(region) else { return nil }
             switch region {
             case .person: return person
-            case .skin: return masks.people.map { EditRenderer.heldUpsample($0.skin, guide: guide) }
-            case .subject: return masks.subject.map { EditRenderer.heldUpsample($0.subject, guide: guide) }
+            case .skin: return masks.people.map { EditRenderer.heldMask($0.skin, guide: guide) }
+            case .subject: return masks.subject.map { EditRenderer.heldMask($0.subject, guide: guide) }
             case .background: return mask(.subject)?.applyingFilter("CIColorInvert")
             default:
                 guard let group = region.sceneGroup, let map = masks.scene?.maps[group] else { return nil }
-                // The sky's refine follows the photo's light and content too (`SkyRange.mode`).
+                if let baked = masks.baked[group] {
+                    return EditRenderer.held("region \(region)", from: [baked, masks.people?.person]) {
+                        minus(EditRenderer.heldMask(baked, guide: guide), person)
+                    }
+                }
                 let sky = region == .sky ? SkyRange.mode(masks.classes) : .off
-                return EditRenderer.held("region \(region) \(sky)", from: [map, masks.people?.person]) {
-                    var fitted = guided?.refine(map) ?? EditRenderer.upsample(map, guide: guide)
-                    if region == .windows { fitted = WindowMask.refine(fitted, map: map, guide: guide) }
-                    if region == .sky { fitted = SkyRange.refine(fitted, guide: guide, mode: sky) }
-                    return minus(fitted, person)
+                return EditRenderer.held("region \(region) fitted \(sky)", from: [map, masks.people?.person]) {
+                    EditRenderer.masksFitted.add(1, ordering: .relaxed)
+                    return minus(EditRenderer.fitScene(region, map: map, guided: guided, guide: guide, classes: masks.classes), person)
                 }
             }
         }
@@ -654,7 +660,7 @@ extension EditRenderer {
                                                  sharpening: t.hairSharpening * hair)
             if let bands = DetailBands(image, using: [a], noiseLimit: noiseLimit) {
                 let rich = colour(bands.apply(a, darkShare: t.hairDarkShare), warmth: 0, saturation: t.hairSaturation * hair, hue: 0)
-                image = blend(rich, over: image, mask: heldUpsample(small, guide: guide))
+                image = blend(rich, over: image, mask: heldMask(small, guide: guide))
             }
         }
         guard skin + eyes + teeth + lips > 0.001, let anyMask = faces.masks.values.first, !faces.faces.isEmpty else { return image }
@@ -671,7 +677,7 @@ extension EditRenderer {
                                      width: r.width * scale, height: r.height * scale))
         }.intersection(e)
         guard !region.isEmpty else { return image }
-        func mask(_ part: FaceParts.Part) -> CIImage? { faces.mask(part).map { heldUpsample($0, guide: guide) } }
+        func mask(_ part: FaceParts.Part) -> CIImage? { faces.mask(part).map { heldMask($0, guide: guide) } }
         func saturated(_ img: CIImage, _ amount: Double) -> CIImage {
             img.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1 + amount])
         }
@@ -684,8 +690,11 @@ extension EditRenderer {
         // Faces too small to smooth are judged in the picture (the fixed decode), not this
         // rendering, so the preview and the full-size save agree.
         if skin > 0.001, pictureFaceWidth * 0.035 >= 1.5, let small = faces.mask(.skin) {
-            let m = heldUpsample(small, guide: guide)
-            let core = held("face skin core", from: [small]) { upsample(skinCore(small, reach: coarse / scale), guide: guide) }
+            let m = heldMask(small, guide: guide)
+            let core = held("face skin core", from: [small]) {
+                let core = skinCore(small, reach: coarse / scale)
+                return core.extent == guide.extent ? core : upsample(core, guide: guide)
+            }
             out = blend(smoothSkin(out, fine: fine, coarse: coarse, wide: wide, amount: skin, skin: m), over: out, mask: core)
         }
         if lips > 0.001, let lipsMask = mask(.lips) {

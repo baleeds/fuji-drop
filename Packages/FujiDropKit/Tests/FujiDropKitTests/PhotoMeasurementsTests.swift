@@ -180,7 +180,11 @@ final class PhotoMeasurementsTests: XCTestCase {
         let reading = PhotoReading(reference: source)
         let used = await mac.useSavedMasks(of: request.key, in: reading)
         XCTAssertTrue(used)
-        XCTAssertEqual(try XCTUnwrap(try reading.masks.snapshot(of: source)), expected)
+        // Baked as they're given (M4), the saved masks otherwise.
+        var given = try reading.masks
+        XCTAssertFalse(given.needsBaking)
+        given.baked = [:]
+        XCTAssertEqual(try XCTUnwrap(given.snapshot(of: source)), expected)
         // Priming then doesn't run the people or scene models (only the masks need them).
         reading.prime([.people, .scene])
         XCTAssertFalse(reading.timings.contains("people") || reading.timings.contains("scene"), reading.timings)

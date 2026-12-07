@@ -130,8 +130,9 @@ extension EditMasks {
         public var key: MeasurementKey
         /// `ReferenceDecode.version` when measured.
         public var referenceVersion: Int
-        /// Every mask, by kind: "person", "skin", "subject", "scene.<SceneGroup>",
-        /// "face.<FaceParts.Part>". `PhotoMeasurements` keeps these as files instead.
+        /// Every mask, by kind: "person", "skin", "subject", "scene.<SceneGroup>" (the model's
+        /// grid), "baked.scene.<SceneGroup>" (`EditMasks.baked`), "face.<FaceParts.Part>".
+        /// `PhotoMeasurements` keeps these as files instead.
         public var planes: [String: MaskPlane] = [:]
         public var people: People?
         public var scene: Scene?
@@ -180,6 +181,9 @@ extension EditMasks {
         static let people = "people"
         static func scene(_ group: String) -> String { "scene.\(group)" }
         static func face(_ part: String) -> String { "face.\(part)" }
+        /// A kind's baked mask (`EditMasks.baked`): "baked.<kind>".
+        static func baked(_ kind: String) -> String { bakedPrefix + kind }
+        static let bakedPrefix = "baked."
         /// The scene group a kind (or mask group) "scene.<group>" names; nil for any other.
         static func sceneGroup(ofKind kind: String) -> String? {
             kind.hasPrefix("scene.") ? String(kind.dropFirst(6)) : nil
@@ -188,6 +192,7 @@ extension EditMasks {
         /// The mask group (`MaskRegion.maskGroup`) a plane's kind belongs to: "people" (person,
         /// skin, the face parts), "subject", or "scene.<group>" (its own kind).
         public static func group(ofKind kind: String) -> String {
+            if kind.hasPrefix(bakedPrefix) { return group(ofKind: String(kind.dropFirst(bakedPrefix.count))) }
             if kind == person || kind == skin || kind.hasPrefix("face.") { return people }
             return kind
         }
@@ -251,6 +256,7 @@ extension EditMasks {
         }
         if let scene {
             for (group, map) in scene.maps { guard add(S.scene(group.rawValue), map) else { return nil } }
+            for (group, mask) in baked { guard add(S.baked(S.scene(group.rawValue)), mask) else { return nil } }
             out.scene = .init(coverage: Dictionary(uniqueKeysWithValues: scene.coverage.map { ($0.key.rawValue, $0.value) }),
                               confident: Dictionary(uniqueKeysWithValues: scene.confident.map { ($0.key.rawValue, $0.value) }),
                               midtones: Dictionary(uniqueKeysWithValues: scene.tones.map { ($0.key.rawValue, $0.value.midtone) }),
@@ -296,6 +302,11 @@ extension EditMasks {
                              inferenceSeconds: s.inferenceSeconds)
         }
         self.init(people: people, scene: scene, sceneError: snapshot.sceneError)
+        baked = Dictionary(uniqueKeysWithValues: planes.compactMap { kind, plane -> (SceneGroup, CIImage)? in
+            guard kind.hasPrefix(S.bakedPrefix), let name = S.sceneGroup(ofKind: String(kind.dropFirst(S.bakedPrefix.count))),
+                  let group = SceneGroup(rawValue: name) else { return nil }
+            return (group, plane.image)
+        })
         if let s = snapshot.subject {
             guard let plane = planes[S.subject] else { return nil }
             subject = SubjectMask(subject: plane.image, coverage: s.coverage, subjectTones: RegionTones(midtone: s.subjectMidtone),

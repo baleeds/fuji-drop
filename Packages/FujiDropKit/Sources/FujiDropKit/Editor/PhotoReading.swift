@@ -55,6 +55,12 @@ public final class PhotoReading: @unchecked Sendable {
         } } }
     }
 
+    /// The photo's reference decode (`ReferenceDecode`), held: this reading's, or its second
+    /// reading's when this one decodes otherwise. What masks are baked over (`EditMasks.baking`).
+    public var referenceDecoded: CIImage {
+        get throws { try (referenceReading ?? self).decoded }
+    }
+
     /// The decode at Auto's trial size (`AutoAdjust.Scene.trialDecode`), held: Auto's picture and
     /// the classes' are made from it.
     var trial: CIImage {
@@ -164,6 +170,9 @@ public final class PhotoReading: @unchecked Sendable {
                               subject: wantsSubject ? subject : nil, faces: faces)
         // The scene regions' conditions: which light, and whether there's snow (`SkyRange`).
         if wantsScene { masks.classes = classes }
+        // Baked once here (docs/MASKS-PLAN.md M4), so no render fits them again. This reading is
+        // the reference decode's (the models' pieces come from it).
+        if wantsScene, let decoded = try? decoded { masks = masks.baking(reference: decoded) }
         masks.timings = timings
         masks.asShot = (source.asShotTemperature, source.asShotTint)
         return masks

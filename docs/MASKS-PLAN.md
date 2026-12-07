@@ -15,7 +15,9 @@ performance). M1 done Dec 6: the reference decode, masks keyed on it, 8-bit mask
 measured ("M1 results", under Storage and sync). M2 built Dec 6: auto masks saved with the
 keeper, synced, loaded by the editors and export; Regenerate ("M2 results", under Storage and
 sync). M3 built Dec 6: mask layers in the edit, per-mask versions and Regenerate, the Masks tool
-as layers on both apps ("M3 results", under Data model).
+as layers on both apps ("M3 results", under Data model). M4a built Dec 6: scene masks baked over
+the reference decode and saved; every render lays baked masks ("M4a results", under Rendering;
+timings under "After M4a (Mac)").
 
 ## Why
 
@@ -266,6 +268,66 @@ render(layer, at outputSize) =         // preview, zoom, variant previews, expor
 - The mask overlay (`MaskTarget` colours) shows the baked mask, so what you see is what's
   exported.
 
+### M4a results (Dec 6)
+
+M4 is split: M4a baked masks and Performance 1 and 2 (this), M4b refinements, M4c combinations.
+
+- **What's baked** (`Editor/BakedMasks.swift`): person, skin, subject and the face parts are
+  measured at the reference size already, so they are their own baked masks. Each found scene
+  group (`SceneMask.has`) is baked when the masks are measured (`PhotoReading.assembleMasks`,
+  `EditMasks.baking`): its grid colour-fitted to the reference decode (`GuidedMask`), the windows'
+  and sky's refining, at 1500 px, 8-bit (`EditMasks.baked`).
+- **Differs from the plan above:** no per-variant baked masks yet (no refinements until M4b): the
+  photo's own masks are the baked masks. The person is **not** baked into the scene masks: the
+  render takes it out (one baked mask times another), so Regenerate of People leaves the scene's
+  baked files as they are. Masks no longer follow the edit's white balance or noise reduction.
+- **Saved:** files "baked.scene.<group>" in `PhotoMeasurements.masks`, beside the grids, in the
+  scene group's version (Regenerate and `earlier` carry them). `PhotoMeasurements.baked` and
+  `Ref.baked` say a record has them. DSCF0765: 5 baked in 0.02 s on the Mac, 137 KB as PNG.
+- **Records from before M4a** (M2 and M3, made today): opening in the editor (`useSavedMasks`,
+  `editorMasks`), export and background previews (`masks(of:original:)`; not while an editor
+  holds preview renders) bake them over the reference decode when they're loaded; all but the
+  opening save the record again with the baked files added: the same masks, generation and
+  versions, only over the record read. Of two records of the same measurement (generation, made,
+  device) every device keeps the baked one (`Ref.preferred`); otherwise the rule is as before.
+  After a Regenerate, `baked` says whether every found scene group has its file. An earlier version kept for undo isn't baked: it's fitted at each render, as
+  before M4a.
+- **Rendering:** `MaskResolver` lays a baked mask as it is when the picture is the reference size
+  (the iPhone's 1500 px preview: no upsample, no guide), else upsamples it once along the
+  picture's edges, held with the decode (`EditRenderer.heldMask`; Face Enhance's parts too). A
+  drag frame that approximates the held decode (Exposure, white balance) now reads the masks held
+  with it (`PhotoEngine`, `HeldMaps(readingFrom:)`): nothing is fitted or upsampled per frame. A
+  mask not yet held is made for that frame only, never held, since it follows the approximated
+  guide. Baked masks are cropped to the reference decode's extent.
+- **Edge softness at full size** (`BakedEdgeProbeTests`, DSCF0765, 3264×4896; crops in
+  `build/baked-edges/index.html`): each scene region fitted at full size (before M4a) against baked
+  at 1500 and upsampled.
+
+  | Region | Mean difference, levels | Over 8 levels | Over 32 | Largest | Soft edge (0.1–0.9), fitted → baked |
+  | --- | --- | --- | --- | --- | --- |
+  | Sky | 0.12 | 0.34 % | 0.04 % | 103 | 0.46 % → 0.54 % |
+  | Greenery | 0.06 | 0.25 % | 0.01 % | 72 | 0.61 % → 0.65 % |
+  | Water | 0.07 | 0.24 % | 0.01 % | 119 | 0.84 % → 0.88 % |
+  | Buildings | 0.10 | 0.20 % | 0.01 % | 72 | 4.13 % → 4.14 % |
+  | Ground | 0.01 | 0.01 % | 0.00 % | 31 | 0.96 % → 0.96 % |
+
+  Where they differ most (the sky over a head and the treeline): the full-size fit follows single
+  hair strands against the sky; the baked mask loses them and its treeline edge is softer. An edit
+  with every region's Exposure (Sky −0.8, the rest +0.4) and Saturation +0.3, rendered at full size
+  both ways: 0.167 % of bytes differ by more than 2 levels, by up to 32. Not yet accepted.
+- **Tests:** `BakedMasksTests`: the bake is the fit at the reference size (within 1 level);
+  masks laid as they are at that size; a render from baked masks fits none and upsamples each
+  once above it, unbaked ones are fitted; drag frames at 2400 and 1500 px fit and upsample
+  nothing, and hold nothing new; an older record is baked on opening (not saved) and by a
+  background preview (saved), the same generation, preferred over the unbaked but never over
+  another device's first measurement; regenerating every scene group bakes a record;
+  DSCF0765's masks are baked for every found group and render the same from the saved files.
+  Full kit suite: 548 tests, 24 skipped, the same 4 failing as before M3 (23 assertions). Both
+  apps build. Not yet run on a device.
+- **Sizes** (`MaskSizeProbeTests`, all 41 samples, as in M1): a baked scene mask is a median of
+  46 KB as PNG (largest 212 KB; 132 masks). Per photo, every mask with the baked ones: a median of
+  359 KB as PNG (M1, without them: 198 KB), largest 990 KB.
+
 ## Rendering performance
 
 Baked masks take the costly mask work out of the moments the editor repeats most.
@@ -358,6 +420,28 @@ and untouched during the run; both Dec 6.
 The detail in the 0.4 % mask measured +49, −13 and −1 ms on three Mac runs, and −668 ms on the
 phone: within the run-to-run spread of the whole-frame finish (phone runs, in order: warm-up
 13579 with the detail; 12893, 12815 with it; 13158, 13887 without; 213, 127 with no masks).
+
+### After M4a (Mac)
+
+The same harness and edit (`RenderTimingsTests`, optimised build, DSCF0765, Mac14,5, Dec 6),
+against P0. The drag rows' labels are now "masks in use". Not yet run on the phone.
+
+| Measurement | P0, ms | M4a, ms |
+| --- | --- | --- |
+| Preview, Contrast drag frame | 28 | 28 |
+| Preview, Exposure drag frame | 46 | 27 |
+| Preview, white balance drag frame | 47 | 27 |
+| Preview, Exposure drag ends (new decode, exact) | 197 | 152 |
+| … no masks | 121 | 121 |
+| Zoomed over the faces, first render | 266 | 226 |
+| … no masks | 91 | 90 |
+| Zoomed, later render (Contrast changed) | 75 | 70 |
+| Zoomed, pan by a third (new decode) | 276 | 251 |
+| Whole frame 3264 × 4896, detail in ground | 1188 | 659 |
+| … without that detail | 1189 | 663 |
+| … no masks or Face Enhance | 39 | 34 |
+
+Reading, cold, until the masks are ready (baking included): 2628 ms (P0 2680).
 
 ## Storage and sync
 
