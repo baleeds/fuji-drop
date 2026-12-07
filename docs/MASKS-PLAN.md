@@ -17,7 +17,7 @@ keeper, synced, loaded by the editors and export; Regenerate ("M2 results", unde
 sync). M3 built Dec 6: mask layers in the edit, per-mask versions and Regenerate, the Masks tool
 as layers on both apps ("M3 results", under Data model). M4a built Dec 6: scene masks baked over
 the reference decode and saved; every render lays baked masks ("M4a results", under Rendering;
-timings under "After M4a (Mac)").
+timings under "After M4a").
 
 ## Why
 
@@ -421,27 +421,32 @@ The detail in the 0.4 % mask measured +49, −13 and −1 ms on three Mac runs, 
 phone: within the run-to-run spread of the whole-frame finish (phone runs, in order: warm-up
 13579 with the detail; 12893, 12815 with it; 13158, 13887 without; 213, 127 with no masks).
 
-### After M4a (Mac)
+### After M4a
 
-The same harness and edit (`RenderTimingsTests`, optimised build, DSCF0765, Mac14,5, Dec 6),
-against P0. The drag rows' labels are now "masks in use". Not yet run on the phone.
+The same harness and edit (`RenderTimingsTests` on the Mac, optimised build; Time Renders on the
+phone, owner, render.log), DSCF0765, Mac14,5 and iPhone 16, Dec 6, one run each, against P0. The
+drag rows' labels are now "masks in use".
 
-| Measurement | P0, ms | M4a, ms |
-| --- | --- | --- |
-| Preview, Contrast drag frame | 28 | 28 |
-| Preview, Exposure drag frame | 46 | 27 |
-| Preview, white balance drag frame | 47 | 27 |
-| Preview, Exposure drag ends (new decode, exact) | 197 | 152 |
-| … no masks | 121 | 121 |
-| Zoomed over the faces, first render | 266 | 226 |
-| … no masks | 91 | 90 |
-| Zoomed, later render (Contrast changed) | 75 | 70 |
-| Zoomed, pan by a third (new decode) | 276 | 251 |
-| Whole frame 3264 × 4896, detail in ground | 1188 | 659 |
-| … without that detail | 1189 | 663 |
-| … no masks or Face Enhance | 39 | 34 |
+| Measurement | Mac P0, ms | Mac M4a | Phone P0 | Phone M4a |
+| --- | --- | --- | --- | --- |
+| Preview, Contrast drag frame | 28 | 28 | 39 | 45 |
+| Preview, Exposure drag frame | 46 | 27 | 81 | 37 |
+| Preview, white balance drag frame | 47 | 27 | 85 | 37 |
+| Preview, Exposure drag ends (new decode, exact) | 197 | 152 | 368 | 229 |
+| … no masks | 121 | 121 | 136 | 148 |
+| Zoomed over the faces, first render | 266 | 226 | 802 | 866 |
+| … no masks | 91 | 90 | 114 | 108 |
+| Zoomed, later render (Contrast changed) | 75 | 70 | 373 | 396 |
+| Zoomed, pan by a third (new decode) | 276 | 251 | 947 | 858 |
+| Whole frame 3264 × 4896, detail in ground | 1188 | 659 | 12854 | 5783 |
+| … without that detail | 1189 | 663 | 13522 | 5718 |
+| … no masks or Face Enhance | 39 | 34 | 170 | 174 |
 
-Reading, cold, until the masks are ready (baking included): 2628 ms (P0 2680).
+Reading, cold, until the masks are ready (baking included): Mac 2628 ms (P0 2680), phone 3558
+ms (P0 3600). Phone whole-frame runs, in order: warm-up 6337 with the detail; 6525, 5041 with it;
+5325, 6111 without; 188, 159 with no masks. The zoomed later render holds every mask (396 ms
+against 11 without masks), so on the phone what's left in the zoomed view isn't fitting: it's the
+regions' adjusted pictures and blends, Face Enhance and the masks' detail over the area.
 
 ## Storage and sync
 
