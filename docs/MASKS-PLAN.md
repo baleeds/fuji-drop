@@ -372,9 +372,10 @@ the photo's masks, M5).
   - Person: **the Subject's matte where the two overlap**, the Person mask as it is elsewhere
     (other people).
 - **No Edges switch.** A thing's or bright area's layer always uses the matted mask, a region's
-  never. An edit
-  saved before M4b keeps today's look through its version ("an edit never changes because a
-  model changed"); Auto run again, or a layer added again, gets the matted mask.
+  never. **Old edits move to it too** (owner, Dec 7: the simplest; edits may change): a Sky or
+  Windows layer from M4a, whose bake has Edge blend at 1500 px, renders from the half-size
+  matted mask after M4b, so its edge gets sharper. Subject and Person layers move when their
+  matted mask exists.
 - **If learned matting is slow on the phone,** it becomes one per-photo step, **Refine edges**,
   that the owner starts or Auto runs. Until it has run, Subject (and Person) use their masks as
   they are; Sky and Windows are matted regardless (Edge blend is cheap).
@@ -395,8 +396,9 @@ render:          matted masks enlarged plainly; regions enlarged along the pictu
 - The two ranges multiply the mask, so their order between them doesn't matter. They act over
   the whole region, not only its edge: "blue only" on a sky also takes out ropes and wires deep
   inside it. Each has its own softness, since Feather comes before them.
-- They read the reference decode (R3) and are simple operations on the mask at its stored size,
-  applied live on every drag frame. When a slider is let go, the result is saved as the
+- They read the reference decode (R3) at 1500 px: the range is worked out there and multiplied
+  into the mask at render, at the mask's own size (owner, Dec 7), so a matted mask keeps its
+  half-size edge (a range is soft anyway). Applied live on every drag frame. When a slider is let go, the result is saved as the
   variant's baked mask, content-addressed by (photo's mask file, steps, reference version), so
   variants with the same steps share one file and an existing file skips the work. A layer with
   no steps uses the photo's file directly. Export and other devices never resolve.
