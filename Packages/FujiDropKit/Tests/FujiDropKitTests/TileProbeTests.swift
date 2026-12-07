@@ -254,6 +254,22 @@ final class TileProbeTests: XCTestCase {
                 summary["\(region.deepExposure ? "edge blend" : "matting") full", default: []].append((fullKB, 0, 0))
                 let cols = (w + 511) / 512
                 let worst = losses.indices.sorted { losses[$0] > losses[$1] }.prefix(2).filter { losses[$0] > 0 }
+                // For the learned-matting spike (FUJIDROP_ML_OUT): the picture, the region's mask as
+                // laid at 1500 and enlarged (the input), ours at 2448 enlarged and at full size, and
+                // the tiles (x, y from the top left, 512 px).
+                if let mlDir = ProcessInfo.processInfo.environment["FUJIDROP_ML_OUT"] {
+                    let dir = URL(fileURLWithPath: mlDir).appendingPathComponent(name)
+                    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                    let picURL = dir.appendingPathComponent("picture.png")
+                    if !FileManager.default.fileExists(atPath: picURL.path) {
+                        try Self.png(full.applyingFilter("CILinearToSRGBToneCurve"), rect, picURL, colour: true, zoom: 1)
+                    }
+                    try Self.png(fullInput, rect, dir.appendingPathComponent("\(region.rawValue)-input.png"), colour: false, zoom: 1)
+                    try Self.png(enlargedBySize[2448]!, rect, dir.appendingPathComponent("\(region.rawValue)-ours2448.png"), colour: false, zoom: 1)
+                    try Self.png(gatedFull, rect, dir.appendingPathComponent("\(region.rawValue)-oursfull.png"), colour: false, zoom: 1)
+                    let tiles = worst.map { "[\(($0 % cols) * 512), \(($0 / cols) * 512)]" }.joined(separator: ", ")
+                    try "{\"tiles\": [\(tiles)], \"deepExposure\": \(region.deepExposure)}".write(to: dir.appendingPathComponent("\(region.rawValue).json"), atomically: true, encoding: .utf8)
+                }
                 for (n, t) in worst.enumerated() {
                     let crop = CGRect(x: rect.minX + CGFloat((t % cols) * 512), y: rect.maxY - CGFloat((t / cols) * 512) - 512, width: 512, height: 512).intersection(rect)
                     let stem = "\(name)-\(region.rawValue)-\(n)"

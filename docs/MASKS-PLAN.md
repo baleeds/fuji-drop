@@ -512,6 +512,33 @@ enlarged base where over a share of their pixels differ by more than 8 levels.
   at these sizes 0.08–0.12 s (0.26–0.71 s on the 6240 px portrait); refine 0.03–0.11 s per
   region at every size.
 
+**Measurement 3, Dec 7: learned matting** (spike on the Mac in Python, not in the app; the same 8
+photos and tiles; trimap from the region's mask as laid at 1500 and enlarged: unsure within 3 % of
+the long edge of its edge, or where it's soft):
+
+- **Candidates looked at:** ViTMatte (trimap-guided, MIT), MEMatte (ViTMatte with token routing
+  for high resolution, MIT per its README, a ViT-S checkpoint trained on real-world photos),
+  BiRefNet (no trimap, MIT weights), MODNet (portraits, Apache 2.0) and Apple's
+  `GenerateIterativeSegmentationRequest` (iOS 27, seeded by points, no mask input). Run:
+  ViTMatte-S, MEMatte-S real-world, BiRefNet matting 1024 and HR 2048.
+- **Hair and edges on people:** ViTMatte and MEMatte resolve single strands (the portrait's blue
+  hair, DSCF0003's flyaway hair) where ours gives a soft mass, and keep a tattooed arm whole where
+  ours carves the tattoo's lines. MEMatte is cleaner than ViTMatte. BiRefNet 1024 is soft; HR took
+  46 s a photo.
+- **On 1024 px crops at full size,** tiles almost all unsure (a dark shirt on a wooden floor,
+  DSCF0765's legs) came out white or grey. A 1 % band made it worse elsewhere (it fixes the
+  coarse mask's mistakes as sure).
+- **On the whole picture at 2048 or 2448 px, enlarged:** most of those tiles come out clean; hair
+  strands remain, a little softer than the full-size crops. The dark shirt on the floor still
+  comes out all person.
+- **Greenery, Buildings, Sky:** poor with both (Greenery's tree line on DSCF0765 erased).
+- **Mac time (M2 Max, GPU), MEMatte-S whole picture:** 0.5–0.7 s at 2048 or 2448 after the first
+  run (first runs up to 2.7 s); at full size, 188 s.
+
+**Decision (owner, Dec 7):** learned matting on **Subject only** (the subject is usually the
+person); Sky keeps Edge blend. If it's slow on the phone, it's an opt-in refinement that Auto
+can also run.
+
 **Split:**
 
 - **M4b1:** photo-level matted masks (Edge blend moved out of the bake; gated matting for the
