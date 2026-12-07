@@ -368,7 +368,11 @@ the photo's masks, M5).
     the reference decode (and `WindowMask`'s rule), the matted file is Edge blend's. The bake
     version goes up; M4a's records are baked again from their saved grids.
   - Subject: **learned matting** (MEMatte, ViT-S, real-world checkpoint; Measurement 3), over the
-    whole half-size picture, with a trimap from the Subject mask.
+    whole half-size picture, with a trimap from the Subject mask: unsure within 3 % of the long
+    edge inside the mask's edge and **1.5 % outside** it, sure beyond (owner, Dec 7). Reach
+    tested 0.5–3 % on 4 photos: 3 % let the matte take a wooden floor as the person; 0.5 and 1 %
+    left a hole in DSCF0003's hair; 1.5 % neither. Mac (M2 Max), whole picture at 2448:
+    0.9–1.4 s at every reach in a clean run (slower runs earlier were the test script's memory).
     The model is **bundled with the app** (owner, Dec 7; about 117 MB as downloaded, about half
     at 16 bits). Licence not settled: the README says the code is MIT, the repo has no LICENSE
     file and the weights' terms aren't stated; set aside for now (owner).
