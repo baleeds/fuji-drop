@@ -77,6 +77,33 @@ final class ZoomedRenderTests: XCTestCase {
         XCTAssertEqual(zoomed.decodes, 3, "panning past what's held decodes again")
     }
 
+    /// Holding two decodes, an edit and Before beside it render in turn without decoding again;
+    /// panning replaces each one's area rather than pushing the other out.
+    func testTwoHeldDecodesDontDecodeOverEachOther() throws {
+        let source = try Self.fixture()
+        var edit = EditSettings()
+        edit.exposure = 0.5
+        let before = edit.before
+        let zoomed = ZoomedRender()
+        zoomed.capacity = 2
+        let region = CGRect(x: 0.3, y: 0.2, width: 0.35, height: 0.3)
+        for s in [edit, before, edit, before] {
+            _ = try zoomed.render(source, settings: s, scale: 0.5, region: region, analysis: nil, masks: nil)
+        }
+        XCTAssertEqual(zoomed.decodes, 2, "each decoded once")
+        let panned = region.offsetBy(dx: 0.3, dy: 0)
+        for s in [edit, before, edit, before] {
+            _ = try zoomed.render(source, settings: s, scale: 0.5, region: panned, analysis: nil, masks: nil)
+        }
+        XCTAssertEqual(zoomed.decodes, 4, "panning decodes each once more")
+        zoomed.capacity = 1
+        var brighter = edit
+        brighter.exposure = 1
+        _ = try zoomed.render(source, settings: brighter, scale: 0.5, region: panned, analysis: nil, masks: nil)
+        _ = try zoomed.render(source, settings: before, scale: 0.5, region: panned, analysis: nil, masks: nil)
+        XCTAssertEqual(zoomed.decodes, 6, "back to one: the next decode lets the others go")
+    }
+
     /// A small measured map (60 × 40, as Vision's): 1 where `inside`.
     static func map(_ inside: (Int, Int) -> Bool) -> CIImage {
         let (w, h) = (60, 40)

@@ -15,7 +15,7 @@ import SwiftUI
 /// Original… (`ViewOnlyBar`).
 ///
 /// Keys: ← → page, E edit or done, Esc done or back, ⌘E export, ⌘⌫ delete (viewing). Editing:
-/// `\` before/after, ⌘Z / ⇧⌘Z undo and redo, ⌘D duplicate as variant, A Auto, C crop, R mark the
+/// `\` before, Y before and after side by side, ⌘Z / ⇧⌘Z undo and redo, ⌘D duplicate as variant, A Auto, C crop, R mark the
 /// scopes' area.
 struct KeeperViewer: View {
     @ObservedObject var model: MacLibraryModel
@@ -111,12 +111,13 @@ struct KeeperViewer: View {
             toggleEditing()
             return .handled
         }
-        .onKeyPress(characters: .init(charactersIn: "\\aAcCrR"), phases: .down) { press in
+        .onKeyPress(characters: .init(charactersIn: "\\aAcCrRyY"), phases: .down) { press in
             guard editing, press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
             switch press.characters.lowercased() {
             case "\\": if editor.phase == .ready { editor.showingOriginal.toggle() }
             case "c": if editor.phase == .ready { editor.cropping.toggle() }
             case "r": if editor.phase == .ready, !editor.cropping { editor.selectingScopeRegion.toggle() }
+            case "y": if editor.phase == .ready { editor.comparing.toggle() }
             default: editor.auto()
             }
             return .handled
@@ -144,6 +145,7 @@ struct KeeperViewer: View {
                 ToolbarItemGroup {
                     EditorToolbarButton(kind: .crop, editor: editor)
                     EditorToolbarButton(kind: .before, editor: editor)
+                    EditorToolbarButton(kind: .split, editor: editor)
                 }
             }
             ToolbarItem {
@@ -276,7 +278,7 @@ struct KeeperViewer: View {
             originalStatus
             if editing {
                 Image(systemName: "keyboard")
-                    .help("← → next photo (saves)   A Auto   C crop   R scopes area   \\ before   ⌘Z undo   ⌘D new variant   click to zoom   E done")
+                    .help("← → next photo (saves)   A Auto   C crop   R scopes area   \\ before   Y split   ⌘Z undo   ⌘D new variant   click to zoom   E done")
                     .transition(.opacity)
             }
         }

@@ -7,10 +7,19 @@ import Foundation
 /// white balance and noise) only runs the finish again. Panning past what it holds decodes
 /// again. The masks laid over it are held with it (`HeldMaps`), so after the first render an
 /// edit doesn't make them again. Blocking; one caller at a time (the editor's RAW queue).
+///
+/// Holds up to `capacity` decodes, the last used first: two lets two pictures with different
+/// decodes (an edit and Before beside it) render in turn without decoding over each other.
 public final class ZoomedRender: @unchecked Sendable {
-    /// The decode around the last area, in memory, placed in the whole decode's extent.
-    /// With the masks over it (`HeldMaps`).
-    private var held: (settings: EditSettings, scale: Double, extent: CGRect, rect: CGRect, image: CIImage, maps: HeldMaps)?
+    /// A decode around an area, in memory, placed in the whole decode's extent, with the masks
+    /// over it (`HeldMaps`).
+    private struct Held {
+        let settings: EditSettings, scale: Double, extent: CGRect, rect: CGRect, image: CIImage, maps: HeldMaps
+    }
+    /// The decodes held, the last used first.
+    private var held: [Held] = []
+    /// How many decodes are held (at least one); lowered, the extra go at the next decode.
+    var capacity = 1
 
     /// Around the area, room for the finish's widest reach (halation's blur, about 2.7 % of the
     /// long edge at three sigma; Clarity and local tone, about 2 %), as a fraction of the long edge.
@@ -28,20 +37,23 @@ public final class ZoomedRender: @unchecked Sendable {
                        analysis: EditAnalysis?, masks: EditMasks?,
                        note: (String) -> Void = { _ in }) throws -> (image: CIImage, rect: CGRect) {
         let decoded = try decode(source, settings: s, scale: scale, region: region, note: note)
-        let finished = try EditRenderer.$heldMaps.withValue(held?.maps) {
-            try EditRenderer.render(source, decoded: decoded, settings: s, analysis: analysis, masks: masks)
+        let finished = try EditRenderer.$heldMaps.withValue(decoded.maps) {
+            try EditRenderer.render(source, decoded: decoded.image, settings: s, analysis: analysis, masks: masks)
         }
         let e = finished.extent
         return (finished, region.denormalized(in: e).integral.intersection(e))
     }
 
     /// The decode for `s` at `scale`, right (in memory) around the part `region` shows, and
-    /// stretched from its edges beyond it.
+    /// stretched from its edges beyond it; with the masks held over it.
     private func decode(_ source: EditRenderer.Source, settings s: EditSettings, scale: Double,
-                        region: CGRect, note: (String) -> Void) throws -> CIImage {
-        if let held, held.scale == scale, held.settings.sameDecode(as: s),
-           held.rect.contains(Self.needed(region, settings: s, extent: held.extent)) {
-            return held.image
+                        region: CGRect, note: (String) -> Void) throws -> Held {
+        if let i = held.firstIndex(where: { h in
+            h.scale == scale && h.settings.sameDecode(as: s) && h.rect.contains(Self.needed(region, settings: s, extent: h.extent))
+        }) {
+            let hit = held.remove(at: i)
+            held.insert(hit, at: 0)
+            return hit
         }
         // On the iPhone, Core Image now and then gives back an all-black picture from the
         // full-resolution RAW (docs/render-spike.md, "Black frames"): never held. Decoded once
@@ -64,8 +76,10 @@ public final class ZoomedRender: @unchecked Sendable {
         guard let (extent, rect, cg) = made else { throw EditRenderer.RenderError.cannotDecode(source.url.lastPathComponent) }
         let image = CIImage(cgImage: cg).transformed(by: CGAffineTransform(translationX: rect.minX, y: rect.minY))
             .clampedToExtent().cropped(to: extent)
-        held = (s, scale, extent, rect, image, HeldMaps(rect: rect))
-        return image
+        let new = Held(settings: s, scale: scale, extent: extent, rect: rect, image: image, maps: HeldMaps(rect: rect))
+        // Replaces the same decode of another area (panned away from), else the least used.
+        held = [new] + held.filter { !($0.scale == scale && $0.settings.sameDecode(as: s)) }.prefix(max(capacity, 1) - 1)
+        return new
     }
 
     /// Whether `image` is all black (nothing over 1/255 in a 16 × 16 draw): what Core Image's
@@ -98,13 +112,13 @@ public final class ZoomedRender: @unchecked Sendable {
         return drawn ? px : nil
     }
 
-    /// Bytes the held decode and its masks take.
-    var heldBytes: Int { held.map { Int($0.rect.width) * Int($0.rect.height) * 8 + $0.maps.bytes } ?? 0 }
-    /// Masks made over the held decode (tests).
-    var mapsMade: Int { held?.maps.made ?? 0 }
+    /// Bytes the held decodes and their masks take.
+    var heldBytes: Int { held.reduce(0) { $0 + Int($1.rect.width) * Int($1.rect.height) * 8 + $1.maps.bytes } }
+    /// Masks made over the decode last used (tests).
+    var mapsMade: Int { held.first?.maps.made ?? 0 }
 
-    /// Lets go of the held decode and its masks.
-    func release() { held = nil }
+    /// Lets go of the held decodes and their masks.
+    func release() { held = [] }
 
     /// The pixels of the decode (`extent`) that the finished picture's `region` shows, with the
     /// margin: straighten, crop, mirror and quarter turns undone.
