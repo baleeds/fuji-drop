@@ -124,8 +124,9 @@ What changes in the plan:
 2. **Portraits: solve for the skin's edge at ~127°** (the owner's median, a few degrees over
    the 123° line), bulk near 117°, the smallest temperature/tint move that gets there. Faces
    weighted as the skin cap is; mixed complexions share one line.
-3. **Per-light lean** on top, from the classifier (Vision-checked): shade +20, golden and dusk
-   +10, sun +4, overcast 0 (landscapes) — each tested against the owner's edits like A8's rules.
+3. **Per-light lean** on top, from the classifier (Vision-checked): golden and dusk +10, sun +4,
+   overcast 0 (landscapes), shade none since Dec 6 (was +20; see below) — each tested against the
+   owner's edits like A8's rules.
    Skin rules revised Dec 6 (`whiteBalance`): edge red of the band → toward the line by at most
    16°, chroma held (floor 8), temperature and tint solved together; edge yellow of the band →
    temperature alone (cooler only); chroma outside 8–18 → temperature alone, then tint holds the
@@ -170,9 +171,9 @@ photos, +1): Auto's leans are small. The missing piece is the **life** itself: t
 pale, low-chroma skin a lot (graduates, overcast, skin chroma 6–8: +44 and +26 mireds, with +6
 and +15 magenta to hold the line), while Auto, from the light alone, gives them ~+9. Skin chroma
 (`SkinHueProbeTests`) partly converges in the owner's edits (rich indoor skin brought down,
-24.8 → 17.9; pale outdoor skin up, 6.0 → 10.4), but only two overcast portraits ask for it: a
-"warm dead skin, tint to hold the line" rule waits for more pale-skin portraits in flat light.
-Next: that rule; the preset safety net; owner review on the phone.
+24.8 → 17.9; pale outdoor skin up, 6.0 → 10.4). Dec 6: that rule is in (the skin rules under
+"Per-light lean" above: chroma below 8 warmed by temperature, tint holding the edge in its
+band). Next: the preset safety net; owner review on the phone.
 
 #### The original plan (Dec 1, before the edits)
 
@@ -543,7 +544,7 @@ where Windows' Exposure ran out at −2 and its mask missed panes.
 - **Auto** (`AutoHighlights.swift`), after the region recipe, in Auto's picture with its masks:
   Skin Highlights bring the faces' skin (the face models', not the Skin mask, which took in
   DSCF6405's white dress) 99.5th percentile to 79 + 3 + half the cap's raise (sun, beach, mixed
-  complexions), keeping 80 % of the strength that takes (owner, Dec 4: the full amount was a
+  complexions; 80 + half the raise since Dec 6, when the cap went to 75), keeping 80 % of the strength that takes (owner, Dec 4: the full amount was a
   little strong); Windows blown at their 90th percentile (> 95) come down to 88 by Exposure −3 and
   Highlights −80 per unit strength. Auto's other values are unchanged on the 33 edits.
 

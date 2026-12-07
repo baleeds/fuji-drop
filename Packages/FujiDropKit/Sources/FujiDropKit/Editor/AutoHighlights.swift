@@ -6,7 +6,7 @@ import Foundation
 ///
 /// - Skin: Auto's exposure holds the lightest face's 95th percentile under the skin cap; glare
 ///   and direct sun on a nose or forehead sit above that (DSCF0003: 76 at the 95th, 89 at the
-///   99.5th). Skin's Highlights bring the skin's top (`skinTop`) to the cap plus `skinAllowance`,
+///   99.5th). Skin's Highlights bring the skin's top (`skinTop`) to `skinTarget`,
 ///   so the face keeps its own contrast and only the hot spots come down. Measured on the faces'
 ///   skin (the face models', as the cap is), not the Skin mask, which in flat light takes in
 ///   white clothes (DSCF6405's dress); the slider then acts on all the skin.
@@ -16,11 +16,12 @@ import Foundation
 public enum AutoHighlightTuning {
     /// The skin's top: this percentile of the Skin mask's luma (0–100, as the waveform shows it).
     public static let skinTop = 0.995
-    /// Where the skin's top is brought to: Auto's plain skin cap (75) plus this, plus
-    /// `skinRaiseShare` of what the light and mixed complexions raised the cap by. Exposure lets
-    /// sunlit skin go bright (owner, Dec 1: blown skin in contrasty sun is fine), but glare on it
-    /// still comes down (owner, Dec 4: the beach, DSCF0765, should get it).
-    public static let skinAllowance = 3.0
+    /// Where the skin's top is brought to, plus `skinRaiseShare` of what the light and mixed
+    /// complexions raised the skin cap by. Exposure lets sunlit skin go bright (owner, Dec 1:
+    /// blown skin in contrasty sun is fine), but glare on it still comes down (owner, Dec 4: the
+    /// beach, DSCF0765, should get it). Owner, Dec 6: 80, set on its own (it was the skin cap
+    /// plus 3, 82, until the cap went from 79 to 75).
+    public static let skinTarget = 80.0
     public static let skinRaiseShare = 0.5
     /// Skin's Highlights at full strength (Auto only pulls down).
     public static let skinHighlights = -1.0
@@ -66,7 +67,7 @@ extension AutoAdjust.Result {
         if masks.has(.skin), masks.faces != nil, !scene.faces.isEmpty {
             progress?("Bringing back the skin's highlights")
             let plain = AutoTuning.targets.skinCap
-            let target = plain + t.skinAllowance + t.skinRaiseShare * max(skinCap - plain, 0)
+            let target = t.skinTarget + t.skinRaiseShare * max(skinCap - plain, 0)
             let apply = { (e: inout EditSettings, u: Double) in e.skinHighlights = t.skinHighlights * u }
             if let found = strength(target, Array(scene.faceSkin.joined()), percentile: t.skinTop, apply) {
                 apply(&edit, found.strength * t.skinShare)
