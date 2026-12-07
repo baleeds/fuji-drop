@@ -6,7 +6,8 @@ import SwiftUI
 /// drawn from the full RAW over the preview once it's still. In crop mode the whole picture
 /// shows under the crop frame; with the dropper armed, a click sets white balance. With the
 /// scopes' Area armed, a drag marks the part of the picture the scopes measure (a click goes
-/// back to measuring the view); the area stays outlined over the picture.
+/// back to measuring the view); the area stays outlined over the picture. Comparing (Y),
+/// Before shows left of a divider dragged across the picture and the edit right of it.
 struct EditorCanvas: View {
     @ObservedObject var model: MacEditorModel
     @ObservedObject var picture: MacEditorPicture
@@ -21,6 +22,8 @@ struct EditorCanvas: View {
     /// cancelled.
     @GestureState private var areaDrag: CGRect?
     @State private var cropControl = UUID()
+    /// Where the split's divider sits, across the canvas (0…1), kept from photo to photo.
+    @State private var split: CGFloat = 0.5
 
     /// Round the picture; the viewer keeps the same, so the photo stays put between them.
     static let margin: CGFloat = 12
@@ -38,6 +41,7 @@ struct EditorCanvas: View {
                 overlays
             }
             .frame(width: size.width, height: size.height)
+            .coordinateSpace(.named(Self.space))
             .clipped()
             .onChange(of: size, initial: true) {
                 model.setViewPixels(CGSize(width: (size.width - 2 * Self.margin) * displayScale,
@@ -57,16 +61,14 @@ struct EditorCanvas: View {
         let origin = origin(shown: shown, view: size)
         let frame = CGRect(origin: origin, size: shown)
         ZStack(alignment: .topLeading) {
-            Image(decorative: image, scale: 1)
-                .resizable()
-                .interpolation(.high)
-                .frame(width: shown.width, height: shown.height)
-            if let detail = picture.detail {
-                Image(decorative: detail.image, scale: 1)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: detail.rect.width * shown.width, height: detail.rect.height * shown.height)
-                    .offset(x: detail.rect.minX * shown.width, y: detail.rect.minY * shown.height)
+            layer(image, detail: picture.detail, shown: shown)
+            if let before = splitBefore {
+                // Over the edit, cut off at the divider; the same size and crop, so they line up.
+                layer(before, detail: picture.beforeDetail, shown: shown)
+                    .mask(alignment: .leading) {
+                        Rectangle().frame(width: dividerX(frame: frame, view: size) - frame.minX)
+                    }
+                    .allowsHitTesting(false)
             }
             if model.cropping, let source = model.source {
                 CropOverlay(crop: $model.settings.shownCrop,
@@ -90,6 +92,78 @@ struct EditorCanvas: View {
         .gesture(model.cropping ? nil : pointer(frame: frame, fitted: fitted, view: size))
         .onChange(of: Self.visibleRect(frame, view: size), initial: true) { _, rect in model.setVisibleRect(rect) }
         .pointerStyle(model.pickingNeutral || model.selectingScopeRegion ? .rectSelection : nil)
+        if splitBefore != nil { divider(frame: frame, view: size) }
+    }
+
+    // MARK: Split
+
+    /// Before for the split, when it's on and rendered.
+    private var splitBefore: CGImage? { model.comparing ? picture.before : nil }
+
+    /// The divider's x in the canvas: `split` of the way across, kept on the part of the
+    /// picture that's on screen.
+    private func dividerX(frame: CGRect, view: CGSize) -> CGFloat {
+        let lo = max(frame.minX, 0), hi = min(frame.maxX, view.width)
+        return min(max(split * view.width, lo), hi)
+    }
+
+    /// The line between Before and the edit, with a grip; dragged anywhere along it. A
+    /// double-click puts it back in the middle.
+    private func divider(frame: CGRect, view: CGSize) -> some View {
+        let x = dividerX(frame: frame, view: view)
+        let top = max(frame.minY, 0), bottom = min(frame.maxY, view.height)
+        return ZStack {
+            Rectangle()
+                .fill(.white)
+                .frame(width: 2)
+                .shadow(color: .black.opacity(0.5), radius: 2)
+            Image(systemName: "arrow.left.and.right")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(.black.opacity(0.75))
+                .frame(width: 28, height: 28)
+                .background(.white, in: Circle())
+                .shadow(color: .black.opacity(0.4), radius: 3)
+            VStack {
+                HStack(spacing: 0) {
+                    pill("Before").padding(.horizontal, 6).frame(maxWidth: .infinity, alignment: .trailing)
+                    pill("After").padding(.horizontal, 6).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Spacer()
+            }
+            .frame(width: 220)
+            .padding(.top, 10)
+            .allowsHitTesting(false)
+        }
+        .frame(width: 24, height: max(bottom - top, 0))
+        .contentShape(Rectangle())
+        .pointerStyle(.columnResize)
+        .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named(Self.space))
+            .onChanged { g in
+                // Kept on the picture by `dividerX`.
+                if view.width > 0 { split = min(max(g.location.x / view.width, 0), 1) }
+            })
+        .onTapGesture(count: 2) { split = 0.5 }
+        .position(x: x, y: (top + bottom) / 2)
+    }
+
+    private static let space = "editorCanvas"
+
+    /// A picture at `shown`'s size and, zoomed in, its sharp area from the full RAW over it.
+    private func layer(_ image: CGImage, detail: (image: CGImage, rect: CGRect)?, shown: CGSize) -> some View {
+        ZStack(alignment: .topLeading) {
+            Image(decorative: image, scale: 1)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: shown.width, height: shown.height)
+            if let detail {
+                Image(decorative: detail.image, scale: 1)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: detail.rect.width * shown.width, height: detail.rect.height * shown.height)
+                    .offset(x: detail.rect.minX * shown.width, y: detail.rect.minY * shown.height)
+            }
+        }
+        .frame(width: shown.width, height: shown.height, alignment: .topLeading)
     }
 
     /// 100 %: one RAW pixel to each screen pixel.

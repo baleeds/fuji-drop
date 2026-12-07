@@ -132,6 +132,15 @@ final class MacEditorModel: ObservableObject {
         }
     }
     var showScopes: Bool { !shownScopes.isEmpty }
+    /// The vectorscope's magnification (1 or 2, clicked on it): the engine bins its trace at
+    /// this zoom, so a change measures again.
+    @Published var scopeZoom: Double = 1 {
+        didSet {
+            guard scopeZoom != oldValue, showScopes else { return }
+            requestRender()
+            scheduleDetail()
+        }
+    }
     /// The scopes shown before they were all hidden: what marking an area brings back.
     private var lastShownScopes = Set(ScopeKind.allCases)
 
@@ -199,6 +208,7 @@ final class MacEditorModel: ObservableObject {
             if cropping {
                 pickingNeutral = false
                 selectingScopeRegion = false
+                comparing = false
                 tool = .crop
             }
             picture.clearDetail()
@@ -221,11 +231,33 @@ final class MacEditorModel: ObservableObject {
     /// the exact picture follows on release). For a small indicator over the picture.
     var isWorking: Bool {
         guard phase == .ready, !dragging else { return false }
-        return picturePending || detailPending || (settings.needsMasks && masks.isFinding)
+        return picturePending || detailPending || beforeDetailPending || (settings.needsMasks && masks.isFinding)
     }
-    /// The picture before this edit (`\`).
+    /// The picture before this edit (`\`), the whole of it. Turns off the split.
     @Published var showingOriginal = false {
-        didSet { if showingOriginal != oldValue { pictureChanged() } }
+        didSet {
+            guard showingOriginal != oldValue else { return }
+            if showingOriginal { comparing = false }
+            pictureChanged()
+        }
+    }
+    /// Before and after side by side (Y): Before left of a divider dragged across the picture,
+    /// the edit right of it. Stays on from photo to photo; never with `showingOriginal` or
+    /// `cropping` (each turns the others off). The engine holds Before's decode beside the
+    /// edit's meanwhile (`PhotoEngine.heldDecodes`), so neither decodes over the other.
+    @Published var comparing = false {
+        didSet {
+            guard comparing != oldValue else { return }
+            engine?.heldDecodes = comparing ? 2 : 1
+            if comparing {
+                showingOriginal = false
+                cropping = false
+                scheduleBefore()
+                scheduleBeforeDetail()
+            } else {
+                dropBefore()
+            }
+        }
     }
     /// The white-balance dropper is armed: the next click on the picture sets white balance.
     @Published var pickingNeutral = false {
@@ -323,6 +355,7 @@ final class MacEditorModel: ObservableObject {
                 guard generation == self.generation else { return }
                 let (engine, start, notes) = opened
                 self.engine = engine
+                engine.heldDecodes = comparing ? 2 : 1
                 source = engine.source
                 fresh = start.cleared
                 fresh.noise = engine.source.tunedNoise
@@ -372,9 +405,11 @@ final class MacEditorModel: ObservableObject {
         autosaveTask?.cancel()
         thumbnailTask?.cancel()
         detailTask?.cancel()
+        dropBefore()
         picturePending = false
         detailPending = false
         remoteWatch = nil
+        engine?.heldDecodes = 1
         engine = nil
         source = nil
         picture.clear()
@@ -906,6 +941,7 @@ final class MacEditorModel: ObservableObject {
         // Panning or zooming: the sharp area was made for the view that was, and its edges show
         // against the softer preview as the view moves. A new one comes when the view settles.
         dropDetail()
+        dropBeforeDetail()
         // The picture is the same: rendered again only if the scopes measure the view.
         if scopeTarget != measured { requestRender() }
         scheduleDetail()
@@ -935,6 +971,8 @@ final class MacEditorModel: ObservableObject {
 
     private func pictureChanged() {
         dropDetail()
+        // Before's sharp area stays through any change but the crop's.
+        if let shown = beforeDetailFor, shown.settings != settings.before { dropBeforeDetail() }
         requestRender()
         // Mid-drag there's no zoomed render: the drag's end schedules one (`setDragging`).
         guard !dragging else { return }
@@ -946,6 +984,7 @@ final class MacEditorModel: ObservableObject {
         guard phase == .ready, engine != nil else { return }
         if !picturePending { picturePending = true }
         renderLoop.setNeedsRender()
+        scheduleBefore()
     }
 
     private lazy var renderLoop = RenderLoop<(PhotoEngine.RenderResult?, PhotoEngine.RenderRequest, Int)>(
@@ -968,7 +1007,7 @@ final class MacEditorModel: ObservableObject {
         let allowDecode = !dragging
         let request = PhotoEngine.RenderRequest(
             settings: shownSettings, quality: allowDecode ? .exact : .interactive, allowDecode: allowDecode,
-            masks: masks.masks, overlay: overlay, scopeRegion: scopeTarget, scopes: showScopes)
+            masks: masks.masks, overlay: overlay, scopeRegion: scopeTarget, scopeZoom: scopeZoom, scopes: showScopes)
         let edge = previewLongEdge, generation = self.generation
         return {
             engine.previewLongEdge = edge
@@ -987,7 +1026,7 @@ final class MacEditorModel: ObservableObject {
         picture.show(result.image)
         // Not over the zoomed render's sharper measure of the same thing, if that came first.
         let sharper = picture.detail != nil && sharpScopes.map {
-            $0.area == request.scopeRegion && $0.settings == request.settings
+            $0.area == request.scopeRegion && $0.settings == request.settings && $0.zoom == request.scopeZoom
         } == true
         if request.scopes, !sharper { scopes.set(result.vectorTrace, result.waveformTrace, result.histogram) }
         if request.quality == .exact, request.settings == settings, showsEditAsIs {
@@ -1009,14 +1048,14 @@ final class MacEditorModel: ObservableObject {
     private var detailWaiting = false
     /// What the zoomed render's scopes last measured (area and edit): a preview render of the
     /// same, landing after it, doesn't replace them with its coarser measure.
-    private var sharpScopes: (area: CGRect, settings: EditSettings)?
+    private var sharpScopes: (area: CGRect, settings: EditSettings, zoom: Double)?
 
     /// Once zoom and pan have been still a moment, renders the visible area from the full RAW.
     private func scheduleDetail(settle: Duration = .milliseconds(200)) {
+        scheduleBeforeDetail(settle: settle)
         detailTask?.cancel()
         detailWaiting = false
-        let wantsDetail = visible.width < 0.9 || visible.height < 0.9
-        guard wantsDetail, showsEditAsIs, let engine else {
+        guard isZoomedIn, showsEditAsIs, let engine else {
             if detailPending { detailPending = false }
             return
         }
@@ -1032,7 +1071,7 @@ final class MacEditorModel: ObservableObject {
             // newer render, if any, has set it again.
             defer { if generation == self.latestDetail.get(), !self.detailWaiting { self.detailPending = false } }
             let analysis = self.analysis, masks = self.masks.masks, scopes = self.showScopes
-            let scopeRegion = self.scopeRegion
+            let scopeRegion = self.scopeRegion, zoom = self.scopeZoom
             let masksFinding = if case .finding = self.masks { true } else { false }
             guard Self.analysisFits(analysis, s), !(masksFinding && s.needsMasks) else {
                 self.detailWaiting = true
@@ -1041,17 +1080,120 @@ final class MacEditorModel: ObservableObject {
             let latest = self.latestDetail
             let rendered = await Background.editorRAW {
                 engine.renderDetail(settings: s, region: region, longEdge: longEdge, analysis: analysis, masks: masks,
-                                    scopeRegion: scopeRegion, scopes: scopes, isCurrent: { latest.get() == generation })
+                                    scopeRegion: scopeRegion, scopeZoom: zoom, scopes: scopes,
+                                    isCurrent: { latest.get() == generation })
             }
             guard !Task.isCancelled, generation == latest.get(), self.engine === engine, let rendered else { return }
             self.picture.detail = (rendered.image, rendered.rect)
             // Scopes from the full-resolution pixels while the view and area stay put; none if
             // the area isn't within the zoomed view (the preview's measure stands).
-            if region == self.visible, scopeRegion == self.scopeRegion, scopes, rendered.histogram != nil {
+            if region == self.visible, scopeRegion == self.scopeRegion, zoom == self.scopeZoom, scopes,
+               rendered.histogram != nil {
                 self.scopes.set(rendered.vectorTrace, rendered.waveformTrace, rendered.histogram)
-                self.sharpScopes = (scopeRegion ?? region, s)
+                self.sharpScopes = (scopeRegion ?? region, s, zoom)
             }
         }
+    }
+
+    /// Zoomed in far enough that a sharp render of the visible area is drawn over the preview.
+    private var isZoomedIn: Bool { visible.width < 0.9 || visible.height < 0.9 }
+
+    // MARK: Before, for the split
+
+    /// What Before was rendered for: the same picture until one of these changes, so moving a
+    /// slider on the edit doesn't render it again. `region` only for its sharp zoomed area.
+    private struct BeforeKey: Equatable {
+        let settings: EditSettings
+        let longEdge: Double
+        var region: CGRect?
+    }
+    /// What Before (the preview) was last asked for: set when asked, so one that fails isn't
+    /// asked again until the crop or size changes.
+    private var beforeFor: BeforeKey?
+    private var beforeTask: Task<Void, Never>?
+
+    /// Renders Before for the split once it's out of date (a new photo, crop or preview size),
+    /// after the edit's render (the same queue), so the edit's picture never waits for it. Not
+    /// while a control drags: the drag's end asks again.
+    private func scheduleBefore() {
+        guard comparing, phase == .ready, let engine else { return }
+        let key = BeforeKey(settings: settings.before, longEdge: previewLongEdge)
+        guard key != beforeFor else { return }
+        // Another crop or size: the old Before wouldn't line up with the edit, so the split
+        // waits for the new one (after a drag, on its release).
+        picture.before = nil
+        guard !dragging else { return }
+        beforeFor = key
+        beforeTask?.cancel()
+        let generation = self.generation
+        beforeTask = Task { [weak self] in
+            let image = await Background.editor {
+                engine.previewLongEdge = key.longEdge
+                return engine.render(PhotoEngine.RenderRequest(settings: key.settings, scopes: false))?.image
+            }
+            guard let self, !Task.isCancelled, generation == self.generation, self.beforeFor == key, let image else { return }
+            self.picture.before = image
+        }
+    }
+
+    /// The split is off (or the photo is closing): Before and its sharp area go.
+    private func dropBefore() {
+        beforeTask?.cancel()
+        beforeFor = nil
+        dropBeforeDetail()
+        picture.clearBefore()
+    }
+
+    private var beforeDetailTask: Task<Void, Never>?
+    /// What Before's sharp area shown was rendered for, and what the one under way is for.
+    private var beforeDetailFor: BeforeKey?
+    private var beforeDetailAsked: BeforeKey?
+    private let latestBeforeDetail = LatestGeneration()
+    /// Before's sharp zoomed area is on its way (`isWorking`).
+    @Published private(set) var beforeDetailPending = false
+
+    /// Once zoom and pan have been still a moment, renders Before's part of the visible area
+    /// from the full RAW, as `scheduleDetail` does the edit's.
+    private func scheduleBeforeDetail(settle: Duration = .milliseconds(200)) {
+        guard comparing, isZoomedIn, !dragging, let engine else {
+            if !(comparing && isZoomedIn) { dropBeforeDetail() }
+            return
+        }
+        let key = BeforeKey(settings: settings.before, longEdge: Double(max(viewPixels.width, viewPixels.height)),
+                            region: visible)
+        // Shown, or on its way: a change to the edit doesn't start it again.
+        guard key != beforeDetailFor, key != beforeDetailAsked else { return }
+        beforeDetailAsked = key
+        beforeDetailTask?.cancel()
+        let generation = latestBeforeDetail.get() + 1
+        latestBeforeDetail.set(generation)
+        if !beforeDetailPending { beforeDetailPending = true }
+        let latest = latestBeforeDetail
+        beforeDetailTask = Task { [weak self] in
+            if settle > .zero { try? await Task.sleep(for: settle) }
+            guard let self, !Task.isCancelled, generation == latest.get() else { return }
+            defer { if generation == latest.get() { self.beforeDetailPending = false } }
+            // A drag began while it settled: asked again when the drag ends.
+            guard !self.dragging else { self.beforeDetailAsked = nil; return }
+            let rendered = await Background.editorRAW {
+                engine.renderDetail(settings: key.settings, region: key.region ?? PhotoEngine.wholePicture,
+                                    longEdge: key.longEdge, analysis: engine.analysis(for: key.settings), masks: nil,
+                                    scopes: false, isCurrent: { latest.get() == generation })
+            }
+            guard !Task.isCancelled, generation == latest.get(), self.engine === engine, let rendered else { return }
+            self.picture.beforeDetail = (rendered.image, rendered.rect)
+            self.beforeDetailFor = key
+        }
+    }
+
+    /// Before's sharp area is stale: gone at once, along with any render of it under way.
+    private func dropBeforeDetail() {
+        latestBeforeDetail.set(latestBeforeDetail.get() + 1)
+        beforeDetailTask?.cancel()
+        beforeDetailFor = nil
+        beforeDetailAsked = nil
+        if beforeDetailPending { beforeDetailPending = false }
+        picture.clearBeforeDetail()
     }
 
     nonisolated private static func analysisFits(_ analysis: EditAnalysis?, _ s: EditSettings) -> Bool {
@@ -1217,9 +1359,16 @@ final class MacEditorPicture: ObservableObject {
     /// The visible area at full resolution, over the preview (normalized rect).
     @Published var detail: (image: CGImage, rect: CGRect)?
 
+    /// Before, for the split (`MacEditorModel.comparing`), the size of the preview.
+    @Published var before: CGImage?
+    /// Before's part of the visible area at full resolution, over `before` (normalized rect).
+    @Published var beforeDetail: (image: CGImage, rect: CGRect)?
+
     func show(_ image: CGImage) { if preview !== image { preview = image } }
     func clearDetail() { if detail != nil { detail = nil } }
-    func clear() { preview = nil; clearDetail() }
+    func clearBefore() { if before != nil { before = nil }; clearBeforeDetail() }
+    func clearBeforeDetail() { if beforeDetail != nil { beforeDetail = nil } }
+    func clear() { preview = nil; clearDetail(); clearBefore() }
 }
 
 /// The scopes' latest traces, watched only by the scopes (they change on every pan step).

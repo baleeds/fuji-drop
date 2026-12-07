@@ -55,7 +55,7 @@ struct EditorStage: View {
 /// The editor's own toolbar buttons, which join the photo screen's while the panel is in. Each
 /// watches the editor itself, so the screen around them doesn't redraw on every change.
 struct EditorToolbarButton: View {
-    enum Kind { case undo, redo, crop, before }
+    enum Kind { case undo, redo, crop, before, split }
     let kind: Kind
     @ObservedObject var editor: MacEditorModel
 
@@ -76,9 +76,13 @@ struct EditorToolbarButton: View {
                 .disabled(editor.phase != .ready)
                 .help("Crop: the whole picture with the crop frame (C; ↵ when done)")
         case .before:
-            Toggle(isOn: $editor.showingOriginal) { Label("Before", systemImage: "square.split.2x1") }
+            Toggle(isOn: $editor.showingOriginal) { Label("Before", systemImage: "circle.lefthalf.filled") }
                 .disabled(editor.phase != .ready)
-                .help("Before and after (\\)")
+                .help("Before: the photo without this edit (\\)")
+        case .split:
+            Toggle(isOn: $editor.comparing) { Label("Split", systemImage: "square.split.2x1") }
+                .disabled(editor.phase != .ready)
+                .help("Before and after side by side: drag the line between them (Y)")
         }
     }
 }

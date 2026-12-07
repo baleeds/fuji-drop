@@ -46,7 +46,8 @@ public enum MaskRegion: String, CaseIterable, Sendable {
         case .water: return [.exposure, .contrast, .dehaze, .texture, .sharpening, .warmth, .saturation, .hue]
         case .buildings: return [.exposure, .contrast, .dehaze, .clarity, .texture, .sharpening, .warmth, .saturation]
         case .walls: return [.exposure, .contrast, .texture, .sharpening, .warmth, .saturation]
-        case .windows: return [.exposure, .highlights, .contrast, .dehaze, .warmth, .saturation]
+        // White balance, not Warmth: the view outside is in other light than the room.
+        case .windows: return [.exposure, .highlights, .contrast, .dehaze, .temperature, .tint, .saturation]
         case .ground: return [.exposure, .contrast, .clarity, .texture, .sharpening, .warmth, .saturation]
         case .vehicles: return [.exposure, .contrast, .clarity, .texture, .sharpening, .warmth, .saturation, .hue]
         case .animals: return [.exposure, .contrast, .clarity, .texture, .sharpening, .warmth, .saturation]
@@ -92,9 +93,10 @@ public enum MaskRegion: String, CaseIterable, Sendable {
 }
 
 /// One slider of a mask region (`MaskRegion.sliders`), and when it acts: Exposure, Highlights,
-/// Contrast and Dehaze on the light before the stock, the rest on the stock's picture.
+/// Contrast, Dehaze, Temperature and Tint on the light before the stock, the rest on the stock's
+/// picture.
 public enum MaskSlider: String, CaseIterable, Sendable {
-    case exposure, highlights, contrast, dehaze, clarity, texture, sharpening, warmth, saturation, hue
+    case exposure, highlights, contrast, dehaze, clarity, texture, sharpening, warmth, saturation, hue, temperature, tint
 
     public var keyPath: WritableKeyPath<EditSettings.MaskAdjustments, Double> {
         switch self {
@@ -108,6 +110,8 @@ public enum MaskSlider: String, CaseIterable, Sendable {
         case .warmth: return \.warmth
         case .saturation: return \.saturation
         case .hue: return \.hue
+        case .temperature: return \.temperature
+        case .tint: return \.tint
         }
     }
 }
@@ -133,6 +137,11 @@ public struct EditMasks: @unchecked Sendable {
     /// regions' conditions (`SkyRange`). Empty when the scene wasn't asked for or the models
     /// failed.
     public var classes: [AutoAdjust.SceneClass: Double] = [:]
+    /// The photo's as-shot white balance, which the masks were measured at: where a region's own
+    /// white balance is measured from when the edit has none (`EditRenderer.lightBalance`).
+    /// Daylight for masks made without a photo (tests, measurements saved before it was kept).
+    public var asShot = WhiteBalance(kelvin: 5500, tint: 0)
+    public typealias WhiteBalance = (kelvin: Double, tint: Double)
     /// How long each step took, for the editor's log ("decoded 0.21 s, people 0.40 s, …").
     public var timings = ""
 

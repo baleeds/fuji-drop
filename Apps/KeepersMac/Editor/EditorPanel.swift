@@ -38,7 +38,6 @@ struct EditorPanel: View {
 private struct ScopesBlock: View {
     @ObservedObject var model: MacEditorModel
     @ObservedObject var traces: MacScopeTraces
-    @State private var zoom = 1.0
 
     var body: some View {
         VStack(spacing: 8) {
@@ -71,9 +70,9 @@ private struct ScopesBlock: View {
             if vector || wave {
                 HStack(spacing: 6) {
                     if vector {
-                        Vectorscope(trace: traces.current.vector, zoom: zoom)
+                        Vectorscope(trace: traces.current.vector, zoom: model.scopeZoom)
                             .aspectRatio(1, contentMode: .fit)
-                            .onTapGesture { zoom = zoom == 1 ? 2 : 1 }
+                            .onTapGesture { model.scopeZoom = model.scopeZoom == 1 ? 2 : 1 }
                             .help("Vectorscope (click for 2×)")
                     }
                     if wave {
@@ -81,8 +80,11 @@ private struct ScopesBlock: View {
                             .help("Luma waveform")
                     }
                 }
-                // On its own, the vectorscope takes the block's width.
-                .frame(height: vector && !wave ? 280 : 120)
+                // They grow with the panel's width, in the shape they have at its default (280
+                // and 120 tall there); on its own, the vectorscope takes the block's width. Up to
+                // a height, as the tools below them share what's left of the window.
+                .aspectRatio(vector && !wave ? 300 / 280 : 300 / 120, contentMode: .fit)
+                .frame(maxWidth: .infinity, maxHeight: vector && !wave ? 480 : 220)
             }
         }
         .padding(10)
@@ -566,7 +568,7 @@ private struct WhiteBalanceControls: View {
             EditSlider("Tint", value: Binding(
                 get: { source.tintSlider(model.settings.tint ?? source.asShotTint) },
                 set: { model.settings.tint = abs($0) < 0.005 ? nil : source.tint(atSlider: $0) }),
-                       model: model, display: { String(format: "%+.0f", $0 * 100) })
+                       model: model, display: EditRenderer.Source.tintLabel)
         }
     }
 }
@@ -762,6 +764,11 @@ private struct MaskSliders: View {
         case .hue:
             EditSlider("Hue", value: value, model: model,
                        display: { v in v == 0 ? "0" : String(format: "%+.0f %@", v * 100, v < 0 ? "red" : "yellow") })
+        case .temperature:
+            EditSlider("Temperature", value: value, model: model, display: { v in
+                model.source?.regionTemperatureLabel(slider: v, edit: model.settings.temperature) ?? EditRenderer.Source.tintLabel(v)
+            })
+        case .tint: EditSlider("Tint", value: value, model: model, display: EditRenderer.Source.tintLabel)
         default: EditSlider(kind.rawValue.capitalized, value: value, model: model)
         }
     }

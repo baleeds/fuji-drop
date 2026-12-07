@@ -124,6 +124,18 @@ public final class PhotoEngine: @unchecked Sendable {
 
     private static func validLongEdge(_ edge: Double) -> Double { max(64, edge.rounded()) }
 
+    /// How many RAW decodes are held, for the preview and for the zoomed area each (1 or 2), the
+    /// last used first. Two when pictures with different decodes show together (an edit and
+    /// Before beside it), so rendering one doesn't decode over the other; one otherwise, as each
+    /// takes hundreds of MB. Never waits for a render: lowered, the extra decode goes at the
+    /// next decode (or `releaseMemory`).
+    public var heldDecodes: Int {
+        get { capacityLock.withLock { _heldDecodes } }
+        set { capacityLock.withLock { _heldDecodes = min(max(newValue, 1), 2) } }
+    }
+    private let capacityLock = NSLock()
+    private var _heldDecodes = 1
+
     // MARK: Rendering
 
     /// The finished picture for `request`, with its scopes. Nil if the RAW won't decode (or a
@@ -145,12 +157,12 @@ public final class PhotoEngine: @unchecked Sendable {
         } else {
             // Measured from the decode the picture comes from (while a drag approximates, the
             // held one's), as the finish expects.
-            let analysis = EditAnalysis.isNeeded(for: s) ? analysisLocked(forDecode: decodedWith, held: decoded) : nil
+            let analysis = EditAnalysis.isNeeded(for: s) ? analysisLocked(forDecode: decodedWith) : nil
             let base = decodedWith.sameDecode(as: s)
                 ? decoded : EditRenderer.approximate(decoded, decodedWith: decodedWith, as: s, source: source)
             // The masks held with the decode (`HeldMaps`), when it's the held one as it is (a drag
             // that approximates another decode, or a resized one, lays its own).
-            let maps = base === held?.image ? heldMaps : nil
+            let maps = held.first { $0.image === base }?.maps
             let (finished, guide) = EditRenderer.$quality.withValue(request.quality) {
                 EditRenderer.$heldMaps.withValue(maps) {
                     EditRenderer.finishWithGuide(base, settings: s, analysis: analysis, masks: request.masks,
@@ -197,20 +209,20 @@ public final class PhotoEngine: @unchecked Sendable {
         guard EditAnalysis.isNeeded(for: s) else { return nil }
         lock.lock()
         defer { lock.unlock() }
-        return analysisLocked(forDecode: s, held: nil)
+        return analysisLocked(forDecode: s)
     }
 
-    /// The analysis for a decode with `settings`: the reading's, the held preview decode's when
+    /// The analysis for a decode with `settings`: the reading's, a held preview decode's when
     /// it's at the analysis size, or a decode of its own at that size. Lock held.
-    private func analysisLocked(forDecode settings: EditSettings, held: CIImage?) -> EditAnalysis? {
+    private func analysisLocked(forDecode settings: EditSettings) -> EditAnalysis? {
         if let heldAnalysis, heldAnalysis.matches(settings) { return heldAnalysis }
         var made: EditAnalysis?
         if reading.settings.sameDecode(as: settings) {
             made = try? reading.analysis
         }
-        if made == nil, let held, let preview = self.held, preview.settings.sameDecode(as: settings),
-           preview.longEdge == EditAnalysis.decodeLongEdge {
-            made = EditAnalysis.analyze(decoded: held, settings: preview.settings)
+        if made == nil, let preview = held.first(where: { $0.settings.sameDecode(as: settings)
+                                                            && $0.longEdge == EditAnalysis.decodeLongEdge }) {
+            made = EditAnalysis.analyze(decoded: preview.image, settings: preview.settings)
         }
         if made == nil, let decoded = try? EditRenderer.decode(source, settings: settings,
                                                              scale: source.scale(forLongEdge: EditAnalysis.decodeLongEdge)) {
@@ -285,11 +297,11 @@ public final class PhotoEngine: @unchecked Sendable {
             let scale = min(1, longEdge / max(regionLong, 1))
             var made: (cg: CGImage, rect: CGRect)?
             for attempt in 0..<2 {
+                zoomed.capacity = heldDecodes
                 guard let (finished, px) = try? zoomed.render(source, settings: s, scale: scale, region: region,
                                                               analysis: analysis, masks: masks, note: note)
                 else { break }
-                let held = zoomed.heldBytes
-                costLock.withLock { detailBytes = held }
+                updateDetailBytes()
                 guard px.width >= 1, px.height >= 1, let cg = EditRenderer.cgImage(finished.cropped(to: px)) else { break }
                 if !ZoomedRender.isBlack(cg) {
                     made = (cg, px.normalized(in: finished.extent))
@@ -297,7 +309,7 @@ public final class PhotoEngine: @unchecked Sendable {
                 }
                 note(attempt == 0 ? "zoomed render black: rendering again from a fresh decode" : "zoomed render black again: not shown")
                 zoomed.release()
-                costLock.withLock { detailBytes = 0 }
+                updateDetailBytes()
             }
             guard let (cg, rect) = made else { return nil }
             // Scopes read the rendered pixels rather than running the chain again.
@@ -353,19 +365,24 @@ public final class PhotoEngine: @unchecked Sendable {
     /// measurements stay. Waits for a render under way.
     public func releaseMemory() {
         lock.withLock {
-            held = nil
-            heldMaps = nil
+            held = []
             recent = []
             updatePreviewBytes()
         }
         detailLock.withLock {
             zoomed.release()
-            costLock.withLock { detailBytes = 0 }
+            updateDetailBytes()
         }
     }
 
+    /// Detail lock held.
+    private func updateDetailBytes() {
+        let bytes = zoomed.heldBytes
+        costLock.withLock { detailBytes = bytes }
+    }
+
     /// Masks made over the held preview decode (`HeldMaps`), for tests.
-    var previewMapsMade: Int { lock.withLock { heldMaps?.made ?? 0 } }
+    var previewMapsMade: Int { lock.withLock { held.first?.maps.made ?? 0 } }
 
     /// Preview decodes made (RAW decodes, or the reading's decode taken up), for tests.
     public var decodes: Int { lock.withLock { previewDecodes } }
@@ -376,11 +393,13 @@ public final class PhotoEngine: @unchecked Sendable {
 
     private let lock = NSLock()
     private var _previewLongEdge: Double
-    /// The preview decode in memory (linear half floats), what it was decoded with, and the long
-    /// edge it was decoded for.
-    private var held: (image: CIImage, settings: EditSettings, longEdge: Double)?
-    /// The masks over the held decode, made by the first render that needs each and kept with it.
-    private var heldMaps: HeldMaps?
+    /// A preview decode in memory (linear half floats), what it was decoded with, the long edge
+    /// it was decoded for, and the masks over it, made by the first render that needs each.
+    private struct HeldPreview {
+        let image: CIImage, settings: EditSettings, longEdge: Double, maps: HeldMaps
+    }
+    /// The preview decodes held (up to `heldDecodes`), the last used first.
+    private var held: [HeldPreview] = []
     /// The analysis for the last decode that needed one.
     private var heldAnalysis: EditAnalysis?
     private var previewDecodes = 0
@@ -412,8 +431,15 @@ public final class PhotoEngine: @unchecked Sendable {
     /// resampled to it. Lock held.
     private func previewDecode(for s: EditSettings, allowDecode: Bool) -> (CIImage, EditSettings)? {
         let target = _previewLongEdge
-        if let held, held.longEdge == target, held.settings.sameDecode(as: s) { return (held.image, held.settings) }
-        if let held, !allowDecode {
+        if let i = held.firstIndex(where: { $0.longEdge == target && $0.settings.sameDecode(as: s) }) {
+            let hit = held.remove(at: i)
+            held.insert(hit, at: 0)
+            return (hit.image, hit.settings)
+        }
+        // Not decoding (a drag): the held decode closest to `s`'s, as `approximate` adjusts
+        // exposure and white balance from it but not noise reduction. Not merely the last used:
+        // with two held, that can be another picture's (Before beside the edit).
+        if !allowDecode, let held = held.min(by: { Self.decodeDistance($0.settings, s) < Self.decodeDistance($1.settings, s) }) {
             guard held.longEdge != target else { return (held.image, held.settings) }
             let e = held.image.extent
             let k = target / max(e.width, e.height)
@@ -435,9 +461,18 @@ public final class PhotoEngine: @unchecked Sendable {
         return (decoded, s)
     }
 
+    /// How far a decode with `a` is from one with `b`: noise first (it can't be approximated),
+    /// then white balance, then exposure. 0 for the same decode.
+    private static func decodeDistance(_ a: EditSettings, _ b: EditSettings) -> Int {
+        (a.noise == b.noise ? 0 : 4) + (a.temperature == b.temperature && a.tint == b.tint ? 0 : 2)
+            + (a.baseExposure + a.exposure == b.baseExposure + b.exposure ? 0 : 1)
+    }
+
     private func replaceHeld(_ new: (image: CIImage, settings: EditSettings, longEdge: Double)) {
-        held = new
-        heldMaps = HeldMaps(rect: new.image.extent)
+        let entry = HeldPreview(image: new.image, settings: new.settings, longEdge: new.longEdge,
+                                maps: HeldMaps(rect: new.image.extent))
+        // The least used goes, and any held at another size (it's never used again as it is).
+        held = [entry] + held.filter { $0.longEdge == new.longEdge }.prefix(heldDecodes - 1)
         recent = []
         previewDecodes += 1
         updatePreviewBytes()
@@ -445,7 +480,7 @@ public final class PhotoEngine: @unchecked Sendable {
 
     /// `memoryCost`'s share for the preview, from what's held now. Lock held.
     private func updatePreviewBytes() {
-        var bytes = (held.map { Self.bytes($0.image.extent, perPixel: 8) } ?? 0) + (heldMaps?.bytes ?? 0)
+        var bytes = held.reduce(0) { $0 + Self.bytes($1.image.extent, perPixel: 8) + $1.maps.bytes }
         for r in recent { bytes += r.image.bytesPerRow * r.image.height }
         costLock.withLock { previewBytes = bytes }
     }
