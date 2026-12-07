@@ -287,14 +287,16 @@ extension EditRenderer {
         }
         let layers = masks.flatMap { s.usesMasks ? MaskLayers(masks: $0, guide: guide) : nil }
         if let layers, let masks {
+            // Decontaminated: a region's edit on its own part of each edge pixel (`EdgeBlend.decontaminated`).
+            let clean = EdgeBlend.probeDecontaminate ?? false
             // Each region's own white balance, then its haze removed, then its tone.
             let balanced = s.masksInUse.filter { s[$0].usesBalance }
-            light = maskAdjust(light, layers: layers, settings: s, regions: balanced) { image, _, a in
+            light = maskAdjust(light, layers: layers, settings: s, regions: balanced, decontaminated: clean) { image, _, a in
                 lightBalance(image, adjustments: a, settings: s, asShot: masks.asShot)
             }
             if let analysis {
                 let hazy = s.masksInUse.filter { s[$0].usesDehaze }
-                light = maskAdjust(light, layers: layers, settings: s, regions: hazy) { image, _, a in
+                light = maskAdjust(light, layers: layers, settings: s, regions: hazy, decontaminated: clean) { image, _, a in
                     dehaze(image, amount: a.dehaze, analysis: analysis)
                 }
             }
@@ -307,13 +309,18 @@ extension EditRenderer {
             for region in tone {
                 guard let mask = layers.mask(region) else { continue }
                 let a = s[region], pivot = filmMidtone(masks.tones(region), settings: s)
-                if s.blendsInStops(region) {
-                    light = FilmLight.maskedTone(light, mask: mask, adjustments: a, region: region, pivot: pivot,
-                                                 base: a.usesHighlights ? base ?? grey(light) : nil, shift: shift,
-                                                 stock: stock, exposure: s.baseExposure + s.exposure)
-                } else {
-                    light = blend(FilmLight.regionTone(light, exposure: a.exposure, contrast: a.contrast, pivot: pivot), over: light, mask: mask)
-                }
+                let plain = s.blendsInStops(region)
+                    ? FilmLight.maskedTone(light, mask: mask, adjustments: a, region: region, pivot: pivot,
+                                           base: a.usesHighlights ? base ?? grey(light) : nil, shift: shift,
+                                           stock: stock, exposure: s.baseExposure + s.exposure)
+                    : blend(FilmLight.regionTone(light, exposure: a.exposure, contrast: a.contrast, pivot: pivot), over: light, mask: mask)
+                light = !clean ? plain : EdgeBlend.decontaminated(light, mask: mask, plain: plain, side: EdgeBlend.side(region)) { part in
+                    s.blendsInStops(region)
+                        ? FilmLight.maskedTone(part, mask: CIImage(color: .white).cropped(to: part.extent), adjustments: a, region: region,
+                                               pivot: pivot, base: a.usesHighlights ? base ?? grey(light) : nil, shift: shift,
+                                               stock: stock, exposure: s.baseExposure + s.exposure)
+                        : FilmLight.regionTone(part, exposure: a.exposure, contrast: a.contrast, pivot: pivot)
+                } ?? plain
             }
         }
         var picture = stock.render(light, amount: s.stockAmount, standard: standard,
@@ -507,11 +514,14 @@ extension EditRenderer {
     /// Each of `regions` (in `MaskRegion` order: scene regions, then people on top) adjusted by
     /// `adjust` inside its mask.
     static func maskAdjust(_ image: CIImage, layers: MaskLayers, settings s: EditSettings, regions: [MaskRegion],
+                           decontaminated: Bool = false,
                            adjust: (CIImage, MaskRegion, EditSettings.MaskAdjustments) -> CIImage) -> CIImage {
         var out = image
         for region in regions {
             guard let mask = layers.mask(region) else { continue }
-            out = blend(adjust(out, region, s[region]), over: out, mask: mask)
+            let plain = blend(adjust(out, region, s[region]), over: out, mask: mask)
+            out = !decontaminated ? plain
+                : EdgeBlend.decontaminated(out, mask: mask, plain: plain, side: EdgeBlend.side(region)) { adjust($0, region, s[region]) } ?? plain
         }
         return out
     }
@@ -538,6 +548,32 @@ extension EditRenderer {
         /// measured maps it's made from.
         func mask(_ region: MaskRegion) -> CIImage? {
             guard masks.has(region) else { return nil }
+            // The research probe's guided-filter matting, on any region (`EdgeBlend.Method.guided`).
+            if case .guided(let settings)? = EdgeBlend.probe[region] {
+                EdgeBlend.probe[region] = region.sceneGroup == nil ? .current : region == .windows ? .rule : EdgeBlend.Method.none
+                defer { EdgeBlend.probe[region] = .guided(settings) }
+                return mask(region).map { fitted in
+                    // A gate is on the region's own side (`EdgeBlend.side`).
+                    var settings = settings
+                    if settings.gate != nil { settings.gate = EdgeBlend.side(region) }
+                    return EditRenderer.held("guided \(region) \(settings) \(String(describing: settings.gate))", from: [fitted]) {
+                        // A scene region less the person after matting too: the matte may grow onto them.
+                        let matted = GuidedMatte.refine(fitted, guide: guide, settings)
+                        return region.sceneGroup == nil ? matted : minus(matted, person)
+                    }
+                }
+            }
+            // The research probe's Edge matte, on any region (`EdgeBlend.Method.matte`).
+            if case .matte(let reach)? = EdgeBlend.probe[region] {
+                // On the scene regions instead of Edge blend: on the colour fit (and the windows' own rule).
+                EdgeBlend.probe[region] = region.sceneGroup == nil ? .current : region == .windows ? .rule : EdgeBlend.Method.none
+                defer { EdgeBlend.probe[region] = .matte(reach) }
+                return mask(region).map { fitted in
+                    EditRenderer.held("matte \(region) \(reach) \(EdgeBlend.side(region))", from: [fitted]) {
+                        EdgeBlend.matte(fitted, guide: guide, reach: reach, side: EdgeBlend.side(region))
+                    }
+                }
+            }
             switch region {
             case .person: return person
             case .skin: return masks.people.map { EditRenderer.heldUpsample($0.skin, guide: guide) }
@@ -556,7 +592,7 @@ extension EditRenderer {
                     case nil, .current?:
                         if region == .windows { fitted = WindowMask.refine(fitted, map: map, guide: guide) }
                         if let blend { fitted = EdgeBlend.refine(fitted, guide: guide, blend) }
-                    case .none?, .unsnapped?: break
+                    case .none?, .unsnapped?, .matte?, .guided?: break
                     case .rule?:
                         if region == .windows { fitted = WindowMask.refine(fitted, map: map, guide: guide) }
                     case .blend(let settings)?:

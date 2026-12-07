@@ -1,15 +1,26 @@
-# Mask refinement research: Edge snap and Edge blend
+# Mask refinement research: Edge snap, Edge blend and gated matting
 
-For the masks refactor (`docs/MASKS-PLAN.md`, M4 "Refinements and baked masks"). This looks at
-the two automatic edge refinements the renderer has today, generalises the second one so any
-mask can use it, and records what was measured on ten photos and four masks (Sky, Windows,
-Water, Animals). Dec 6, 2026.
+For the masks refactor (`docs/MASKS-PLAN.md`, M4 "Refinements and baked masks"). Part 1 looks at
+the two automatic edge refinements the renderer has today and generalises the second one so any
+mask can use it (Sky and Windows use it now). Part 2 ("One edge refinement for every mask") looks
+for a single method that suits any mask, and ends at gated guided matting on a trimap. Dec 6, 2026.
 
 Code: branch `claude/edge-blend` in `~/code/fuji-drop` (on top of `claude/decode-headroom`).
 `EdgeBlend.swift` is the generalised refinement; `EdgeBlendProbeTests.swift` renders the
 comparisons below. Images are in `docs/images/mask-refinement/` (open them with the Read tool).
 
 ## Summary
+
+**Where it ended (part 2):** gated guided matting on a trimap is a good edge refinement for every
+mask whose edit blends linearly (Person, Subject, Greenery, Water, Buildings, …): it halves to
+thirds the rims Vision's and the scene model's masks leave, brings stray hair into the Person
+mask, and stays off the inside of the region and off what's merely near it. Sky and Windows,
+whose edits blend in stops, stay on Edge blend for now. Decontaminated edits (applying an edit to
+the region's share of each edge pixel only) worked but are parked as a future idea. It's in the
+code (`GuidedMatte.swift`) but only reachable through the research probe: the app's renders are
+unchanged.
+
+**Part 1:**
 
 - There are two kinds of edge refinement, and they solve different problems:
   - **Edge snap** decides *where* a boundary is. It's the colour guided filter in `GuidedMask`,
@@ -273,19 +284,143 @@ Two dogs and a couple by a lake.
   sums in place of luma sums (one more blurred image per side and scale), so it should cost
   about the same. Windows now runs it too.
 
+## Part 2: one edge refinement for every mask
+
+Edge blend's settings had to differ per mask, and Vision's masks (Person, Subject) had no edge
+refinement at all. The goal here: one method for any mask, its behaviour set by the photo at each
+edge (sharp where the photo is sharp, a gradient where it's blurred), not by the mask's type.
+
+### What was tried
+
+| Method | What it does | Outcome |
+| --- | --- | --- |
+| **Decontaminated edits** (`EdgeBlend.decontaminated`) | Splits each edge pixel's light into the region's part and the outside's (the sides' local colours scaled alike), edits the region's part only, adds them back. Only where the pixel is a trusted blend (near the line between the sides' colours, the region on its side); the renderer's own result elsewhere | Window rim 0.27 → 0.07, lake 0.11 → 0.05. Worse on the badlands (sky darker than its rock) and DSCF0003's hair (missed edit 2% → 14%). Full size about 3× the render time. **Parked** |
+| **Edge matte** (`EdgeBlend.matte`) | The share of the region in linear light, measured from the sides' colours within a reach of the edge; may grow and shrink | Brings hair strands into the Person mask (0.76 → 0.49). Worse than Edge blend on Sky and Windows: a linear-light share under a stops blend, a reach too short for a wide blur |
+| **Guided matting** (`GuidedMatte.refine`) | Classical matting on a trimap: the mask's edge widened into an unsure band; in it, the mask fitted in each window as a linear function of the picture's colour (He et al.'s guided filter, fast version), applied at full size | Rims gone almost everywhere, but the soft edge spreads the edit onto neighbours (spill 20–38% on leaves, the net, the badlands). The best setting differed by photo |
+| **Adaptive guided matting** (`refineAdaptive`) | Windows of radius 8, 16 and 32 blended per pixel by how well each explains the mask; eps scaled per window by its colour contrast (the weighted guided filter) | Less spill than fixed, more rim; rarely beat Edge blend. Kept in the code, not pursued |
+| **Gated guided matting** (`GuidedMatte.Settings.gate`) | Guided matting, then held to each trusted pixel's colour share (the tighter, the more it's trusted); grows past the mask only near it and on a stricter test; untouched deep inside | The one kept. Below |
+
+### Gated guided matting
+
+1. The trimap: the mask's edge widened both ways by `band` (3% of the long edge) is unsure.
+2. Guided matting in the band, on linear light, window radius 32 at 1536 px, eps 1e-3.
+3. The gate (`gtGate`), per pixel, against the region's and the outside's local colours in linear
+   light (`EdgeBlend.sides`, as Edge blend's):
+   - its colour share, and how far it's trusted (near the line between the two colours; the two
+     apart in brightness, the region on its side: brighter for Sky and Windows, either for the
+     rest);
+   - the fit is held within 1 − trust of that share;
+   - it grows past the mask only within `growReach` (0.6% of the long edge) and on a stricter
+     test (the pixel within 5–15% of the line, not 10–30%): stray hair yes, a street lamp in the
+     bokeh behind it no;
+   - deeper inside the mask than `protectDepth` (1% of the long edge) the mask stands, so a
+     child's skin that's like the snow behind isn't taken out. By distance, not by the mask's
+     value: Vision's masks are 1 right up to their edge, so protecting by value protected the whole
+     edge and undid the gain.
+4. Scene masks have the person taken out again after it (it may grow onto them).
+
+### How it was measured
+
+Two scores per method and photo, at about 1500 px, with the region at −2 EV:
+
+- **Trace:** rims and halos the edit adds along the edge band: each pixel's fall below (or rise
+  above) both its nearby inside and outside, less the same in the original. Luma 0–100.
+- **Missed edit / spill:** near the edge, pixels like the region's local colour should become the
+  whole frame at −2 EV, and pixels like the outside's should stay: how much of the way the former
+  fell short (missed) and the latter moved (spill), judged against one reference mask for every
+  method. Trace alone was fooled by soft masks (a broad undarkened patch has no rim).
+
+Spill is noisy where the outside is busy (the train car, the net, the station): compare methods
+on one photo, not photos with each other.
+
+### Results on the linearly blended masks
+
+trace · missed % · spill % (lower is better):
+
+| Photo | Mask | Today | Unprotected | Protected by value | **Final (distance-protected)** |
+| --- | --- | --- | --- | --- | --- |
+| Portrait | Person | 0.77 · 2.1 · 3.2 | 0.11 · 4.6 · 9.3 | 0.63 · 2.2 · 6.1 | **0.36 · 4.4 · 6.0** |
+| DSCF0003 | Person | 0.11 · 2.2 · 4.9 | 0.02 · 3.9 · 12.4 | 0.11 · 2.2 · 9.4 | **0.05 · 3.9 · 9.4** |
+| DSCF9535 (child in snow) | Person | 0.49 · 2.4 · 4.5 | 0.11 · 3.7 · 9.4 | 0.41 · 2.3 · 7.7 | **0.26 · 3.9 · 7.5** |
+| Portrait | Subject | 0.63 · 1.1 · 7.2 | 0.10 · 2.9 · 10.6 | 0.48 · 1.0 · 8.3 | **0.32 · 2.7 · 8.0** |
+| DSCF2828 (dogs) | Subject | 1.07 · 2.5 · 10.6 | 0.11 · 4.0 · 16.3 | 0.78 · 2.5 · 12.5 | **0.35 · 3.9 · 12.1** |
+| DSCF2065 (reeds) | Greenery | 0.07 · 5.8 · 7.2 | 0.04 · 3.1 · 16.9 | 0.06 · 4.5 · 10.4 | **0.02 · 4.8 · 10.3** |
+| DSCF1945 (horizon) | Greenery | 0.02 · 9.4 · 3.1 | 0.01 · 1.8 · 4.5 | 0.05 · 3.5 · 4.6 | **0.04 · 3.6 · 4.6** |
+| DSCF4887 (pool) | Water | 0.95 · 8.1 · 2.9 | 0.35 · 9.5 · 6.6 | 1.40 · 8.4 · 3.6 | **0.93 · 11.5 · 3.5** |
+| DSCF0240 (lake) | Water | 0.13 · 17.2 · 17.6 | 0.01 · 22.0 · 17.7 | 0.12 · 20.5 · 17.3 | **0.07 · 25.0 · 17.5** |
+| DSCF0272 (station) | Buildings | 0.00 · 21.0 · 51.9 | 0.13 · 22.9 · 50.3 | 0.00 · 23.0 · 49.7 | **0.00 · 25.2 · 47.2** |
+
+"Unprotected" is the gate without growth limits or protection: the most rim taken out, but holes
+in the child's face and the reeds' Greenery mask on the girl's arm. The final one keeps faces
+whole and the street lamp out, at a third to a half of today's rims on Person, Subject and the
+reeds, for 1–2 points more missed edit and 1–4 more spill. Water is about even with today.
+
+### Sky and Windows
+
+Their edits blend in stops (`MaskRegion.deepExposure`, `EditSettings.blendsInStops`), so a −2 or
+−3 EV pull leaves no bright rim where the mask fades. A share measured in linear light, which
+matting gives, under-applies a stops blend at the edge: gated matting alone missed 23% of the
+window's edit near the frame. With decontamination (a linear apply) it led on most sky and window
+photos, but decontamination is parked. So Sky and Windows stay on Edge blend + colour. The way to
+bring them in: convert the linear share to the strength that gives the same result in stops.
+
+### What no edge refinement fixes
+
+- The scene model's 96×64 map labelling a strip as sure water where thin reeds stand in front of it
+  (DSCF2065): the colour fit only decides where the model is unsure, and growth is held near the
+  mask. Model resolution, or a manual refinement.
+- Snow next to cloud; thin structures deep inside a region (partly helped by matting); a window the
+  model doesn't find (DSCF2428); the Animals mask (too coarse to refine).
+
+### Cost (Mac, the portrait, one mask)
+
+| | Preview 2048 px: mask / render with it | Full 6240 px: mask / render with it |
+| --- | --- | --- |
+| Vision's mask as it is | 0.06 s / 0.03 s | 0.09 s / 0.13 s |
+| Gated matting | 0.14–0.26 s / 0.08–0.09 s | 0.88 s / 0.47–0.50 s |
+| Edge blend + decontaminated (Sky) | 0.10 s / 0.09 s | 3.7 s / 4.2 s |
+
+Not measured on the phone. Five gated masks at full size would be about 7 s on the Mac; 3–5× that
+is likely on the phone, over the owner's 30-second cap for a high-quality pass unless the masks
+are baked (M4) and the work is limited to the trimap's unsure band (a few percent of the frame).
+
+### Comparison pages
+
+Local HTML pages, one tab per photo, a score table and one row per method per crop (original,
+region −2 EV, mask over the original in red, mask), in `~/code/fuji-drop/build/` (not in git):
+
+- `mask-refinement/`: Edge blend, decontamination, Edge matte, guided matting A/B/C;
+- `mask-refinement-adaptive/`, `mask-refinement-gated/`, `mask-refinement-round4/`: the rounds on
+  Sky, Windows and Person;
+- `mask-refinement-linear/`, `-linear2/`, `-linear3/`: the linearly blended masks, unprotected,
+  protected by value, and the final distance-protected one.
+
 ## Settings the renderer uses now (`EdgeBlend.settings`)
 
 | Region | reach | depth | grow | brighter inside | measure | When |
 | --- | --- | --- | --- | --- | --- | --- |
 | Sky | 0.006 | 3 | yes; no with snow | yes | colour | sun, overcast, shade and dusk together over 0.5 (`SkyRange.mode`) |
 | Windows | 0.006 | 0.5 | no | yes | colour | always (after `WindowMask`) |
-| Others | | | | | | not refined |
+| Others | | | | | | not refined (gated matting is probe-only) |
 
 Contrast is 0.03–0.08 for both.
 
 ## For M4
 
 These are proposals, not decided.
+
+- **One edge refinement for linearly blended masks: gated guided matting on a trimap** (part 2),
+  with band, window radius, eps, grow reach and protect depth as its settings, and the region's
+  side as a per-region default. Sky and Windows keep Edge blend until the linear share is
+  converted for stops blending.
+- **The trimap as a shared structure** (owner's idea for storage): sure inside, sure outside and an
+  unsure band. Matting, decontamination and full-size upsampling only need the band, so it's also
+  the main lever on cost. For storage, note that a blurred edge's share is fractional but changes
+  slowly (low resolution keeps it), while hair and sharp edges change within a pixel (they need
+  full resolution).
+- **Decontaminated edits: a future idea.** It's an apply step, not a refinement. Open: DSCF0003's
+  hair loses its edit with it, and its local colour maps must be computed once (they're re-read
+  from the light on every render now, which is what made the first version 100 s at full size).
 
 - **Two auto refinement styles**, each with two or three settings:
   - **Edge snap**: radius, sensitivity (eps), trust (steepness).
@@ -333,12 +468,24 @@ FUJIDROP_TEST_RAF=<photo> FUJIDROP_TEST_OUT=<folder> \
   swift test -c release -Xswiftc -enable-testing --filter EdgeBlendProbeTests
 ```
 
-Method specs:
+Method specs (a `+clean` suffix adds decontaminated edits):
 - `unsnapped`: no refinement;
 - `none`: Edge snap alone;
 - `rule`: snap and the region's own rule (`WindowMask`), without Edge blend;
 - `current`: the renderer as it is;
-- `measure:reach:grow|shrink:depth:low:high[:brighter]`: Edge blend with those settings.
+- `measure:reach:grow|shrink:depth:low:high[:brighter]`: Edge blend with those settings;
+- `matte:reach`: Edge matte;
+- `gm:band:radius:eps:lin|enc`: guided matting; `gma:band:eps:lin|enc`: adaptive;
+- `gmg:band:radius:eps`: gated guided matting (the final one is `gmg:0.03:32:1e-3`).
+
+`FUJIDROP_TEST_NOWHOLE=1` skips the whole-frame grid (it renders every method at full size);
+`FUJIDROP_TEST_MASKS=1` writes each method's mask. Each method prints `EDGEPROBE trace` and
+`EDGEPROBE uneven` (missed, spill). `RefinementTimingProbeTests` times a method's mask and render
+at preview and full size. Person and Subject crops: the portrait `0.45,0.14,500;0.55,0.2,600`,
+DSCF0003 `0.2,0.3,600;0.3,0.12,600`, DSCF9535 `0.45,0.4,600;0.45,0.8,600`, DSCF2828
+`0.62,0.45,700;0.35,0.35,700`; Greenery DSCF2065 `0.3,0.1,800;0.75,0.4,700`; Water DSCF4887
+`0.5,0.55,900;0.2,0.45,700`, DSCF0240 `0.2,0.42,700;0.5,0.5,800`; Buildings DSCF0272
+`0.15,0.3,800;0.6,0.15,800`.
 
 Crops are "x,y,side": the centre from the top left (0…1), the side in pixels.
 
