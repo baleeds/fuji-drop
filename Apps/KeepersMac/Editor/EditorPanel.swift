@@ -38,7 +38,6 @@ struct EditorPanel: View {
 private struct ScopesBlock: View {
     @ObservedObject var model: MacEditorModel
     @ObservedObject var traces: MacScopeTraces
-    @State private var zoom = 1.0
 
     var body: some View {
         VStack(spacing: 8) {
@@ -71,9 +70,9 @@ private struct ScopesBlock: View {
             if vector || wave {
                 HStack(spacing: 6) {
                     if vector {
-                        Vectorscope(trace: traces.current.vector, zoom: zoom)
+                        Vectorscope(trace: traces.current.vector, zoom: model.scopeZoom)
                             .aspectRatio(1, contentMode: .fit)
-                            .onTapGesture { zoom = zoom == 1 ? 2 : 1 }
+                            .onTapGesture { model.scopeZoom = model.scopeZoom == 1 ? 2 : 1 }
                             .help("Vectorscope (click for 2×)")
                     }
                     if wave {

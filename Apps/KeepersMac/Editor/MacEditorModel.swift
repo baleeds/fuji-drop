@@ -132,6 +132,15 @@ final class MacEditorModel: ObservableObject {
         }
     }
     var showScopes: Bool { !shownScopes.isEmpty }
+    /// The vectorscope's magnification (1 or 2, clicked on it): the engine bins its trace at
+    /// this zoom, so a change measures again.
+    @Published var scopeZoom: Double = 1 {
+        didSet {
+            guard scopeZoom != oldValue, showScopes else { return }
+            requestRender()
+            scheduleDetail()
+        }
+    }
     /// The scopes shown before they were all hidden: what marking an area brings back.
     private var lastShownScopes = Set(ScopeKind.allCases)
 
@@ -998,7 +1007,7 @@ final class MacEditorModel: ObservableObject {
         let allowDecode = !dragging
         let request = PhotoEngine.RenderRequest(
             settings: shownSettings, quality: allowDecode ? .exact : .interactive, allowDecode: allowDecode,
-            masks: masks.masks, overlay: overlay, scopeRegion: scopeTarget, scopes: showScopes)
+            masks: masks.masks, overlay: overlay, scopeRegion: scopeTarget, scopeZoom: scopeZoom, scopes: showScopes)
         let edge = previewLongEdge, generation = self.generation
         return {
             engine.previewLongEdge = edge
@@ -1017,7 +1026,7 @@ final class MacEditorModel: ObservableObject {
         picture.show(result.image)
         // Not over the zoomed render's sharper measure of the same thing, if that came first.
         let sharper = picture.detail != nil && sharpScopes.map {
-            $0.area == request.scopeRegion && $0.settings == request.settings
+            $0.area == request.scopeRegion && $0.settings == request.settings && $0.zoom == request.scopeZoom
         } == true
         if request.scopes, !sharper { scopes.set(result.vectorTrace, result.waveformTrace, result.histogram) }
         if request.quality == .exact, request.settings == settings, showsEditAsIs {
@@ -1039,7 +1048,7 @@ final class MacEditorModel: ObservableObject {
     private var detailWaiting = false
     /// What the zoomed render's scopes last measured (area and edit): a preview render of the
     /// same, landing after it, doesn't replace them with its coarser measure.
-    private var sharpScopes: (area: CGRect, settings: EditSettings)?
+    private var sharpScopes: (area: CGRect, settings: EditSettings, zoom: Double)?
 
     /// Once zoom and pan have been still a moment, renders the visible area from the full RAW.
     private func scheduleDetail(settle: Duration = .milliseconds(200)) {
@@ -1062,7 +1071,7 @@ final class MacEditorModel: ObservableObject {
             // newer render, if any, has set it again.
             defer { if generation == self.latestDetail.get(), !self.detailWaiting { self.detailPending = false } }
             let analysis = self.analysis, masks = self.masks.masks, scopes = self.showScopes
-            let scopeRegion = self.scopeRegion
+            let scopeRegion = self.scopeRegion, zoom = self.scopeZoom
             let masksFinding = if case .finding = self.masks { true } else { false }
             guard Self.analysisFits(analysis, s), !(masksFinding && s.needsMasks) else {
                 self.detailWaiting = true
@@ -1071,15 +1080,17 @@ final class MacEditorModel: ObservableObject {
             let latest = self.latestDetail
             let rendered = await Background.editorRAW {
                 engine.renderDetail(settings: s, region: region, longEdge: longEdge, analysis: analysis, masks: masks,
-                                    scopeRegion: scopeRegion, scopes: scopes, isCurrent: { latest.get() == generation })
+                                    scopeRegion: scopeRegion, scopeZoom: zoom, scopes: scopes,
+                                    isCurrent: { latest.get() == generation })
             }
             guard !Task.isCancelled, generation == latest.get(), self.engine === engine, let rendered else { return }
             self.picture.detail = (rendered.image, rendered.rect)
             // Scopes from the full-resolution pixels while the view and area stay put; none if
             // the area isn't within the zoomed view (the preview's measure stands).
-            if region == self.visible, scopeRegion == self.scopeRegion, scopes, rendered.histogram != nil {
+            if region == self.visible, scopeRegion == self.scopeRegion, zoom == self.scopeZoom, scopes,
+               rendered.histogram != nil {
                 self.scopes.set(rendered.vectorTrace, rendered.waveformTrace, rendered.histogram)
-                self.sharpScopes = (scopeRegion ?? region, s)
+                self.sharpScopes = (scopeRegion ?? region, s, zoom)
             }
         }
     }
