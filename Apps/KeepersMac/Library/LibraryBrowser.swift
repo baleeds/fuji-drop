@@ -64,6 +64,8 @@ struct LibraryBrowser: View {
                                 .keyboardShortcut("e", modifiers: .command)
                                 .help("Export the selected keepers (⌘E)")
                         }
+                        // Edit stands on its own, as Done does in the editor.
+                        ToolbarSpacer(.fixed)
                         ToolbarItem {
                             let key = model.keeperToEdit
                             EditModeButton(editing: false,

@@ -168,6 +168,8 @@ struct KeeperViewer: View {
                     .keyboardShortcut("e", modifiers: .command)
                     .help(editing ? "Export this photo as edited (⌘E)" : "Export the photo shown (⌘E)")
             }
+            // Edit, like Done, stands on its own rather than in Export…'s glass.
+            ToolbarSpacer(.fixed)
             ToolbarItem {
                 EditModeButton(editing: editing, help: keeper.editHelp) { toggleEditing() }
             }
