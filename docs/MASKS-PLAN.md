@@ -369,7 +369,7 @@ the photo's masks, M5).
     version goes up; M4a's records are baked again from their saved grids.
   - Subject: **learned matting** (MEMatte, ViT-S, real-world checkpoint; Measurement 3), over the
     whole half-size picture, with a trimap from the Subject mask: unsure within 3 % of the long
-    edge inside the mask's edge and **1.5 % outside** it, sure beyond (owner, Dec 7). Reach
+    edge inside the mask's edge and **1.5 % outside** it, sure beyond (owner agreed to a limit; 1.5 % proposed from this test, Dec 7). Reach
     tested 0.5–3 % on 4 photos: 3 % let the matte take a wooden floor as the person; 0.5 and 1 %
     left a hole in DSCF0003's hair; 1.5 % neither. Mac (M2 Max), whole picture at 2448:
     0.9–1.4 s at every reach in a clean run (slower runs earlier were the test script's memory).
