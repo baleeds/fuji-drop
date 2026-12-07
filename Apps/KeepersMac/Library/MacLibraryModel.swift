@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import FujiDropKit
 import Foundation
@@ -26,7 +27,7 @@ final class MacLibraryModel: ObservableObject {
         }
     }
 
-    @Published private(set) var listing = LibraryListing() { didSet { refreshShown(); indexDays() } }
+    @Published private(set) var listing = LibraryListing() { didSet { refreshShown() } }
     @Published private(set) var months: [Month] = []
     @Published private(set) var loaded = false
     /// What the sidebar picked; change it with `choose(_:)`.
@@ -108,11 +109,13 @@ final class MacLibraryModel: ObservableObject {
     }
 
     /// The sidebar's choice. The same choice again changes nothing (writing it back would
-    /// redraw everything); a new one closes the viewer.
+    /// redraw everything); a new one closes the viewer and clears the selection, which may
+    /// hold moments the new scope doesn't show (Export… is enabled by the selection alone).
     func choose(_ new: Scope) {
         guard new != scope else { return }
         scope = new
         if open != nil { open = nil }
+        if !selection.isEmpty { selection = [] }
         editing = false
     }
 
@@ -175,47 +178,21 @@ final class MacLibraryModel: ObservableObject {
 
     // MARK: Editing
 
-    /// Opens `key` in the editor.
-    func edit(_ key: String) {
+    /// Opens `key` in the editor: the viewer with the editor's panel in, paging (← →) and the
+    /// film strip as they were.
+    /// `variant`: that one rather than the one shown (the keeper's main, if it wasn't open).
+    func edit(_ key: String, variant: UUID? = nil) {
         if open != key { openKeeper(key) }
+        if let variant { openVariant = variant }
         editing = true
     }
 
-    /// What Edit opens from the grid: the first selected keeper.
-    var keeperToEdit: String? { open ?? selectedKeepers.first }
+    /// What the grid's Edit opens: the first selected keeper.
+    var keeperToEdit: String? { selectedKeepers.first }
 
-    /// Each day's keepers in order (what the editor pages through), and each keeper's place:
-    /// its day (an index in `listing.days`) and its place in that day. Made when the listing
-    /// changes, not looked up on each redraw.
-    private var dayKeepers: [[String]] = []
-    private var dayPlace: [String: (day: Int, index: Int)] = [:]
-
-    private func indexDays() {
-        dayKeepers = listing.days.map { $0.moments.flatMap { $0 } }
-        dayPlace = [:]
-        for (d, keys) in dayKeepers.enumerated() {
-            for (i, key) in keys.enumerated() { dayPlace[key] = (d, i) }
-        }
-    }
-
-    /// The day a keeper belongs to.
-    func day(of key: String) -> LibraryListing.Day? { dayPlace[key].map { listing.days[$0.day] } }
-
-    /// A keeper's place in its day, and how many keepers the day has.
-    func dayPosition(of key: String) -> (index: Int, count: Int)? {
-        dayPlace[key].map { ($0.index, dayKeepers[$0.day].count) }
-    }
-
-    /// The keeper `step` places from `key` within its day, if there is one.
-    func dayNeighbour(of key: String, step: Int) -> String? {
-        guard let place = dayPlace[key] else { return nil }
-        let keys = dayKeepers[place.day]
-        return keys.indices.contains(place.index + step) ? keys[place.index + step] : nil
-    }
-
-    /// The editor's ← →: the previous or next keeper of the open day.
-    func editorPage(_ step: Int) {
-        if let open, let next = dayNeighbour(of: open, step: step) { openKeeper(next) }
+    /// Each keeper's main variant, as Export… exports keepers from the grid.
+    func mainTargets(_ keys: [String]) -> [ExportTarget] {
+        keys.compactMap { key in listing.keepers[key].map { ExportTarget(key: key, variant: $0.mainVariant) } }
     }
 
     // MARK: Variants
@@ -250,6 +227,18 @@ final class MacLibraryModel: ObservableObject {
                 failure = "\(title): \(error.localizedDescription)"
             }
         }
+    }
+
+    /// Find Original…: asks for the keeper's original, then relinks it. The viewer, its menu and
+    /// the editor's bar all ask from here.
+    func findOriginal(of key: String) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.message = "Find the original of \(listing.keepers[key]?.name ?? key)."
+        panel.prompt = "Use This File"
+        if panel.runModal() == .OK, let url = panel.url { relink(key, to: url) }
     }
 
     /// Find Original…: `file` is the keeper's original.

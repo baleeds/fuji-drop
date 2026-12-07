@@ -6,7 +6,7 @@ import FujiDropKit
 import SwiftUI
 
 /// The Mac editor (docs/DESKTOP-PLAN.md › Editing one photo after another): one library keeper's
-/// variant at a time, paged through its day with ← →. Every change saves itself (no Save step);
+/// variant at a time, paged with ← → through what the viewer shows. Every change saves itself (no Save step);
 /// moving on saves what's left and stores the picture as the variant's preview. The photos either
 /// side are loaded ahead (original downloaded, RAW decoded, masks, faces and Auto's scene
 /// measured), so paging only renders.
@@ -272,6 +272,8 @@ final class MacEditorModel: ObservableObject {
     private var lastExact: (image: CGImage, settings: EditSettings)?
     /// Bumped on each photo opened: work for an earlier one stops.
     private var generation = 0
+    /// What `open` was last asked for, for `retry`.
+    private var asked: (key: String, variant: UUID?)?
     private static let log = Logger(subsystem: "FujiDrop", category: "editor")
 
     init(session: LibrarySession) {
@@ -285,6 +287,7 @@ final class MacEditorModel: ObservableObject {
         guard let library = session.library else { return }
         if let photo, photo.key == key, wanted == nil || photo.id == wanted { return }
         leave()
+        asked = (key, wanted)
         generation += 1
         let generation = self.generation
         phase = .loading
@@ -324,13 +327,12 @@ final class MacEditorModel: ObservableObject {
                 fresh = start.cleared
                 fresh.noise = engine.source.tunedNoise
                 readOnly = variant.isReadOnly
-                var said = notes
-                if readOnly { said.append("Edited in a newer Keepers: you can look, but changes here aren't saved.") }
                 replaceEdit(Snapshot(settings: start, auto: variant.auto), saves: false)
                 restoreHistory()
                 watchOtherDevices(key: key)
                 phase = .ready
-                if !said.isEmpty { say(said.joined(separator: " ")) }
+                // A read-only variant says so in its "View only" pill (`EditorCanvas`), not here.
+                if !notes.isEmpty { say(notes.joined(separator: " ")) }
                 if tool == .masks { findMasks() }
                 requestRender()
             } catch {
@@ -441,9 +443,34 @@ final class MacEditorModel: ObservableObject {
         }
     }
 
+    /// Esc: ends crop mode, the white-balance dropper or marking the scopes' area. False if none
+    /// was on.
+    func cancelMode() -> Bool {
+        if cropping { cropping = false; return true }
+        if pickingNeutral { pickingNeutral = false; return true }
+        if selectingScopeRegion { selectingScopeRegion = false; return true }
+        return false
+    }
+
+    /// Opens again `key`, if it's the photo that couldn't be opened (its original found, or
+    /// arrived). Another key (asked while paging on) is left alone.
+    func retry(_ key: String) {
+        guard case .failed = phase, let asked, asked.key == key else { return }
+        photo = nil
+        open(asked.key, variant: asked.variant)
+    }
+
+    /// Writes the change still waiting now, rather than after autosave's pause (before an export).
+    func saveNow() async {
+        guard phase == .ready, !readOnly else { return }
+        autosaveTask?.cancel()
+        await writeVariant()
+    }
+
     /// The editor closed: saves, and lets the photos it held go.
     func close() {
         leave()
+        asked = nil
         generation += 1
         photo = nil
         phase = .idle

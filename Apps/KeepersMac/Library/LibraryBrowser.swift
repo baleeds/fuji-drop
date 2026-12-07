@@ -37,40 +37,47 @@ struct LibraryBrowser: View {
                     ImportScreen(model: culling, camera: culling.camera, openDay: { select(.importDay($0)) })
                 case .library:
                     if let open = model.open, let keeper = model.listing.keepers[open] {
-                        if model.editing {
-                            EditorScreen(library: model, editor: editor, keeper: keeper)
-                        } else {
-                            KeeperViewer(model: model, keeper: keeper, export: { exporting = $0 })
-                        }
+                        // Viewing and editing alike: editing slides the editor's panel in.
+                        // Every export from here writes the edit's latest change first.
+                        KeeperViewer(model: model, editor: editor, keeper: keeper,
+                                     export: { targets in Task { await editor.saveNow(); exporting = targets } },
+                                     exportDisabled: exports.isRunning)
                     } else {
-                        MomentGrid(model: model, open: { model.openKeeper($0) })
+                        MomentGrid(model: model, open: { model.openKeeper($0) }, export: { exporting = $0 },
+                                   exportDisabled: exports.isRunning)
                     }
                 }
                 Divider()
                 LibraryFooter(session: session, exports: exports, saves: culling.saves)
             }
             .navigationTitle(title)
+            .navigationSubtitle(subtitle)
+            // The grid's and Import's own buttons. The viewer and the editor set their own, the
+            // same ones in the same places (Export…, then Edit or Done last).
             .toolbar {
-                if culling.connection != .none {
+                if case .library = item {
+                    if model.open == nil {
+                        ToolbarItem {
+                            // The selection is read only when clicked: building it scans every moment.
+                            Button("Export…", systemImage: "square.and.arrow.up") { exporting = model.mainTargets(model.selectedKeepers) }
+                                .disabled(model.selection.isEmpty || exports.isRunning)
+                                .keyboardShortcut("e", modifiers: .command)
+                                .help("Export the selected keepers (⌘E)")
+                        }
+                        ToolbarItem {
+                            let key = model.keeperToEdit
+                            EditModeButton(editing: false,
+                                           help: key.flatMap { model.listing.keepers[$0]?.editHelp } ?? "Select a photo to edit it (E)") {
+                                if let key { model.edit(key) }
+                            }
+                            .disabled(key == nil)
+                        }
+                    }
+                } else if culling.connection != .none {
                     ToolbarItem {
                         Button("Eject", systemImage: "eject") { eject() }
                             .help("End the import: frames you didn't keep are removed from this Mac, and a card is ejected.")
                     }
-                }
-                if case .library = item, !model.editing {
-                    ToolbarItem {
-                        Button { if let key = model.keeperToEdit { model.edit(key) } } label: {
-                            Label("Edit", systemImage: "slider.horizontal.3").labelStyle(.titleAndIcon)
-                        }
-                        .disabled(model.keeperToEdit == nil)
-                        .help("Edit the photo, then the rest of its day (E)")
-                    }
-                }
-                ToolbarItem {
-                    Button("Export…", systemImage: "square.and.arrow.up") { exporting = currentTargets }
-                        .disabled(currentTargets.isEmpty || exports.isRunning)
-                        .keyboardShortcut("e", modifiers: .command)
-                        .help("Export the selected keepers (⌘E)")
                 }
             }
         }
@@ -101,13 +108,20 @@ struct LibraryBrowser: View {
         }
     }
 
+    /// The photo's name, editing or not.
     private var title: String {
         switch item {
-        case .library where model.editing: return ""
         case .library: return model.open.flatMap { model.listing.keepers[$0]?.name } ?? model.scopeTitle
         case .importing: return "Import"
         case .importDay(let id): return culling.days.first { $0.id == id }?.title ?? "Import"
         }
+    }
+
+    /// "12 of 240", or "Editing · 12 of 240".
+    private var subtitle: String {
+        guard case .library = item, let open = model.open, let i = model.position(of: open) else { return "" }
+        let place = "\(i + 1) of \(model.pageOrder.count)"
+        return model.editing ? "Editing · \(place)" : place
     }
 
     /// Ejects, asking first while keeps are still being copied into the library.
@@ -115,17 +129,6 @@ struct LibraryBrowser: View {
         if culling.saves.progress?.phase == .saving { confirmEject = true } else { ImportActions.eject(culling) }
     }
 
-    /// What Export… exports: the variant on screen in the viewer, else the selected moments'
-    /// keepers (each one's main variant).
-    private var currentTargets: [ExportTarget] {
-        if let open = model.open, let keeper = model.listing.keepers[open] {
-            let id = model.openVariant ?? keeper.mainVariant
-            return [ExportTarget(key: open, variant: id)]
-        }
-        return model.selectedKeepers.compactMap { key in
-            model.listing.keepers[key].map { ExportTarget(key: key, variant: $0.mainVariant) }
-        }
-    }
 }
 
 private struct ExportRequest: Identifiable {
@@ -218,6 +221,9 @@ private struct LibrarySidebar: View {
 private struct MomentGrid: View {
     @ObservedObject var model: MacLibraryModel
     let open: (String) -> Void
+    let export: ([ExportTarget]) -> Void
+    /// An export is running: another waits for it.
+    let exportDisabled: Bool
     @FocusState private var focused: Bool
     @State private var anchor: String?
 
@@ -258,10 +264,7 @@ private struct MomentGrid: View {
                                                     .equatable()
                                                     .frame(width: tile.width, height: row.height)
                                                     .onTapGesture { click(tile.id, in: days) }
-                                                    .contextMenu {
-                                                        Button("Edit") { model.edit(tile.id) }
-                                                        Button("Open") { open(tile.id) }
-                                                    }
+                                                    .contextMenu { tileMenu(tile) }
                                             }
                                         }
                                     }
@@ -287,7 +290,8 @@ private struct MomentGrid: View {
             return .handled
         }
         .onKeyPress(characters: .init(charactersIn: "e"), phases: .down) { press in
-            guard press.modifiers.isEmpty, let first = model.selectedKeepers.first else { return .ignored }
+            guard press.modifiers.isDisjoint(with: [.command, .control, .option]),
+                  let first = model.selectedKeepers.first else { return .ignored }
             model.edit(first)
             return .handled
         }
@@ -296,6 +300,19 @@ private struct MomentGrid: View {
             model.selection = Set(days.flatMap(\.moments).compactMap(\.first))
             return .handled
         }
+    }
+
+    /// Right-click on a moment: the same actions, in the same order, as the toolbar and the
+    /// viewer (Open, Edit, Export…). On a selected moment, Export… takes the whole selection.
+    @ViewBuilder private func tileMenu(_ tile: Tile) -> some View {
+        Button("Open") { open(tile.id) }
+        Button("Edit") { model.edit(tile.id) }
+        Divider()
+        let inSelection = model.selection.contains(tile.id) && model.selection.count > 1
+        Button(inSelection ? "Export Selected…" : "Export…") {
+            export(model.mainTargets(inSelection ? model.selectedKeepers : tile.moment))
+        }
+        .disabled(exportDisabled)
     }
 
     struct Tile {

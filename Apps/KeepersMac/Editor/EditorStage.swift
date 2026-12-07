@@ -1,0 +1,154 @@
+import FujiDropKit
+import SwiftUI
+
+/// The editor's side of the photo screen (`KeeperViewer`, docs/DESKTOP-PLAN.md › Editing): the
+/// picture as the editor renders it, in the viewer's place, while the panel is in. Opens the
+/// editor when it appears and closes it (saving) when the panel goes out; follows the viewer to
+/// each keeper and variant it shows. A photo whose original isn't here stays in view, with why
+/// and Find Original… over it, and opens for editing once its original is found or arrives.
+struct EditorStage: View {
+    @ObservedObject var library: MacLibraryModel
+    @ObservedObject var editor: MacEditorModel
+    let keeper: LibraryListing.Keeper
+    /// The Library's preview of the variant, shown until the editor's first picture.
+    let placeholder: LibraryListing.VariantEntry?
+
+    var body: some View {
+        ZStack {
+            EditorCanvas(model: editor, picture: editor.picture, placeholder: placeholder)
+            if let conflict = editor.conflict { ConflictBar(model: editor, conflict: conflict) }
+            if case .failed(let reason) = editor.phase {
+                ViewOnlyBar(keeper: keeper, reason: reason,
+                            findOriginal: { library.findOriginal(of: keeper.id) }, retry: { editor.retry(keeper.id) })
+            }
+        }
+        .onAppear {
+            library.session.editorOpened()
+            let library = self.library, editor = self.editor
+            // Loaded ahead: the keepers ← → go to next, as the viewer pages.
+            editor.neighbours = { [weak library, weak editor] in
+                guard let library, let key = editor?.photo?.key ?? library.open else { return [] }
+                return [1, -1, 2].compactMap { library.neighbour(of: key, step: $0) }
+            }
+            editor.open(keeper.id, variant: library.openVariant)
+        }
+        .onDisappear {
+            editor.close()
+            library.session.editorClosed()
+            // At once if no preview is being stored; otherwise once it is.
+            library.session.catchUpPreviews()
+        }
+        .onChange(of: VariantChoice(key: keeper.id, variant: library.openVariant)) { editor.open(keeper.id, variant: library.openVariant) }
+        // Its original found (Find Original…) or arrived from another device: open it for editing.
+        .onChange(of: keeper.originalStatus) { if keeper.originalStatus.isAvailable { editor.retry(keeper.id) } }
+        // A duplicate made here: the viewer follows to it.
+        .onChange(of: editor.photo) { if let p = editor.photo, p.key == keeper.id, library.openVariant != p.id { library.openVariant = p.id } }
+    }
+
+    /// The keeper and variant asked for: a change to either opens it in the editor.
+    private struct VariantChoice: Equatable {
+        let key: String
+        let variant: UUID?
+    }
+}
+
+/// The editor's own toolbar buttons, which join the photo screen's while the panel is in. Each
+/// watches the editor itself, so the screen around them doesn't redraw on every change.
+struct EditorToolbarButton: View {
+    enum Kind { case undo, redo, crop, before }
+    let kind: Kind
+    @ObservedObject var editor: MacEditorModel
+
+    var body: some View {
+        switch kind {
+        case .undo:
+            Button("Undo", systemImage: "arrow.uturn.backward") { editor.undo() }
+                .keyboardShortcut("z", modifiers: .command)
+                .disabled(!editor.canUndo)
+                .help("Undo (⌘Z)")
+        case .redo:
+            Button("Redo", systemImage: "arrow.uturn.forward") { editor.redo() }
+                .keyboardShortcut("z", modifiers: [.command, .shift])
+                .disabled(!editor.canRedo)
+                .help("Redo (⇧⌘Z)")
+        case .crop:
+            Toggle(isOn: $editor.cropping) { Label("Crop", systemImage: "crop.rotate") }
+                .disabled(editor.phase != .ready)
+                .help("Crop: the whole picture with the crop frame (C; ↵ when done)")
+        case .before:
+            Toggle(isOn: $editor.showingOriginal) { Label("Before", systemImage: "square.split.2x1") }
+                .disabled(editor.phase != .ready)
+                .help("Before and after (\\)")
+        }
+    }
+}
+
+/// The editor's part of the toolbar's ⋯ while the panel is in.
+struct EditorMenuItems: View {
+    @ObservedObject var editor: MacEditorModel
+
+    var body: some View {
+        Button("Duplicate as Variant") { editor.duplicateAsVariant() }
+            .keyboardShortcut("d", modifiers: .command)
+            .disabled(!editable)
+        Button("Reset to Original") { editor.resetAll() }
+            .disabled(!editable)
+    }
+
+    private var editable: Bool { editor.phase == .ready && !editor.readOnly }
+}
+
+/// The variant changed or was deleted on another device: what to do with this edit.
+private struct ConflictBar: View {
+    @ObservedObject var model: MacEditorModel
+    let conflict: MacEditorModel.Conflict
+
+    var body: some View {
+        VStack {
+            HStack(spacing: 10) {
+                switch conflict {
+                case .changed(let device, _, _):
+                    Text("Changed on \(device) while open here.")
+                    Button("Use Theirs") { model.loadTheirs() }
+                    Button("Keep Mine") { model.keepMine() }
+                case .deleted:
+                    Text("Deleted on another device.")
+                    Button("Keep as New Variant") { model.keepAsNewVariant() }
+                }
+            }
+            .padding(10)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+            .padding(.top, 48)
+            Spacer()
+        }
+    }
+}
+
+/// The line between the photo and the panel, dragged to widen or narrow the panel (a
+/// double-click puts it back). Drawn as the divider it replaces, with a wider grip.
+struct PanelResizeHandle: View {
+    @Binding var width: Double
+    static let defaultWidth = 320.0
+    static let range = 280.0...640.0
+    @State private var startWidth: Double?
+
+    var body: some View {
+        Divider()
+            .overlay {
+                Color.clear
+                    .frame(width: 9)
+                    .contentShape(Rectangle())
+                    .pointerStyle(.columnResize)
+                    .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                        .onChanged { g in
+                            let start = startWidth ?? width
+                            if startWidth == nil { startWidth = start }
+                            // The panel is on the right: dragging left widens it.
+                            width = min(max(start - g.translation.width, Self.range.lowerBound), Self.range.upperBound)
+                        }
+                        .onEnded { _ in startWidth = nil })
+                    .onTapGesture(count: 2) { width = Self.defaultWidth }
+            }
+            .zIndex(1)
+    }
+}
