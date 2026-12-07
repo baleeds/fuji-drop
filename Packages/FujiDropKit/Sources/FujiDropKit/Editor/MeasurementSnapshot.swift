@@ -276,6 +276,8 @@ extension EditMasks {
         guard snapshot.key.matches(ReferenceDecode.settings(for: source)), snapshot.referenceVersion == ReferenceDecode.version
         else { return nil }
         self.init(restoring: snapshot)
+        // Saved before masks carried it: the source's own, as measuring would set it.
+        if snapshot.asShot == nil { asShot = (source.asShotTemperature, source.asShotTint) }
     }
 
     /// The masks as saved, whatever they were measured with (`PhotoMeasurements`: saved masks
