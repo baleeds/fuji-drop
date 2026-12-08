@@ -1192,7 +1192,7 @@ private struct EffectsControls: View {
 }
 
 /// Local adjustments inside masks (docs/MASKS-PLAN.md M3): a chip for each of the edit's mask
-/// items, in the order they render (People: the person, their skin and Face Enhance; a mask
+/// items, in the Masks tool's fixed order (`MaskRegion.toolOrder`; People: the person, their skin and Face Enhance; a mask
 /// inverted; one named), then + for a mask found in the photo. The selected item's ⋯ renames,
 /// inverts, duplicates, regenerates or deletes it. Scene masks leave people out, so brightening a
 /// sky doesn't brighten the person in front of it. Each mask shows the sliders that suit it

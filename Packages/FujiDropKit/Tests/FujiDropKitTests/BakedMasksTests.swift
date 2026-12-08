@@ -124,6 +124,34 @@ final class BakedMasksTests: XCTestCase {
         XCTAssertEqual(engine.previewMapsMade, held, "and not held")
     }
 
+    /// Opening a keeper whose saved masks need matting, then its Masks tool or Auto: matted once,
+    /// on open, and saved then, so the Masks tool reads them baked.
+    func testOpeningMattesOnce() async throws {
+        let source = try ZoomedRenderTests.fixture(width: 2400, height: 1600)
+        let library = try KeepersLibrary(store: store.device(), catalogDirectory: temp.appendingPathComponent("catalog"),
+                                         device: DeviceID(name: "iPhone"), now: clock.read)
+        let key = "DSCF9.DNG-1"
+        _ = try await library.keep(KeepRequest(key: key, name: "DSCF9", captureDate: clock.now.addingTimeInterval(-3600),
+                                               original: source.url, kind: .dng, settings: EditSettings(), variantName: "Auto"))
+        var measured = PhotoMeasurementsTests.masks(source)
+        let person = try XCTUnwrap(measured.people?.person)
+        measured.subject = SubjectMask(subject: person, coverage: 0.25, subjectTones: RegionTones(midtone: 0.5),
+                                       backgroundTones: RegionTones(midtone: 0.5))
+        let (old, files) = try XCTUnwrap(PhotoMeasurements.make(measured, of: source, device: "a"))
+        _ = await library.recordMeasurements(old, files: files, of: key)
+
+        let reading = PhotoReading(reference: source)
+        let used = await library.useSavedMasks(of: key, in: reading)
+        XCTAssertTrue(used)
+        let opened = await library.item(key)?.measurements
+        XCTAssertEqual(opened?.baked, true, "saved on open")
+        let masks = try await library.editorMasks(of: key, reading: reading, saving: true)
+        XCTAssertNotNil(masks.mattedSubject)
+        XCTAssertFalse(masks.needsBaking, "read baked: nothing to matte again")
+        let ref = await library.item(key)?.measurements
+        XCTAssertEqual(ref, opened, "not saved again")
+    }
+
     /// A record from before M4: an export bakes its masks over the reference decode and saves the
     /// record again, the same generation, baked; every device prefers the baked one.
     func testOlderRecordsAreBakedAndSaved() async throws {
@@ -138,9 +166,9 @@ final class BakedMasksTests: XCTestCase {
         let oldRef = await library.recordMeasurements(old, files: files, of: key)
         XCTAssertEqual(oldRef?.baked, false)
 
-        // Opening it in an editor: the reading gets them baked (not saved yet).
+        // Opening it in an editor on a read-only edit: the reading gets them baked (not saved).
         let reading = PhotoReading(reference: source)
-        let used = await library.useSavedMasks(of: key, in: reading)
+        let used = await library.useSavedMasks(of: key, in: reading, saving: false)
         XCTAssertTrue(used)
         XCTAssertFalse(try reading.masks.needsBaking)
         let notYet = await library.item(key)?.measurements

@@ -361,7 +361,7 @@ final class EditorModel: ObservableObject {
             let engine = PhotoEngine(source: source, baseExposure: start.baseExposure)
             // The keeper's saved masks (docs/MASKS-PLAN.md M2): never measured again here.
             if case .library(let key, _) = target, let library = AppLibrary.shared.library,
-               await library.useSavedMasks(of: key, in: engine.reading, versions: start.maskVersions) {
+               await library.useSavedMasks(of: key, in: engine.reading, versions: start.maskVersions, saving: !readOnly) {
                 maskLog("Edit \(name): masks saved with the photo, used on open")
             }
             self.engine = engine

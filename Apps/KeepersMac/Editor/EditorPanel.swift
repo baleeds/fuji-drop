@@ -668,8 +668,8 @@ private struct DetailControls: View {
     }
 }
 
-/// Masks (docs/MASKS-PLAN.md M3): the edit's mask layers as a list, in the order they render
-/// (drag to reorder; People is the person, their skin and Face Enhance as one), each with what it
+/// Masks (docs/MASKS-PLAN.md M3): the edit's mask layers as a list, in the Masks tool's fixed
+/// order (`MaskRegion.toolOrder`; People is the person, their skin and Face Enhance as one), each with what it
 /// covers and Invert; + adds a mask found in the photo, and a right-click renames, duplicates,
 /// regenerates or deletes one. Under it, what the selected one covers with Show Mask, then its
 /// sliders in groups, and for People, Face.
@@ -704,7 +704,6 @@ private struct MaskControls: View {
         } else {
             List(selection: Binding(get: { selected?.id }, set: { id in if let id { model.selectedMask = id } })) {
                 ForEach(items) { item in row(item).tag(item.id) }
-                    .onMove { model.moveMasks(fromOffsets: $0, toOffset: $1) }
             }
             .listStyle(.bordered(alternatesRowBackgrounds: false))
             .frame(height: CGFloat(items.count) * 26 + 6)

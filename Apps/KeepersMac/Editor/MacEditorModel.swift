@@ -359,7 +359,8 @@ final class MacEditorModel: ObservableObject {
                 guard generation == self.generation else { return }
                 let (engine, start, notes) = opened
                 // The keeper's saved masks (docs/MASKS-PLAN.md M2): never measured again here.
-                await library.useSavedMasks(of: key, in: engine.reading, versions: start.maskVersions)
+                await library.useSavedMasks(of: key, in: engine.reading, versions: start.maskVersions,
+                                            saving: !variant.isReadOnly)
                 guard generation == self.generation else { return }
                 self.engine = engine
                 engine.heldDecodes = comparing ? 2 : 1
@@ -976,11 +977,6 @@ final class MacEditorModel: ObservableObject {
         selectedMask = nil
     }
 
-    /// The list's drag to reorder: the order masks render in.
-    func moveMasks(fromOffsets source: IndexSet, toOffset destination: Int) {
-        settings.moveMaskItems(fromOffsets: source, toOffset: destination)
-    }
-
     // MARK: Preview size and zoom
 
     /// The photo area's size in pixels (the canvas reports it).
@@ -1342,7 +1338,8 @@ final class MacEditorModel: ObservableObject {
                     return (engine, start)
                 }) else { continue }
                 // Saved masks instead of measuring them.
-                await library.useSavedMasks(of: key, in: engine.reading, versions: start.maskVersions)
+                await library.useSavedMasks(of: key, in: engine.reading, versions: start.maskVersions,
+                                            saving: !variant.isReadOnly)
                 await Background.prime {
                     engine.preload(settings: start, prime: [.analysis, .faces, .people, .subject, .scene, .masks, .autoScene])
                 }

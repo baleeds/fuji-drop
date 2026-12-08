@@ -118,25 +118,25 @@ final class MaskLayerTests: XCTestCase {
         XCTAssertEqual(MaskLayer(.person).title, "People")
     }
 
-    func testItemsGroupPeopleAndMoveTogether() {
+    func testItemsGroupPeopleInTheToolsOrder() {
         var s = EditSettings()
         s.addLayer(.sky)
         s.addLayer(.person)
         s.addLayer(.background)
-        XCTAssertEqual(s.maskItems.map(\.title), ["Sky", "Background", "People"])
-        XCTAssertEqual(s.maskItems[2].layers.map(\.region), [.person, .skin])
-        s.moveMaskItems(fromOffsets: [2], toOffset: 0)
-        XCTAssertEqual(s.layers.map(\.region), [.person, .skin, .sky, .background], "People's skin moves with it")
-        s.moveMaskItems(fromOffsets: [0], toOffset: 3)
-        XCTAssertEqual(s.layers.map(\.region), [.sky, .background, .person, .skin])
+        s.addMaskItem(.windows)
+        XCTAssertEqual(s.layers.map(\.region), [.sky, .background, .person, .skin, .windows], "render order")
+        XCTAssertEqual(s.maskItems.map(\.title), ["People", "Background", "Sky", "Windows"], "the tool's order")
+        XCTAssertEqual(s.maskItems[0].layers.map(\.region), [.person, .skin])
+        s.layers.removeLast()
         let copy = s.duplicateLayer(id: s.layers[0].id)
         XCTAssertEqual(s.layers[1].id, copy)
         XCTAssertNil(s.duplicateLayer(id: s.layers[3].id), "one People")
         s.layers[0].adjustments.exposure = 1
         s.faceEyes = 0.5
-        XCTAssertTrue(s.isAdjusted(s.maskItems[0]))
-        XCTAssertTrue(s.isAdjusted(s.maskItems[3]), "Face Enhance is People's")
-        s.resetMaskItem(s.maskItems[3])
+        XCTAssertEqual(s.maskItems.map(\.title), ["People", "Background", "Sky", "Sky"], "a duplicate after its original")
+        XCTAssertTrue(s.isAdjusted(s.maskItems[2]))
+        XCTAssertTrue(s.isAdjusted(s.maskItems[0]), "Face Enhance is People's")
+        s.resetMaskItem(s.maskItems[0])
         XCTAssertEqual(s.faceEyes, 0)
         XCTAssertEqual(s.layers.count, 5, "reset keeps the layers")
     }

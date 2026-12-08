@@ -95,7 +95,8 @@ public enum ModelGate {
 /// is metered on its own ("<label> load"), so the log shows what keeping them holds. Models not
 /// kept (matting) load for each call, inside its metering, and are let go after it.
 final class GatedModel: @unchecked Sendable {
-    /// The model couldn't load (remembered: it isn't tried again).
+    /// The model couldn't load. When it isn't in the app, that's remembered and it isn't tried
+    /// again; any other failure (low memory, a GPU compile) is tried again at the next call.
     struct LoadFailed: Error { let label: String }
 
     let name: String
@@ -108,7 +109,8 @@ final class GatedModel: @unchecked Sendable {
 
     private let lock = NSLock()
     private var model: MLModel?
-    private var failed = false
+    /// The model isn't in the app.
+    private var missing = false
 
     init(_ name: String, computeUnits: MLComputeUnits = .all, function: String? = nil, kept: Bool = true,
          weight: ModelGate.Weight = .light) {
@@ -163,9 +165,9 @@ final class GatedModel: @unchecked Sendable {
         }
     }
 
-    /// Throws if the model failed to load before, without going through the gate again.
+    /// Throws if the model is missing (found before), without going through the gate again.
     private func checkLoads() throws {
-        if lock.withLock({ failed }) { throw LoadFailed(label: label) }
+        if lock.withLock({ missing }) { throw LoadFailed(label: label) }
     }
 
     private func load() throws -> MLModel {
@@ -175,7 +177,7 @@ final class GatedModel: @unchecked Sendable {
             if let function { config.functionName = function }
             return try MLModel(contentsOf: BundledModel.compiled(name), configuration: config)
         } catch {
-            lock.withLock { failed = true }
+            if error is BundledModel.ModelError { lock.withLock { missing = true } }
             throw LoadFailed(label: label)
         }
     }

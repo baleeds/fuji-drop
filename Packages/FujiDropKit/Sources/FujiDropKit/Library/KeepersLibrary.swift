@@ -810,13 +810,16 @@ public actor KeepersLibrary {
     /// For an editor opening the keeper: gives `reading` the keeper's saved masks, so it never
     /// measures them. `fetching` false (opening the photo): only this device's copies, so opening
     /// never waits on the network. False when there are none to be had (then `editorMasks`).
+    /// `saving` (not a read-only edit): masks saved before the current bake are baked now and
+    /// the record saved with them, so the editor's `editorMasks` reads them baked rather than
+    /// matting again.
     @discardableResult
     public func useSavedMasks(of key: String, in reading: PhotoReading, fetching: Bool = false,
-                              versions: [String: Int] = [:]) async -> Bool {
+                              versions: [String: Int] = [:], saving: Bool = true) async -> Bool {
         let read = entries[key]?.item.measurements
         guard let saved = await savedMasks(of: key, fetching: fetching, versions: versions) else { return false }
-        // Baked now if saved before M4 (saved so by `editorMasks`), so everything the reading serves lays them.
-        let masks = await baking(saved, read: read, of: key, versions: versions, saving: false,
+        // Baked now if saved before the current bake, so everything the reading serves lays them.
+        let masks = await baking(saved, read: read, of: key, versions: versions, saving: saving,
                                  reference: { (try reading.referenceDecoded, reading.source) }, on: { await Background.editor($0) })
         return reading.use(savedMasks: masks)
     }

@@ -51,7 +51,7 @@ final class ModelGateTests: XCTestCase {
         XCTAssertFalse(try kept.loaded() === first, "loaded again")
     }
 
-    func testAModelThatCantLoadIsntTriedAgain() {
+    func testAMissingModelIsntTriedAgain() {
         let missing = GatedModel("NoSuchModel")
         XCTAssertThrowsError(try missing.loaded()) { XCTAssertTrue($0 is GatedModel.LoadFailed) }
         ModelGate.resetStats()

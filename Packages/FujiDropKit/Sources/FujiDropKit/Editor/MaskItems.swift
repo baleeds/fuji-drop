@@ -18,7 +18,9 @@ public struct MaskItem: Identifiable, Equatable, Sendable {
 }
 
 extension EditSettings {
-    /// The Masks tool's items, in render order: each layer, People's skin joined to its person.
+    /// The Masks tool's items, in the tool's fixed order (`MaskRegion.toolOrder`; owner, Dec 7),
+    /// not render order: each layer, People's skin joined to its person; layers on the same
+    /// region (a duplicate) in render order.
     public var maskItems: [MaskItem] {
         var items: [MaskItem] = []
         for layer in layers {
@@ -28,7 +30,10 @@ extension EditSettings {
                 items.append(MaskItem(layers: [layer]))
             }
         }
-        return items
+        // A stable sort: `sorted(by:)` isn't guaranteed to keep equal items in order.
+        return items.enumerated()
+            .sorted { ($0.element.main.region.toolRank, $0.offset) < ($1.element.main.region.toolRank, $1.offset) }
+            .map(\.element)
     }
 
     /// The item holding the layer `selected` (an editor's selection), else the first.
@@ -99,17 +104,6 @@ extension EditSettings {
         return copy.id
     }
 
-    /// Moves items (as `maskItems` indexes them, the way a list moves rows): People's two layers
-    /// move together.
-    public mutating func moveMaskItems(fromOffsets source: IndexSet, toOffset destination: Int) {
-        var items = maskItems
-        let moving = source.sorted().map { items[$0] }
-        let before = source.filter { $0 < destination }.count
-        for i in source.sorted(by: >) { items.remove(at: i) }
-        items.insert(contentsOf: moving, at: destination - before)
-        layers = items.flatMap(\.layers)
-    }
-
     /// The item's adjustments back to none (People: and Face Enhance); the layers stay.
     public mutating func resetMaskItem(_ item: MaskItem) {
         for layer in item.layers {
@@ -120,14 +114,16 @@ extension EditSettings {
 }
 
 extension EditMasks {
-    /// What the Masks tool's + offers: People (when there are people or faces), the Subject and
-    /// Background, then the scene regions found.
+    /// What the Masks tool's + offers, in its order (`MaskRegion.toolOrder`): People (when
+    /// there are people or faces), the Subject and Background, and the scene regions found.
     public var addableRegions: [MaskRegion] {
-        var out: [MaskRegion] = []
-        if hasPeople { out.append(.person) }
-        if subject != nil { out += [.subject, .background] }
-        out += MaskRegion.allCases.filter { $0.sceneGroup != nil && has($0) }
-        return out
+        MaskRegion.toolOrder.filter { region in
+            switch region {
+            case .person: return hasPeople
+            case .subject, .background: return subject != nil
+            default: return region.sceneGroup != nil && has(region)
+            }
+        }
     }
 
     /// Whether the item's mask was found in this photo (People: or a face).
@@ -246,4 +242,16 @@ extension MaskRegion {
         case .animals: return (1, 0.2, 0.9, 0.5)
         }
     }
+}
+
+extension MaskRegion {
+    /// The Masks tool's order, in both editors (owner, Dec 7): People, Subject, Background, Sky,
+    /// Windows, Mountains, Water, Greenery, Ground, then the rest. Skin goes with People.
+    public static let toolOrder: [MaskRegion] = {
+        let first: [MaskRegion] = [.person, .subject, .background, .sky, .windows, .mountains, .water, .greenery, .ground]
+        return first + allCases.filter { !first.contains($0) && $0 != .skin }
+    }()
+
+    /// The region's place in `toolOrder` (skin: People's).
+    var toolRank: Int { Self.toolOrder.firstIndex(of: self == .skin ? .person : self) ?? Self.toolOrder.count }
 }

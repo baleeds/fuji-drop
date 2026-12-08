@@ -227,15 +227,18 @@ edit-version bump: 16 → 17 or later, whatever's current when this lands.
 - **Previews and masks:** a masked variant's preview is made again whenever the keeper's
   masks change, the first save included (the preview is shared under the masks' record). A
   background preview rendered while the masks changed isn't stored or shared; it stays due.
-- **Masks tool (owner, Dec 6):** iPhone: a chip per item in render order, then + listing the
-  masks found (People, Subject, Background, scene regions). The selected item's ⋯ offers
-  Rename, Invert and Duplicate (neither for People), Regenerate Mask and Delete. Mac: a Layers
-  list with the name, coverage and an Invert button (none for People). Drag reorders (People's
-  two layers move together); + adds; a right-click offers Rename, Invert and Duplicate (not
-  People), Regenerate Mask and Delete. Both:
-  Reset clears the selected item's adjustments and keeps the layer. Show Mask tints the
-  selected item through the resolver. New layers from + go on top (end of the list); layers
-  made through `settings[region]` (Auto) go in the old region order.
+- **Masks tool (owner, Dec 6):** iPhone: a chip per item, then + listing the masks found. The
+  selected item's ⋯ offers Rename, Invert and Duplicate (neither for People), Regenerate Mask
+  and Delete. Mac: a Layers list with the name, coverage and an Invert button (none for People);
+  + adds; a right-click offers Rename, Invert and Duplicate (not People), Regenerate Mask and
+  Delete. Both:
+  - **Order (owner, Dec 7):** items and + in one fixed order, not render order: People, Subject,
+    Background, Sky, Windows, Mountains, Water, Greenery, Ground, then the rest; a duplicate
+    after its original. Render order is as the layers were made and isn't shown; the Mac's drag
+    to reorder is gone. (Dec 6 to 7 the items were in render order, which put People last.)
+  - Reset clears the selected item's adjustments and keeps the layer. Show Mask tints the
+    selected item through the resolver. New layers from + render on top (after the rest);
+    layers made through `settings[region]` (Auto) render in the old region order.
 - **Tests:** `MaskLayerTests`: migration and re-decoding, saving as 17 only with layers, a
   newer app's layer skipped, regions adding and removing layers, titles, items grouping and
   moving People, an inverted layer acting outside its mask (equal to the old Background), two
@@ -692,7 +695,8 @@ over 8 levels (6 masks); hair strands and branches stay, a little softer
   - The scene models and the face models are light and kept, and run beside heavy calls. Each
     loads on first use and is let go on memory pressure (warning or critical; a dispatch source
     started with the first kept model), and loads again when next needed.
-  - A model that failed to load isn't tried again.
+  - A model missing from the app isn't tried again; any other failed load is tried again at the
+    next call.
   - Each call's memory goes to `render.log` ("model <name>: footprint … → peak …, least left …").
     A release goes there too ("models let go (memory pressure): …").
   - The refinement timings end with a line per model and function: calls, time, and the most one
@@ -704,7 +708,24 @@ over 8 levels (6 masks); hair strands and branches stay, a little softer
     SubjectMatte 602.
   - A call's reading counts everything the app does while it runs, including other models'
     calls beside it.
-  - Not yet measured on the phone.
+- **iPhone 16 (owner's run, Dec 7: opening DSCF4773 and DSCF1737, the refinement timings on
+  DSCF4773), from `render.log`:**
+  - First launch after the install, every model compiling at once: SceneLight load 13.6 s,
+    SubjectMatte landscape 15.8 s, SceneMasksModel square 15.6 s, landscape 1.2 s.
+  - SubjectMatte portrait: 2.2–2.5 s a call; it added up to 1356 MB, and the least left in any
+    call was 722 MB (footprint at its peak 2654 MB).
+  - Memory pressure came once, during the timings' cold reading (792 MB left), and every kept
+    model was let go. Reloading them afterwards took 0.0–0.1 s each (SceneLight, SceneMasksModel
+    landscape).
+  - What a kept model holds can't be read from these lines: its loads overlap other work (a
+    FaceLandmarks load read +638 MB while a matte ran beside it; SceneLight's reload +362 MB).
+  - Opening DSCF4773 ran SubjectMatte twice, 2.7 s apart: once before "masks saved with the
+    photo, used on open" and once in the masks made after it. Cause: the open bakes a record
+    saved before the current bake without saving it, and the Masks tool's bake reads the same
+    record and bakes it again. Fixed Dec 7: the open saves its bake (unless the edit is read-only),
+    so the Masks tool reads the record baked (`testOpeningMattesOnce`).
+  - The log had 47 model lines from opening two photos and one timings run (with faces, about 10
+    per photo).
 
 ## Rendering performance
 
