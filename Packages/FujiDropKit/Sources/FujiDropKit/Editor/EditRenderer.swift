@@ -545,7 +545,8 @@ extension EditRenderer {
         /// holds its maps (`HeldMaps`), each keyed on the measured maps it's made from. With
         /// steps, held as `layer`'s (each layer keeps its own).
         func mask(_ region: MaskRegion, steps: MaskSteps = MaskSteps(), layer: UUID? = nil) -> CIImage? {
-            guard masks.has(region) else { return nil }
+            // A gradient is a selection's (`mask(_ layer:)`), not the photo's.
+            guard masks.has(region), !region.isGradient else { return nil }
             // The Background is the Subject inverted: growing it shrinks the Subject.
             if region == .background {
                 return mask(.subject, steps: MaskSteps(choke: -steps.choke, feather: steps.feather), layer: layer)?
@@ -623,6 +624,7 @@ extension EditRenderer {
         /// (`HeldMaps`), so it's made again only when one of them is.
         func mask(_ layer: Mask) -> CIImage? {
             guard layer.isCombined else {
+                if layer.gradient != nil { return uninverted(layer.selections[0], key: layer.id).map { inverted($0, layer.inverted) } }
                 return mask(layer.region, steps: layer.steps, layer: layer.id).map { inverted($0, layer.invertsMask) }
             }
             // Held on the selections as their own maps are held (not inverted: that makes a new
@@ -644,6 +646,11 @@ extension EditRenderer {
         /// laid, its Choke the other way (growing the Background shrinks the Subject), then
         /// inverted, as `mask(_:steps:layer:)` makes it.
         private func uninverted(_ selection: MaskSelection, key: UUID) -> CIImage? {
+            // A gradient: drawn at this decode's size, held on its parameters (no Choke or Feather:
+            // a radial one has its own feather, a linear one is all edge).
+            if let gradient = selection.gradient {
+                return EditRenderer.held("gradient \(key)", from: [], tag: "\(gradient)") { gradient.image(in: guide.extent) }
+            }
             let s = selection.steps
             let steps = selection.region == .background ? MaskSteps(choke: -s.choke, feather: s.feather) : s
             return mask(selection.mask.kind, steps: steps, layer: key)
@@ -965,6 +972,25 @@ extension EditRenderer {
         let back = CGPoint(x: p.x * size.width, y: (1 - p.y) * size.height)
             .applying(straightenTransform(extent: e, degrees: s.straighten).inverted())
         return CGPoint(x: back.x / size.width, y: 1 - back.y / size.height)
+    }
+
+    /// `decodedPoint` undone: where a point of the decoded picture (normalized, top-left origin)
+    /// shows in the finished one (or the uncropped one when not `cropShown`); outside 0…1 when
+    /// it's cropped away. For drawing on the picture what's kept in the decode's coordinates (a
+    /// gradient's handles).
+    public static func shownPoint(_ point: CGPoint, settings s: EditSettings, size: CGSize, cropShown: Bool) -> CGPoint {
+        var p = point
+        if abs(s.straighten) > 0.001, size.width > 0, size.height > 0 {
+            let e = CGRect(origin: .zero, size: size)
+            let q = CGPoint(x: p.x * size.width, y: (1 - p.y) * size.height)
+                .applying(straightenTransform(extent: e, degrees: s.straighten))
+            p = CGPoint(x: q.x / size.width, y: 1 - q.y / size.height)
+        }
+        if cropShown {
+            let c = s.crop.clamped
+            p = CGPoint(x: (p.x - c.x) / max(c.width, 1e-6), y: (p.y - c.y) / max(c.height, 1e-6))
+        }
+        return s.orientedPoint(p)
     }
 
     /// The whole edit at `scale`. Measures what the edit needs that isn't given (or was measured

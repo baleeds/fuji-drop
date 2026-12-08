@@ -964,8 +964,26 @@ final class MacEditorModel: ObservableObject {
     /// What the Masks list's + offers: the masks found in this photo. None until they're found.
     var addableRegions: [MaskRegion] { masks.masks?.addableRegions ?? [] }
 
-    /// The Masks list's +: a new layer on the region's mask (People: the one there is), selected.
-    func addMask(_ region: MaskRegion) { selectedMask = settings.addMaskItem(region) }
+    /// The Masks list's +: a new layer on the region's mask (People: the one there is), selected;
+    /// a gradient's with its handles out.
+    func addMask(_ region: MaskRegion) {
+        selectedMask = settings.addMaskItem(region)
+        selectedSelection = selectedMask
+    }
+
+    /// The gradient whose handles show over the picture (docs/MASKS-PLAN.md M5 step 2): the
+    /// picked selection of the selected mask, in the Masks tool, when it's a gradient; not while
+    /// cropping, comparing or showing the original.
+    var gradientHandles: (layer: UUID, selection: UUID, gradient: MaskGradient)? {
+        guard tool == .masks, !cropping, !comparing, !showingOriginal, !readOnly, let item = selectedItem else { return nil }
+        let selection = edgeSelection(of: item)
+        return selection.gradient.map { (item.id, selection.id, $0) }
+    }
+
+    /// A gradient moved by its handles (or its Feather).
+    func setGradient(_ gradient: MaskGradient, layer: UUID, selection: UUID) {
+        settings[gradient: layer, selection: selection] = gradient
+    }
 
     func invertMask(_ item: MaskItem) { settings.toggleInverted(id: item.id) }
 

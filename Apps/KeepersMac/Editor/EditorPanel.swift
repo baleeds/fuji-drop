@@ -686,8 +686,15 @@ private struct MaskControls: View {
             Text("Masks").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             Spacer()
             Menu {
-                ForEach(model.addableRegions, id: \.self) { region in
-                    Button(region.title, systemImage: region.systemImage) { model.addMask(region) }
+                Section("Found in This Photo") {
+                    ForEach(model.addableRegions, id: \.self) { region in
+                        Button(region.title, systemImage: region.systemImage) { model.addMask(region) }
+                    }
+                }
+                Section("Draw") {
+                    ForEach(MaskRegion.gradients, id: \.self) { region in
+                        Button(region.title, systemImage: region.systemImage) { model.addMask(region) }
+                    }
                 }
             } label: {
                 Image(systemName: "plus")
@@ -695,11 +702,11 @@ private struct MaskControls: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .disabled(model.addableRegions.isEmpty || model.readOnly)
-            .help("Add a mask found in this photo")
+            .disabled(model.readOnly)
+            .help("Add a mask found in this photo, or a gradient")
         }
         if items.isEmpty {
-            Text(model.masks.isFinding ? "Finding masks…" : model.addableRegions.isEmpty ? "No masks found in this photo"
+            Text(model.masks.isFinding ? "Finding masks…" : model.addableRegions.isEmpty ? "No masks found in this photo: + draws a gradient"
                  : "Add a mask with +").font(.caption).foregroundStyle(.secondary)
         } else {
             List(selection: Binding(get: { selected?.id }, set: { id in if let id { model.selectedMask = id } })) {
@@ -729,9 +736,24 @@ private struct MaskControls: View {
                 // picked among them; then what it does to that area.
                 if !selected.isPeople { MaskSelections(model: model, item: selected) }
                 let edge = model.edgeSelection(of: selected)
-                SectionHeader(selected.main.isCombined ? "Edge · \(edge.title)" : "Edge")
-                EditSlider("Choke", value: $model.settings[steps: selected.id, selection: edge.id].choke, model: model)
-                EditSlider("Feather", value: $model.settings[steps: selected.id, selection: edge.id].feather, range: 0...1, model: model)
+                switch edge.gradient {
+                case .radial(let ellipse):
+                    // A radial gradient's own softness; a linear one's is its handles' spacing.
+                    SectionHeader(selected.main.isCombined ? "Gradient · \(edge.title)" : "Gradient")
+                    EditSlider("Feather", value: Binding(
+                        get: { ellipse.feather },
+                        set: { v in
+                            var e = ellipse
+                            e.feather = v
+                            model.setGradient(.radial(e), layer: selected.id, selection: edge.id)
+                        }), range: 0...1, model: model)
+                case .linear:
+                    EmptyView()
+                case nil:
+                    SectionHeader(selected.main.isCombined ? "Edge · \(edge.title)" : "Edge")
+                    EditSlider("Choke", value: $model.settings[steps: selected.id, selection: edge.id].choke, model: model)
+                    EditSlider("Feather", value: $model.settings[steps: selected.id, selection: edge.id].feather, range: 0...1, model: model)
+                }
                 ForEach(selected.layers) { layer in MaskSliders(model: model, layer: layer) }
                 if selected.isPeople, model.hasFaces || model.settings.usesFaces {
                     SectionHeader("Face")
@@ -781,7 +803,9 @@ private struct MaskControls: View {
                 Button(item.main.inverted ? "Don't Invert" : "Invert") { model.invertMask(item) }
                 Button("Duplicate") { model.duplicateMask(item) }
             }
-            Button("Regenerate Mask") { model.regenerateMasks(item) }.disabled(!model.canRegenerateMasks)
+            if !item.main.region.isGradient {
+                Button("Regenerate Mask") { model.regenerateMasks(item) }.disabled(!model.canRegenerateMasks)
+            }
             Divider()
             Button("Delete") { model.deleteMask(item) }
         }
@@ -825,12 +849,12 @@ private struct MaskSelections: View {
             SectionHeader("Selections")
             Menu {
                 Section("Add") {
-                    ForEach(model.addableRegions, id: \.self) { region in
+                    ForEach(model.addableRegions + MaskRegion.gradients, id: \.self) { region in
                         Button(region.title, systemImage: region.systemImage) { model.addSelection(region, mode: .add, to: item) }
                     }
                 }
                 Section("Subtract") {
-                    ForEach(model.addableRegions, id: \.self) { region in
+                    ForEach(model.addableRegions + MaskRegion.gradients, id: \.self) { region in
                         Button(region.title, systemImage: region.systemImage) { model.addSelection(region, mode: .subtract, to: item) }
                     }
                 }
@@ -841,8 +865,8 @@ private struct MaskSelections: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .padding(.top, 14)
-            .disabled(model.addableRegions.isEmpty || model.readOnly)
-            .help("Add to this mask, or subtract from it, another mask found in this photo")
+            .disabled(model.readOnly)
+            .help("Add to this mask, or subtract from it, another mask found in this photo or a gradient")
         }
         VStack(spacing: 2) {
             ForEach(Array(selections.enumerated()), id: \.element.id) { i, selection in

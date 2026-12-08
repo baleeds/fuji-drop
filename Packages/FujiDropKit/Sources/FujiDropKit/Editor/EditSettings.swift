@@ -71,8 +71,9 @@ import Foundation
 ///   background behind people in shade. Only edits that use them are saved as 19, so older apps,
 ///   which would drop them, leave those alone.
 /// - 20: masks of several selections (`Mask.selections`; docs/MASKS-PLAN.md M5): the first
-///   stored as before, the rest added, subtracted or intersected. Only edits with such a mask are
-///   saved as 20, so older apps, which would render only the first, leave those alone.
+///   stored as before, the rest added, subtracted or intersected; and gradients
+///   (`MaskSelection.gradient`). Only edits with such a mask are saved as 20, so older apps, which
+///   would render only the first or can't read a gradient, leave those alone.
 public struct EditSettings: Codable, Equatable, Sendable {
     public static let currentVersion = 20
     /// The first version with masks of several selections; edits without them save as an earlier one.
@@ -316,7 +317,9 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var needsFaceParts: Bool {
         usesFaces || activeLayers.contains { layer in
             let detail = bandDetail(layer.adjustments).usesDetail
-            return layer.selections.contains { $0.mask.kind == .skin || (detail && ($0.mask.kind == .subject || $0.inverted)) }
+            return layer.selections.contains {
+                $0.mask.kind == .skin || (detail && ($0.mask.kind == .subject || $0.mask.kind.isGradient || $0.inverted))
+            }
         }
     }
 
@@ -658,7 +661,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
     var forStorage: EditSettings {
         var s = self
         // The newest feature it uses, else the oldest version this format is still read as.
-        let uses = [(Self.maskSelectionsVersion, layers.contains(where: \.isCombined)),
+        let uses = [(Self.maskSelectionsVersion, layers.contains { $0.isCombined || $0.isDrawn }),
                     (Self.backgroundHighlightsVersion, activeLayers.contains { $0.region == .background && $0.adjustments.usesHighlights }),
                     (Self.maskStepsVersion, activeSelections.contains { !$0.steps.isIdentity }), (Self.layersVersion, !layers.isEmpty), (Self.maskHighlightsVersion, usesVersion16Masks), (Self.colorToolsVersion, usesColorTools),
                     (Self.orientationVersion, rotation != 0 || mirrored)]

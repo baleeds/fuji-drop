@@ -23,7 +23,8 @@ Rendering). M4b1 built Dec 7: Sky and Windows matted at half size, Choke and Fea
 results", under Rendering). M4b2 built Dec 7: the Subject matted by MEMatte on the GPU, Person
 from Subject ("M4b2 results", under Rendering). M4bM built Dec 7: one gate for every model call
 ("M4bM results", under Rendering). M5 started Dec 8: three tools, a mask as a list of selections, auto ones the photo's and the rest the mask's, Mac first; smart
-select spike ("M5: masks added by hand" and "Smart select spike", under Rendering).
+select spike ("M5: masks added by hand" and "Smart select spike", under Rendering). Steps 1 (masks of
+selections) and 2 (gradients, Mac) built Dec 8 ("M5 step 1 results", "M5 step 2 results").
 
 ## Why
 
@@ -780,7 +781,7 @@ over 8 levels (6 masks); hair strands and branches stay, a little softer
   of the two, subtract `minus`, intersect multiplied. The combination is held (`HeldMaps`) on the
   selections' own held maps, uninverted (the Background as the Subject), inversions and modes in
   its tag, so a slider drag doesn't make it again.
-- **Mac:** under a mask's sliders, Selections: its own, then each added or subtracted one, each
+- **Mac:** above a mask's sliders (moved there the same day, with Edge), Selections: its own, then each added or subtracted one, each
   invertible and removable; + adds or subtracts another auto mask found in the photo. Clicking a
   selection puts its edge under the Edge sliders. Not on People.
 - **Names:** `MaskLayer` renamed `Mask` (Editor/Mask.swift; tests `MaskTests`), and the Mac list's
@@ -795,6 +796,34 @@ over 8 levels (6 masks); hair strands and branches stay, a little softer
   tinted the sky and the water. Subject − People left the dog's body, plus patches where the
   Person mask doesn't reach (part of a shirt, a stretch of railing); the dog's head, where it
   overlaps the girl's arms, went with the people.
+
+### M5 step 2 results (Dec 8): gradients
+
+- **Built:** `MaskGradient` (Editor/MaskGradient.swift): linear (`GradientLine`: full at its
+  start and before, gone at its end and past) or radial (`GradientEllipse`: centre, half-axes as
+  shares of the long edge, angle, Feather 0…1 of the way in from its edge; full inside). Points
+  are normalized in the decoded picture, top-left origin, so a gradient stays put through crop,
+  straighten and turns. Both eased by smoothstep. Two kinds, `MaskRegion.linearGradient` and
+  `.radialGradient` ("linear", "radial"), outside `allCases` (the measured regions), with the
+  sky's sliders and an Exposure range of −2…2.
+- **Storage:** a selection's `gradient` (the first selection's under the mask's `gradient` key);
+  an edit with any saves as 19. Not versioned (`maskGroup` "drawn"); no Regenerate.
+- **Rendering:** drawn at the decode's size and held on its parameters (`HeldMaps`, tag the
+  gradient), so a slider drag doesn't draw it again and a handle drag draws it once a frame. No
+  Choke or Feather steps on a gradient.
+- **Mac:** the Masks + has a Draw section (Linear Gradient, Radial Gradient); a Selections +
+  adds or subtracts either. The picked gradient shows handles over the picture (not while
+  cropping, comparing or showing the original): linear, a line where it's full and one where
+  it's gone, a handle on each and one between that moves both; radial, its ellipse and (dashed)
+  where its feather starts, a centre handle that moves it, one on the long axis that sizes and
+  turns it, one on the short axis. One undo step per drag. In place of Edge, a radial gradient
+  shows Feather; a linear one nothing. `EditRenderer.shownPoint` is `decodedPoint` undone.
+- **Not yet:** a gradient renders only once the photo's masks have been measured (the mask
+  pass needs `EditMasks`), so on an unmeasured photo it shows when the Masks tool has found them.
+  Not on the phone (it renders them). Not tried in the running app.
+- Tests: `MaskGradientTests` (shapes, turning, saving, combining, holding, `shownPoint`). On
+  DSCF0765 (a probe, since removed): a linear one from the top to 45 % at −1.5 EV darkened the sky
+  and heads and faded out by the middle; an inverted radial darkened round the centre.
 
 ### Smart select spike (Dec 8)
 

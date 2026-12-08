@@ -69,8 +69,23 @@ extension EditSettings {
         }
     }
 
-    /// Adds a selection on the region's auto mask to the layer with `id`, joined by `mode`; not
-    /// to People (its person and skin go together) nor People's. Returns its id.
+    /// The gradient of selection `selection` of the layer with `layer` (nil if there's no such
+    /// selection or it isn't drawn; set: ignored then, and nil ignored): what a gradient's handles
+    /// and Feather bind to.
+    public subscript(gradient layer: UUID, selection selection: UUID) -> MaskGradient? {
+        get {
+            guard let i = layerIndex(id: layer), let j = layers[i].selectionIndex(id: selection) else { return nil }
+            return layers[i].selections[j].gradient
+        }
+        set {
+            guard let newValue, let i = layerIndex(id: layer), let j = layers[i].selectionIndex(id: selection),
+                  layers[i].selections[j].gradient?.region == newValue.region else { return }
+            layers[i].selections[j].gradient = newValue
+        }
+    }
+
+    /// Adds a selection on the region's auto mask (a gradient: a new one) to the layer with `id`,
+    /// joined by `mode`; not to People (its person and skin go together) nor People's. Returns its id.
     @discardableResult
     public mutating func addSelection(_ region: MaskRegion, mode: MaskSelection.Mode, toLayer id: UUID) -> UUID? {
         guard let i = layerIndex(id: id), !layers[i].mask.kind.isPeople, !region.isPeople || region == .person else { return nil }
@@ -182,6 +197,7 @@ extension EditMasks {
         if item.main.isCombined {
             return (named ? "\(item.title): " : "") + "\(item.main.selections.count) selections"
         }
+        if item.main.gradient != nil { return (named ? "\(item.title): " : "") + "drawn by hand" }
         guard item.isPeople else { return (named ? "\(item.title): " : "") + "\(Self.percent(coverage(item.main))) of photo" }
         var parts: [String] = []
         if people != nil {
@@ -261,6 +277,8 @@ extension MaskRegion {
         case .windows: return "window.casement"
         case .vehicles: return "car"
         case .animals: return "pawprint"
+        case .linearGradient: return "square.tophalf.filled"
+        case .radialGradient: return "circle.dashed"
         }
     }
 
@@ -284,6 +302,7 @@ extension MaskRegion {
         case .ground: return (0.1, 0.85, 1, 0.5)
         case .vehicles: return (0.65, 1, 0.1, 0.5)
         case .animals: return (1, 0.2, 0.9, 0.5)
+        case .linearGradient, .radialGradient: return (0.6, 0.35, 1, 0.5)
         }
     }
 }

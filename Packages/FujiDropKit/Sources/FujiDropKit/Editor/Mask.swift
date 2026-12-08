@@ -31,6 +31,11 @@ public struct Mask: Codable, Equatable, Sendable, Identifiable {
         get { selections[0].inverted }
         set { selections[0].inverted = newValue }
     }
+    /// The first selection's gradient, when it's drawn (M5).
+    public var gradient: MaskGradient? {
+        get { selections[0].gradient }
+        set { selections[0].gradient = newValue }
+    }
     /// What's done to the first selection before its adjustments (docs/MASKS-PLAN.md M4b): Choke
     /// and Feather.
     public var steps: MaskSteps {
@@ -45,7 +50,14 @@ public struct Mask: Codable, Equatable, Sendable, Identifiable {
         (self.name, self.adjustments) = (name, adjustments)
     }
 
-    private enum CodingKeys: String, CodingKey { case id, mask, name, inverted, adjustments, steps, selections }
+    /// A new mask on a gradient (M5), on a new id.
+    public init(gradient: MaskGradient, adjustments: EditSettings.MaskAdjustments = .init()) {
+        id = UUID()
+        selections = [MaskSelection(id: id, gradient: gradient)]
+        (name, self.adjustments) = (nil, adjustments)
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, mask, name, inverted, adjustments, steps, selections, gradient }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -54,6 +66,7 @@ public struct Mask: Codable, Equatable, Sendable, Identifiable {
                                   inverted: try c.decode(Bool.self, forKey: .inverted))
         // Layers from before version 18 have none.
         first.steps = try c.decodeIfPresent(MaskSteps.self, forKey: .steps) ?? MaskSteps()
+        first.gradient = try c.decodeIfPresent(MaskGradient.self, forKey: .gradient)
         // Layers from before version 20 have only the first.
         selections = [first] + (try c.decodeIfPresent([MaskSelection].self, forKey: .selections) ?? [])
         name = try c.decodeIfPresent(String.self, forKey: .name)
@@ -69,13 +82,19 @@ public struct Mask: Codable, Equatable, Sendable, Identifiable {
         try c.encode(adjustments, forKey: .adjustments)
         // Left out when there are none, so the layer reads as before.
         if !steps.isIdentity { try c.encode(steps, forKey: .steps) }
+        try c.encodeIfPresent(gradient, forKey: .gradient)
         if selections.count > 1 { try c.encode(Array(selections.dropFirst()), forKey: .selections) }
     }
 
     /// A new layer on the region's mask: Background is the Subject inverted. Its id is the
     /// region's own (`regionID`), so an old edit decodes to the same layers every time, and Auto
-    /// run twice makes equal edits.
+    /// run twice makes equal edits. A gradient: a new one where they start (`MaskGradient.standard`),
+    /// on a new id.
     public init(_ region: MaskRegion, adjustments: EditSettings.MaskAdjustments = .init()) {
+        if region.isGradient {
+            self.init(gradient: .standard(region), adjustments: adjustments)
+            return
+        }
         self.init(id: Self.regionID(region), mask: AutoMaskRef(region == .background ? .subject : region),
                   inverted: region == .background, adjustments: adjustments)
     }
@@ -117,6 +136,18 @@ public struct Mask: Codable, Equatable, Sendable, Identifiable {
         return selection.id
     }
 
+    /// Adds a gradient selection after the rest. Returns its id.
+    @discardableResult
+    public mutating func addSelection(_ gradient: MaskGradient, mode: MaskSelection.Mode) -> UUID {
+        var selection = MaskSelection(gradient: gradient)
+        selection.mode = mode
+        selections.append(selection)
+        return selection.id
+    }
+
+    /// Whether any of its selections is drawn (a gradient).
+    public var isDrawn: Bool { selections.contains { $0.gradient != nil } }
+
     /// Removes a selection; not the first (the mask's own).
     public mutating func removeSelection(id: UUID) {
         guard let i = selectionIndex(id: id), i > 0 else { return }
@@ -132,8 +163,9 @@ public struct Mask: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-/// One selection in a mask (docs/MASKS-PLAN.md M5): one of the photo's auto masks, inverted or
-/// not, with its own Choke and Feather, and how it joins the selections before it.
+/// One selection in a mask (docs/MASKS-PLAN.md M5): one of the photo's auto masks, or a gradient
+/// drawn in the mask, inverted or not, with its own Choke and Feather (an auto mask's only), and
+/// how it joins the selections before it.
 public struct MaskSelection: Codable, Equatable, Sendable, Identifiable {
     /// How it joins the mask so far: the larger of the two, the mask less it, or the two
     /// multiplied (only where both are).
@@ -142,8 +174,13 @@ public struct MaskSelection: Codable, Equatable, Sendable, Identifiable {
     }
 
     public var id: UUID
-    /// The auto mask, and which of its versions (usually the current one).
+    /// The auto mask, and which of its versions (usually the current one). A gradient's is its
+    /// kind only (`MaskRegion.linearGradient`, `.radialGradient`), never versioned.
     public var mask: AutoMaskRef
+    /// The gradient, for a drawn selection; nil for an auto mask.
+    public var gradient: MaskGradient? {
+        didSet { if let gradient { mask = AutoMaskRef(gradient.region) } }
+    }
     public var mode: Mode
     public var inverted: Bool
     /// Choke and Feather on it (docs/MASKS-PLAN.md M4b), before it's combined.
@@ -153,12 +190,23 @@ public struct MaskSelection: Codable, Equatable, Sendable, Identifiable {
         (self.id, self.mask, self.mode, self.inverted, self.steps) = (id, mask, mode, inverted, steps)
     }
 
-    /// A selection on the region's mask (Background: the Subject inverted), on a new id.
+    /// A gradient selection.
+    public init(id: UUID = UUID(), gradient: MaskGradient) {
+        self.init(id: id, mask: AutoMaskRef(gradient.region))
+        self.gradient = gradient
+    }
+
+    /// A selection on the region's mask (Background: the Subject inverted; a gradient: a new one,
+    /// `MaskGradient.standard`), on a new id.
     public init(_ region: MaskRegion) {
+        if region.isGradient {
+            self.init(gradient: .standard(region))
+            return
+        }
         self.init(mask: AutoMaskRef(region == .background ? .subject : region), inverted: region == .background)
     }
 
-    private enum CodingKeys: String, CodingKey { case id, mask, mode, inverted, steps }
+    private enum CodingKeys: String, CodingKey { case id, mask, mode, inverted, steps, gradient }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -167,6 +215,7 @@ public struct MaskSelection: Codable, Equatable, Sendable, Identifiable {
         mode = try c.decodeIfPresent(Mode.self, forKey: .mode) ?? .add
         inverted = try c.decodeIfPresent(Bool.self, forKey: .inverted) ?? false
         steps = try c.decodeIfPresent(MaskSteps.self, forKey: .steps) ?? MaskSteps()
+        gradient = try c.decodeIfPresent(MaskGradient.self, forKey: .gradient)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -176,6 +225,7 @@ public struct MaskSelection: Codable, Equatable, Sendable, Identifiable {
         if mode != .add { try c.encode(mode, forKey: .mode) }
         if inverted { try c.encode(inverted, forKey: .inverted) }
         if !steps.isIdentity { try c.encode(steps, forKey: .steps) }
+        try c.encodeIfPresent(gradient, forKey: .gradient)
     }
 
     /// The region whose mask it is: its auto mask's, except the Subject inverted, which is the
@@ -279,6 +329,8 @@ extension MaskRegion: Codable {
         switch self {
         case .person: return "People"
         case .skin: return "Skin"
+        case .linearGradient: return "Linear Gradient"
+        case .radialGradient: return "Radial Gradient"
         default: return rawValue.prefix(1).uppercased() + rawValue.dropFirst()
         }
     }
@@ -288,6 +340,7 @@ extension MaskRegion: Codable {
     public var maskGroup: String {
         typealias S = EditMasks.Snapshot
         if let group = sceneGroup { return S.scene(group.rawValue) }
+        if isGradient { return "drawn" }
         return isPeople ? S.people : S.subject
     }
 }
