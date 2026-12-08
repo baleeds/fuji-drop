@@ -5,6 +5,8 @@ import ImageIO
 public struct Exposure: Equatable, Sendable {
     /// Seconds.
     public var time: Double
+    /// 1 when the lens doesn't report its aperture (a manual lens writes 0): it can't change
+    /// within a bracket or burst, so the frames still compare by time and ISO.
     public var fNumber: Double
     public var iso: Double
     /// Exposure compensation in stops (ExposureBiasValue): what the photographer asked for.
@@ -13,7 +15,7 @@ public struct Exposure: Equatable, Sendable {
 
     public init(time: Double, fNumber: Double, iso: Double, bias: Double, date: Date? = nil) {
         self.time = time
-        self.fNumber = fNumber
+        self.fNumber = fNumber > 0 ? fNumber : 1
         self.iso = iso
         self.bias = bias
         self.date = date
@@ -24,10 +26,9 @@ public struct Exposure: Equatable, Sendable {
     public init?(properties: [String: Any]) {
         guard let exif = properties[kCGImagePropertyExifDictionary as String] as? [String: Any],
               let t = Self.number(exif[kCGImagePropertyExifExposureTime as String]), t > 0,
-              let n = Self.number(exif[kCGImagePropertyExifFNumber as String]), n > 0,
               let iso = Self.number((exif[kCGImagePropertyExifISOSpeedRatings as String] as? [Any])?.first), iso > 0
         else { return nil }
-        self.init(time: t, fNumber: n, iso: iso,
+        self.init(time: t, fNumber: Self.number(exif[kCGImagePropertyExifFNumber as String]) ?? 0, iso: iso,
                   bias: Self.number(exif[kCGImagePropertyExifExposureBiasValue as String]) ?? 0,
                   date: (exif[kCGImagePropertyExifDateTimeOriginal as String] as? String).flatMap(Self.parse))
     }
