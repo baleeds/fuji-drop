@@ -91,6 +91,14 @@ extension EditRenderer {
         return image.applyingFilter("CIColorMatrix", parameters: ["inputRVector": v, "inputGVector": v, "inputBVector": v])
     }
 
+    /// A mask grown (`radius` > 0) or shrunk (< 0) by |`radius`| pixels, at its own extent (outside
+    /// it counts as more of its edge).
+    static func morphed(_ mask: CIImage, by radius: Double) -> CIImage {
+        mask.clampedToExtent()
+            .applyingFilter(radius > 0 ? "CIMorphologyMaximum" : "CIMorphologyMinimum", parameters: [kCIInputRadiusKey: abs(radius)])
+            .cropped(to: mask.extent)
+    }
+
     /// out = in · scale + bias, per channel (alpha kept).
     static func channelMatrix(_ image: CIImage, scale s: SIMD3<Double>, bias b: SIMD3<Double> = .zero) -> CIImage {
         image.applyingFilter("CIColorMatrix", parameters: [

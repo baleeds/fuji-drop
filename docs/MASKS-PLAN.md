@@ -20,7 +20,8 @@ the reference decode and saved; every render lays baked masks ("M4a results", un
 timings under "After M4a"). M4b planned Dec 7: three kinds of mask, things (learned matting)
 and bright areas (Edge blend) matted once per photo at half size, regions as baked; cheap live steps ("M4b: refinements", under
 Rendering). M4b1 built Dec 7: Sky and Windows matted at half size, Choke and Feather ("M4b1
-results", under Rendering).
+results", under Rendering). M4b2 in progress Dec 7: the Subject matted by MEMatte on the GPU
+("M4b2 results", under Rendering).
 
 ## Why
 
@@ -547,6 +548,21 @@ over 8 levels (6 masks); hair strands and branches stay, a little softer
   the half-size decode, plain enlargement; Choke and Feather; baked variant masks.
 - **M4b2:** learned matting for Subject (Core ML, phone timing, Refine edges if slow), Person
   from Subject.
+- **M4bM:** model memory, after M4b2 (owner, Dec 7). Every Core ML model call goes through one
+  gate:
+  - Heavy models (large working memory while they run, as matting has) take turns; small ones
+    (the face models) may run beside them. Core Image's caches are cleared before a
+    heavy call.
+  - Each model says whether it's kept loaded or loaded for each call and let go (as matting is).
+  - Kept models (SceneLight, the scene masks, the face models) are let go on a memory warning
+    and load again when next needed.
+  - Each call's peak and least left (`MemoryMeter`) go to `render.log`, and a line per model to
+    the timing report.
+
+  Not planned: memory budgets per model, or predicting a call's memory before it runs. Not yet
+  measured: what SceneLight (84 MB on disk) and the scene masks (30 MB) hold while kept; the
+  report's lines will show whether keeping them is worth it. Size on disk isn't the cost:
+  matting's weights are 80 MB, and it adds 0.5–1.7 GB while it runs (M4b2 results).
 - **M4b3:** Luminance and Colour ranges, with a histogram of the reference picture under the
   mask and an eyedropper.
 
@@ -596,6 +612,74 @@ over 8 levels (6 masks); hair strands and branches stay, a little softer
   sample): half-size decode 2080 × 3120 649 ms first, 390 ms warm; fitting 6 scene groups and
   matting the Sky 86 ms first, 63 ms warm. Masks ready (reading, cold) 1670 ms. Owner: the
   refinements look good.
+
+### M4b2 results (Dec 7, in progress)
+
+- **The model** (`tools/subject-matte`, `SubjectMatte.mlpackage`, 80 MB at 16 bits): MEMatte ViT-S
+  real-world, rewritten without detectron2 for a static graph (`matte_model.py`), equal to MEMatte's
+  own inference on DSCF0765, DSCF0003 and 9228767335 (largest difference 0.00 levels).
+  - Routing: each routed block (2, 5, 8, 11) takes a fixed number of tokens, the highest margins
+    (1024, 10240, 10240, 1024), and masks out as keys those the router didn't keep. At 2448 px
+    (16016 tokens) the router kept up to 410, 8358, 7568 and 0 on 7 sample photos (Subject, trimap
+    3 % in, 1.5 % out). MEMatte's own cap at 6144 moved 2.11 % of DSCF0765's unsure pixels over 8
+    levels; at 4096, 0.47–6.27 %; at 2048, 1.92–14.28 %.
+  - Decoder: MEMatte's 512 px tiles with 64 px of context, unrolled. Over the whole picture at
+    once it matched within 8 levels on all but 0.01 % of unsure pixels, but peaked at about 2 GB
+    on the Mac's GPU; tiled, the whole model's peak fell from +1.87 GB to +0.81 GB (Python, Core
+    ML). Attention in query chunks of 1024 or 256 didn't change the peak.
+  - Core ML (fp16, GPU) against PyTorch on DSCF0765: mean 0.09 levels, 0.002 % of unsure pixels
+    over 8 levels.
+  - Two functions sharing the weights: landscape 2464 × 1632 and portrait 1632 × 2464; a picture
+    is fitted inside (shrunk, never enlarged) and padded as sure outside.
+  - Neural Engine: on the Mac 1.3 s a matte warm, 10–13.5 s to load, +1.6–2.3 GB, its matte within
+    8 levels of the GPU's on all but 0.05 % of pixels. On the iPhone 16 the prediction failed
+    ("Unable to compute the prediction using ML Program") after about 2 minutes, twice. GPU only.
+- **Matting** (`SubjectMatting`): the Subject's mask laid along the edges of the half-size decode,
+  a trimap from it (unsure within 3 % of the long edge inside the 0.5 edge and 1.5 % outside, or
+  where the mask is between 0.05 and 0.95), the model over the whole picture, the sure parts kept
+  sure, 8-bit at the half size ("matted.subject", `EditMasks.mattedSubject`). Made in the bake,
+  after the scene and bright areas. The Subject and Background render from it, enlarged plainly.
+  The model is loaded for each matte and let go after; the iPhone app loads it once at launch
+  in the background (`SubjectMatting.warmUp`).
+- **Bake version 3**: a record from bake 2 keeps its files and only has the Subject matted.
+- **Mac (M2 Max), DSCF0765** (Time Refinements code): 0.83 s a matte with the model loaded each
+  time, +87 MB; the bake (Sky and Subject) 0.84–0.88 s. With the model kept loaded: 0.47 s with
+  the whole-picture decoder, 0.6 s tiled. Before tiling, +2.36 GB.
+- **iPhone 16 (owner, render.log)**:
+
+  | Build | Photo | Matte, first / then | Peak memory | Least left | Bake | Masks ready, cold |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | Model kept loaded | DSCF0765 | 2.33 / 2.31 s | +487 MB | 573 MB | 2.1 s | 5.6 s |
+  | Model kept loaded, run 2 | DSCF0765 | 2.23 / 2.29 s | +1699 MB | 170 MB | 2.2 s | 5.8 s |
+  | Loaded each time | DSCF0765 | 2.48 / 2.52 s | +240 MB | 1044 MB | 2.4 s | 8.3 s |
+  | Loaded each time, run 2 | DSCF0765 | 4.37 / 2.70 s | +408 MB | 1081 MB | 2.5–2.7 s | 7.5 s |
+  | Loaded each time | DSCF0722 | 2.47 / 2.57 s | +250 MB | 1013 MB | 2.4 s | 4.2 s |
+  | Loaded each time | 9228767335 (half 2080 × 3120, fitted to 2448) | 2.59 / 2.66 s | +469 MB | 845 MB | 2.4 s | 3.9 s |
+
+  Before matting (M4b1), masks ready cold took 1.7 s. With the model kept loaded, the first open
+  of a photo after the install ended the app (owner); no crash or Jetsam report was written. With
+  it loaded each time and warmed at launch, no crash (owner): new photos opened right after
+  launch, 9228767335 opened new, and a new photo opened after zooming and dragging sliders; the
+  least available memory logged over them 747 MB.
+- **Person from Subject** (bake version 4; "matted.person", `EditMasks.mattedPerson`, at the
+  matted size): the person mask laid at half size, and where it and the Subject overlap (both over
+  0.5), grown by the trimap's 1.5 % reach, the Subject's matte, itself kept within that reach of
+  the person (over 0.5). The Person layer and the people taken out of scene regions render from
+  it, enlarged plainly. Regenerating People or the Subject drops it, to be made again at the next
+  bake from the current masks. On the Mac, 8 sample photos (`build/subject-matte`):
+  - DSCF4431: the Subject is one man of several people; he takes the matte, the others keep the
+    person mask.
+  - DSCF0765, DSCF2828: the Subject holds dogs too. Without the limit to the person's reach, the
+    grown overlap took parts of the dogs into Person; with it, only a dog held against a child
+    (DSCF0765) is partly in.
+  - DSCF0765: Vision's person mask leaves out a man's torso behind others that the Subject's
+    matte has; the matted Person leaves it out too (beyond the reach).
+  - DSCF4840: the matted Person keeps a bar in front of a child out, which the person mask had in.
+- **Phone memory (iPhone 16, owner's runs):** the app's limit is about 3376 MB (the peak plus the
+  least left, in every matting run). In the editor at rest with a photo open, 2.9–3.1 GB available
+  just after opening (masks saved), 2.2–2.5 GB after zooming and dragging.
+- **Tests:** `MemoryMeterTests` failed twice in full runs (the allocator handed back pages already
+  counted after the matting tests: +147 MB of 200); it now maps fresh pages.
 
 ## Rendering performance
 
@@ -855,7 +939,7 @@ from the reference decode will move masked areas a little.
 | M1 | **Reference decode** and **8-bit masks.** Build the reference decode; measure masks from it; store them 8-bit; measure the real file sizes. | Masks don't change when Exposure, white balance or noise reduction move. The save-matches-preview tests pass with 8-bit masks. Sizes known. |
 | M2 | **Persisted auto masks and attributes.** `PhotoMeasurements`, mask files, store records and sync. Editor and export load them instead of measuring. Regenerate (all). | Export of a masked edit doesn't measure. A second device shows the same masks. A model change doesn't change an existing edit. |
 | M3 | **Mask layers in `EditSettings`.** Edit-version bump and migration from per-region adjustments (R2). The one resolver. Editor UI lists masks as items. Regenerate per mask. | Old edits open with every adjustment on the matching layer; masked areas may shift once (R2). Editor and export compare pixel-equal at the same size. |
-| M4 | **Refinements and baked masks**: edges, luminance, colour, feather, choke; mask combinations; the resolver bakes, everything renders from baked masks. Split: M4a baked masks (done), M4b1 matted Sky and Windows and choke/feather, M4b2 learned matting for Subject and Person, M4b3 ranges ("M4b: refinements"), M4c combinations. | Export and a second device render from baked masks without the reference decode, pixel-equal to the editor at the same size. Refinements don't move with Exposure. Things and bright areas matted at half size, regions baked at 1500. **Performance 1 and 2:** no mask fitting in a drag frame or a preview render; the zoomed view does one upsample per mask. Drag frame and first zoomed render compared with P0. |
+| M4 | **Refinements and baked masks**: edges, luminance, colour, feather, choke; mask combinations; the resolver bakes, everything renders from baked masks. Split: M4a baked masks (done), M4b1 matted Sky and Windows and choke/feather, M4b2 learned matting for Subject and Person, M4bM model memory (one gate for every model call), M4b3 ranges ("M4b: refinements"), M4c combinations. | Export and a second device render from baked masks without the reference decode, pixel-equal to the editor at the same size. Refinements don't move with Exposure. Things and bright areas matted at half size, regions baked at 1500. **Performance 1 and 2:** no mask fitting in a drag frame or a preview render; the zoomed view does one upsample per mask. Drag frame and first zoomed render compared with P0. |
 | P1 | **Bounding boxes** (Rendering performance, 3): skip masks outside the zoomed area; crop each region's adjusted picture to its box plus reach. | Same pixels as without (test). Detail-in-a-small-mask render compared with P0. |
 | M5 | **Masks added by hand** (Mac first). A **selected thing** (a thing, M4b): tap, box or scribble on it; Vision's `GenerateIterativeSegmentationRequest` (iOS 27, macOS 27; model downloaded on first use) gives its mask, refined with more taps to include or exclude; learned matting gives its edge when the selection is done. It becomes **one of the photo's masks**, beside the auto ones: saved and matted once per photo, synced like them, listed with them, and any variant's layer refers to it as it does to Subject. Removing it takes it off the list; the mask itself is kept (layers that use it still render). A **drawn region** (a region): brush, linear and radial gradient, specific to its variant's layer (owner, Dec 7). Then brush refinement on any mask. | Hand-made masks sync and export as made. A selected thing is saved as its matted pixels (the taps alone can't remake it on a device without iOS 27, or after the model changes); a device without iOS 27 renders and uses it, but can't select a new one. |
 | M6 | **Attributes used**: Auto reads stored attributes; decide on XMP export (R4); library filters later. | Auto on a measured photo runs without measuring. |

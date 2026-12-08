@@ -34,8 +34,8 @@ public struct PhotoMeasurements: Codable, Sendable, Equatable {
     /// group, until the group is regenerated again.
     public var earlier: [String: Earlier] = [:]
     /// Whether its current scene masks are baked (`EditMasks.baked`, files "baked.scene.<group>",
-    /// and the bright areas' "matted.scene.<group>"; docs/MASKS-PLAN.md M4). False for records
-    /// from before M4, until baked (`baking`).
+    /// and the bright areas' "matted.scene.<group>" and the Subject's "matted.subject";
+    /// docs/MASKS-PLAN.md M4). False for records from before M4, until baked (`baking`).
     public var baked = false
     /// The bake that made its baked and matted files (`EditMasks.bakeVersion`); nil from M4a (1).
     /// A record from an earlier bake reads as the current bake's with the files that bake changed
@@ -49,10 +49,13 @@ public struct PhotoMeasurements: Codable, Sendable, Equatable {
     /// Whether it's baked by the current bake.
     public var isBaked: Bool { bake >= EditMasks.bakeVersion }
 
-    /// Whether every found scene group (`SceneMask.has`) has its baked file, and every found
-    /// bright area Edge blend refines in the photo's light its matted one.
-    var scenesBaked: Bool {
+    /// Whether every found scene group (`SceneMask.has`) has its baked file, every found bright
+    /// area Edge blend refines in the photo's light its matted one, and a found Subject its matted one.
+    var madeAll: Bool {
         typealias S = EditMasks.Snapshot
+        if measured.subject != nil {
+            if masks[S.matted(S.subject)] == nil || (measured.people != nil && masks[S.matted(S.person)] == nil) { return false }
+        }
         guard let scene = measured.scene else { return true }
         func groups(_ d: [String: Double]) -> [SceneGroup: Double] {
             Dictionary(uniqueKeysWithValues: d.compactMap { k, v in SceneGroup(rawValue: k).map { ($0, v) } })
@@ -93,20 +96,28 @@ public struct PhotoMeasurements: Codable, Sendable, Equatable {
         earlier = try c.decodeIfPresent([String: Earlier].self, forKey: .earlier) ?? [:]
         baked = try c.decodeIfPresent(Bool.self, forKey: .baked) ?? false
         bakeVersion = try c.decodeIfPresent(Int.self, forKey: .bakeVersion)
-        // An earlier bake: read as the current one's without the files it changed (version 1's
-        // Sky had `SkyRange`'s refine) and any matted ones (an app from before them regenerating
-        // a group keeps its matted file as it was), so they're made again where needed.
-        if (bakeVersion ?? 1) < EditMasks.bakeVersion {
-            typealias S = EditMasks.Snapshot
-            let skyBaked = S.baked(S.scene(SceneGroup.sky.rawValue))
-            func current(_ files: [String: MaskFile]) -> [String: MaskFile] {
-                files.filter { $0.key != skyBaked && !$0.key.hasPrefix(S.mattedPrefix) }
+        // An earlier bake: read as the current one's without the files it changed, so they're
+        // made again where needed. Before 2, version 1's Sky (it had `SkyRange`'s refine) and any
+        // matted file (an app from before them regenerating a group keeps its matted file as it
+        // was); 3 and 4 only add the Subject's and the people's matted files.
+        typealias S = EditMasks.Snapshot
+        let bake = bakeVersion ?? 1
+        if bake < EditMasks.bakeVersion {
+            if bake < 2 {
+                let skyBaked = S.baked(S.scene(SceneGroup.sky.rawValue))
+                func current(_ files: [String: MaskFile]) -> [String: MaskFile] {
+                    files.filter { $0.key != skyBaked && !$0.key.hasPrefix(S.mattedPrefix) }
+                }
+                masks = current(masks)
+                earlier = earlier.mapValues { var e = $0; e.masks = current(e.masks); return e }
             }
-            masks = current(masks)
-            earlier = earlier.mapValues { var e = $0; e.masks = current(e.masks); return e }
             bakeVersion = EditMasks.bakeVersion
-            baked = baked && scenesBaked
         }
+        // An app from before M4b2 regenerating the Subject or the people (at any bake) drops
+        // their matted files and keeps the people's matte, made from the Subject's: without the
+        // Subject's it's dropped too. Then baked only with everything made.
+        if masks[S.matted(S.subject)] == nil { masks[S.matted(S.person)] = nil }
+        baked = baked && madeAll
     }
 
     /// The version of a mask group (`MaskRegion.maskGroup`).
@@ -127,7 +138,10 @@ public struct PhotoMeasurements: Codable, Sendable, Equatable {
             out.masks = out.masks.replacingGroup(group, from: fresh.masks)
             out.versions[group] = version(of: group) + 1
         }
-        out.baked = out.scenesBaked
+        // The people's matte is made from both: made again from the current ones.
+        typealias S = EditMasks.Snapshot
+        if !groups.isDisjoint(with: [S.people, S.subject]) { out.masks[S.matted(S.person)] = nil }
+        out.baked = out.madeAll
         return out
     }
 
@@ -196,21 +210,23 @@ public struct PhotoMeasurements: Codable, Sendable, Equatable {
         return (record, data)
     }
 
-    /// A record from before the current bake with `masks`' baked and matted scene masks it lacks
-    /// added (`EditMasks.baking`), and their files (PNG, by name): the same masks, generation and
-    /// versions. Nil if a mask can't be read, or `masks` still need baking.
+    /// A record from before the current bake with `masks`' baked and matted masks it lacks added
+    /// (`EditMasks.baking`), and their files (PNG, by name): the same masks, generation and
+    /// versions; baked unless `masks` still need baking (a matte failed: what was made is kept,
+    /// the rest made at a later bake). Nil if a mask can't be read, or nothing was added.
     public func baking(_ masks: EditMasks) -> (PhotoMeasurements, [String: Data])? {
-        guard !masks.needsBaking else { return nil }
         typealias S = EditMasks.Snapshot
         var out = self, data: [String: Data] = [:]
-        for (made, kind) in [(masks.baked, S.baked), (masks.matted, S.matted)] {
-            for (group, image) in made where out.masks[kind(S.scene(group.rawValue))] == nil {
-                guard let plane = MaskPlane(image, depth: .uint8), let (file, png) = MaskFile.make(plane) else { return nil }
-                out.masks[kind(S.scene(group.rawValue))] = file
-                if let png { data[file.fileName] = png }
-            }
+        var made = masks.baked.map { (S.baked(S.scene($0.key.rawValue)), $0.value) } + masks.matted.map { (S.matted(S.scene($0.key.rawValue)), $0.value) }
+        if let subject = masks.mattedSubject { made.append((S.matted(S.subject), subject)) }
+        if let person = masks.mattedPerson { made.append((S.matted(S.person), person)) }
+        for (kind, image) in made where out.masks[kind] == nil {
+            guard let plane = MaskPlane(image, depth: .uint8), let (file, png) = MaskFile.make(plane) else { return nil }
+            out.masks[kind] = file
+            if let png { data[file.fileName] = png }
         }
-        (out.baked, out.bakeVersion) = (true, EditMasks.bakeVersion)
+        (out.baked, out.bakeVersion) = (!masks.needsBaking, EditMasks.bakeVersion)
+        guard out != self else { return nil }
         return (out, data)
     }
 
@@ -232,11 +248,16 @@ public struct PhotoMeasurements: Codable, Sendable, Equatable {
     public func masks(for versions: [String: Int] = [:], files file: (String) -> Data?) -> EditMasks? {
         guard isReadable else { return nil }
         var snapshot = measured, files = masks
-        for group in earlierGroups(for: versions) {
+        let groups = earlierGroups(for: versions)
+        for group in groups {
             guard let old = earlier[group] else { continue }
             snapshot.take(group, from: old.measured)
             files = files.replacingGroup(group, from: old.masks)
         }
+        // The people's matte is made from the current Subject's: with an earlier Subject, the
+        // people as measured.
+        typealias S = EditMasks.Snapshot
+        if groups.contains(S.subject) { files[S.matted(S.person)] = nil }
         for (kind, ref) in files {
             guard let plane = ref.plane(ref.isEmpty ? nil : file(ref.fileName)) else { return nil }
             snapshot.planes[kind] = plane

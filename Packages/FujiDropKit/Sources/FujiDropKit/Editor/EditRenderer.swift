@@ -536,7 +536,8 @@ extension EditRenderer {
         init(masks: EditMasks, guide: CIImage) {
             self.masks = masks
             self.guide = guide
-            person = masks.people.map { EditRenderer.heldMask($0.person, guide: guide) }
+            person = masks.mattedPerson.map { EditRenderer.heldEnlarged($0, guide: guide) }
+                ?? masks.people.map { EditRenderer.heldMask($0.person, guide: guide) }
             guided = masks.needsFitting ? masks.scene?.maps.values.first.flatMap { GuidedMask(guide: guide, gridWidth: $0.extent.width) } : nil
         }
 
@@ -550,8 +551,9 @@ extension EditRenderer {
                 return mask(.subject, steps: MaskSteps(choke: -steps.choke, feather: steps.feather), layer: layer)?
                     .applyingFilter("CIColorInvert").cropped(to: guide.extent)
             }
-            // The people are taken out of a scene region after its steps, so growing it doesn't take them in.
-            let people = region.sceneGroup != nil ? masks.people?.person : nil
+            // The people are taken out of a scene region after its steps, so growing it doesn't take
+            // them in. Held maps are keyed on the person mask taken out (matted when there is one).
+            let people = region.sceneGroup != nil ? masks.mattedPerson ?? masks.people?.person : nil
             let stored = self.stored(region)
             guard !steps.isIdentity else {
                 if region == .person { return person }
@@ -582,12 +584,16 @@ extension EditRenderer {
         }
 
         /// A region's own mask as kept (its size, not the picture's), and whether it's matted
-        /// (the bright areas, half size). Nil for a scene map not yet baked.
+        /// (the bright areas and the Subject, half size). Nil for a scene map not yet baked.
         private func stored(_ region: MaskRegion) -> (CIImage, matted: Bool)? {
             switch region {
-            case .person: return masks.people.map { ($0.person, false) }
+            case .person:
+                if let matted = masks.mattedPerson { return (matted, true) }
+                return masks.people.map { ($0.person, false) }
             case .skin: return masks.people.map { ($0.skin, false) }
-            case .subject: return masks.subject.map { ($0.subject, false) }
+            case .subject:
+                if let matted = masks.mattedSubject { return (matted, true) }
+                return masks.subject.map { ($0.subject, false) }
             default:
                 guard let group = region.sceneGroup else { return nil }
                 if let matted = masks.matted[group] { return (matted, true) }

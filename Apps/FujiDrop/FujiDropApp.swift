@@ -13,6 +13,7 @@ struct FujiDropApp: App {
         try? Tips.configure()
         SceneSegmenter.warmUp()
         SceneClassifier.warmUp()
+        SubjectMatting.warmUp()
         #if DEBUG
         SceneSegmenter.debugProbeSaved()
         #endif

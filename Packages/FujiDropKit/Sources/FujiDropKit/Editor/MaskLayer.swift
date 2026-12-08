@@ -118,10 +118,7 @@ public struct MaskSteps: Codable, Hashable, Sendable {
     func choked(_ mask: CIImage) -> CIImage {
         let e = mask.extent
         guard abs(choke) >= 0.001, !e.isInfinite else { return mask }
-        let radius = abs(choke) * Self.chokeReach * max(e.width, e.height)
-        return mask.clampedToExtent()
-            .applyingFilter(choke > 0 ? "CIMorphologyMaximum" : "CIMorphologyMinimum", parameters: [kCIInputRadiusKey: radius])
-            .cropped(to: e)
+        return EditRenderer.morphed(mask, by: choke * Self.chokeReach * max(e.width, e.height))
     }
 
     /// `mask` (as laid over the picture) softened by Feather.

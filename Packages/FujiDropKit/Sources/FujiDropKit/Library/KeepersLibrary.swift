@@ -790,7 +790,7 @@ public actor KeepersLibrary {
         if let saved = await savedMasks(of: key, versions: versions) {
             // Baked (and saved, so once) unless an editor holds the preview renders: then rendered as saved.
             guard !(background && previewRendersHeld) else { return saved.masks }
-            return await baking(saved, read: read, of: key, versions: versions, saving: true,
+            return await baking(saved, read: read, of: key, versions: versions, saving: true, retrying: !background,
                                 reference: {
                                     let source = try EditRenderer.Source(url: original)
                                     return (try PhotoReading(reference: source).decoded, source)
@@ -845,24 +845,34 @@ public actor KeepersLibrary {
     /// in it, so later renders, here and on every device, don't bake them. As saved when there's
     /// nothing to bake or the decode fails. `read`: the keeper's reference before `saved` was
     /// read; the record is saved only over that one.
+    /// Keepers whose matting failed this session (`baking`): background renders don't try again.
+    private var unmattable: Set<String> = []
+
     private func baking(_ saved: (masks: EditMasks, measurements: PhotoMeasurements), read: PhotoMeasurements.Ref?,
                         of key: String, versions: [String: Int],
-                        saving: Bool, reference: @escaping @Sendable () throws -> (CIImage, EditRenderer.Source),
+                        saving: Bool, retrying: Bool = true, reference: @escaping @Sendable () throws -> (CIImage, EditRenderer.Source),
                         on run: (@escaping @Sendable () -> EditMasks?) async -> EditMasks?) async -> EditMasks {
         let masks = saved.masks, record = saved.measurements
         // An earlier version's masks (an edit kept from before a Regenerate) are never saved, so
         // aren't matted (the half-size decode at every render): they render from their baked masks.
+        // Nor, in background renders, is a photo whose matting failed this session: it's tried
+        // again when it's opened or exported, not at every render (each attempt is the bake's
+        // largest use of memory).
         let earlier = !record.earlierGroups(for: versions).isEmpty
-        guard earlier ? masks.needsFitting : masks.needsBaking else { return masks }
+        let fitOnly = earlier || (!retrying && unmattable.contains(key))
+        guard fitOnly ? masks.needsFitting : masks.needsBaking else { return masks }
         guard let baked = await run({
             (try? reference()).map { decoded, source in
-                earlier ? masks.baking(reference: decoded, half: { nil }) : masks.baking(reference: decoded, source: source)
+                fitOnly ? masks.baking(reference: decoded, half: { nil }) : masks.baking(reference: decoded, source: source)
             }
         }) else { return masks }
-        guard !baked.needsBaking else { return baked }
+        if !fitOnly {
+            if baked.needsBaking { unmattable.insert(key) } else { unmattable.remove(key) }
+        }
         // Only over the record read, and never an earlier version's masks as the current ones.
+        // What was made is saved even when some matting failed (the record stays not baked).
         guard saving, !earlier, let item = entries[key]?.item, !item.isReadOnly,
-              let old = item.measurements, old == read, !old.isBaked,
+              let old = item.measurements, old == read, !record.isBaked,
               let (upgraded, files) = await Background.decode({ record.baking(baked) }) else { return baked }
         await recordMeasurements(upgraded, files: files, of: key, replacing: old)
         return baked

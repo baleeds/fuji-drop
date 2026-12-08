@@ -13,52 +13,89 @@ import Synchronization
 /// (`GuidedMask`), with the windows' own rule (`WindowMask`). The bright areas, Sky and Windows,
 /// are matted too (M4b): their baked mask enlarged over the reference decode at half the long
 /// edge and refined there by Edge blend, kept at that size (`matted`) and enlarged plainly by
-/// renders. The people aren't taken out of them: the render does that (one baked mask times
-/// another), so regenerating People leaves the scene's baked masks as they are.
+/// renders. The Subject is matted by learned matting at that size too (`SubjectMatting`, M4b2,
+/// `mattedSubject`). The people aren't taken out of them: the render does that (one baked mask
+/// times another), so regenerating People leaves the scene's baked masks as they are.
 extension EditMasks {
     /// What the bake makes (`PhotoMeasurements.bakeVersion`); a record baked by an earlier one is
     /// baked again from its saved grids.
     /// - 1: M4a. Every found scene group fitted to the reference decode, Sky with `SkyRange`.
     /// - 2: M4b1. The same, Sky without `SkyRange`; Sky and Windows matted too (`matted`).
-    public static let bakeVersion = 2
+    /// - 3: M4b2. The same, and the Subject matted (`mattedSubject`).
+    /// - 4: M4b2. The same, and the people from the Subject's matte (`mattedPerson`).
+    public static let bakeVersion = 4
 
     /// Every found scene group (`SceneMask.has`) baked over `decoded`, the reference decode
-    /// (linear, as `PhotoReading.decoded` holds it), and the bright areas matted over the
-    /// reference decode at half the long edge (`ReferenceDecode.mattingDecode` of `source`, made
-    /// only when one needs matting); what's already baked or matted is kept.
+    /// (linear, as `PhotoReading.decoded` holds it), and the bright areas and the Subject matted
+    /// over the reference decode at half the long edge (`ReferenceDecode.mattingDecode` of
+    /// `source`, made only when one needs matting); what's already baked or matted is kept.
     public func baking(reference decoded: CIImage, source: EditRenderer.Source) -> EditMasks {
         baking(reference: decoded, half: { try? ReferenceDecode.mattingDecode(source) })
     }
 
-    /// `baking(reference:source:)` with the half-size decode from `half` (nil: nothing matted).
-    func baking(reference decoded: CIImage, half: () -> CIImage?) -> EditMasks {
-        guard needsBaking, let scene else { return self }
+    /// `baking(reference:source:)` with the half-size decode from `half` (nil: nothing matted),
+    /// and the Subject matted by `matte` (its mask laid over the half-size picture, the picture;
+    /// 8-bit, as masks are kept; nil if matting failed: it stays unmatted, and is tried again at the next bake).
+    func baking(reference decoded: CIImage, half: () -> CIImage?,
+                matte: (CIImage, CIImage) -> CIImage? = { try? SubjectMatting().matte($0, over: $1) }) -> EditMasks {
+        guard needsBaking else { return self }
         // Exact, and made here, not held: they're kept by the masks.
         return EditRenderer.$quality.withValue(.exact) { EditRenderer.$heldMaps.withValue(nil) {
             let guide = EditRenderer.maskGuide(decoded)
-            let guided = scene.maps.values.first.flatMap { GuidedMask(guide: guide, gridWidth: $0.extent.width) }
+            let guided = scene?.maps.values.first.flatMap { GuidedMask(guide: guide, gridWidth: $0.extent.width) }
             var out = self
             for region in MaskRegion.allCases {
-                guard let group = region.sceneGroup, scene.has(group), baked[group] == nil, let map = scene.maps[group] else { continue }
+                guard let scene, let group = region.sceneGroup, scene.has(group), baked[group] == nil, let map = scene.maps[group] else { continue }
                 // At the reference decode's very extent, so a render at that size lays it as it is.
                 out.baked[group] = EditRenderer.eightBit(EditRenderer.fitScene(region, map: map, guided: guided, guide: guide)
                     .cropped(to: decoded.extent))
             }
             let toMatte = out.unmatted
-            guard !toMatte.isEmpty, let half = half() else { return out }
+            guard !toMatte.isEmpty || out.needsSubjectMatte || out.needsPersonMatte, let half = half() else { return out }
             let halfGuide = EditRenderer.maskGuide(half)
             for (group, settings) in toMatte {
                 guard let base = out.baked[group] else { continue }
                 out.matted[group] = EditRenderer.eightBit(EdgeBlend.refine(EditRenderer.upsample(base, guide: halfGuide), guide: halfGuide, settings)
                     .cropped(to: halfGuide.extent))
             }
+            // Last, the rest made: matting takes the most memory (`SubjectMatting`). Laid along the
+            // picture's edges first, as the bright areas are, and rendered once (each is read twice).
+            func laid(_ mask: CIImage) -> CIImage? { EditRenderer.eightBit(EditRenderer.upsample(mask, guide: halfGuide).cropped(to: halfGuide.extent)) }
+            guard out.needsSubjectMatte || out.needsPersonMatte else { return out }
+            let laidSubject = subject.flatMap { laid($0.subject) }
+            if out.needsSubjectMatte, let laidSubject {
+                out.mattedSubject = matte(laidSubject, halfGuide)
+            }
+            if out.needsPersonMatte, let laidSubject, let subjectMatte = out.mattedSubject, let person = people.flatMap({ laid($0.person) }) {
+                out.mattedPerson = EditRenderer.eightBit(Self.person(person, subject: laidSubject, matte: subjectMatte))
+            }
             return out
         } }
     }
 
-    /// Whether a found scene group has no baked mask (masks saved before M4), or a bright area no
-    /// matted one.
-    public var needsBaking: Bool { needsFitting || !unmatted.isEmpty }
+    /// Whether a found scene group has no baked mask (masks saved before M4), or a bright area or
+    /// the Subject no matted one.
+    public var needsBaking: Bool { needsFitting || !unmatted.isEmpty || needsSubjectMatte || needsPersonMatte }
+
+    /// Whether the Subject was found and isn't matted yet.
+    var needsSubjectMatte: Bool { subject != nil && mattedSubject == nil }
+
+    /// Whether there are people and a Subject, and the people aren't matted yet.
+    var needsPersonMatte: Bool { people != nil && subject != nil && mattedPerson == nil }
+
+    /// The people (`person`, laid at the matte's size) with the Subject's matte where they're the
+    /// Subject: where the person and the Subject (`subject`, as laid) overlap, grown by the
+    /// trimap's reach outside (`SubjectMatting.outside`) so hair the matte finds past the masks'
+    /// edge is in. Elsewhere (people who aren't the Subject), the person as they are. The matte is
+    /// kept within that reach of the person too, so what else the Subject holds (a dog, a toy)
+    /// doesn't join the people.
+    static func person(_ person: CIImage, subject: CIImage, matte: CIImage) -> CIImage {
+        let e = person.extent, reach = SubjectMatting.outside * max(e.width, e.height)
+        func over(_ m: CIImage) -> CIImage { m.applyingFilter("CIColorThreshold", parameters: ["inputThreshold": 0.5]) }
+        let both = over(person.applyingFilter("CIMinimumCompositing", parameters: [kCIInputBackgroundImageKey: subject]))
+        let near = matte.applyingFilter("CIMinimumCompositing", parameters: [kCIInputBackgroundImageKey: EditRenderer.morphed(over(person), by: reach)])
+        return EditRenderer.blend(near, over: person, mask: EditRenderer.morphed(both, by: reach))
+    }
 
     /// Whether a found scene group has no baked mask: renders fit it (masks saved before M4).
     var needsFitting: Bool {

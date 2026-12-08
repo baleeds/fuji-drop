@@ -37,6 +37,7 @@ let package = Package(
                 .copy("Resources/HairSegmenter.mlpackage"),
                 .copy("Resources/FaceAccessories.mlpackage"),
                 .copy("Resources/SceneLight.mlpackage"),
+                .copy("Resources/SubjectMatte.mlpackage"),
                 .copy("Resources/Stocks"),
                 // Core Image kernels compiled at build time (tools/build-kernels.sh, MetalKernels).
                 .copy("Resources/Kernels"),

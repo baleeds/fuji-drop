@@ -40,7 +40,7 @@ public enum RefinementTimings {
         // Each found region's mask as the renderer lays it, made once (not timed): Sky and Windows
         // as baked, not matted (that's what's timed).
         var unmatted = masks!
-        unmatted.matted = [:]
+        (unmatted.matted, unmatted.mattedSubject, unmatted.mattedPerson) = ([:], nil, nil)
         let found = EditRenderer.maskImages(blended + matted, masks: unmatted, guide: guide)
             .map { ($0.0, EditRenderer.eightBit($0.1)!.insertingIntermediate()) }
         for (_, m) in found { readBack(m) }
@@ -82,9 +82,9 @@ public enum RefinementTimings {
 
         // M4b1, as the app bakes: the half-size decode, then the scene fitted at 1500 px and the
         // bright areas matted at half size by Edge blend, each read back at 8 bits.
-        line("\nbake (M4b1), ms: decode at half size, fit the scene, matte the bright areas; then median of 3")
+        line("\nbake (M4b2), ms: decode at half size, fit the scene, matte the bright areas and the Subject; then median of 3")
         var plain = masks!
-        (plain.baked, plain.matted) = ([:], [:])
+        (plain.baked, plain.matted, plain.mattedSubject, plain.mattedPerson) = ([:], [:], nil, nil)
         var bakes: [(decode: Double, bake: Double)] = []
         for _ in 0..<4 {
             autoreleasepool {
@@ -95,14 +95,42 @@ public enum RefinementTimings {
                 bakes.append((d / .milliseconds(1), b / .milliseconds(1)))
                 if bakes.count == 1, let half {
                     line(String(format: "  half-size decode %.0f × %.0f; matted: %@", half.extent.width, half.extent.height,
-                                baked.matted.keys.map(\.rawValue).sorted().joined(separator: ", ")))
+                                (baked.matted.keys.map(\.rawValue).sorted() + (baked.mattedSubject == nil ? [] : ["subject"]))
+                                    .joined(separator: ", ")))
                 }
             }
         }
         line(String(format: "  first: decode %.0f, bake %.0f", bakes[0].decode, bakes[0].bake))
         let warm = bakes.dropFirst()
         line(String(format: "  warm: decode %.0f, bake %.0f", warm.map(\.decode).sorted()[1], warm.map(\.bake).sorted()[1]))
+        subjectMatting(source, masks: masks, line: line)
         return text
+    }
+
+    /// M4b2: the Subject matted by learned matting over the half-size decode, as the bake does it
+    /// (the model loaded for each matte and let go after): the first and the median of 3 more, and
+    /// the memory it takes.
+    private static func subjectMatting(_ source: EditRenderer.Source, masks: EditMasks, line: (String) -> Void) {
+        guard let subject = masks.subject?.subject, let half = try? ReferenceDecode.mattingDecode(source) else {
+            return line("\nsubject matting (M4b2): no subject")
+        }
+        let clock = ContinuousClock()
+        let guide = EditRenderer.maskGuide(half).insertingIntermediate()
+        let laid = EditRenderer.$quality.withValue(.exact) { EditRenderer.upsample(subject, guide: guide).cropped(to: guide.extent) }
+        line(String(format: "\nsubject matting (M4b2) at %.0f × %.0f, GPU, model loaded each time, ms:", guide.extent.width, guide.extent.height))
+        let meter = MemoryMeter.start()
+        var times: [Double] = []
+        do {
+            for _ in 0..<4 {
+                times.append(try clock.measure { _ = try autoreleasepool { try SubjectMatting().matte(laid, over: guide) } } / .milliseconds(1))
+            }
+        } catch {
+            _ = meter.stop()
+            return line("  \(error.localizedDescription)")
+        }
+        let memory = meter.stop()
+        let warm = times.dropFirst().sorted()
+        line(String(format: "  first %.0f, then %.0f (%.0f–%.0f); %@", times[0], warm[1], warm[0], warm[2], memory.description))
     }
 
     private static func readBack(_ image: CIImage) {

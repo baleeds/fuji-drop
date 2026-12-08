@@ -22,14 +22,18 @@ final class BakedMasksTests: XCTestCase {
     }
 
     /// A RAW larger than the reference size (1500 × 1000 of 2400 × 1600), and hand-made masks
-    /// over its reference decode, baked, the sky matted (at 1500 too: never under the reference size).
+    /// over its reference decode, baked, the sky matted (at 1500 too: never under the reference
+    /// size), the Subject's matte its mask as laid (`stand`: the model isn't run here).
     private func fixture(width: Int = 2400, height: Int = 1600) throws -> (source: EditRenderer.Source, decoded: CIImage, masks: EditMasks) {
         let source = try ZoomedRenderTests.fixture(width: width, height: height)
         let decoded = try PhotoReading(reference: source).decoded
         return (source, decoded, PhotoMeasurementsTests.masks(source).baking(reference: decoded, half: {
             try? ReferenceDecode.mattingDecode(source)
-        }))
+        }, matte: Self.stand))
     }
+
+    /// A stand-in for the matting model: the mask as given.
+    static let stand: (CIImage, CIImage) -> CIImage? = { mask, _ in mask }
 
     private static func floats(_ image: CIImage, _ rect: CGRect) -> [Float] {
         EditRenderer.rgbaFloats(image, bounds: rect, colorSpace: nil).enumerated().compactMap { $0.offset % 4 == 0 ? $0.element : nil }
@@ -52,9 +56,9 @@ final class BakedMasksTests: XCTestCase {
         let live = try XCTUnwrap(EditRenderer.MaskResolver(masks: unbaked, guide: guide).mask(.sky))
         XCTAssertNotNil(baked.matted[.sky], "the sky matted too")
         var bakedOnly = baked
-        bakedOnly.matted = [:]
+        (bakedOnly.matted, bakedOnly.mattedSubject, bakedOnly.mattedPerson) = ([:], nil, nil)
         let fromBaked = try XCTUnwrap(EditRenderer.MaskResolver(masks: bakedOnly, guide: guide).mask(.sky))
-        let resolver = EditRenderer.MaskResolver(masks: baked, guide: guide)
+        let resolver = EditRenderer.MaskResolver(masks: bakedOnly, guide: guide)
         let a = Self.floats(live, decoded.extent), b = Self.floats(fromBaked, decoded.extent)
         let worst = zip(a, b).map { abs($0 - $1) }.max() ?? 1
         XCTAssertLessThanOrEqual(worst, 1.01 / 255, "the bake is the fit, 8-bit")
@@ -173,14 +177,18 @@ final class BakedMasksTests: XCTestCase {
                        "baking never beats the first measured: they're other masks")
     }
 
-    /// Regenerating every scene group of a record from before M4 leaves it baked, People or not.
+    /// Regenerating every scene group of a record whose scene isn't baked leaves it baked;
+    /// regenerating People or the Subject leaves the people's matte to be made again.
     func testRegeneratingTheSceneBakesTheRecord() throws {
         let (source, _, baked) = try fixture()
-        let (old, _) = try XCTUnwrap(PhotoMeasurements.make(PhotoMeasurementsTests.masks(source), of: source, device: "a"))
+        var unbakedScene = baked
+        (unbakedScene.baked, unbakedScene.matted) = ([:], [:])
+        let (old, _) = try XCTUnwrap(PhotoMeasurements.make(unbakedScene, of: source, device: "a"))
         let (fresh, _) = try XCTUnwrap(PhotoMeasurements.make(baked, of: source, generation: 2, device: "a"))
         XCTAssertFalse(old.baked)
         XCTAssertTrue(old.regenerating(["scene.sky"], from: fresh).baked)
-        XCTAssertFalse(old.regenerating(["people"], from: fresh).baked)
+        XCTAssertFalse(old.regenerating(["scene.sky", "people"], from: fresh).baked)
+        XCTAssertFalse(old.regenerating(["scene.sky", "subject"], from: fresh).baked)
     }
 
     /// The bright areas are matted over the reference decode at half the long edge (1800 × 1200 of
@@ -210,10 +218,158 @@ final class BakedMasksTests: XCTestCase {
             let enlarged = EditRenderer.heldEnlarged(matted, guide: guide)
             let a = Self.floats(sky, e), b = Self.floats(enlarged, e)
             // The person is taken out of the sky at render.
-            let person = Self.floats(EditRenderer.heldMask(restored.people!.person, guide: guide), e)
+            let person = Self.floats(EditRenderer.heldEnlarged(restored.mattedPerson!, guide: guide), e)
             let worst = zip(zip(a, b), person).map { abs($0.0 - $0.1 * (1 - $1)) }.max() ?? 1
             XCTAssertLessThan(worst, 0.002, "at \(Int(e.width)) px")
         }
+    }
+
+    /// The Subject is matted at half size too (here by the stand-in), saved, and the Subject and
+    /// Background render from its matte, enlarged plainly; without the half-size decode it isn't.
+    func testTheSubjectIsMattedAtHalfSize() throws {
+        let (source, decoded, baked) = try fixture(width: 3600, height: 2400)
+        let matted = try XCTUnwrap(baked.mattedSubject)
+        XCTAssertEqual(matted.extent.size, CGSize(width: 1800, height: 1200))
+        let plain = PhotoMeasurementsTests.masks(source).baking(reference: decoded, half: { nil }, matte: Self.stand)
+        XCTAssertNil(plain.mattedSubject)
+        XCTAssertTrue(plain.needsBaking)
+        var failed = PhotoMeasurementsTests.masks(source).baking(reference: decoded, half: { try? ReferenceDecode.mattingDecode(source) },
+                                                                  matte: { _, _ in nil })
+        XCTAssertNil(failed.mattedSubject, "matting failed")
+        XCTAssertTrue(failed.needsBaking, "tried again at the next bake")
+        failed = failed.baking(reference: decoded, half: { try? ReferenceDecode.mattingDecode(source) }, matte: Self.stand)
+        XCTAssertNotNil(failed.mattedSubject)
+
+        let (record, files) = try XCTUnwrap(PhotoMeasurements.make(baked, of: source, device: "a"))
+        XCTAssertTrue(record.isBaked)
+        XCTAssertNotNil(record.masks["matted.subject"])
+        XCTAssertEqual(EditMasks.Snapshot.group(ofKind: "matted.subject"), "subject", "regenerated with the Subject")
+        let restored = try XCTUnwrap(record.masks(files: { files[$0] }))
+        XCTAssertEqual(restored.mattedSubject.flatMap { MaskPlane($0, depth: .uint8) }, MaskPlane(matted, depth: .uint8))
+        XCTAssertFalse(restored.needsBaking)
+
+        let guide = EditRenderer.maskGuide(try EditRenderer.decode(source, settings: EditSettings())), e = guide.extent
+        let resolver = EditRenderer.MaskResolver(masks: restored, guide: guide)
+        let subject = try XCTUnwrap(resolver.mask(.subject)), background = try XCTUnwrap(resolver.mask(.background))
+        let enlarged = Self.floats(EditRenderer.heldEnlarged(restored.mattedSubject!, guide: guide), e)
+        XCTAssertLessThan(zip(Self.floats(subject, e), enlarged).map { abs($0 - $1) }.max() ?? 1, 0.002)
+        XCTAssertLessThan(zip(Self.floats(background, e), enlarged).map { abs($0 - (1 - $1)) }.max() ?? 1, 0.002)
+
+        // The people too (here no Subject among them: as they are), saved, and laid plainly.
+        let person = try XCTUnwrap(restored.mattedPerson)
+        XCTAssertEqual(person.extent.size, CGSize(width: 1800, height: 1200))
+        XCTAssertNotNil(record.masks["matted.person"])
+        let laid = Self.floats(EditRenderer.heldEnlarged(person, guide: guide), e)
+        XCTAssertLessThan(zip(Self.floats(try XCTUnwrap(resolver.mask(.person)), e), laid).map { abs($0 - $1) }.max() ?? 1, 0.002)
+        // Regenerating People or the Subject drops it, to be made again from the current ones.
+        XCTAssertNil(record.regenerating(["people"], from: record).masks["matted.person"])
+        XCTAssertNil(record.regenerating(["subject"], from: record).masks["matted.person"])
+        XCTAssertFalse(record.regenerating(["people"], from: record).baked)
+        XCTAssertNotNil(record.regenerating(["scene.sky"], from: record).masks["matted.person"])
+    }
+
+    /// A record baked by M4b1 (bake 2) keeps its baked and matted files and only has the Subject
+    /// and the people matted: read, it isn't baked; baked, the same files plus theirs.
+    func testABakeTwoRecordOnlyMattesTheSubject() throws {
+        let (source, decoded, baked) = try fixture()
+        var two = baked
+        (two.mattedSubject, two.mattedPerson) = (nil, nil)
+        var (old, files) = try XCTUnwrap(PhotoMeasurements.make(two, of: source, device: "a"))
+        (old.baked, old.bakeVersion) = (true, 2)
+        let read = try LibraryCoding.decoder().decode(PhotoMeasurements.self, from: LibraryCoding.encoder().encode(old))
+        XCTAssertEqual(read.masks, old.masks, "nothing left out")
+        XCTAssertFalse(read.isBaked)
+        let masks = try XCTUnwrap(read.masks(files: { files[$0] }))
+        XCTAssertTrue(masks.needsBaking)
+        XCTAssertFalse(masks.needsFitting)
+        let again = masks.baking(reference: decoded, half: { try? ReferenceDecode.mattingDecode(source) }, matte: Self.stand)
+        let (upgraded, _) = try XCTUnwrap(read.baking(again))
+        XCTAssertTrue(upgraded.isBaked)
+        XCTAssertEqual(upgraded.masks.filter { $0.key != "matted.subject" && $0.key != "matted.person" }, old.masks)
+        XCTAssertNotNil(upgraded.masks["matted.subject"])
+        XCTAssertNotNil(upgraded.masks["matted.person"])
+    }
+
+    /// An app from before M4b2 regenerating the Subject of a current record drops the Subject's
+    /// matte and keeps the people's (made from it), still marked baked: read, the people's matte
+    /// is dropped too and the record isn't baked, so both are made again.
+    func testAnOlderAppsRegenerateIsMattedAgain() throws {
+        let (source, _, baked) = try fixture()
+        var (record, _) = try XCTUnwrap(PhotoMeasurements.make(baked, of: source, device: "a"))
+        XCTAssertTrue(record.isBaked)
+        record.masks["matted.subject"] = nil
+        let read = try LibraryCoding.decoder().decode(PhotoMeasurements.self, from: LibraryCoding.encoder().encode(record))
+        XCTAssertFalse(read.isBaked)
+        XCTAssertNil(read.masks["matted.person"])
+    }
+
+    /// An edit kept from before a Subject Regenerate renders the people as measured, not with
+    /// the people's matte made from the current Subject.
+    func testAnEarlierSubjectLeavesThePeopleUnmatted() throws {
+        let (source, _, baked) = try fixture()
+        let (record, files) = try XCTUnwrap(PhotoMeasurements.make(baked, of: source, device: "a"))
+        var next = record.regenerating(["subject"], from: record)
+        next.masks["matted.person"] = record.masks["matted.person"]  // matted again from the new Subject
+        XCTAssertNotNil(try XCTUnwrap(next.masks(files: { files[$0] })).mattedPerson)
+        let before = try XCTUnwrap(next.masks(for: ["subject": 1], files: { files[$0] }))
+        XCTAssertNil(before.mattedPerson)
+        XCTAssertNotNil(before.mattedSubject)
+    }
+
+    /// A bake-3 record (the Subject matted, the people not yet) mattes only the people, from the
+    /// Subject's matte it has.
+    func testABakeThreeRecordOnlyMattesThePeople() throws {
+        let (source, decoded, baked) = try fixture()
+        var three = baked
+        three.mattedPerson = nil
+        XCTAssertTrue(three.needsBaking)
+        var matted = 0
+        let again = three.baking(reference: decoded, half: { try? ReferenceDecode.mattingDecode(source) },
+                                 matte: { matted += 1; return Self.stand($0, $1) })
+        XCTAssertEqual(matted, 0, "the Subject's matte kept")
+        XCTAssertNotNil(again.mattedPerson)
+        XCTAssertFalse(again.needsBaking)
+    }
+
+    /// When matting fails, the record keeps what was made (the scene's baked and matted masks),
+    /// not baked; the next bake mattes only the Subject and the people, and the record is baked.
+    func testWhatWasMadeIsKeptWhenMattingFails() throws {
+        let (source, decoded, baked) = try fixture()
+        var plain = baked
+        (plain.baked, plain.matted, plain.mattedSubject, plain.mattedPerson) = ([:], [:], nil, nil)
+        let (record, files) = try XCTUnwrap(PhotoMeasurements.make(plain, of: source, device: "a"))
+        let read = try XCTUnwrap(record.masks(files: { files[$0] }))
+        let half = { try? ReferenceDecode.mattingDecode(source) }
+        let failed = read.baking(reference: decoded, half: half, matte: { _, _ in nil })
+        XCTAssertTrue(failed.needsSubjectMatte && failed.needsPersonMatte && !failed.needsFitting && failed.unmatted.isEmpty)
+        let (partial, more) = try XCTUnwrap(record.baking(failed))
+        XCTAssertFalse(partial.isBaked)
+        XCTAssertNotNil(partial.masks["matted.scene.sky"])
+        XCTAssertNil(partial.masks["matted.subject"])
+        let all = files.merging(more) { $1 }
+        let again = try XCTUnwrap(partial.masks(files: { all[$0] }))
+        XCTAssertFalse(again.needsFitting)
+        XCTAssertTrue(again.unmatted.isEmpty, "the sky's matte kept")
+        let (done, _) = try XCTUnwrap(partial.baking(again.baking(reference: decoded, half: half, matte: Self.stand)))
+        XCTAssertTrue(done.isBaked)
+        XCTAssertNil(done.baking(again.baking(reference: decoded, half: half, matte: Self.stand)), "nothing new: not saved again")
+    }
+
+    /// A scene region's held map (the people taken out) is keyed on the person mask taken out:
+    /// a new matted Person makes it again.
+    func testASceneRegionsHeldMapFollowsTheMattedPerson() throws {
+        let (_, decoded, baked) = try fixture()
+        let guide = EditRenderer.maskGuide(decoded), e = guide.extent
+        let maps = HeldMaps(rect: e)
+        func sky(_ masks: EditMasks) -> [Float] {
+            Self.floats(EditRenderer.$heldMaps.withValue(maps) { EditRenderer.MaskResolver(masks: masks, guide: guide).mask(.sky)! }, e)
+        }
+        _ = sky(baked)
+        var other = baked
+        let person = try XCTUnwrap(baked.mattedPerson)
+        other.mattedPerson = CIImage(color: .white).cropped(to: person.extent)
+        XCTAssertNotEqual(sky(other), Self.floats(EditRenderer.MaskResolver(masks: baked, guide: guide).mask(.sky)!, e))
+        XCTAssertEqual(sky(other), Self.floats(EditRenderer.MaskResolver(masks: other, guide: guide).mask(.sky)!, e))
     }
 
     /// A layer with steps on a matted mask (half size) held with a render's maps is the same as

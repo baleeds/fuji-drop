@@ -148,6 +148,14 @@ public struct EditMasks: @unchecked Sendable {
     /// long edge (`baking`; docs/MASKS-PLAN.md M4b), at that size, 8-bit. A layer on one renders
     /// from it when it's there, else from its baked mask.
     public var matted: [SceneGroup: CIImage] = [:]
+    /// The Subject matted by learned matting (`SubjectMatting`) over the reference decode at half
+    /// the long edge (`baking`; docs/MASKS-PLAN.md M4b2), at that size, 8-bit. The Subject and
+    /// Background render from it when it's there, else from the Subject's mask.
+    public var mattedSubject: CIImage? = nil
+    /// The people where they're the Subject as its matte, elsewhere as their mask (`baking`;
+    /// M4b2), at the matted size, 8-bit. The Person layer, and the people taken out of the scene,
+    /// render from it when it's there.
+    public var mattedPerson: CIImage? = nil
     /// How long each step took, for the editor's log ("decoded 0.21 s, people 0.40 s, …").
     public var timings = ""
 

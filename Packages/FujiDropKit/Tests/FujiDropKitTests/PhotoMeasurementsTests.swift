@@ -183,7 +183,7 @@ final class PhotoMeasurementsTests: XCTestCase {
         // Baked as they're given (M4), the saved masks otherwise.
         var given = try reading.masks
         XCTAssertFalse(given.needsBaking)
-        (given.baked, given.matted) = ([:], [:])
+        (given.baked, given.matted, given.mattedSubject, given.mattedPerson) = ([:], [:], nil, nil)
         XCTAssertEqual(try XCTUnwrap(given.snapshot(of: source)), expected)
         // Priming then doesn't run the people or scene models (only the masks need them).
         reading.prime([.people, .scene])

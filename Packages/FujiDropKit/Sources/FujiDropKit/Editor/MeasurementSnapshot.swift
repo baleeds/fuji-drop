@@ -132,7 +132,8 @@ extension EditMasks {
         public var referenceVersion: Int
         /// Every mask, by kind: "person", "skin", "subject", "scene.<SceneGroup>" (the model's
         /// grid), "baked.scene.<SceneGroup>" (`EditMasks.baked`), "matted.scene.<SceneGroup>"
-        /// (`EditMasks.matted`), "face.<FaceParts.Part>".
+        /// (`EditMasks.matted`), "matted.subject" (`EditMasks.mattedSubject`), "matted.person"
+        /// (`EditMasks.mattedPerson`), "face.<FaceParts.Part>".
         /// `PhotoMeasurements` keeps these as files instead.
         public var planes: [String: MaskPlane] = [:]
         public var people: People?
@@ -258,11 +259,13 @@ extension EditMasks {
         }
         if let people {
             guard add(S.person, people.person), add(S.skin, people.skin) else { return nil }
+            if let mattedPerson { guard add(S.matted(S.person), mattedPerson) else { return nil } }
             out.people = .init(personCoverage: people.personCoverage, skinCoverage: people.skinCoverage,
                                personMidtone: people.personTones.midtone)
         }
         if let subject {
             guard add(S.subject, subject.subject) else { return nil }
+            if let mattedSubject { guard add(S.matted(S.subject), mattedSubject) else { return nil } }
             out.subject = .init(coverage: subject.coverage, subjectMidtone: subject.subjectTones.midtone,
                                 backgroundMidtone: subject.backgroundTones.midtone)
         }
@@ -325,11 +328,13 @@ extension EditMasks {
             })
         }
         baked = made(S.bakedPrefix)
+        if people != nil { mattedPerson = planes[S.matted(S.person)]?.image }
         matted = made(S.mattedPrefix)
         if let s = snapshot.subject {
             guard let plane = planes[S.subject] else { return nil }
             subject = SubjectMask(subject: plane.image, coverage: s.coverage, subjectTones: RegionTones(midtone: s.subjectMidtone),
                                   backgroundTones: RegionTones(midtone: s.backgroundMidtone))
+            mattedSubject = planes[S.matted(S.subject)]?.image
         }
         classes = snapshot.sceneClasses
         if let a = snapshot.asShot, a.count == 2 { asShot = (a[0], a[1]) }
