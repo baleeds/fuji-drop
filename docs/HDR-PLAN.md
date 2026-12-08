@@ -11,6 +11,41 @@ iPhone, Xcode and a desktop editor. Read `docs/HANDOFF.md` first for how the app
 **Nov 29, 2026: the merge's weighting (step 3's reference-anchored weights) was replaced by
 `FrameMerger`, which also averages for noise; see [STACK-PLAN.md](STACK-PLAN.md).**
 
+**Dec 7, 2026: merge storage and brightness changed.** Measured on the Mac with
+`MergeOutputProbeTests` (`FUJIDROP_SAMPLES=1`, groups in `samples/bracket/`: two X-T1 bursts,
+DSCF3827–3829 at ISO 2500 and DSCF3733–3735 at ISO 200, and an X-E1 AE BKT ±1 bracket,
+DSCF0546–0548, manual lens):
+
+- **Merges are stored as 16-bit integers with lossless JPEG**, 65535 = 2^headroom × the
+  reference's saturation, headroom = the merge's peak rounded up to whole stops
+  (`MergedImage.stored`; half floats only past 4 stops). 41–54 MB instead of 102 MB. Rendered
+  with `CIRAWFilter` against the half-float DNG: 0.03–0.06 of 255 levels apart on average, at
+  most 1.3 levels at the 99.9th percentile pushed +3 EV, at 1 stop of headroom. With 0 stops
+  the ±1 bracket clipped 0.8 % of samples and a burst 0.1 %; the bracket's peak was 0.99 stops
+  above the reference's clip.
+- **Core Image's default `shadowBias` (5) subtracts more from data stored lower**, so integer
+  files rendered darker in the shadows with it on (the editor sets 0). Not checked in Photos.
+- **BaselineExposure is the RAF's own** (`CIRAWFilter.baselineExposure`, read without
+  decoding), plus the RAF's DR stops, plus the merge's headroom; the camera JPEG is matched only
+  when Core Image can't read the RAF. Two measured alternatives were dropped: matching the
+  merge's own pixels to the RAF made the bracket 0.6 EV too bright (its recovered sky, clipped
+  in the RAF, reads darker), and decoding the RAF to match against (even a 256 px draft) keeps
+  ~370 MB.
+- **JPEGs are the editor's unedited render of the DNG** (`RAWRenderer.renderImage`, as RAF
+  saves), not `LinearRenderer`. Against the reference RAF rendered the same way, on 24 × 16
+  block averages: −0.19 to +0.03 EV, ΔE2000 1.1–2.7 mean (the old JPEGs were 0.6–2.2 EV
+  darker). Single-frame DNG saves (`DNGConverter`) render theirs the same way.
+- **A merge writes only a 1920 px JPEG** (its preview in the viewer); saving a merged frame
+  renders the full-size JPEG from the DNG, as a RAF save does. Writing the full-size JPEG
+  inside the merge took the glacier merge's peak footprint from 1.07 GB (`main`) to 1.9 GB on
+  the Mac; with the preview only it's 1.24 GB, the write step 0.32 s (`main` 0.45 s).
+  `MergeCache.version` 5.
+- **The unedited render doesn't use a bracket's extra stop**: the X-E1 bracket's JPEG has
+  12.3 % of pixels white (all channels ≥ 254), its single-frame DNG save 11.9 %.
+- **Noise** on flat mid-tone tiles: merge ÷ reference 0.43–0.50, where 1/√(frames of light)
+  predicts 0.62–0.72.
+- `Exposure` reads a missing or 0 FNumber (manual lenses) as 1, so those brackets are found.
+
 Steps 1–6 are implemented. Verified on the Mac with the owner's own files: brackets
 DSCF2729–2731 (handheld AE BKT ±1) and DSCF2527–2529 (AE BKT with auto ISO, people walking)
 merge aligned and ghost-free at 100 % in about 8 s; a single DNG save (DSCF3218) takes 3.0 s
