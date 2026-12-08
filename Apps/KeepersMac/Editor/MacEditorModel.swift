@@ -272,6 +272,9 @@ final class MacEditorModel: ObservableObject {
     }
     /// The item the Masks tool is adjusting: the selected one, else the first.
     var selectedItem: MaskItem? { settings.maskItem(selected: selectedMask) }
+    /// The selection of the selected mask whose Edge sliders show (docs/MASKS-PLAN.md M5); nil
+    /// or one it doesn't have: its first.
+    @Published var selectedSelection: UUID?
     @Published var showMask = false {
         didSet { if showMask != oldValue { overlayChanged() } }
     }
@@ -975,6 +978,29 @@ final class MacEditorModel: ObservableObject {
     func deleteMask(_ item: MaskItem) {
         settings.removeMaskItem(item)
         selectedMask = nil
+    }
+
+    /// The selected mask's selection the Edge sliders follow: `selectedSelection` when the mask
+    /// has it, else its first.
+    func edgeSelection(of item: MaskItem) -> MaskSelection {
+        item.main.selections.first { $0.id == selectedSelection } ?? item.main.selections[0]
+    }
+
+    /// Adds a selection on the region's mask to the item (added or subtracted), and selects it.
+    func addSelection(_ region: MaskRegion, mode: MaskSelection.Mode, to item: MaskItem) {
+        if let id = settings.addSelection(region, mode: mode, toLayer: item.id) { selectedSelection = id }
+    }
+
+    func removeSelection(_ selection: MaskSelection, from item: MaskItem) {
+        settings.removeSelection(id: selection.id, fromLayer: item.id)
+    }
+
+    func setSelectionMode(_ mode: MaskSelection.Mode, of selection: MaskSelection, in item: MaskItem) {
+        settings.setSelectionMode(mode, id: selection.id, inLayer: item.id)
+    }
+
+    func invertSelection(_ selection: MaskSelection, in item: MaskItem) {
+        settings.toggleSelectionInverted(id: selection.id, inLayer: item.id)
     }
 
     // MARK: Preview size and zoom

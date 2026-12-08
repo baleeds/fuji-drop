@@ -1,39 +1,63 @@
 import CoreImage
 import Foundation
 
-/// One mask in an edit (docs/MASKS-PLAN.md M3): the photo's auto mask it's made from, a name,
-/// whether it's inverted, and the adjustments inside it. An edit's layers render in order, each
-/// seeing the ones before it.
+/// One mask in an edit (docs/MASKS-PLAN.md M3, M5): its selections combined in order, a name,
+/// and the adjustments inside it. An edit's layers render in order, each seeing the ones before it.
+///
+/// The first selection is the mask's own: its region gives the layer its behaviour (sliders, Show
+/// Mask colour, tones), and it's stored as layers were before M5 (`mask`, `inverted`, `steps`), so
+/// a layer with one selection reads and saves as it did. Later selections are added to it,
+/// subtracted from it or intersected with it (`MaskSelection.Mode`).
 ///
 /// People is two layers kept side by side, the person and their skin (`MaskRegion.person`, then
 /// `.skin`), shown as one item with Face Enhance. Background is the Subject inverted.
 public struct MaskLayer: Codable, Equatable, Sendable, Identifiable {
-    public var id: UUID
-    /// The auto mask, and which of its versions (usually the current one).
-    public var mask: AutoMaskRef
+    public var id: UUID {
+        didSet { selections[0].id = id }
+    }
+    /// Never empty. The first is the mask's own (its id the layer's, its mode ignored).
+    public internal(set) var selections: [MaskSelection]
     /// The user's name for it; nil shows the mask's own (`title`).
     public var name: String?
-    public var inverted: Bool
     public var adjustments: EditSettings.MaskAdjustments
-    /// What's done to the mask before its adjustments (docs/MASKS-PLAN.md M4b): Choke and Feather.
-    public var steps = MaskSteps()
+
+    /// The first selection's auto mask, and which of its versions (usually the current one).
+    public var mask: AutoMaskRef {
+        get { selections[0].mask }
+        set { selections[0].mask = newValue }
+    }
+    /// Whether the first selection is inverted.
+    public var inverted: Bool {
+        get { selections[0].inverted }
+        set { selections[0].inverted = newValue }
+    }
+    /// What's done to the first selection before its adjustments (docs/MASKS-PLAN.md M4b): Choke
+    /// and Feather.
+    public var steps: MaskSteps {
+        get { selections[0].steps }
+        set { selections[0].steps = newValue }
+    }
 
     public init(id: UUID = UUID(), mask: AutoMaskRef, name: String? = nil, inverted: Bool = false,
                 adjustments: EditSettings.MaskAdjustments = .init()) {
-        (self.id, self.mask, self.name, self.inverted, self.adjustments) = (id, mask, name, inverted, adjustments)
+        self.id = id
+        selections = [MaskSelection(id: id, mask: mask, inverted: inverted)]
+        (self.name, self.adjustments) = (name, adjustments)
     }
 
-    private enum CodingKeys: String, CodingKey { case id, mask, name, inverted, adjustments, steps }
+    private enum CodingKeys: String, CodingKey { case id, mask, name, inverted, adjustments, steps, selections }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
-        mask = try c.decode(AutoMaskRef.self, forKey: .mask)
-        name = try c.decodeIfPresent(String.self, forKey: .name)
-        inverted = try c.decode(Bool.self, forKey: .inverted)
-        adjustments = try c.decode(EditSettings.MaskAdjustments.self, forKey: .adjustments)
+        var first = MaskSelection(id: id, mask: try c.decode(AutoMaskRef.self, forKey: .mask),
+                                  inverted: try c.decode(Bool.self, forKey: .inverted))
         // Layers from before version 18 have none.
-        steps = try c.decodeIfPresent(MaskSteps.self, forKey: .steps) ?? MaskSteps()
+        first.steps = try c.decodeIfPresent(MaskSteps.self, forKey: .steps) ?? MaskSteps()
+        // Layers from before version 20 have only the first.
+        selections = [first] + (try c.decodeIfPresent([MaskSelection].self, forKey: .selections) ?? [])
+        name = try c.decodeIfPresent(String.self, forKey: .name)
+        adjustments = try c.decode(EditSettings.MaskAdjustments.self, forKey: .adjustments)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -45,6 +69,7 @@ public struct MaskLayer: Codable, Equatable, Sendable, Identifiable {
         try c.encode(adjustments, forKey: .adjustments)
         // Left out when there are none, so the layer reads as before.
         if !steps.isIdentity { try c.encode(steps, forKey: .steps) }
+        if selections.count > 1 { try c.encode(Array(selections.dropFirst()), forKey: .selections) }
     }
 
     /// A new layer on the region's mask: Background is the Subject inverted. Its id is the
@@ -62,7 +87,99 @@ public struct MaskLayer: Codable, Equatable, Sendable, Identifiable {
     }
 
     /// The region whose behaviour it takes (its sliders, Show Mask colour, tones, Exposure
-    /// range): its mask's, except the Subject inverted, which is the Background.
+    /// range): its first selection's.
+    public var region: MaskRegion { selections[0].region }
+
+    /// Whether its first selection is inverted on top of what its region measures.
+    public var invertsMask: Bool { selections[0].invertsMask }
+
+    /// Whether it combines more than one selection.
+    public var isCombined: Bool { selections.count > 1 }
+
+    /// Its name, else its region's (an inverted mask other than the Subject says so).
+    public var title: String {
+        if let name, !name.isEmpty { return name }
+        return selections[0].title
+    }
+
+    /// Whether it changes the picture.
+    public var isActive: Bool { !adjustments.isIdentity }
+
+    /// The index of its selection with `id`.
+    public func selectionIndex(id: UUID) -> Int? { selections.firstIndex { $0.id == id } }
+
+    /// Adds a selection on the region's auto mask after the rest. Returns its id.
+    @discardableResult
+    public mutating func addSelection(_ region: MaskRegion, mode: MaskSelection.Mode) -> UUID {
+        var selection = MaskSelection(region)
+        selection.mode = mode
+        selections.append(selection)
+        return selection.id
+    }
+
+    /// Removes a selection; not the first (the mask's own).
+    public mutating func removeSelection(id: UUID) {
+        guard let i = selectionIndex(id: id), i > 0 else { return }
+        selections.remove(at: i)
+    }
+
+    /// The same layer on `id`, its added selections on new ids too (each keeps its own held map).
+    func copied(id: UUID) -> MaskLayer {
+        var copy = self
+        copy.id = id
+        for i in copy.selections.indices.dropFirst() { copy.selections[i].id = UUID() }
+        return copy
+    }
+}
+
+/// One selection in a mask (docs/MASKS-PLAN.md M5): one of the photo's auto masks, inverted or
+/// not, with its own Choke and Feather, and how it joins the selections before it.
+public struct MaskSelection: Codable, Equatable, Sendable, Identifiable {
+    /// How it joins the mask so far: the larger of the two, the mask less it, or the two
+    /// multiplied (only where both are).
+    public enum Mode: String, Codable, Sendable, CaseIterable {
+        case add, subtract, intersect
+    }
+
+    public var id: UUID
+    /// The auto mask, and which of its versions (usually the current one).
+    public var mask: AutoMaskRef
+    public var mode: Mode
+    public var inverted: Bool
+    /// Choke and Feather on it (docs/MASKS-PLAN.md M4b), before it's combined.
+    public var steps: MaskSteps
+
+    public init(id: UUID = UUID(), mask: AutoMaskRef, mode: Mode = .add, inverted: Bool = false, steps: MaskSteps = MaskSteps()) {
+        (self.id, self.mask, self.mode, self.inverted, self.steps) = (id, mask, mode, inverted, steps)
+    }
+
+    /// A selection on the region's mask (Background: the Subject inverted), on a new id.
+    public init(_ region: MaskRegion) {
+        self.init(mask: AutoMaskRef(region == .background ? .subject : region), inverted: region == .background)
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, mask, mode, inverted, steps }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        mask = try c.decode(AutoMaskRef.self, forKey: .mask)
+        mode = try c.decodeIfPresent(Mode.self, forKey: .mode) ?? .add
+        inverted = try c.decodeIfPresent(Bool.self, forKey: .inverted) ?? false
+        steps = try c.decodeIfPresent(MaskSteps.self, forKey: .steps) ?? MaskSteps()
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(mask, forKey: .mask)
+        if mode != .add { try c.encode(mode, forKey: .mode) }
+        if inverted { try c.encode(inverted, forKey: .inverted) }
+        if !steps.isIdentity { try c.encode(steps, forKey: .steps) }
+    }
+
+    /// The region whose mask it is: its auto mask's, except the Subject inverted, which is the
+    /// Background.
     public var region: MaskRegion {
         mask.kind == .subject && inverted ? .background : mask.kind
     }
@@ -71,14 +188,10 @@ public struct MaskLayer: Codable, Equatable, Sendable, Identifiable {
     /// the Subject, whose inverse the Background is (measured with its own tones).
     public var invertsMask: Bool { inverted && region != .background }
 
-    /// Its name, else its region's (an inverted mask other than the Subject says so).
+    /// Its region's name (an inverted mask other than the Subject says so).
     public var title: String {
-        if let name, !name.isEmpty { return name }
-        return invertsMask ? "\(region.title) (Inverted)" : region.title
+        invertsMask ? "\(region.title) (Inverted)" : region.title
     }
-
-    /// Whether it changes the picture.
-    public var isActive: Bool { !adjustments.isIdentity }
 }
 
 /// A layer's steps on its mask (docs/MASKS-PLAN.md M4b), in a fixed order: Choke, then Feather.
@@ -184,7 +297,9 @@ extension EditSettings {
     /// two differ. Empty when every layer is on the current versions.
     public var maskVersions: [String: Int] {
         var out: [String: Int] = [:]
-        for layer in layers { if let v = layer.mask.version, out[layer.mask.group] == nil { out[layer.mask.group] = v } }
+        for selection in layers.flatMap(\.selections) {
+            if let v = selection.mask.version, out[selection.mask.group] == nil { out[selection.mask.group] = v }
+        }
         return out
     }
 
@@ -192,8 +307,10 @@ extension EditSettings {
     /// before a Regenerate (undo), so it still means the masks it was made on.
     public func pinningMasks(_ versions: [String: Int]) -> EditSettings {
         var s = self
-        for i in s.layers.indices where s.layers[i].mask.version == nil {
-            s.layers[i].mask.version = versions[s.layers[i].mask.group]
+        for i in s.layers.indices {
+            for j in s.layers[i].selections.indices where s.layers[i].selections[j].mask.version == nil {
+                s.layers[i].selections[j].mask.version = versions[s.layers[i].selections[j].mask.group]
+            }
         }
         return s
     }
@@ -201,7 +318,11 @@ extension EditSettings {
     /// The layers on `groups` back on the current version (after Regenerate).
     public func unpinningMasks(_ groups: Set<String>) -> EditSettings {
         var s = self
-        for i in s.layers.indices where groups.contains(s.layers[i].mask.group) { s.layers[i].mask.version = nil }
+        for i in s.layers.indices {
+            for j in s.layers[i].selections.indices where groups.contains(s.layers[i].selections[j].mask.group) {
+                s.layers[i].selections[j].mask.version = nil
+            }
+        }
         return s
     }
 

@@ -769,6 +769,27 @@ over 8 levels (6 masks); hair strands and branches stay, a little softer
   Subject, Person, Sky and Windows selections. (Duplicate as variant already copies the whole
   recipe, masks included.)
 
+### M5 step 1 results (Dec 8)
+
+- **Built:** `MaskSelection` (Editor/MaskLayer.swift): an auto mask, its mode (add, subtract,
+  intersect), inverted, its own Choke and Feather. `MaskLayer.selections` (never empty); the first
+  is the mask's own, stored as layers were (`mask`, `inverted`, `steps`), the rest under
+  `selections`. Edit version 20 (`maskSelectionsVersion`; 19 went to the Background mask's Highlights on main), only for edits with a mask of several
+  selections; the rest save as before.
+- **Rendering:** `MaskResolver.mask(_ layer:)` combines the selections in order: add the larger
+  of the two, subtract `minus`, intersect multiplied. The combination is held (`HeldMaps`) on the
+  selections' own held maps, uninverted (the Background as the Subject), inversions and modes in
+  its tag, so a slider drag doesn't make it again.
+- **Mac:** under a mask's sliders, Selections: its own, then each added or subtracted one, each
+  invertible and removable; + adds or subtracts another auto mask found in the photo. Clicking a
+  selection puts its edge under the Edge sliders. Not on People. The type is still `MaskLayer` in
+  the code (the rename to the plan's words is to come).
+- **Phone:** unchanged; it renders masks of several selections, and its Edge sliders edit the
+  first.
+- Combined masks report no coverage (the Masks list shows none; the summary says "N selections").
+- Tests: `MaskSelectionsTests` (saving, versions, combining, holding); the kit's 594 tests pass.
+  Both apps build. Not yet tried in the running app.
+
 ### Smart select spike (Dec 8)
 
 `SmartSelectProbeTests` on DSCF0003, 0267, 0575, 0659, 0765, 1737, 2063 and 2828; contact sheet

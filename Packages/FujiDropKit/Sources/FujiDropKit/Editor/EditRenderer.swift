@@ -616,10 +616,55 @@ extension EditRenderer {
             }
         }
 
-        /// The one resolver (docs/MASKS-PLAN.md M3): a layer's mask, its steps done, inverted if
-        /// it says so. The editor, Show Mask and export all take a layer's mask from here.
+        /// The one resolver (docs/MASKS-PLAN.md M3, M5): a layer's mask, its selections combined
+        /// in order, each with its steps done and inverted if it says so. The editor, Show Mask and
+        /// export all take a layer's mask from here. A selection not found in this photo is left
+        /// out; without the first there's no mask. The combination is held like the selections
+        /// (`HeldMaps`), so it's made again only when one of them is.
         func mask(_ layer: MaskLayer) -> CIImage? {
-            mask(layer.region, steps: layer.steps, layer: layer.id).map { layer.invertsMask ? $0.applyingFilter("CIColorInvert").cropped(to: guide.extent) : $0 }
+            guard layer.isCombined else {
+                return mask(layer.region, steps: layer.steps, layer: layer.id).map { inverted($0, layer.invertsMask) }
+            }
+            // Held on the selections as their own maps are held (not inverted: that makes a new
+            // image every time), their inversions and modes in the tag.
+            let found = layer.selections.enumerated().compactMap { i, s in
+                uninverted(s, key: i == 0 ? layer.id : s.id).map { (s, $0) }
+            }
+            guard let first = found.first, first.0.id == layer.id else { return nil }
+            let tag = found.map { "\($0.0.mode.rawValue)\($0.0.inverted ? "~" : "")" }.joined(separator: " ")
+            return EditRenderer.held("selections \(layer.id)", from: found.map(\.1), tag: tag) {
+                found.dropFirst().reduce(inverted(first.1, first.0.inverted)) {
+                    combined($0, inverted($1.1, $1.0.inverted), $1.0.mode)
+                }
+            }
+        }
+
+        /// One selection's mask (held under `key`) before it's inverted, which the selection does
+        /// when `inverted`: its auto mask's with its steps done. The Background is the Subject so
+        /// laid, its Choke the other way (growing the Background shrinks the Subject), then
+        /// inverted, as `mask(_:steps:layer:)` makes it.
+        private func uninverted(_ selection: MaskSelection, key: UUID) -> CIImage? {
+            let s = selection.steps
+            let steps = selection.region == .background ? MaskSteps(choke: -s.choke, feather: s.feather) : s
+            return mask(selection.mask.kind, steps: steps, layer: key)
+        }
+
+        /// `mask` inverted when `invert`.
+        private func inverted(_ mask: CIImage, _ invert: Bool) -> CIImage {
+            invert ? mask.applyingFilter("CIColorInvert").cropped(to: guide.extent) : mask
+        }
+
+        /// `mask` joined by `other` as `mode` says: the larger of the two, `mask` less `other`, or
+        /// the two multiplied.
+        func combined(_ mask: CIImage, _ other: CIImage, _ mode: MaskSelection.Mode) -> CIImage {
+            switch mode {
+            case .add:
+                return mask.applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: other]).cropped(to: guide.extent)
+            case .subtract:
+                return minus(mask, other)
+            case .intersect:
+                return mask.applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: other]).cropped(to: guide.extent)
+            }
         }
 
         /// `mask` less `other` (as it is without one).

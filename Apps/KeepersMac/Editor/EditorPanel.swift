@@ -726,10 +726,13 @@ private struct MaskControls: View {
         if let selected {
             Group {
                 ForEach(selected.layers) { layer in MaskSliders(model: model, layer: layer) }
-                // The mask itself (People: the person's), after its adjustments.
-                SectionHeader("Edge")
-                EditSlider("Choke", value: $model.settings[steps: selected.id].choke, model: model)
-                EditSlider("Feather", value: $model.settings[steps: selected.id].feather, range: 0...1, model: model)
+                // The mask itself (People: the person's), after its adjustments: its selections,
+                // then the edge of the one picked among them.
+                if !selected.isPeople { MaskSelections(model: model, item: selected) }
+                let edge = model.edgeSelection(of: selected)
+                SectionHeader(selected.main.isCombined ? "Edge · \(edge.title)" : "Edge")
+                EditSlider("Choke", value: $model.settings[steps: selected.id, selection: edge.id].choke, model: model)
+                EditSlider("Feather", value: $model.settings[steps: selected.id, selection: edge.id].feather, range: 0...1, model: model)
                 if selected.isPeople, model.hasFaces || model.settings.usesFaces {
                     SectionHeader("Face")
                     ForEach(Self.face, id: \.0) { title, path in
@@ -804,6 +807,84 @@ private struct MaskControls: View {
         case .found(let masks):
             guard let item = model.selectedItem else { return "" }
             return masks.summary(of: item, named: true)
+        }
+    }
+}
+
+/// A mask's selections (docs/MASKS-PLAN.md M5): its own first, then each one added or
+/// subtracted, in order. + adds or subtracts another of the masks found in this photo; a row's
+/// buttons invert or remove it, and clicking it puts its edge under the Edge sliders.
+private struct MaskSelections: View {
+    @ObservedObject var model: MacEditorModel
+    let item: MaskItem
+
+    var body: some View {
+        let selections = item.main.selections
+        let edge = model.edgeSelection(of: item)
+        HStack {
+            SectionHeader("Selections")
+            Menu {
+                Section("Add") {
+                    ForEach(model.addableRegions, id: \.self) { region in
+                        Button(region.title, systemImage: region.systemImage) { model.addSelection(region, mode: .add, to: item) }
+                    }
+                }
+                Section("Subtract") {
+                    ForEach(model.addableRegions, id: \.self) { region in
+                        Button(region.title, systemImage: region.systemImage) { model.addSelection(region, mode: .subtract, to: item) }
+                    }
+                }
+            } label: {
+                Image(systemName: "plus")
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .padding(.top, 14)
+            .disabled(model.addableRegions.isEmpty || model.readOnly)
+            .help("Add to this mask, or subtract from it, another mask found in this photo")
+        }
+        VStack(spacing: 2) {
+            ForEach(Array(selections.enumerated()), id: \.element.id) { i, selection in
+                row(selection, first: i == 0, picked: selection.id == edge.id && selections.count > 1)
+            }
+        }
+        .disabled(model.readOnly)
+    }
+
+    private func row(_ selection: MaskSelection, first: Bool, picked: Bool) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: first ? "circle" : selection.mode == .subtract ? "minus.circle" : selection.mode == .add ? "plus.circle" : "circle.circle")
+                .frame(width: 16).foregroundStyle(.secondary)
+                .help(first ? "The mask's own" : selection.mode == .subtract ? "Subtracted" : selection.mode == .add ? "Added" : "Only where both are")
+            Image(systemName: selection.region.systemImage).frame(width: 18).foregroundStyle(.secondary)
+            Text(selection.title).lineLimit(1)
+            Spacer(minLength: 4)
+            Button { model.invertSelection(selection, in: item) } label: {
+                Image(systemName: "circle.lefthalf.filled").foregroundStyle(selection.inverted ? Color.accentColor : .secondary)
+            }
+            .buttonStyle(.borderless)
+            .help(selection.inverted ? "Inverted: click to use the area itself" : "Invert: use everything outside it")
+            Button { model.removeSelection(selection, from: item) } label: {
+                Image(systemName: "xmark").foregroundStyle(.secondary)
+            }
+            .buttonStyle(.borderless)
+            .opacity(first ? 0 : 1)
+            .disabled(first)
+            .help("Remove from this mask")
+        }
+        .padding(.horizontal, 6).padding(.vertical, 3)
+        .background(picked ? Color.accentColor.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 5))
+        .contentShape(Rectangle())
+        .onTapGesture { model.selectedSelection = selection.id }
+        .contextMenu {
+            if !first {
+                Button("Add") { model.setSelectionMode(.add, of: selection, in: item) }.disabled(selection.mode == .add)
+                Button("Subtract") { model.setSelectionMode(.subtract, of: selection, in: item) }.disabled(selection.mode == .subtract)
+                Divider()
+            }
+            Button(selection.inverted ? "Don't Invert" : "Invert") { model.invertSelection(selection, in: item) }
+            if !first { Button("Remove") { model.removeSelection(selection, from: item) } }
         }
     }
 }

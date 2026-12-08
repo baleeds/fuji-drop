@@ -70,8 +70,13 @@ import Foundation
 /// - 19: Highlights on the Background mask (`MaskRegion.background`'s sliders): a sunlit
 ///   background behind people in shade. Only edits that use them are saved as 19, so older apps,
 ///   which would drop them, leave those alone.
+/// - 20: masks of several selections (`MaskLayer.selections`; docs/MASKS-PLAN.md M5): the first
+///   stored as before, the rest added, subtracted or intersected. Only edits with such a mask are
+///   saved as 20, so older apps, which would render only the first, leave those alone.
 public struct EditSettings: Codable, Equatable, Sendable {
-    public static let currentVersion = 19
+    public static let currentVersion = 20
+    /// The first version with masks of several selections; edits without them save as an earlier one.
+    static let maskSelectionsVersion = 20
     /// The first version with Highlights on the Background mask; edits without them save as an earlier one.
     static let backgroundHighlightsVersion = 19
     /// The first version with steps on a layer's mask; edits without them save as an earlier one.
@@ -309,8 +314,9 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// takes in people (the Subject, an inverted mask) needs them too: without, skin is the colour
     /// rule, which takes in pale clothes, and the save would differ from the preview.
     public var needsFaceParts: Bool {
-        usesFaces || activeLayers.contains {
-            $0.mask.kind == .skin || (bandDetail($0.adjustments).usesDetail && ($0.mask.kind == .subject || $0.inverted))
+        usesFaces || activeLayers.contains { layer in
+            let detail = bandDetail(layer.adjustments).usesDetail
+            return layer.selections.contains { $0.mask.kind == .skin || (detail && ($0.mask.kind == .subject || $0.inverted)) }
         }
     }
 
@@ -342,9 +348,11 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// The regions of the layers with adjustments, in render order.
     public var masksInUse: [MaskRegion] { activeLayers.map(\.region) }
     public var usesMasks: Bool { !activeLayers.isEmpty }
-    public var usesScene: Bool { activeLayers.contains { $0.mask.kind.sceneGroup != nil } }
-    public var usesSubject: Bool { activeLayers.contains { $0.mask.kind == .subject } }
-    public var usesPeople: Bool { activeLayers.contains { $0.mask.kind.isPeople } }
+    public var usesScene: Bool { activeSelections.contains { $0.mask.kind.sceneGroup != nil } }
+    public var usesSubject: Bool { activeSelections.contains { $0.mask.kind == .subject } }
+    public var usesPeople: Bool { activeSelections.contains { $0.mask.kind.isPeople } }
+    /// Every selection of the layers that change the picture.
+    var activeSelections: [MaskSelection] { activeLayers.flatMap(\.selections) }
     /// Whether a mask's tone is blended in stops (version 16; Highlights are only ever).
     var usesVersion16Masks: Bool { activeLayers.contains { blendsInStops($0) && $0.adjustments.usesTone } }
     /// Whether a layer's tone (Exposure, Contrast, Highlights) is blended in stops rather than
@@ -650,8 +658,9 @@ public struct EditSettings: Codable, Equatable, Sendable {
     var forStorage: EditSettings {
         var s = self
         // The newest feature it uses, else the oldest version this format is still read as.
-        let uses = [(Self.backgroundHighlightsVersion, activeLayers.contains { $0.region == .background && $0.adjustments.usesHighlights }),
-                    (Self.maskStepsVersion, activeLayers.contains { !$0.steps.isIdentity }), (Self.layersVersion, !layers.isEmpty), (Self.maskHighlightsVersion, usesVersion16Masks), (Self.colorToolsVersion, usesColorTools),
+        let uses = [(Self.maskSelectionsVersion, layers.contains(where: \.isCombined)),
+                    (Self.backgroundHighlightsVersion, activeLayers.contains { $0.region == .background && $0.adjustments.usesHighlights }),
+                    (Self.maskStepsVersion, activeSelections.contains { !$0.steps.isIdentity }), (Self.layersVersion, !layers.isEmpty), (Self.maskHighlightsVersion, usesVersion16Masks), (Self.colorToolsVersion, usesColorTools),
                     (Self.orientationVersion, rotation != 0 || mirrored)]
         s.version = uses.filter(\.1).map(\.0).max() ?? Self.edgeAwareClarityVersion
         return s

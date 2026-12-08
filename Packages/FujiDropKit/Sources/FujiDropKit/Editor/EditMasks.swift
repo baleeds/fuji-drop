@@ -206,14 +206,16 @@ public struct EditMasks: @unchecked Sendable {
         }
     }
 
-    /// A layer's tones: its region's (the Background's for the Subject inverted); an inverted mask
-    /// has none measured, so the default.
+    /// A layer's tones: its first selection's region's (the Background's for the Subject
+    /// inverted); an inverted mask has none measured, so the default.
     func tones(_ layer: MaskLayer) -> RegionTones {
         layer.invertsMask ? .empty : tones(layer.region)
     }
 
     /// Share of the picture a layer covers, if measured.
+    /// Nil for a mask of several selections: what they cover together isn't measured.
     public func coverage(_ layer: MaskLayer) -> Double? {
+        guard !layer.isCombined else { return nil }
         guard layer.invertsMask else { return coverage(layer.region) }
         return coverage(layer.mask.kind).map { 1 - $0 }
     }

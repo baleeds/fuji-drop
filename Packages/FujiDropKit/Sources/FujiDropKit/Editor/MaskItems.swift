@@ -56,6 +56,45 @@ extension EditSettings {
         set { if let i = layerIndex(id: id) { layers[i].steps = newValue } }
     }
 
+    /// The steps of selection `selection` of the layer with `layer` (none if there's no such
+    /// selection; set: ignored then): what a selection's edge sliders bind to.
+    public subscript(steps layer: UUID, selection selection: UUID) -> MaskSteps {
+        get {
+            guard let i = layerIndex(id: layer), let j = layers[i].selectionIndex(id: selection) else { return MaskSteps() }
+            return layers[i].selections[j].steps
+        }
+        set {
+            guard let i = layerIndex(id: layer), let j = layers[i].selectionIndex(id: selection) else { return }
+            layers[i].selections[j].steps = newValue
+        }
+    }
+
+    /// Adds a selection on the region's auto mask to the layer with `id`, joined by `mode`; not
+    /// to People (its person and skin go together) nor People's. Returns its id.
+    @discardableResult
+    public mutating func addSelection(_ region: MaskRegion, mode: MaskSelection.Mode, toLayer id: UUID) -> UUID? {
+        guard let i = layerIndex(id: id), !layers[i].mask.kind.isPeople, !region.isPeople || region == .person else { return nil }
+        return layers[i].addSelection(region, mode: mode)
+    }
+
+    /// Removes a selection from the layer with `id` (not its first, the mask's own).
+    public mutating func removeSelection(id selection: UUID, fromLayer id: UUID) {
+        if let i = layerIndex(id: id) { layers[i].removeSelection(id: selection) }
+    }
+
+    /// How a selection of the layer with `id` (not its first) joins the ones before it.
+    public mutating func setSelectionMode(_ mode: MaskSelection.Mode, id selection: UUID, inLayer id: UUID) {
+        guard let i = layerIndex(id: id), let j = layers[i].selectionIndex(id: selection), j > 0 else { return }
+        layers[i].selections[j].mode = mode
+    }
+
+    /// Inverts a selection of the layer with `id`, or back (its first: as `toggleInverted`).
+    public mutating func toggleSelectionInverted(id selection: UUID, inLayer id: UUID) {
+        guard let i = layerIndex(id: id), let j = layers[i].selectionIndex(id: selection) else { return }
+        if j == 0 { return toggleInverted(id: id) }
+        layers[i].selections[j].inverted.toggle()
+    }
+
     /// Inverts the layer with `id`, or back. Not People's: its person and skin go together, and
     /// skin warmth on everything but the skin isn't a People edit.
     public mutating func toggleInverted(id: UUID) {
@@ -98,8 +137,7 @@ extension EditSettings {
     @discardableResult
     public mutating func duplicateLayer(id: UUID) -> UUID? {
         guard let i = layerIndex(id: id), !layers[i].mask.kind.isPeople else { return nil }
-        var copy = layers[i]
-        copy.id = UUID()
+        let copy = layers[i].copied(id: UUID())
         layers.insert(copy, at: i + 1)
         return copy.id
     }
@@ -107,7 +145,9 @@ extension EditSettings {
     /// The item's adjustments back to none (People: and Face Enhance); the layers stay.
     public mutating func resetMaskItem(_ item: MaskItem) {
         for layer in item.layers {
-            if let i = layerIndex(id: layer.id) { (layers[i].adjustments, layers[i].steps) = (MaskAdjustments(), MaskSteps()) }
+            guard let i = layerIndex(id: layer.id) else { continue }
+            layers[i].adjustments = MaskAdjustments()
+            for j in layers[i].selections.indices { layers[i].selections[j].steps = MaskSteps() }
         }
         if item.isPeople { (faceSkin, faceEyes, faceTeeth, faceLips, faceHair) = (0, 0, 0, 0, 0) }
     }
@@ -139,6 +179,9 @@ extension EditMasks {
             return "Sky, greenery and other scene masks failed on this photo"
         }
         guard has(item) else { return "Not in this photo" }
+        if item.main.isCombined {
+            return (named ? "\(item.title): " : "") + "\(item.main.selections.count) selections"
+        }
         guard item.isPeople else { return (named ? "\(item.title): " : "") + "\(Self.percent(coverage(item.main))) of photo" }
         var parts: [String] = []
         if people != nil {
@@ -151,7 +194,8 @@ extension EditMasks {
 
     /// An item's share of the photo, as the Masks list shows it.
     public func coverageText(of item: MaskItem) -> String {
-        has(item) ? Self.percent(coverage(item.main)) : "—"
+        guard has(item) else { return "—" }
+        return coverage(item.main).map { Self.percent($0) } ?? ""
     }
 
     private static func percent(_ v: Double?) -> String {
