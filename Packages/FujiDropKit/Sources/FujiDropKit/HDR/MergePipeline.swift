@@ -9,6 +9,10 @@ public enum MergePipeline {
     /// is done. Six covers a burst of two three-frame brackets.
     public static let maxFrames = 6
 
+    /// The merge's JPEG is a preview this size, as a RAF's embedded one: the full-size JPEG is
+    /// rendered from the DNG when the merged frame is saved, as a RAF save's is.
+    public static let previewLongEdge: Double = 1920
+
     public enum MergeError: LocalizedError {
         case tooManyFrames(Int)
 
@@ -20,6 +24,7 @@ public enum MergePipeline {
 
     public struct Output: Sendable {
         public var dng: URL
+        /// A preview, `previewLongEdge` px, rendered from the DNG as an unedited RAF save is.
         public var jpeg: URL
         public var framesUsed: Int
         /// Light behind each pixel, in reference frames: √ of it is the noise reduction.
@@ -60,18 +65,19 @@ public enum MergePipeline {
         }
 
         progress("Merging")
-        let merged = try FrameMerger.merge(&frames, reference: reference) // empties `frames`
+        var merged = try FrameMerger.merge(&frames, reference: reference) // empties `frames`
         laps.lap("Merged \(merged.framesUsed) of \(raws.count) frames (reference \(raws[reference].lastPathComponent))")
 
         progress("Writing DNG and JPEG")
         let camera = previews.indices.contains(reference)
             ? previews[reference].flatMap { ImageLoading.thumbnail(at: $0, maxPixelSize: 512) } : nil
-        // Merged values are in units of `scale` × the reference's saturation, so the tone
-        // curve's shoulder rolls off the highlights the merge recovered.
-        let files = try LinearOutput.write(merged.image, unit: merged.scale, camera: camera,
-                                           fallbackBaseline: Double(log2(merged.scale)), metadataFrom: raws[reference],
-                                           name: name, into: directory, compression: .none)
-        laps.lap("Wrote JPEG and DNG (\(files.report))")
+        // 16-bit integers with room for the recovered highlights (`MergedImage.stored`).
+        let stored = merged.stored()
+        merged.image.samples = .half([]) // done with the floats
+        let files = try LinearOutput.write(stored.image, stops: Double(log2(stored.white)), camera: camera,
+                                           metadataFrom: raws[reference], name: name, into: directory,
+                                           jpegLongEdge: previewLongEdge, compression: stored.compression)
+        laps.lap("Wrote JPEG and DNG (\(stored.compression == .losslessJPEG ? "16-bit, \(merged.headroom) stop(s) headroom" : "half floats"), \(files.report))")
         return Output(dng: files.dng, jpeg: files.jpeg, framesUsed: merged.framesUsed, averageLight: merged.averageLight,
                       rangeStops: merged.rangeStops, report: merged.report + laps.lines)
     }

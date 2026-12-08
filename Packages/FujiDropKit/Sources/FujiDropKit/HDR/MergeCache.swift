@@ -10,7 +10,9 @@ public struct MergeCache: Sendable {
     /// like any other). 2: reference-anchored weights (no blending of moving subjects).
     /// 3: the JPEG's colour matched to the camera's JPEG (it read bluer).
     /// 4: one merge for noise and range (`FrameMerger`): every frame weighted by its light.
-    public static let version = 4
+    /// 5: 16-bit DNG, brightness from the RAF, and the JPEG a 1920 px preview rendered as RAF
+    /// saves are (the full-size one is rendered when saving).
+    public static let version = 5
 
     public struct Entry: Sendable, Equatable {
         public var dng: URL

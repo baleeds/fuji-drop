@@ -1,10 +1,9 @@
 import Foundation
 
-/// Converts one RAF to a linear DNG and a JPEG from the same decode (docs/HDR-PLAN.md, step 3,
-/// "Save RAW as DNG"): LibRaw's Markesteijn demosaic plus the false-colour cleanup, written as
-/// 16-bit integer LinearRaw with lossless JPEG compression, and a JPEG rendered with
-/// `LinearRenderer` instead of Apple's RAW filter. Blocking and heavy: run it on a background
-/// queue.
+/// Converts one RAF to a linear DNG (docs/HDR-PLAN.md, step 3, "Save RAW as DNG"): LibRaw's
+/// Markesteijn demosaic plus the false-colour cleanup, written as 16-bit integer LinearRaw with
+/// lossless JPEG compression, and a JPEG rendered from that DNG as an unedited RAF save is
+/// (`LinearOutput`). Blocking and heavy: run it on a background queue.
 public enum DNGConverter {
     public struct Output: Sendable {
         public var dng: URL
@@ -13,8 +12,9 @@ public enum DNGConverter {
     }
 
     /// - Parameters:
-    ///   - preview: the RAF's embedded camera JPEG (the cached preview). The JPEG and the DNG's
-    ///     BaselineExposure are matched to its brightness, which also covers DR200/DR400.
+    ///   - preview: the RAF's embedded camera JPEG (the cached preview). Its brightness sets the
+    ///     DNG's BaselineExposure only when Core Image can't read the RAF; otherwise that comes
+    ///     from the RAF's own and its DR mode (`LinearOutput`).
     ///   - name: file name without extension, e.g. `DSCF1234`.
     public static func convert(raw: URL, preview: URL?, name: String, into directory: URL) throws -> Output {
         var laps = Laps()
@@ -27,7 +27,7 @@ public enum DNGConverter {
         let image = LinearImage(width: frame.width, height: frame.height, samples: .integer(native),
                                 crop: (0, 0, frame.width, frame.height), wb: frame.wb, camXYZ: frame.camXYZ,
                                 make: frame.make, model: frame.model, properties: frame.properties)
-        let files = try LinearOutput.write(image, unit: 1 / 65535,
+        let files = try LinearOutput.write(image,
                                            camera: preview.flatMap { ImageLoading.thumbnail(at: $0, maxPixelSize: 512) },
                                            metadataFrom: raw, name: name, into: directory, compression: .losslessJPEG)
         laps.lap("Wrote JPEG and DNG (\(files.report))")

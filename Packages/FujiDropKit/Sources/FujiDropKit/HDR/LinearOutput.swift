@@ -2,67 +2,73 @@ import CoreGraphics
 import CoreImage
 import Foundation
 
-/// The last step shared by DNG saves and HDR merges: from linear camera RGB, render the JPEG
-/// (`LinearRenderer`, brightness and colour matched to the camera's own JPEG; the DNG keeps the
-/// as-shot white balance for editing), write the DNG with a
-/// preview scaled from that render and a BaselineExposure that makes Core Image (Photos) open
-/// it about as bright.
+/// The last step shared by DNG saves and merges: write the DNG with a BaselineExposure that
+/// opens it as bright as its RAF (the reference frame's, for a merge), in Core Image and so in
+/// the editor, then render its JPEG and preview the way an unedited RAF save is rendered
+/// (`RAWRenderer.renderImage`: the editor's start on the default stock). So a DNG save or a
+/// merge looks like the RAF saves around it (`MergeOutputProbeTests`, Dec 7, 2026: the
+/// `LinearRenderer` JPEGs these replaced were 0.6–2.2 EV darker).
 enum LinearOutput {
     struct Files {
         var dng: URL
         var jpeg: URL
-        /// The JPEG's exposure and the DNG's BaselineExposure, for the log.
+        /// The DNG's BaselineExposure and where it came from, for the log.
         var report: String
     }
 
     /// - Parameters:
-    ///   - unit: what 1.0 of a sample is in units of sensor saturation (`1 / 65535` for 16-bit
-    ///     integers; a merge's `scale` for its half floats).
-    ///   - camera: the camera's JPEG of the (reference) frame, any size; nil skips matching.
-    ///   - fallbackBaseline: BaselineExposure if it can't be measured.
-    ///   - metadataFrom: the RAF whose EXIF the JPEG carries.
-    static func write(_ image: LinearImage, unit: Float, camera: CGImage?, fallbackBaseline: Double = 0,
-                      metadataFrom raw: URL, name: String, into directory: URL,
+    ///   - stops: how far below the RAF's saturation the samples' saturation sits, in stops
+    ///     (a merge's storage headroom, `MergedImage.stored`); 0 for a single frame. Also the
+    ///     BaselineExposure when neither the RAF nor `camera` can be read.
+    ///   - camera: the camera's JPEG of the (reference) frame, any size: matched instead when
+    ///     Core Image can't read the RAF.
+    ///   - metadataFrom: the (reference) RAF: its BaselineExposure, DR mode and EXIF.
+    ///   - jpegLongEdge: the JPEG's long edge; nil for full size. Full size costs as much
+    ///     memory as an unedited RAF save (~550 MB on the Mac), which a merge can't add to its own.
+    static func write(_ image: LinearImage, stops: Double = 0, camera: CGImage?,
+                      metadataFrom raw: URL, name: String, into directory: URL, jpegLongEdge: Double? = nil,
                       compression: DNGWriter.Compression) throws -> Files {
-        let w = image.width, h = image.height
-        let gain = SIMD3(image.wb[0], image.wb[1], image.wb[2]) * unit
-        // White-balanced, 1.0 = saturation.
-        let load: (Int) -> SIMD3<Float>
-        switch image.samples {
-        case .half(let px): load = { i in SIMD3(Float(px[i * 3]), Float(px[i * 3 + 1]), Float(px[i * 3 + 2])) * gain }
-        case .integer(let px): load = { i in SIMD3(Float(px[i * 3]), Float(px[i * 3 + 1]), Float(px[i * 3 + 2])) * gain }
-        }
-
-        let look = camera.map {
-            LinearRenderer.matchLook(width: w, height: h, camXYZ: image.camXYZ, reference: $0, load: load)
-        } ?? (exposure: 0, balance: .one)
-        let ev = look.exposure
-        guard let full = LinearRenderer.render(width: w, height: h, camXYZ: image.camXYZ, exposure: ev,
-                                               balance: look.balance, load: load) else {
-            throw RAWRenderer.RenderError.cannotRender(name)
-        }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let c = image.crop
-        let shown = c == (0, 0, w, h) ? full : full.cropping(to: CGRect(x: c.x, y: c.y, width: c.width, height: c.height)) ?? full
-        let jpeg = directory.appendingPathComponent("\(name).JPG")
-        try RAWRenderer.writeJPEG(shown, metadataFrom: raw, to: jpeg)
+        // A smaller DNG to render the preview from: half size when it also makes the JPEG.
+        let small = downsample(image, factor: jpegLongEdge == nil ? 4 : 2)
+        let probe = directory.appendingPathComponent("\(name)-probe.dng")
+        defer { try? FileManager.default.removeItem(at: probe) }
 
-        var baseline = fallbackBaseline
-        if let camera {
-            let probe = directory.appendingPathComponent("\(name)-probe.dng")
-            defer { try? FileManager.default.removeItem(at: probe) }
-            try DNGWriter.write(downsample(image, factor: 4), to: probe, baselineExposure: 0, preview: nil)
-            if let filter = CIRAWFilter(imageURL: probe) {
+        // The same linear data as the RAF, so the RAF's own BaselineExposure, read without
+        // decoding it (a RAF decode, even a 256 px draft, keeps ~370 MB), plus the DR stops the
+        // editor adds to a RAF (`EditRenderer.Source.dynamicRangeStops`) and can't read from a DNG.
+        var baseline = stops, from = "fallback"
+        if let rafBaseline = CIRAWFilter(imageURL: raw)?.baselineExposure {
+            let dr = FujiMakerNote(raf: raw)?.dynamicRangeStops ?? 0
+            baseline = Double(rafBaseline) + dr + stops
+            from = String(format: "RAF %+.2f%@%@", rafBaseline, dr > 0 ? String(format: ", DR +%.0f", dr) : "",
+                          stops != 0 ? String(format: ", storage %+.0f", stops) : "")
+        } else if let camera {
+            // Its own file: the render below mustn't read Core Image's cache of this one.
+            let unmatched = directory.appendingPathComponent("\(name)-unmatched.dng")
+            defer { try? FileManager.default.removeItem(at: unmatched) }
+            try DNGWriter.write(small, to: unmatched, baselineExposure: 0, preview: nil)
+            if let filter = CIRAWFilter(imageURL: unmatched) {
                 baseline = Double(RAWRenderer.matchExposure(filter, to: camera, passes: 3, range: -4...8, draft: false))
+                from = "camera JPEG"
             }
         }
 
+        // The preview (and a small JPEG) rendered from the smaller DNG as the JPEG is: one
+        // editor render. A full-size JPEG is rendered from the DNG itself.
+        try DNGWriter.write(small, to: probe, baselineExposure: baseline, preview: nil)
+        var rendered: CGImage?, note = ""
+        do { rendered = try RAWRenderer.renderImage(from: probe, longEdge: jpegLongEdge) } catch {
+            note = "; preview render failed: \(error.localizedDescription)"
+        }
+        let preview = rendered.flatMap { Self.preview($0, maxSide: 1024) }
         let dng = directory.appendingPathComponent("\(name).DNG")
-        try DNGWriter.write(image, to: dng, baselineExposure: baseline, preview: preview(full, maxSide: 1024),
-                            compression: compression)
-        let b = look.balance
-        return Files(dng: dng, jpeg: jpeg, report: String(format: "JPEG %+.2f EV, balance %.2f/%.2f/%.2f, BaselineExposure %+.2f",
-                                                           ev, b.x, b.y, b.z, baseline))
+        try DNGWriter.write(image, to: dng, baselineExposure: baseline, preview: preview, compression: compression)
+        let jpeg = directory.appendingPathComponent("\(name).JPG")
+        // The probe's render when it's the JPEG's size, else from the DNG (at the asked size).
+        let shown = try (jpegLongEdge == nil ? nil : rendered) ?? RAWRenderer.renderImage(from: dng, longEdge: jpegLongEdge)
+        try RAWRenderer.writeJPEG(shown, metadataFrom: raw, to: jpeg)
+        return Files(dng: dng, jpeg: jpeg, report: String(format: "BaselineExposure %+.2f (%@)", baseline, from) + note)
     }
 
     /// Box-downsampled copy, rows in parallel.
