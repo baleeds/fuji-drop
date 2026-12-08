@@ -22,7 +22,7 @@ and bright areas (Edge blend) matted once per photo at half size, regions as bak
 Rendering). M4b1 built Dec 7: Sky and Windows matted at half size, Choke and Feather ("M4b1
 results", under Rendering). M4b2 built Dec 7: the Subject matted by MEMatte on the GPU, Person
 from Subject ("M4b2 results", under Rendering). M4bM built Dec 7: one gate for every model call
-("M4bM results", under Rendering). M5 started Dec 8: three tools, masks owned by the photo (things) or the variant (areas), layers that combine them, Mac first; smart
+("M4bM results", under Rendering). M5 started Dec 8: three tools, masks owned by the photo (made from it) or the variant (drawn), layers that combine them, Mac first; smart
 select spike ("M5: masks added by hand" and "Smart select spike", under Rendering).
 
 ## Why
@@ -740,10 +740,13 @@ over 8 levels (6 masks); hair strands and branches stay, a little softer
   adjustments and a name; its masks combined make the **layer's mask**. This replaces M3's mask
   layer (one auto mask per layer) and brings combinations (M4c) into M5. Lightroom uses the
   words the other way round (its "mask" is our layer's mask, its "component" our mask).
-- **Who owns a mask.** Masks of things belong to the **photo**: the auto masks (as now) and
-  selected masks, saved and matted once and shared by every variant. Masks of areas, gradients
-  and brushes, belong to the **variant** and are shared by its layers. A layer only refers to
-  masks, from either list.
+- **Who owns a mask: how it's made.** Masks **made from the photo** belong to the **photo**: the
+  auto masks (as now, Greenery, Water and the rest included) and selected masks, saved and
+  matted once and shared by every variant. Masks **drawn by hand**, gradients and brushes, belong
+  to the **variant** and are shared by its layers. A layer only refers to masks, from either list.
+- **Photo masks aren't painted on.** To grow or trim one, a layer adds or subtracts a brush
+  mask; so the fix is that variant's. A selected mask is refined with included and excluded
+  taps before it's saved.
 
 Proposed in chat (Dec 8), not yet agreed:
 
@@ -1108,7 +1111,7 @@ from the reference decode will move masked areas a little.
 | M3 | **Mask layers in `EditSettings`.** Edit-version bump and migration from per-region adjustments (R2). The one resolver. Editor UI lists masks as items. Regenerate per mask. | Old edits open with every adjustment on the matching layer; masked areas may shift once (R2). Editor and export compare pixel-equal at the same size. |
 | M4 | **Refinements and baked masks**: edges, luminance, colour, feather, choke; mask combinations; the resolver bakes, everything renders from baked masks. Split: M4a baked masks (done), M4b1 matted Sky and Windows and choke/feather, M4b2 learned matting for Subject and Person, M4bM model memory (one gate for every model call), M4b3 ranges ("M4b: refinements"), M4c combinations. | Export and a second device render from baked masks without the reference decode, pixel-equal to the editor at the same size. Refinements don't move with Exposure. Things and bright areas matted at half size, regions baked at 1500. **Performance 1 and 2:** no mask fitting in a drag frame or a preview render; the zoomed view does one upsample per mask. Drag frame and first zoomed render compared with P0. |
 | P1 | **Bounding boxes** (Rendering performance, 3): skip masks outside the zoomed area; crop each region's adjusted picture to its box plus reach. | Same pixels as without (test). Detail-in-a-small-mask render compared with P0. |
-| M5 | **Masks added by hand** (Mac first). A **selected thing** (a thing, M4b): tap, box or scribble on it; Vision's `GenerateIterativeSegmentationRequest` (iOS 27, macOS 27; model downloaded on first use) gives its mask, refined with more taps to include or exclude; learned matting gives its edge when the selection is done. It becomes **one of the photo's masks**, beside the auto ones: saved and matted once per photo, synced like them, listed with them, and any variant's layer refers to it as it does to Subject. Removing it takes it off the list; the mask itself is kept (layers that use it still render). A **drawn region** (a region): brush, linear and radial gradient, specific to its variant's layer (owner, Dec 7). Then brush refinement on any mask. | Hand-made masks sync and export as made. A selected thing is saved as its matted pixels (the taps alone can't remake it on a device without iOS 27, or after the model changes); a device without iOS 27 renders and uses it, but can't select a new one. |
+| M5 | **Masks added by hand** (Mac first). A **selected thing** (a thing, M4b): tap, box or scribble on it; Vision's `GenerateIterativeSegmentationRequest` (iOS 27, macOS 27; model downloaded on first use) gives its mask, refined with more taps to include or exclude; learned matting gives its edge when the selection is done. It becomes **one of the photo's masks**, beside the auto ones: saved and matted once per photo, synced like them, listed with them, and any variant's layer refers to it as it does to Subject. Removing it takes it off the list; the mask itself is kept (layers that use it still render). A **drawn region** (a region): brush, linear and radial gradient, belonging to the variant (owner, Dec 8; Dec 7 had it specific to one layer). No brush on a photo mask: a layer adds or subtracts a brush mask instead (owner, Dec 8). | Hand-made masks sync and export as made. A selected thing is saved as its matted pixels (the taps alone can't remake it on a device without iOS 27, or after the model changes); a device without iOS 27 renders and uses it, but can't select a new one. |
 | M6 | **Attributes used**: Auto reads stored attributes; decide on XMP export (R4); library filters later. | Auto on a measured photo runs without measuring. |
 | P2 | **2× baked copies** of small masks for zoom, if M4's numbers show the zoomed upsample still costs or 100 % edges look soft. | Measured against M4. |
 | P3 | **Packed masks**, then one kernel for every region's tone and colour, if profiling after P1 shows the per-region blends matter. | Measured against P1; same pixels. |
