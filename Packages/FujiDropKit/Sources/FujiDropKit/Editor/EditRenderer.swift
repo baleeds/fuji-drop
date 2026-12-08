@@ -335,7 +335,7 @@ extension EditRenderer {
         let whole = s.detail
         // A mask's own detail; an edit from version 12 or earlier keeps its masks' Clarity as it
         // made it (below), the rest goes through the bands like any edit's.
-        func own(_ layer: MaskLayer) -> EditSettings.MaskAdjustments { s.bandDetail(layer.adjustments) }
+        func own(_ layer: Mask) -> EditSettings.MaskAdjustments { s.bandDetail(layer.adjustments) }
         let detailed = layers == nil ? [] : s.activeLayers.filter { own($0).usesDetail }
         if whole.usesDetail || !detailed.isEmpty,
            let bands = DetailBands(picture, using: [whole] + detailed.map { own($0).addingDetail(whole) }, noiseLimit: noiseLimit) {
@@ -508,7 +508,7 @@ extension EditRenderer {
     }
 
     /// Each of `edit` (in the edit's order) adjusted by `adjust` inside its mask.
-    static func maskAdjust(_ image: CIImage, layers: MaskResolver, of edit: [MaskLayer],
+    static func maskAdjust(_ image: CIImage, layers: MaskResolver, of edit: [Mask],
                            adjust: (CIImage, EditSettings.MaskAdjustments) -> CIImage) -> CIImage {
         var out = image
         for layer in edit {
@@ -621,7 +621,7 @@ extension EditRenderer {
         /// export all take a layer's mask from here. A selection not found in this photo is left
         /// out; without the first there's no mask. The combination is held like the selections
         /// (`HeldMaps`), so it's made again only when one of them is.
-        func mask(_ layer: MaskLayer) -> CIImage? {
+        func mask(_ layer: Mask) -> CIImage? {
             guard layer.isCombined else {
                 return mask(layer.region, steps: layer.steps, layer: layer.id).map { inverted($0, layer.invertsMask) }
             }

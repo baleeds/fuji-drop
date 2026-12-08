@@ -1318,7 +1318,7 @@ private struct MaskControls: View {
 /// editors).
 private struct MaskSliders: View {
     @ObservedObject var model: EditorModel
-    let layer: MaskLayer
+    let layer: Mask
     private var region: MaskRegion { layer.region }
 
     var body: some View {

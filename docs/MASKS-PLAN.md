@@ -157,7 +157,7 @@ edit-version bump: 16 → 17 or later, whatever's current when this lands.
 
 ### M3 results (Dec 6)
 
-- **Layers.** `EditSettings.layers: [MaskLayer]` (`Editor/MaskLayer.swift`): id, the auto mask
+- **Layers.** `EditSettings.layers: [MaskLayer]` (`Editor/MaskLayer.swift`, now `Mask.swift`): id, the auto mask
   (`AutoMaskRef`: kind, version), an optional name, inverted, and the `MaskAdjustments` as
   before. They render in list order. Edit version 17; only edits with layers save as 17. The
   per-region fields are gone; `settings[region]` reads and writes the first layer that behaves
@@ -771,8 +771,8 @@ over 8 levels (6 masks); hair strands and branches stay, a little softer
 
 ### M5 step 1 results (Dec 8)
 
-- **Built:** `MaskSelection` (Editor/MaskLayer.swift): an auto mask, its mode (add, subtract,
-  intersect), inverted, its own Choke and Feather. `MaskLayer.selections` (never empty); the first
+- **Built:** `MaskSelection` (Editor/Mask.swift): an auto mask, its mode (add, subtract,
+  intersect), inverted, its own Choke and Feather. `Mask.selections` (never empty); the first
   is the mask's own, stored as layers were (`mask`, `inverted`, `steps`), the rest under
   `selections`. Edit version 20 (`maskSelectionsVersion`; 19 went to the Background mask's Highlights on main), only for edits with a mask of several
   selections; the rest save as before.
@@ -782,13 +782,19 @@ over 8 levels (6 masks); hair strands and branches stay, a little softer
   its tag, so a slider drag doesn't make it again.
 - **Mac:** under a mask's sliders, Selections: its own, then each added or subtracted one, each
   invertible and removable; + adds or subtracts another auto mask found in the photo. Clicking a
-  selection puts its edge under the Edge sliders. Not on People. The type is still `MaskLayer` in
-  the code (the rename to the plan's words is to come).
+  selection puts its edge under the Edge sliders. Not on People.
+- **Names:** `MaskLayer` renamed `Mask` (Editor/Mask.swift; tests `MaskTests`), and the Mac list's
+  header "Layers" now "Masks". The edit still keeps its masks in `EditSettings.layers` (the
+  stored key, and the methods' names: `addLayer`, `layerIndex`, …).
 - **Phone:** unchanged; it renders masks of several selections, and its Edge sliders edit the
   first.
 - Combined masks report no coverage (the Masks list shows none; the summary says "N selections").
 - Tests: `MaskSelectionsTests` (saving, versions, combining, holding); the kit's 594 tests pass.
   Both apps build. Not yet tried in the running app.
+- **On a photo** (DSCF0765, Show Mask through `MaskOverlay`, a probe since removed): Sky + Water
+  tinted the sky and the water. Subject − People left the dog's body, plus patches where the
+  Person mask doesn't reach (part of a shirt, a stretch of railing); the dog's head, where it
+  overlaps the girl's arms, went with the people.
 
 ### Smart select spike (Dec 8)
 

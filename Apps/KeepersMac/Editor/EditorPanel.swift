@@ -683,7 +683,7 @@ private struct MaskControls: View {
         let items = model.settings.maskItems
         let selected = model.selectedItem
         HStack {
-            Text("Layers").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Text("Masks").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             Spacer()
             Menu {
                 ForEach(model.addableRegions, id: \.self) { region in
@@ -893,7 +893,7 @@ private struct MaskSelections: View {
 /// editors).
 private struct MaskSliders: View {
     @ObservedObject var model: MacEditorModel
-    let layer: MaskLayer
+    let layer: Mask
     private var region: MaskRegion { layer.region }
 
     var body: some View {

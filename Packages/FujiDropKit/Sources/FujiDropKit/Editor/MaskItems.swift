@@ -5,11 +5,11 @@ import Foundation
 /// person layer, its skin layer and Face Enhance) as one.
 public struct MaskItem: Identifiable, Equatable, Sendable {
     /// The layer; People: the person, then the skin.
-    public fileprivate(set) var layers: [MaskLayer]
+    public fileprivate(set) var layers: [Mask]
 
     public var id: UUID { layers[0].id }
     /// The layer the item's name, Invert and Show Mask colour follow (People: the person).
-    public var main: MaskLayer { layers[0] }
+    public var main: Mask { layers[0] }
     public var isPeople: Bool { main.mask.kind.isPeople }
     public var title: String { main.title }
     public var systemImage: String { main.region.systemImage }
@@ -208,7 +208,7 @@ extension EditMasks {
 /// dimmed so what they cover stands out whatever its colour; straight over the picture before
 /// geometry. People adds each face's parts on top.
 public struct MaskOverlay: Equatable, Sendable {
-    public var layers: [MaskLayer]
+    public var layers: [Mask]
     public var faces: Bool
 
     public init(_ item: MaskItem) {

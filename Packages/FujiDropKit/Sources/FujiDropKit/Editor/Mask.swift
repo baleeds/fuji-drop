@@ -11,7 +11,7 @@ import Foundation
 ///
 /// People is two layers kept side by side, the person and their skin (`MaskRegion.person`, then
 /// `.skin`), shown as one item with Face Enhance. Background is the Subject inverted.
-public struct MaskLayer: Codable, Equatable, Sendable, Identifiable {
+public struct Mask: Codable, Equatable, Sendable, Identifiable {
     public var id: UUID {
         didSet { selections[0].id = id }
     }
@@ -124,7 +124,7 @@ public struct MaskLayer: Codable, Equatable, Sendable, Identifiable {
     }
 
     /// The same layer on `id`, its added selections on new ids too (each keeps its own held map).
-    func copied(id: UUID) -> MaskLayer {
+    func copied(id: UUID) -> Mask {
         var copy = self
         copy.id = id
         for i in copy.selections.indices.dropFirst() { copy.selections[i].id = UUID() }
@@ -327,9 +327,9 @@ extension EditSettings {
     }
 
     /// The layers that change the picture, in render order.
-    public var activeLayers: [MaskLayer] { layers.filter(\.isActive) }
+    public var activeLayers: [Mask] { layers.filter(\.isActive) }
 
-    /// The first layer taking the region's behaviour (`MaskLayer.region`), if any: not one that
+    /// The first layer taking the region's behaviour (`Mask.region`), if any: not one that
     /// inverts its mask (an inverted Sky adjusts everything but the sky).
     public func layerIndex(_ region: MaskRegion) -> Int? {
         layers.firstIndex { $0.region == region && !$0.invertsMask }
@@ -357,8 +357,8 @@ extension EditSettings {
 
     /// A new layer on the region, on a new id if its region's is taken (a layer turned into
     /// another region, inverted; another layer on the same mask).
-    func fresh(_ region: MaskRegion) -> MaskLayer {
-        var layer = MaskLayer(region)
+    func fresh(_ region: MaskRegion) -> Mask {
+        var layer = Mask(region)
         if layers.contains(where: { $0.id == layer.id }) { layer.id = UUID() }
         return layer
     }
@@ -376,12 +376,12 @@ extension EditSettings {
     /// Edits from version 16 and before: one layer per region in use, in `MaskRegion` order, on
     /// the current version of each auto mask; Background the Subject inverted; People's person and skin
     /// both when either is in use (docs/MASKS-PLAN.md, Migration).
-    static func migratedLayers(_ regions: [MaskRegion: MaskAdjustments]) -> [MaskLayer] {
+    static func migratedLayers(_ regions: [MaskRegion: MaskAdjustments]) -> [Mask] {
         let peopleInUse = [MaskRegion.person, .skin].contains { !(regions[$0]?.isIdentity ?? true) }
         return MaskRegion.allCases.compactMap { region in
             let a = regions[region] ?? MaskAdjustments()
             let inUse = region.isPeople ? peopleInUse : !a.isIdentity
-            return inUse ? MaskLayer(region, adjustments: a) : nil
+            return inUse ? Mask(region, adjustments: a) : nil
         }
     }
 }

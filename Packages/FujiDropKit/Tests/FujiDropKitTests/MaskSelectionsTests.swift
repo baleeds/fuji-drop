@@ -95,12 +95,12 @@ final class MaskSelectionsTests: XCTestCase {
         let (m, guide) = skyAndSubject()
         let resolver = EditRenderer.MaskResolver(masks: m, guide: guide)
         func sky(_ mode: MaskSelection.Mode, _ region: MaskRegion = .subject, invertFirst: Bool = false) throws -> [Float] {
-            var l = MaskLayer(.sky)
+            var l = Mask(.sky)
             l.inverted = invertFirst
             l.addSelection(region, mode: mode)
             return samples(try XCTUnwrap(resolver.mask(l)))
         }
-        XCTAssertEqual(samples(try XCTUnwrap(resolver.mask(MaskLayer(.sky)))), [0, 1, 1, 0])
+        XCTAssertEqual(samples(try XCTUnwrap(resolver.mask(Mask(.sky)))), [0, 1, 1, 0])
         XCTAssertEqual(try sky(.add), [1, 1, 1, 0], "Sky and the Subject")
         XCTAssertEqual(try sky(.subtract), [0, 0, 1, 0], "Sky less the Subject")
         XCTAssertEqual(try sky(.intersect), [0, 1, 0, 0], "only where both are")
@@ -113,7 +113,7 @@ final class MaskSelectionsTests: XCTestCase {
     func testCombinedMasksAreHeld() throws {
         let (m, guide) = skyAndSubject()
         let held = HeldMaps(rect: guide.extent)
-        var l = MaskLayer(.sky)
+        var l = Mask(.sky)
         let added = l.addSelection(.subject, mode: .add)
         l.selections[1].inverted = true
         func resolve() -> CIImage? {

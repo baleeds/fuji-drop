@@ -59,18 +59,18 @@ import Foundation
 ///   (`blendsInStops`). Edits from 15 and earlier keep blending in light (`linearMaskBlend`), so
 ///   they render as they did. Only edits that use a mask's Highlights, or Windows' or Sky's tone
 ///   blended in stops, are saved as 16.
-/// - 17: mask layers (`layers`, `MaskLayer`; docs/MASKS-PLAN.md M3): each mask an item on one of
+/// - 17: mask layers (`layers`, `Mask`; docs/MASKS-PLAN.md M3): each mask an item on one of
 ///   the photo's auto masks, invertible and named, in the order they render. An edit from 16 or
 ///   earlier opens with one layer per region it adjusts (`migratedLayers`); its masked areas may
 ///   shift once, as masks now come from the reference decode. Only edits with layers are saved as
 ///   17, so older apps, which would drop them, leave those alone.
-/// - 18: a layer's steps on its mask (`MaskLayer.steps`: Choke, Feather; docs/MASKS-PLAN.md M4b).
+/// - 18: a layer's steps on its mask (`Mask.steps`: Choke, Feather; docs/MASKS-PLAN.md M4b).
 ///   Only edits that use them are saved as 18, so older apps, which would drop them, leave those
 ///   alone.
 /// - 19: Highlights on the Background mask (`MaskRegion.background`'s sliders): a sunlit
 ///   background behind people in shade. Only edits that use them are saved as 19, so older apps,
 ///   which would drop them, leave those alone.
-/// - 20: masks of several selections (`MaskLayer.selections`; docs/MASKS-PLAN.md M5): the first
+/// - 20: masks of several selections (`Mask.selections`; docs/MASKS-PLAN.md M5): the first
 ///   stored as before, the rest added, subtracted or intersected. Only edits with such a mask are
 ///   saved as 20, so older apps, which would render only the first, leave those alone.
 public struct EditSettings: Codable, Equatable, Sendable {
@@ -322,7 +322,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
 
     /// The masks (docs/MASKS-PLAN.md M3), in the order they render. People is a person layer
     /// with its skin layer straight after (`addLayer`); scene masks leave the people out.
-    public var layers: [MaskLayer] = []
+    public var layers: [Mask] = []
     /// The stored edit had layers this app can't read (a newer app's mask kind), left out of
     /// `layers`: it opens read-only (`isFromNewerApp`), so they aren't lost. Not stored.
     public private(set) var hasUnreadableLayers = false
@@ -358,7 +358,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// Whether a layer's tone (Exposure, Contrast, Highlights) is blended in stops rather than
     /// in light (`FilmLight.maskedTone`): deep-exposure regions (`MaskRegion.deepExposure`)
     /// unless the edit is from version 15 or earlier; Highlights (new in 16) always.
-    func blendsInStops(_ layer: MaskLayer) -> Bool {
+    func blendsInStops(_ layer: Mask) -> Bool {
         layer.adjustments.usesHighlights || (layer.region.deepExposure && !linearMaskBlend)
     }
     /// Whether a mask uses Highlights (which needs the analysis's base layer).
@@ -556,8 +556,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// A layer, or nothing for one this app can't read (a newer app's mask kind): the edit still
     /// opens, as a newer app's, read-only (`hasUnreadableLayers`, `isFromNewerApp`).
     private struct DecodedLayer: Decodable {
-        let layer: MaskLayer?
-        init(from decoder: Decoder) throws { layer = try? MaskLayer(from: decoder) }
+        let layer: Mask?
+        init(from decoder: Decoder) throws { layer = try? Mask(from: decoder) }
     }
 
     public init(from decoder: Decoder) throws {
@@ -631,7 +631,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
     }
 
     /// An edit from version 16 or earlier: its regions' adjustments as layers (`migratedLayers`).
-    private static func decodeRegions(_ decoder: Decoder) throws -> [MaskLayer] {
+    private static func decodeRegions(_ decoder: Decoder) throws -> [Mask] {
         let c = try decoder.container(keyedBy: RemovedKeys.self)
         func value(_ key: RemovedKeys) throws -> Double { try c.decodeIfPresent(Double.self, forKey: key) ?? 0 }
         var regions: [MaskRegion: MaskAdjustments] = [:]

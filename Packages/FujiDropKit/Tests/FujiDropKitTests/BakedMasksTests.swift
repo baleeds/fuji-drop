@@ -405,7 +405,7 @@ final class BakedMasksTests: XCTestCase {
     /// the held map rather than adding one.
     func testStepsOnAMattedMaskHoldAlike() throws {
         let (source, decoded, baked) = try fixture(width: 3600, height: 2400)
-        var layer = MaskLayer(.sky)
+        var layer = Mask(.sky)
         layer.steps = MaskSteps(choke: 0.5, feather: 0.3)
         for picture in [decoded, try EditRenderer.decode(source, settings: EditSettings())] {
             let guide = EditRenderer.maskGuide(picture), e = guide.extent
@@ -420,7 +420,7 @@ final class BakedMasksTests: XCTestCase {
             _ = EditRenderer.$heldMaps.withValue(maps) { EditRenderer.MaskResolver(masks: baked, guide: guide).mask(more) }
             XCTAssertEqual(maps.held.count, count, "replaced, not added")
             // A second layer on the Sky keeps its own map.
-            var second = MaskLayer(id: UUID(), mask: AutoMaskRef(.sky))
+            var second = Mask(id: UUID(), mask: AutoMaskRef(.sky))
             second.steps.feather = 0.6
             _ = EditRenderer.$heldMaps.withValue(maps) { EditRenderer.MaskResolver(masks: baked, guide: guide).mask(second) }
             XCTAssertEqual(maps.held.count, count + 1, "one per layer")

@@ -4,7 +4,7 @@ import XCTest
 
 /// Mask layers in the edit (docs/MASKS-PLAN.md M3): old edits open with one layer per region,
 /// layers save and load, and a layer renders inside its mask, inverted when it says so.
-final class MaskLayerTests: XCTestCase {
+final class MaskTests: XCTestCase {
     /// A version-16 edit: Sky, Background and People, and a region at no change.
     private let old16 = Data(#"{"version":16,"sky":{"exposure":-0.5},"greenery":{},"background":{"saturation":0.2},"peopleExposure":0.3}"#.utf8)
 
@@ -108,14 +108,14 @@ final class MaskLayerTests: XCTestCase {
     }
 
     func testTitles() {
-        var sky = MaskLayer(.sky)
+        var sky = Mask(.sky)
         XCTAssertEqual(sky.title, "Sky")
         sky.inverted = true
         XCTAssertEqual(sky.title, "Sky (Inverted)")
-        XCTAssertEqual(MaskLayer(.background).title, "Background")
+        XCTAssertEqual(Mask(.background).title, "Background")
         sky.name = "Not the sky"
         XCTAssertEqual(sky.title, "Not the sky")
-        XCTAssertEqual(MaskLayer(.person).title, "People")
+        XCTAssertEqual(Mask(.person).title, "People")
     }
 
     func testItemsGroupPeopleInTheToolsOrder() {
@@ -153,8 +153,8 @@ final class MaskLayerTests: XCTestCase {
         var s = EditSettings.unedited(source)
         s[.background] = .init(exposure: -0.4, clarity: -0.3)
         s[.sky] = .init(exposure: -0.5, saturation: 0.2)
-        s.layers.append(MaskLayer(id: UUID(), mask: AutoMaskRef(.sky), adjustments: .init(warmth: 0.3)))
-        s.layers.append(MaskLayer(id: UUID(), mask: AutoMaskRef(.sky), inverted: true, adjustments: .init(texture: 0.3)))
+        s.layers.append(Mask(id: UUID(), mask: AutoMaskRef(.sky), adjustments: .init(warmth: 0.3)))
+        s.layers.append(Mask(id: UUID(), mask: AutoMaskRef(.sky), inverted: true, adjustments: .init(texture: 0.3)))
         s[.person].exposure = 0.3
         s.faceSkin = 0.4
 
@@ -208,7 +208,7 @@ final class MaskLayerTests: XCTestCase {
         let m = subjectMasks()
         let plain = EditRenderer.finish(picture, settings: EditSettings())
         var s = EditSettings()
-        s.layers = [MaskLayer(mask: AutoMaskRef(.subject), inverted: true, adjustments: .init(exposure: 1))]
+        s.layers = [Mask(mask: AutoMaskRef(.subject), inverted: true, adjustments: .init(exposure: 1))]
         let edited = EditRenderer.finish(picture, settings: s, masks: m)
         XCTAssertEqual(band(edited, from: 0, to: 0.2) / band(plain, from: 0, to: 0.2), 1, accuracy: 0.03, "the subject untouched")
         XCTAssertGreaterThan(band(edited, from: 0.4, to: 1) / band(plain, from: 0.4, to: 1), 1.3, "the rest brighter")
@@ -224,10 +224,10 @@ final class MaskLayerTests: XCTestCase {
     func testTwoLayersOnOneMask() throws {
         let m = subjectMasks()
         var two = EditSettings()
-        two.layers = [MaskLayer(.subject, adjustments: .init(exposure: 0.5)),
-                      MaskLayer(id: UUID(), mask: AutoMaskRef(.subject), adjustments: .init(exposure: 0.5))]
+        two.layers = [Mask(.subject, adjustments: .init(exposure: 0.5)),
+                      Mask(id: UUID(), mask: AutoMaskRef(.subject), adjustments: .init(exposure: 0.5))]
         var once = EditSettings()
-        once.layers = [MaskLayer(.subject, adjustments: .init(exposure: 1))]
+        once.layers = [Mask(.subject, adjustments: .init(exposure: 1))]
         let a = band(EditRenderer.finish(picture, settings: two, masks: m), from: 0, to: 0.2)
         let b = band(EditRenderer.finish(picture, settings: once, masks: m), from: 0, to: 0.2)
         XCTAssertEqual(a / b, 1, accuracy: 0.02, "half a stop twice is a stop")
@@ -281,7 +281,7 @@ final class MaskLayerTests: XCTestCase {
         let (m, guide) = wideSubject()
         let resolver = EditRenderer.MaskResolver(masks: m, guide: guide)
         func layer(_ steps: MaskSteps, background: Bool = false) throws -> [Float] {
-            var l = MaskLayer(background ? .background : .subject)
+            var l = Mask(background ? .background : .subject)
             l.steps = steps
             return row(try XCTUnwrap(resolver.mask(l)))
         }
@@ -312,7 +312,7 @@ final class MaskLayerTests: XCTestCase {
                           sceneError: nil)
         m.baked[.sky] = sky
         let guide = CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5)).cropped(to: CGRect(x: 0, y: 0, width: w, height: h))
-        var l = MaskLayer(.sky)
+        var l = Mask(.sky)
         l.steps.choke = 1
         let grown = try XCTUnwrap(EditRenderer.MaskResolver(masks: m, guide: guide).mask(l))
         let px = EditRenderer.rgbaFloats(grown, bounds: CGRect(x: 0, y: 0, width: w, height: h), colorSpace: nil)
