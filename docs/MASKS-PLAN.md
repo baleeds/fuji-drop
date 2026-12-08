@@ -592,7 +592,10 @@ over 8 levels (6 masks); hair strands and branches stay, a little softer
 
   On DSCF3478 one run of five rendered the measured masks and the masks read back from their files
   15 channel values apart by 1 level (of 6 million); the masks' planes were equal.
-- **Phone:** not yet timed (the editor's ⋯ menu, Time Refinements, now has the bake section).
+- **Phone (iPhone 16, Dec 7, owner; render.log), 9228767335** (6240 px portrait, the largest
+  sample): half-size decode 2080 × 3120 649 ms first, 390 ms warm; fitting 6 scene groups and
+  matting the Sky 86 ms first, 63 ms warm. Masks ready (reading, cold) 1670 ms. Owner: the
+  refinements look good.
 
 ## Rendering performance
 

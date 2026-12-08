@@ -49,11 +49,17 @@ struct EditorView: View {
             Text("Your changes haven't been saved to Photos.")
         }
         .sheet(isPresented: Binding(get: { model.timingReport != nil }, set: { if !$0 { model.timingReport = nil } })) {
-            ScrollView([.vertical, .horizontal]) {
-                Text(model.timingReport ?? "")
-                    .font(.system(size: 9, design: .monospaced))
-                    .textSelection(.enabled)
-                    .padding()
+            // A Done button: the scroll view, both ways, takes the swipe that would close it.
+            NavigationStack {
+                ScrollView([.vertical, .horizontal]) {
+                    Text(model.timingReport ?? "")
+                        .font(.system(size: 9, design: .monospaced))
+                        .textSelection(.enabled)
+                        .padding()
+                }
+                .navigationTitle("Timings")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { model.timingReport = nil } } }
             }
         }
         .confirmationDialog("Revert to the photo as saved?", isPresented: $confirmRevert, titleVisibility: .visible) {
