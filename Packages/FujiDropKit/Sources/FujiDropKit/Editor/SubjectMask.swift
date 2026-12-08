@@ -47,7 +47,7 @@ public struct SubjectMask: @unchecked Sendable {
         }
         let coverage = Double(sum) / Double(w * h)
         guard coverageRange.contains(coverage) else { return nil }
-        return SubjectMask(subject: EditRenderer.lumaImage(values, width: w, height: h), coverage: coverage,
+        return SubjectMask(subject: EditRenderer.maskImage(values, width: w, height: h), coverage: coverage,
                            subjectTones: RegionTones(lumas: subjectLumas, weights: []),
                            backgroundTones: RegionTones(lumas: backgroundLumas, weights: []))
     }

@@ -48,6 +48,20 @@ struct EditorView: View {
         } message: {
             Text("Your changes haven't been saved to Photos.")
         }
+        .sheet(isPresented: Binding(get: { model.timingReport != nil }, set: { if !$0 { model.timingReport = nil } })) {
+            // A Done button: the scroll view, both ways, takes the swipe that would close it.
+            NavigationStack {
+                ScrollView([.vertical, .horizontal]) {
+                    Text(model.timingReport ?? "")
+                        .font(.system(size: 9, design: .monospaced))
+                        .textSelection(.enabled)
+                        .padding()
+                }
+                .navigationTitle("Timings")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { model.timingReport = nil } } }
+            }
+        }
         .confirmationDialog("Revert to the photo as saved?", isPresented: $confirmRevert, titleVisibility: .visible) {
             Button("Revert to Original", role: .destructive) {
                 Task { if await model.revertInPhotos() { dismiss() } }
@@ -210,6 +224,15 @@ struct EditorView: View {
                     }
                     Divider()
                     Button("Report Black Frame", systemImage: "exclamationmark.bubble") { model.reportBlackFrame() }
+                    if case .library = model.target {
+                        Button(model.regeneratingMasks ? "Regenerating Masks…" : "Regenerate All Masks",
+                               systemImage: "arrow.triangle.2.circlepath") { model.regenerateMasks() }
+                            .disabled(!model.canRegenerateMasks)
+                    }
+                    Button(model.timingRenders ? "Timing Renders…" : "Time Renders", systemImage: "stopwatch") { model.timeRenders() }
+                        .disabled(model.timingRenders)
+                    Button("Time Refinements", systemImage: "stopwatch") { model.timeRenders(refinements: true) }
+                        .disabled(model.timingRenders)
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
@@ -1168,55 +1191,77 @@ private struct EffectsControls: View {
     }
 }
 
-/// Local adjustments inside a mask. A chip for each mask found in the photo: People (Vision's
-/// people, their skin, and Face Enhance on each face), the Subject and Background (Vision's
-/// foreground), and the scene model's Sky, Mountains, Greenery, Water, Buildings and Ground.
-/// Scene masks leave people out, so brightening a sky doesn't brighten the person in front of
-/// it. Each mask shows the sliders that suit it (`MaskRegion.sliders`).
+/// Local adjustments inside masks (docs/MASKS-PLAN.md M3): a chip for each of the edit's mask
+/// items, in the Masks tool's fixed order (`MaskRegion.toolOrder`; People: the person, their skin and Face Enhance; a mask
+/// inverted; one named), then + for a mask found in the photo. The selected item's ⋯ renames,
+/// inverts, duplicates, regenerates or deletes it. Scene masks leave people out, so brightening a
+/// sky doesn't brighten the person in front of it. Each mask shows the sliders that suit it
+/// (`MaskRegion.sliders`).
 private struct MaskControls: View {
     @ObservedObject var model: EditorModel
+    @State private var renaming: MaskItem?
+    @State private var newName = ""
 
     var body: some View {
-        let targets = model.availableTargets
-        if !targets.isEmpty {
-            ChipRow(scrolls: true) {
-                    ForEach(targets) { target in
-                        Button {
-                            model.selectMask(target)
-                        } label: {
-                            // A dot on masks that have adjustments.
-                            Label(target.rawValue, systemImage: target.systemImage)
-                                .editedDot(model.isAdjusted(target))
-                        }
-                        .chipStyle(selected: model.maskTarget == target)
-                    }
+        let items = model.settings.maskItems
+        let selected = model.selectedItem
+        ChipRow(scrolls: true) {
+            ForEach(items) { item in
+                Button {
+                    model.selectMask(item)
+                } label: {
+                    // A dot on masks that have adjustments.
+                    Label(item.title, systemImage: item.systemImage)
+                        .editedDot(model.settings.isAdjusted(item))
+                }
+                .chipStyle(selected: selected?.id == item.id)
             }
+            Menu {
+                ForEach(model.addableRegions, id: \.self) { region in
+                    Button(region.title, systemImage: region.systemImage) { model.addMask(region) }
+                }
+            } label: {
+                Label(items.isEmpty ? "Add Mask" : "Add", systemImage: "plus")
+            }
+            .chipStyle(selected: false)
+            .disabled(model.addableRegions.isEmpty || model.readOnly)
         }
         // What the selected mask covers, with Show Mask as a plain link beside it (a chip would
-        // read as another mask).
+        // read as another mask), and its ⋯.
         HStack(spacing: 8) {
-            if model.masks.isFinding { ProgressView().controlSize(.mini) }
+            if model.masks.isFinding || model.regeneratingMasks { ProgressView().controlSize(.mini) }
             Text(status).foregroundStyle(.secondary).lineLimit(2)
             Spacer(minLength: 4)
-            if targets.contains(model.maskTarget), model.isAvailable(model.maskTarget) {
+            if let selected, model.isAvailable(selected) {
                 Button(model.showMask ? "Hide Mask" : "Show Mask", systemImage: model.showMask ? "eye.slash" : "eye") {
                     model.showMask.toggle()
                 }
                 .buttonStyle(.borderless)
             }
+            if let selected, !model.readOnly { menu(selected) }
         }
         .font(.footnote)
         .padding(.horizontal, 10).padding(.vertical, 8)
         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
         .padding(.vertical, 4)
         .fadesWhileSliding()
-        if targets.contains(model.maskTarget) {
+        .alert("Rename Mask", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("Name", text: $newName)
+            Button("Rename") { if let item = renaming { model.renameMask(item, to: newName) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Leave it empty for the mask's own name.")
+        }
+        if let selected {
             Group {
-                ForEach(model.maskTarget.regions, id: \.self) { region in
-                    MaskSliders(model: model, region: region)
-                        .disabled(!(model.masks.masks?.has(region) ?? false))
+                ForEach(selected.layers) { layer in
+                    MaskSliders(model: model, layer: layer)
                 }
-                if model.maskTarget == .people, model.hasFaces || model.settings.usesFaces {
+                // The mask itself (People: the person's), after its adjustments.
+                SectionHeader("Edge")
+                EditSlider("Choke", value: $model.settings[steps: selected.id].choke, model: model)
+                EditSlider("Feather", value: $model.settings[steps: selected.id].feather, range: 0...1, model: model, display: Self.wholePercent)
+                if selected.isPeople, model.hasFaces || model.settings.usesFaces {
                     SectionHeader("Face")
                     EditSlider("Smooth Skin", value: $model.settings.faceSkin, range: 0...1, model: model, display: Self.wholePercent)
                     EditSlider("Eyes", value: $model.settings.faceEyes, range: 0...1, model: model, display: Self.wholePercent)
@@ -1225,49 +1270,56 @@ private struct MaskControls: View {
                     EditSlider("Hair", value: $model.settings.faceHair, range: 0...1, model: model, display: Self.wholePercent)
                 }
             }
+            .disabled(model.masks.masks.map { !$0.has(selected) } ?? true)
         }
     }
 
+    private func menu(_ item: MaskItem) -> some View {
+        Menu {
+            Button("Rename…", systemImage: "pencil") {
+                newName = item.main.name ?? ""
+                renaming = item
+            }
+            if !item.isPeople {
+                Button(item.main.inverted ? "Don't Invert" : "Invert", systemImage: "circle.lefthalf.filled") { model.invertMask(item) }
+                Button("Duplicate", systemImage: "plus.square.on.square") { model.duplicateMask(item) }
+            }
+            if case .library = model.target {
+                Button("Regenerate Mask", systemImage: "arrow.triangle.2.circlepath") { model.regenerateMasks(item) }
+                    .disabled(!model.canRegenerateMasks)
+            }
+            Divider()
+            Button("Delete", systemImage: "trash", role: .destructive) { model.deleteMask(item) }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+        }
+        .buttonStyle(.borderless)
+    }
+
     private var status: String {
-        let target = model.maskTarget
         switch model.masks {
         case .unknown, .finding: return "Finding masks…"
         case .failed: return "Couldn't find masks"
         case .found(let masks):
-            // Vision's masks still work when the scene model fails: say so, or its masks just vanish.
-            let available = model.availableTargets.contains(target)
-            let sceneOnly = target.regions.allSatisfy { $0.sceneGroup != nil }
-            if masks.sceneError != nil && sceneOnly {
-                return "Sky, greenery and other scene masks failed on this photo"
+            guard let item = model.selectedItem else {
+                return masks.addableRegions.isEmpty ? "No masks found in this photo" : "Add a mask found in this photo"
             }
-            guard available else { return "No masks found in this photo" }
-            guard model.isAvailable(target) else { return "Not in this photo" }
-            if target == .people {
-                var parts: [String] = []
-                if masks.people != nil {
-                    parts.append("\(percent(masks.coverage(.person))) of photo")
-                    parts.append("skin \(percent(masks.coverage(.skin)))")
-                }
-                if let n = masks.faces?.faces.count, n > 0 { parts.append("\(n) face\(n == 1 ? "" : "s")") }
-                return parts.joined(separator: " · ")
-            }
-            return "\(percent(masks.coverage(target.regions[0]))) of photo"
+            // Vision's masks still work when the scene model fails: the summary says so, or its
+            // masks just vanish.
+            return masks.summary(of: item)
         }
     }
 
     /// A 0…1 slider as 0…100.
     private static func wholePercent(_ v: Double) -> String { "\(Int((v * 100).rounded()))" }
-
-    private func percent(_ v: Double?) -> String {
-        let v = v ?? 0
-        return v < 0.01 ? "<1%" : "\(Int((v * 100).rounded()))%"
-    }
 }
 
-/// One region's sliders, in its sections (`MaskRegion.sliderSections`, shared by both editors).
+/// One layer's sliders, in its region's sections (`MaskRegion.sliderSections`, shared by both
+/// editors).
 private struct MaskSliders: View {
     @ObservedObject var model: EditorModel
-    let region: MaskRegion
+    let layer: MaskLayer
+    private var region: MaskRegion { layer.region }
 
     var body: some View {
         ForEach(region.sliderSections, id: \.title) { section in
@@ -1277,8 +1329,8 @@ private struct MaskSliders: View {
     }
 
     @ViewBuilder private func slider(_ kind: MaskSlider) -> some View {
-        let value = Binding(get: { model.settings[region][keyPath: kind.keyPath] },
-                            set: { model.settings[region][keyPath: kind.keyPath] = $0 })
+        let id = layer.id
+        let value = $model.settings[layer: id][dynamicMember: kind.keyPath]
         switch kind {
         case .exposure: EditSlider("Exposure", value: value, range: region.exposureRange, format: "%+.2f EV", model: model)
         case .highlights: EditSlider("Highlights", value: value, model: model)

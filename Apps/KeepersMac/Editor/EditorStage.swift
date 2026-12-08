@@ -97,6 +97,10 @@ struct EditorMenuItems: View {
             .disabled(!editable)
         Button("Reset to Original") { editor.resetAll() }
             .disabled(!editable)
+        Divider()
+        Button(editor.regeneratingMasks ? "Regenerating Masks…" : "Regenerate All Masks") { editor.regenerateMasks() }
+            .disabled(!editor.canRegenerateMasks)
+            .help("Find this photo's masks again, for every variant")
     }
 
     private var editable: Bool { editor.phase == .ready && !editor.readOnly }

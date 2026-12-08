@@ -18,6 +18,14 @@ import os
 enum RenderLog {
     static let maxBytes: UInt64 = 1_000_000
 
+    /// An export's memory (`MemoryMeter`; docs/MASKS-PLAN.md M3): which export, the edit's
+    /// layers in use, whether it uses masks.
+    static func exportMemory(_ what: String, settings: EditSettings?, _ reading: MemoryMeter.Reading) {
+        let layers = settings?.activeLayers.count ?? 0
+        let masks = settings?.needsMasks == true ? "masks" : "no masks"
+        write("export memory: \(what), \(layers) layers in use, \(masks): \(reading)")
+    }
+
     /// Appends `line`, stamped with the time and the memory the app has left. Any thread; the
     /// file work happens on the log's own queue, never the caller's.
     static func write(_ line: String) {

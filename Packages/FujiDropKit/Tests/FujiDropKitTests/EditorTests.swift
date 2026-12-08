@@ -52,7 +52,7 @@ final class EditSettingsTests: XCTestCase {
         XCTAssertEqual(s.straighten, 2)
         XCTAssertEqual(s.crop.width, 0.5)
         XCTAssertEqual(s.grain, 0.3)
-        XCTAssertEqual(s.sky.exposure, -0.5)
+        XCTAssertEqual(s[.sky].exposure, -0.5)
         XCTAssertEqual(s.noise?.luminance, 0.4)
         let saved = try XCTUnwrap(EditSettings.decode(try s.encoded()))
         XCTAssertFalse(saved.needsBaseExposure, "never saved")
@@ -362,32 +362,27 @@ final class EditRendererTests: XCTestCase {
         XCTAssertEqual(busy, start)
     }
 
-    /// Version 16: a mask's Highlights, and Windows' and Sky's tone blended in stops. Edits that
-    /// use neither save as before; edits from 15 and earlier keep blending in light.
+    /// Version 16: a mask's Highlights, and Windows' and Sky's tone blended in stops; edits from
+    /// 15 and earlier keep blending in light. (Since 17 any edit with masks saves as 17.)
     func testMaskHighlightsVersion() throws {
-        var s = EditSettings()
-        s.windows.exposure = -1
-        s.linearMaskBlend = true
-        XCTAssertLessThan(s.forStorage.version, 16, "Windows' tone blended in light, as before")
-        s.linearMaskBlend = false
-        XCTAssertEqual(s.forStorage.version, 16)
         var skin = EditSettings()
-        skin.skinHighlights = -0.5
-        XCTAssertEqual(skin.forStorage.version, 16)
+        skin[.skin].highlights = -0.5
         XCTAssertEqual(skin[.skin].highlights, -0.5)
         // A mask's Highlights read the analysis's base layer, whatever else the edit uses.
         XCTAssertTrue(EditAnalysis.isNeeded(for: skin))
         let back = try XCTUnwrap(EditSettings.decode(skin.encoded()))
-        XCTAssertEqual(back.skinHighlights, -0.5)
+        XCTAssertEqual(back[.skin].highlights, -0.5)
         XCTAssertFalse(back.linearMaskBlend)
         // An edit from 15 blends Windows and Sky in light; Highlights (new) are in stops anyway.
         var old = try XCTUnwrap(EditSettings.decode(Data(#"{"version":15,"windows":{"exposure":-1}}"#.utf8)))
         XCTAssertTrue(old.linearMaskBlend)
-        XCTAssertFalse(old.blendsInStops(.windows))
-        XCTAssertLessThan(old.forStorage.version, 16)
-        old.windows.highlights = -0.3
-        XCTAssertTrue(old.blendsInStops(.windows))
-        XCTAssertEqual(old.forStorage.version, 16)
+        let windows = try XCTUnwrap(old.layerIndex(.windows))
+        XCTAssertFalse(old.blendsInStops(old.layers[windows]))
+        XCTAssertFalse(old.usesVersion16Masks)
+        old[.windows].highlights = -0.3
+        XCTAssertTrue(old.blendsInStops(old.layers[windows]))
+        XCTAssertTrue(old.usesVersion16Masks)
+        XCTAssertEqual(old.forStorage.version, EditSettings.layersVersion)
     }
 
     /// A region's Highlights pull only its bright end: a grey well under the knee is untouched,
@@ -608,8 +603,8 @@ final class PeopleTests: XCTestCase {
 
     func testPeopleSettingsRoundTripAndNoPeopleIsHarmless() throws {
         var s = EditSettings()
-        s.peopleExposure = 0.5
-        s.skinHue = -0.3
+        s[.person].exposure = 0.5
+        s[.skin].hue = -0.3
         XCTAssertEqual(EditSettings.decode(try s.encoded()), s)
         XCTAssertTrue(s.usesPeople)
         // A grey DNG has no people: the People sliders change nothing.

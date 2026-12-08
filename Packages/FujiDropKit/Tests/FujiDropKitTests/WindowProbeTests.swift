@@ -19,17 +19,17 @@ final class WindowProbeTests: XCTestCase {
 
         let source = try EditRenderer.Source(url: url)
         let start = EditSettings.unedited(source)
-        let masks = try EditMasks.measure(source, baseExposure: start.baseExposure)
+        let masks = try EditMasks.measure(source)
         let result = try AutoAdjust.solve(source, settings: start).withRegions(masks)
         let auto = result.settings
         print("WINPROBE \(name): \(SceneClassifier.describe(masks.classes)) windows coverage \(masks.coverage(.windows) ?? -1)")
         for n in result.notes { print("WINPROBE note: \(n)") }
 
         var noWindows = auto, noBalance = auto, fullBalance = auto
-        noWindows.windows = start.windows
-        (noBalance.windows.temperature, noBalance.windows.tint) = (0, 0)
+        noWindows[.windows] = start[.windows]
+        (noBalance[.windows].temperature, noBalance[.windows].tint) = (0, 0)
         let share = AutoWindowBalanceTuning.share
-        (fullBalance.windows.temperature, fullBalance.windows.tint) = (auto.windows.temperature / share, auto.windows.tint / share)
+        (fullBalance[.windows].temperature, fullBalance[.windows].tint) = (auto[.windows].temperature / share, auto[.windows].tint / share)
         for (label, s) in [("unedited", start), ("auto-nowin", noWindows), ("auto-nobal", noBalance), ("auto", auto), ("auto-full", fullBalance)] {
             let decoded = try EditRenderer.decodeLinear(source, settings: s)
             let r = EditRenderer.finishWithGuide(decoded, settings: s, masks: masks)

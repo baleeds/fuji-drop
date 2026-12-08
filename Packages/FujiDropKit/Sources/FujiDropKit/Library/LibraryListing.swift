@@ -138,13 +138,14 @@ public struct LibraryListing: Sendable {
 /// Writing one library variant as an export file, on either device.
 public enum LibraryExportRender {
     /// Writes `variant` to `picture`: rendered from `original` as `preset` asks, or, without the
-    /// original, from its preview at the preview's size (without location).
-    public static func write(_ variant: Variant, original: URL?, preview: URL, to picture: URL,
+    /// original, from its preview at the preview's size (without location). `masks`: the
+    /// keeper's saved masks when the recipe uses them (`KeepersLibrary.masks(for:of:original:)`).
+    public static func write(_ variant: Variant, original: URL?, masks: EditMasks?, preview: URL, to picture: URL,
                              preset: ExportPreset) async throws {
         if let original {
             let settings = variant.isUnedited ? nil : variant.settings
             try await Background.raw { () -> Result<Void, Error> in
-                Result { try RecipeRender.write(original: original, settings: settings, to: picture, preset: preset) }
+                Result { try RecipeRender.write(original: original, settings: settings, masks: masks, to: picture, preset: preset) }
             }.get()
         } else {
             try await Background.decode { () -> Result<Void, Error> in

@@ -77,6 +77,7 @@ final class EditorModel: ObservableObject {
             guard settings != oldValue else { return }
             // The tool bar's dots are hidden mid-drag: worked out when it ends.
             if !dragging { updateAdjustedTools() }
+            if settings.maskVersions != loadedMaskVersions { reloadMasksForVersions() }
             pictureChanged()
             scheduleAutosave()
         }
@@ -114,11 +115,13 @@ final class EditorModel: ObservableObject {
     }
 
     @Published private(set) var masks = MasksState.unknown
-    /// Which mask the Masks tool is adjusting.
-    @Published var maskTarget = MaskTarget.people {
-        didSet { if maskTarget != oldValue, overlay != nil { overlayChanged() } }
+    /// The Masks tool's selected item (a layer's id; docs/MASKS-PLAN.md M3); nil: the first.
+    @Published var selectedMask: UUID? {
+        didSet { if selectedMask != oldValue, overlay != nil { overlayChanged() } }
     }
-    /// Tints what the selected mask will change (`MaskTarget.tint`), dimming the rest.
+    /// The item the Masks tool is adjusting: the selected one, else the first.
+    var selectedItem: MaskItem? { settings.maskItem(selected: selectedMask) }
+    /// Tints what the selected mask will change (`MaskOverlay`), dimming the rest.
     @Published var showMask = false {
         didSet {
             guard showMask != oldValue else { return }
@@ -126,13 +129,36 @@ final class EditorModel: ObservableObject {
         }
     }
     /// A mask chip tapped: selects it.
-    func selectMask(_ target: MaskTarget) {
-        if target != maskTarget { Haptics.selection() }
-        maskTarget = target
+    func selectMask(_ item: MaskItem) {
+        if item.id != selectedItem?.id { Haptics.selection() }
+        selectedMask = item.id
+    }
+
+    /// The Masks tool's +: a new layer on the region's mask (People: the one there is), selected.
+    func addMask(_ region: MaskRegion) {
+        Haptics.selection()
+        selectedMask = settings.addMaskItem(region)
+    }
+
+    func invertMask(_ item: MaskItem) { settings.toggleInverted(id: item.id) }
+
+    func duplicateMask(_ item: MaskItem) {
+        if let id = settings.duplicateLayer(id: item.id) { selectedMask = id }
+    }
+
+    func renameMask(_ item: MaskItem, to name: String) { settings.renameLayer(id: item.id, to: name) }
+
+    func deleteMask(_ item: MaskItem) {
+        Haptics.reset()
+        settings.removeMaskItem(item)
+        selectedMask = nil
     }
 
     /// The mask tint shown now, if any.
-    private var overlay: MaskTarget? { showMask && tool == .masks ? maskTarget : nil }
+    private var overlay: MaskOverlay? {
+        guard showMask, tool == .masks, let item = selectedItem else { return nil }
+        return MaskOverlay(item)
+    }
     /// Whether the picture carries a mask tint (the sharp zoomed area, which has none, hides).
     var showsMaskOverlay: Bool { overlay != nil }
 
@@ -332,7 +358,13 @@ final class EditorModel: ObservableObject {
                 }
             }
             opened = start
-            engine = PhotoEngine(source: source, baseExposure: start.baseExposure)
+            let engine = PhotoEngine(source: source, baseExposure: start.baseExposure)
+            // The keeper's saved masks (docs/MASKS-PLAN.md M2): never measured again here.
+            if case .library(let key, _) = target, let library = AppLibrary.shared.library,
+               await library.useSavedMasks(of: key, in: engine.reading, versions: start.maskVersions, saving: !readOnly) {
+                maskLog("Edit \(name): masks saved with the photo, used on open")
+            }
+            self.engine = engine
             fresh = start.cleared
             fresh.noise = source.tunedNoise
             wasEdited = hadEdit
@@ -371,6 +403,43 @@ final class EditorModel: ObservableObject {
         Haptics.success()
     }
 
+    /// Developer: the masks plan's baseline timings on this photo (`RenderTimings`,
+    /// docs/MASKS-PLAN.md, P0): a few minutes, best left untouched meanwhile. Each line goes to
+    /// `RenderLog` as it's measured ("render timings: …"); the report is shown when done.
+    func timeRenders(refinements: Bool = false) {
+        guard let engine, !timingRenders else { return }
+        let source = engine.source
+        timingRenders = true
+        // The screen stays on while it runs: a touch to wake the phone would be timed with it.
+        UIApplication.shared.isIdleTimerDisabled = true
+        RenderLog.write("render timings: started on \(name)")
+        Task {
+            let report = await Background.decode { () -> String in
+                // The editor's decodes and pictures go (made again after), so the probe has the room.
+                engine.releaseMemory()
+                do {
+                    if refinements {
+                        return try RefinementTimings.measure(source) { RenderLog.write("refinement timings: \($0)") }
+                    }
+                    return try RenderTimings.measure(source) { RenderLog.write("render timings: \($0)") }
+                } catch {
+                    RenderLog.write("render timings: failed: \(error)")
+                    return "RENDER TIMINGS failed: \(error)"
+                }
+            }
+            RenderLog.write("render timings: done")
+            UIApplication.shared.isIdleTimerDisabled = false
+            timingRenders = false
+            timingReport = report
+            Haptics.success()
+        }
+    }
+
+    /// `timeRenders` is running.
+    @Published private(set) var timingRenders = false
+    /// The last `timeRenders` report, shown until dismissed.
+    @Published var timingReport: String?
+
     /// Every slider back to its start (brightness match, tuned noise reduction).
     func reset() {
         if settings != fresh { Haptics.reset() }
@@ -397,7 +466,7 @@ final class EditorModel: ObservableObject {
     /// What the tool's Reset names: Masks, the selected mask; Color, the page shown.
     var resetName: String {
         switch tool {
-        case .masks: return maskTarget.rawValue
+        case .masks: return selectedItem?.title ?? tool.rawValue
         case .color: return colorPage.rawValue
         default: return tool.rawValue
         }
@@ -441,14 +510,11 @@ final class EditorModel: ObservableObject {
         return s
     }
 
-    /// `s` with the selected mask's regions (and for People, Face Enhance) as a new edit has them.
+    /// `s` with the selected mask's adjustments (and for People, Face Enhance) at none; the
+    /// layer stays.
     private func resettingSelectedMask(_ s: EditSettings) -> EditSettings {
         var s = s
-        for region in maskTarget.regions { s[region] = fresh[region] }
-        if maskTarget == .people {
-            (s.faceSkin, s.faceEyes, s.faceTeeth, s.faceLips, s.faceHair) =
-                (fresh.faceSkin, fresh.faceEyes, fresh.faceTeeth, fresh.faceLips, fresh.faceHair)
-        }
+        if let item = selectedItem { s.resetMaskItem(item) }
         return s
     }
 
@@ -724,12 +790,27 @@ final class EditorModel: ObservableObject {
         if let masksTask { return masksTask }
         guard let reading else { return nil }
         masks = .finding
-        let name = self.name
+        let name = self.name, versions = settings.maskVersions
         let task = Task { () -> EditMasks? in
             let t0 = Date()
             // On the concurrent queue: the reading may already be measuring them (`primeReading`),
             // and waiting for it mustn't hold up the editor's RAW queue (zoomed renders).
-            let measured = await Background.editor { Result { try reading.masks } }
+            // A library photo's saved masks (fetched if this iPhone has no copies yet), else
+            // measured and saved with the keeper (every variant, device and export then uses
+            // them), and used as saved.
+            let library = AppLibrary.shared.library
+            let measured: Result<EditMasks, Error>
+            if case .library(let key, _) = target, let library {
+                let saving = !readOnly
+                do {
+                    measured = .success(try await library.editorMasks(of: key, reading: reading, saving: saving,
+                                                                      versions: versions))
+                } catch {
+                    measured = .failure(error)
+                }
+            } else {
+                measured = await Background.editor { Result { try reading.masks } }
+            }
             guard case .success(let result) = measured else {
                 if case .failure(let error) = measured {
                     masks = .failed(error.localizedDescription)
@@ -740,40 +821,114 @@ final class EditorModel: ObservableObject {
                 return nil
             }
             masks = .found(result)
-            // Land on a mask this photo has.
-            if !availableTargets.contains(maskTarget), let first = availableTargets.first { maskTarget = first }
+            loadedMaskVersions = versions
             let cover = MaskRegion.allCases
                 .map { String(format: "%@ %.0f%%", $0.rawValue, (result.coverage($0) ?? 0) * 100) }
                 .joined(separator: ", ")
-            log(String(format: "Edit %@: masks in %.2f s: %@%@", name, Date().timeIntervalSince(t0), cover,
+            maskLog(String(format: "Edit %@: masks in %.2f s: %@%@", name, Date().timeIntervalSince(t0), cover,
                        result.sceneError.map { " (scene masks failed: \($0))" } ?? ""))
             log("Edit \(name): mask timings: \(result.timings)")
             pictureChanged()
+            // An undo or redo while they loaded named other versions: those, now.
+            if settings.maskVersions != versions { reloadMasksForVersions() }
             return result
         }
         masksTask = task
         return task
     }
 
-    /// Whether any of the target's regions (for People, or a face) was found in this photo.
-    func isAvailable(_ target: MaskTarget) -> Bool {
-        if target == .people, hasFaces { return true }
-        return target.regions.contains { masks.masks?.has($0) ?? false }
+    /// Mask events in the app's log and `render.log` (with the library's unsent writes), so a
+    /// device run shows whether saved masks were used and sent.
+    private func maskLog(_ line: String) {
+        log(line)
+        let library = AppLibrary.shared.library
+        Task {
+            let pending = await library?.pendingWriteCount ?? 0
+            RenderLog.write("\(line) [library writes waiting: \(pending)]")
+        }
     }
 
-    var hasFaces: Bool { !(masks.masks?.faces?.faces.isEmpty ?? true) }
+    /// The mask versions the masks in hand are for, or being loaded for
+    /// (`EditSettings.maskVersions`).
+    private var loadedMaskVersions: [String: Int] = [:]
 
-    /// Whether the edit adjusts anything in the target.
-    func isAdjusted(_ target: MaskTarget) -> Bool {
-        target.regions.contains { !settings[$0].isIdentity } || (target == .people && settings.usesFaces)
+    /// The edit names other mask versions than the masks in hand (an undo back to before a
+    /// Regenerate, or back again): the keeper's masks at those versions. While the masks are
+    /// still loading, they check when they're in (`masksFound`).
+    private func reloadMasksForVersions() {
+        guard masks.masks != nil, case .library(let key, _) = target, let library = AppLibrary.shared.library else { return }
+        let versions = settings.maskVersions
+        loadedMaskVersions = versions
+        Task {
+            guard let saved = await library.savedMasks(of: key, versions: versions) else {
+                maskLog("Edit \(name): masks at \(versions) couldn't be read; the ones in hand stay")
+                say("Couldn't load the masks this edit was made on.", .error)
+                return
+            }
+            guard settings.maskVersions == versions else { return }
+            masksTask = Task { saved.masks }
+            masks = .found(saved.masks)
+            pictureChanged()
+        }
     }
 
-    /// The chips the Masks tool shows: the masks found in this photo, and any the edit already
-    /// adjusts (so they can be undone). None until the masks are found.
-    var availableTargets: [MaskTarget] {
-        guard masks.masks != nil else { return [] }
-        return MaskTarget.allCases.filter { isAvailable($0) || isAdjusted($0) }
+    /// Regenerate Masks (docs/MASKS-PLAN.md M3, R6): the keeper's auto masks measured again and
+    /// saved for every variant; `item`'s only (People: the person, skin and faces), or all.
+    /// Undo Changes and Undo Auto go back to the masks before. Library photos only, not while
+    /// masks are being found.
+    var canRegenerateMasks: Bool {
+        guard case .library = target, !readOnly, source != nil else { return false }
+        if case .finding = masks { return false }
+        return !regeneratingMasks
     }
+
+    @Published private(set) var regeneratingMasks = false
+
+    func regenerateMasks(_ item: MaskItem? = nil) {
+        guard canRegenerateMasks, case .library(let key, let variant) = target, let library = AppLibrary.shared.library,
+              let source else { return }
+        let groups = item.map { Set([$0.group]) }
+        regeneratingMasks = true
+        let previous = masks, previousTask = masksTask
+        masks = .finding
+        let name = self.name
+        Task { () -> EditMasks? in
+            defer { regeneratingMasks = false }
+            let t0 = Date()
+            do {
+                let (result, before) = try await library.regenerateMasks(of: key, groups: groups, source: source, editing: variant)
+                // The edits to go back to keep the masks they were made on; this one moves on.
+                opened = opened.pinningMasks(before)
+                openedAuto = openedAuto?.pinningMasks(before)
+                autoBaseline = autoBaseline?.pinningMasks(before)
+                autoUndo = autoUndo.map { ($0.before.pinningMasks(before), $0.after.pinningMasks(before), $0.baseline?.pinningMasks(before)) }
+                masksTask = Task { result }
+                masks = .found(result)
+                let moved = settings.unpinningMasks(Set(before.keys))
+                loadedMaskVersions = moved.maskVersions
+                settings = moved
+                maskLog(String(format: "Edit %@: masks regenerated (%@) in %.2f s", name,
+                               groups.map { $0.sorted().joined(separator: ", ") } ?? "all", Date().timeIntervalSince(t0)))
+                pictureChanged()
+                return result
+            } catch {
+                // The masks in use stay.
+                masks = previous
+                masksTask = previousTask
+                say("Couldn't regenerate the masks: \(error.localizedDescription)", .error)
+                log("Edit \(name): regenerating masks failed: \(error.localizedDescription)")
+                return nil
+            }
+        }
+    }
+
+    /// Whether the item's mask (for People, or a face) was found in this photo.
+    func isAvailable(_ item: MaskItem) -> Bool { masks.masks?.has(item) ?? false }
+
+    var hasFaces: Bool { masks.masks?.hasFaces ?? false }
+
+    /// What the Masks tool's + offers: the masks found in this photo. None until they're found.
+    var addableRegions: [MaskRegion] { masks.masks?.addableRegions ?? [] }
 
     // MARK: Zoom
 
@@ -1189,6 +1344,7 @@ final class EditorModel: ObservableObject {
             stage("Preparing")
             let edit = try PhotoEditor.prepare(session, settings: s)
             stage(edit.heic ? "Rendering full-size HEIC" : "Rendering full-size JPEG (Photos won't take HEIC)")
+            let meter = MemoryMeter.start()
             let rendered = await Background.editorRAW { () -> Result<Int, Error> in
                 Result {
                     if edit.heic {
@@ -1199,6 +1355,7 @@ final class EditorModel: ObservableObject {
                     return (try? edit.url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
                 }
             }
+            RenderLog.exportMemory("save \(name) full size \(edit.heic ? "HEIC" : "JPEG")", settings: s, meter.stop())
             let bytes = try rendered.get()
             log(String(format: "Edit %@: rendered %.1f MB", name, Double(bytes) / 1e6))
             stage("Saving to Photos")

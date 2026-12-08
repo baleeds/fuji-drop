@@ -88,7 +88,7 @@ struct GuidedMask {
     }
 
     /// Metal kernels, compiled once. Images carry alpha 1; values in RGB.
-    private struct Kernels: @unchecked Sendable {
+    struct Kernels: @unchecked Sendable {
         let steepen, product, squares, crosses, slope, intercept, apply: CIColorKernel
 
         static let shared: Kernels? = {
@@ -148,28 +148,5 @@ struct GuidedMask {
             return float4(q, q, q, 1);
         }
         """
-    }
-}
-
-/// Core Image colour kernels compiled from Metal source, by name.
-enum MetalKernels {
-    static func colorKernels(_ source: String, label: String) -> [String: CIColorKernel] {
-        do {
-            // Each kernel used from a library of its own: Core Image keys the programs it builds
-            // (a kernel fused with the transforms before it) by the library, so two kernels of
-            // one library could be run in each other's place. The first comes from the first
-            // compile; each other from a compile of its own.
-            let all = try CIKernel.kernels(withMetalString: source).compactMap { $0 as? CIColorKernel }
-            var out: [String: CIColorKernel] = [:]
-            for (i, kernel) in all.enumerated() {
-                out[kernel.name] = i == 0 ? kernel
-                    : try CIKernel.kernels(withMetalString: source + "\n// \(label) \(kernel.name)\n")
-                        .first { $0.name == kernel.name } as? CIColorKernel
-            }
-            return out
-        } catch {
-            StockLibrary.log.error("\(label, privacy: .public) kernels didn't compile: \(String(describing: error), privacy: .public)")
-            return [:]
-        }
     }
 }

@@ -86,7 +86,7 @@ final class DetailTests: XCTestCase {
         let whole = EditRenderer.lumaImage([Float](repeating: 1, count: w * h), width: w, height: h)
         // Skin is the textured left half.
         let left = EditRenderer.lumaImage((0..<(w * h)).map { Float($0 % w < w / 2 ? 1 : 0) }, width: w, height: h)
-        var masks = EditMasks(people: nil, scene: nil, sceneError: nil, baseExposure: 0)
+        var masks = EditMasks(people: nil, scene: nil, sceneError: nil)
         masks.subject = SubjectMask(subject: whole, coverage: 1, subjectTones: .empty, backgroundTones: .empty)
         let noSkin = EditRenderer.lumaImage([Float](repeating: 0, count: w * h), width: w, height: h)
         func people(skin: CIImage) -> PeopleMask {
@@ -95,15 +95,15 @@ final class DetailTests: XCTestCase {
         var s = EditSettings()
         let plain = swing(EditRenderer.finish(picture, settings: s, masks: masks))
         s[.subject].texture = 1
-        masks = EditMasks(people: people(skin: noSkin), scene: nil, sceneError: nil, subject: masks.subject, baseExposure: 0)
+        masks = EditMasks(people: people(skin: noSkin), scene: nil, sceneError: nil, subject: masks.subject)
         let crisp = swing(EditRenderer.finish(picture, settings: s, masks: masks))
         XCTAssertGreaterThan(crisp, plain * 1.3, "Texture acts where there's no skin")
-        masks = EditMasks(people: people(skin: left), scene: nil, sceneError: nil, subject: masks.subject, baseExposure: 0)
+        masks = EditMasks(people: people(skin: left), scene: nil, sceneError: nil, subject: masks.subject)
         XCTAssertEqual(swing(EditRenderer.finish(picture, settings: s, masks: masks)), plain, accuracy: 0.002,
                        "skin is left alone")
         let old = try XCTUnwrap(EditSettings.decode(Data(#"{"version":12,"subject":{"texture":1}}"#.utf8)))
         XCTAssertTrue(old.unsharpClarity)
-        masks = EditMasks(people: people(skin: noSkin), scene: nil, sceneError: nil, subject: masks.subject, baseExposure: 0)
+        masks = EditMasks(people: people(skin: noSkin), scene: nil, sceneError: nil, subject: masks.subject)
         XCTAssertGreaterThan(swing(EditRenderer.finish(picture, settings: old, masks: masks)), plain * 1.3,
                              "an old edit's mask Texture goes through the bands")
     }
@@ -281,7 +281,7 @@ final class DetailSheetTests: XCTestCase {
         for url in urls {
             let source = try EditRenderer.Source(url: url)
             let start = AutoReference.edit(for: url) ?? EditSettings.unedited(source)
-            let masks = try EditMasks.measure(source, baseExposure: start.baseExposure)
+            let masks = try EditMasks.measure(source)
             print("\(url.lastPathComponent): ISO \(source.iso ?? 0), noise limit \(DetailTuning.noiseLimit(iso: source.iso, exposure: start.exposure))")
             var renders: [CIImage] = []
             for (name, change) in variants {
@@ -409,9 +409,9 @@ final class SkyMottleProbeTests: XCTestCase {
             let auto = result.settings
             guard let map = masks.scene?.maps[.sky], let (cx, cy) = DetailSamples.surestCell(map, floor: 0) else { continue }
             var plainSky = auto, noSat = auto, soft = auto
-            plainSky.sky = .init()
-            noSat.sky.saturation = 0
-            soft.sky.texture = -0.4
+            plainSky[.sky] = .init()
+            noSat[.sky].saturation = 0
+            soft[.sky].texture = -0.4
             let variants = [("untouched", start), ("Auto, sky untouched", plainSky), ("Auto", auto),
                             ("Auto, sky saturation 0", noSat), ("Auto, sky texture -40", soft)]
             for (label, s) in variants {
@@ -453,7 +453,7 @@ private enum DetailSamples {
     static func auto(_ url: URL) throws -> (EditRenderer.Source, EditSettings, EditMasks, AutoAdjust.Result) {
         let source = try EditRenderer.Source(url: url)
         let start = EditSettings.unedited(source)
-        let masks = try EditMasks.measure(source, baseExposure: start.baseExposure)
+        let masks = try EditMasks.measure(source)
         return (source, start, masks, try AutoAdjust.solve(source, settings: start).withRegions(masks))
     }
 

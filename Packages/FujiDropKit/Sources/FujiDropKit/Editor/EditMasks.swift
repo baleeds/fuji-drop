@@ -129,7 +129,6 @@ public struct EditMasks: @unchecked Sendable {
     public let sceneError: String?
     /// Nil when not asked for, or when Vision finds no subject.
     public var subject: SubjectMask? = nil
-    let baseExposure: Double
     /// Each face's parts (eyes, lips, teeth, hair…). Nil when there are no faces or the face
     /// models failed.
     public var faces: FaceParts? = nil
@@ -142,19 +141,39 @@ public struct EditMasks: @unchecked Sendable {
     /// Daylight for masks made without a photo (tests, measurements saved before it was kept).
     public var asShot = WhiteBalance(kelvin: 5500, tint: 0)
     public typealias WhiteBalance = (kelvin: Double, tint: Double)
+    /// The found scene groups' masks baked over the reference decode (`baking`), at its size,
+    /// 8-bit. Empty for masks saved before M4: those are fitted at each render, as before.
+    public var baked: [SceneGroup: CIImage] = [:]
+    /// The bright areas (Sky, Windows) matted by Edge blend over the reference decode at half the
+    /// long edge (`baking`; docs/MASKS-PLAN.md M4b), at that size, 8-bit. A layer on one renders
+    /// from it when it's there, else from its baked mask.
+    public var matted: [SceneGroup: CIImage] = [:]
+    /// The Subject matted by learned matting (`SubjectMatting`) over the reference decode at half
+    /// the long edge (`baking`; docs/MASKS-PLAN.md M4b2), at that size, 8-bit. The Subject and
+    /// Background render from it when it's there, else from the Subject's mask.
+    public var mattedSubject: CIImage? = nil
+    /// The people where they're the Subject as its matte, elsewhere as their mask (`baking`;
+    /// M4b2), at the matted size, 8-bit. The Person layer, and the people taken out of the scene,
+    /// render from it when it's there.
+    public var mattedPerson: CIImage? = nil
     /// How long each step took, for the editor's log ("decoded 0.21 s, people 0.40 s, …").
     public var timings = ""
 
     /// Measures people (the scene when `scene` is set, face parts when `faces` is, the subject
-    /// when `subject` is) from one decode (`PhotoReading`, at the photo's tuned noise reduction);
-    /// Vision, the face models and the scene model run side by side.
-    public static func measure(_ source: EditRenderer.Source, baseExposure: Double, scene wantsScene: Bool = true,
+    /// when `subject` is) from the photo's reference decode (`ReferenceDecode`), whatever the
+    /// edit; Vision, the face models and the scene model run side by side.
+    public static func measure(_ source: EditRenderer.Source, scene wantsScene: Bool = true,
                                faces wantsFaces: Bool = true, subject wantsSubject: Bool = true) throws -> EditMasks {
-        let reading = PhotoReading(source, baseExposure: baseExposure)
+        let reading = PhotoReading(reference: source)
         let cg = try reading.picture
         reading.prime([.people] + (wantsFaces ? [.faces] : []) + (wantsSubject ? [.subject] : []) + (wantsScene ? [.scene, .classes] : []))
         return reading.assembleMasks(picture: cg, scene: wantsScene, faces: wantsFaces, subject: wantsSubject)
     }
+
+    /// Whether faces were found.
+    public var hasFaces: Bool { !(faces?.faces.isEmpty ?? true) }
+    /// Whether People has anything to adjust: people or faces.
+    public var hasPeople: Bool { people != nil || hasFaces }
 
     /// Whether the region was found in this photo.
     public func has(_ region: MaskRegion) -> Bool {
@@ -184,6 +203,18 @@ public struct EditMasks: @unchecked Sendable {
         case .background: return subject?.backgroundTones ?? .empty
         default: return region.sceneGroup.flatMap { scene?.tones[$0] } ?? .empty
         }
+    }
+
+    /// A layer's tones: its region's (the Background's for the Subject inverted); an inverted mask
+    /// has none measured, so the default.
+    func tones(_ layer: MaskLayer) -> RegionTones {
+        layer.invertsMask ? .empty : tones(layer.region)
+    }
+
+    /// Share of the picture a layer covers, if measured.
+    public func coverage(_ layer: MaskLayer) -> Double? {
+        guard layer.invertsMask else { return coverage(layer.region) }
+        return coverage(layer.mask.kind).map { 1 - $0 }
     }
 
     /// The region's median sRGB-encoded luminance: its Contrast pivot.

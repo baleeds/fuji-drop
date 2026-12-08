@@ -42,7 +42,9 @@ enum SceneModelInput {
         return min(max(log2(target) - Double(px[0]), range.lowerBound), range.upperBound)
     }
 
-    private static let logLuma = MetalKernels.colorKernels("""
+    private static let logLuma = MetalKernels.colorKernels(logLumaSource, label: "Scene model input")["smiLogLuma"]
+
+    static let logLumaSource = """
     #include <CoreImage/CoreImage.h>
     using namespace metal;
 
@@ -51,5 +53,5 @@ enum SceneModelInput {
         float l = log2(max(y, 1.0 / 4096.0));
         return float4(l, l, l, 1);
     }
-    """, label: "Scene model input")["smiLogLuma"]
+    """
 }

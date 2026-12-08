@@ -51,14 +51,14 @@ extension AutoAdjust.Result {
         let mireds = 1e6 / room.kelvin - 1e6 / outside.kelvin, tint = outside.tint - room.tint
         guard abs(mireds) > t.temperatureMin || abs(tint) > t.tintMin else { return bright }
         typealias Source = EditRenderer.Source
-        edit.windows.temperature = min(max(t.share * mireds / Source.temperatureSliderMireds, -1), 1)
-        edit.windows.tint = min(max(t.share * tint / Source.tintSliderUnits, -1), 1)
+        edit[.windows].temperature = min(max(t.share * mireds / Source.temperatureSliderMireds, -1), 1)
+        edit[.windows].tint = min(max(t.share * tint / Source.tintSliderUnits, -1), 1)
         let how = inBounds.map { String(format: "measured from %d grey pixels: %.0f K, tint %+.0f", $0.count, $0.kelvin, $0.tint) }
             ?? measured.map { String(format: "measured %.0f K, tint %+.0f, out of bounds: daylight %.0f K", $0.kelvin, $0.tint, t.daylight) }
             ?? String(format: "no grey in the view: daylight %.0f K", t.daylight)
         notes.append(String(format: "windows: a bright view (%.0f at the %.0fth), %@; room %.0f K, tint %+.0f; balanced %.0f%% of the way (%+.0f mireds, tint %+.0f)",
                             bright, p * 100, how, room.kelvin, room.tint, t.share * 100,
-                            edit.windows.temperature * Source.temperatureSliderMireds, edit.windows.tint * Source.tintSliderUnits))
+                            edit[.windows].temperature * Source.temperatureSliderMireds, edit[.windows].tint * Source.tintSliderUnits))
         return nil
     }
 }

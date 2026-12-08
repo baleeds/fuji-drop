@@ -668,26 +668,52 @@ private struct DetailControls: View {
     }
 }
 
-/// Masks: a chip for each mask found in the photo (a dot on those adjusted), what the selected
-/// one covers with Show Mask beside it, then its sliders in groups, and for People, Face.
+/// Masks (docs/MASKS-PLAN.md M3): the edit's mask layers as a list, in the Masks tool's fixed
+/// order (`MaskRegion.toolOrder`; People is the person, their skin and Face Enhance as one), each with what it
+/// covers and Invert; + adds a mask found in the photo, and a right-click renames, duplicates,
+/// regenerates or deletes one. Under it, what the selected one covers with Show Mask, then its
+/// sliders in groups, and for People, Face.
 private struct MaskControls: View {
     @ObservedObject var model: MacEditorModel
+    @State private var renaming: UUID?
+    @State private var newName = ""
+    @FocusState private var nameFocused: Bool
 
     var body: some View {
-        let targets = model.availableTargets
-        if !targets.isEmpty {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 6)], alignment: .leading, spacing: 6) {
-                ForEach(targets) { target in
-                    Chip(title: target.rawValue, systemImage: target.systemImage, selected: model.maskTarget == target,
-                         dot: model.isAdjusted(target)) { model.maskTarget = target }
+        let items = model.settings.maskItems
+        let selected = model.selectedItem
+        HStack {
+            Text("Layers").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Spacer()
+            Menu {
+                ForEach(model.addableRegions, id: \.self) { region in
+                    Button(region.title, systemImage: region.systemImage) { model.addMask(region) }
                 }
+            } label: {
+                Image(systemName: "plus")
             }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .disabled(model.addableRegions.isEmpty || model.readOnly)
+            .help("Add a mask found in this photo")
+        }
+        if items.isEmpty {
+            Text(model.masks.isFinding ? "Finding masks…" : model.addableRegions.isEmpty ? "No masks found in this photo"
+                 : "Add a mask with +").font(.caption).foregroundStyle(.secondary)
+        } else {
+            List(selection: Binding(get: { selected?.id }, set: { id in if let id { model.selectedMask = id } })) {
+                ForEach(items) { item in row(item).tag(item.id) }
+            }
+            .listStyle(.bordered(alternatesRowBackgrounds: false))
+            .frame(height: CGFloat(items.count) * 26 + 6)
+            .disabled(model.readOnly)
         }
         HStack(spacing: 8) {
-            if model.masks.isFinding { ProgressView().controlSize(.mini) }
+            if model.masks.isFinding || model.regeneratingMasks { ProgressView().controlSize(.mini) }
             Text(status).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             Spacer(minLength: 4)
-            if targets.contains(model.maskTarget), model.isAvailable(model.maskTarget) {
+            if let selected, model.isAvailable(selected) {
                 Button(model.showMask ? "Hide Mask" : "Show Mask", systemImage: model.showMask ? "eye.slash" : "eye") {
                     model.showMask.toggle()
                 }
@@ -697,18 +723,74 @@ private struct MaskControls: View {
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
-        if targets.contains(model.maskTarget) {
-            ForEach(model.maskTarget.regions, id: \.self) { region in
-                MaskSliders(model: model, region: region)
-                    .disabled(!(model.masks.masks?.has(region) ?? false))
-            }
-            if model.maskTarget == .people, model.hasFaces || model.settings.usesFaces {
-                SectionHeader("Face")
-                ForEach(Self.face, id: \.0) { title, path in
-                    EditSlider(title, value: $model.settings[dynamicMember: path], range: 0...1, model: model)
+        if let selected {
+            Group {
+                ForEach(selected.layers) { layer in MaskSliders(model: model, layer: layer) }
+                // The mask itself (People: the person's), after its adjustments.
+                SectionHeader("Edge")
+                EditSlider("Choke", value: $model.settings[steps: selected.id].choke, model: model)
+                EditSlider("Feather", value: $model.settings[steps: selected.id].feather, range: 0...1, model: model)
+                if selected.isPeople, model.hasFaces || model.settings.usesFaces {
+                    SectionHeader("Face")
+                    ForEach(Self.face, id: \.0) { title, path in
+                        EditSlider(title, value: $model.settings[dynamicMember: path], range: 0...1, model: model)
+                    }
                 }
             }
+            .disabled(model.masks.masks.map { !$0.has(selected) } ?? true)
         }
+    }
+
+    private func row(_ item: MaskItem) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: item.systemImage).frame(width: 18).foregroundStyle(.secondary)
+            if renaming == item.id {
+                TextField(item.main.region.title, text: $newName)
+                    .textFieldStyle(.plain)
+                    .focused($nameFocused)
+                    .onSubmit { finishRenaming(item) }
+                    .onExitCommand { renaming = nil }
+            } else {
+                Text(item.title).lineLimit(1)
+                if model.settings.isAdjusted(item) {
+                    Circle().fill(Color.accentColor).frame(width: 5, height: 5)
+                }
+            }
+            Spacer(minLength: 4)
+            Text(coverage(item)).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+            Button { model.invertMask(item) } label: {
+                Image(systemName: "circle.lefthalf.filled")
+                    .foregroundStyle(item.main.inverted ? Color.accentColor : .secondary)
+            }
+            .buttonStyle(.borderless)
+            .help(item.main.inverted ? "Inverted: click to adjust inside the mask" : "Invert: adjust everything outside the mask")
+            // People's person and skin go together: no Invert (kept in place so the rows line up).
+            .opacity(item.isPeople ? 0 : 1)
+            .disabled(item.isPeople)
+        }
+        .contextMenu {
+            Button("Rename…") {
+                newName = item.main.name ?? ""
+                renaming = item.id
+                nameFocused = true
+            }
+            if !item.isPeople {
+                Button(item.main.inverted ? "Don't Invert" : "Invert") { model.invertMask(item) }
+                Button("Duplicate") { model.duplicateMask(item) }
+            }
+            Button("Regenerate Mask") { model.regenerateMasks(item) }.disabled(!model.canRegenerateMasks)
+            Divider()
+            Button("Delete") { model.deleteMask(item) }
+        }
+    }
+
+    private func finishRenaming(_ item: MaskItem) {
+        model.renameMask(item, to: newName)
+        renaming = nil
+    }
+
+    private func coverage(_ item: MaskItem) -> String {
+        model.masks.masks?.coverageText(of: item) ?? ""
     }
 
     private static let face: [(String, WritableKeyPath<EditSettings, Double>)] = [
@@ -716,38 +798,22 @@ private struct MaskControls: View {
     ]
 
     private var status: String {
-        let target = model.maskTarget
         switch model.masks {
         case .unknown, .finding: return "Finding masks…"
         case .failed: return "Couldn't find masks"
         case .found(let masks):
-            let sceneOnly = target.regions.allSatisfy { $0.sceneGroup != nil }
-            if masks.sceneError != nil && sceneOnly { return "Sky, greenery and other scene masks failed on this photo" }
-            guard model.availableTargets.contains(target) else { return "No masks found in this photo" }
-            guard model.isAvailable(target) else { return "Not in this photo" }
-            if target == .people {
-                var parts: [String] = []
-                if masks.people != nil {
-                    parts.append("\(percent(masks.coverage(.person))) of photo")
-                    parts.append("skin \(percent(masks.coverage(.skin)))")
-                }
-                if let n = masks.faces?.faces.count, n > 0 { parts.append("\(n) face\(n == 1 ? "" : "s")") }
-                return parts.joined(separator: " · ")
-            }
-            return "\(percent(masks.coverage(target.regions[0]))) of photo"
+            guard let item = model.selectedItem else { return "" }
+            return masks.summary(of: item, named: true)
         }
-    }
-
-    private func percent(_ v: Double?) -> String {
-        let v = v ?? 0
-        return v < 0.01 ? "<1%" : "\(Int((v * 100).rounded()))%"
     }
 }
 
-/// One region's sliders, in its sections (`MaskRegion.sliderSections`, shared by both editors).
+/// One layer's sliders, in its region's sections (`MaskRegion.sliderSections`, shared by both
+/// editors).
 private struct MaskSliders: View {
     @ObservedObject var model: MacEditorModel
-    let region: MaskRegion
+    let layer: MaskLayer
+    private var region: MaskRegion { layer.region }
 
     var body: some View {
         ForEach(region.sliderSections, id: \.title) { section in
@@ -757,8 +823,8 @@ private struct MaskSliders: View {
     }
 
     @ViewBuilder private func slider(_ kind: MaskSlider) -> some View {
-        let value = Binding(get: { model.settings[region][keyPath: kind.keyPath] },
-                            set: { model.settings[region][keyPath: kind.keyPath] = $0 })
+        let id = layer.id
+        let value = $model.settings[layer: id][dynamicMember: kind.keyPath]
         switch kind {
         case .exposure: EditSlider("Exposure", value: value, range: region.exposureRange, format: "%+.2f EV", model: model)
         case .hue:

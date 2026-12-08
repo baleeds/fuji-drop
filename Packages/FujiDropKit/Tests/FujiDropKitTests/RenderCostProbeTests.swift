@@ -23,7 +23,7 @@ final class RenderCostProbeTests: XCTestCase {
             guard let url = AutoReference.selectedRAFs.first else { throw XCTSkip("Set FUJIDROP_TEST_RAF.") }
             source = try EditRenderer.Source(url: url)
             let opened = EditSettings.unedited(source)
-            masks = try EditMasks.measure(source, baseExposure: opened.baseExposure)
+            masks = try EditMasks.measure(source)
             var s = try AutoAdjust.solve(source, settings: opened).withRegions(masks).settings
             (s.stock, s.texture, s.clarity) = ("gold200", 0.8, 0.8)
             (s.sharpening, s.halation, s.grain) = (max(s.sharpening, 0.3), max(s.halation, 0.1), max(s.grain, 0.22))
@@ -159,7 +159,7 @@ final class RenderCostProbeTests: XCTestCase {
             }
             report += Self.line("analysis base upsampled", Self.time(rect) { EditRenderer.upsample(p.analysis.base, guide: guide) })
             for region in s.masksInUse {
-                report += Self.line("mask \(region)", Self.time(rect) { EditRenderer.MaskLayers(masks: masks, guide: guide).mask(region) })
+                report += Self.line("mask \(region)", Self.time(rect) { EditRenderer.MaskResolver(masks: masks, guide: guide).mask(region) })
             }
         }
         // Held over the area with the zoomed render's margin: made by the first render.

@@ -69,7 +69,7 @@ final class PhotoReadingTests: XCTestCase {
             let alone = try AutoAdjust.solve(source, settings: opened)
             XCTAssertEqual(solved.values, alone.values, name)
             let masks = try reading.masks
-            let measured = try EditMasks.measure(source, baseExposure: opened.baseExposure)
+            let measured = try EditMasks.measure(source)
             for region in MaskRegion.allCases {
                 XCTAssertEqual(masks.coverage(region) ?? 0, measured.coverage(region) ?? 0, accuracy: 0.002,
                                "\(name) \(region)")

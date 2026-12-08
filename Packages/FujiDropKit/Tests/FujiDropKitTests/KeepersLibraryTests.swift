@@ -235,6 +235,33 @@ final class KeepersLibraryTests: XCTestCase {
         }
     }
 
+    /// Measured on the device whose day folder loses the merge: the measurement files move to
+    /// the folder kept, so every device still reads the saved masks.
+    func testMergingTwoDayFoldersKeepsMeasurementFiles() async throws {
+        let (phone, mac, provider) = try pair()
+        let request = try keepRequest(1)
+        var elsewhere = request
+        elsewhere.captureDate = request.captureDate!.addingTimeInterval(2 * 86_400)
+        _ = try await phone.library.keep(request)
+        clock.advance(5)
+        _ = try await mac.library.keep(elsewhere)
+        let source = try ZoomedRenderTests.fixture()
+        let masks = PhotoMeasurementsTests.masks(source)
+        let saved = await mac.library.saveMeasured(masks, source: source, of: request.key)
+        for _ in 0..<500 where await mac.library.flushOutbox() > 0 { try await Task.sleep(for: .milliseconds(10)) }
+        try provider.sync()
+        try await settle(phone, mac, provider)
+        XCTAssertEqual(phone.files().filter { $0.hasSuffix("item.json") }.count, 1, "\(phone.files())")
+        let fresh = try KeepersLibrary(folder: LibraryFolder(root: phone.root, fileSystem: phone.fs),
+                                       catalogDirectory: temp.appendingPathComponent("fresh"),
+                                       device: DeviceID(name: "iPad"), now: clock.read)
+        try await fresh.reconcile()
+        for library in [phone.library, mac.library, fresh] {
+            let read = await library.savedMasks(of: request.key)
+            XCTAssertEqual(try XCTUnwrap(read?.masks.snapshot(of: source)), try XCTUnwrap(saved.snapshot(of: source)))
+        }
+    }
+
     func testExportOnOneDeviceSurvivesAnEditOnTheOther() async throws {
         let (phone, mac, provider) = try pair()
         let request = try keepRequest(1)
@@ -866,7 +893,7 @@ final class FakeProvider {
 }
 
 struct StubRenderer: LibraryPreviewRendering {
-    func preview(of variant: Variant, item: KeeperItem, original: URL?) async throws -> Data {
+    func preview(of variant: Variant, item: KeeperItem, original: URL?, masks: EditMasks?) async throws -> Data {
         Data("preview of \(variant.id)".utf8)
     }
 }

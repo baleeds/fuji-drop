@@ -96,8 +96,8 @@ final class ImagePipelineTests: XCTestCase {
     }
 }
 
-/// Records decodes in order, from any thread.
-private final class Counter: @unchecked Sendable {
+/// Records strings in order (decodes, log lines), from any thread.
+final class Counter: @unchecked Sendable {
     private let lock = NSLock()
     private var list: [String] = []
     func add(_ key: String) { lock.withLock { list.append(key) } }
