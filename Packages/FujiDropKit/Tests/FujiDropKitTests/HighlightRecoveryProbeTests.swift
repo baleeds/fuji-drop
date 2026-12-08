@@ -17,7 +17,7 @@ final class HighlightRecoveryProbeTests: XCTestCase {
             let source = try EditRenderer.Source(url: url)
             let name = url.deletingPathExtension().lastPathComponent
             let opened = EditSettings.unedited(source)
-            let masks = try EditMasks.measure(source, baseExposure: opened.baseExposure)
+            let masks = try EditMasks.measure(source)
             let auto = try AutoAdjust.solve(source, settings: opened).withRegions(masks)
             let s = auto.settings
             let scale = source.scale(forLongEdge: Self.longEdge)
@@ -35,8 +35,8 @@ final class HighlightRecoveryProbeTests: XCTestCase {
             // For the owner: Auto without and with the new Highlights, large, and the Windows mask
             // tinted over Auto's picture.
             var before = s
-            before.skinHighlights = 0
-            (before.windows.exposure, before.windows.highlights) = (0, 0)
+            before[.skin].highlights = 0
+            before[.windows].exposure = 0; before[.windows].highlights = 0
             let big = source.scale(forLongEdge: 1800)
             for (label, settings) in [("review-before", before), ("review-after", s)] {
                 let image = try EditRenderer.render(source, settings: settings, scale: big, masks: masks)
@@ -55,9 +55,9 @@ final class HighlightRecoveryProbeTests: XCTestCase {
             }
             // The new sliders at a few strengths, beside Auto.
             let variants: [(String, (inout EditSettings) -> Void)] = [
-                ("skin-50", { $0.skinHighlights = -0.5 }), ("skin-100", { $0.skinHighlights = -1 }),
-                ("win-e2", { $0.windows.exposure = -2 }), ("win-e4", { $0.windows.exposure = -4 }),
-                ("win-e2h100", { $0.windows.exposure = -2; $0.windows.highlights = -1 }),
+                ("skin-50", { $0[.skin].highlights = -0.5 }), ("skin-100", { $0[.skin].highlights = -1 }),
+                ("win-e2", { $0[.windows].exposure = -2 }), ("win-e4", { $0[.windows].exposure = -4 }),
+                ("win-e2h100", { $0[.windows].exposure = -2; $0[.windows].highlights = -1 }),
             ]
             var variantLines: [String] = []
             for (label, change) in variants {

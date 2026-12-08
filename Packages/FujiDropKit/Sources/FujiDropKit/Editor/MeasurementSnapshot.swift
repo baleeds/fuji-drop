@@ -58,6 +58,10 @@ public struct MaskPlane: Codable, Sendable, Equatable {
     public var depth: Depth
     public var data: Data
 
+    public init(x: Double, y: Double, width: Int, height: Int, depth: Depth, data: Data) {
+        (self.x, self.y, self.width, self.height, self.depth, self.data) = (x, y, width, height, depth, data)
+    }
+
     /// The red channel of `image` over its extent. Nil for an empty or infinite extent.
     public init?(_ image: CIImage, depth: Depth) {
         let e = image.extent
@@ -73,22 +77,22 @@ public struct MaskPlane: Codable, Sendable, Equatable {
         self.depth = depth
         switch depth {
         case .uint8:
-            data = Data((0..<n).map { UInt8((min(max(px[$0 * 4], 0), 1) * 255).rounded()) })
+            data = Data((0..<n).map { EditRenderer.maskLevel(px[$0 * 4]) })
         case .float32:
             let values = (0..<n).map { px[$0 * 4] }
             data = values.withUnsafeBufferPointer { Data(buffer: $0) }
         }
     }
 
-    /// Back as a one-channel float image (as the measurements make them), at its place.
+    /// Back as a one-channel image (8-bit or float, as saved), at its place.
     public var image: CIImage {
-        let values: [Float]
+        let image: CIImage
         switch depth {
-        case .uint8: values = data.map { Float($0) / 255 }
-        case .float32: values = data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+        case .uint8: image = EditRenderer.maskImage(data, width: width, height: height)
+        case .float32:
+            image = EditRenderer.lumaImage(data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }, width: width, height: height)
         }
-        return EditRenderer.lumaImage(values, width: width, height: height)
-            .transformed(by: CGAffineTransform(translationX: x, y: y))
+        return image.transformed(by: CGAffineTransform(translationX: x, y: y))
     }
 }
 
@@ -121,9 +125,17 @@ extension EditAnalysis {
 
 extension EditMasks {
     /// The masks, faces and the scene as plain data, the masks 8-bit.
-    public struct Snapshot: Codable, Sendable {
+    public struct Snapshot: Codable, Sendable, Equatable {
+        /// The models and system, and the reference decode's settings (`ReferenceDecode`).
         public var key: MeasurementKey
-        public var baseExposure: Double
+        /// `ReferenceDecode.version` when measured.
+        public var referenceVersion: Int
+        /// Every mask, by kind: "person", "skin", "subject", "scene.<SceneGroup>" (the model's
+        /// grid), "baked.scene.<SceneGroup>" (`EditMasks.baked`), "matted.scene.<SceneGroup>"
+        /// (`EditMasks.matted`), "matted.subject" (`EditMasks.mattedSubject`), "matted.person"
+        /// (`EditMasks.mattedPerson`), "face.<FaceParts.Part>".
+        /// `PhotoMeasurements` keeps these as files instead.
+        public var planes: [String: MaskPlane] = [:]
         public var people: People?
         public var scene: Scene?
         public var sceneError: String?
@@ -134,36 +146,35 @@ extension EditMasks {
         /// `EditMasks.asShot`: Kelvin, tint.
         public var asShot: [Double]?
 
-        public struct People: Codable, Sendable {
-            public var person: MaskPlane
-            public var skin: MaskPlane
+        /// `classes` by their `AutoAdjust.SceneClass`.
+        var sceneClasses: [AutoAdjust.SceneClass: Double] {
+            Dictionary(uniqueKeysWithValues: (classes ?? [:]).compactMap { k, v in AutoAdjust.SceneClass(rawValue: k).map { ($0, v) } })
+        }
+
+        public struct People: Codable, Sendable, Equatable {
             public var personCoverage: Double
             public var skinCoverage: Double
             public var personMidtone: Double
         }
 
-        public struct Subject: Codable, Sendable {
-            public var subject: MaskPlane
+        public struct Subject: Codable, Sendable, Equatable {
             public var coverage: Double
             public var subjectMidtone: Double
             public var backgroundMidtone: Double
         }
 
-        public struct Scene: Codable, Sendable {
-            /// Keyed by `SceneGroup.rawValue`.
-            public var maps: [String: MaskPlane]
+        public struct Scene: Codable, Sendable, Equatable {
+            /// Keyed by `SceneGroup.rawValue`; each group's map is `planes["scene.<group>"]`.
             public var coverage: [String: Double]
             public var confident: [String: Double]
             public var midtones: [String: Double]
             public var inferenceSeconds: Double
         }
 
-        public struct Faces: Codable, Sendable {
+        public struct Faces: Codable, Sendable, Equatable {
             public var faces: [Face]
-            /// Keyed by `FaceParts.Part.rawValue`.
-            public var masks: [String: MaskPlane]
 
-            public struct Face: Codable, Sendable {
+            public struct Face: Codable, Sendable, Equatable {
                 public var bounds: CGRect
                 public var roll: Double
                 public var eyesOpen: Double
@@ -171,80 +182,168 @@ extension EditMasks {
                 public var points: [CGPoint]
             }
         }
+
+        static let person = "person", skin = "skin", subject = "subject"
+        /// The mask group of the person, skin and face parts (`MaskRegion.maskGroup`).
+        static let people = "people"
+        static func scene(_ group: String) -> String { "scene.\(group)" }
+        static func face(_ part: String) -> String { "face.\(part)" }
+        /// A kind's baked mask (`EditMasks.baked`): "baked.<kind>".
+        static func baked(_ kind: String) -> String { bakedPrefix + kind }
+        static let bakedPrefix = "baked."
+        /// A kind's matted mask (`EditMasks.matted`): "matted.<kind>".
+        static func matted(_ kind: String) -> String { mattedPrefix + kind }
+        static let mattedPrefix = "matted."
+        /// Whether a kind is a baked or matted mask: made from the others (`EditMasks.baking`).
+        static func isMade(_ kind: String) -> Bool { kind.hasPrefix(bakedPrefix) || kind.hasPrefix(mattedPrefix) }
+        /// The scene group a kind (or mask group) "scene.<group>" names; nil for any other.
+        static func sceneGroup(ofKind kind: String) -> String? {
+            kind.hasPrefix("scene.") ? String(kind.dropFirst(6)) : nil
+        }
+
+        /// The mask group (`MaskRegion.maskGroup`) a plane's kind belongs to: "people" (person,
+        /// skin, the face parts), "subject", or "scene.<group>" (its own kind).
+        public static func group(ofKind kind: String) -> String {
+            if kind.hasPrefix(bakedPrefix) { return group(ofKind: String(kind.dropFirst(bakedPrefix.count))) }
+            if kind.hasPrefix(mattedPrefix) { return group(ofKind: String(kind.dropFirst(mattedPrefix.count))) }
+            if kind == person || kind == skin || kind.hasPrefix("face.") { return people }
+            return kind
+        }
+
+        /// The mask groups of `kinds` (planes' or files' kinds), and the people's and subject's
+        /// when found.
+        func groups<C: Collection<String>>(kinds: C) -> Set<String> {
+            var out = Set(kinds.map(Self.group(ofKind:)))
+            if people != nil || faces != nil { out.insert(Self.people) }
+            if subject != nil { out.insert(Self.subject) }
+            return out
+        }
+
+        /// `group`'s values (and its planes, when kept here) as `other` has them: Regenerate of
+        /// one mask (docs/MASKS-PLAN.md M3). One not in `other` (not found this time) goes.
+        mutating func take(_ group: String, from other: Snapshot) {
+            planes = planes.replacingGroup(group, from: other.planes)
+            switch group {
+            case Self.people: (people, faces) = (other.people, other.faces)
+            case Self.subject: subject = other.subject
+            default:
+                guard let g = Self.sceneGroup(ofKind: group) else { return }
+                var mine = scene ?? Scene(coverage: [:], confident: [:], midtones: [:], inferenceSeconds: other.scene?.inferenceSeconds ?? 0)
+                mine.coverage[g] = other.scene?.coverage[g]
+                mine.confident[g] = other.scene?.confident[g]
+                mine.midtones[g] = other.scene?.midtones[g]
+                scene = mine
+            }
+        }
+
+        /// Only `group`'s values (and planes): what a record keeps of a group's earlier version.
+        func only(_ group: String) -> Snapshot {
+            var out = Snapshot(key: key, referenceVersion: referenceVersion, sceneError: nil)
+            out.take(group, from: self)
+            return out
+        }
     }
 
-    /// The masks as plain data, measured from the fixed decode at `settings`' base exposure
-    /// (`PhotoReading.settings`). Nil if a mask can't be read back.
-    public func snapshot(decodedWith settings: EditSettings) -> Snapshot? {
-        var out = Snapshot(key: MeasurementKey(decodedWith: settings), baseExposure: baseExposure, sceneError: sceneError)
+    /// The masks as plain data, measured from `source`'s reference decode (`ReferenceDecode`).
+    /// Nil if a mask can't be read back.
+    public func snapshot(of source: EditRenderer.Source) -> Snapshot? {
+        typealias S = Snapshot
+        var out = Snapshot(key: MeasurementKey(decodedWith: ReferenceDecode.settings(for: source)),
+                           referenceVersion: ReferenceDecode.version, sceneError: sceneError)
         out.classes = Dictionary(uniqueKeysWithValues: classes.map { ($0.key.rawValue, $0.value) })
         out.asShot = [asShot.kelvin, asShot.tint]
+        func add(_ kind: String, _ image: CIImage) -> Bool {
+            guard let plane = MaskPlane(image, depth: .uint8) else { return false }
+            out.planes[kind] = plane
+            return true
+        }
         if let people {
-            guard let person = MaskPlane(people.person, depth: .uint8), let skin = MaskPlane(people.skin, depth: .uint8)
-            else { return nil }
-            out.people = .init(person: person, skin: skin, personCoverage: people.personCoverage,
-                               skinCoverage: people.skinCoverage, personMidtone: people.personTones.midtone)
+            guard add(S.person, people.person), add(S.skin, people.skin) else { return nil }
+            if let mattedPerson { guard add(S.matted(S.person), mattedPerson) else { return nil } }
+            out.people = .init(personCoverage: people.personCoverage, skinCoverage: people.skinCoverage,
+                               personMidtone: people.personTones.midtone)
         }
         if let subject {
-            guard let plane = MaskPlane(subject.subject, depth: .uint8) else { return nil }
-            out.subject = .init(subject: plane, coverage: subject.coverage, subjectMidtone: subject.subjectTones.midtone,
+            guard add(S.subject, subject.subject) else { return nil }
+            if let mattedSubject { guard add(S.matted(S.subject), mattedSubject) else { return nil } }
+            out.subject = .init(coverage: subject.coverage, subjectMidtone: subject.subjectTones.midtone,
                                 backgroundMidtone: subject.backgroundTones.midtone)
         }
         if let scene {
-            var maps: [String: MaskPlane] = [:]
-            for (group, map) in scene.maps {
-                guard let plane = MaskPlane(map, depth: .uint8) else { return nil }
-                maps[group.rawValue] = plane
-            }
-            out.scene = .init(maps: maps,
-                              coverage: Dictionary(uniqueKeysWithValues: scene.coverage.map { ($0.key.rawValue, $0.value) }),
+            for (group, map) in scene.maps { guard add(S.scene(group.rawValue), map) else { return nil } }
+            for (group, mask) in baked { guard add(S.baked(S.scene(group.rawValue)), mask) else { return nil } }
+            for (group, mask) in matted { guard add(S.matted(S.scene(group.rawValue)), mask) else { return nil } }
+            out.scene = .init(coverage: Dictionary(uniqueKeysWithValues: scene.coverage.map { ($0.key.rawValue, $0.value) }),
                               confident: Dictionary(uniqueKeysWithValues: scene.confident.map { ($0.key.rawValue, $0.value) }),
                               midtones: Dictionary(uniqueKeysWithValues: scene.tones.map { ($0.key.rawValue, $0.value.midtone) }),
                               inferenceSeconds: scene.inferenceSeconds)
         }
         if let faces {
-            var masks: [String: MaskPlane] = [:]
-            for (part, mask) in faces.masks {
-                guard let plane = MaskPlane(mask, depth: .uint8) else { return nil }
-                masks[part.rawValue] = plane
-            }
+            for (part, mask) in faces.masks { guard add(S.face(part.rawValue), mask) else { return nil } }
             out.faces = .init(faces: faces.faces.map { .init(bounds: $0.bounds, roll: $0.roll, eyesOpen: $0.eyesOpen,
-                                                             mouthOpen: $0.mouthOpen, points: $0.points) },
-                              masks: masks)
+                                                             mouthOpen: $0.mouthOpen, points: $0.points) })
         }
         return out
     }
 
-    /// Saved masks, if still good (`MeasurementKey.matches` the fixed decode they came from:
-    /// `PhotoReading(source, baseExposure:).settings`).
-    public init?(_ snapshot: Snapshot, decodedWith settings: EditSettings) {
-        guard snapshot.key.matches(settings), snapshot.baseExposure == settings.baseExposure else { return nil }
-        let people = snapshot.people.map {
-            PeopleMask(person: $0.person.image, skin: $0.skin.image, personCoverage: $0.personCoverage,
-                       skinCoverage: $0.skinCoverage, personTones: RegionTones(midtone: $0.personMidtone))
+    /// Saved masks of `source`, if still good: measured from its reference decode as it is now,
+    /// with these models on this system (`MeasurementKey`).
+    public init?(_ snapshot: Snapshot, of source: EditRenderer.Source) {
+        guard snapshot.key.matches(ReferenceDecode.settings(for: source)), snapshot.referenceVersion == ReferenceDecode.version
+        else { return nil }
+        self.init(restoring: snapshot)
+        // Saved before masks carried it: the source's own, as measuring would set it.
+        if snapshot.asShot == nil { asShot = (source.asShotTemperature, source.asShotTint) }
+    }
+
+    /// The masks as saved, whatever they were measured with (`PhotoMeasurements`: saved masks
+    /// stay until regenerated). Nil if a mask the snapshot names has no plane.
+    init?(restoring snapshot: Snapshot) {
+        typealias S = Snapshot
+        let planes = snapshot.planes
+        var people: PeopleMask?
+        if let p = snapshot.people {
+            guard let person = planes[S.person], let skin = planes[S.skin] else { return nil }
+            people = PeopleMask(person: person.image, skin: skin.image, personCoverage: p.personCoverage,
+                                skinCoverage: p.skinCoverage, personTones: RegionTones(midtone: p.personMidtone))
+        }
+        func groups<T>(_ d: [String: T]) -> [SceneGroup: T] {
+            Dictionary(uniqueKeysWithValues: d.compactMap { k, v in SceneGroup(rawValue: k).map { ($0, v) } })
         }
         let scene = snapshot.scene.map { s -> SceneMask in
-            func groups<T>(_ d: [String: T]) -> [SceneGroup: T] {
-                Dictionary(uniqueKeysWithValues: d.compactMap { k, v in SceneGroup(rawValue: k).map { ($0, v) } })
-            }
-            return SceneMask(maps: groups(s.maps).mapValues(\.image), coverage: groups(s.coverage),
-                             confident: groups(s.confident), tones: groups(s.midtones).mapValues { RegionTones(midtone: $0) },
+            let maps = Dictionary(uniqueKeysWithValues: planes.compactMap { kind, plane -> (SceneGroup, CIImage)? in
+                guard let name = S.sceneGroup(ofKind: kind), let group = SceneGroup(rawValue: name) else { return nil }
+                return (group, plane.image)
+            })
+            return SceneMask(maps: maps, coverage: groups(s.coverage), confident: groups(s.confident),
+                             tones: groups(s.midtones).mapValues { RegionTones(midtone: $0) },
                              inferenceSeconds: s.inferenceSeconds)
         }
-        self.init(people: people, scene: scene, sceneError: snapshot.sceneError, baseExposure: snapshot.baseExposure)
-        subject = snapshot.subject.map {
-            SubjectMask(subject: $0.subject.image, coverage: $0.coverage, subjectTones: RegionTones(midtone: $0.subjectMidtone),
-                        backgroundTones: RegionTones(midtone: $0.backgroundMidtone))
+        self.init(people: people, scene: scene, sceneError: snapshot.sceneError)
+        func made(_ prefix: String) -> [SceneGroup: CIImage] {
+            Dictionary(uniqueKeysWithValues: planes.compactMap { kind, plane -> (SceneGroup, CIImage)? in
+                guard kind.hasPrefix(prefix), let name = S.sceneGroup(ofKind: String(kind.dropFirst(prefix.count))),
+                      let group = SceneGroup(rawValue: name) else { return nil }
+                return (group, plane.image)
+            })
         }
-        classes = Dictionary(uniqueKeysWithValues: (snapshot.classes ?? [:]).compactMap { k, v in
-            AutoAdjust.SceneClass(rawValue: k).map { ($0, v) }
-        })
+        baked = made(S.bakedPrefix)
+        if people != nil { mattedPerson = planes[S.matted(S.person)]?.image }
+        matted = made(S.mattedPrefix)
+        if let s = snapshot.subject {
+            guard let plane = planes[S.subject] else { return nil }
+            subject = SubjectMask(subject: plane.image, coverage: s.coverage, subjectTones: RegionTones(midtone: s.subjectMidtone),
+                                  backgroundTones: RegionTones(midtone: s.backgroundMidtone))
+            mattedSubject = planes[S.matted(S.subject)]?.image
+        }
+        classes = snapshot.sceneClasses
         if let a = snapshot.asShot, a.count == 2 { asShot = (a[0], a[1]) }
         faces = snapshot.faces.map { f in
             FaceParts(faces: f.faces.map { .init(bounds: $0.bounds, roll: $0.roll, eyesOpen: $0.eyesOpen,
                                                  mouthOpen: $0.mouthOpen, points: $0.points) },
-                      masks: Dictionary(uniqueKeysWithValues: f.masks.compactMap { k, v in
-                          FaceParts.Part(rawValue: k).map { ($0, v.image) }
+                      masks: Dictionary(uniqueKeysWithValues: planes.compactMap { kind, plane -> (FaceParts.Part, CIImage)? in
+                          guard kind.hasPrefix("face."), let part = FaceParts.Part(rawValue: String(kind.dropFirst(5))) else { return nil }
+                          return (part, plane.image)
                       }))
         }
     }
@@ -275,5 +374,16 @@ extension AutoAdjust {
 
         /// `edit` with Auto's values.
         public func settings(on edit: EditSettings) -> EditSettings { values.applied(to: edit) }
+    }
+}
+
+extension Dictionary where Key == String {
+    /// The entries whose kind (a plane's or mask file's) is in mask `group`
+    /// (`EditMasks.Snapshot.group(ofKind:)`).
+    func inGroup(_ group: String) -> Self { filter { EditMasks.Snapshot.group(ofKind: $0.key) == group } }
+
+    /// `group`'s entries as `other` has them, the rest as they are.
+    func replacingGroup(_ group: String, from other: Self) -> Self {
+        filter { EditMasks.Snapshot.group(ofKind: $0.key) != group }.merging(other.inGroup(group)) { $1 }
     }
 }

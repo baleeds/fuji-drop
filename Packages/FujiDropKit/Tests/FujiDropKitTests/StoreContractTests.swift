@@ -167,6 +167,30 @@ final class StoreContractTests: XCTestCase {
         }
     }
 
+    /// Measurement files (docs/MASKS-PLAN.md M2): written once by name, read on another device
+    /// by name, never mistaken for a preview, and gone with the keeper.
+    func testMeasurementFilesAreWrittenOnceAndReadByName() async throws {
+        for rig in try rigs() {
+            let phone = try rig.device("iPhone"), mac = try rig.device("MacBook")
+            let (item, _) = try await keep(1, on: phone)
+            try await phone.putMeasurementFile(Data("record".utf8), named: "aaa.json", of: item)
+            try await phone.putMeasurementFile(Data("mask".utf8), named: "bbb.png", of: item)
+            try await mac.putMeasurementFile(Data("again".utf8), named: "bbb.png", of: item)
+            _ = try await mac.changes()
+            let record = try await mac.readMeasurementFile(named: "aaa.json", of: item)
+            XCTAssertEqual(record, Data("record".utf8), rig.name)
+            let mask = try await mac.readMeasurementFile(named: "bbb.png", of: item)
+            XCTAssertEqual(mask, Data("mask".utf8), "\(rig.name): written once")
+            let missing = try await mac.readMeasurementFile(named: "ccc.png", of: item)
+            XCTAssertNil(missing, rig.name)
+            let shared = try await mac.readPreview(of: item)
+            XCTAssertNil(shared, rig.name)
+            try await phone.remove(item)
+            let gone = try await mac.readMeasurementFile(named: "aaa.json", of: item)
+            XCTAssertNil(gone, "\(rig.name): removed with the keeper")
+        }
+    }
+
     // MARK: Helpers
 
     static let date = Date(timeIntervalSince1970: 1_796_292_000)

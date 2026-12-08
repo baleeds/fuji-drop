@@ -200,6 +200,19 @@ public actor FolderStore: LibraryStore {
         return try folder.fileSystem.read(url)
     }
 
+    /// `<name>.keepers/measured-<hash>.json` and `measured-<hash>.png`.
+    public func putMeasurementFile(_ data: Data, named name: String, of item: KeeperItem) throws {
+        let url = folder.url("\(ensureIndexed(item))/\(LibraryFolder.measurementFileName(name))")
+        guard !folder.fileSystem.exists(url) else { return }
+        try folder.fileSystem.write(data, to: url)
+    }
+
+    public func readMeasurementFile(named name: String, of item: KeeperItem) throws -> Data? {
+        let url = folder.url("\(location(of: item))/\(LibraryFolder.measurementFileName(name))")
+        guard folder.fileSystem.exists(url) else { return nil }
+        return try folder.fileSystem.read(url)
+    }
+
     public func readPreview(of item: KeeperItem) throws -> Data? {
         let url = folder.url("\(location(of: item))/\(LibraryFolder.previewFileName)")
         guard folder.fileSystem.exists(url) else { return nil }
@@ -522,6 +535,18 @@ public actor FolderStore: LibraryStore {
                     winner.item = item
                     winner.itemData = data
                 } else {
+                    complete = false
+                }
+            }
+            // Measurement files (named by content: the same name is the same file) the merged item
+            // may refer to.
+            for file in (try? fs.list(folder.url(loser.location))) ?? [] where LibraryFolder.isMeasurementFile(file.name) {
+                let destination = folder.url("\(winner.location)/\(file.name)")
+                guard !fs.exists(destination) else { continue }
+                do {
+                    try fs.write(try fs.read(folder.url("\(loser.location)/\(file.name)")), to: destination)
+                } catch {
+                    Self.log.error("Merging \(loser.location, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
                     complete = false
                 }
             }

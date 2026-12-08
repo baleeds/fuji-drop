@@ -17,7 +17,7 @@ final class HairProbeTests: XCTestCase {
             let source = try EditRenderer.Source(url: url)
             let name = url.deletingPathExtension().lastPathComponent
             let opened = EditSettings.unedited(source)
-            let masks = try EditMasks.measure(source, baseExposure: opened.baseExposure)
+            let masks = try EditMasks.measure(source)
             guard let faces = masks.faces, faces.mask(.hair) != nil else { return nil }
             var s = try AutoAdjust.solve(source, settings: opened).withRegions(masks).settings
             let scale = source.scale(forLongEdge: Self.longEdge)

@@ -30,9 +30,12 @@ public struct SceneMask: @unchecked Sendable {
 
     /// Whether the group was found. Mountains only count with sky in the picture: real ones
     /// rarely fill a frame, and a blurred background is the model's likeliest mistake.
-    public func has(_ group: SceneGroup) -> Bool {
-        if group == .mountain, !has(.sky) { return false }
-        return (coverage[group] ?? 0) >= Self.minimumCoverage && (confident[group] ?? 0) >= Self.minimumConfident
+    public func has(_ group: SceneGroup) -> Bool { Self.found(group, coverage: coverage, confident: confident) }
+
+    /// `has`, from the coverage and confident shares (a saved record's too).
+    static func found(_ group: SceneGroup, coverage: [SceneGroup: Double], confident: [SceneGroup: Double]) -> Bool {
+        if group == .mountain, !found(.sky, coverage: coverage, confident: confident) { return false }
+        return (coverage[group] ?? 0) >= minimumCoverage && (confident[group] ?? 0) >= minimumConfident
     }
 
     /// Measures the Masks tool's groups (`MaskRegion.sceneGroups`): the model runs on `image`

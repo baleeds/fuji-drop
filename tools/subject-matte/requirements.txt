@@ -1,0 +1,5 @@
+# torch and coremltools pinned together: newer torch breaks coremltools 9.0's converter.
+torch==2.7.0
+coremltools==9.0
+pillow
+numpy

@@ -16,7 +16,7 @@ final class SkinLumaProbeTests: XCTestCase {
             let owner = try XCTUnwrap(AutoReference.edit(for: url))
             let source = try EditRenderer.Source(url: url)
             let sample = url.deletingPathExtension().lastPathComponent
-            guard let faces = try EditMasks.measure(source, baseExposure: owner.baseExposure, scene: false,
+            guard let faces = try EditMasks.measure(source, scene: false,
                                                     faces: true, subject: false).faces,
                   let skin = faces.mask(.skin) else { continue }
             // The owner's edit without its crop and straighten, at the masks' size, so they line up.

@@ -525,12 +525,26 @@ public final class LibrarySession: ObservableObject {
                 for (ref, variant) in group {
                     // An editor may have opened since (`holdPreviewRenders`).
                     if library.previewRendersHeld { break render }
-                    guard let data = try? await LibraryPreviewRenderer().preview(of: variant, item: item, original: original) else {
+                    let masks = await library.masks(for: variant, of: key, original: original, background: true)
+                    if library.previewRendersHeld { break render }
+                    // The masks it needs aren't to be had (the renderer would measure its own): later
+                    // when the keeper's saved ones aren't here yet; not again this session when
+                    // measuring them failed.
+                    if masks == nil, library.needsMasks(variant, original: original) {
+                        if item.measurements == nil { failedRenders.insert(Self.renderSlot(ref, variant)) }
+                        continue
+                    }
+                    // After the masks: measuring or baking them may have saved the keeper's record.
+                    let version = await library.previewVersion(variant, of: key)
+                    guard let data = try? await LibraryPreviewRenderer().preview(of: variant, item: item, original: original,
+                                                                                  masks: masks) else {
                         failedRenders.insert(Self.renderSlot(ref, variant))
                         continue
                     }
-                    // Changed while rendering (the editor opened it, or a sync): it's still due.
-                    guard await library.variant(ref.id, of: key) == variant else { continue }
+                    // Changed while rendering (the editor opened it, a sync, or Regenerate's new
+                    // masks): it's still due.
+                    guard await library.variant(ref.id, of: key) == variant,
+                          await library.previewVersion(variant, of: key) == version else { continue }
                     _ = try? await library.storePreview(data, for: ref, version: variant.settingsHash)
                 }
                 revision += 1
@@ -788,7 +802,7 @@ public struct LibraryPreviewRenderer: LibraryPreviewRendering {
 
     public init() {}
 
-    public func preview(of variant: Variant, item: KeeperItem, original: URL?) async throws -> Data {
+    public func preview(of variant: Variant, item: KeeperItem, original: URL?, masks: EditMasks?) async throws -> Data {
         guard let original else { throw NoOriginal() }
         let out = FileManager.default.temporaryDirectory.appendingPathComponent("Preview-\(UUID().uuidString).heic")
         defer { try? FileManager.default.removeItem(at: out) }
@@ -796,7 +810,7 @@ public struct LibraryPreviewRenderer: LibraryPreviewRendering {
         let preset = ExportPreset(longEdge: LibraryKeeping.previewPixels, format: .heic, includeLocation: false)
         return try await Background.preview { () -> Result<Data, Error> in
             Result {
-                try RecipeRender.write(original: original, settings: settings, to: out, preset: preset, quality: 0.8)
+                try RecipeRender.write(original: original, settings: settings, masks: masks, to: out, preset: preset, quality: 0.8)
                 return try Data(contentsOf: out)
             }
         }.get()

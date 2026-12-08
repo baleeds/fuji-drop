@@ -55,7 +55,7 @@ public final class PhotoEngine: @unchecked Sendable {
         public var allowDecode: Bool
         public var masks: EditMasks?
         /// Show Mask's tint for this target.
-        public var overlay: MaskTarget?
+        public var overlay: MaskOverlay?
         /// The part of the finished picture on screen (normalized, top-left origin); the scopes
         /// measure only this.
         public var scopeRegion: CGRect
@@ -67,7 +67,7 @@ public final class PhotoEngine: @unchecked Sendable {
         public var interactive: Bool
 
         public init(settings: EditSettings, quality: EditRenderer.Quality = .exact, allowDecode: Bool = true,
-                    masks: EditMasks? = nil, overlay: MaskTarget? = nil, scopeRegion: CGRect = PhotoEngine.wholePicture,
+                    masks: EditMasks? = nil, overlay: MaskOverlay? = nil, scopeRegion: CGRect = PhotoEngine.wholePicture,
                     scopeZoom: Double = 1, scopes: Bool = true, interactive: Bool = true) {
             self.settings = settings
             self.quality = quality
@@ -160,9 +160,13 @@ public final class PhotoEngine: @unchecked Sendable {
             let analysis = EditAnalysis.isNeeded(for: s) ? analysisLocked(forDecode: decodedWith) : nil
             let base = decodedWith.sameDecode(as: s)
                 ? decoded : EditRenderer.approximate(decoded, decodedWith: decodedWith, as: s, source: source)
-            // The masks held with the decode (`HeldMaps`), when it's the held one as it is (a drag
-            // that approximates another decode, or a resized one, lays its own).
-            let maps = held.first { $0.image === base }?.maps
+            // The masks held with the decode (`HeldMaps`). A drag that approximates another decode
+            // from it reads them too (masks are baked over the reference decode, not this one), so
+            // its frames fit none; it adds none, since a map made over the approximation would
+            // follow its guide. A resized decode lays its own.
+            let entry = held.first { $0.image === decoded }
+            let maps = base === decoded ? entry?.maps
+                : base.extent == decoded.extent ? entry.map { HeldMaps(readingFrom: $0.maps) } : nil
             let (finished, guide) = EditRenderer.$quality.withValue(request.quality) {
                 EditRenderer.$heldMaps.withValue(maps) {
                     EditRenderer.finishWithGuide(base, settings: s, analysis: analysis, masks: request.masks,
@@ -411,7 +415,7 @@ public final class PhotoEngine: @unchecked Sendable {
         let settings: EditSettings
         /// An interactive picture is never reused as the exact one.
         let quality: EditRenderer.Quality
-        let overlay: MaskTarget?
+        let overlay: MaskOverlay?
         let hasMasks: Bool
     }
     /// The last two pictures, newest first: with and without a mask tint, so Show Mask toggled

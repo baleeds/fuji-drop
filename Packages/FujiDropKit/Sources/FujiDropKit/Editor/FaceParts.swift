@@ -440,14 +440,18 @@ public struct FaceParts: @unchecked Sendable {
     }
 }
 
-/// The face models (tools/face-models), loaded once.
+/// The face models (tools/face-models), kept loaded (`GatedModel`): each loads on first use, is let
+/// go on memory pressure, and loads again when next needed.
 final class FaceModels: @unchecked Sendable {
-    private let landmarkModel: MLModel
-    private let hairModel: MLModel
+    private let landmarkModel = GatedModel("FaceLandmarks")
+    private let hairModel = GatedModel("HairSegmenter")
+    private let blendshapeModel = GatedModel("FaceBlendshapes")
+    private let accessoryModel = GatedModel("FaceAccessories")
 
+    /// Fails if the landmark and hair models can't load.
     private init() throws {
-        landmarkModel = try BundledModel.load("FaceLandmarks")
-        hairModel = try BundledModel.load("HairSegmenter")
+        _ = try landmarkModel.loaded()
+        _ = try hairModel.loaded()
     }
 
     static func shared() throws -> FaceModels {
@@ -464,7 +468,7 @@ final class FaceModels: @unchecked Sendable {
 
     /// 478 points in the 256-px input (x right, y down) and the face-presence logit.
     func landmarks(_ image: CGImage) throws -> (points: [CGPoint], score: Float) {
-        let out = try landmarkModel.prediction(from: BundledModel.input(image, for: landmarkModel))
+        let out = try landmarkModel.predict { try BundledModel.input(image, for: $0) }
         guard let points = out.featureValue(for: "landmarks")?.multiArrayValue,
               let score = out.featureValue(for: "faceScore")?.multiArrayValue else { throw BundledModel.ModelError.missing("landmarks output") }
         let v = Self.floats(points)
@@ -474,43 +478,20 @@ final class FaceModels: @unchecked Sendable {
     /// The 52 blendshape scores (`FaceMeshTopology.blendshapeNames`) from the 478 landmarks in
     /// the landmark model's 256-px crop. The model loads on first use.
     func blendshapes(_ points: [CGPoint]) throws -> [Float] {
-        let model = try blendshapeModel()
         let inputs = FaceMeshTopology.blendshapeInputs
         let array = try MLMultiArray(shape: [1, NSNumber(value: inputs.count), 2], dataType: .float32)
         for (k, i) in inputs.enumerated() {
             array[[0, NSNumber(value: k), 0]] = NSNumber(value: Float(points[i].x))
             array[[0, NSNumber(value: k), 1]] = NSNumber(value: Float(points[i].y))
         }
-        let out = try model.prediction(from: MLDictionaryFeatureProvider(dictionary: ["points": array]))
+        let out = try blendshapeModel.predict { _ in try MLDictionaryFeatureProvider(dictionary: ["points": array]) }
         guard let scores = out.featureValue(for: "blendshapes")?.multiArrayValue else { throw BundledModel.ModelError.missing("blendshapes output") }
         return Self.floats(scores)
     }
 
-    private var blendshapes_: MLModel?
-    private let blendshapeLock = NSLock()
-    private var accessories_: MLModel??
-    private let accessoryLock = NSLock()
-    private func accessoryModel() -> MLModel? {
-        accessoryLock.lock()
-        defer { accessoryLock.unlock() }
-        if let accessories_ { return accessories_ }
-        let m = try? BundledModel.load("FaceAccessories")
-        accessories_ = .some(m)
-        return m
-    }
-
-    private func blendshapeModel() throws -> MLModel {
-        blendshapeLock.lock()
-        defer { blendshapeLock.unlock() }
-        if let blendshapes_ { return blendshapes_ }
-        let m = try BundledModel.load("FaceBlendshapes")
-        blendshapes_ = m
-        return m
-    }
-
     /// Hair probability, 512×512, rows top-down.
     func hair(_ image: CGImage) throws -> [Float] {
-        let out = try hairModel.prediction(from: BundledModel.input(image, for: hairModel))
+        let out = try hairModel.predict { try BundledModel.input(image, for: $0) }
         guard let hair = out.featureValue(for: "hair")?.multiArrayValue else { throw BundledModel.ModelError.missing("hair output") }
         return Self.floats(hair)
     }
@@ -522,8 +503,8 @@ final class FaceModels: @unchecked Sendable {
     /// nil if the model can't load (then faces have no accessories, and every other part still
     /// measures). The model loads on first use.
     func accessories(_ image: CGImage) throws -> [Float]? {
-        guard let accessoryModel = accessoryModel() else { return nil }
-        let out = try accessoryModel.prediction(from: BundledModel.input(image, for: accessoryModel))
+        let out: MLFeatureProvider
+        do { out = try accessoryModel.predict { try BundledModel.input(image, for: $0) } } catch is GatedModel.LoadFailed { return nil }
         guard let map = out.featureValue(for: "accessories")?.multiArrayValue else { throw BundledModel.ModelError.missing("accessories output") }
         return Self.floats(map)
     }

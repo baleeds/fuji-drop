@@ -104,7 +104,7 @@ final class MaskRegionTests: XCTestCase {
     }
 
     private func masks(_ image: CGImage) throws -> EditMasks {
-        EditMasks(people: try PeopleMask.measure(image), scene: try SceneMask.measure(image), sceneError: nil, baseExposure: 0)
+        EditMasks(people: try PeopleMask.measure(image), scene: try SceneMask.measure(image), sceneError: nil)
     }
 
     func testMeasuresSkyAndItsMidtone() throws {
@@ -121,7 +121,7 @@ final class MaskRegionTests: XCTestCase {
         let m = try masks(cg)
         let picture = CIImage(cgImage: cg)
         var s = EditSettings()
-        s.sky.exposure = 1
+        s[.sky].exposure = 1
         let plain = EditRenderer.finish(picture, settings: EditSettings())
         let edited = EditRenderer.finish(picture, settings: s, masks: m)
         // Top of the fixture is sky, bottom is a pebble beach.
@@ -140,8 +140,8 @@ final class MaskRegionTests: XCTestCase {
         s[.skin].hue = -0.3
         s[.sky].exposure = -0.5
         s[.greenery].saturation = 0.3
-        XCTAssertEqual(s.peopleExposure, 0.5, "people keep their saved keys")
-        XCTAssertEqual(s.skinHue, -0.3)
+        XCTAssertEqual(s[.person].exposure, 0.5, "people keep their saved keys")
+        XCTAssertEqual(s[.skin].hue, -0.3)
         XCTAssertEqual(s.masksInUse, [.sky, .greenery, .person, .skin])
         XCTAssertTrue(s.usesScene)
         XCTAssertTrue(s.usesPeople)
@@ -155,7 +155,7 @@ final class MaskRegionTests: XCTestCase {
         let nine = try XCTUnwrap(EditSettings.decode(Data(#"{"version":9,"stock":"portra400","shadows":0.5,"sky":{"exposure":0.3}}"#.utf8)))
         XCTAssertEqual(nine.stock, "portra400")
         XCTAssertEqual(nine.shadows, 0.5)
-        XCTAssertEqual(nine.sky.exposure, 0.3)
+        XCTAssertEqual(nine[.sky].exposure, 0.3)
         XCTAssertFalse(nine.needsBaseExposure)
     }
 
@@ -218,10 +218,10 @@ final class MaskRegionTests: XCTestCase {
         s[.vehicles].clarity = 0.4
         s[.animals].saturation = 0.1
         XCTAssertEqual(s.masksInUse, [.flowers, .walls, .windows, .vehicles, .animals])
-        XCTAssertEqual(s.windows.exposure, -1)
+        XCTAssertEqual(s[.windows].exposure, -1)
         XCTAssertEqual(EditSettings.decode(try s.encoded()), s)
         let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: s.encoded()) as? [String: Any])
-        XCTAssertNotNil(saved["windows"])
+        XCTAssertNotNil(saved["layers"])
         XCTAssertTrue(MaskRegion.windows.sliders.contains(.exposure), "Windows brings back a bright view")
         XCTAssertTrue(Acknowledgements.efficientViTLicence.contains("Apache License"), "the model's licence ships")
     }
@@ -232,7 +232,7 @@ final class MaskRegionTests: XCTestCase {
         let values = (0..<(w * h)).map { Float($0 % w < w / 4 ? 1 : 0) }
         let subject = SubjectMask(subject: EditRenderer.lumaImage(values, width: w, height: h), coverage: 0.25,
                                   subjectTones: .empty, backgroundTones: .empty)
-        var m = EditMasks(people: nil, scene: nil, sceneError: nil, baseExposure: 0)
+        var m = EditMasks(people: nil, scene: nil, sceneError: nil)
         XCTAssertFalse(m.has(.subject) || m.has(.background))
         m.subject = subject
         XCTAssertTrue(m.has(.subject) && m.has(.background))
@@ -251,7 +251,7 @@ final class MaskRegionTests: XCTestCase {
         let m = try masks(cg)
         let picture = CIImage(cgImage: cg)
         var s = EditSettings()
-        s.sky.dehaze = 1
+        s[.sky].dehaze = 1
         let analysis = EditAnalysis.analyze(decoded: picture, settings: s)
         let plain = EditRenderer.finish(picture, settings: EditSettings())
         let edited = EditRenderer.finish(picture, settings: s, analysis: analysis, masks: m)
@@ -298,8 +298,8 @@ final class MaskRegionTests: XCTestCase {
     func testRenderFromRAWWithMaskSettings() throws {
         let src = try EditRendererTests().fixture()
         var s = EditSettings()
-        s.sky.exposure = 1
-        s.greenery.warmth = 0.5
+        s[.sky].exposure = 1
+        s[.greenery].warmth = 0.5
         let plain = try EditRenderer.render(src, settings: EditSettings())
         let edited = try EditRenderer.render(src, settings: s)
         XCTAssertEqual(edited.extent, plain.extent)

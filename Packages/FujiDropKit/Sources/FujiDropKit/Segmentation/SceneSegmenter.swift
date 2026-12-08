@@ -61,11 +61,8 @@ public final class SceneSegmenter: @unchecked Sendable {
 
     public let groups: [SceneGroup]
 
-    private let compiledURL: URL
-    private let computeUnits: MLComputeUnits
-    private let lock = NSLock()
-    /// Loaded functions by name; portrait and square load when first needed.
-    private var models: [String: MLModel] = [:]
+    /// Each function, kept loaded (`GatedModel`); portrait and square load when first needed.
+    private let models: [String: GatedModel]
 
     /// One segmenter for the app, loaded on first use.
     public static func shared() throws -> SceneSegmenter {
@@ -87,7 +84,7 @@ public final class SceneSegmenter: @unchecked Sendable {
     public static func warmUp() {
         DispatchQueue.global(qos: .utility).async {
             guard let segmenter = try? shared() else { return }
-            for function in functions { _ = try? segmenter.model(for: function) }
+            for model in segmenter.models.values { model.warmUp() }
         }
     }
 
@@ -96,10 +93,11 @@ public final class SceneSegmenter: @unchecked Sendable {
 
     /// Loads the bundled model (`BundledModel`).
     init(computeUnits: MLComputeUnits) throws {
-        do { compiledURL = try BundledModel.compiled("SceneMasksModel") } catch { throw SegmenterError.modelMissing }
-        self.computeUnits = computeUnits
-        let landscape = try Self.loadFunction("landscape", at: compiledURL, computeUnits: computeUnits)
-        models["landscape"] = landscape
+        models = Dictionary(uniqueKeysWithValues: Self.functions.map {
+            ($0.name, GatedModel("SceneMasksModel", computeUnits: computeUnits, function: $0.name))
+        })
+        let landscape: MLModel
+        do { landscape = try models["landscape"]!.loaded() } catch { throw SegmenterError.modelMissing }
         let meta = landscape.modelDescription.metadata[.creatorDefinedKey] as? [String: String]
         if let json = meta?["groups"]?.data(using: .utf8),
            let names = try? JSONDecoder().decode([String].self, from: json) {
@@ -108,29 +106,6 @@ public final class SceneSegmenter: @unchecked Sendable {
         } else {
             groups = SceneGroup.allCases
         }
-    }
-
-    private static func loadFunction(_ name: String, at url: URL, computeUnits: MLComputeUnits) throws -> MLModel {
-        let config = MLModelConfiguration()
-        config.computeUnits = computeUnits
-        config.functionName = name
-        return try MLModel(contentsOf: url, configuration: config)
-    }
-
-    /// Loaded outside the lock: a first GPU load can take many seconds (`warmUp`), and a photo
-    /// needing another function shouldn't wait on it. Two callers may load the same function
-    /// once each; the first stored wins.
-    private func model(for function: Function) throws -> MLModel {
-        lock.lock()
-        let cached = models[function.name]
-        lock.unlock()
-        if let cached { return cached }
-        let m = try Self.loadFunction(function.name, at: compiledURL, computeUnits: computeUnits)
-        lock.lock()
-        defer { lock.unlock() }
-        if let stored = models[function.name] { return stored }
-        models[function.name] = m
-        return m
     }
 
     /// The function closest in aspect to an image.
@@ -143,12 +118,13 @@ public final class SceneSegmenter: @unchecked Sendable {
 
     public func segment(_ image: CGImage) throws -> SceneMasks {
         let function = Self.function(for: image.width, image.height)
-        let model = try model(for: function)
+        let model = models[function.name]!
+        _ = try model.loaded()  // not timed: the time is the prediction's
         let input = try MLFeatureValue(cgImage: image, pixelsWide: function.width, pixelsHigh: function.height,
                                        pixelFormatType: kCVPixelFormatType_32BGRA,
                                        options: [.cropAndScale: VNImageCropAndScaleOptionScaleFill])
         let t0 = Date()
-        let output = try model.prediction(from: MLDictionaryFeatureProvider(dictionary: ["image": input]))
+        let output = try model.predict { _ in try MLDictionaryFeatureProvider(dictionary: ["image": input]) }
         let seconds = Date().timeIntervalSince(t0)
         guard let array = output.featureValue(for: "masks")?.multiArrayValue,
               array.shape.count == 4, array.dataType == .float32,

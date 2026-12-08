@@ -254,7 +254,7 @@ enum ColorTools {
 
     private static let kernel: CIColorKernel? = MetalKernels.colorKernels(source, label: "Color tools")["colorTools"]
 
-    private static let source = """
+    static let source = """
     #include <CoreImage/CoreImage.h>
     using namespace metal;
 

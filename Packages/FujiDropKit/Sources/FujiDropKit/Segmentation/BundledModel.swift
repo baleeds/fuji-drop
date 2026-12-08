@@ -43,13 +43,6 @@ enum BundledModel {
         return "\(name)-\(String(key, radix: 16))"
     }
 
-    static func load(_ name: String, computeUnits: MLComputeUnits = .all, function: String? = nil) throws -> MLModel {
-        let config = MLModelConfiguration()
-        config.computeUnits = computeUnits
-        if let function { config.functionName = function }
-        return try MLModel(contentsOf: compiled(name), configuration: config)
-    }
-
     /// `image` as the model's "image" input, scaled to its size.
     static func input(_ image: CGImage, for model: MLModel) throws -> MLFeatureProvider {
         guard let constraint = model.modelDescription.inputDescriptionsByName["image"]?.imageConstraint else {

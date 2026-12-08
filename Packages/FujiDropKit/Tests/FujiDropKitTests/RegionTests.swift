@@ -11,12 +11,12 @@ final class RegionRecipeTests: XCTestCase {
         XCTAssertEqual(s.faceTeeth, AutoRegionTuning.faceTeeth)
         XCTAssertEqual(s.faceHair, 0.30)
         XCTAssertEqual(s[.skin], AutoRegionTuning.skin)
-        XCTAssertEqual(s.background, AutoRegionTuning.background)
-        XCTAssertEqual(s.subject, AutoRegionTuning.portraitSubject)
-        XCTAssertEqual(s.subject.texture, 0.06)
-        XCTAssertEqual(s.background.texture, -0.08)
-        XCTAssertEqual(s.sky, .init(clarity: 0.03, texture: -0.25, sharpening: -0.05), "the sky's detail only")
-        XCTAssertEqual(s.mountains, .init(clarity: 0.02, sharpening: 0.05))
+        XCTAssertEqual(s[.background], AutoRegionTuning.background)
+        XCTAssertEqual(s[.subject], AutoRegionTuning.portraitSubject)
+        XCTAssertEqual(s[.subject].texture, 0.06)
+        XCTAssertEqual(s[.background].texture, -0.08)
+        XCTAssertEqual(s[.sky], .init(clarity: 0.03, texture: -0.25, sharpening: -0.05), "the sky's detail only")
+        XCTAssertEqual(s[.mountains], .init(clarity: 0.02, sharpening: 0.05))
         XCTAssertEqual([s.dehaze, s.texture, s.clarity, s.sharpening], [0, 0, 0, 0])
     }
 
@@ -24,11 +24,11 @@ final class RegionRecipeTests: XCTestCase {
     func testLandscapeDetail() {
         let (s, notes) = AutoAdjust.regions(.init(sky: 0.4, regions: [.greenery, .walls, .windows]), on: EditSettings())
         XCTAssertEqual([s.texture, s.clarity, s.sharpening], [0.08, 0.02, 0])
-        XCTAssertEqual(s.greenery, .init(texture: 0.03))
-        XCTAssertEqual(s.walls.texture, -0.03)
-        XCTAssertTrue(s.windows.isIdentity, "no detail sliders")
-        XCTAssertEqual(s.sky.texture, -0.25)
-        XCTAssertEqual(s.sky.contrast, AutoRegionTuning.skyContrast, "and the rest of the sky's recipe")
+        XCTAssertEqual(s[.greenery], .init(texture: 0.03))
+        XCTAssertEqual(s[.walls].texture, -0.03)
+        XCTAssertTrue(s[.windows].isIdentity, "no detail sliders")
+        XCTAssertEqual(s[.sky].texture, -0.25)
+        XCTAssertEqual(s[.sky].contrast, AutoRegionTuning.skyContrast, "and the rest of the sky's recipe")
         XCTAssertTrue(notes.contains { $0.hasPrefix("detail") && $0.contains("sky -25/+3/-5") }, notes.joined(separator: "; "))
         var own = EditSettings()
         own.texture = -0.2
@@ -42,17 +42,17 @@ final class RegionRecipeTests: XCTestCase {
             a.detail = .init()
             return a
         }
-        XCTAssertEqual(s.subject, AutoRegionTuning.subject)
-        XCTAssertEqual(noDetail(s.sky), noDetail(AutoRegionTuning.sky))
-        XCTAssertEqual(noDetail(s.mountains), noDetail(AutoRegionTuning.mountains))
+        XCTAssertEqual(s[.subject], AutoRegionTuning.subject)
+        XCTAssertEqual(noDetail(s[.sky]), noDetail(AutoRegionTuning.sky))
+        XCTAssertEqual(noDetail(s[.mountains]), noDetail(AutoRegionTuning.mountains))
         XCTAssertEqual(s.dehaze, AutoRegionTuning.landscapeDehaze)
         XCTAssertEqual(s.saturation, AutoRegionTuning.landscapeSaturation)
         XCTAssertFalse(s.usesFaces)
         // Too small for the sky's and mountains' recipes: their detail only.
         let (small, _) = AutoAdjust.regions(.init(sky: 0.05, mountains: 0.1), on: EditSettings())
-        XCTAssertEqual(noDetail(small.sky), .init())
-        XCTAssertEqual(noDetail(small.mountains), .init())
-        XCTAssertEqual(small.sky.texture, -0.25)
+        XCTAssertEqual(noDetail(small[.sky]), .init())
+        XCTAssertEqual(noDetail(small[.mountains]), .init())
+        XCTAssertEqual(small[.sky].texture, -0.25)
     }
 
     func testSkyFollowsItsColourAndHaze() {
@@ -86,9 +86,9 @@ final class RegionRecipeTests: XCTestCase {
     func testAFaceAtTheEdgeIsEnhancedButLeavesTheLandscape() {
         let (s, _) = AutoAdjust.regions(.init(faces: 1, portraitFaces: 0, subject: true, sky: 0.4), on: EditSettings())
         XCTAssertEqual(s.faceTeeth, AutoRegionTuning.faceTeeth)
-        XCTAssertEqual(s.sky.contrast, AutoRegionTuning.skyContrast)
-        XCTAssertEqual(s.subject, AutoRegionTuning.subject)
-        XCTAssertTrue(s.background.isIdentity)
+        XCTAssertEqual(s[.sky].contrast, AutoRegionTuning.skyContrast)
+        XCTAssertEqual(s[.subject], AutoRegionTuning.subject)
+        XCTAssertTrue(s[.background].isIdentity)
     }
 
     func testLandscapeKeepsTheEditsOwnDehazeAndSaturation() {
@@ -127,9 +127,9 @@ final class RegionRecipeTests: XCTestCase {
 
     func testRegionsItDoesNotSetAreKept() {
         var start = EditSettings()
-        start.water = .init(saturation: 0.2)
+        start[.water] = .init(saturation: 0.2)
         let (s, _) = AutoAdjust.regions(.init(sky: 0.5), on: start)
-        XCTAssertEqual(s.water, start.water)
+        XCTAssertEqual(s[.water], start[.water])
     }
 }
 
@@ -157,7 +157,7 @@ final class RegionTests: XCTestCase {
         let rows: [[String: Any]] = try AutoReference.eachPhoto(urls) { url in
             let owner = AutoReference.edit(for: url)!
             let source = try EditRenderer.Source(url: url)
-            let masks = try EditMasks.measure(source, baseExposure: owner.baseExposure)
+            let masks = try EditMasks.measure(source)
             var found: [String: Double] = [:]
             for region in MaskRegion.allCases where masks.has(region) {
                 found[region.rawValue] = masks.coverage(region) ?? 0

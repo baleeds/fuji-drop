@@ -77,7 +77,7 @@ enum FilmLight {
     /// working space and returns it with a gain in stops applied to every channel.
     private static let kernels = MetalKernels.colorKernels(source, label: "Film light")
 
-    private static let source = """
+    static let source = """
     #include <CoreImage/CoreImage.h>
     using namespace metal;
 

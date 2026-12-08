@@ -26,7 +26,7 @@ enum WindowMask {
 
     private static let kernels = MetalKernels.colorKernels(source, label: "Window mask")
 
-    private static let source = """
+    static let source = """
     #include <CoreImage/CoreImage.h>
     using namespace metal;
 

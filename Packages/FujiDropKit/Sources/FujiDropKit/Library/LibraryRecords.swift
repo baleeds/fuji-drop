@@ -121,6 +121,12 @@ public struct KeeperItem: Codable, Hashable, Sendable {
     /// it was kept, and filled in once the original is on a device (`recordCamera`); not an
     /// edit (`filled(from:)`).
     public var camera: CameraInfo?
+    /// The auto masks and what was measured with them (docs/MASKS-PLAN.md M2), shared by every
+    /// variant and device: a reference to their record, a measurement file in the store.
+    /// Measured once from the original (`KeepersLibrary.recordMeasurements`) and replaced only by
+    /// Regenerate; not an edit (`filled(from:)`). An older app drops it when it writes the item
+    /// back, and the next device to open the photo measures again.
+    public var measurements: PhotoMeasurements.Ref?
 
     public init(key: String, name: String, captureDate: Date?, moment: String?,
                 original: Original, mainVariant: UUID, modified: Stamp, camera: CameraInfo? = nil) {
@@ -138,11 +144,14 @@ public struct KeeperItem: Codable, Hashable, Sendable {
     public var isReadOnly: Bool { version > Self.currentVersion }
 
     /// This copy with what isn't an edit taken from other copies of it: facts read from the
-    /// original (camera details), which any device may fill in without a new stamp, so they
-    /// never compete with a real change made elsewhere.
+    /// original (camera details, the measurements), which any device may fill in without a new
+    /// stamp, so they never compete with a real change made elsewhere. Of several copies'
+    /// measurements, every device keeps the same (`PhotoMeasurements.preferred`).
     public func filled(from others: [KeeperItem]) -> KeeperItem {
         var item = self
         if item.camera == nil { item.camera = others.lazy.compactMap(\.camera).first }
+        item.measurements = ([measurements] + others.map(\.measurements)).compactMap { $0 }
+            .reduce(nil) { kept, next in kept.map { PhotoMeasurements.Ref.preferred($0, next) } ?? next }
         return item
     }
 }

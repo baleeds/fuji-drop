@@ -191,7 +191,7 @@ extension EditRenderer {
 
         private static let kernels = MetalKernels.colorKernels(source, label: "Detail")
 
-        private static let source = """
+        static let source = """
         #include <CoreImage/CoreImage.h>
         using namespace metal;
 
