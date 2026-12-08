@@ -710,6 +710,7 @@ extension EditRenderer {
         // Hair reaches past the faces' surroundings (long hair), so it's done on the whole picture.
         var image = image
         if hair > 0.001, let small = faces.mask(.hair) {
+            image = heldForFaces(image)
             let t = DetailTuning.self
             let a = EditSettings.MaskAdjustments(clarity: t.hairClarity * hair, texture: t.hairTexture * hair,
                                                  sharpening: t.hairSharpening * hair)
@@ -745,6 +746,7 @@ extension EditRenderer {
         // Faces too small to smooth are judged in the picture (the fixed decode), not this
         // rendering, so the preview and the full-size save agree.
         if skin > 0.001, pictureFaceWidth * 0.035 >= 1.5, let small = faces.mask(.skin) {
+            out = heldForFaces(out, area: region)
             let m = heldMask(small, guide: guide)
             let core = held("face skin core", from: [small]) {
                 let core = skinCore(small, reach: coarse / scale)
@@ -924,8 +926,27 @@ extension EditRenderer {
     /// for other settings): the analysis per decode, the masks per base exposure.
     public static func render(_ source: Source, settings: EditSettings, scale: Double = 1,
                               analysis: EditAnalysis? = nil, masks: EditMasks? = nil) throws -> CIImage {
-        try render(source, decoded: try decode(source, settings: settings, scale: scale), settings: settings,
-                   analysis: analysis, masks: masks)
+        // With masks, the decode is held in memory, as the zoomed view holds its own: each map laid
+        // over it is made in a render of its own and would decode the RAW again (docs/MASKS-PLAN.md,
+        // "Export (Dec 8)").
+        let decoded = try decode(source, settings: settings, scale: scale)
+        let hold = settings.needsMasks
+        return try $holdsPictureForFaces.withValue(hold) {
+            try render(source, decoded: hold ? AutoAdjust.Scene.held(decoded) : decoded, settings: settings,
+                       analysis: analysis, masks: masks)
+        }
+    }
+
+    /// Whether Face Enhance holds in memory what it reads more than once (export: a render of its
+    /// own). Core Image keeps no intermediates, so each read renders every layer under it again.
+    /// Not for the editor's renders, which would pay a render more on every frame.
+    @TaskLocal static var holdsPictureForFaces = false
+
+    /// `image` held in memory when `holdsPictureForFaces`; `area` only (laid over the rest) when given.
+    static func heldForFaces(_ image: CIImage, area: CGRect? = nil) -> CIImage {
+        guard holdsPictureForFaces, !image.extent.isInfinite else { return image }
+        guard let area else { return AutoAdjust.Scene.held(image) }
+        return AutoAdjust.Scene.held(image.cropped(to: area)).composited(over: image)
     }
 
     /// `render` from a decode already made (`decode` with these settings), e.g. one held in

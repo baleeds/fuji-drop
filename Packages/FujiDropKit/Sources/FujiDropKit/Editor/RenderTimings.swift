@@ -110,6 +110,8 @@ public enum RenderTimings {
         // The whole full-resolution frame with detail in the smallest mask in use.
         out.emit("full frame")
         try autoreleasepool { try fullFrame(source, s, bare: bare, masks: masks, reading: reading, out: &out) }
+        out.emit("export")
+        try autoreleasepool { try export(source, s, bare: bare, masks: masks, out: &out) }
         return out.text
     }
 
@@ -159,6 +161,71 @@ public enum RenderTimings {
         out.row("finish with the mask's detail", with)
         out.row("finish without it", without, String(format: "   → the detail costs %.0f ms", with - without))
         out.row("finish with no masks or Face Enhance", finish(bare, masks: nil))
+    }
+
+    // MARK: Export
+
+    /// A full-size HEIC as export writes it (`EditRenderer.render` from the RAW), in three parts:
+    /// the decode held in memory (with masks, as export does), the maps laid over it (each made
+    /// in a render of its own as the picture's graph is built; with Face Enhance, the picture
+    /// held before it, as export does), then the picture rendered and written; each run's memory. For the whole edit, its layers alone, its Face Enhance alone (with and without
+    /// Hair), and with neither.
+    private static func export(_ source: EditRenderer.Source, _ s: EditSettings, bare: EditSettings, masks: EditMasks,
+                               out: inout Report) throws {
+        let analysis = try EditAnalysis.analyze(source, settings: s)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("render-timings.heic")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let clock = ContinuousClock()
+        typealias Parts = (decode: Double, maps: Double, picture: Double, memory: MemoryMeter.Reading)
+        func run(_ v: EditSettings, holdingPicture: Bool = true) throws -> Parts {
+            let meter = MemoryMeter.start()
+            return try EditRenderer.$holdsPictureForFaces.withValue(holdingPicture && v.needsMasks) { try autoreleasepool {
+                var decoded: CIImage!, image: CIImage!
+                let d = try clock.measure {
+                    decoded = try EditRenderer.decode(source, settings: v, scale: 1)
+                    if v.needsMasks { decoded = AutoAdjust.Scene.held(decoded) }
+                }
+                let m = try clock.measure {
+                    image = try EditRenderer.render(source, decoded: decoded, settings: v, analysis: analysis, masks: masks)
+                }
+                let p = try clock.measure {
+                    try EditRenderer.writeExport(image, metadataFrom: source.url, to: file, format: .heic, quality: 0.9)
+                }
+                return (d / .milliseconds(1), m / .milliseconds(1), p / .milliseconds(1), meter.stop())
+            } }
+        }
+        func line(_ p: Parts) -> String {
+            String(format: "%.0f ms (decode %.0f, maps %.0f, picture and HEIC %.0f); ", p.decode + p.maps + p.picture, p.decode, p.maps, p.picture)
+                + "\(p.memory)"
+        }
+        var layersOnly = s
+        (layersOnly.faceSkin, layersOnly.faceEyes, layersOnly.faceTeeth, layersOnly.faceLips, layersOnly.faceHair) = (0, 0, 0, 0, 0)
+        var facesOnly = s
+        for i in facesOnly.layers.indices { facesOnly.layers[i].adjustments = .init() }
+        var facesNoHair = facesOnly
+        facesNoHair.faceHair = 0
+
+        out.section("export, full-size HEIC from the RAW, ms (mean of 2 after a warm-up): total, then decode held + maps + picture and HEIC")
+        out.emit("export warm-up " + line(try run(s)))
+        func mean(_ label: String, _ v: EditSettings, holdingPicture: Bool = true) throws {
+            let runs = try (1...2).map { i -> Parts in
+                let p = try run(v, holdingPicture: holdingPicture)
+                out.emit("export \(label) run \(i): " + line(p))
+                return p
+            }
+            let d = (runs[0].decode + runs[1].decode) / 2, m = (runs[0].maps + runs[1].maps) / 2
+            let p = (runs[0].picture + runs[1].picture) / 2
+            let peak = runs.map { $0.memory.peakFootprint - $0.memory.startFootprint }.max() ?? 0
+            let least = runs.compactMap(\.memory.leastAvailable).min()
+            out.row(label, d + m + p, String(format: " = %.0f + %.0f + %.0f", d, m, p)
+                    + "; peak +\(MemoryMeter.mb(peak))" + (least.map { ", least left \(MemoryMeter.mb($0))" } ?? ""))
+        }
+        try mean("whole edit", s)
+        try mean("whole edit, picture not held (before)", s, holdingPicture: false)
+        try mean("layers only (no Face Enhance)", layersOnly)
+        try mean("Face Enhance only (no layers)", facesOnly)
+        try mean("Face Enhance without Hair", facesNoHair)
+        try mean("no masks or Face Enhance", bare)
     }
 
     // MARK: Helpers

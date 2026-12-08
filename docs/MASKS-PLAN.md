@@ -847,6 +847,62 @@ ms (P0 3600). Phone whole-frame runs, in order: warm-up 6337 with the detail; 65
 against 11 without masks), so on the phone what's left in the zoomed view isn't fitting: it's the
 regions' adjusted pictures and blends, Face Enhance and the masks' detail over the area.
 
+### Export (Dec 8)
+
+- **Cause:** a full-size export (`EditRenderer.render` from the RAW) makes each map it lays (each
+  mask, Face Enhance's parts, the base layer) in a render of its own before the picture; the
+  decode wasn't held, and Core Image keeps no intermediates (`EditRenderer.context`), so each map
+  decoded the RAW again (DSCF0765's Auto edit: 21 maps).
+- **Fixed:** with masks, export holds the full-size decode in memory first (half floats, about
+  128 MB on the X-T1), as the zoomed view holds its own. Same pixels.
+- **Timings, decode held** (Time Renders' new export section: a full-size HEIC from the RAW, mean of 2 after a
+  warm-up; DSCF0765, Auto with its regions, 9 faces, Face Enhance on):
+
+  | Export | Mac14,5, ms | iPhone 16, ms (owner, Dec 8) |
+  | --- | --- | --- |
+  | Decode held (now) | 879 | 3960 |
+  | Decode not held (before) | 1233 | 7191 |
+  | No masks or Face Enhance | 235 | 406 |
+
+- **Mac, where the 879 ms goes** (a probe, since removed): decode 114 ms; the 21 maps about
+  270 ms (the matted masks enlarged plainly, 4–13 ms each; the rest along the picture's edges,
+  15–45 ms each: Greenery, Water, Buildings, Ground, Skin, the base layer, Face Enhance's skin
+  core and parts); the final render and HEIC about 500 ms. Face Enhance alone (no layers): maps
+  158 ms, final render and HEIC 544 ms; its Hair (0.3 here) works over the whole frame, the rest
+  within the faces' area. The layers alone, without Face Enhance: maps 209 ms, final 292 ms.
+- The "whole frame" rows above don't go through export's path (no maps held, decode held): on
+  the phone, the same run gave 6018 / 6457 ms there.
+- Memory on the phone: the least available logged during the export section was about 2.0 GB
+  (log lines between steps, not the peak).
+- **Phone split (owner, Dec 8; Time Renders' export section in parts: decode held + maps +
+  picture and HEIC, ms, mean of 2):**
+
+  | Export | DSCF0765 (9 faces) | 9228767335 (one person, larger sensor) |
+  | --- | --- | --- |
+  | Whole edit | 3904 = 210 + 1167 + 2528 | 9568 = 545 + 1666 + 7358 |
+  | Layers only | 1207 = 160 + 543 + 504 | 2511 = 556 + 1055 + 900 |
+  | Face Enhance only | 1779 = 170 + 674 + 935 | 4053 = 576 + 918 + 2559 |
+  | Face Enhance without Hair | 1257 = 179 + 559 + 518 | 1992 = 562 + 820 + 610 |
+  | No masks or Face Enhance | 398 | 848 |
+
+  The whole edit cost more than its layers and its Face Enhance apart (less the bare export):
+  about 1.3 s more on DSCF0765, 3.9 s on 9228767335, nearly all in the picture's render. On the
+  Mac, about 70 ms. Face Enhance's Hair (bands over the whole frame) and skin smoothing (blurs)
+  read the picture several times, each read rendering every layer under it again.
+- **Fixed:** at export, with Face Enhance's skin or Hair on, the picture is held in memory before
+  Face Enhance (`EditRenderer.holdsPictureForFaces`, set by `render` from the RAW; not the
+  editor's renders). Phone (owner, Dec 8), whole edit, mean of 2, with each run's peak:
+
+  | Whole edit | DSCF0765 | 9228767335 |
+  | --- | --- | --- |
+  | Picture held (now) | 3190 ms; peak +576–594 MB, least left 1545 MB | 5316 ms; peak +757–782 MB, least left 844 MB |
+  | Not held (before) | 3911 ms; peak +566–776 MB, least left 1472 MB | 9478 ms; peak +912–1089 MB, least left 713 MB |
+
+  Holding it takes about 1 s on DSCF0765 (in "maps") and saves about 1.7 s in the render. The rest
+  of that run: layers only 1214 ms, Face Enhance only 1673, without Hair 1147, no masks 382 on
+  DSCF0765; 2341, 3655, 1909, 866 on 9228767335. Hair: about 0.5 s and 1.75 s. Mac: no change
+  (1173 against 1082 ms, within the run's spread).
+
 ## Storage and sync
 
 - New store records next to the item: `measurements` (the `PhotoMeasurements` JSON) and
