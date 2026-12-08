@@ -22,7 +22,7 @@ and bright areas (Edge blend) matted once per photo at half size, regions as bak
 Rendering). M4b1 built Dec 7: Sky and Windows matted at half size, Choke and Feather ("M4b1
 results", under Rendering). M4b2 built Dec 7: the Subject matted by MEMatte on the GPU, Person
 from Subject ("M4b2 results", under Rendering). M4bM built Dec 7: one gate for every model call
-("M4bM results", under Rendering). M5 started Dec 8: three tools, masks owned by the photo (made from it) or the variant (drawn), layers that combine them, Mac first; smart
+("M4bM results", under Rendering). M5 started Dec 8: three tools, a mask as a list of selections, auto ones the photo's and the rest the mask's, Mac first; smart
 select spike ("M5: masks added by hand" and "Smart select spike", under Rendering).
 
 ## Why
@@ -734,35 +734,40 @@ over 8 levels (6 masks); hair strands and branches stay, a little softer
   `GenerateIterativeSegmentationRequest`). Smart select's selection is also to be used by a
   spot-repair tool later.
 - Order: a smart select spike first (below), then the tools. **Mac first**, then the phone.
-- **Names.** A **mask** is one selection of one thing or area: auto (the models': Subject,
-  Sky, …), selected (smart select), gradient (linear or radial), or brush. An **adjustment
-  layer** is an ordered list of masks, each added, subtracted or intersected, with the
-  adjustments and a name; its masks combined make the **layer's mask**. This replaces M3's mask
-  layer (one auto mask per layer) and brings combinations (M4c) into M5. Lightroom uses the
-  words the other way round (its "mask" is our layer's mask, its "component" our mask).
-- **Who owns a mask: how it's made.** Masks **made from the photo** belong to the **photo**: the
-  auto masks (as now, Greenery, Water and the rest included) and selected masks, saved and
-  matted once and shared by every variant. Masks **drawn by hand**, gradients and brushes, belong
-  to the **variant** and are shared by its layers. A layer only refers to masks, from either list.
-- **Photo masks aren't painted on.** To grow or trim one, a layer adds or subtracts a brush
-  mask; so the fix is that variant's. A selected mask is refined with included and excluded
-  taps before it's saved.
-
-Proposed in chat (Dec 8), not yet agreed:
-
-- A layer's entry: the mask it refers to, its mode (add, subtract, intersect), and its own Choke
-  and Feather, so two layers can use one mask differently. An entry with steps has its own
-  baked file, as M4b's layers do now.
-- The layer's mask is combined **at render**, not baked into one file: each mask keeps its size
+- **Names.** A **mask** is what an edit's adjustments apply through: an ordered list of
+  **selections**, each added, subtracted or intersected, with the adjustments and a name. A
+  **selection** is one thing or area: auto (the models': Subject, Sky, Greenery, …), selected
+  (smart select's taps or box), gradient (linear or radial), or brush. The same words in the
+  code. This replaces M3's layer (one auto mask, its adjustments) and brings combinations (M4c)
+  into M5. Lightroom's words: its mask is ours, its "component" our selection.
+- **Who owns a selection.** **Auto selections belong to the photo**, as auto masks do now (M2):
+  measured, matted and stored once, usable by every mask of every variant. **Selections the user
+  makes belong to the mask they're made in**: smart selections, gradients and brushes. No
+  sharing between masks or variants: duplicating a mask or a variant copies them, and since
+  files are content-addressed the copy stores nothing new. (This replaces two earlier ideas the
+  same day: selected masks kept with the photo, and drawn ones shared by a variant's masks.)
+- **No brush on an auto selection.** To grow or trim one, a mask adds or subtracts a brush
+  selection. A smart selection is refined with included and excluded taps before it's saved.
+- **A selection's use in a mask** has its own Choke and Feather, so two masks can use the
+  Subject differently. One with steps has its own baked file, as M4b's layers do now.
+- **A mask's selections are combined at render**, not baked into one file: each keeps its size
   and way of being enlarged (matted at half size, regions at 1500 along the picture's edges,
   gradients drawn at the render's size, brushes at 1500). This follows "Derived masks" under
-  Decisions. Export stays pixel-equal: the combination reads only saved pixels and parameters.
-- Storage: a selected mask is a mask file and a matted file in the photo's record, with how it
-  was made (the taps, for information only); Regenerate doesn't touch it. A gradient is its
-  parameters in the edit. A brush is a mask file at 1500, cropped to its strokes, written when
-  a stroke ends. Selected and brush files go when no variant, layer or undo step refers to them.
-- Luminance and colour ranges as masks of their own (computed from the reference decode,
-  belonging to the variant), intersected in a layer, in place of M4b3's per-layer ranges.
+  Decisions; export stays pixel-equal, since the combination reads only saved pixels and
+  parameters. The combined mask is held like today's maps, so a slider drag doesn't redo it; a
+  new decode (zoom, pan, export) enlarges each selection once. Not prototyped first (owner).
+- **Storage.** Smart selection and brush: a mask file in the variant's edit (a smart selection
+  also its matted file; the taps kept for information only, since they can't remake it on a
+  device without iOS 27 or after the model changes). Gradient: its parameters in the edit.
+  Files go when no variant or undo step refers to them.
+- **Ranges** (luminance, colour) become selections computed from the reference decode,
+  intersected in a mask, in place of M4b3's per-layer ranges.
+- **The UI shows only what's needed.** One selection per mask by default (tapping Sky makes a
+  Sky mask, as now). Opening a mask lists its selections with **Add** and **Subtract**.
+  Intersect isn't named: ranges show inside a mask as "Only where brightness / colour …".
+- **Follow-up, optional:** when a variant is made, it starts with the photo's already-refined
+  Subject, Person, Sky and Windows selections. (Duplicate as variant already copies the whole
+  recipe, masks included.)
 
 ### Smart select spike (Dec 8)
 
@@ -1111,7 +1116,7 @@ from the reference decode will move masked areas a little.
 | M3 | **Mask layers in `EditSettings`.** Edit-version bump and migration from per-region adjustments (R2). The one resolver. Editor UI lists masks as items. Regenerate per mask. | Old edits open with every adjustment on the matching layer; masked areas may shift once (R2). Editor and export compare pixel-equal at the same size. |
 | M4 | **Refinements and baked masks**: edges, luminance, colour, feather, choke; mask combinations; the resolver bakes, everything renders from baked masks. Split: M4a baked masks (done), M4b1 matted Sky and Windows and choke/feather, M4b2 learned matting for Subject and Person, M4bM model memory (one gate for every model call), M4b3 ranges ("M4b: refinements"), M4c combinations. | Export and a second device render from baked masks without the reference decode, pixel-equal to the editor at the same size. Refinements don't move with Exposure. Things and bright areas matted at half size, regions baked at 1500. **Performance 1 and 2:** no mask fitting in a drag frame or a preview render; the zoomed view does one upsample per mask. Drag frame and first zoomed render compared with P0. |
 | P1 | **Bounding boxes** (Rendering performance, 3): skip masks outside the zoomed area; crop each region's adjusted picture to its box plus reach. | Same pixels as without (test). Detail-in-a-small-mask render compared with P0. |
-| M5 | **Masks added by hand** (Mac first). A **selected thing** (a thing, M4b): tap, box or scribble on it; Vision's `GenerateIterativeSegmentationRequest` (iOS 27, macOS 27; model downloaded on first use) gives its mask, refined with more taps to include or exclude; learned matting gives its edge when the selection is done. It becomes **one of the photo's masks**, beside the auto ones: saved and matted once per photo, synced like them, listed with them, and any variant's layer refers to it as it does to Subject. Removing it takes it off the list; the mask itself is kept (layers that use it still render). A **drawn region** (a region): brush, linear and radial gradient, belonging to the variant (owner, Dec 8; Dec 7 had it specific to one layer). No brush on a photo mask: a layer adds or subtracts a brush mask instead (owner, Dec 8). | Hand-made masks sync and export as made. A selected thing is saved as its matted pixels (the taps alone can't remake it on a device without iOS 27, or after the model changes); a device without iOS 27 renders and uses it, but can't select a new one. |
+| M5 | **Masks of selections** (Mac first; "M5: masks added by hand"). A mask combines selections: auto (the photo's), smart selections (Vision's `GenerateIterativeSegmentationRequest`, iOS 27, macOS 27: tap, box or scribble, more taps to include or exclude; matted when done), linear and radial gradients, and brushes; the last three belong to the mask. Steps: (1) masks of selections in `EditSettings`, old edits as one auto selection each; (2) gradients; (3) brush; (4) smart select; (5) the phone. Follow-up: a new variant starts with the refined Subject, Person, Sky and Windows. | Masks with any selections sync and export as made; old edits render unchanged. A device without iOS 27 renders and edits smart selections but can't make one. |
 | M6 | **Attributes used**: Auto reads stored attributes; decide on XMP export (R4); library filters later. | Auto on a measured photo runs without measuring. |
 | P2 | **2× baked copies** of small masks for zoom, if M4's numbers show the zoomed upsample still costs or 100 % edges look soft. | Measured against M4. |
 | P3 | **Packed masks**, then one kernel for every region's tone and colour, if profiling after P1 shows the per-region blends matter. | Measured against P1; same pixels. |
