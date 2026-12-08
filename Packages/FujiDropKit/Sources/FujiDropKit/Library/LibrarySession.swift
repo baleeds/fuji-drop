@@ -525,9 +525,17 @@ public final class LibrarySession: ObservableObject {
                 for (ref, variant) in group {
                     // An editor may have opened since (`holdPreviewRenders`).
                     if library.previewRendersHeld { break render }
-                    let version = await library.previewVersion(variant, of: key)
                     let masks = await library.masks(for: variant, of: key, original: original, background: true)
                     if library.previewRendersHeld { break render }
+                    // The masks it needs aren't to be had (the renderer would measure its own): later
+                    // when the keeper's saved ones aren't here yet; not again this session when
+                    // measuring them failed.
+                    if masks == nil, library.needsMasks(variant, original: original) {
+                        if item.measurements == nil { failedRenders.insert(Self.renderSlot(ref, variant)) }
+                        continue
+                    }
+                    // After the masks: measuring or baking them may have saved the keeper's record.
+                    let version = await library.previewVersion(variant, of: key)
                     guard let data = try? await LibraryPreviewRenderer().preview(of: variant, item: item, original: original,
                                                                                   masks: masks) else {
                         failedRenders.insert(Self.renderSlot(ref, variant))

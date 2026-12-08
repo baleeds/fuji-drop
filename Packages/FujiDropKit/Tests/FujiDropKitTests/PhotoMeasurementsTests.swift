@@ -287,6 +287,62 @@ final class PhotoMeasurementsTests: XCTestCase {
         XCTAssertTrue(dueOnMac.contains(ref), "the other device makes it again too")
     }
 
+    /// A keeper's first masks, measured for its preview, save its record (a new preview
+    /// version): the preview made with them is kept, not thrown away and made again.
+    func testThePreviewMadeWithTheFirstMasksIsKept() async throws {
+        let source = try ZoomedRenderTests.fixture()
+        let phone = try library("iPhone")
+        var request = try keepRequest(1)
+        var s = EditSettings.unedited(source)
+        s[.person].exposure = 0.5
+        request = KeepRequest(key: request.key, name: request.name, captureDate: request.captureDate,
+                              original: source.url, kind: .raf, settings: s, variantName: "Auto")
+        let item = try await phone.keep(request)
+        let ref = VariantRef(key: request.key, id: item.mainVariant)
+        let due = await phone.previewsDue
+        XCTAssertTrue(due.contains(ref))
+        await phone.renderDuePreviews(with: StubRenderer())
+        let measured = await phone.item(request.key)
+        XCTAssertNotNil(measured?.measurements, "measured and saved for the preview")
+        let still = await phone.previewsDue
+        XCTAssertFalse(still.contains(ref), "the preview was kept")
+    }
+
+    /// A keeper whose saved masks can't be read here (offline): background renders wait for them
+    /// rather than measuring their own, and Regenerate of one mask doesn't save a record of it
+    /// alone over the others.
+    func testSavedMasksThatCantBeReadAreWaitedFor() async throws {
+        let source = try ZoomedRenderTests.fixture()
+        let phone = try library("iPhone")
+        let gate = GatedStore(store.device())
+        let mac = try KeepersLibrary(store: gate, catalogDirectory: temp.appendingPathComponent("Mac-catalog"),
+                                     device: DeviceID(name: "Mac"), now: clock.read)
+        let request = try keepRequest(1)
+        let item = try await phone.keep(request)
+        var s = EditSettings.unedited(source)
+        s[.person].exposure = 0.5
+        try await phone.updateVariant(item.mainVariant, of: request.key, settings: s)
+        _ = await phone.saveMeasured(Self.masks(source), source: source, of: request.key)
+        try await sent(phone)
+        await gate.setFailMeasurementReads(true)
+        try await mac.reconcile()
+        let found = await mac.variant(item.mainVariant, of: request.key)
+        let variant = try XCTUnwrap(found)
+        let onPhone = await phone.savedMeasurements(of: request.key)
+        let groups = try XCTUnwrap(onPhone).groups
+
+        let background = await mac.masks(for: variant, of: request.key, original: source.url, background: true)
+        XCTAssertNil(background, "waits for the saved masks")
+        do {
+            _ = try await mac.regenerateMasks(of: request.key, groups: ["scene.sky"], source: source)
+            XCTFail("regenerated over a record it couldn't read")
+        } catch is KeepersLibrary.SavedMasksUnreadable {}
+
+        await gate.setFailMeasurementReads(false)
+        let saved = await mac.savedMeasurements(of: request.key)
+        XCTAssertEqual(saved?.groups, groups, "the record is as it was")
+    }
+
     // MARK: Per-mask versions (M3)
 
     /// The masks again with a different sky (the grid turned over) and people's coverage.

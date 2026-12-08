@@ -555,6 +555,11 @@ public actor KeepersLibrary {
         return "\(variant.settingsHash)+\(ref.file.prefix(16))"
     }
 
+    /// Whether rendering `variant` from `original` lays the keeper's masks (`masks(for:…)`).
+    nonisolated func needsMasks(_ variant: Variant, original: URL?) -> Bool {
+        original != nil && !variant.isUnedited && variant.settings.needsMasks
+    }
+
     /// The keeper's saved masks changed (Regenerate, here or on another device): previews of the
     /// variants that use them are made again.
     private func masksChanged(_ key: String) {
@@ -702,10 +707,12 @@ public actor KeepersLibrary {
             // The original is here: fill in camera details if the record has none.
             if let original { await recordCamera(of: ref.key, from: original) }
             do {
-                let version = previewVersion(variant, of: ref.key)
                 let masks = await masks(for: variant, of: ref.key, original: original, background: true)
-                // An editor opened while the masks were measured: later.
-                if previewRendersHeld { continue }
+                // An editor opened while the masks were measured, or they aren't to be had yet: later
+                // (the renderer would measure its own).
+                if previewRendersHeld || masks == nil && needsMasks(variant, original: original) { continue }
+                // After the masks: measuring or baking them may have saved the keeper's record.
+                let version = previewVersion(variant, of: ref.key)
                 let data = try await renderer.preview(of: variant, item: item, original: original, masks: masks)
                 // The variant, or the masks it uses (Regenerate), may have changed while
                 // rendering; then it's still due.
@@ -798,6 +805,10 @@ public actor KeepersLibrary {
                                 on: { background ? await Background.preview($0) : await Background.raw($0) })
         }
         guard entries[key] != nil, !(background && previewRendersHeld) else { return nil }
+        // The keeper has saved masks this device can't read yet (not fetched, offline): a
+        // background render waits for them rather than measuring its own, which would differ
+        // and be shared under the saved masks' version. Export measures, for that render only.
+        if background, read != nil { return nil }
         let measure = { @Sendable () -> (EditMasks, EditRenderer.Source)? in
             guard let source = try? EditRenderer.Source(url: original), let masks = try? EditMasks.measure(source) else { return nil }
             return (masks, source)
@@ -907,7 +918,7 @@ public actor KeepersLibrary {
                                 editing: UUID? = nil) async throws -> (masks: EditMasks, before: [String: Int]) {
         guard let item = entries[key]?.item else { throw LibraryError.unknownItem(key) }
         guard !item.isReadOnly else { throw LibraryError.readOnly }
-        async let current = savedMeasurements(of: key)
+        async let reading = savedMeasurements(of: key)
         let generation = (item.measurements?.generation ?? 0) + 1
         let device = self.device.id.uuidString
         let wantsScene = groups?.contains { EditMasks.Snapshot.sceneGroup(ofKind: $0) != nil } ?? true
@@ -922,7 +933,11 @@ public actor KeepersLibrary {
         guard let (fresh, files) = made.1 else { throw MasksNotSaved() }
         if wantsScene, let error = made.0.sceneError { throw MasksNotMeasured(reason: error) }
         var measurements = fresh, before: [String: Int] = [:]
-        if let current = await current {
+        let current = await reading
+        // Some groups again over a saved record this device can't read: saving the new groups
+        // alone would drop the others for every variant and device.
+        if groups != nil, item.measurements != nil, current == nil { throw SavedMasksUnreadable() }
+        if let current {
             let regenerated = groups ?? current.groups.union(fresh.groups)
             measurements = current.regenerating(regenerated, from: fresh)
             before = Dictionary(uniqueKeysWithValues: regenerated.map { ($0, current.version(of: $0)) })
@@ -940,6 +955,11 @@ public actor KeepersLibrary {
     /// Regenerate measured the masks but couldn't save them.
     public struct MasksNotSaved: LocalizedError {
         public var errorDescription: String? { "The new masks couldn't be saved." }
+    }
+
+    /// Regenerate of some masks couldn't read the photo's saved ones (not on this device yet).
+    public struct SavedMasksUnreadable: LocalizedError {
+        public var errorDescription: String? { "The photo's saved masks aren't on this device yet. Try again when it's online." }
     }
 
     /// Regenerate couldn't measure a mask asked for (the scene model failed): nothing changed.

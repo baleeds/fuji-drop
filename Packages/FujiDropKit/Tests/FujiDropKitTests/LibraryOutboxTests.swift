@@ -604,6 +604,9 @@ actor GatedStore: LibraryStore {
     /// Only measurement files fail (an upload blip while the rest goes through).
     private var failMeasurementFiles = false
     func setFailMeasurementFiles(_ fail: Bool) { failMeasurementFiles = fail }
+    /// Reads of measurement files fail (offline).
+    private var failMeasurementReads = false
+    func setFailMeasurementReads(_ fail: Bool) { failMeasurementReads = fail }
     func hold() { holding = true }
     func release() {
         holding = false
@@ -689,7 +692,8 @@ actor GatedStore: LibraryStore {
     }
 
     func readMeasurementFile(named name: String, of item: KeeperItem) async throws -> Data? {
-        try await base.readMeasurementFile(named: name, of: item)
+        if failMeasurementReads { throw URLError(.notConnectedToInternet) }
+        return try await base.readMeasurementFile(named: name, of: item)
     }
 
     func remove(_ item: KeeperItem) async throws {
