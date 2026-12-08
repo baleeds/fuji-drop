@@ -1,3 +1,4 @@
+import CoreImage
 import Foundation
 
 /// One mask in an edit (docs/MASKS-PLAN.md M3): the photo's auto mask it's made from, a name,
@@ -14,10 +15,36 @@ public struct MaskLayer: Codable, Equatable, Sendable, Identifiable {
     public var name: String?
     public var inverted: Bool
     public var adjustments: EditSettings.MaskAdjustments
+    /// What's done to the mask before its adjustments (docs/MASKS-PLAN.md M4b): Choke and Feather.
+    public var steps = MaskSteps()
 
     public init(id: UUID = UUID(), mask: AutoMaskRef, name: String? = nil, inverted: Bool = false,
                 adjustments: EditSettings.MaskAdjustments = .init()) {
         (self.id, self.mask, self.name, self.inverted, self.adjustments) = (id, mask, name, inverted, adjustments)
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, mask, name, inverted, adjustments, steps }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        mask = try c.decode(AutoMaskRef.self, forKey: .mask)
+        name = try c.decodeIfPresent(String.self, forKey: .name)
+        inverted = try c.decode(Bool.self, forKey: .inverted)
+        adjustments = try c.decode(EditSettings.MaskAdjustments.self, forKey: .adjustments)
+        // Layers from before version 18 have none.
+        steps = try c.decodeIfPresent(MaskSteps.self, forKey: .steps) ?? MaskSteps()
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(mask, forKey: .mask)
+        try c.encodeIfPresent(name, forKey: .name)
+        try c.encode(inverted, forKey: .inverted)
+        try c.encode(adjustments, forKey: .adjustments)
+        // Left out when there are none, so the layer reads as before.
+        if !steps.isIdentity { try c.encode(steps, forKey: .steps) }
     }
 
     /// A new layer on the region's mask: Background is the Subject inverted. Its id is the
@@ -52,6 +79,57 @@ public struct MaskLayer: Codable, Equatable, Sendable, Identifiable {
 
     /// Whether it changes the picture.
     public var isActive: Bool { !adjustments.isIdentity }
+}
+
+/// A layer's steps on its mask (docs/MASKS-PLAN.md M4b), in a fixed order: Choke, then Feather.
+/// Each is a share of the picture's long edge, so a mask looks the same at every size.
+public struct MaskSteps: Codable, Hashable, Sendable {
+    /// −1…1: the mask grown (+) or shrunk (−) by up to `chokeReach`. Done on the stored mask,
+    /// before it's laid over the picture.
+    public var choke: Double = 0
+    /// 0…1: the mask's edge softened by a Gaussian of up to `featherReach` (its sigma). Done on
+    /// the mask as laid, so a region's laying along the picture's edges doesn't sharpen it again.
+    public var feather: Double = 0
+
+    /// At full Choke, how far the mask grows or shrinks: a share of the long edge (22 px at 1500).
+    public static let chokeReach = 0.015
+    /// At full Feather, the blur's sigma: a share of the long edge (15 px at 1500).
+    public static let featherReach = 0.01
+
+    public init(choke: Double = 0, feather: Double = 0) { (self.choke, self.feather) = (choke, feather) }
+
+    private enum CodingKeys: String, CodingKey { case choke, feather }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        choke = try c.decodeIfPresent(Double.self, forKey: .choke) ?? 0
+        feather = try c.decodeIfPresent(Double.self, forKey: .feather) ?? 0
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        if choke != 0 { try c.encode(choke, forKey: .choke) }
+        if feather != 0 { try c.encode(feather, forKey: .feather) }
+    }
+
+    public var isIdentity: Bool { abs(choke) < 0.001 && feather < 0.001 }
+
+    /// `mask` (at its own size) grown or shrunk by Choke.
+    func choked(_ mask: CIImage) -> CIImage {
+        let e = mask.extent
+        guard abs(choke) >= 0.001, !e.isInfinite else { return mask }
+        let radius = abs(choke) * Self.chokeReach * max(e.width, e.height)
+        return mask.clampedToExtent()
+            .applyingFilter(choke > 0 ? "CIMorphologyMaximum" : "CIMorphologyMinimum", parameters: [kCIInputRadiusKey: radius])
+            .cropped(to: e)
+    }
+
+    /// `mask` (as laid over the picture) softened by Feather.
+    func feathered(_ mask: CIImage) -> CIImage {
+        let e = mask.extent
+        guard feather >= 0.001, !e.isInfinite else { return mask }
+        return mask.clampedToExtent().applyingGaussianBlur(sigma: feather * Self.featherReach * max(e.width, e.height)).cropped(to: e)
+    }
 }
 
 /// An auto mask of the photo (`PhotoMeasurements`) and its version.

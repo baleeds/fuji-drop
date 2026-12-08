@@ -131,7 +131,8 @@ extension EditMasks {
         /// `ReferenceDecode.version` when measured.
         public var referenceVersion: Int
         /// Every mask, by kind: "person", "skin", "subject", "scene.<SceneGroup>" (the model's
-        /// grid), "baked.scene.<SceneGroup>" (`EditMasks.baked`), "face.<FaceParts.Part>".
+        /// grid), "baked.scene.<SceneGroup>" (`EditMasks.baked`), "matted.scene.<SceneGroup>"
+        /// (`EditMasks.matted`), "face.<FaceParts.Part>".
         /// `PhotoMeasurements` keeps these as files instead.
         public var planes: [String: MaskPlane] = [:]
         public var people: People?
@@ -143,6 +144,11 @@ extension EditMasks {
         public var classes: [String: Double]?
         /// `EditMasks.asShot`: Kelvin, tint.
         public var asShot: [Double]?
+
+        /// `classes` by their `AutoAdjust.SceneClass`.
+        var sceneClasses: [AutoAdjust.SceneClass: Double] {
+            Dictionary(uniqueKeysWithValues: (classes ?? [:]).compactMap { k, v in AutoAdjust.SceneClass(rawValue: k).map { ($0, v) } })
+        }
 
         public struct People: Codable, Sendable, Equatable {
             public var personCoverage: Double
@@ -184,6 +190,11 @@ extension EditMasks {
         /// A kind's baked mask (`EditMasks.baked`): "baked.<kind>".
         static func baked(_ kind: String) -> String { bakedPrefix + kind }
         static let bakedPrefix = "baked."
+        /// A kind's matted mask (`EditMasks.matted`): "matted.<kind>".
+        static func matted(_ kind: String) -> String { mattedPrefix + kind }
+        static let mattedPrefix = "matted."
+        /// Whether a kind is a baked or matted mask: made from the others (`EditMasks.baking`).
+        static func isMade(_ kind: String) -> Bool { kind.hasPrefix(bakedPrefix) || kind.hasPrefix(mattedPrefix) }
         /// The scene group a kind (or mask group) "scene.<group>" names; nil for any other.
         static func sceneGroup(ofKind kind: String) -> String? {
             kind.hasPrefix("scene.") ? String(kind.dropFirst(6)) : nil
@@ -193,6 +204,7 @@ extension EditMasks {
         /// skin, the face parts), "subject", or "scene.<group>" (its own kind).
         public static func group(ofKind kind: String) -> String {
             if kind.hasPrefix(bakedPrefix) { return group(ofKind: String(kind.dropFirst(bakedPrefix.count))) }
+            if kind.hasPrefix(mattedPrefix) { return group(ofKind: String(kind.dropFirst(mattedPrefix.count))) }
             if kind == person || kind == skin || kind.hasPrefix("face.") { return people }
             return kind
         }
@@ -257,6 +269,7 @@ extension EditMasks {
         if let scene {
             for (group, map) in scene.maps { guard add(S.scene(group.rawValue), map) else { return nil } }
             for (group, mask) in baked { guard add(S.baked(S.scene(group.rawValue)), mask) else { return nil } }
+            for (group, mask) in matted { guard add(S.matted(S.scene(group.rawValue)), mask) else { return nil } }
             out.scene = .init(coverage: Dictionary(uniqueKeysWithValues: scene.coverage.map { ($0.key.rawValue, $0.value) }),
                               confident: Dictionary(uniqueKeysWithValues: scene.confident.map { ($0.key.rawValue, $0.value) }),
                               midtones: Dictionary(uniqueKeysWithValues: scene.tones.map { ($0.key.rawValue, $0.value.midtone) }),
@@ -304,19 +317,21 @@ extension EditMasks {
                              inferenceSeconds: s.inferenceSeconds)
         }
         self.init(people: people, scene: scene, sceneError: snapshot.sceneError)
-        baked = Dictionary(uniqueKeysWithValues: planes.compactMap { kind, plane -> (SceneGroup, CIImage)? in
-            guard kind.hasPrefix(S.bakedPrefix), let name = S.sceneGroup(ofKind: String(kind.dropFirst(S.bakedPrefix.count))),
-                  let group = SceneGroup(rawValue: name) else { return nil }
-            return (group, plane.image)
-        })
+        func made(_ prefix: String) -> [SceneGroup: CIImage] {
+            Dictionary(uniqueKeysWithValues: planes.compactMap { kind, plane -> (SceneGroup, CIImage)? in
+                guard kind.hasPrefix(prefix), let name = S.sceneGroup(ofKind: String(kind.dropFirst(prefix.count))),
+                      let group = SceneGroup(rawValue: name) else { return nil }
+                return (group, plane.image)
+            })
+        }
+        baked = made(S.bakedPrefix)
+        matted = made(S.mattedPrefix)
         if let s = snapshot.subject {
             guard let plane = planes[S.subject] else { return nil }
             subject = SubjectMask(subject: plane.image, coverage: s.coverage, subjectTones: RegionTones(midtone: s.subjectMidtone),
                                   backgroundTones: RegionTones(midtone: s.backgroundMidtone))
         }
-        classes = Dictionary(uniqueKeysWithValues: (snapshot.classes ?? [:]).compactMap { k, v in
-            AutoAdjust.SceneClass(rawValue: k).map { ($0, v) }
-        })
+        classes = snapshot.sceneClasses
         if let a = snapshot.asShot, a.count == 2 { asShot = (a[0], a[1]) }
         faces = snapshot.faces.map { f in
             FaceParts(faces: f.faces.map { .init(bounds: $0.bounds, roll: $0.roll, eyesOpen: $0.eyesOpen,

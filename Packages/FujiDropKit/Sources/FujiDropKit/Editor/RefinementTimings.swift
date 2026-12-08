@@ -37,8 +37,11 @@ public enum RefinementTimings {
         let size = decoded.extent.size
         line(String(format: "reference decode %.0f × %.0f", size.width, size.height))
 
-        // Each found region's mask as the renderer lays it, made once (not timed).
-        let found = EditRenderer.maskImages(blended + matted, masks: masks, guide: guide)
+        // Each found region's mask as the renderer lays it, made once (not timed): Sky and Windows
+        // as baked, not matted (that's what's timed).
+        var unmatted = masks!
+        unmatted.matted = [:]
+        let found = EditRenderer.maskImages(blended + matted, masks: unmatted, guide: guide)
             .map { ($0.0, EditRenderer.eightBit($0.1)!.insertingIntermediate()) }
         for (_, m) in found { readBack(m) }
         line("found: " + found.map { String(format: "%@ %.0f%%", $0.0.rawValue, RenderTimings.mean($0.1) * 100) }.joined(separator: ", "))
@@ -76,6 +79,29 @@ public enum RefinementTimings {
             let times = (0..<5).map { _ in time(region, mask) }.sorted()
             line("  " + label(region) + String(format: "%7.0f  (%.0f–%.0f)", times[2], times[0], times[4]))
         }
+
+        // M4b1, as the app bakes: the half-size decode, then the scene fitted at 1500 px and the
+        // bright areas matted at half size by Edge blend, each read back at 8 bits.
+        line("\nbake (M4b1), ms: decode at half size, fit the scene, matte the bright areas; then median of 3")
+        var plain = masks!
+        (plain.baked, plain.matted) = ([:], [:])
+        var bakes: [(decode: Double, bake: Double)] = []
+        for _ in 0..<4 {
+            autoreleasepool {
+                var half: CIImage?
+                let d = (try? clock.measure { half = try ReferenceDecode.mattingDecode(source) }) ?? .zero
+                var baked = plain
+                let b = clock.measure { baked = plain.baking(reference: decoded, half: { half }) }
+                bakes.append((d / .milliseconds(1), b / .milliseconds(1)))
+                if bakes.count == 1, let half {
+                    line(String(format: "  half-size decode %.0f × %.0f; matted: %@", half.extent.width, half.extent.height,
+                                baked.matted.keys.map(\.rawValue).sorted().joined(separator: ", ")))
+                }
+            }
+        }
+        line(String(format: "  first: decode %.0f, bake %.0f", bakes[0].decode, bakes[0].bake))
+        let warm = bakes.dropFirst()
+        line(String(format: "  warm: decode %.0f, bake %.0f", warm.map(\.decode).sorted()[1], warm.map(\.bake).sorted()[1]))
         return text
     }
 

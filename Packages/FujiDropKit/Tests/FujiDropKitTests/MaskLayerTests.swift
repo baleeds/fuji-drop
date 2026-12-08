@@ -232,4 +232,92 @@ final class MaskLayerTests: XCTestCase {
         let b = band(EditRenderer.finish(picture, settings: once, masks: m), from: 0, to: 0.2)
         XCTAssertEqual(a / b, 1, accuracy: 0.02, "half a stop twice is a stop")
     }
+
+    // MARK: Steps
+
+    /// Choke and Feather (version 18) save with the layer, and only edits that use them are saved
+    /// as 18; a layer without them writes no steps.
+    func testStepsSaveAndLoad() throws {
+        var s = EditSettings()
+        s[.sky].exposure = -0.5
+        XCTAssertEqual(s.forStorage.version, EditSettings.layersVersion)
+        XCTAssertFalse(String(decoding: try s.encoded(), as: UTF8.self).contains("steps"))
+        let id = s.layers[0].id
+        s[steps: id].choke = 0.4
+        s[steps: id].feather = 0.25
+        XCTAssertEqual(s.forStorage.version, 18)
+        let saved = try s.encoded()
+        XCTAssertTrue(String(decoding: saved, as: UTF8.self).contains(#""steps":{"choke":0.4,"feather":0.25}"#))
+        XCTAssertEqual(EditSettings.decode(saved)?.layers[0].steps, MaskSteps(choke: 0.4, feather: 0.25))
+        s[steps: id] = MaskSteps()
+        XCTAssertEqual(s.forStorage.version, EditSettings.layersVersion, "back at none")
+        // Reset clears them with the sliders; a layer that changes nothing doesn't save as 18.
+        s[steps: id].feather = 0.5
+        s.resetMaskItem(try XCTUnwrap(s.maskItems.first))
+        XCTAssertEqual(s.layers[0].steps, MaskSteps())
+        s[steps: id].feather = 0.5
+        XCTAssertLessThan(s.forStorage.version, 18, "steps on a layer with no adjustments")
+    }
+
+    /// A subject on the left quarter of a 400 × 200 picture.
+    private func wideSubject() -> (EditMasks, CIImage) {
+        let (w, h) = (400, 200)
+        var m = EditMasks(people: nil, scene: nil, sceneError: nil)
+        m.subject = SubjectMask(subject: EditRenderer.lumaImage((0..<(w * h)).map { Float($0 % w < 100 ? 1 : 0) }, width: w, height: h),
+                                coverage: 0.25, subjectTones: .empty, backgroundTones: .empty)
+        let guide = CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5)).cropped(to: CGRect(x: 0, y: 0, width: w, height: h))
+        return (m, guide)
+    }
+
+    /// The mask's values along the middle row, x 0…399.
+    private func row(_ mask: CIImage) -> [Float] {
+        let px = EditRenderer.rgbaFloats(mask, bounds: CGRect(x: 0, y: 100, width: 400, height: 1), colorSpace: nil)
+        return stride(from: 0, to: px.count, by: 4).map { px[$0] }
+    }
+
+    /// Choke grows (+) or shrinks (−) the mask by up to 1.5 % of the long edge (6 px of 400);
+    /// Feather softens its edge; the Background grows where the Subject shrinks.
+    func testChokeAndFeather() throws {
+        let (m, guide) = wideSubject()
+        let resolver = EditRenderer.MaskResolver(masks: m, guide: guide)
+        func layer(_ steps: MaskSteps, background: Bool = false) throws -> [Float] {
+            var l = MaskLayer(background ? .background : .subject)
+            l.steps = steps
+            return row(try XCTUnwrap(resolver.mask(l)))
+        }
+        let plain = try layer(MaskSteps())
+        XCTAssertEqual([plain[98], plain[101]], [1, 0])
+        let grown = try layer(MaskSteps(choke: 1))
+        XCTAssertEqual([grown[104], grown[107]], [1, 0], "6 px wider")
+        let shrunk = try layer(MaskSteps(choke: -1))
+        XCTAssertEqual([shrunk[92], shrunk[95]], [1, 0], "6 px narrower")
+        let soft = try layer(MaskSteps(feather: 1))
+        XCTAssertEqual(soft[99] + soft[100], 1, accuracy: 0.05, "centred on the edge")
+        XCTAssertGreaterThan(soft[95], 0.8)
+        XCTAssertLessThan(soft[95], 0.99, "a soft edge (sigma 4 px)")
+        XCTAssertEqual(soft[50], 1, accuracy: 0.001)
+        let background = try layer(MaskSteps(choke: 1), background: true)
+        XCTAssertEqual([background[92], background[95]], [0, 1], "the Background grown into the Subject")
+    }
+
+    /// A scene region grown by Choke doesn't take in the people in front of it: they're taken
+    /// out after its steps.
+    func testAGrownRegionLeavesThePeopleOut() throws {
+        let (w, h) = (400, 200)
+        let sky = EditRenderer.lumaImage((0..<(w * h)).map { Float($0 / w >= 100 ? 1 : 0) }, width: w, height: h)
+        let person = EditRenderer.lumaImage((0..<(w * h)).map { i in Float((i % w) < 50 && i / w < 98 ? 1 : 0) }, width: w, height: h)
+        let grid = EditRenderer.lumaImage([Float](repeating: 1, count: 96 * 64), width: 96, height: 64)
+        var m = EditMasks(people: PeopleMask(person: person, skin: person, personCoverage: 0.1, skinCoverage: 0.1, personTones: .empty),
+                          scene: SceneMask(maps: [.sky: grid], coverage: [.sky: 0.5], confident: [.sky: 0.9], tones: [:], inferenceSeconds: 0),
+                          sceneError: nil)
+        m.baked[.sky] = sky
+        let guide = CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5)).cropped(to: CGRect(x: 0, y: 0, width: w, height: h))
+        var l = MaskLayer(.sky)
+        l.steps.choke = 1
+        let grown = try XCTUnwrap(EditRenderer.MaskResolver(masks: m, guide: guide).mask(l))
+        let px = EditRenderer.rgbaFloats(grown, bounds: CGRect(x: 0, y: 0, width: w, height: h), colorSpace: nil)
+        func at(_ x: Int, _ y: Int) -> Float { px[(y * w + x) * 4] }
+        XCTAssertEqual(at(200, 96), 1, "grown down 6 px")
+        XCTAssertEqual(at(20, 96), 0, "but not over the person")
+    }
 }

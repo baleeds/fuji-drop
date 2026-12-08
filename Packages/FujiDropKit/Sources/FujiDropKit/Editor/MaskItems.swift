@@ -44,6 +44,13 @@ extension EditSettings {
         set { if let i = layerIndex(id: id) { layers[i].adjustments = newValue } }
     }
 
+    /// The steps of the layer with `id` on its mask (Choke, Feather; none if there's no such
+    /// layer, set: ignored then): what an item's edge sliders bind to.
+    public subscript(steps id: UUID) -> MaskSteps {
+        get { layerIndex(id: id).map { layers[$0].steps } ?? MaskSteps() }
+        set { if let i = layerIndex(id: id) { layers[i].steps = newValue } }
+    }
+
     /// Inverts the layer with `id`, or back. Not People's: its person and skin go together, and
     /// skin warmth on everything but the skin isn't a People edit.
     public mutating func toggleInverted(id: UUID) {
@@ -105,7 +112,9 @@ extension EditSettings {
 
     /// The item's adjustments back to none (People: and Face Enhance); the layers stay.
     public mutating func resetMaskItem(_ item: MaskItem) {
-        for layer in item.layers { if let i = layerIndex(id: layer.id) { layers[i].adjustments = MaskAdjustments() } }
+        for layer in item.layers {
+            if let i = layerIndex(id: layer.id) { (layers[i].adjustments, layers[i].steps) = (MaskAdjustments(), MaskSteps()) }
+        }
         if item.isPeople { (faceSkin, faceEyes, faceTeeth, faceLips, faceHair) = (0, 0, 0, 0, 0) }
     }
 }

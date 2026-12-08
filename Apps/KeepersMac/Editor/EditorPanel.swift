@@ -727,6 +727,10 @@ private struct MaskControls: View {
         if let selected {
             Group {
                 ForEach(selected.layers) { layer in MaskSliders(model: model, layer: layer) }
+                // The mask itself (People: the person's), after its adjustments.
+                SectionHeader("Edge")
+                EditSlider("Choke", value: $model.settings[steps: selected.id].choke, model: model)
+                EditSlider("Feather", value: $model.settings[steps: selected.id].feather, range: 0...1, model: model)
                 if selected.isPeople, model.hasFaces || model.settings.usesFaces {
                     SectionHeader("Face")
                     ForEach(Self.face, id: \.0) { title, path in

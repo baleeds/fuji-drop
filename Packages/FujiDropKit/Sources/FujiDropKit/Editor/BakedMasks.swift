@@ -10,35 +10,72 @@ import Synchronization
 ///
 /// Person, skin, subject and the face parts are measured at that size: they are their own baked
 /// masks. The scene model's coarse maps are baked here: colour-fitted to the reference decode
-/// (`GuidedMask`), with the windows' and the sky's own refining (`WindowMask`, `SkyRange`). The
-/// people aren't taken out of them: the render does that (one baked mask times another), so
-/// regenerating People leaves the scene's baked masks as they are.
+/// (`GuidedMask`), with the windows' own rule (`WindowMask`). The bright areas, Sky and Windows,
+/// are matted too (M4b): their baked mask enlarged over the reference decode at half the long
+/// edge and refined there by Edge blend, kept at that size (`matted`) and enlarged plainly by
+/// renders. The people aren't taken out of them: the render does that (one baked mask times
+/// another), so regenerating People leaves the scene's baked masks as they are.
 extension EditMasks {
+    /// What the bake makes (`PhotoMeasurements.bakeVersion`); a record baked by an earlier one is
+    /// baked again from its saved grids.
+    /// - 1: M4a. Every found scene group fitted to the reference decode, Sky with `SkyRange`.
+    /// - 2: M4b1. The same, Sky without `SkyRange`; Sky and Windows matted too (`matted`).
+    public static let bakeVersion = 2
+
     /// Every found scene group (`SceneMask.has`) baked over `decoded`, the reference decode
-    /// (linear, as `PhotoReading.decoded` holds it); groups already baked are kept.
-    public func baking(reference decoded: CIImage) -> EditMasks {
-        guard needsBaking, let scene else { return self }
-        let guide = EditRenderer.maskGuide(decoded)
-        let guided = scene.maps.values.first.flatMap { GuidedMask(guide: guide, gridWidth: $0.extent.width) }
-        var out = self
-        for region in MaskRegion.allCases {
-            guard let group = region.sceneGroup, scene.has(group), baked[group] == nil, let map = scene.maps[group] else { continue }
-            // Exact, and made here, not held: it's kept by the masks.
-            let fitted = EditRenderer.$quality.withValue(.exact) {
-                EditRenderer.$heldMaps.withValue(nil) {
-                    EditRenderer.fitScene(region, map: map, guided: guided, guide: guide, classes: classes)
-                }
-            }
-            // At the reference decode's very extent, so a render at that size lays it as it is.
-            out.baked[group] = EditRenderer.eightBit(fitted.cropped(to: decoded.extent))
-        }
-        return out
+    /// (linear, as `PhotoReading.decoded` holds it), and the bright areas matted over the
+    /// reference decode at half the long edge (`ReferenceDecode.mattingDecode` of `source`, made
+    /// only when one needs matting); what's already baked or matted is kept.
+    public func baking(reference decoded: CIImage, source: EditRenderer.Source) -> EditMasks {
+        baking(reference: decoded, half: { try? ReferenceDecode.mattingDecode(source) })
     }
 
-    /// Whether a found scene group has no baked mask (masks saved before M4).
-    public var needsBaking: Bool {
+    /// `baking(reference:source:)` with the half-size decode from `half` (nil: nothing matted).
+    func baking(reference decoded: CIImage, half: () -> CIImage?) -> EditMasks {
+        guard needsBaking, let scene else { return self }
+        // Exact, and made here, not held: they're kept by the masks.
+        return EditRenderer.$quality.withValue(.exact) { EditRenderer.$heldMaps.withValue(nil) {
+            let guide = EditRenderer.maskGuide(decoded)
+            let guided = scene.maps.values.first.flatMap { GuidedMask(guide: guide, gridWidth: $0.extent.width) }
+            var out = self
+            for region in MaskRegion.allCases {
+                guard let group = region.sceneGroup, scene.has(group), baked[group] == nil, let map = scene.maps[group] else { continue }
+                // At the reference decode's very extent, so a render at that size lays it as it is.
+                out.baked[group] = EditRenderer.eightBit(EditRenderer.fitScene(region, map: map, guided: guided, guide: guide)
+                    .cropped(to: decoded.extent))
+            }
+            let toMatte = out.unmatted
+            guard !toMatte.isEmpty, let half = half() else { return out }
+            let halfGuide = EditRenderer.maskGuide(half)
+            for (group, settings) in toMatte {
+                guard let base = out.baked[group] else { continue }
+                out.matted[group] = EditRenderer.eightBit(EdgeBlend.refine(EditRenderer.upsample(base, guide: halfGuide), guide: halfGuide, settings)
+                    .cropped(to: halfGuide.extent))
+            }
+            return out
+        } }
+    }
+
+    /// Whether a found scene group has no baked mask (masks saved before M4), or a bright area no
+    /// matted one.
+    public var needsBaking: Bool { needsFitting || !unmatted.isEmpty }
+
+    /// Whether a found scene group has no baked mask: renders fit it (masks saved before M4).
+    var needsFitting: Bool {
         guard let scene else { return false }
         return scene.maps.keys.contains { scene.has($0) && baked[$0] == nil }
+    }
+
+    /// The found bright areas (Sky, Windows: their edits blend in stops, so a soft or haloed edge
+    /// shows) Edge blend refines in this photo's light (`EdgeBlend.settings`) with no matted mask
+    /// yet, and its settings for each.
+    var unmatted: [(SceneGroup, EdgeBlend.Settings)] {
+        guard let scene else { return [] }
+        return MaskRegion.allCases.compactMap { region in
+            guard let group = region.sceneGroup, scene.has(group), matted[group] == nil,
+                  let settings = EdgeBlend.settings(region, classes: classes) else { return nil }
+            return (group, settings)
+        }
     }
 }
 
@@ -61,14 +98,32 @@ extension EditRenderer {
     }
 
     /// A scene region's coarse map fitted to `guide`: colour-guided (`guided`, or edge-preserving
-    /// if it's missing), then the windows' and the sky's refining. The people not taken out.
-    static func fitScene(_ region: MaskRegion, map: CIImage, guided: GuidedMask?, guide: CIImage,
-                         classes: [AutoAdjust.SceneClass: Double]) -> CIImage {
-        var fitted = guided?.refine(map) ?? upsample(map, guide: guide)
-        if region == .windows { fitted = WindowMask.refine(fitted, map: map, guide: guide) }
-        // The sky's refine follows the photo's light and content too (`SkyRange.mode`).
-        if region == .sky { fitted = SkyRange.refine(fitted, guide: guide, mode: SkyRange.mode(classes)) }
-        return fitted
+    /// if it's missing), then the windows' own rule. The people not taken out. The bright areas'
+    /// edges are Edge blend's, matted apart (`EditMasks.matted`).
+    static func fitScene(_ region: MaskRegion, map: CIImage, guided: GuidedMask?, guide: CIImage) -> CIImage {
+        let fitted = guided?.refine(map) ?? upsample(map, guide: guide)
+        return region == .windows ? WindowMask.refine(fitted, map: map, guide: guide) : fitted
+    }
+
+    /// A matted mask (half size) enlarged, or shrunk, to `guide`'s extent plainly (Lanczos), not
+    /// along the picture's edges: its edge is already the picture's. Held, as `heldMask`.
+    static func heldEnlarged(_ mask: CIImage, guide: CIImage) -> CIImage {
+        guard mask.extent != guide.extent else { return mask }
+        return held("enlarge \(ObjectIdentifier(mask))", from: [mask]) {
+            masksUpsampled.add(1, ordering: .relaxed)
+            return enlarged(mask, guide: guide)
+        }
+    }
+
+    /// `mask` scaled plainly (Lanczos) to `guide`'s extent.
+    static func enlarged(_ mask: CIImage, guide: CIImage) -> CIImage {
+        let e = guide.extent, m = mask.extent
+        guard e != m else { return mask }
+        let sx = e.width / m.width, sy = e.height / m.height
+        return mask.transformed(by: CGAffineTransform(translationX: -m.minX, y: -m.minY)).clampedToExtent()
+            .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: sx, kCIInputAspectRatioKey: sy / sx])
+            .transformed(by: CGAffineTransform(translationX: e.minX, y: e.minY))
+            .cropped(to: e)
     }
 
     /// A mask at the reference size laid over `guide`: as it is when the guide is that size (the

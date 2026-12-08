@@ -19,7 +19,8 @@ as layers on both apps ("M3 results", under Data model). M4a built Dec 6: scene 
 the reference decode and saved; every render lays baked masks ("M4a results", under Rendering;
 timings under "After M4a"). M4b planned Dec 7: three kinds of mask, things (learned matting)
 and bright areas (Edge blend) matted once per photo at half size, regions as baked; cheap live steps ("M4b: refinements", under
-Rendering).
+Rendering). M4b1 built Dec 7: Sky and Windows matted at half size, Choke and Feather ("M4b1
+results", under Rendering).
 
 ## Why
 
@@ -548,6 +549,50 @@ over 8 levels (6 masks); hair strands and branches stay, a little softer
   from Subject.
 - **M4b3:** Luminance and Colour ranges, with a histogram of the reference picture under the
   mask and an eyedropper.
+
+### M4b1 results (Dec 7)
+
+- **Bake version 2** (`EditMasks.bakeVersion`; records carry `bakeVersion`, nil for M4a's): the
+  Sky's baked mask is the colour fit alone (`SkyRange`'s refine is gone; its light rule,
+  `SkyRange.mode`, stays for Edge blend's settings); Windows' is the fit and `WindowMask`, as before.
+  A record from an earlier bake reads (when decoded) without its baked Sky, the one baked file
+  that bake changed, in its current and earlier versions; the Sky is baked again from its saved
+  grid, the bright areas matted, and the record saved over (same generation; `Ref.preferred` takes
+  the later bake). A record with neither Sky nor Windows isn't baked or saved again.
+- **Matted files** ("matted.scene.sky", "matted.scene.window", `EditMasks.matted`): the baked
+  mask laid along the edges of the reference decode at the matting scale (half the long edge,
+  never under the reference decode's: `ReferenceDecode.mattingScale`), refined there by Edge blend
+  with `EdgeBlend.settings`, 8-bit at that size. Made with the bake, when the bake runs (measuring,
+  or a record that needs baking), for each found Sky or Windows Edge blend refines in the photo's
+  light; not on a layer's first use. A Sky with `SkyRange.mode` off has no matted file and renders
+  from its baked mask. The half-size decode (`ReferenceDecode.mattingDecode`) zeroes non-finite
+  pixels (`EdgeBlend.finite`) and is let go after the bake.
+- **Rendering:** a layer on Sky or Windows renders from the matted file when there is one,
+  enlarged (or shrunk) plainly by Lanczos to the picture (`heldEnlarged`), the people taken out
+  after; otherwise as M4a.
+- **Choke and Feather** (`MaskLayer.steps`, `MaskSteps`; edit version 18, only for edits that
+  use them): an Edge section under each item's sliders on both apps (People: the person's layer).
+  Choke −1…1 grows or shrinks the stored mask, at its own size, by up to 1.5 % of its long edge
+  (`CIMorphologyMaximum` / `Minimum`); Feather 0…1 blurs the mask as laid over the picture, sigma
+  up to 1 % of the picture's long edge. Then the people are taken out of a scene region, then the
+  layer's invert. The Background's Choke grows the Background (shrinks the Subject it's kept as).
+  Show Mask shows the steps. A layer with steps is one held map per region, made in one go and kept under
+  its steps (a new value replaces it).
+- **Not built:** per-variant baked masks (the steps are made at each render, from the photo's
+  files; no reference decode needed).
+- **Mac (M2 Max), DSCF0765** (`RefinementTimingsTests`, bake section): half-size decode 1632 ×
+  2448 87 ms first, 72 ms warm; fitting 5 scene groups and matting the Sky 42 ms first, 36 ms warm.
+- **Sizes and bake time on the Mac** (`BakedMasksTests.testARealPhotosMasksAreBakedAndRenderAsSaved`):
+
+  | Photo | Scene groups baked | Matted | Bake | Baked PNG | Matted PNG |
+  | --- | --- | --- | --- | --- | --- |
+  | DSCF1737 | 3 | Sky | 0.12 s | 114 KB | 133 KB |
+  | DSCF0765 | 5 | Sky | 0.12 s | 115 KB | 79 KB |
+  | DSCF3478 | 2 | Windows | 0.14 s | 112 KB | 84 KB |
+
+  On DSCF3478 one run of five rendered the measured masks and the masks read back from their files
+  15 channel values apart by 1 level (of 6 million); the masks' planes were equal.
+- **Phone:** not yet timed (the editor's ⋯ menu, Time Refinements, now has the bake section).
 
 ## Rendering performance
 

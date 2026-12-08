@@ -23,7 +23,7 @@ enum EdgeBlend {
     enum Measure: String, Hashable { case luma, colour, distance }
 
     struct Settings: Hashable, CustomStringConvertible {
-        /// How far past the mask's edge it reaches, a fraction of the long edge (`SkyRange.spread`).
+        /// How far past the mask's edge it reaches, a fraction of the long edge.
         var reach: Double
         /// Whether the mask may grow (onto a bright rim and gaps) or only shrink.
         var grow: Bool
@@ -87,6 +87,11 @@ enum EdgeBlend {
     using namespace metal;
 
     static float luma(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
+
+    // The pixel, any non-finite channel 0.
+    [[stitchable]] float4 edgeFinite(coreimage::sample_t p) {
+        return float4(select(float3(0), p.rgb, isfinite(p.rgb)), 1);
+    }
 
     // The picture's colour times a side's weight (rgb) and the weight (a, carried in a second
     // image): sure inside for k.z = 0, sure outside for k.z = 1 (k.xy: where the mask is sure).
@@ -222,6 +227,11 @@ enum EdgeBlend {
         return float4(v, v, v, 1);
     }
     """
+
+    /// `image` with any non-finite channel 0 (as it is if the kernel is missing).
+    static func finite(_ image: CIImage) -> CIImage {
+        kernels["edgeFinite"]?.apply(extent: image.extent, arguments: [image]) ?? image
+    }
 
     /// `mask` (over `guide`, the renderer's sRGB-encoded mask guide) set along its edges by each
     /// pixel's share. `mask` as it is if a kernel is missing.

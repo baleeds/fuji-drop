@@ -791,7 +791,10 @@ public actor KeepersLibrary {
             // Baked (and saved, so once) unless an editor holds the preview renders: then rendered as saved.
             guard !(background && previewRendersHeld) else { return saved.masks }
             return await baking(saved, read: read, of: key, versions: versions, saving: true,
-                                reference: { try PhotoReading(reference: EditRenderer.Source(url: original)).decoded },
+                                reference: {
+                                    let source = try EditRenderer.Source(url: original)
+                                    return (try PhotoReading(reference: source).decoded, source)
+                                },
                                 on: { background ? await Background.preview($0) : await Background.raw($0) })
         }
         guard entries[key] != nil, !(background && previewRendersHeld) else { return nil }
@@ -814,7 +817,7 @@ public actor KeepersLibrary {
         guard let saved = await savedMasks(of: key, fetching: fetching, versions: versions) else { return false }
         // Baked now if saved before M4 (saved so by `editorMasks`), so everything the reading serves lays them.
         let masks = await baking(saved, read: read, of: key, versions: versions, saving: false,
-                                 reference: { try reading.referenceDecoded }, on: { await Background.editor($0) })
+                                 reference: { (try reading.referenceDecoded, reading.source) }, on: { await Background.editor($0) })
         return reading.use(savedMasks: masks)
     }
 
@@ -825,7 +828,8 @@ public actor KeepersLibrary {
                             versions: [String: Int] = [:]) async throws -> EditMasks {
         let read = entries[key]?.item.measurements
         if let saved = await savedMasks(of: key, fetching: true, versions: versions) {
-            let masks = await baking(saved, read: read, of: key, versions: versions, saving: saving, reference: { try reading.referenceDecoded },
+            let masks = await baking(saved, read: read, of: key, versions: versions, saving: saving,
+                                     reference: { (try reading.referenceDecoded, reading.source) },
                                      on: { await Background.editor($0) })
             reading.use(savedMasks: masks)
             return masks
@@ -834,22 +838,31 @@ public actor KeepersLibrary {
         return saving ? await saveMeasured(measured, source: reading.source, of: key) : measured
     }
 
-    /// Saved masks from before M4 baked now over the reference decode (`reference`, made by work
-    /// run `on` a background queue; docs/MASKS-PLAN.md M4), so renders lay them as they are. When
-    /// `saving` and they're the current versions, the keeper's record is saved again with the
-    /// baked masks added, so later renders, here and on every device, don't bake them. As saved
-    /// when there's nothing to bake or the decode fails. `read`: the keeper's reference before
-    /// `saved` was read; the record is saved only over that one.
+    /// Saved masks from before the current bake baked now over the reference decode and matted
+    /// over its half-size one (`reference`: the decode and its photo, made by work run `on` a
+    /// background queue; docs/MASKS-PLAN.md M4), so renders lay them as they are. When `saving`
+    /// and they're the current versions, the keeper's record is saved again with the baked masks
+    /// in it, so later renders, here and on every device, don't bake them. As saved when there's
+    /// nothing to bake or the decode fails. `read`: the keeper's reference before `saved` was
+    /// read; the record is saved only over that one.
     private func baking(_ saved: (masks: EditMasks, measurements: PhotoMeasurements), read: PhotoMeasurements.Ref?,
                         of key: String, versions: [String: Int],
-                        saving: Bool, reference: @escaping @Sendable () throws -> CIImage,
+                        saving: Bool, reference: @escaping @Sendable () throws -> (CIImage, EditRenderer.Source),
                         on run: (@escaping @Sendable () -> EditMasks?) async -> EditMasks?) async -> EditMasks {
         let masks = saved.masks, record = saved.measurements
-        guard masks.needsBaking else { return masks }
-        guard let baked = await run({ (try? reference()).map { masks.baking(reference: $0) } }), !baked.needsBaking else { return masks }
+        // An earlier version's masks (an edit kept from before a Regenerate) are never saved, so
+        // aren't matted (the half-size decode at every render): they render from their baked masks.
+        let earlier = !record.earlierGroups(for: versions).isEmpty
+        guard earlier ? masks.needsFitting : masks.needsBaking else { return masks }
+        guard let baked = await run({
+            (try? reference()).map { decoded, source in
+                earlier ? masks.baking(reference: decoded, half: { nil }) : masks.baking(reference: decoded, source: source)
+            }
+        }) else { return masks }
+        guard !baked.needsBaking else { return baked }
         // Only over the record read, and never an earlier version's masks as the current ones.
-        guard saving, record.earlierGroups(for: versions).isEmpty, let item = entries[key]?.item, !item.isReadOnly,
-              let old = item.measurements, old == read, old.baked != true,
+        guard saving, !earlier, let item = entries[key]?.item, !item.isReadOnly,
+              let old = item.measurements, old == read, !old.isBaked,
               let (upgraded, files) = await Background.decode({ record.baking(baked) }) else { return baked }
         await recordMeasurements(upgraded, files: files, of: key, replacing: old)
         return baked

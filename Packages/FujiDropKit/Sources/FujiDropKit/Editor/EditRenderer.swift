@@ -518,7 +518,8 @@ extension EditRenderer {
         return out
     }
 
-    /// Region masks laid over one picture. Baked masks (`BakedMasks.swift`) as they are at the
+    /// Region masks laid over one picture. Matted masks (the bright areas, half size) enlarged
+    /// plainly; baked masks (`BakedMasks.swift`) as they are at the
     /// reference size, else upsampled once along the picture's edges; a scene map saved before M4
     /// (no baked mask) is fitted here, as then. The person mask is shared: it's a region itself,
     /// and it's taken out of every scene region (Vision's mask is far finer than the scene
@@ -536,37 +537,83 @@ extension EditRenderer {
             self.masks = masks
             self.guide = guide
             person = masks.people.map { EditRenderer.heldMask($0.person, guide: guide) }
-            guided = masks.needsBaking ? masks.scene?.maps.values.first.flatMap { GuidedMask(guide: guide, gridWidth: $0.extent.width) } : nil
+            guided = masks.needsFitting ? masks.scene?.maps.values.first.flatMap { GuidedMask(guide: guide, gridWidth: $0.extent.width) } : nil
         }
 
-        /// The region's mask; held when the render holds its maps (`HeldMaps`), each keyed on the
-        /// measured maps it's made from.
-        func mask(_ region: MaskRegion) -> CIImage? {
+        /// The region's mask with `steps` done (docs/MASKS-PLAN.md M4b); held when the render
+        /// holds its maps (`HeldMaps`), each keyed on the measured maps it's made from. With
+        /// steps, held as `layer`'s (each layer keeps its own).
+        func mask(_ region: MaskRegion, steps: MaskSteps = MaskSteps(), layer: UUID? = nil) -> CIImage? {
             guard masks.has(region) else { return nil }
-            switch region {
-            case .person: return person
-            case .skin: return masks.people.map { EditRenderer.heldMask($0.skin, guide: guide) }
-            case .subject: return masks.subject.map { EditRenderer.heldMask($0.subject, guide: guide) }
-            case .background: return mask(.subject)?.applyingFilter("CIColorInvert")
-            default:
-                guard let group = region.sceneGroup, let map = masks.scene?.maps[group] else { return nil }
-                if let baked = masks.baked[group] {
-                    return EditRenderer.held("region \(region)", from: [baked, masks.people?.person]) {
-                        minus(EditRenderer.heldMask(baked, guide: guide), person)
+            // The Background is the Subject inverted: growing it shrinks the Subject.
+            if region == .background {
+                return mask(.subject, steps: MaskSteps(choke: -steps.choke, feather: steps.feather), layer: layer)?
+                    .applyingFilter("CIColorInvert").cropped(to: guide.extent)
+            }
+            // The people are taken out of a scene region after its steps, so growing it doesn't take them in.
+            let people = region.sceneGroup != nil ? masks.people?.person : nil
+            let stored = self.stored(region)
+            guard !steps.isIdentity else {
+                if region == .person { return person }
+                if let (image, matted) = stored {
+                    guard people != nil else { return lay(image, matted: matted) }
+                    return EditRenderer.held("region \(region)\(matted ? " matted" : "")", from: [image, people]) {
+                        minus(lay(image, matted: matted), person)
                     }
                 }
-                let sky = region == .sky ? SkyRange.mode(masks.classes) : .off
-                return EditRenderer.held("region \(region) fitted \(sky)", from: [map, masks.people?.person]) {
-                    EditRenderer.masksFitted.add(1, ordering: .relaxed)
-                    return minus(EditRenderer.fitScene(region, map: map, guided: guided, guide: guide, classes: masks.classes), person)
+                guard let fitted = fitted(region) else { return nil }
+                return EditRenderer.held("region \(region) less people", from: [fitted, people]) { minus(fitted, person) }
+            }
+            // One map per layer with steps, made in one go and held under the steps it was made
+            // with (a new value replaces it): Choke on the stored mask at its own size, laid over
+            // the picture, Feather there, the people out. A map not yet baked: Choke at the picture's size.
+            let name = "steps \(layer.map(\.uuidString) ?? region.rawValue)"
+            if let (image, matted) = stored {
+                return EditRenderer.held(name, from: [image, people], tag: "\(steps)") {
+                    let feathered = steps.feathered(EditRenderer.$heldMaps.withValue(nil) { lay(steps.choked(image), matted: matted) })
+                    return people == nil ? feathered : minus(feathered, person)
                 }
+            }
+            guard let fitted = fitted(region) else { return nil }
+            return EditRenderer.held(name, from: [fitted, people], tag: "\(steps)") {
+                let feathered = steps.feathered(steps.choked(fitted))
+                return people == nil ? feathered : minus(feathered, person)
             }
         }
 
-        /// The one resolver (docs/MASKS-PLAN.md M3): a layer's mask, its auto mask inverted if
+        /// A region's own mask as kept (its size, not the picture's), and whether it's matted
+        /// (the bright areas, half size). Nil for a scene map not yet baked.
+        private func stored(_ region: MaskRegion) -> (CIImage, matted: Bool)? {
+            switch region {
+            case .person: return masks.people.map { ($0.person, false) }
+            case .skin: return masks.people.map { ($0.skin, false) }
+            case .subject: return masks.subject.map { ($0.subject, false) }
+            default:
+                guard let group = region.sceneGroup else { return nil }
+                if let matted = masks.matted[group] { return (matted, true) }
+                return masks.baked[group].map { ($0, false) }
+            }
+        }
+
+        /// A stored mask laid over the picture: a matted one enlarged plainly, the rest along the
+        /// picture's edges (as they are at the reference size). Held, keyed on `image`.
+        private func lay(_ image: CIImage, matted: Bool) -> CIImage {
+            matted ? EditRenderer.heldEnlarged(image, guide: guide) : EditRenderer.heldMask(image, guide: guide)
+        }
+
+        /// A scene map saved before M4 (no baked mask), fitted here as then, held.
+        private func fitted(_ region: MaskRegion) -> CIImage? {
+            guard let group = region.sceneGroup, let map = masks.scene?.maps[group] else { return nil }
+            return EditRenderer.held("region \(region) fitted", from: [map]) {
+                EditRenderer.masksFitted.add(1, ordering: .relaxed)
+                return EditRenderer.fitScene(region, map: map, guided: guided, guide: guide)
+            }
+        }
+
+        /// The one resolver (docs/MASKS-PLAN.md M3): a layer's mask, its steps done, inverted if
         /// it says so. The editor, Show Mask and export all take a layer's mask from here.
         func mask(_ layer: MaskLayer) -> CIImage? {
-            mask(layer.region).map { layer.invertsMask ? $0.applyingFilter("CIColorInvert").cropped(to: guide.extent) : $0 }
+            mask(layer.region, steps: layer.steps, layer: layer.id).map { layer.invertsMask ? $0.applyingFilter("CIColorInvert").cropped(to: guide.extent) : $0 }
         }
 
         /// `mask` less `other` (as it is without one).

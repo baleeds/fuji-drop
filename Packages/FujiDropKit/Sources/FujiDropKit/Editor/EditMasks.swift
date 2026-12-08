@@ -144,6 +144,10 @@ public struct EditMasks: @unchecked Sendable {
     /// The found scene groups' masks baked over the reference decode (`baking`), at its size,
     /// 8-bit. Empty for masks saved before M4: those are fitted at each render, as before.
     public var baked: [SceneGroup: CIImage] = [:]
+    /// The bright areas (Sky, Windows) matted by Edge blend over the reference decode at half the
+    /// long edge (`baking`; docs/MASKS-PLAN.md M4b), at that size, 8-bit. A layer on one renders
+    /// from it when it's there, else from its baked mask.
+    public var matted: [SceneGroup: CIImage] = [:]
     /// How long each step took, for the editor's log ("decoded 0.21 s, people 0.40 s, …").
     public var timings = ""
 

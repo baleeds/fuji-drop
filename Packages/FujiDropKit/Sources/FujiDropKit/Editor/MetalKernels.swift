@@ -23,7 +23,7 @@ enum MetalKernels {
     /// Every kernel source in the app, for `tools/build-kernels.sh` and `KernelLibraryTests`.
     static var allSources: [(label: String, source: String)] {
         [("Guided mask", GuidedMask.Kernels.source), ("Guided matte", GuidedMatte.Kernels.source),
-         ("Edge blend", EdgeBlend.source), ("Sky range", SkyRange.source), ("Window mask", WindowMask.source),
+         ("Edge blend", EdgeBlend.source), ("Window mask", WindowMask.source),
          ("Film light", FilmLight.source), ("Color tools", ColorTools.source),
          ("Detail", EditRenderer.DetailBands.source), ("Dehaze", EditRenderer.dehazeSource),
          ("Scene model input", SceneModelInput.logLumaSource)]

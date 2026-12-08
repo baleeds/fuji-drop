@@ -170,9 +170,12 @@ public final class PhotoReading: @unchecked Sendable {
                               subject: wantsSubject ? subject : nil, faces: faces)
         // The scene regions' conditions: which light, and whether there's snow (`SkyRange`).
         if wantsScene { masks.classes = classes }
-        // Baked once here (docs/MASKS-PLAN.md M4), so no render fits them again. This reading is
-        // the reference decode's (the models' pieces come from it).
-        if wantsScene, let decoded = try? decoded { masks = masks.baking(reference: decoded) }
+        // Baked once here (docs/MASKS-PLAN.md M4), so no render fits them again, the bright areas
+        // matted over a half-size decode made for it. This reading is the reference decode's (the
+        // models' pieces come from it).
+        if wantsScene, let decoded = try? decoded {
+            masks = masks.baking(reference: decoded, source: source)
+        }
         masks.timings = timings
         masks.asShot = (source.asShotTemperature, source.asShotTint)
         return masks

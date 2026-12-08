@@ -15,7 +15,7 @@ final class HeldMaps: @unchecked Sendable {
     /// Where they're made (the held decode's pixels); outside it they stretch from the edge, as
     /// the decode does.
     let rect: CGRect
-    private var entries: [String: (sources: [CIImage], image: CIImage, bytes: Int)] = [:]
+    private var entries: [String: (sources: [CIImage], tag: String, image: CIImage, bytes: Int)] = [:]
     /// Maps made (tests).
     private(set) var made = 0
     /// Bytes held.
@@ -37,17 +37,18 @@ final class HeldMaps: @unchecked Sendable {
         lookup = held
     }
 
-    private func entry(_ name: String, _ sources: [CIImage]) -> CIImage? {
-        guard let entry = entries[name], entry.sources.count == sources.count,
+    private func entry(_ name: String, _ sources: [CIImage], _ tag: String) -> CIImage? {
+        guard let entry = entries[name], entry.tag == tag, entry.sources.count == sources.count,
               zip(entry.sources, sources).allSatisfy({ $0 === $1 }) else { return nil }
         return entry.image
     }
 
     /// The map called `name`, made from `sources` by `make`: held from an earlier render when made
-    /// from the same sources, else made now and held. `precise` keeps half floats (tone values);
-    /// masks are blend weights, 8 bits each.
-    func map(_ name: String, from sources: [CIImage], precise: Bool, _ make: () -> CIImage) -> CIImage {
-        if let image = lookup?.entry(name, sources) ?? entry(name, sources) { return image }
+    /// from the same sources (and `tag`: settings it's made with, which a new value replaces), else
+    /// made now and held. `precise` keeps half floats (tone values); masks are blend weights, 8
+    /// bits each.
+    func map(_ name: String, from sources: [CIImage], tag: String = "", precise: Bool, _ make: () -> CIImage) -> CIImage {
+        if let image = lookup?.entry(name, sources, tag) ?? entry(name, sources, tag) { return image }
         // Always the exact maps, even for a drag's frame: they're kept for the exact render after.
         let image = EditRenderer.$quality.withValue(.exact) { make() }
         let w = Int(rect.width), h = Int(rect.height)
@@ -63,7 +64,7 @@ final class HeldMaps: @unchecked Sendable {
         let held = CIImage(bitmapData: data, bytesPerRow: w * bytesPerPixel, size: rect.size, format: format, colorSpace: nil)
             .transformed(by: CGAffineTransform(translationX: rect.minX, y: rect.minY))
             .clampedToExtent().cropped(to: image.extent)
-        entries[name] = (sources, held, w * h * bytesPerPixel)
+        entries[name] = (sources, tag, held, w * h * bytesPerPixel)
         made += 1
         return held
     }
@@ -74,9 +75,10 @@ extension EditRenderer {
     @TaskLocal static var heldMaps: HeldMaps?
 
     /// `make()`, held in `heldMaps` when there are any (see `HeldMaps.map`).
-    static func held(_ name: String, from sources: [CIImage?], precise: Bool = false, _ make: () -> CIImage) -> CIImage {
+    static func held(_ name: String, from sources: [CIImage?], tag: String = "", precise: Bool = false,
+                     _ make: () -> CIImage) -> CIImage {
         guard let maps = heldMaps else { return make() }
-        return maps.map(name, from: sources.compactMap { $0 }, precise: precise, make)
+        return maps.map(name, from: sources.compactMap { $0 }, tag: tag, precise: precise, make)
     }
 
     /// `map` laid over `guide` along its edges (`upsample`), held, keyed on `map` itself.
