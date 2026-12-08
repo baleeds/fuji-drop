@@ -671,8 +671,8 @@ private struct DetailControls: View {
 /// Masks (docs/MASKS-PLAN.md M3): the edit's mask layers as a list, in the Masks tool's fixed
 /// order (`MaskRegion.toolOrder`; People is the person, their skin and Face Enhance as one), each with what it
 /// covers and Invert; + adds a mask found in the photo, and a right-click renames, duplicates,
-/// regenerates or deletes one. Under it, what the selected one covers with Show Mask, then its
-/// sliders in groups, and for People, Face.
+/// regenerates or deletes one. Under it, what the selected one covers with Show Mask, its
+/// selections and edge, then its sliders in groups, and for People, Face.
 private struct MaskControls: View {
     @ObservedObject var model: MacEditorModel
     @State private var renaming: UUID?
@@ -725,14 +725,14 @@ private struct MaskControls: View {
         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
         if let selected {
             Group {
-                ForEach(selected.layers) { layer in MaskSliders(model: model, layer: layer) }
-                // The mask itself (People: the person's), after its adjustments: its selections,
-                // then the edge of the one picked among them.
+                // The area first (People: the person's): its selections, then the edge of the one
+                // picked among them; then what it does to that area.
                 if !selected.isPeople { MaskSelections(model: model, item: selected) }
                 let edge = model.edgeSelection(of: selected)
                 SectionHeader(selected.main.isCombined ? "Edge · \(edge.title)" : "Edge")
                 EditSlider("Choke", value: $model.settings[steps: selected.id, selection: edge.id].choke, model: model)
                 EditSlider("Feather", value: $model.settings[steps: selected.id, selection: edge.id].feather, range: 0...1, model: model)
+                ForEach(selected.layers) { layer in MaskSliders(model: model, layer: layer) }
                 if selected.isPeople, model.hasFaces || model.settings.usesFaces {
                     SectionHeader("Face")
                     ForEach(Self.face, id: \.0) { title, path in
