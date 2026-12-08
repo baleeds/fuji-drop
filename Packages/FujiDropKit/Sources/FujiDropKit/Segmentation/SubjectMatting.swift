@@ -47,13 +47,13 @@ public struct SubjectMatting: Sendable {
     public init() {}
 
     /// Matting is the largest thing the bake does (about +0.5 to 1.7 GB on an iPhone 16 while it
-    /// runs), so the model is loaded for each matte and let go after it, never kept: the editor
+    /// runs), so the model is a heavy call (`ModelGate`: it waits for any other, with Core Image's
+    /// caches emptied first), loaded for each matte and let go after it, never kept: the editor
     /// holds a lot already. Loading after the first time takes milliseconds (Core ML keeps the
     /// device's compiled model); the first after an install is what `warmUp` does at launch.
-    private static func load(_ function: Function) throws -> MLModel {
-        do { return try BundledModel.load("SubjectMatte", computeUnits: .cpuAndGPU, function: function.name) }
-        catch { throw MattingError.modelMissing }
-    }
+    private static let models = Dictionary(uniqueKeysWithValues: functions.map {
+        ($0.name, GatedModel("SubjectMatte", computeUnits: .cpuAndGPU, function: $0.name, kept: false, weight: .heavy))
+    })
 
     /// Compiles the model and loads each function once in the background, then lets them go, so
     /// the first photo after an install doesn't do it in the middle of its bake (with the editor's
@@ -62,7 +62,7 @@ public struct SubjectMatting: Sendable {
         let key = "SubjectMatting.warmed", version = BundledModel.fingerprint("SubjectMatte")
         guard UserDefaults.standard.string(forKey: key) != version else { return }
         DispatchQueue.global(qos: .utility).async {
-            for function in functions { autoreleasepool { _ = try? load(function) } }
+            for function in functions { models[function.name]!.warmUp() }
             UserDefaults.standard.set(version, forKey: key)
         }
     }
@@ -96,17 +96,18 @@ public struct SubjectMatting: Sendable {
                     try buffer(Self.trimap(sureIn: sureIn, sureOut: sureOut).composited(over: black),
                                canvas, kCVPixelFormatType_OneComponent8))
         }
-        EditRenderer.context.clearCaches()
-
-        let alpha: CVPixelBuffer = try autoreleasepool {
-            let output = try Self.load(function).prediction(from: MLDictionaryFeatureProvider(dictionary: [
-                "image": MLFeatureValue(pixelBuffer: image), "trimap": MLFeatureValue(pixelBuffer: trimap),
-            ]))
-            guard let alpha = output.featureValue(for: "alpha")?.imageBufferValue,
-                  CVPixelBufferGetWidth(alpha) == function.width, CVPixelBufferGetHeight(alpha) == function.height
+        let alpha: CVPixelBuffer
+        do {
+            let output = try Self.models[function.name]!.predict { _ in
+                try MLDictionaryFeatureProvider(dictionary: [
+                    "image": MLFeatureValue(pixelBuffer: image), "trimap": MLFeatureValue(pixelBuffer: trimap),
+                ])
+            }
+            guard let out = output.featureValue(for: "alpha")?.imageBufferValue,
+                  CVPixelBufferGetWidth(out) == function.width, CVPixelBufferGetHeight(out) == function.height
             else { throw MattingError.badOutput }
-            return alpha
-        }
+            alpha = out
+        } catch is GatedModel.LoadFailed { throw MattingError.modelMissing }
         // The matte where unsure, the sure parts as they are (1 inside, 0 outside), read from the
         // trimap as given (raw values, not colour-managed).
         func raw(_ buffer: CVPixelBuffer) -> CIImage {

@@ -20,8 +20,9 @@ the reference decode and saved; every render lays baked masks ("M4a results", un
 timings under "After M4a"). M4b planned Dec 7: three kinds of mask, things (learned matting)
 and bright areas (Edge blend) matted once per photo at half size, regions as baked; cheap live steps ("M4b: refinements", under
 Rendering). M4b1 built Dec 7: Sky and Windows matted at half size, Choke and Feather ("M4b1
-results", under Rendering). M4b2 in progress Dec 7: the Subject matted by MEMatte on the GPU
-("M4b2 results", under Rendering).
+results", under Rendering). M4b2 built Dec 7: the Subject matted by MEMatte on the GPU, Person
+from Subject ("M4b2 results", under Rendering). M4bM built Dec 7: one gate for every model call
+("M4bM results", under Rendering).
 
 ## Why
 
@@ -613,7 +614,7 @@ over 8 levels (6 masks); hair strands and branches stay, a little softer
   matting the Sky 86 ms first, 63 ms warm. Masks ready (reading, cold) 1670 ms. Owner: the
   refinements look good.
 
-### M4b2 results (Dec 7, in progress)
+### M4b2 results (Dec 7)
 
 - **The model** (`tools/subject-matte`, `SubjectMatte.mlpackage`, 80 MB at 16 bits): MEMatte ViT-S
   real-world, rewritten without detectron2 for a static graph (`matte_model.py`), equal to MEMatte's
@@ -680,6 +681,30 @@ over 8 levels (6 masks); hair strands and branches stay, a little softer
   just after opening (masks saved), 2.2–2.5 GB after zooming and dragging.
 - **Tests:** `MemoryMeterTests` failed twice in full runs (the allocator handed back pages already
   counted after the matting tests: +147 MB of 200); it now maps fresh pages.
+
+### M4bM results (Dec 7)
+
+- **Built:** `ModelGate` and `GatedModel` (Segmentation/ModelGate.swift). Every bundled model is a
+  `GatedModel`: it owns its load, and says whether it's kept and whether it's heavy. Loads and
+  predictions go only through the gate.
+  - Heavy calls take turns, with Core Image's caches cleared first. Only matting, and its warm-up
+    (each function in turn), is heavy; it loads for each call and is let go after.
+  - The scene models and the face models are light and kept, and run beside heavy calls. Each
+    loads on first use and is let go on memory pressure (warning or critical; a dispatch source
+    started with the first kept model), and loads again when next needed.
+  - A model that failed to load isn't tried again.
+  - Each call's memory goes to `render.log` ("model <name>: footprint … → peak …, least left …").
+    A release goes there too ("models let go (memory pressure): …").
+  - The refinement timings end with a line per model and function: calls, time, and the most one
+    call added. A kept model's load has its own line ("<name> load").
+- **Mac (DSCF0765, the refinement timings, Dec 7), the most one call added to the footprint:**
+  - loads: SceneLight 36 MB, SceneMasksModel landscape 6 and portrait 29, FaceLandmarks 66,
+    HairSegmenter 35, FaceAccessories 3;
+  - predictions: SceneMasksModel 134 MB, FaceLandmarks 100, the other face models 1–5,
+    SubjectMatte 602.
+  - A call's reading counts everything the app does while it runs, including other models'
+    calls beside it.
+  - Not yet measured on the phone.
 
 ## Rendering performance
 

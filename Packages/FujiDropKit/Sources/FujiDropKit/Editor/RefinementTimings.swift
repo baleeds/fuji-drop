@@ -25,6 +25,7 @@ public enum RefinementTimings {
         var text = ""
         func line(_ s: String) { text += s + "\n"; progress(s) }
         line("REFINEMENT TIMINGS \(source.url.lastPathComponent), \(RenderTimings.machine)")
+        ModelGate.resetStats()
 
         let opened = EditSettings.unedited(source)
         let reading = PhotoReading(source, baseExposure: opened.baseExposure)
@@ -104,6 +105,7 @@ public enum RefinementTimings {
         let warm = bakes.dropFirst()
         line(String(format: "  warm: decode %.0f, bake %.0f", warm.map(\.decode).sorted()[1], warm.map(\.bake).sorted()[1]))
         subjectMatting(source, masks: masks, line: line)
+        models(line)
         return text
     }
 
@@ -131,6 +133,17 @@ public enum RefinementTimings {
         let memory = meter.stop()
         let warm = times.dropFirst().sorted()
         line(String(format: "  first %.0f, then %.0f (%.0f–%.0f); %@", times[0], warm[1], warm[0], warm[2], memory.description))
+    }
+
+    /// M4bM: each model's calls during the timings (`ModelGate`), loads included: how often, how
+    /// long, and the most one call added to the app's memory.
+    private static func models(_ line: (String) -> Void) {
+        line("\nmodel calls (M4bM), during these timings:")
+        let stats = ModelGate.stats
+        if stats.isEmpty { return line("  none") }
+        for (model, s) in stats.sorted(by: { $0.key < $1.key }) {
+            line("  " + model.padding(toLength: 30, withPad: " ", startingAt: 0) + s.description)
+        }
     }
 
     private static func readBack(_ image: CIImage) {

@@ -11,6 +11,7 @@ struct FujiDropApp: App {
 
     init() {
         try? Tips.configure()
+        ModelGate.log = { RenderLog.write($0) }
         SceneSegmenter.warmUp()
         SceneClassifier.warmUp()
         SubjectMatting.warmUp()

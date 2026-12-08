@@ -17,7 +17,7 @@ public final class MemoryMeter: @unchecked Sendable {
         public var seconds: Double
 
         public var description: String {
-            let mb = { (b: Int) in String(format: "%.0f MB", Double(b) / 1_048_576) }
+            let mb = MemoryMeter.mb
             var text = "footprint \(mb(startFootprint)) → peak \(mb(peakFootprint)) (+\(mb(peakFootprint - startFootprint)))"
             if let leastAvailable { text += ", least left \(mb(leastAvailable))" }
             return text + String(format: ", %.1f s", seconds)
@@ -28,6 +28,8 @@ public final class MemoryMeter: @unchecked Sendable {
     private var reading: Reading
     private var running = true
     private let finished = DispatchSemaphore(value: 0)
+    /// Signalled by `stop`, so the sampler ends without finishing its 5 ms wait.
+    private let wake = DispatchSemaphore(value: 0)
     private let started = Date()
 
     private init() {
@@ -39,7 +41,7 @@ public final class MemoryMeter: @unchecked Sendable {
     public static func start() -> MemoryMeter {
         let meter = MemoryMeter()
         let thread = Thread { [meter] in
-            while meter.sample() { usleep(5000) }
+            while meter.sample() { _ = meter.wake.wait(timeout: .now() + .milliseconds(5)) }
             meter.finished.signal()
         }
         thread.qualityOfService = .userInitiated
@@ -51,6 +53,7 @@ public final class MemoryMeter: @unchecked Sendable {
     public func stop() -> Reading {
         _ = sample()
         lock.withLock { running = false }
+        wake.signal()
         finished.wait()
         return lock.withLock {
             reading.seconds = Date().timeIntervalSince(started)
@@ -67,6 +70,9 @@ public final class MemoryMeter: @unchecked Sendable {
             return running
         }
     }
+
+    /// `bytes` in whole megabytes ("12 MB").
+    public static func mb(_ bytes: Int) -> String { String(format: "%.0f MB", Double(bytes) / 1_048_576) }
 
     /// The process's physical footprint (what the system counts against it).
     public static func footprint() -> Int {

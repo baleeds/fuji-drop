@@ -33,18 +33,21 @@ public enum SceneClassifier {
     /// Classes under this weight are left out of `describe`.
     static let describeFloor = 0.05
 
-    private static let model: (MLModel, [AutoAdjust.SceneClass])? = {
-        guard let m = try? BundledModel.load("SceneLight"),
+    /// Kept loaded (`GatedModel`): let go on memory pressure, loaded again for the next Auto.
+    private static let model = GatedModel("SceneLight")
+    /// The model's classes, in its outputs' order (its metadata); nil if it can't load.
+    private static let classes: [AutoAdjust.SceneClass]? = {
+        guard let m = try? model.loaded(),
               let names = (m.modelDescription.metadata[.creatorDefinedKey] as? [String: String])?["classes"]?
                   .split(separator: ",").map(String.init) else { return nil }
         let classes = names.compactMap(AutoAdjust.SceneClass.init(rawValue:))
-        return classes.count == names.count ? (m, classes) : nil
+        return classes.count == names.count ? classes : nil
     }()
 
     /// Loads the model in the background, so the first Auto doesn't wait on it (after an install
     /// the first load compiles for the device: seconds).
     public static func warmUp() {
-        DispatchQueue.global(qos: .utility).async { _ = model }
+        DispatchQueue.global(qos: .utility).async { _ = classes }
     }
 
     /// The light and content weights for `picture` (the photo as opened, sRGB), side by side.
@@ -97,11 +100,11 @@ public enum SceneClassifier {
     /// One probability per light class (they sum to 1), from the centre square, as the model was
     /// tested (`probe.py`).
     static func light(_ picture: CGImage) -> [AutoAdjust.SceneClass: Double] {
-        guard let (m, classes) = model else { return [:] }
+        guard let classes else { return [:] }
         let s = min(picture.width, picture.height)
         guard let square = picture.cropping(to: CGRect(x: (picture.width - s) / 2, y: (picture.height - s) / 2, width: s, height: s)),
-              let input = try? BundledModel.input(square, for: m),
-              let p = try? m.prediction(from: input).featureValue(for: "probabilities")?.multiArrayValue else { return [:] }
+              let p = try? model.predict({ try BundledModel.input(square, for: $0) })
+                  .featureValue(for: "probabilities")?.multiArrayValue else { return [:] }
         let values = FaceModels.floats(p)
         guard values.count == classes.count else { return [:] }
         return Dictionary(uniqueKeysWithValues: zip(classes, values.map(Double.init)))
