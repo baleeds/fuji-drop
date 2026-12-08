@@ -129,8 +129,8 @@ enum KeepError: LocalizedError {
 
 /// The work of keeping one frame: get the RAF (shared with compare's cache), render a
 /// full-size JPEG, then hand both to the destination as one RAW+JPEG photo with the RAF as
-/// the editing base. A merged frame keeps its DNG and the JPEG the merge rendered the same way
-/// (the DNG is the editing base). About 3 s per pick on the phone; less if compare already
+/// the editing base. A merged frame keeps its DNG, with a full-size JPEG rendered from it the
+/// same way (the DNG is the editing base). About 3 s per pick on the phone; less if compare already
 /// downloaded and decoded the RAF.
 ///
 /// With Settings › Save RAW as › DNG, a camera frame is converted instead (`DNGConverter`:
@@ -181,9 +181,19 @@ extension CullingModel: KeepQueueHost {
         let jpeg: URL, raw: URL, format: SaveFormat
         var keptRAF: URL?
         if let sources = shot.mergedFrom {
-            // A merged frame: its DNG and the JPEG the merge rendered.
+            // A merged frame: its DNG, and a full-size JPEG rendered from it as a RAF save's is
+            // (the merge keeps only a preview, `MergePipeline.previewLongEdge`), with the
+            // preview's metadata (the reference RAF's). Reuses compare's render if any.
             guard let entry = await mergedEntry(sources) else { throw KeepError.needsMerge }
-            (jpeg, raw, format) = (try local(entry.jpeg), try local(entry.dng), .merged)
+            let dngLink = try local(entry.dng)
+            // Linked as the DNG is, so the metadata survives the cache pruning this merge meanwhile.
+            let preview = folder.appendingPathComponent("\(dngLink.deletingPathExtension().lastPathComponent)-metadata.jpg")
+            try FileManager.default.linkOrCopy(entry.jpeg, to: preview)
+            let decoded = FullResolutionCache.shared.cached(raw: cached)
+            jpeg = try await Background.raw { () -> Result<URL, Error> in
+                Result { try RAWRenderer.renderJPEG(from: dngLink, image: decoded, metadataFrom: preview, into: folder) }
+            }.get()
+            (raw, format) = (dngLink, .merged)
         } else if SaveFormat.current == .dng, fujiCamera.supportsXTransProcessing {
             // LibRaw decode → linear DNG + a JPEG from the same pixels.
             let rafLink = try local(cached)

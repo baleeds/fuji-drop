@@ -68,6 +68,51 @@ public struct MergedImage: Sendable {
         if case .half(let px) = image.samples { return px }
         return []
     }
+
+    /// Past this many stops above the reference's saturation, the DNG keeps half floats. An
+    /// X-T1 bracket (±1 stop around the middle frame) needs 1.
+    public static let maxIntegerHeadroom = 4
+
+    /// Whole stops above the reference's saturation the DNG's integers keep room for: the
+    /// merge's peak, rounded up (0 when nothing is brighter than the reference's clip).
+    public var headroom: Int { max(0, Int((log2(scale) - 0.001).rounded(.up))) }
+
+    /// The merge as the DNG stores it: 16-bit integers with lossless JPEG, 65535 = 2^`headroom`
+    /// × the reference's saturation, unless `headroom` is past `maxIntegerHeadroom`. About half
+    /// the size of uncompressed half floats (Core Image reads no compressed float DNG), and
+    /// within 0.06 of 255 levels of them on average when rendered, 1.3 at the 99.9th percentile
+    /// pushed +3 EV (`MergeOutputProbeTests`, Dec 7, 2026). `white` is the DNG's 1.0 in units of
+    /// the reference's saturation.
+    public func stored() -> (image: LinearImage, white: Float, compression: DNGWriter.Compression) {
+        guard headroom <= Self.maxIntegerHeadroom, let ints = integers(headroom: headroom) else {
+            return (image, scale, .none)
+        }
+        return (ints, Float(1 << headroom), .losslessJPEG)
+    }
+
+    /// The half floats as 16-bit integers, 65535 = 2^`headroom` × the reference's saturation,
+    /// brighter values clipped (nil if the samples aren't half floats). `stored` uses
+    /// `self.headroom`; `MergeOutputProbeTests` tries others.
+    public func integers(headroom: Int) -> LinearImage? {
+        guard case .half(let px) = image.samples else { return nil }
+        let white = Float(1 << headroom)
+        let k = scale / white * 65535
+        var ints = [UInt16](repeating: 0, count: px.count)
+        let chunk = 1 << 18
+        ints.withUnsafeMutableBufferPointer { dst in
+            px.withUnsafeBufferPointer { src in
+                let dst = SendableBox(dst), src = SendableBox(src)
+                DispatchQueue.concurrentPerform(iterations: (px.count + chunk - 1) / chunk) { c in
+                    for i in c * chunk..<min(src.value.count, (c + 1) * chunk) {
+                        dst.value[i] = UInt16(min(max((Float(src.value[i]) * k).rounded(), 0), 65535))
+                    }
+                }
+            }
+        }
+        var out = image
+        out.samples = .integer(ints)
+        return out
+    }
 }
 
 /// Parts shared by the merge (`FrameMerger`): alignment, the 8× smaller block grid, warped

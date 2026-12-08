@@ -107,4 +107,20 @@ final class BracketTests: XCTestCase {
         XCTAssertNotNil(e?.date)
         XCTAssertNil(Exposure(properties: [:]))
     }
+
+    /// A manual lens writes FNumber 0 (or none): the frames still compare by time and ISO
+    /// (the owner's X-E1 glacier bracket, 1/640, 1/320, 1/1200 at ISO 200).
+    func testManualLensBracket() {
+        func props(_ t: Double, _ n: Any?) -> [String: Any] {
+            var exif: [String: Any] = [kCGImagePropertyExifExposureTime as String: t,
+                                       kCGImagePropertyExifISOSpeedRatings as String: [200]]
+            exif[kCGImagePropertyExifFNumber as String] = n
+            return [kCGImagePropertyExifDictionary as String: exif]
+        }
+        let mid = Exposure(properties: props(1 / 640.0, 0))
+        let bright = Exposure(properties: props(1 / 320.0, nil))
+        XCTAssertEqual(mid?.fNumber, 1)
+        XCTAssertEqual(try XCTUnwrap(bright).stops(relativeTo: try XCTUnwrap(mid)), 1, accuracy: 1e-9)
+        XCTAssertEqual(Exposure(time: 1 / 640.0, fNumber: 0, iso: 200, bias: 0).fNumber, 1)
+    }
 }

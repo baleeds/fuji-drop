@@ -27,12 +27,16 @@ public enum RAWRenderer {
     /// Decodes a RAF at full resolution (upright, sRGB) and renders it as a new edit opens: the
     /// Standard stock at Standard's exposure constant plus the frame's DR stops (Fuji
     /// underexposes the RAW for DR200/DR400), with the editor's starting noise reduction.
-    /// About 1.5 s and ~64 MB per X-T1 frame: call it off the main thread.
-    public static func renderImage(from raw: URL) throws -> CGImage {
+    /// About 1.5 s and ~64 MB per X-T1 frame: call it off the main thread. `longEdge` renders
+    /// smaller instead of at full resolution.
+    public static func renderImage(from raw: URL, longEdge: Double? = nil) throws -> CGImage {
         let name = raw.lastPathComponent
         let source: EditRenderer.Source
         do { source = try EditRenderer.Source(url: raw) } catch { throw RenderError.cannotDecode(name) }
-        guard let image = try? EditRenderer.render(source, settings: .unedited(source)) else { throw RenderError.cannotDecode(name) }
+        let scale = longEdge.map { min(1, source.scale(forLongEdge: $0)) } ?? 1
+        guard let image = try? EditRenderer.render(source, settings: .unedited(source), scale: scale) else {
+            throw RenderError.cannotDecode(name)
+        }
         // sRGB: what Instagram and most sharing targets expect.
         let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
         guard let cg = EditRenderer.context.createCGImage(image, from: image.extent, format: .RGBA8, colorSpace: sRGB) else {
@@ -72,15 +76,15 @@ public enum RAWRenderer {
     /// Writes `<basename>.JPG` next to `raw` (or into `directory`) and returns its URL.
     /// Rendered as `renderImage`, with the RAF's own EXIF (capture date, camera, lens). Pass
     /// `image` when the RAF is already rendered at full size (by compare, also `renderImage`) to
-    /// skip decoding it again; metadata still comes from `raw`.
+    /// skip decoding it again. Metadata comes from `metadataFrom`, `raw` by default.
     @discardableResult
-    public static func renderJPEG(from raw: URL, image: CGImage? = nil,
+    public static func renderJPEG(from raw: URL, image: CGImage? = nil, metadataFrom: URL? = nil,
                                   into directory: URL? = nil, quality: Double = 0.92) throws -> URL {
         let cg = try image ?? renderImage(from: raw)
         let out = (directory ?? raw.deletingLastPathComponent())
             .appendingPathComponent(raw.deletingPathExtension().lastPathComponent)
             .appendingPathExtension("JPG")
-        try writeJPEG(cg, metadataFrom: raw, to: out, quality: quality)
+        try writeJPEG(cg, metadataFrom: metadataFrom ?? raw, to: out, quality: quality)
         return out
     }
 
