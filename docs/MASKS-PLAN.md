@@ -22,7 +22,8 @@ and bright areas (Edge blend) matted once per photo at half size, regions as bak
 Rendering). M4b1 built Dec 7: Sky and Windows matted at half size, Choke and Feather ("M4b1
 results", under Rendering). M4b2 built Dec 7: the Subject matted by MEMatte on the GPU, Person
 from Subject ("M4b2 results", under Rendering). M4bM built Dec 7: one gate for every model call
-("M4bM results", under Rendering).
+("M4bM results", under Rendering). M5 started Dec 8: three tools, masks owned by the photo (things) or the variant (areas), layers that combine them, Mac first; smart
+select spike ("M5: masks added by hand" and "Smart select spike", under Rendering).
 
 ## Why
 
@@ -726,6 +727,70 @@ over 8 levels (6 masks); hair strands and branches stay, a little softer
     so the Masks tool reads the record baked (`testOpeningMattesOnce`).
   - The log had 47 model lines from opening two photos and one timings run (with faces, about 10
     per photo).
+
+### M5: masks added by hand (owner, Dec 8)
+
+- Three tools: **brush**, **linear and radial gradients**, **smart select** (Vision's
+  `GenerateIterativeSegmentationRequest`). Smart select's selection is also to be used by a
+  spot-repair tool later.
+- Order: a smart select spike first (below), then the tools. **Mac first**, then the phone.
+- **Names.** A **mask** is one selection of one thing or area: auto (the models': Subject,
+  Sky, …), selected (smart select), gradient (linear or radial), or brush. An **adjustment
+  layer** is an ordered list of masks, each added, subtracted or intersected, with the
+  adjustments and a name; its masks combined make the **layer's mask**. This replaces M3's mask
+  layer (one auto mask per layer) and brings combinations (M4c) into M5. Lightroom uses the
+  words the other way round (its "mask" is our layer's mask, its "component" our mask).
+- **Who owns a mask.** Masks of things belong to the **photo**: the auto masks (as now) and
+  selected masks, saved and matted once and shared by every variant. Masks of areas, gradients
+  and brushes, belong to the **variant** and are shared by its layers. A layer only refers to
+  masks, from either list.
+
+Proposed in chat (Dec 8), not yet agreed:
+
+- A layer's entry: the mask it refers to, its mode (add, subtract, intersect), and its own Choke
+  and Feather, so two layers can use one mask differently. An entry with steps has its own
+  baked file, as M4b's layers do now.
+- The layer's mask is combined **at render**, not baked into one file: each mask keeps its size
+  and way of being enlarged (matted at half size, regions at 1500 along the picture's edges,
+  gradients drawn at the render's size, brushes at 1500). This follows "Derived masks" under
+  Decisions. Export stays pixel-equal: the combination reads only saved pixels and parameters.
+- Storage: a selected mask is a mask file and a matted file in the photo's record, with how it
+  was made (the taps, for information only); Regenerate doesn't touch it. A gradient is its
+  parameters in the edit. A brush is a mask file at 1500, cropped to its strokes, written when
+  a stroke ends. Selected and brush files go when no variant, layer or undo step refers to them.
+- Luminance and colour ranges as masks of their own (computed from the reference decode,
+  belonging to the variant), intersected in a layer, in place of M4b3's per-layer ranges.
+
+### Smart select spike (Dec 8)
+
+`SmartSelectProbeTests` on DSCF0003, 0267, 0575, 0659, 0765, 1737, 2063 and 2828; contact sheet
+`build/smart-select/index.html`, figures in `build/smart-select/report.txt`. Mac (M2 Max,
+macOS 27.2), each photo's reference decode at 1500 px. Per photo: a tap at each point of a 3×3
+grid (accurate), the middle tap at each quality level, one request given a second tap
+(included) then a third (excluded), and a box around the Subject mask.
+
+- **Model:** revision 1 only. `assetStatus` was `notReady`; `downloadAssets()` took 56 s the
+  first time. In later runs `assetStatus` still read `notReady` at the start and
+  `downloadAssets()` returned in 4 ms. Runs on the GPU (the only compute device listed).
+- **Time:** the first call in a run 5.4–5.9 s; every later tap 75–96 ms, at any quality level.
+  On a request already performed, an added included or excluded point 13–18 ms.
+- **Output:** a mask the size of the input picture (1500×1000), one-channel 16-bit float, with
+  soft values: hair strands on DSCF0003 come through partly (raw mask
+  `DSCF0003-mask-middle.jpg`); a faint glow around the boy on DSCF0765; parts of the mug and the
+  sunglasses on DSCF0003 below full. Confidence 0.04–1.00; after added points it reads 0.00.
+- **What a tap selects** (from the sheet): one person in a group (DSCF0765, DSCF0575), a mug
+  (DSCF0003), the sky (DSCF1737). Taps on featureless ground or wall selected under 2 % with
+  confidence mostly below 0.5.
+- **Added points:** on DSCF0003, a tap on the face (the person, 42 %), plus one on the hair
+  (40 %), then one excluding the mug (37 %): the mug left the selection.
+- **Quality levels:** where the middle tap selected more than 1 %, balanced and fast matched
+  accurate at IoU 0.91–0.99 (thresholded at a half).
+- **Box around the Subject mask:** IoU with the Subject 0.92 (DSCF0003), 0.98 (0267), 0.83
+  (0659), 0.51 (2063). On DSCF0575 and DSCF0765 the Subject is a group covering 66 % and 50 %
+  and the box nearly the whole frame (1500×928, 1000×1410): the selection was the backdrop and
+  the far side (IoU 0.00, confidence 0.45 and 0.04).
+- Not measured: the phone, the download's size, whether the same taps give the same mask on
+  another run or device.
 
 ## Rendering performance
 
