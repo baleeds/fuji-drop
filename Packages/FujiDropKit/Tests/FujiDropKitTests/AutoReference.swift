@@ -40,6 +40,30 @@ enum AutoReference {
         return EditSettings.decodeFilmEdit(adjustment)
     }
 
+    /// `s` escaped for HTML text and attributes.
+    static func esc(_ s: String) -> String {
+        s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
+    }
+
+    /// A contact-sheet page: `body` under `title`, rows of `<section>`s with `.strip`s of
+    /// `<figure>`s, and `.meta` and `.note` lines, light or dark.
+    static func page(title: String, body: String) -> String {
+        """
+        <!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1">
+        <title>\(esc(title))</title><style>
+        :root { color-scheme: light dark; --bg: #fff; --fg: #111; --muted: #666; }
+        @media (prefers-color-scheme: dark) { :root { --bg: #111; --fg: #eee; --muted: #999; } }
+        body { background: var(--bg); color: var(--fg); font: 14px -apple-system, system-ui, sans-serif; margin: 16px; }
+        h2 { font-size: 16px; margin: 24px 0 8px; }
+        .strip { display: flex; gap: 8px; overflow-x: auto; }
+        figure { margin: 0; flex: 0 0 auto; }
+        img { height: 260px; display: block; }
+        figcaption, .meta, .note { color: var(--muted); font-size: 12px; margin: 4px 0; }
+        </style></head><body><h1>\(esc(title))</h1>\(body)</body></html>
+        """
+    }
+
     /// A data dump's file in `build/auto-data/` (kept apart from the contact sheets, which
     /// `AutoSheetTests` clears on every run), the folder made if needed.
     static func dataFile(_ name: String) throws -> URL {

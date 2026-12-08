@@ -214,9 +214,9 @@ public enum AutoAdjust {
         public let values: Values
         /// One line per decision, e.g. "exposure +0.62: compensation −0.67 undone; subject mean
         /// −1.40, bright end +1.10 stops".
-        public let notes: [String]
+        public internal(set) var notes: [String]
         /// The edit Auto was run on.
-        let edit: EditSettings
+        var edit: EditSettings
         /// The photo as Auto measured it, for the regions' measurements in Auto's picture.
         let scene: Scene?
         /// The skin cap Auto held the lightest face to (luma, its raise for mixed complexions
@@ -224,6 +224,8 @@ public enum AutoAdjust {
         /// `withMaskHighlights`.
         var skinCap = AutoTuning.targets.skinCap
         var skinTop = 0.0
+        /// The targets Auto solved with (the scene rules in), for solving again (`AutoSky`).
+        var targets: Targets?
         /// The edit with Auto's values.
         public var settings: EditSettings { values.applied(to: edit) }
         /// The light and content Auto read (class → confidence).
@@ -232,19 +234,28 @@ public enum AutoAdjust {
         /// With A5's region recipe (`AutoAdjust.regions`) where `found` says it belongs.
         public func withRegions(_ found: Found) -> Result {
             let r = AutoAdjust.regions(found, on: edit)
-            return Result(values: values, notes: notes + r.notes, edit: r.settings, scene: scene, skinCap: skinCap, skinTop: skinTop)
+            var result = self
+            result.edit = r.settings
+            result.notes += r.notes
+            return result
         }
 
         /// With the region recipe on what `masks` found, the sky's colour measured in the
         /// picture Auto made; then Skin's and Windows' Highlights (`withMaskHighlights`).
-        public func withRegions(_ masks: EditMasks, progress: Progress? = nil) -> Result {
+        /// `sky`: whether the land is metered without the sky first, and the sky pulled to its
+        /// target after the recipe (`AutoSky`; off in the editor until they're fitted).
+        public func withRegions(_ masks: EditMasks, sky: AutoSky.Options = AutoSkyTuning.options,
+                                progress: Progress? = nil) -> Result {
             var found = Found(masks)
             if let scene { found.portraitFaces = scene.faces.count }
+            let start = sky.landMeter ? landMetered(masks, found: found, progress: progress) ?? self : self
             if found.sky > 0, let map = masks.scene?.maps[.sky] {
                 progress?("Measuring the sky's colour and haze")
-                found.skyColour = scene?.colour(values, in: map)
+                found.skyColour = scene?.colour(start.values, in: map)
             }
-            return withRegions(found).withMaskHighlights(masks, progress: progress)
+            var r = start.withRegions(found)
+            if sky.skyTarget { r = r.withSkyTarget(masks, found: found, progress: progress) }
+            return r.withMaskHighlights(masks, progress: progress)
         }
     }
 
@@ -371,6 +382,10 @@ public enum AutoAdjust {
                 min(gh - 1, y * gh / h) * gw + min(gw - 1, x * gw / w)
             }
 
+            /// `map` (a mask over the whole frame, any size, row 0 at the top as
+            /// `EditRenderer.lumaImage` makes it) averaged per cell, fitted to the light's extent.
+            func average(map: CIImage) -> [Double] { average(map.fitted(to: extent)) }
+
             /// `mask` (over the light's extent) averaged per cell; zeros without one.
             func average(_ mask: CIImage?) -> [Double] {
                 var out = [Double](repeating: 0, count: width * height)
@@ -383,29 +398,35 @@ public enum AutoAdjust {
             }
         }
 
-        /// Reads `light` (linear, as decoded) weighted by `subject` (a mask over the same extent;
-        /// nil or empty: the centre).
-        static func read(_ light: CIImage, subject: CIImage?, compensation: Double) -> Meter {
+        /// Reads `grid` (the linear light, as decoded) weighted by `subject` (per cell, 0…1, the
+        /// subject mask's `Grid.average`; under half a cell in all: the centre), each cell's
+        /// weight times `keep`'s where given (per cell, 0…1: the land meter's frame without the
+        /// sky, `AutoSky`).
+        static func read(_ grid: Grid, subject: [Double], keep: [Double]? = nil, compensation: Double) -> Meter {
             let t = AutoTuning.self
-            let grid = Grid(light)
             let (gw, gh) = (grid.width, grid.height)
             let means = grid.means.map { min(max($0, t.meterRange.lowerBound), t.meterRange.upperBound) }
-            var weights = grid.average(subject)
+            // The frame metered: all of it, or what `keep` leaves. A subject (a bird) that's
+            // nearly all outside it doesn't count, and the centre is metered instead.
+            let frame = keep ?? [Double](repeating: 1, count: subject.count)
+            var weights = zip(subject, frame).map { $0 * $1 }
             let found = weights.reduce(0, +) > 0.5
             if !found {
                 let sigma = t.meterCentreSigma
                 for y in 0..<gh {
                     for x in 0..<gw {
                         let dx = (Double(x) + 0.5) / Double(gw) - 0.5, dy = (Double(y) + 0.5) / Double(gh) - 0.5
-                        weights[y * gw + x] = exp(-0.5 * ((dx / sigma) * (dx / sigma) + (dy / sigma) * (dy / sigma)))
+                        weights[y * gw + x] = frame[y * gw + x] * exp(-0.5 * ((dx / sigma) * (dx / sigma) + (dy / sigma) * (dy / sigma)))
                     }
                 }
             }
-            let total = weights.reduce(0, +)
+            // The centre all kept out (a frame whose land is all at the edges): the frame evenly.
+            if weights.reduce(0, +) <= 0 { weights = frame }
+            let total = max(weights.reduce(0, +), .leastNormalMagnitude)
             let mean = zip(means, weights).reduce(0) { $0 + $1.0 * $1.1 } / total
             let bright = weightedPercentile(grid.tops, weights, t.meterBrightEnd)
             // The dark end: the subject's, or the whole frame's (not the centre's) without one.
-            let dark = weightedPercentile(grid.means, found ? weights : [Double](repeating: 1, count: weights.count), 0.05)
+            let dark = weightedPercentile(grid.means, found ? weights : frame, 0.05)
             return Meter(mean: mean, brightEnd: bright, darkEnd: dark, subject: found, compensation: compensation)
         }
     }
@@ -459,6 +480,10 @@ public enum AutoAdjust {
         let decoded: CIImage
         let analysis: EditAnalysis
         public let meter: Meter
+        /// The meter's grid of the light and the subject's weight per cell, kept for metering
+        /// again without the sky (`AutoSky`).
+        let lightGrid: Meter.Grid
+        let subjectWeights: [Double]
         let width: Int, height: Int
         /// Skin (0…1) at the trial size, row 0 at the top, the faces that count there, and each
         /// one's skin pixels (indices into the trial picture).
@@ -500,7 +525,9 @@ public enum AutoAdjust {
             reading.prime([.analysis] + (given == nil ? [.faces] : []) + (givenSubject == nil ? [.subject] : []))
             let parts = given ?? reading.faces, subject = givenSubject ?? reading.subject
             analysis = try reading.analysis
-            meter = Meter.read(full, subject: subject?.subject, compensation: source.exposureCompensation)
+            lightGrid = Meter.Grid(full)
+            subjectWeights = lightGrid.average(subject?.subject)
+            meter = Meter.read(lightGrid, subject: subjectWeights, compensation: source.exposureCompensation)
             let k = Self.trialScale(full)
             decoded = try reading.trial
             let e = decoded.extent.integral
@@ -594,8 +621,7 @@ public enum AutoAdjust {
         public func colour(_ v: Values, in map: CIImage) -> SIMD3<Double>? {
             let px = render(v)
             let e = decoded.extent.integral
-            let fitted = map.transformed(by: CGAffineTransform(scaleX: e.width / map.extent.width, y: e.height / map.extent.height))
-                .transformed(by: CGAffineTransform(translationX: e.minX, y: e.minY))
+            let fitted = map.fitted(to: e)
             var p = [Float](repeating: 0, count: width * height)
             EditRenderer.context.render(fitted, toBitmap: &p, rowBytes: width * 4, bounds: e, format: .Rf, colorSpace: nil)
             var sum = SIMD3<Double>(repeating: 0), n = 0
@@ -671,7 +697,10 @@ public enum AutoAdjust {
         }
 
         /// `t`: with the scene rules for `classes` already in (`Targets.adjusted(for:)`).
-        public func solve(targets t: Targets, settings: EditSettings, progress: Progress? = nil) -> Result {
+        /// `meter`: a reading to solve from in place of the scene's own (`AutoSky`'s land meter).
+        public func solve(targets t: Targets, settings: EditSettings, meter given: Meter? = nil,
+                          progress: Progress? = nil) -> Result {
+            let meter = given ?? self.meter
             progress?("Metering exposure")
             var v = Values()
             v.vibrance = t.vibrance
@@ -703,7 +732,8 @@ public enum AutoAdjust {
             notes.append(String(format: "highlights %+.2f, shadows %+.2f: %@ dark end %+.2f stops", v.highlights, v.shadows,
                                 meter.subject ? "subject's" : "frame's", meter.darkEnd + v.exposure))
             let limited = v.limited(asShotTemperature: source.asShotTemperature, asShotTint: source.asShotTint)
-            return Result(values: limited, notes: notes, edit: settings, scene: self, skinCap: skinCap, skinTop: t.skinTop)
+            return Result(values: limited, notes: notes, edit: settings, scene: self, skinCap: skinCap, skinTop: t.skinTop,
+                          targets: t)
         }
 
         /// Where the skin's edge, falling in x (set into `v` by `set`) near `x0` where it's
@@ -870,5 +900,15 @@ public enum AutoAdjust {
         private func note(_ mireds: Double, _ why: String) -> String {
             String(format: "white balance %.0f K (as shot %.0f K): %@", 1e6 / mireds, source.asShotTemperature, why)
         }
+    }
+}
+
+extension CIImage {
+    /// This map (a mask over the whole frame, any size and origin) stretched over `extent`.
+    func fitted(to extent: CGRect) -> CIImage {
+        let sx = extent.width / self.extent.width, sy = extent.height / self.extent.height
+        return transformed(by: CGAffineTransform(translationX: -self.extent.minX, y: -self.extent.minY))
+            .transformed(by: CGAffineTransform(scaleX: sx, y: sy))
+            .transformed(by: CGAffineTransform(translationX: extent.minX, y: extent.minY))
     }
 }

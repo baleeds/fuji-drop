@@ -114,6 +114,8 @@ extension AutoAdjust {
         public var snow = 0.0
         /// Every region found, for the detail recipe (any size).
         public var regions: Set<MaskRegion> = []
+        /// Sky enough for the sky recipe and no portrait faces (`AutoRegionTuning.skyCoverage`).
+        public var isLandscape: Bool { portraitFaces == 0 && sky >= AutoRegionTuning.skyCoverage }
 
         public init(faces: Int = 0, portraitFaces: Int? = nil, subject: Bool = false, sky: Double = 0, mountains: Double = 0,
                     regions: Set<MaskRegion> = []) {
@@ -166,7 +168,7 @@ extension AutoAdjust {
             s[.subject] = r.subject
             notes.append("subject lifted")
         }
-        if found.sky >= r.skyCoverage {
+        if found.isLandscape {
             // Only where the edit hasn't set its own.
             if abs(s.dehaze) < 0.001 { s.dehaze = r.landscapeDehaze }
             if abs(s.saturation) < 0.001 { s.saturation = r.landscapeSaturation }

@@ -51,27 +51,12 @@ extension AutoAdjust.Result {
         guard let scene else { return self }
         let t = AutoHighlightTuning.self
         var edit = self.edit, notes = self.notes
-        /// The strength (0…1) where the luma at `percentile` of `pixels` (with `set` at that
-        /// strength, falling with it) reaches `target`, `start` being it at 0 (measured, unless
-        /// `known`); nil unless that's over `threshold` (`target` when nil).
-        func strength(_ target: Double, over threshold: Double? = nil, _ pixels: [Int], percentile: Double, start known: Double? = nil,
-                      _ set: @escaping (inout EditSettings, Double) -> Void) -> (strength: Double, start: Double)? {
-            guard pixels.count >= t.minPixels else { return nil }
-            let f = { (u: Double) -> Double in
-                var e = edit
-                set(&e, u)
-                return scene.luma(self.values, edit: e, masks: masks, at: pixels, percentile: percentile)
-            }
-            let start = known ?? f(0)
-            guard start > (threshold ?? target + 0.5) else { return nil }
-            return (Self.solve(start: start, target: target, f), start)
-        }
         if masks.has(.skin), masks.faces != nil, !scene.faces.isEmpty {
             progress?("Bringing back the skin's highlights")
             let plain = AutoTuning.targets.skinCap
             let target = min(t.skinTarget + skinTop + t.skinRaiseShare * max(skinCap - plain, 0), AutoTuning.skinCapMax)
             let apply = { (e: inout EditSettings, u: Double) in e[.skin].highlights = t.skinHighlights * u }
-            if let found = strength(target, Array(scene.faceSkin.joined()), percentile: t.skinTop, apply) {
+            if let found = strength(target, Array(scene.faceSkin.joined()), percentile: t.skinTop, edit: edit, masks: masks, apply) {
                 apply(&edit, found.strength * t.skinShare)
                 notes.append(String(format: "skin's top %.0f over %.0f (%.0f, %+.0f the light, cap raised to %.0f by faces): skin highlights %+.0f",
                                     found.start, target, t.skinTarget, skinTop, skinCap, edit[.skin].highlights * 100))
@@ -85,19 +70,40 @@ extension AutoAdjust.Result {
             let apply = { (e: inout EditSettings, u: Double) in
                 (e[.windows].exposure, e[.windows].highlights) = (t.windowExposure * u, t.windowHighlights * u)
             }
-            if let found = strength(t.windowTarget, over: t.windowBlown, pixels, percentile: t.windowPercentile, start: view, apply) {
+            if let found = strength(t.windowTarget, over: t.windowBlown, pixels, percentile: t.windowPercentile, start: view,
+                                    edit: edit, masks: masks, apply) {
                 apply(&edit, found.strength)
                 notes.append(String(format: "windows blown (%.0f at the %.0fth): exposure %+.2f, highlights %+.0f", found.start,
                                     t.windowPercentile * 100, edit[.windows].exposure, edit[.windows].highlights * 100))
             }
         }
-        return AutoAdjust.Result(values: self.values, notes: notes, edit: edit, scene: scene, skinCap: skinCap, skinTop: skinTop)
+        var result = self
+        (result.edit, result.notes) = (edit, notes)
+        return result
     }
 
-    /// The strength in 0…1 where `f` (falling as it rises; `start` at 0) reaches `target`:
-    /// secant steps from the full strength; the full strength if even that doesn't.
-    private static func solve(start: Double, target: Double, _ f: (Double) -> Double) -> Double {
-        let full = f(1)
+    /// The strength (0…1) where the luma at `percentile` of `pixels` in Auto's picture (`edit`
+    /// with `set` at that strength, falling with it) reaches `target`, `start` and `full` being
+    /// it at 0 and 1 (measured, unless known); nil unless the start is over `threshold`
+    /// (`target` when nil), too few pixels, or no scene.
+    func strength(_ target: Double, over threshold: Double? = nil, _ pixels: [Int], percentile: Double, start known: Double? = nil,
+                  full knownFull: Double? = nil, edit: EditSettings, masks: EditMasks,
+                  _ set: @escaping (inout EditSettings, Double) -> Void) -> (strength: Double, start: Double)? {
+        guard let scene, pixels.count >= AutoHighlightTuning.minPixels else { return nil }
+        let f = { (u: Double) -> Double in
+            var e = edit
+            set(&e, u)
+            return scene.luma(self.values, edit: e, masks: masks, at: pixels, percentile: percentile)
+        }
+        let start = known ?? f(0)
+        guard start > (threshold ?? target + 0.5) else { return nil }
+        return (Self.solve(start: start, full: knownFull, target: target, f), start)
+    }
+
+    /// The strength in 0…1 where `f` (falling as it rises; `start` at 0, `full` at 1 if known)
+    /// reaches `target`: secant steps from the full strength; the full strength if even that doesn't.
+    private static func solve(start: Double, full known: Double? = nil, target: Double, _ f: (Double) -> Double) -> Double {
+        let full = known ?? f(1)
         guard full < target else { return 1 }
         var (a, fa) = (0.0, start), (b, fb) = (1.0, full)
         for _ in 0..<5 {
@@ -124,6 +130,12 @@ extension AutoAdjust.Scene {
     /// The luma (0–100) at `percentile` of `pixels` (non-empty indices into the trial picture)
     /// in Auto's picture: `values` on Auto's Neutral decode, with `edit`'s masks (and only those).
     func luma(_ values: AutoAdjust.Values, edit: EditSettings, masks: EditMasks, at pixels: [Int], percentile p: Double) -> Double {
+        Double(percentile(regionLumas(values, edit: edit, masks: masks, at: pixels), p))
+    }
+
+    /// The luma (0–100) of each of `pixels` (indices into the trial picture) in Auto's picture,
+    /// as `luma(_:edit:masks:at:percentile:)` makes it.
+    func regionLumas(_ values: AutoAdjust.Values, edit: EditSettings, masks: EditMasks, at pixels: [Int]) -> [Float] {
         var s = values.applied(to: base)
         s.copy(.masks, from: edit)
         s.linearMaskBlend = edit.linearMaskBlend
@@ -132,6 +144,6 @@ extension AutoAdjust.Scene {
         var px = [UInt8](repeating: 0, count: width * height * 4)
         EditRenderer.context.render(picture, toBitmap: &px, rowBytes: width * 4, bounds: decoded.extent.integral, format: .RGBA8,
                                     colorSpace: SRGB.space)
-        return Double(percentile(pixels.map { Self.luma(px, $0) }, p))
+        return pixels.map { Self.luma(px, $0) }
     }
 }

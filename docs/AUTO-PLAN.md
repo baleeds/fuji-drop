@@ -548,6 +548,47 @@ where Windows' Exposure ran out at −2 and its mask missed panes.
   little strong); Windows blown at their 90th percentile (> 95) come down to 88 by Exposure −3 and
   Highlights −80 per unit strength. Auto's other values are unchanged on the 33 edits.
 
+### Sky and land metered apart (Dec 8, off)
+
+The owner's ask (Dec 8): meter the sky on its own and bring it to a baseline that depends on
+the light, beyond the region recipe's fixed rule. Their landscape edits to set the targets
+are still to come, so this is built behind a switch and Auto is unchanged
+(`AutoSkyTuning.options`: both off).
+
+What's built (`AutoSky.swift`), in the region stage once the masks are found, so the global
+solve still runs beside mask finding:
+
+- **Land meter**: in a landscape (sky ≥ 10 %, no portrait faces, ≥ 25 % land), the meter
+  (`Meter.read`) is read again with each cell's weight times one less its sky share, and Auto
+  is solved again from that reading (`Scene.solve(…, meter:)`). The meter's fit is the
+  existing one, fitted on subject and centre readings.
+- **Sky target**: the Sky mask's Exposure is solved (as Windows' is) so the sky's median luma
+  in Auto's picture reaches a target, blended by the light classes
+  (`AutoSkyTuning.skyTarget` + `skyTargetOffsets`). The target, 72, is a stand-in, and the
+  per-light offsets are empty. Sky pixels still at luma ≥ 97 with the sky at the floor are
+  left out of the median. Auto only pulls down, to −1.0 at most. Snow over 0.5 leaves the
+  sky alone, as the recipe does.
+- **Data** (`AutoSkyDataTests`, `build/auto-data/sky-data.json`, sheets in
+  `build/sky-sheets/`): per photo with a sky, the meter whole, without the sky and on the
+  sky alone, and the sky's and land's luma as opened, Auto today, with the land meter, with
+  both, and in the owner's edit. New edits: FUJIDROP_RAF_DIR=<folder>.
+
+Measured Dec 8:
+
+- The glacier (`samples/bracket/glacier/DSCF0547`, X-E1, 1/320; 17 % of pixels have a
+  channel at sensor saturation, 8.8 % all three): Auto today −1.53 EV from a centre reading a
+  third sky (mean −0.01, bright end +4.65 held to +3.0); land median luma 21. Land meter:
+  −0.57 EV, land 31. With the sky target: sky median 96 → 84, Sky Exposure at its −1.0 floor,
+  34 % of the sky left out as stuck white.
+- The owner's 10 edits with a sky (all on `samples/edits`, none edited for this): exposure
+  error against the owner, today 0.23 EV mean, land meter 0.29. The land meter takes DSCF3099
+  from 0.92 to 0.00 and DSCF0240 from 0.39 to 0.02; it overshoots DSCF1945 (+0.53), DSCF2099
+  (+0.74) and DSCF2784 (+0.75), read as overcast and dusk, where the owner kept the land darker.
+- In those edits the owner left Sky Exposure at 0 on 9 of 10 (DSCF0934: −0.52); their sky's
+  median luma runs 42–100.
+- Pulled by hand on the glacier: past about −1.5 on the Sky mask, a pink rim shows along the
+  right-hand ridgeline, and the recovered clouds turn magenta as they're pulled down.
+
 ## Testing
 
 - **Contact sheets**: an `AutoSheetTests` like `StockSheetTests`: every sample as opened, and
