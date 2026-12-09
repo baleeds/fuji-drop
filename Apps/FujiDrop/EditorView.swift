@@ -1638,16 +1638,19 @@ private struct SelectionStrip: View {
                 if !first { Image(systemName: selection.mode.systemImage).foregroundStyle(.secondary) }
                 Image(systemName: selection.region.systemImage).foregroundStyle(.secondary)
                 Text(selection.title).lineLimit(1).fontWeight(highlighted ? .semibold : .regular)
+                // Inverted (from its long-press menu): said after its name.
+                if selection.inverted {
+                    Image(systemName: "circle.lefthalf.filled").font(.caption).foregroundStyle(.secondary)
+                        .accessibilityLabel("Inverted")
+                }
                 if selection.edgeChanged { Self.edgeDot }
                 Spacer(minLength: 4)
-                if !model.readOnly {
-                    IconButton("circle.lefthalf.filled", on: selection.inverted,
-                               label: selection.inverted ? "Don't Invert" : "Invert") { model.invertSelection(selection, in: item) }
+                if !model.readOnly, !first {
                     IconButton("xmark", label: "Remove") { model.removeSelection(selection, from: item) }
-                        .opacity(first ? 0 : 1)
-                        .disabled(first)
                 }
             }
+            // The first's line as tall as those with a ✕.
+            .frame(minHeight: 32)
             .font(.subheadline)
             .contentShape(Rectangle())
             .onTapGesture {
@@ -1659,6 +1662,11 @@ private struct SelectionStrip: View {
                     ForEach([MaskSelection.Mode.add, .subtract], id: \.self) { mode in
                         Button(mode.title, systemImage: mode.systemImage) { model.setSelectionMode(mode, of: selection, in: item) }
                             .disabled(selection.mode == mode)
+                    }
+                }
+                if !model.readOnly {
+                    Button(selection.inverted ? "Don't Invert" : "Invert", systemImage: "circle.lefthalf.filled") {
+                        model.invertSelection(selection, in: item)
                     }
                 }
                 if let ref = selection.autoMask, case .library = model.target, !model.readOnly {
