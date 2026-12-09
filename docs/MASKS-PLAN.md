@@ -234,7 +234,9 @@ edit-version bump: 16 → 17 or later, whatever's current when this lands.
   selected item's ⋯ offers Rename, Invert and Duplicate (neither for People), Regenerate Mask
   and Delete. Mac: a Layers list with the name, coverage and an Invert button (none for People);
   + adds; a right-click offers Rename, Invert and Duplicate (not People), Regenerate Mask and
-  Delete. Both:
+  Delete. (Dec 9, owner: Regenerate moved to each found part's menu in the Selection strip,
+  "Regenerate Sky", since it re-measures that part's group for the whole photo; the ⋯ keeps it
+  for People only, which has no parts.) Both:
   - **Order (owner, Dec 7):** items and + in one fixed order, not render order: People, Subject,
     Background, Sky, Windows, Mountains, Water, Greenery, Ground, then the rest; a duplicate
     after its original. Render order is as the layers were made and isn't shown; the Mac's drag
