@@ -1638,50 +1638,61 @@ private struct SelectionStrip: View {
                 if !first { Image(systemName: selection.mode.systemImage).foregroundStyle(.secondary) }
                 Image(systemName: selection.region.systemImage).foregroundStyle(.secondary)
                 Text(selection.title).lineLimit(1).fontWeight(highlighted ? .semibold : .regular)
-                // Inverted (from its long-press menu): said after its name.
+                // Inverted (from its menu): said after its name.
                 if selection.inverted {
                     Image(systemName: "circle.lefthalf.filled").font(.caption).foregroundStyle(.secondary)
                         .accessibilityLabel("Inverted")
                 }
                 if selection.edgeChanged { Self.edgeDot }
                 Spacer(minLength: 4)
-                if !model.readOnly, !first {
-                    IconButton("xmark", label: "Remove") { model.removeSelection(selection, from: item) }
+                if !model.readOnly {
+                    Menu { partActions(selection, first: first) } label: {
+                        // The strip's icon buttons' size (`IconButton`).
+                        Image(systemName: "ellipsis.circle").foregroundStyle(.secondary)
+                            .frame(width: 36, height: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("\(selection.title) Actions")
                 }
             }
-            // The first's line as tall as those with a ✕.
-            .frame(minHeight: 32)
             .font(.subheadline)
             .contentShape(Rectangle())
             .onTapGesture {
                 if !picked { Haptics.selection() }
                 model.selectedSelection = selection.id
             }
-            .contextMenu {
-                if !first, !model.readOnly {
-                    ForEach([MaskSelection.Mode.add, .subtract], id: \.self) { mode in
-                        Button(mode.title, systemImage: mode.systemImage) { model.setSelectionMode(mode, of: selection, in: item) }
-                            .disabled(selection.mode == mode)
-                    }
-                }
-                if !model.readOnly {
-                    Button(selection.inverted ? "Don't Invert" : "Invert", systemImage: "circle.lefthalf.filled") {
-                        model.invertSelection(selection, in: item)
-                    }
-                }
-                if let ref = selection.autoMask, case .library = model.target, !model.readOnly {
-                    Button { model.regenerateMasks([ref.group]) } label: {
-                        Label("Regenerate \(selection.region.title)", systemImage: "arrow.triangle.2.circlepath")
-                        Text("Every mask using it changes, in every variant")
-                    }
-                    .disabled(!model.canRegenerateMasks)
-                }
-            }
+            .contextMenu { if !model.readOnly { partActions(selection, first: first) } }
             .fadesWhileSliding()
             if picked { controls(selection) }
         }
         .padding(.horizontal, 6).padding(.vertical, 4)
         .background { Self.box(cornerRadius: 8, shown: highlighted) }
+    }
+
+    /// A part's actions (its ⋯, a long press): Add or Subtract and Remove but for the first,
+    /// Invert, a found one's Regenerate.
+    @ViewBuilder private func partActions(_ selection: MaskSelection, first: Bool) -> some View {
+        if !first {
+            ForEach([MaskSelection.Mode.add, .subtract], id: \.self) { mode in
+                Button(mode.title, systemImage: mode.systemImage) { model.setSelectionMode(mode, of: selection, in: item) }
+                    .disabled(selection.mode == mode)
+            }
+        }
+        Button(selection.inverted ? "Don't Invert" : "Invert", systemImage: "circle.lefthalf.filled") {
+            model.invertSelection(selection, in: item)
+        }
+        if let ref = selection.autoMask, case .library = model.target {
+            Button { model.regenerateMasks([ref.group]) } label: {
+                Label("Regenerate \(selection.region.title)", systemImage: "arrow.triangle.2.circlepath")
+                Text("Every mask using it changes, in every variant")
+            }
+            .disabled(!model.canRegenerateMasks)
+        }
+        if !first {
+            Divider()
+            Button("Remove", systemImage: "trash", role: .destructive) { model.removeSelection(selection, from: item) }
+        }
     }
 
     /// A part's own controls: its edge (Choke, Feather); a gradient's Draw (and a radial one's
