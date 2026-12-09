@@ -74,8 +74,22 @@ public enum AutoRegionTuning {
     public static let skyCoverage = 0.10, mountainsCoverage = 0.20
 
     /// Detail (owner, Dec 2): a photo without portrait faces gets Texture and Clarity on the whole
-    /// frame (a portrait none: its subject and background have their own).
-    public static let landscapeDetail = EditSettings.MaskAdjustments(clarity: 0.02, texture: 0.08)
+    /// frame (a portrait none: its subject and background have their own). Sharpening +8 (Dec 9):
+    /// the owner's own landscapes sharpened everything but the sky (an inverted Sky layer) +6 to
+    /// +14, median +8, Texture median +9. None when the Subject is a person (`Found.subjectIsPerson`);
+    /// the sky and greenery keep theirs (`netSharpening`).
+    public static let landscapeDetail = EditSettings.MaskAdjustments(clarity: 0.02, texture: 0.08, sharpening: 0.08)
+    /// `landscapeDetail` for what was found: no Sharpening when the Subject is a person.
+    public static func landscapeDetail(for found: AutoAdjust.Found) -> EditSettings.MaskAdjustments {
+        var d = landscapeDetail
+        if found.subjectIsPerson { d.sharpening = 0 }
+        return d
+    }
+    /// Regions whose Sharpening in `regionDetail` stays what it is in a portrait, net of what
+    /// `landscapeDetail` adds: the sky (sharpened, its grain shows) and greenery (twigs go crunchy).
+    public static let netSharpening: Set<MaskRegion> = [.sky, .greenery]
+    /// The Subject is a person when this share of it is in the Person mask too.
+    public static let personSubjectShare = 0.25
     /// Every photo, in each region found (offsets on the whole frame's: `EditRenderer` adds them;
     /// only sliders the region shows, `MaskRegion.sliders`).
     /// Sky, mountains and greenery the owner's; the rest mild guesses: crisper where there's
@@ -112,8 +126,16 @@ extension AutoAdjust {
         public var skyColour: SIMD3<Double>?
         /// How sure Auto is of snow (`SceneClass.snow`), 0 without a reading.
         public var snow = 0.0
+        /// Share of the Subject that's people (`Scene.subjectPersonShare`), nil if not measured.
+        public var personSubject: Double?
+        /// Whether the Subject is a person: no whole-frame Sharpening.
+        public var subjectIsPerson: Bool { (personSubject ?? 0) >= AutoRegionTuning.personSubjectShare }
         /// Every region found, for the detail recipe (any size).
         public var regions: Set<MaskRegion> = []
+        /// Sky enough for the sky recipe and no portrait faces (`AutoRegionTuning.skyCoverage`).
+        public var isLandscape: Bool { portraitFaces == 0 && sky >= AutoRegionTuning.skyCoverage }
+        /// Faces Auto counts and a Subject found: a portrait the background is metered against.
+        public var isPortrait: Bool { portraitFaces > 0 && subject }
 
         public init(faces: Int = 0, portraitFaces: Int? = nil, subject: Bool = false, sky: Double = 0, mountains: Double = 0,
                     regions: Set<MaskRegion> = []) {
@@ -137,8 +159,12 @@ extension AutoAdjust {
     /// `s` with the region recipe wherever `found` says it belongs, and a note on each; regions
     /// it doesn't set are kept as they are.
     public static func regions(_ found: Found, on s: EditSettings) -> (settings: EditSettings, notes: [String]) {
+        let before = s.sharpening
         var (s, notes) = recipe(found, on: s)
-        detail(found, &s, &notes)
+        // Auto's whole-frame Sharpening, whether this run or an earlier one added it (Auto again on
+        // an edit it made keeps the detail it set): the edit's when it's `landscapeDetail`'s.
+        let auto = abs(s.sharpening - AutoRegionTuning.landscapeDetail.sharpening) < 0.001
+        detail(found, added: auto ? s.sharpening : s.sharpening - before, &s, &notes)
         return (s, notes)
     }
 
@@ -161,12 +187,12 @@ extension AutoAdjust {
             return (s, notes)
         }
         // Only where the edit hasn't set its own.
-        if !s.detail.usesDetail { s.detail = r.landscapeDetail }
+        if !s.detail.usesDetail { s.detail = r.landscapeDetail(for: found) }
         if found.subject {
             s[.subject] = r.subject
             notes.append("subject lifted")
         }
-        if found.sky >= r.skyCoverage {
+        if found.isLandscape {
             // Only where the edit hasn't set its own.
             if abs(s.dehaze) < 0.001 { s.dehaze = r.landscapeDehaze }
             if abs(s.saturation) < 0.001 { s.saturation = r.landscapeSaturation }
@@ -186,15 +212,18 @@ extension AutoAdjust {
     }
 
     /// Every photo: each region found gets its Texture, Clarity and Sharpening
-    /// (`AutoRegionTuning.regionDetail`), keeping the rest of its recipe.
-    private static func detail(_ found: Found, _ s: inout EditSettings, _ notes: inout [String]) {
-        for (region, d) in AutoRegionTuning.regionDetail where found.regions.contains(region) {
+    /// (`AutoRegionTuning.regionDetail`, the sky's and greenery's Sharpening net of the `added`
+    /// whole-frame Sharpening), keeping the rest of its recipe.
+    private static func detail(_ found: Found, added: Double, _ s: inout EditSettings, _ notes: inout [String]) {
+        for (region, var d) in AutoRegionTuning.regionDetail where found.regions.contains(region) {
+            if AutoRegionTuning.netSharpening.contains(region) { d.sharpening -= added }
             s[region].detail = d
         }
         func three(_ a: EditSettings.MaskAdjustments) -> String {
             String(format: "%+.0f/%+.0f/%+.0f", a.texture * 100, a.clarity * 100, a.sharpening * 100)
         }
         var line = "detail (texture/clarity/sharpening): whole frame " + three(s.detail)
+        if let share = found.personSubject { line += String(format: " (subject %.0f%% person)", share * 100) }
         for region in MaskRegion.allCases where s[region].usesDetail {
             line += ", \(region.rawValue) " + three(s[region])
         }

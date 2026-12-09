@@ -67,8 +67,13 @@ import Foundation
 /// - 18: a layer's steps on its mask (`MaskLayer.steps`: Choke, Feather; docs/MASKS-PLAN.md M4b).
 ///   Only edits that use them are saved as 18, so older apps, which would drop them, leave those
 ///   alone.
+/// - 19: Highlights on the Background mask (`MaskRegion.background`'s sliders): a sunlit
+///   background behind people in shade. Only edits that use them are saved as 19, so older apps,
+///   which would drop them, leave those alone.
 public struct EditSettings: Codable, Equatable, Sendable {
-    public static let currentVersion = 18
+    public static let currentVersion = 19
+    /// The first version with Highlights on the Background mask; edits without them save as an earlier one.
+    static let backgroundHighlightsVersion = 19
     /// The first version with steps on a layer's mask; edits without them save as an earlier one.
     static let maskStepsVersion = 18
     /// The first version with mask layers; edits without them save as an earlier one.
@@ -645,7 +650,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
     var forStorage: EditSettings {
         var s = self
         // The newest feature it uses, else the oldest version this format is still read as.
-        let uses = [(Self.maskStepsVersion, activeLayers.contains { !$0.steps.isIdentity }), (Self.layersVersion, !layers.isEmpty), (Self.maskHighlightsVersion, usesVersion16Masks), (Self.colorToolsVersion, usesColorTools),
+        let uses = [(Self.backgroundHighlightsVersion, activeLayers.contains { $0.region == .background && $0.adjustments.usesHighlights }),
+                    (Self.maskStepsVersion, activeLayers.contains { !$0.steps.isIdentity }), (Self.layersVersion, !layers.isEmpty), (Self.maskHighlightsVersion, usesVersion16Masks), (Self.colorToolsVersion, usesColorTools),
                     (Self.orientationVersion, rotation != 0 || mirrored)]
         s.version = uses.filter(\.1).map(\.0).max() ?? Self.edgeAwareClarityVersion
         return s

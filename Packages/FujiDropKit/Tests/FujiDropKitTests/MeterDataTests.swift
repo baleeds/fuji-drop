@@ -27,7 +27,7 @@ final class MeterDataTests: XCTestCase {
                 "sample": url.deletingPathExtension().lastPathComponent, "gw": grid.width, "gh": grid.height,
                 "logY": grid.means, "maxLogY": grid.tops,
                 "subject": grid.average(masks.subject?.subject), "person": grid.average(masks.people?.person),
-                "skin": grid.average(masks.faces?.mask(.skin)), "sky": grid.average(masks.scene?.maps[.sky]),
+                "skin": grid.average(masks.faces?.mask(.skin)), "sky": masks.scene?.maps[.sky].map { grid.average(map: $0) } ?? grid.average(nil),
                 "labels": labels, "ownerExposure": owner.exposure,
                 "ownerHighlights": owner.highlights, "ownerShadows": owner.shadows,
                 "dr": source.dynamicRangeStops, "iso": source.iso ?? 0,

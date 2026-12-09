@@ -548,6 +548,106 @@ where Windows' Exposure ran out at −2 and its mask missed panes.
   little strong); Windows blown at their 90th percentile (> 95) come down to 88 by Exposure −3 and
   Highlights −80 per unit strength. Auto's other values are unchanged on the 33 edits.
 
+### Sky pulled until its detail is back (Dec 8)
+
+The owner's ask (Dec 8): meter the sky on its own and bring it to a baseline that depends on
+the light. Built first as a land meter and a sky target for each light, both off; then
+checked against 50 of the owner's Neutral edits exported from the Keepers library (Dec 8,
+`samples/auto-export-2026-12-08`), 22 of them landscapes with a sky.
+
+First version, measured on those 22:
+
+- Land meter (the meter read again without the sky's cells, Auto solved again from it):
+  exposure error against the owner 0.53 EV mean, against 0.39 for Auto today. It lifts the
+  land, typically by about 8 luma (DSCF0058: 31 → 43; owner 30); the owner's land is mostly
+  within a few luma of Auto's today.
+- The owner's sky median by light: dusk 42–95, sun 41–88, golden 67 and 89, overcast 72–77,
+  shade 64 and 100. A target for each light doesn't fit; the target version's sky median was
+  further from the owner's (about 9 luma mean) than Auto today (about 7).
+
+The owner's account (Dec 8): they pull the sky until the waveform shows nearly all the detail
+back from pure white; every picture is different; broad daylight isn't the problem, the edges
+of the day are.
+
+What's built now (`AutoSky.swift`, `AutoSkyTuning.enabled` false), in the region stage after
+the recipe:
+
+- **When**: a landscape (sky ≥ 10 %, no portrait faces, ≥ 25 % land, snow ≤ 0.5) whose sky
+  meters at least 3 stops over its land (`AutoSky.Reading.gap`: the meter on the sky's cells
+  against the meter without them).
+- **How far**: the sky's pixels at luma ≥ 97 in Auto's picture that are under 97 with Sky
+  Exposure at the floor (−1.25) can come back; Sky Exposure is solved so the 90th percentile
+  of those is just under 97. Under 2 % of the sky recoverable: left alone. The land meter is
+  gone; the land reading stays for the gap.
+
+Measured on the 22 (Sky Exposure: Auto pulled / owner):
+
+- Gap under 3 stops (13 photos): untouched; the owner's pulls there are −0.28 at most.
+- Gap of 3 or more (9): DSCF0382 −1.14 / −1.12, DSCF0546 −1.15 / −1.13, DSCF0934 −0.47 /
+  −0.52, DSCF0286 −0.73 / −0.88, DSCF0058 −0.76 / −1.04, DSCF5724 −1.25 / −1.15, DSCF3617
+  −0.59 / −0.28, DSCF1030 −0.38 / −0.85, DSCF3099 −1.25 / −0.03. Mean error 0.29 EV, against
+  0.73 for the recipe alone.
+- DSCF1030: the owner also lifted the exposure 0.58 EV over Auto's, so their sky ends where
+  Auto's was (median 71 / 72). DSCF3099: the owner left a small sky (12 %) white. DSCF5724:
+  the owner's exposure is 1.65 EV under Auto's; Auto's sky stays at 100 at the floor.
+- Pulled by hand on the glacier: past about −1.5 on the Sky mask, a pink rim shows along the
+  right-hand ridgeline, and the recovered clouds turn magenta as they're pulled down.
+
+Horizon guard (Dec 8): the owner found the pull looked wrong where what's under the sky is
+also bright: the red car at sunset (`samples/edit-backup-2026-12-02/DSCF3621`, edited on
+Ektar, so not in the Neutral export). Sky 5.0 stops over the land; the haze over the far
+ridges is land, nearly as bright as the sky. Pulled −1.08, the sky along the horizon went
+under the haze with a dark seam at the join; the owner's Sky Exposure is −0.25.
+
+- A guard over the whole land (its 90th percentile, 47 here) didn't catch it: the land is
+  mostly the road and the car.
+- Now: along the horizon (sky and land within 3 % of the long edge of each other,
+  `AutoSky.horizon`), the sky's median is kept 5 luma over the land's 75th percentile there,
+  and a sky already there isn't pulled. DSCF3621: −0.36. With the land's 90th percentile
+  instead, DSCF0382 was held at −0.81 (owner −1.12); at the 75th it isn't held. None of the
+  other 22 is held.
+- Measured on the owner's own edits, the horizon sky sits under the horizon land's 90th
+  percentile on several pulled photos (DSCF0546, the glacier's bracket: 77 against 99, snow;
+  DSCF0058: 76 against 91).
+- Review (Dec 9): a Sky mask whose soft edge is wider than the band leaves no horizon, and
+  the sky went unguarded. Now the band widens to 9 %, and with no horizon even so the sky
+  isn't pulled; none of the 23 lost theirs. The white that can come back is now what falls
+  under 96 at the floor, the solve's target (was under 97, which sent a sky whose white
+  stopped between the two to the floor): DSCF0382 −1.14 → −1.09 (owner −1.12), DSCF0546
+  −1.15 → −1.09 (−1.13), DSCF5724 −1.25 → −1.21 (−1.15), DSCF3099 −1.25 → −1.22 (−0.03);
+  the rest unchanged.
+- `RegionTests.testRecipeAgainstTheOwner` (33 older sample edits) is over its bar with the
+  pull on: 45.6 per photo against 45.0 (90.0 / 2); 42.8 with it off. DSCF3099 alone: the sky
+  pulled where the owner left it (error 31 → 147); DSCF0934 improves (58 → 34).
+
+The pull is on in the editor (`AutoSkyTuning.enabled`) since the owner checked the sheet.
+
+### Background pulled behind people in shade (Dec 9)
+
+The owner's case: people in shade before a sunny background (DSCF4840, the UTV). Exposing for
+the people pushes the background up the stock's shoulder. The owner brings it back with the
+Background's Exposure, Highlights to finish; Highlights alone was the wrong lead (at −100 on
+the first shoulder the sunny grass moved 89 → 87 luma; Exposure −1.0 in all, 89 → 81, read
+better). The Background mask gained Highlights (edit version 19), kept gentle for hand edits.
+
+- Metering (`BackgroundMeterDataTests`, 48 sample photos with a Subject): the background's
+  mean over the Subject's misses DSCF4840 (+0.87, mid-pack: the shaded UTV beside the people
+  is background too). Its bright part, the 75th-percentile cells, finds it: +2.76.
+- Over +2.5 stops: 8 photos. Out by rule: snow (DSCF9535 0.82, DSCF0203 0.73; the owner: a
+  snowy background is meant to be bright) and no face found (DSCF0203, DSCF0934, DSCF3377).
+  DSCF1700 sits just under, at +2.49.
+- The owner's pulls (by hand, Dec 9), Background Exposure / Highlights: DSCF4840 −1.0 / −26,
+  DSCF3213 −0.7 / −22, DSCF0267 −0.8 / −30 (all three at +2.75 to +2.79), DSCF3628, a lit room
+  behind, −0.4 / −20 (at +2.97). The amount follows the light, not the gap.
+- DSCF0267 at −0.8: a white rim along her arm, the Subject mask reaching a pixel or two past
+  the skin. Background Choke +0.08 closes it; +0.15 draws a dark line on the skin.
+- `AutoBackground` (on since Dec 9, when the owner checked the sheet; `AutoBackgroundTuning.enabled`): portraits, not snow, at +2.5 or
+  over, eased in from +2.25: −0.85 / −26 in daylight, toward −0.4 / −20 with Auto's indoor
+  reading, Choke +0.08. On the owner's four: −0.85 / −26 (three), −0.47 / −21 (DSCF3628). It
+  also reaches DSCF1700 (−0.81, the sky behind a boy on a climbing frame) and DSCF0575 (−0.30,
+  the owner's own −0.17). Eased in from +2.0 it had reached DSCF0575 at −0.57, DSCF3657 at
+  −0.24 and DSCF3286; narrowed to +2.25 on the owner's word, Dec 9.
+
 ## Testing
 
 - **Contact sheets**: an `AutoSheetTests` like `StockSheetTests`: every sample as opened, and
@@ -720,6 +820,14 @@ Each ends with a gate, as in the film plan.
     sliders each region shows (`testDetailOnlyThroughShownSliders`). `RegionTests` no longer
     judges detail against the owner's earlier edits (the recipe is theirs now): 38.4 per photo,
     setting nothing 90.0, on the values it still judges.
+  - **Land sharpened (Dec 9).** The owner's own landscapes (9 of the 50 exported Neutral edits)
+    sharpen everything but the sky with an inverted Sky layer: Sharpening +6 to +14 (median
+    +8), Texture +5 to +11 (median +9), the whole frame left at 0; a few mountains more (net
+    Sharpening +9 to +16, Clarity to +12). None on the photos whose Subject is a person
+    (DSCF0203, DSCF0934: a small person in a landscape). Auto now: whole frame 8/2/8 when the
+    Subject isn't a person, the sky's and greenery's Sharpening net of it (sky −5, greenery 0,
+    as before). The Subject is a person when 25 % of it is in the Person mask: on the 33
+    sample edits, Subjects with people run 72–100 %.
   - Not yet: the rest of the recipe judged on the corrected picture (only the sky is); greenery,
     ground, buildings (one or two edits each).
 - **A6. Straighten**: horizon detection. Gate: the owner's four straightened frames within

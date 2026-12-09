@@ -20,19 +20,34 @@ final class RegionRecipeTests: XCTestCase {
         XCTAssertEqual([s.dehaze, s.texture, s.clarity, s.sharpening], [0, 0, 0, 0])
     }
 
-    /// Not a portrait: Texture +8 and Clarity +2 on the whole frame, each region's detail on top.
+    /// Not a portrait: Texture +8, Clarity +2 and Sharpening +8 on the whole frame, each region's
+    /// detail on top; the sky's and greenery's Sharpening stays what it is in a portrait.
     func testLandscapeDetail() {
-        let (s, notes) = AutoAdjust.regions(.init(sky: 0.4, regions: [.greenery, .walls, .windows]), on: EditSettings())
-        XCTAssertEqual([s.texture, s.clarity, s.sharpening], [0.08, 0.02, 0])
-        XCTAssertEqual(s[.greenery], .init(texture: 0.03))
+        let (s, notes) = AutoAdjust.regions(.init(sky: 0.4, regions: [.greenery, .walls, .windows, .ground]), on: EditSettings())
+        XCTAssertEqual([s.texture, s.clarity, s.sharpening], [0.08, 0.02, 0.08])
+        XCTAssertEqual(s[.greenery].texture, 0.03)
+        XCTAssertEqual(s.sharpening + s[.greenery].sharpening, 0, accuracy: 1e-12, "greenery unsharpened")
+        XCTAssertEqual(s.sharpening + s[.sky].sharpening, -0.05, accuracy: 1e-12, "the sky as in a portrait")
+        XCTAssertEqual(s[.ground].sharpening, 0.03, "an offset on the whole frame's")
+        let again = AutoAdjust.regions(.init(sky: 0.4, regions: [.greenery]), on: s).settings
+        XCTAssertEqual(again.sharpening + again[.greenery].sharpening, 0, accuracy: 1e-12, "Auto again: still unsharpened")
+        XCTAssertEqual(again.sharpening + again[.sky].sharpening, -0.05, accuracy: 1e-12)
         XCTAssertEqual(s[.walls].texture, -0.03)
         XCTAssertTrue(s[.windows].isIdentity, "no detail sliders")
         XCTAssertEqual(s[.sky].texture, -0.25)
         XCTAssertEqual(s[.sky].contrast, AutoRegionTuning.skyContrast, "and the rest of the sky's recipe")
-        XCTAssertTrue(notes.contains { $0.hasPrefix("detail") && $0.contains("sky -25/+3/-5") }, notes.joined(separator: "; "))
+        XCTAssertTrue(notes.contains { $0.hasPrefix("detail") && $0.contains("sky -25/+3/-13") }, notes.joined(separator: "; "))
         var own = EditSettings()
         own.texture = -0.2
-        XCTAssertEqual(AutoAdjust.regions(.init(sky: 0.4), on: own).settings.texture, -0.2, "the edit's own kept")
+        let kept = AutoAdjust.regions(.init(sky: 0.4), on: own).settings
+        XCTAssertEqual([kept.texture, kept.sharpening], [-0.2, 0], "the edit's own kept")
+        XCTAssertEqual(kept[.sky].sharpening, -0.05, "the edit's own Sharpening not taken off")
+        var people = AutoAdjust.Found(subject: true, sky: 0.4)
+        people.personSubject = 0.6
+        let person = AutoAdjust.regions(people, on: EditSettings()).settings
+        XCTAssertEqual([person.texture, person.sharpening], [0.08, 0], "no Sharpening when the Subject is a person")
+        people.personSubject = 0.1
+        XCTAssertEqual(AutoAdjust.regions(people, on: EditSettings()).settings.sharpening, 0.08, "a person beside the Subject")
     }
 
     func testLandscapeGetsSkyAndMountainsWhenTheyFillEnough() {

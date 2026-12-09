@@ -51,7 +51,7 @@ public enum MaskRegion: String, CaseIterable, Sendable {
         case .ground: return [.exposure, .contrast, .clarity, .texture, .sharpening, .warmth, .saturation]
         case .vehicles: return [.exposure, .contrast, .clarity, .texture, .sharpening, .warmth, .saturation, .hue]
         case .animals: return [.exposure, .contrast, .clarity, .texture, .sharpening, .warmth, .saturation]
-        case .background: return [.exposure, .contrast, .dehaze, .clarity, .texture, .sharpening, .warmth, .saturation]
+        case .background: return [.exposure, .highlights, .contrast, .dehaze, .clarity, .texture, .sharpening, .warmth, .saturation]
         case .subject: return [.exposure, .contrast, .clarity, .texture, .sharpening, .warmth, .saturation]
         case .person: return [.exposure, .contrast]
         case .skin: return [.highlights, .warmth, .saturation, .hue]
@@ -72,6 +72,7 @@ public enum MaskRegion: String, CaseIterable, Sendable {
         switch self {
         case .skin: return FilmTuning.skinHighlights
         case .windows: return FilmTuning.windowHighlights
+        case .background: return FilmTuning.backgroundHighlights
         default: return nil
         }
     }
