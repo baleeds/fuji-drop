@@ -91,44 +91,43 @@ struct EditorView: View {
         case .failed(let reason):
             ContentUnavailableView("Can't edit this photo", systemImage: "exclamationmark.triangle", description: Text(reason))
         case .ready, .saving:
-            Group {
-            if model.drawing != nil {
-                VStack(spacing: 0) {
-                    EditorCanvas(model: model).frame(maxWidth: .infinity, maxHeight: .infinity)
-                    DrawBar(model: model)
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 4)
-                }
-            } else {
             GeometryReader { geo in
-                let scopes = showScopes && model.tool != .crop
+                // Draw mode: the picture and the draw bar alone (one canvas either way, so the
+                // picture keeps its zoom going in and out).
+                let drawing = model.drawing != nil
+                let scopes = showScopes && model.tool != .crop && !drawing
                 VStack(spacing: 0) {
                     EditorCanvas(model: model)
                         .frame(maxWidth: .infinity)
-                        .frame(height: canvasHeight(in: geo.size, scopes: scopes))
-                    if scopes {
-                        ScopesPanel(model: model, traces: model.scopes).frame(height: Self.scopesHeight).padding(.horizontal, 8)
-                            .padding(.top, Self.scopesTopPadding)
-                    }
-                    // Whatever the picture doesn't need goes to the sliders.
-                    ToolPanel(model: model)
-                        .frame(maxHeight: .infinity)
-                        // At the bottom, in reach of a thumb: a floating bar of Liquid Glass,
-                        // the sliders scrolling on under it. A bar (not an inset) so the scroll
-                        // view fades its content out beneath, and tinted dark, so sliders
-                        // passing under don't show through as clutter.
-                        .scrollEdgeEffectStyle(.soft, for: .bottom)
-                        .safeAreaBar(edge: .bottom, spacing: 0) {
-                            ToolBar(model: model)
-                                .frame(height: Self.toolBarHeight)
-                                .glassEffect(.regular.tint(.black.opacity(0.35)).interactive(), in: Capsule())
-                                .padding(.horizontal, 12)
-                                .padding(.bottom, 4)
-                                .fadesWhileSliding()
+                        .frame(height: drawing ? nil : canvasHeight(in: geo.size, scopes: scopes))
+                        .frame(maxHeight: drawing ? .infinity : nil)
+                    if drawing {
+                        DrawBar(model: model)
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, 4)
+                    } else {
+                        if scopes {
+                            ScopesPanel(model: model, traces: model.scopes).frame(height: Self.scopesHeight).padding(.horizontal, 8)
+                                .padding(.top, Self.scopesTopPadding)
                         }
+                        // Whatever the picture doesn't need goes to the sliders.
+                        ToolPanel(model: model)
+                            .frame(maxHeight: .infinity)
+                            // At the bottom, in reach of a thumb: a floating bar of Liquid Glass,
+                            // the sliders scrolling on under it. A bar (not an inset) so the scroll
+                            // view fades its content out beneath, and tinted dark, so sliders
+                            // passing under don't show through as clutter.
+                            .scrollEdgeEffectStyle(.soft, for: .bottom)
+                            .safeAreaBar(edge: .bottom, spacing: 0) {
+                                ToolBar(model: model)
+                                    .frame(height: Self.toolBarHeight)
+                                    .glassEffect(.regular.tint(.black.opacity(0.35)).interactive(), in: Capsule())
+                                    .padding(.horizontal, 12)
+                                    .padding(.bottom, 4)
+                                    .fadesWhileSliding()
+                            }
+                    }
                 }
-            }
-            }
             }
             .overlay(alignment: .top) {
                 if let conflict = model.conflict {
@@ -276,8 +275,9 @@ struct EditorView: View {
 /// tap sets white balance; in Crop, the crop frame is drawn over the straightened picture.
 private struct EditorCanvas: View {
     @ObservedObject var model: EditorModel
-    /// Where the picture is on screen (zoomed and panned), for drawing over it in draw mode.
-    @State private var imageFrame: CGRect = .zero
+    /// Where the picture is on screen (zoomed and panned), for drawing over it in draw mode:
+    /// watched only by the drawing over it (`DrawnOverlay`), so a pan doesn't redo the canvas.
+    @State private var imageFrame = ImageFrame()
 
     var body: some View {
         GeometryReader { geo in
@@ -301,21 +301,13 @@ private struct EditorCanvas: View {
                                   onHold: { model.showingOriginal = $0 },
                                   // The sharp zoomed area has no mask tint: hidden while one shows.
                                   detail: model.showsMaskOverlay ? nil : model.detail,
-                                  // Reported from UIKit's layout: set after this update.
-                                  onImageFrame: model.drawing == nil ? nil : { frame in
-                                      DispatchQueue.main.async { imageFrame = frame }
-                                  },
-                                  drawing: model.drawing != nil)
+                                  // Reported from UIKit's layout, maybe within this update: set
+                                  // after it (as the pager's `onFitted`).
+                                  onImageFrame: model.drawing == nil ? nil : { [imageFrame] frame in
+                                      DispatchQueue.main.async { imageFrame.rect = frame }
+                                  })
                         .overlay(alignment: .topLeading) {
-                            // A gradient's handles over the picture, following its zoom.
-                            if let gradient = model.drawnGradient, let drawing = model.drawing, let source = model.source,
-                               imageFrame.width > 0 {
-                                GradientHandles(gradient: gradient, settings: model.settings, size: source.size, shown: imageFrame.size,
-                                                change: { model.settings[gradient: drawing.layer, selection: drawing.selection] = $0 },
-                                                dragging: { model.setDragging($0) })
-                                    .frame(width: imageFrame.width, height: imageFrame.height)
-                                    .offset(x: imageFrame.minX, y: imageFrame.minY)
-                            }
+                            if model.drawing != nil { DrawnOverlay(model: model, frame: imageFrame) }
                         }
                         .clipped()
                         .overlay(alignment: .topLeading) {
@@ -366,6 +358,28 @@ private struct EditorCanvas: View {
         guard image.width > 0, image.height > 0, space.width > 0, space.height > 0 else { return .zero }
         let s = min(space.width / image.width, space.height / image.height)
         return CGSize(width: image.width * s, height: image.height * s)
+    }
+}
+
+/// Where the picture is on screen in draw mode (`ZoomableImage.onImageFrame`).
+private final class ImageFrame: ObservableObject {
+    @Published var rect: CGRect = .zero
+}
+
+/// What's drawn over the picture in draw mode, following its zoom and pan: a gradient's handles.
+private struct DrawnOverlay: View {
+    @ObservedObject var model: EditorModel
+    @ObservedObject var frame: ImageFrame
+
+    var body: some View {
+        let r = frame.rect
+        if let drawing = model.drawing, let gradient = model.drawnGradient, let source = model.source, r.width > 0 {
+            GradientHandles(gradient: gradient, settings: model.settings, size: source.size, shown: r.size,
+                            change: { model.settings[gradient: drawing.layer, selection: drawing.selection] = $0 },
+                            dragging: { model.setDragging($0) })
+                .frame(width: r.width, height: r.height)
+                .offset(x: r.minX, y: r.minY)
+        }
     }
 }
 
@@ -1346,7 +1360,7 @@ private struct MaskControls: View {
 
 /// Draw mode's bar (docs/MASKS-PLAN.md, The phone), at the bottom in place of the panel and
 /// tools: what's being drawn and the eye, its controls (a radial gradient's Feather), how to
-/// draw it, and Cancel (when it was made for this) and Done.
+/// draw it, Cancel (back to the edit as it was) and Done.
 private struct DrawBar: View {
     @ObservedObject var model: EditorModel
 
@@ -1357,33 +1371,18 @@ private struct DrawBar: View {
                     Image(systemName: part.region.systemImage).foregroundStyle(.secondary)
                     Text(part.region.title).font(.headline)
                     Spacer(minLength: 4)
-                    Button { model.showMask.toggle() } label: {
-                        Image(systemName: model.showMask ? "eye.fill" : "eye")
-                            .foregroundStyle(model.showMask ? Color.accentColor : .secondary)
-                            .frame(width: 44, height: 32)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel(model.showMask ? "Hide Mask" : "Show Mask")
+                    EyeButton(model: model)
                 }
                 .fadesWhileSliding()
                 if case .gradient(.radial(let ellipse)) = part.source {
-                    EditSlider("Feather", value: Binding(
-                        get: { ellipse.feather },
-                        set: { v in
-                            var e = ellipse
-                            e.feather = v
-                            model.settings[gradient: drawing.layer, selection: drawing.selection] = .radial(e)
-                        }), range: 0...1, model: model, display: wholePercent)
+                    RadialFeatherSlider(model: model, ellipse: ellipse, layer: drawing.layer, selection: drawing.selection)
                 }
                 Caption(part.region == .radialGradient
                         ? "Drag the middle to move it, the edge handles to size and turn it. Two fingers zoom."
                         : "Drag the ends to set where it's full and where it's gone, the middle to move it. Two fingers zoom.")
                 HStack(spacing: 10) {
-                    if drawing.new != nil {
-                        Button("Cancel", role: .cancel) { model.cancelDrawing() }
-                            .buttonStyle(.bordered)
-                    }
+                    Button("Cancel", role: .cancel) { model.cancelDrawing() }
+                        .buttonStyle(.bordered)
                     Spacer(minLength: 0)
                     Button("Done") { model.doneDrawing() }
                         .buttonStyle(.borderedProminent)
@@ -1393,9 +1392,62 @@ private struct DrawBar: View {
         }
         .padding(14)
         .background {
-            RoundedRectangle(cornerRadius: 22).fill(.black.opacity(0.35)).glassEffect(in: RoundedRectangle(cornerRadius: 22))
+            // The tool bar's glass, which it stands in for.
+            RoundedRectangle(cornerRadius: 22).fill(.clear)
+                .glassEffect(.regular.tint(.black.opacity(0.35)), in: RoundedRectangle(cornerRadius: 22))
                 .fadesWhileSliding()
         }
+    }
+}
+
+/// The eye: the selected mask shown on the picture or not (the Selection strip's, the draw bar's).
+private struct EyeButton: View {
+    @ObservedObject var model: EditorModel
+
+    var body: some View {
+        IconButton(model.showMask ? "eye.fill" : "eye", on: model.showMask,
+                   label: model.showMask ? "Hide Mask" : "Show Mask") { model.showMask.toggle() }
+    }
+}
+
+/// A small icon button with a finger-sized target: accent when `on`.
+private struct IconButton: View {
+    let systemImage: String
+    var on = false
+    let label: String
+    let action: () -> Void
+
+    init(_ systemImage: String, on: Bool = false, label: String, action: @escaping () -> Void) {
+        (self.systemImage, self.on, self.label, self.action) = (systemImage, on, label, action)
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .foregroundStyle(on ? Color.accentColor : .secondary)
+                .frame(width: 36, height: 32)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(label)
+    }
+}
+
+/// A radial gradient's own Feather (the strip's, the draw bar's).
+private struct RadialFeatherSlider: View {
+    let model: EditorModel
+    let ellipse: GradientEllipse
+    let layer: UUID
+    let selection: UUID
+
+    var body: some View {
+        EditSlider("Feather", value: Binding(
+            get: { ellipse.feather },
+            set: { v in
+                var e = ellipse
+                e.feather = v
+                model.settings[gradient: layer, selection: selection] = .radial(e)
+            }), range: 0...1, model: model, display: wholePercent)
     }
 }
 
@@ -1411,7 +1463,7 @@ private struct AddRegionItems: View {
 
     var body: some View {
         Section("Found in This Photo") { RegionButtons(regions: regions, action: action) }
-        Section("Draw") { RegionButtons(regions: MaskRegion.drawn.filter(\.isGradient), action: action) }
+        Section("Draw") { RegionButtons(regions: EditorModel.drawnRegions, action: action) }
     }
 }
 
@@ -1431,8 +1483,9 @@ private struct RegionButtons: View {
 /// one line summing up what it's made of ("Sky − Person", a dot when a part's edge is changed),
 /// the eye that shows it on the picture, and Edit. Open (`EditorModel.selectionOpen`, the mask
 /// shown meanwhile): its parts, its own first then each one added or subtracted, the tapped one
-/// with its controls under it, then Add and Subtract (masks found in this photo). People shows
-/// the person's edge only. A gradient's handles, a brush and objects are drawn on the Mac for now.
+/// with its controls under it, then Add and Subtract (masks found in this photo, gradients). People
+/// shows the person's edge only. A gradient's Draw opens draw mode; a brush and objects are drawn
+/// on the Mac for now.
 private struct SelectionStrip: View {
     @ObservedObject var model: EditorModel
     let item: MaskItem
@@ -1454,19 +1507,6 @@ private struct SelectionStrip: View {
         RoundedRectangle(cornerRadius: cornerRadius).fill(Color.white.opacity(shown ? 0.06 : 0)).fadesWhileSliding()
     }
 
-    /// A small icon button with a finger-sized target: accent when `on`.
-    private func iconButton(_ systemImage: String, on: Bool = false, label: String,
-                            action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .foregroundStyle(on ? Color.accentColor : .secondary)
-                .frame(width: 32, height: 28)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.borderless)
-        .accessibilityLabel(label)
-    }
-
     /// Closed: what it's made of, the eye, Edit; open: Selection, the eye, Done. Tapping it opens
     /// or closes it.
     private var header: some View {
@@ -1481,8 +1521,7 @@ private struct SelectionStrip: View {
                 if item.main.selections.contains(where: \.edgeChanged) { Self.edgeDot }
             }
             Spacer(minLength: 4)
-            iconButton(model.showMask ? "eye.fill" : "eye", on: model.showMask,
-                       label: model.showMask ? "Hide Mask" : "Show Mask") { model.showMask.toggle() }
+            EyeButton(model: model)
             Text(open ? "Done" : "Edit").foregroundStyle(Color.accentColor)
         }
         .font(.subheadline)
@@ -1536,9 +1575,9 @@ private struct SelectionStrip: View {
                 if selection.edgeChanged { Self.edgeDot }
                 Spacer(minLength: 4)
                 if !model.readOnly {
-                    iconButton("circle.lefthalf.filled", on: selection.inverted,
+                    IconButton("circle.lefthalf.filled", on: selection.inverted,
                                label: selection.inverted ? "Don't Invert" : "Invert") { model.invertSelection(selection, in: item) }
-                    iconButton("xmark", label: "Remove") { model.removeSelection(selection, from: item) }
+                    IconButton("xmark", label: "Remove") { model.removeSelection(selection, from: item) }
                         .opacity(first ? 0 : 1)
                         .disabled(first)
                 }
@@ -1564,20 +1603,14 @@ private struct SelectionStrip: View {
         .background { Self.box(cornerRadius: 8, shown: highlighted) }
     }
 
-    /// A part's own controls: its edge (Choke, Feather), a radial gradient's Feather; a linear
-    /// gradient, a brush (drawn on the Mac) none here yet.
+    /// A part's own controls: its edge (Choke, Feather); a gradient's Draw (and a radial one's
+    /// Feather); a brush (painted on the Mac) none here yet.
     @ViewBuilder private func controls(_ selection: MaskSelection) -> some View {
         switch selection.source {
-        case .gradient(.radial(let ellipse)):
-            EditSlider("Feather", value: Binding(
-                get: { ellipse.feather },
-                set: { v in
-                    var e = ellipse
-                    e.feather = v
-                    model.settings[gradient: item.id, selection: selection.id] = .radial(e)
-                }), range: 0...1, model: model, display: wholePercent)
-            drawButton(selection)
-        case .gradient(.linear):
+        case .gradient(let gradient):
+            if case .radial(let ellipse) = gradient {
+                RadialFeatherSlider(model: model, ellipse: ellipse, layer: item.id, selection: selection.id)
+            }
             drawButton(selection)
         case .brush:
             Caption("Painted on the Mac.")

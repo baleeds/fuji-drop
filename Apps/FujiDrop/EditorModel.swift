@@ -170,49 +170,58 @@ final class EditorModel: ObservableObject {
     /// (making it is).
     func addMask(_ region: MaskRegion) {
         Haptics.selection()
-        let wasOpen = selectionOpen
-        let id = settings.addMaskItem(region)
-        selectedMask = id
-        selectionOpen = false
-        if region.isGradient, let item = selectedItem { beginDrawing(item.main.selections[0], in: item, new: .mask, stripWasOpen: wasOpen) }
+        adding(region) {
+            let id = settings.addMaskItem(region)
+            selectedMask = id
+            if !Self.drawnRegions.contains(region) { selectionOpen = false }
+            return selectedItem.map { ($0.id, $0.main.selections[0].id) }
+        }
     }
 
     // MARK: Draw mode
 
+    /// What draw mode draws on the phone (docs/MASKS-PLAN.md, The phone): the + and Add menus'
+    /// Draw, and the strip's Draw.
+    static let drawnRegions: [MaskRegion] = [.linearGradient, .radialGradient]
+
     /// Drawing a mask's part over the picture (docs/MASKS-PLAN.md, The phone): the editor's
     /// panel, tool row and top bar hide, the mask shows, and the draw bar holds the part's
     /// controls. One finger draws (a gradient's handles); two zoom and pan.
-    struct Drawing: Equatable {
+    struct Drawing {
         let layer: UUID
         let selection: UUID
-        /// Made for this drawing: Cancel takes it away again.
-        let new: New?
-        /// The Selection strip before: Cancel puts it back.
-        let stripWasOpen: Bool
-        enum New { case mask, part }
+        /// The edit before drawing began (before the part was added, when it's new): Cancel goes
+        /// back to it.
+        let start: EditSettings
     }
     @Published private(set) var drawing: Drawing?
 
-    /// The gradient being drawn, its handles over the picture.
-    var drawnGradient: MaskGradient? {
-        drawing.flatMap { settings[gradient: $0.layer, selection: $0.selection] }
+    /// The part being drawn, if it's still there.
+    var drawnSelection: MaskSelection? {
+        guard let d = drawing, let layer = settings.layers.first(where: { $0.id == d.layer }) else { return nil }
+        return layer.selections.first { $0.id == d.selection }
     }
 
-    /// The part being drawn (its title for the draw bar), if it's still there.
-    var drawnSelection: MaskSelection? {
-        guard let d = drawing, let item = settings.maskItems.first(where: { $0.id == d.layer }) else { return nil }
-        return item.main.selections.first { $0.id == d.selection }
+    /// The gradient being drawn, its handles over the picture.
+    var drawnGradient: MaskGradient? { drawnSelection?.gradient }
+
+    /// Adds a mask or part of `region` (`add` returns its layer's and its own id): a drawn one
+    /// starts draw mode from the edit as it was before (Cancel goes back to it).
+    private func adding(_ region: MaskRegion, _ add: () -> (layer: UUID, selection: UUID)?) {
+        let start = settings
+        guard let ids = add(), Self.drawnRegions.contains(region) else { return }
+        beginDrawing(layer: ids.layer, selection: ids.selection, from: start)
     }
 
     /// The strip's Draw: draws the part again over the picture.
     func draw(_ selection: MaskSelection, in item: MaskItem) {
-        beginDrawing(selection, in: item, new: nil, stripWasOpen: selectionOpen)
+        beginDrawing(layer: item.id, selection: selection.id, from: settings)
     }
 
-    private func beginDrawing(_ selection: MaskSelection, in item: MaskItem, new: Drawing.New?, stripWasOpen: Bool) {
-        selectedMask = item.id
-        selectedSelection = selection.id
-        drawing = Drawing(layer: item.id, selection: selection.id, new: new, stripWasOpen: stripWasOpen)
+    private func beginDrawing(layer: UUID, selection: UUID, from start: EditSettings) {
+        selectedMask = layer
+        selectedSelection = selection
+        drawing = Drawing(layer: layer, selection: selection, start: start)
         showMask = true
     }
 
@@ -225,21 +234,14 @@ final class EditorModel: ObservableObject {
         showMask = true
     }
 
-    /// Drawing given up: a part or mask made for it taken away, the strip as it was.
+    /// Drawing given up: the edit as it was before it began (a part or mask made for it gone),
+    /// the strip as it was.
     func cancelDrawing() {
         guard let d = drawing else { return }
         drawing = nil
-        switch d.new {
-        case .mask:
-            if let item = settings.maskItems.first(where: { $0.id == d.layer }) { settings.removeMaskItem(item) }
-            selectedMask = nil
-        case .part:
-            settings.removeSelection(id: d.selection, fromLayer: d.layer)
-        case nil:
-            break
-        }
-        selectionOpen = d.stripWasOpen
-        showMask = d.stripWasOpen
+        settings = d.start
+        if !settings.layers.contains(where: { $0.id == d.layer }) { selectedMask = nil }
+        showMask = selectionOpen
     }
 
     /// The selected mask's part whose controls show: `selectedSelection` when the mask has it,
@@ -251,10 +253,10 @@ final class EditorModel: ObservableObject {
     /// Adds a part on the region's mask to the item (added or subtracted), and picks it.
     func addSelection(_ region: MaskRegion, mode: MaskSelection.Mode, to item: MaskItem) {
         Haptics.selection()
-        guard let id = settings.addSelection(region, mode: mode, toLayer: item.id) else { return }
-        selectedSelection = id
-        if region.isGradient, let item = selectedItem, let part = item.main.selections.first(where: { $0.id == id }) {
-            beginDrawing(part, in: item, new: .part, stripWasOpen: selectionOpen)
+        adding(region) {
+            guard let id = settings.addSelection(region, mode: mode, toLayer: item.id) else { return nil }
+            selectedSelection = id
+            return (item.id, id)
         }
     }
 

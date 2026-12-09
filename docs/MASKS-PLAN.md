@@ -1086,8 +1086,9 @@ with the mask shown on it, and a bar at the bottom holds only the drawing contro
 draws (paints, selects, drags a gradient's handles); two fingers zoom and pan. Proposed by Claude,
 not yet confirmed: a new brush, object or gradient (+ or Add) goes straight into draw mode; an
 existing one's part in the open strip has a Draw button (an object: Select Again); Done comes back
-with the strip open on that part (a new object's mask: closed, as on the Mac); Cancel on a new
-one removes it. The bar: a brush's Paint/Erase, Size, Feather, the eye, Undo, Done; an object's
+with the strip open on that part (a new object's mask: closed, as on the Mac); Cancel puts the
+edit back as it was before drawing began (a new part or mask gone, an existing one's changes
+undone). The bar: a brush's Paint/Erase, Size, Feather, the eye, Undo, Done; an object's
 Add/Remove, Start Over, Cancel, Done (the Mac's bar); a gradient's Linear/Radial handles over the
 picture, a radial one's Feather, Done.
 

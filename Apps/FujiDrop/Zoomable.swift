@@ -48,11 +48,9 @@ struct ZoomableImage: UIViewRepresentable {
     /// A sharper rendering of part of the image, drawn over it (normalized rect).
     var detail: (image: UIImage, rect: CGRect)?
     /// Where the image is on screen (in this view, zoomed and panned), whenever it moves: for
-    /// drawing over it.
+    /// drawing over it (the editor's draw mode). While it's set, one finger is left to what's
+    /// drawn over the image; two zoom and pan.
     var onImageFrame: ((CGRect) -> Void)?
-    /// Drawing over the image (the editor's draw mode): one finger is left to what's drawn over
-    /// it; two zoom and pan.
-    var drawing = false
 
     func makeUIView(context: Context) -> ZoomingScrollView {
         ZoomingScrollView(image: image, group: group, maxZoom: maxZoom)
@@ -63,7 +61,6 @@ struct ZoomableImage: UIViewRepresentable {
         view.onTap = onTap
         view.onHold = onHold
         view.onImageFrame = onImageFrame
-        view.drawing = drawing
         view.setImage(image)
         view.setDetail(detail)
         view.maximumZoomScale = maxZoom
@@ -79,23 +76,28 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
     var onVisibleRect: ((CGRect) -> Void)?
     /// The photo's size at fit zoom, whenever it's laid out (the pager places marks on it).
     var onFitted: ((CGSize) -> Void)?
-    var onTap: ((CGPoint) -> Void)? { didSet { singleTap.isEnabled = onTap != nil && !drawing } }
-    var onHold: ((Bool) -> Void)? { didSet { hold.isEnabled = onHold != nil && !drawing } }
+    var onTap: ((CGPoint) -> Void)? { didSet { updateGestures() } }
+    var onHold: ((Bool) -> Void)? { didSet { updateGestures() } }
     private let singleTap = UITapGestureRecognizer()
     private let hold = UILongPressGestureRecognizer()
     private let detailView = UIImageView()
     private var lastVisible: CGRect?
-    var onImageFrame: ((CGRect) -> Void)? { didSet { reportImageFrame() } }
-    private var lastImageFrame: CGRect?
-    /// One finger left to what's drawn over the image: panning takes two, and the hold for
-    /// Before and the tap are off.
-    var drawing = false {
+    /// Set: drawing over the image, so one finger is left to that (panning takes two; the hold
+    /// for Before and the tap are off).
+    var onImageFrame: ((CGRect) -> Void)? {
         didSet {
-            guard drawing != oldValue else { return }
-            panGestureRecognizer.minimumNumberOfTouches = drawing ? 2 : 1
-            hold.isEnabled = !drawing && onHold != nil
-            singleTap.isEnabled = !drawing && onTap != nil
+            if (onImageFrame == nil) != (oldValue == nil) { lastImageFrame = nil; updateGestures() }
+            reportImageFrame()
         }
+    }
+    private var lastImageFrame: CGRect?
+    private var drawing: Bool { onImageFrame != nil }
+
+    /// The gestures on for what's set: tap and hold when asked for, not while drawing.
+    private func updateGestures() {
+        panGestureRecognizer.minimumNumberOfTouches = drawing ? 2 : 1
+        singleTap.isEnabled = onTap != nil && !drawing
+        hold.isEnabled = onHold != nil && !drawing
     }
 
     init(image: UIImage, group: ZoomGroup?, maxZoom: CGFloat) {
