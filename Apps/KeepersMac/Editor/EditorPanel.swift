@@ -880,14 +880,17 @@ private struct SelectionStrip: View {
         .help(model.showMask ? "Hide the mask on the picture" : "Show the mask on the picture")
     }
 
-    /// A part's line (+ / −, its icon and title, the edge dot, Invert, ✕ but for the first), and
+    /// A part's line (+ / − but for the first, its icon and title, the edge dot, Invert, ✕ but for the first), and
     /// when it's picked (or the only one), its controls under it. Clicking the line picks it.
     @ViewBuilder private func part(_ selection: MaskSelection, first: Bool, picked: Bool, combined: Bool) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
-                Image(systemName: first ? "circle" : selection.mode.systemImage)
-                    .frame(width: 16).foregroundStyle(.secondary)
-                    .help(first ? "The mask's own" : selection.mode.help)
+                // The mask's own part starts the line; those after it, their + / − first.
+                if !first {
+                    Image(systemName: selection.mode.systemImage)
+                        .frame(width: 16).foregroundStyle(.secondary)
+                        .help(selection.mode.help)
+                }
                 Image(systemName: selection.region.systemImage).frame(width: 18).foregroundStyle(.secondary)
                 Text(selection.title).lineLimit(1).fontWeight(picked && combined ? .semibold : .regular)
                 if selection.edgeChanged { Self.edgeDot }

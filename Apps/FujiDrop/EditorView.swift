@@ -1638,7 +1638,8 @@ private struct SelectionStrip<Actions: View>: View {
         let highlighted = picked && combined
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) {
-                Image(systemName: first ? "circle" : selection.mode.systemImage).foregroundStyle(.secondary)
+                // The mask's own part starts the line; those after it, their + / − first.
+                if !first { Image(systemName: selection.mode.systemImage).foregroundStyle(.secondary) }
                 Image(systemName: selection.region.systemImage).foregroundStyle(.secondary)
                 Text(selection.title).lineLimit(1).fontWeight(highlighted ? .semibold : .regular)
                 if selection.edgeChanged { Self.edgeDot }
