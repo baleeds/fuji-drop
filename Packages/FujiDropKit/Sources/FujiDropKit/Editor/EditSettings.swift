@@ -71,9 +71,10 @@ import Foundation
 ///   background behind people in shade. Only edits that use them are saved as 19, so older apps,
 ///   which would drop them, leave those alone.
 /// - 20: masks of several selections (`Mask.selections`; docs/MASKS-PLAN.md M5): the first
-///   stored as before, the rest added, subtracted or intersected; and gradients and brushes
-///   (`MaskSelection.gradient`, `.brush`). Only edits with such a mask are saved as 20, so older
-///   apps, which would render only the first or can't read one drawn, leave those alone.
+///   stored as before, the rest added, subtracted or intersected; and gradients, brushes and smart
+///   selections (`MaskSelection.gradient`, `.brush`, `.selected`). Only edits with such a mask are
+///   saved as 20, so older apps, which would render only the first or can't read one made by hand,
+///   leave those alone.
 public struct EditSettings: Codable, Equatable, Sendable {
     public static let currentVersion = 20
     /// The first version with masks of several selections; edits without them save as an earlier one.
@@ -310,8 +311,9 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// which is exact on faces): the editor and the save ask the same. The Subject's and the
     /// Background's detail stop at skin, so they need it exact too: without the face parts skin
     /// is the colour rule, which takes in pale clothes, and the save would differ from the preview.
-    /// Gradients and brushes alone need nothing measured (docs/MASKS-PLAN.md M5 steps 2, 3): they're
-    /// drawn (a brush's pixels come with the edit, `brushFiles`). Their detail stops at skin too
+    /// Gradients, brushes and smart selections alone need nothing measured (docs/MASKS-PLAN.md M5
+    /// steps 2–4): they're made by hand (a brush's or smart selection's pixels come with the edit,
+    /// `drawnFiles`). Their detail stops at skin too
     /// (`needsFaceParts`), so one with detail needs them.
     public var needsMasks: Bool { usesMeasuredMasks || needsFaceParts }
     /// Skin is exact on faces with the face parts; a mask's detail stops at skin, so a layer that
@@ -357,9 +359,9 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// Whether a mask that changes the picture uses one of the photo's measured masks (not only
     /// drawn ones).
     public var usesMeasuredMasks: Bool { activeLayers.contains(where: \.isMeasured) }
-    /// The brushes' files of every mask (Show Mask shows one without adjustments): what renders
-    /// need besides the photo's masks (`DrawnMasks`).
-    public var brushFiles: [MaskFile] { layers.flatMap(\.brushFiles) }
+    /// The brushes' and smart selections' files of every mask (Show Mask shows one without
+    /// adjustments): what renders need besides the photo's masks (`DrawnMasks`).
+    public var drawnFiles: [MaskFile] { layers.flatMap(\.drawnFiles) }
     public var usesScene: Bool { activeSelections.contains { $0.kind.sceneGroup != nil } }
     public var usesSubject: Bool { activeSelections.contains { $0.kind == .subject } }
     public var usesPeople: Bool { activeSelections.contains { $0.kind.isPeople } }

@@ -109,7 +109,7 @@ final class MaskBrushTests: XCTestCase {
         XCTAssertEqual(s.layers[i].region, .brush)
         XCTAssertEqual(s.layers[i].title, "Brush")
         XCTAssertEqual(s.forStorage.version, EditSettings.maskSelectionsVersion)
-        XCTAssertEqual(s.brushFiles, [], "nothing painted yet")
+        XCTAssertEqual(s.drawnFiles, [], "nothing painted yet")
         let c = try canvas()
         c.begin(size: 0.02, feather: 0.5, erase: false)
         c.paint(to: CGPoint(x: 0.5, y: 0.5))
@@ -122,7 +122,7 @@ final class MaskBrushTests: XCTestCase {
         let sky = s.addLayer(.sky)
         let added = try XCTUnwrap(s.addSelection(.brush, mode: .subtract, toLayer: s.layers[sky].id))
         s[brush: s.layers[sky].id, selection: added] = painted.brush
-        XCTAssertEqual(s.brushFiles, [painted.brush.file, painted.brush.file])
+        XCTAssertEqual(s.drawnFiles, [painted.brush.file, painted.brush.file])
         let saved = try s.encoded()
         XCTAssertTrue(String(decoding: saved, as: UTF8.self).contains(#""brush":{"file""#))
         let loaded = try XCTUnwrap(EditSettings.decode(saved))

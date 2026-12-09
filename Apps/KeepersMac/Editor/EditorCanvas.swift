@@ -88,6 +88,10 @@ struct EditorCanvas: View {
                 BrushPainter(model: model, settings: model.settings, size: source.size, shown: shown)
                     .frame(width: shown.width, height: shown.height)
             }
+            if let target = model.selectTarget, let source = model.source {
+                SmartSelectTaps(model: model, selected: target.selected, settings: model.settings, size: source.size, shown: shown)
+                    .frame(width: shown.width, height: shown.height)
+            }
             if !model.cropping, let area = areaDrag ?? model.scopeRegion {
                 ScopeAreaOutline()
                     .frame(width: max(area.width * shown.width, 1), height: max(area.height * shown.height, 1))
@@ -355,7 +359,8 @@ private struct WorkingIndicator: View {
 /// it, one on its long axis that sizes and turns it, and one on its short axis that sizes that.
 /// Kept in the decode's coordinates (`MaskGradient`), drawn through the crop, straighten and
 /// turns (`EditRenderer.shownPoint`). One undo step per drag.
-/// Drawing on the decode over the picture on screen (the gradients' handles, the brush): points
+/// Drawing on the decode over the picture on screen (the gradients' handles, the brush, smart
+/// select's taps): points
 /// mapped through the crop, straighten and turns (`EditRenderer.shownPoint`, `decodedPoint`).
 private protocol DrawnOverPicture {
     var settings: EditSettings { get }
@@ -600,5 +605,83 @@ private struct BrushPainter: View, DrawnOverPicture {
         .onDisappear { if painting { model.endStroke() } }
         .pointerStyle(.rectSelection)
         .help(model.brushErases ? "Drag to erase; ⌥ to paint" : "Drag to paint; ⌥ to erase")
+    }
+}
+
+/// Smart select over the picture (docs/MASKS-PLAN.md M5 step 4): a click selects what's there,
+/// another adds to it, ⌥-click leaves out what's there; a drag selects what's in its box, starting
+/// over. The taps show as dots (white in, red out), the box dashed. Points go to the decode's
+/// coordinates through the crop, straighten and turns, as the brush's do.
+private struct SmartSelectTaps: View, DrawnOverPicture {
+    @ObservedObject var model: MacEditorModel
+    let selected: MaskSelected
+    let settings: EditSettings
+    /// The decoded picture's size, pixels.
+    let size: CGSize
+    /// The picture's size on screen, points.
+    let shown: CGSize
+    /// A box being dragged, on screen.
+    @State private var dragged: (from: CGPoint, to: CGPoint)?
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear.contentShape(Rectangle())
+            if let box = selected.box {
+                // Its corners through the crop and turns: drawn as the shape they make.
+                let r = box.rect
+                Path { p in
+                    p.addLines([CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY), CGPoint(x: r.maxX, y: r.maxY),
+                                CGPoint(x: r.minX, y: r.maxY)].map(onScreen))
+                    p.closeSubpath()
+                }
+                .stroke(.white.opacity(0.8), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                .shadow(color: .black.opacity(0.6), radius: 1)
+                .allowsHitTesting(false)
+            }
+            if let dragged {
+                Rectangle()
+                    .stroke(.white, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    .shadow(color: .black.opacity(0.6), radius: 1)
+                    .frame(width: abs(dragged.to.x - dragged.from.x), height: abs(dragged.to.y - dragged.from.y))
+                    .offset(x: min(dragged.from.x, dragged.to.x), y: min(dragged.from.y, dragged.to.y))
+                    .allowsHitTesting(false)
+            }
+            ForEach(Array(selected.taps.enumerated()), id: \.offset) { _, tap in
+                Circle()
+                    .fill(tap.included ? Color.white : Color.red)
+                    .overlay(Circle().stroke(.black.opacity(0.7), lineWidth: 1))
+                    .frame(width: 9, height: 9)
+                    .position(onScreen(tap.point))
+                    .allowsHitTesting(false)
+            }
+            if model.selecting || model.matting {
+                ProgressView()
+                    .controlSize(.small)
+                    .padding(6)
+                    .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+                    .padding(8)
+                    .allowsHitTesting(false)
+            }
+        }
+        .frame(width: shown.width, height: shown.height)
+        .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .local)
+            .onChanged { g in
+                if hypot(g.translation.width, g.translation.height) > 4 { dragged = (g.startLocation, g.location) }
+            }
+            .onEnded { g in
+                defer { dragged = nil }
+                guard dragged != nil else {
+                    model.selectTap(at: inDecode(g.location), exclude: NSEvent.modifierFlags.contains(.option))
+                    return
+                }
+                // The box's corners in the decode (turned, its sides may swap): what they span.
+                let a = inDecode(g.startLocation), b = inDecode(g.location)
+                model.selectBox(CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y)))
+            })
+        // Picked again before it was matted (left too soon): matted now.
+        .onAppear { model.scheduleMatting() }
+        .pointerStyle(.rectSelection)
+        .help(selected.isEmpty ? "Click what to select, or drag a box around it"
+              : "Click to add to the selection; ⌥-click to leave out; drag a box to start over")
     }
 }

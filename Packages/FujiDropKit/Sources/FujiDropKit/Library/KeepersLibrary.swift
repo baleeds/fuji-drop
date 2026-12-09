@@ -773,7 +773,7 @@ public actor KeepersLibrary {
         return (masks, measurements)
     }
 
-    /// Saves a brush's pixels (docs/MASKS-PLAN.md M5 step 3) as a measurement file of the keeper,
+    /// Saves a brush's or smart selection's pixels (docs/MASKS-PLAN.md M5 steps 3, 4) as a measurement file of the keeper,
     /// named by content: kept here, and sent to the store ahead of the variant that refers to it
     /// (the outbox goes in order; the keeper's writes wait while a file of it isn't there).
     public func saveDrawn(_ file: MaskFile, png: Data, of key: String) {
@@ -790,13 +790,13 @@ public actor KeepersLibrary {
         enqueue(key, .putMeasurementFile(name: name, data: data))
     }
 
-    /// Puts the pixels of the brushes `settings` names (`brushFiles`) in `DrawnMasks`, for
+    /// Puts the pixels of the brushes and smart selections `settings` renders (`drawnFiles`) in `DrawnMasks`, for
     /// renders to read: this device's copies, else the store's. Those not to be had stay out
     /// (`hasDrawn`); one the store hadn't isn't asked of it again for a while
     /// (`drawnRetryInterval`), so the previews that wait for it don't ask at every pass.
     public func loadDrawn(_ settings: EditSettings, of key: String) async {
         guard let item = entries[key]?.item else { return }
-        for file in settings.brushFiles where !DrawnMasks.shared.has(file) {
+        for file in settings.drawnFiles where !DrawnMasks.shared.has(file) {
             let fetching = drawnMissing[file.hash].map { now().timeIntervalSince($0) > Self.drawnRetryInterval } ?? true
             if let png = await measurementFile(file.fileName, of: item, fetching: fetching) {
                 DrawnMasks.shared.add(file, png: png)
@@ -807,18 +807,19 @@ public actor KeepersLibrary {
         }
     }
 
-    /// Brush files the store hadn't (`loadDrawn`), and when it was asked.
+    /// Brush and selection files the store hadn't (`loadDrawn`), and when it was asked.
     private var drawnMissing: [String: Date] = [:]
     static let drawnRetryInterval: TimeInterval = 10 * 60
 
-    /// Whether the pixels of every brush `variant` uses are here (`loadDrawn`).
-    public nonisolated func hasDrawn(_ variant: Variant) -> Bool { DrawnMasks.shared.has(variant.settings.brushFiles) }
+    /// Whether the pixels of every brush and smart selection `variant` uses are here (`loadDrawn`).
+    public nonisolated func hasDrawn(_ variant: Variant) -> Bool { DrawnMasks.shared.has(variant.settings.drawnFiles) }
 
-    /// An export's brushes' pixels aren't to be had (not on this device, nor in the store yet).
+    /// An export's brushes' or smart selections' pixels aren't to be had (not on this device, nor
+    /// in the store yet).
     public struct BrushesMissing: LocalizedError {
         public init() {}
         public var errorDescription: String? {
-            "A brush painted on another device hasn't reached this one yet. Try again when it's online."
+            "A brush or selection made on another device hasn't reached this one yet. Try again when it's online."
         }
     }
 

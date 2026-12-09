@@ -5,7 +5,8 @@ import Foundation
 /// and the adjustments inside it. An edit's layers render in order, each seeing the ones before it.
 ///
 /// The first selection is the mask's own: its region gives the layer its behaviour (sliders, Show
-/// Mask colour, tones), and it's stored as layers were before M5 (`mask` or, drawn, `gradient` or `brush`;
+/// Mask colour, tones), and it's stored as layers were before M5 (`mask` or, made by hand,
+/// `gradient`, `brush` or `selected`;
 /// `inverted`, `steps`), so a layer with one auto selection reads and saves as it did. Later
 /// selections are added to it, subtracted from it or intersected with it (`MaskSelection.Mode`).
 ///
@@ -24,14 +25,15 @@ public struct Mask: Codable, Equatable, Sendable, Identifiable {
     public var adjustments: EditSettings.MaskAdjustments
 
     /// What the first selection is of: its auto mask's region (the Subject for the Background), or
-    /// its gradient's kind, or the brush.
+    /// its gradient's kind, the brush, or a smart selection.
     public var kind: MaskRegion { selections[0].kind }
     /// Whether the first selection is inverted.
     public var inverted: Bool {
         get { selections[0].inverted }
         set { selections[0].inverted = newValue }
     }
-    /// Whether the first selection is drawn (a gradient or brush, M5), not one of the photo's masks.
+    /// Whether the first selection is made by hand (a gradient, brush or smart selection, M5), not
+    /// one of the photo's masks.
     public var isDrawn: Bool { selections[0].isDrawn }
     /// What's done to the first selection before its adjustments (docs/MASKS-PLAN.md M4b): Choke
     /// and Feather.
@@ -56,12 +58,12 @@ public struct Mask: Codable, Equatable, Sendable, Identifiable {
         self.init(MaskSelection(source: .gradient(gradient)), adjustments: adjustments)
     }
 
-    private enum CodingKeys: String, CodingKey { case id, mask, name, inverted, adjustments, steps, selections, gradient, brush }
+    private enum CodingKeys: String, CodingKey { case id, mask, name, inverted, adjustments, steps, selections, gradient, brush, selected }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         var first = MaskSelection(id: try c.decode(UUID.self, forKey: .id),
-                                  source: try MaskSelection.Source(from: c, auto: .mask, gradient: .gradient, brush: .brush),
+                                  source: try MaskSelection.Source(from: c, auto: .mask, gradient: .gradient, brush: .brush, selected: .selected),
                                   inverted: try c.decode(Bool.self, forKey: .inverted))
         // Layers from before version 18 have none.
         first.steps = try c.decodeIfPresent(MaskSteps.self, forKey: .steps) ?? MaskSteps()
@@ -74,7 +76,7 @@ public struct Mask: Codable, Equatable, Sendable, Identifiable {
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id)
-        try selections[0].source.encode(to: &c, auto: .mask, gradient: .gradient, brush: .brush)
+        try selections[0].source.encode(to: &c, auto: .mask, gradient: .gradient, brush: .brush, selected: .selected)
         try c.encodeIfPresent(name, forKey: .name)
         try c.encode(inverted, forKey: .inverted)
         try c.encode(adjustments, forKey: .adjustments)
@@ -138,8 +140,9 @@ public struct Mask: Codable, Equatable, Sendable, Identifiable {
     /// Whether any of its selections is one of the photo's measured masks (not drawn).
     public var isMeasured: Bool { selections.contains { $0.autoMask != nil } }
 
-    /// Its brushes' files (`MaskBrush`): what renders it needs besides the photo's masks.
-    public var brushFiles: [MaskFile] { selections.compactMap { $0.brush?.file } }
+    /// Its brushes' and smart selections' files (`MaskBrush`, `MaskSelected`): what renders it
+    /// needs besides the photo's masks.
+    public var drawnFiles: [MaskFile] { selections.flatMap(\.files) }
 
     /// Removes a selection; not the first (the mask's own).
     public mutating func removeSelection(id: UUID) {
@@ -156,9 +159,9 @@ public struct Mask: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-/// One selection in a mask (docs/MASKS-PLAN.md M5): one of the photo's auto masks, or a gradient
-/// or brush drawn in the mask, inverted or not, with its own Choke and Feather (an auto mask's only), and
-/// how it joins the selections before it.
+/// One selection in a mask (docs/MASKS-PLAN.md M5): one of the photo's auto masks, or a gradient,
+/// brush or smart selection made in the mask, inverted or not, with its own Choke and Feather (an
+/// auto mask's or smart selection's only), and how it joins the selections before it.
 public struct MaskSelection: Codable, Equatable, Sendable, Identifiable {
     /// How it joins the mask so far: the larger of the two, the mask less it, or the two
     /// multiplied (only where both are).
@@ -166,28 +169,33 @@ public struct MaskSelection: Codable, Equatable, Sendable, Identifiable {
         case add, subtract, intersect
     }
 
-    /// What it's of: one of the photo's auto masks (and which of its versions), or a gradient or
-    /// brush drawn in the mask. Stored under `mask`, `gradient` or `brush`.
+    /// What it's of: one of the photo's auto masks (and which of its versions), or a gradient,
+    /// brush or smart selection made in the mask. Stored under `mask`, `gradient`, `brush` or
+    /// `selected`.
     public enum Source: Hashable, Sendable {
         case auto(AutoMaskRef)
         case gradient(MaskGradient)
         case brush(MaskBrush)
+        case selected(MaskSelected)
 
-        init<K: CodingKey>(from c: KeyedDecodingContainer<K>, auto: K, gradient: K, brush: K) throws {
+        init<K: CodingKey>(from c: KeyedDecodingContainer<K>, auto: K, gradient: K, brush: K, selected: K) throws {
             if let g = try c.decodeIfPresent(MaskGradient.self, forKey: gradient) {
                 self = .gradient(g)
             } else if let b = try c.decodeIfPresent(MaskBrush.self, forKey: brush) {
                 self = .brush(b)
+            } else if let m = try c.decodeIfPresent(MaskSelected.self, forKey: selected) {
+                self = .selected(m)
             } else {
                 self = .auto(try c.decode(AutoMaskRef.self, forKey: auto))
             }
         }
 
-        func encode<K: CodingKey>(to c: inout KeyedEncodingContainer<K>, auto: K, gradient: K, brush: K) throws {
+        func encode<K: CodingKey>(to c: inout KeyedEncodingContainer<K>, auto: K, gradient: K, brush: K, selected: K) throws {
             switch self {
             case .auto(let ref): try c.encode(ref, forKey: auto)
             case .gradient(let g): try c.encode(g, forKey: gradient)
             case .brush(let b): try c.encode(b, forKey: brush)
+            case .selected(let m): try c.encode(m, forKey: selected)
             }
         }
     }
@@ -196,8 +204,8 @@ public struct MaskSelection: Codable, Equatable, Sendable, Identifiable {
     public var source: Source
     public var mode: Mode
     public var inverted: Bool
-    /// Choke and Feather on it (docs/MASKS-PLAN.md M4b), before it's combined. An auto mask's
-    /// only: a gradient or brush has its own softness.
+    /// Choke and Feather on it (docs/MASKS-PLAN.md M4b), before it's combined. An auto mask's or
+    /// smart selection's only: a gradient or brush has its own softness.
     public var steps: MaskSteps
 
     public init(id: UUID = UUID(), source: Source, mode: Mode = .add, inverted: Bool = false, steps: MaskSteps = MaskSteps()) {
@@ -205,12 +213,15 @@ public struct MaskSelection: Codable, Equatable, Sendable, Identifiable {
     }
 
     /// A selection on the region's mask (Background: the Subject inverted; a gradient: a new one,
-    /// `MaskGradient.standard`; a brush: nothing painted yet), on a new id.
+    /// `MaskGradient.standard`; a brush: nothing painted yet; a smart selection: nothing selected
+    /// yet), on a new id.
     public init(_ region: MaskRegion) {
         if region.isGradient {
             self.init(source: .gradient(.standard(region)))
         } else if region == .brush {
             self.init(source: .brush(MaskBrush()))
+        } else if region == .selected {
+            self.init(source: .selected(MaskSelected()))
         } else {
             self.init(source: .auto(AutoMaskRef(region == .background ? .subject : region)), inverted: region == .background)
         }
@@ -246,16 +257,35 @@ public struct MaskSelection: Codable, Equatable, Sendable, Identifiable {
         }
     }
 
-    /// Whether it's drawn in the mask (a gradient or brush), not one of the photo's masks.
+    /// Its smart selection; nil for the rest. Set: replaces a smart selection (a nil, or another's,
+    /// is ignored).
+    public var selected: MaskSelected? {
+        get {
+            if case .selected(let m) = source { return m }
+            return nil
+        }
+        set {
+            guard let newValue, selected != nil else { return }
+            source = .selected(newValue)
+        }
+    }
+
+    /// The file of the pixels it renders (a brush's, a smart selection's: its matte once done):
+    /// what rendering it needs besides the photo's masks.
+    var files: [MaskFile] { (brush?.file ?? selected?.shown).map { [$0] } ?? [] }
+
+    /// Whether it's made in the mask (a gradient, brush or smart selection), not one of the photo's
+    /// masks.
     public var isDrawn: Bool { autoMask == nil }
 
     /// What it's of: its auto mask's region (the Subject for the Background), its gradient's
-    /// kind, or the brush.
+    /// kind, the brush, or a smart selection.
     public var kind: MaskRegion {
         switch source {
         case .auto(let ref): return ref.kind
         case .gradient(let g): return g.region
         case .brush: return .brush
+        case .selected: return .selected
         }
     }
 
@@ -275,12 +305,12 @@ public struct MaskSelection: Codable, Equatable, Sendable, Identifiable {
         }
     }
 
-    private enum CodingKeys: String, CodingKey { case id, mask, mode, inverted, steps, gradient, brush }
+    private enum CodingKeys: String, CodingKey { case id, mask, mode, inverted, steps, gradient, brush, selected }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
-        source = try Source(from: c, auto: .mask, gradient: .gradient, brush: .brush)
+        source = try Source(from: c, auto: .mask, gradient: .gradient, brush: .brush, selected: .selected)
         mode = try c.decodeIfPresent(Mode.self, forKey: .mode) ?? .add
         inverted = try c.decodeIfPresent(Bool.self, forKey: .inverted) ?? false
         steps = try c.decodeIfPresent(MaskSteps.self, forKey: .steps) ?? MaskSteps()
@@ -289,7 +319,7 @@ public struct MaskSelection: Codable, Equatable, Sendable, Identifiable {
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id)
-        try source.encode(to: &c, auto: .mask, gradient: .gradient, brush: .brush)
+        try source.encode(to: &c, auto: .mask, gradient: .gradient, brush: .brush, selected: .selected)
         if mode != .add { try c.encode(mode, forKey: .mode) }
         if inverted { try c.encode(inverted, forKey: .inverted) }
         if !steps.isIdentity { try c.encode(steps, forKey: .steps) }
@@ -402,6 +432,7 @@ extension MaskRegion: Codable {
         case .linearGradient: return "Linear Gradient"
         case .radialGradient: return "Radial Gradient"
         case .brush: return "Brush"
+        case .selected: return "Smart Selection"
         default: return rawValue.prefix(1).uppercased() + rawValue.dropFirst()
         }
     }

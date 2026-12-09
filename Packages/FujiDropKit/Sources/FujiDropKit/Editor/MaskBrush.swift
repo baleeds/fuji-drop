@@ -24,8 +24,8 @@ public struct MaskBrush: Codable, Hashable, Sendable {
 
 }
 
-/// The brush selections' pixels this app has (docs/MASKS-PLAN.md M5 step 3), by file: what the
-/// renders read a brush's pixels from. Content-addressed, so a file's pixels are the same wherever
+/// The brush selections' and smart selections' pixels this app has (docs/MASKS-PLAN.md M5 steps 3,
+/// 4), by file: what the renders read their pixels from. Content-addressed, so a file's pixels are the same wherever
 /// they were read; the library puts in the ones an edit names before it renders
 /// (`KeepersLibrary.loadDrawn`), the editor each stroke as it's made. Their PNGs are kept (small:
 /// strokes compress well), the pictures made from them only for the last few used.
@@ -204,9 +204,7 @@ public final class BrushCanvas {
     /// The pixels as painted, as a brush's file: kept in `drawn`, and returned with the PNG to save
     /// (nil when nothing's painted: no file). Nil if they won't encode.
     public func finish(drawn: DrawnMasks = .shared) -> (brush: MaskBrush, png: Data?)? {
-        let plane = self.plane
-        guard let (file, png) = MaskFile.make(plane) else { return nil }
-        drawn.add(file, png: png, plane: plane)
+        guard let (file, png) = drawn.keep(plane) else { return nil }
         return (MaskBrush(file: file), png)
     }
 

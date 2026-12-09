@@ -24,8 +24,8 @@ results", under Rendering). M4b2 built Dec 7: the Subject matted by MEMatte on t
 from Subject ("M4b2 results", under Rendering). M4bM built Dec 7: one gate for every model call
 ("M4bM results", under Rendering). M5 started Dec 8: three tools, a mask as a list of selections, auto ones the photo's and the rest the mask's, Mac first; smart
 select spike ("M5: masks added by hand" and "Smart select spike", under Rendering). Steps 1 (masks of
-selections), 2 (gradients, Mac) and 3 (brush, Mac) built Dec 8 ("M5 step 1 results", "M5 step 2
-results", "M5 step 3 results").
+selections), 2 (gradients, Mac), 3 (brush, Mac) and 4 (smart select, Mac) built Dec 8 ("M5 step 1
+results", "M5 step 2 results", "M5 step 3 results", "M5 step 4 results").
 
 ## Why
 
@@ -892,6 +892,47 @@ over 8 levels (6 masks); hair strands and branches stay, a little softer
   up, combining, holding, missing pixels, nothing measured) and
   `PhotoMeasurementsTests.testBrushFilesGoAheadOfTheVariant`; the kit's 613 tests pass. Both apps
   build. Not tried in the running app.
+
+### M5 step 4 results (Dec 8): smart select
+
+- **Built:** `MaskSelected` (Editor/MaskSelected.swift): a selection's source `.selected`, stored
+  under `selected`: its box (if it started from one), its taps (normalized, top-left origin,
+  included or not; the first included), Vision's selection as a file (`file`, 1500 px, 8-bit) and,
+  once done, its matte (`matted`, at the matting size). Kind `MaskRegion.selected` ("selected",
+  "Smart Selection"), outside `allCases`, with the brush's sliders; `isDrawn` (made by hand)
+  takes it in, so it needs nothing measured and an edit with one saves as 19 (no new version).
+- **Selecting** (`SmartSelector`, macOS 27 and iOS 27): `GenerateIterativeSegmentationRequest`
+  on the photo's reference decode (`PhotoReading.picture`), accurate. A tap more on the same
+  selection is added to the request already made; another box or an undone tap makes a new one
+  from the box and taps. `prepare()` downloads the model when its status isn't ready (it read not
+  ready with the model there, as in the spike). The mask is read as raw values, stretched over the
+  picture.
+- **Matting** (`MaskSelected.matted`): the selection laid over the reference decode at the
+  matting size (`ReferenceDecode.mattingDecode`) and matted by `SubjectMatting`, as the Subject is.
+  On DSCF0003 (a tap at the middle: the person, 44.4 %): 2.6 s on the Mac; the matte 44.5 %, the
+  mug and hands (partly below full in Vision's) filled, loose hair kept soft
+  (`build/smart-select/DSCF0003-selected.jpg`, `-matted.jpg`).
+- **Files:** both kept and synced as a brush's are (`DrawnMasks`, `KeepersLibrary.saveDrawn`).
+  Renders and the library load only the one that renders (`EditSettings.drawnFiles`, renamed from
+  `brushFiles`: the matte once there, else the selection). `BrushesMissing`'s message names
+  selections too.
+- **Rendering:** its pixels enlarged plainly over the decode, with its own Choke (on the pixels
+  at their size) and Feather (laid), held per selection and steps.
+- **Mac:** Smart Selection under the + menus' Draw, on macOS 27 only. The picked one takes clicks
+  over the picture: the first selects what's there, more add to it, ⌥-click leaves out; a drag
+  selects what's in its box, starting over (its corners through the crop and turns, the box they
+  span). Taps show as dots (white in, red out), the box dashed, a spinner while Vision or matting
+  runs. Each tap is one undo step; taps while Vision runs are ignored. Matted 1.2 s after the last
+  tap (`mattingDelay`), or when picked again unmatted; the matte joins the tap's undo step
+  (`replaceEdit`), and is dropped if the selection changed meanwhile (matted again then). Leaving
+  the photo before then leaves it unmatted until it's picked again. In place of Edge's notes: Choke,
+  Feather and what a click does. Adding one turns Show Mask on.
+- **Phone:** renders smart selections and loads their files; shows Choke and Feather for one. Can't
+  make one.
+- Tests: `MaskSelectedTests` (saving, taps starting the pixels over, rendering the matte the right
+  way up with Choke, held, missing pixels, nothing measured; Vision on a made-up picture: a tap, a
+  tap more, a box; matting on a photo when `FUJIDROP_RAF_DIR` is set). The kit's 620 tests pass.
+  Both apps build. Not tried in the running app.
 
 ### Smart select spike (Dec 8)
 

@@ -78,22 +78,22 @@ final class EditorModel: ObservableObject {
             // The tool bar's dots are hidden mid-drag: worked out when it ends.
             if !dragging { updateAdjustedTools() }
             if settings.maskVersions != loadedMaskVersions { reloadMasksForVersions() }
-            if !DrawnMasks.shared.has(settings.brushFiles) { loadBrushes() }
+            if !DrawnMasks.shared.has(settings.drawnFiles) { loadDrawn() }
             pictureChanged()
             scheduleAutosave()
         }
     }
     /// Brush files asked of the library (`loadBrushes`), so a file not to be had isn't asked
     /// again at every change.
-    private var brushFilesAsked: Set<String> = []
+    private var drawnFilesAsked: Set<String> = []
 
-    /// Puts the edit's brushes' pixels that aren't here (painted on the Mac; docs/MASKS-PLAN.md M5
-    /// step 3) in `DrawnMasks`, however the edit came (opened, undone, another device's), and
-    /// renders again.
-    private func loadBrushes() {
-        let missing = settings.brushFiles.filter { !DrawnMasks.shared.has($0) && !brushFilesAsked.contains($0.hash) }
+    /// Puts the edit's brushes' and smart selections' pixels that aren't here (made on the Mac;
+    /// docs/MASKS-PLAN.md M5 steps 3, 4) in `DrawnMasks`, however the edit came (opened, undone,
+    /// another device's), and renders again.
+    private func loadDrawn() {
+        let missing = settings.drawnFiles.filter { !DrawnMasks.shared.has($0) && !drawnFilesAsked.contains($0.hash) }
         guard !missing.isEmpty, case .library(let key, _) = target, let library = AppLibrary.shared.library else { return }
-        brushFilesAsked.formUnion(missing.map(\.hash))
+        drawnFilesAsked.formUnion(missing.map(\.hash))
         let settings = self.settings
         Task {
             await library.loadDrawn(settings, of: key)

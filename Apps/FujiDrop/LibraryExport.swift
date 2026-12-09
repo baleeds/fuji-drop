@@ -240,7 +240,7 @@ final class LibraryExportQueue: ObservableObject {
             }
             progress?.status = nil
             let masks = await library.masks(for: variant, of: job.key, original: original)
-            // Without a brush's pixels the export would quietly leave its mask out.
+            // Without a brush's or smart selection's pixels the export would quietly leave its mask out.
             guard library.hasDrawn(variant) else { throw KeepersLibrary.BrushesMissing() }
             let meter = MemoryMeter.start()
             defer {

@@ -98,6 +98,16 @@ extension EditSettings {
         }
     }
 
+    /// The smart selection of selection `selection` of the layer with `layer` (nil if there's no
+    /// such selection or it isn't one; set: ignored then, and nil ignored): what selecting sets.
+    public subscript(selected layer: UUID, selection selection: UUID) -> MaskSelected? {
+        get { selectionPath(layer, selection).flatMap { layers[$0].selections[$1].selected } }
+        set {
+            guard let newValue, let (i, j) = selectionPath(layer, selection) else { return }
+            layers[i].selections[j].selected = newValue
+        }
+    }
+
     /// Adds a selection on the region's auto mask (a gradient: a new one) to the layer with `id`,
     /// joined by `mode`; not to People (its person and skin go together) nor People's. Returns its id.
     @discardableResult
@@ -211,7 +221,9 @@ extension EditMasks {
         if item.main.isCombined {
             return (named ? "\(item.title): " : "") + "\(item.main.selections.count) selections"
         }
-        if item.main.isDrawn { return (named ? "\(item.title): " : "") + "drawn by hand" }
+        if item.main.isDrawn {
+            return (named ? "\(item.title): " : "") + (item.main.kind == .selected ? "selected by hand" : "drawn by hand")
+        }
         guard item.isPeople else { return (named ? "\(item.title): " : "") + "\(Self.percent(coverage(item.main))) of photo" }
         var parts: [String] = []
         if people != nil {
@@ -294,6 +306,7 @@ extension MaskRegion {
         case .linearGradient: return "square.tophalf.filled"
         case .radialGradient: return "circle.dashed"
         case .brush: return "paintbrush.pointed"
+        case .selected: return "wand.and.rays"
         }
     }
 
@@ -317,7 +330,7 @@ extension MaskRegion {
         case .ground: return (0.1, 0.85, 1, 0.5)
         case .vehicles: return (0.65, 1, 0.1, 0.5)
         case .animals: return (1, 0.2, 0.9, 0.5)
-        case .linearGradient, .radialGradient, .brush: return (0.6, 0.35, 1, 0.5)
+        case .linearGradient, .radialGradient, .brush, .selected: return (0.6, 0.35, 1, 0.5)
         }
     }
 }

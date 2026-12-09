@@ -687,7 +687,7 @@ private struct MaskControls: View {
             Spacer()
             Menu {
                 Section("Found in This Photo") { RegionButtons(regions: model.addableRegions, action: model.addMask) }
-                Section("Draw") { RegionButtons(regions: MaskRegion.drawn, action: model.addMask) }
+                Section("Draw") { RegionButtons(regions: model.madeByHand, action: model.addMask) }
             } label: {
                 Image(systemName: "plus")
             }
@@ -695,7 +695,7 @@ private struct MaskControls: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .disabled(model.readOnly)
-            .help("Add a mask found in this photo, or draw one: a gradient or a brush")
+            .help("Add a mask found in this photo, or make one: a gradient, a brush or a smart selection")
         }
         if items.isEmpty {
             Text(model.masks.isFinding ? "Finding masks…" : model.addableRegions.isEmpty ? "No masks found in this photo: + draws one"
@@ -755,6 +755,18 @@ private struct MaskControls: View {
                     EditSlider("Feather", value: $model.brushFeather, range: 0...1, defaultValue: MacEditorModel.brushFeatherDefault, model: model)
                     Text("Drag over the picture to paint; hold ⌥ to do the opposite.")
                         .font(.caption).foregroundStyle(.secondary)
+                case .selected(let made):
+                    SectionHeader(selected.main.isCombined ? "Edge · \(edge.title)" : "Edge")
+                    EditSlider("Choke", value: $model.settings[steps: selected.id, selection: edge.id].choke, model: model)
+                    EditSlider("Feather", value: $model.settings[steps: selected.id, selection: edge.id].feather, range: 0...1, model: model)
+                    HStack(spacing: 6) {
+                        if model.selecting || model.matting { ProgressView().controlSize(.mini) }
+                        Text(model.selecting ? "Selecting…" : model.matting ? "Refining the edge…"
+                             : !model.canSmartSelect ? "Smart select needs macOS 27 to change this selection."
+                             : made.isEmpty ? "Click what to select, or drag a box around it."
+                             : "Click to add to the selection; hold ⌥ to leave out; drag a box to start over.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 case .auto:
                     SectionHeader(selected.main.isCombined ? "Edge · \(edge.title)" : "Edge")
                     EditSlider("Choke", value: $model.settings[steps: selected.id, selection: edge.id].choke, model: model)
@@ -856,7 +868,7 @@ private struct MaskSelections: View {
             Menu {
                 ForEach([MaskSelection.Mode.add, .subtract], id: \.self) { mode in
                     Section(mode.title) {
-                        RegionButtons(regions: model.addableRegions + MaskRegion.drawn) { model.addSelection($0, mode: mode, to: item) }
+                        RegionButtons(regions: model.addableRegions + model.madeByHand) { model.addSelection($0, mode: mode, to: item) }
                     }
                 }
             } label: {
@@ -867,7 +879,7 @@ private struct MaskSelections: View {
             .fixedSize()
             .padding(.top, 14)
             .disabled(model.readOnly)
-            .help("Add to this mask, or subtract from it, another mask found in this photo, a gradient or a brush")
+            .help("Add to this mask, or subtract from it, another mask found in this photo, a gradient, a brush or a smart selection")
         }
         VStack(spacing: 2) {
             ForEach(Array(selections.enumerated()), id: \.element.id) { i, selection in

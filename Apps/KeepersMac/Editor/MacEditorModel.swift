@@ -105,7 +105,7 @@ final class MacEditorModel: ObservableObject {
             // The scopes' area is a place in the finished picture: re-framed, it's somewhere else.
             if scopeRegion != nil, settings.differs(in: .geometry, from: oldValue) { scopeRegion = nil }
             if settings.maskVersions != loadedMaskVersions { reloadMasksForVersions() }
-            if !DrawnMasks.shared.has(settings.brushFiles) { loadBrushes() }
+            if !DrawnMasks.shared.has(settings.drawnFiles) { loadDrawn() }
             pictureChanged()
             // Mid-drag only marked: the save is scheduled when it ends (`setDragging`).
             if dragging { unsaved = true } else { scheduleAutosave() }
@@ -453,7 +453,11 @@ final class MacEditorModel: ObservableObject {
         stroke = nil
         activeControl = nil
         lastCanvas = nil
-        brushFilesAsked = []
+        drawnFilesAsked = []
+        selector = nil
+        selecting = false
+        matting = false
+        mattingTimer?.cancel()
     }
 
     /// Leaving the photo (another opened, or the editor closed), as the iPhone's editor closes:
@@ -975,11 +979,12 @@ final class MacEditorModel: ObservableObject {
     var addableRegions: [MaskRegion] { masks.masks?.addableRegions ?? [] }
 
     /// The Masks list's +: a new layer on the region's mask (People: the one there is), selected;
-    /// a gradient's with its handles out, a brush's ready to paint (its mask shown).
+    /// a gradient's with its handles out, a brush's ready to paint, a smart selection's ready to
+    /// tap (their masks shown).
     func addMask(_ region: MaskRegion) {
         selectedMask = settings.addMaskItem(region)
         selectedSelection = selectedMask
-        if region == .brush { showMask = true }
+        if region == .brush || region == .selected { showMask = true }
     }
 
     /// The selection drawn on over the picture (docs/MASKS-PLAN.md M5 steps 2, 3): the picked
@@ -1027,16 +1032,16 @@ final class MacEditorModel: ObservableObject {
     /// The last stroke's canvas and the file it ended on: the next stroke on that file paints on
     /// from it rather than decoding the file again.
     private var lastCanvas: (canvas: BrushCanvas, layer: UUID, selection: UUID, file: MaskFile?)?
-    /// Brush files asked of the library for this photo (`loadBrushes`), so a file not to be had
+    /// Brush and selection files asked of the library for this photo (`loadDrawn`), so a file not to be had
     /// isn't asked again at every change.
-    private var brushFilesAsked: Set<String> = []
+    private var drawnFilesAsked: Set<String> = []
 
-    /// Puts the edit's brushes' pixels that aren't here in `DrawnMasks` (docs/MASKS-PLAN.md M5
-    /// step 3), however the edit came (opened, undone, another device's), and renders again.
-    private func loadBrushes() {
-        let missing = settings.brushFiles.filter { !DrawnMasks.shared.has($0) && !brushFilesAsked.contains($0.hash) }
+    /// Puts the edit's brushes' and smart selections' pixels that aren't here in `DrawnMasks`
+    /// (docs/MASKS-PLAN.md M5 steps 3, 4), however the edit came (opened, undone, another device's), and renders again.
+    private func loadDrawn() {
+        let missing = settings.drawnFiles.filter { !DrawnMasks.shared.has($0) && !drawnFilesAsked.contains($0.hash) }
         guard !missing.isEmpty, let key = photo?.key, let library = session.library else { return }
-        brushFilesAsked.formUnion(missing.map(\.hash))
+        drawnFilesAsked.formUnion(missing.map(\.hash))
         let settings = self.settings, generation = self.generation
         Task {
             await library.loadDrawn(settings, of: key)
@@ -1076,13 +1081,7 @@ final class MacEditorModel: ObservableObject {
         guard let stroke else { return }
         self.stroke = nil
         if let (brush, png) = stroke.canvas.finish() {
-            if let png, let file = brush.file, let library = session.library {
-                let before = drawnSaving
-                drawnSaving = Task {
-                    await before?.value
-                    await library.saveDrawn(file, png: png, of: stroke.key)
-                }
-            }
+            if let png, let file = brush.file { saveDrawn(file, png: png, of: stroke.key) }
             settings[brush: stroke.layer, selection: stroke.selection] = brush
             lastCanvas = (stroke.canvas, stroke.layer, stroke.selection, brush.file)
         } else {
@@ -1091,6 +1090,145 @@ final class MacEditorModel: ObservableObject {
             settings = committed.settings
         }
         setDragging(nil)
+    }
+
+    /// A brush's or smart selection's new file, kept with the photo it was made on and sent to the
+    /// store ahead of the edit that refers to it (`drawnSaving`).
+    private func saveDrawn(_ file: MaskFile, png: Data, of key: String) {
+        guard let library = session.library else { return }
+        let before = drawnSaving
+        drawnSaving = Task {
+            await before?.value
+            await library.saveDrawn(file, png: png, of: key)
+        }
+    }
+
+    // MARK: Smart select
+
+    /// Whether this Mac can make smart selections (Vision's iterative segmentation, macOS 27).
+    var canSmartSelect: Bool {
+        if #available(macOS 27, *) { return true }
+        return false
+    }
+
+    /// What the + menus offer to make by hand: the gradients, the brush, and smart selections
+    /// where this Mac can make them.
+    var madeByHand: [MaskRegion] { MaskRegion.drawn + (canSmartSelect ? [.selected] : []) }
+
+    /// The smart selection selected with over the picture (docs/MASKS-PLAN.md M5 step 4):
+    /// `drawnTarget` when it's one.
+    var selectTarget: (layer: UUID, selection: UUID, selected: MaskSelected)? {
+        drawnTarget.flatMap { t in t.selection.selected.map { (t.layer, t.selection.id, $0) } }
+    }
+
+    /// Vision asked: the next tap waits.
+    @Published private(set) var selecting = false
+    /// The selection being matted: a tap meanwhile starts it over (the matte's dropped).
+    @Published private(set) var matting = false
+    /// Smart select over this photo (a `SmartSelector`), made at its first tap.
+    private var selector: AnyObject?
+    /// Matting the selection once it's left alone (`scheduleMatting`).
+    private var mattingTimer: Task<Void, Never>?
+    /// How long a selection is left alone before it's matted: taps come faster than that.
+    private static let mattingDelay = Duration.milliseconds(1200)
+
+    /// A tap on the picture at `point` (normalized in the decoded picture): the first starts the
+    /// selection, the rest add to it, or with `exclude` (⌥) leave out what's there.
+    func selectTap(at point: CGPoint, exclude: Bool) {
+        guard let target = selectTarget else { return }
+        select(target.selected.adding(.init(point, included: !exclude)), layer: target.layer, selection: target.selection)
+    }
+
+    /// A box dragged on the picture (normalized in the decoded picture): the selection started
+    /// again from what's in it.
+    func selectBox(_ rect: CGRect) {
+        guard let target = selectTarget, rect.width > 0.005, rect.height > 0.005 else { return }
+        select(.boxed(rect), layer: target.layer, selection: target.selection)
+    }
+
+    /// Asks Vision for `next` (`SmartSelector`, made at the first tap from the photo's reference
+    /// decode) and puts what it selected in the edit as one undo step, its file kept with the
+    /// photo; matted once it's left alone (`scheduleMatting`).
+    private func select(_ next: MaskSelected, layer: UUID, selection: UUID) {
+        guard #available(macOS 27, *), !selecting, let reading = engine?.reading, let key = photo?.key else { return }
+        selecting = true
+        mattingTimer?.cancel()
+        let generation = self.generation
+        Task {
+            defer { if generation == self.generation { selecting = false } }
+            do {
+                let selector: SmartSelector
+                if let kept = self.selector as? SmartSelector {
+                    selector = kept
+                } else {
+                    let picture = try await Background.editor { Result { try reading.picture } }.get()
+                    selector = SmartSelector(picture: picture)
+                    if generation == self.generation { self.selector = selector }
+                }
+                let plane = try await selector.select(next)
+                guard generation == self.generation else { return }
+                var made = next
+                if let plane, let (file, png) = DrawnMasks.shared.keep(plane) {
+                    made.file = file
+                    if let png { saveDrawn(file, png: png, of: key) }
+                }
+                settings[selected: layer, selection: selection] = made
+                scheduleMatting()
+            } catch {
+                Self.log.error("Smart select failed: \(error.localizedDescription, privacy: .public)")
+                if generation == self.generation { say("Couldn't select: \(error.localizedDescription)", error: true) }
+            }
+        }
+    }
+
+    /// Mattes the smart selection being made once it's left alone a moment (`mattingDelay`):
+    /// what's selected, its edge set by the picture (`MaskSelected.matted`). Also when one not
+    /// matted yet is picked again (left before it was).
+    func scheduleMatting() {
+        mattingTimer?.cancel()
+        guard let target = selectTarget, target.selected.needsMatting else { return }
+        mattingTimer = Task {
+            try? await Task.sleep(for: Self.mattingDelay)
+            guard !Task.isCancelled else { return }
+            matte(target.layer, target.selection)
+        }
+    }
+
+    /// The selection's matte, made off the main thread and put in the edit as part of the step
+    /// that made the selection (not one of its own), unless it's changed meanwhile.
+    private func matte(_ layer: UUID, _ selection: UUID) {
+        guard !matting, let source, let key = photo?.key, let file = settings[selected: layer, selection: selection]?.file
+        else { return }
+        matting = true
+        let generation = self.generation
+        Task {
+            let made = await Background.editor { Result { try MaskSelected.matted(file, source: source) } }
+            guard generation == self.generation else { return }
+            matting = false
+            switch made {
+            case .success(let plane?):
+                guard var selected = settings[selected: layer, selection: selection], selected.file == file else {
+                    // Tapped again meanwhile: the new selection's turn.
+                    scheduleMatting()
+                    return
+                }
+                guard let (matted, png) = DrawnMasks.shared.keep(plane) else { return }
+                if let png { saveDrawn(matted, png: png, of: key) }
+                selected.matted = matted
+                guard !dragging else {
+                    settings[selected: layer, selection: selection] = selected
+                    return
+                }
+                var s = settings
+                s[selected: layer, selection: selection] = selected
+                replaceEdit(Snapshot(settings: s, auto: autoBaseline), saves: true)
+            case .success(nil):
+                break
+            case .failure(let error):
+                Self.log.error("Matting the selection failed: \(error.localizedDescription, privacy: .public)")
+                say("Couldn't refine the selection's edge: \(error.localizedDescription)", error: true)
+            }
+        }
     }
 
     func invertMask(_ item: MaskItem) { settings.toggleInverted(id: item.id) }
@@ -1115,7 +1253,7 @@ final class MacEditorModel: ObservableObject {
     /// Adds a selection on the region's mask to the item (added or subtracted), and selects it.
     func addSelection(_ region: MaskRegion, mode: MaskSelection.Mode, to item: MaskItem) {
         if let id = settings.addSelection(region, mode: mode, toLayer: item.id) { selectedSelection = id }
-        if region == .brush { showMask = true }
+        if region == .brush || region == .selected { showMask = true }
     }
 
     func removeSelection(_ selection: MaskSelection, from item: MaskItem) {

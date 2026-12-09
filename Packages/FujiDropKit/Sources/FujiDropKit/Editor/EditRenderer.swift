@@ -668,7 +668,8 @@ extension EditRenderer {
         /// inverted) is the Subject with them done on the inverse. A gradient drawn at this
         /// decode's size, not held: a few per-pixel filters, cheaper inline than a bitmap made
         /// again on every frame of a handle drag. A brush's pixels (`DrawnMasks`; nil when they
-        /// aren't here) scaled plainly over the decode, held once saved.
+        /// aren't here) scaled plainly over the decode, held once saved. A smart selection's the
+        /// same (its matte once done), with its steps, held.
         private func uninverted(_ selection: MaskSelection, key: UUID) -> CIImage? {
             switch selection.source {
             case .gradient(let gradient):
@@ -680,6 +681,14 @@ extension EditRenderer {
                 func laid() -> CIImage { EditRenderer.enlarged(pixels, guide: guide).applyingFilter("CIColorClamp") }
                 // A stroke being painted is new with every move: not held.
                 return DrawnMasks.isLive(file) ? laid() : EditRenderer.held("brush \(key)", from: [pixels], laid)
+            case .selected(let selected):
+                guard let file = selected.shown else { return Self.nothing(in: guide.extent) }
+                guard let pixels = DrawnMasks.shared.image(file) else { return nil }
+                // As a found mask's: Choke at its own size, laid over the picture, Feather there.
+                let steps = selection.steps
+                return EditRenderer.held("selected \(key)", from: [pixels], tag: "\(steps)") {
+                    steps.feathered(EditRenderer.enlarged(steps.choked(pixels), guide: guide).applyingFilter("CIColorClamp"))
+                }
             case .auto(let ref):
                 let steps = selection.region == .background ? selection.steps.onInverse : selection.steps
                 return mask(ref.kind, steps: steps, layer: key)

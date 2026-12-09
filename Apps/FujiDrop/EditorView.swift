@@ -1259,6 +1259,7 @@ private struct MaskControls: View {
                 }
                 // The mask itself (People: the person's), after its adjustments. A gradient or brush
                 // (made on the Mac) has no Choke or Feather steps: a radial gradient its own Feather.
+                // A smart selection (made on the Mac) has them, as a found mask does.
                 switch selected.main.selections[0].source {
                 case .gradient(.radial(let ellipse)):
                     SectionHeader("Gradient")
@@ -1271,7 +1272,7 @@ private struct MaskControls: View {
                         }), range: 0...1, model: model, display: Self.wholePercent)
                 case .gradient(.linear), .brush:
                     EmptyView()
-                case .auto:
+                case .auto, .selected:
                     SectionHeader("Edge")
                     EditSlider("Choke", value: $model.settings[steps: selected.id].choke, model: model)
                     EditSlider("Feather", value: $model.settings[steps: selected.id].feather, range: 0...1, model: model, display: Self.wholePercent)
