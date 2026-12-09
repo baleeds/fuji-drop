@@ -1114,6 +1114,16 @@ Steps, each tried on the owner's phone before the next:
    still undoes any step).
 4. **Select Object** in draw mode (`SmartSelector` is iOS 27 too); matting timed on the phone
    against the 30 s ceiling, the selection kept unmatted if it can't be.
+   Built (Dec 9, not yet tried on the phone): + and Add offer Select Object (its own section,
+   iOS 27) and go straight into draw mode; an object's part in the strip has Select Again. A
+   tap selects what's there (a finger moving under 10 pt is a tap); a stroke (22 pt wide, shown
+   while painted) over something or around it selects that; with Remove, either leaves out. The
+   draw bar: Add/Remove, Start Over, a hint ("Loading the selection model…" until the first
+   select returns), Cancel, Done (not while Vision works). Done mattes (the Mac's
+   `MaskSelected.matted`) with "Refining the edge…" over the picture; one that can't be matted is
+   kept as selected. Each select and matte is timed in render.log ("object selected in", "object
+   matted in", marked when over 30 s). The phone has no undo, so Start Over and Cancel are the
+   way back.
 
 ### Smart select spike (Dec 8)
 

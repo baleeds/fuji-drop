@@ -306,7 +306,8 @@ private struct EditorCanvas: View {
                                   onImageFrame: model.drawing == nil ? nil : { [imageFrame] frame in
                                       DispatchQueue.main.async { imageFrame.rect = frame }
                                   },
-                                  onStroke: model.drawsBrush ? { [imageFrame] in stroke($0, frame: imageFrame) } : nil)
+                                  onStroke: model.drawsBrush || model.drawnObject != nil
+                                      ? { [imageFrame] in stroke($0, frame: imageFrame) } : nil)
                         .overlay(alignment: .topLeading) {
                             if model.drawing != nil { DrawnOverlay(model: model, frame: imageFrame) }
                         }
@@ -355,14 +356,40 @@ private struct EditorCanvas: View {
         .padding(8)
     }
 
-    /// A finger painting the brush: the stroke, and the brush shown where it is.
+    /// A finger painting the brush (the stroke, and the brush shown where it is), or selecting an
+    /// object.
     private func stroke(_ phase: StrokePhase, frame: ImageFrame) {
+        if model.drawnObject != nil { return selectStroke(phase, frame: frame) }
         frame.finger = phase.point
         switch phase {
         case .began(let p): model.beginStroke(at: p)
         case .moved(let p): model.paintStroke(to: p)
         case .ended: model.endStroke()
         case .cancelled: model.cancelStroke()
+        }
+    }
+
+    /// The stroke's width on screen, points: about a fingertip.
+    static let selectWidth: CGFloat = 22
+
+    /// A finger selecting an object: barely moving, a tap (selects what's there); else a stroke
+    /// over something or around it, shown while it's painted.
+    private func selectStroke(_ phase: StrokePhase, frame: ImageFrame) {
+        switch phase {
+        case .began(let p): frame.painted = [p]
+        case .moved(let p): frame.painted.append(p)
+        case .cancelled: frame.painted = []
+        case .ended:
+            let points = frame.painted, size = frame.rect.size
+            frame.painted = []
+            guard let first = points.first, size.width > 0 else { return }
+            let travelled = zip(points, points.dropFirst())
+                .reduce(0) { $0 + hypot(($1.1.x - $1.0.x) * size.width, ($1.1.y - $1.0.y) * size.height) }
+            if travelled < 10 {
+                model.selectTap(at: first)
+            } else {
+                model.selectStroke(points, width: Self.selectWidth / size.width)
+            }
         }
     }
 
@@ -378,10 +405,13 @@ private final class ImageFrame: ObservableObject {
     @Published var rect: CGRect = .zero
     /// The finger painting the brush, normalized in the picture.
     @Published var finger: CGPoint?
+    /// The stroke being painted to select an object, normalized in the picture.
+    @Published var painted: [CGPoint] = []
 }
 
 /// What's drawn over the picture in draw mode, following its zoom and pan: a gradient's handles,
-/// or the brush under the finger (in the middle while its Size or Feather slides).
+/// the brush under the finger (in the middle while its Size or Feather slides), or the stroke
+/// selecting an object while it's painted.
 private struct DrawnOverlay: View, DrawnOverPicture {
     @ObservedObject var model: EditorModel
     @ObservedObject var frame: ImageFrame
@@ -399,6 +429,15 @@ private struct DrawnOverlay: View, DrawnOverPicture {
                                 dragging: { model.setDragging($0) })
                     .frame(width: r.width, height: r.height)
                     .offset(x: r.minX, y: r.minY)
+            } else if model.drawnObject != nil {
+                if frame.painted.count > 1 {
+                    Path { $0.addLines(frame.painted.map { CGPoint(x: $0.x * r.width, y: $0.y * r.height) }) }
+                        .stroke((model.selectRemoves ? Color.red : Color.white).opacity(0.55),
+                                style: StrokeStyle(lineWidth: EditorCanvas.selectWidth, lineCap: .round, lineJoin: .round))
+                        .frame(width: r.width, height: r.height)
+                        .offset(x: r.minX, y: r.minY)
+                        .allowsHitTesting(false)
+                }
             } else if model.drawsBrush {
                 GeometryReader { geo in
                     if let at = brushCenter(r, in: geo.size) {
@@ -1444,7 +1483,9 @@ private struct DrawBar: View {
                     EditSlider("Feather", value: $model.brushFeather, range: 0...1, defaultValue: MaskBrush.featherDefault,
                                model: model, display: wholePercent)
                     Caption("One finger paints; two zoom and pan.")
-                case .auto, .selected:
+                case .selected(let object):
+                    ObjectControls(model: model, object: object)
+                case .auto:
                     EmptyView()
                 }
                 HStack(spacing: 10) {
@@ -1453,6 +1494,7 @@ private struct DrawBar: View {
                     Spacer(minLength: 0)
                     Button("Done") { model.doneDrawing() }
                         .buttonStyle(.borderedProminent)
+                        .disabled(model.selecting)
                 }
                 .fadesWhileSliding()
             }
@@ -1464,6 +1506,38 @@ private struct DrawBar: View {
                 .glassEffect(.regular.tint(.black.opacity(0.35)), in: RoundedRectangle(cornerRadius: 22))
                 .fadesWhileSliding()
         }
+    }
+}
+
+/// The draw bar's controls for selecting an object (the Mac's bar): Add or Remove, Start Over,
+/// and what to do next (or that Vision's working).
+private struct ObjectControls: View {
+    @ObservedObject var model: EditorModel
+    let object: MaskSelected
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Picker("Taps", selection: $model.selectRemoves) {
+                Text("Add").tag(false)
+                Text("Remove").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .disabled(object.isEmpty)
+            Button("Start Over") { model.startSelectionOver() }
+                .buttonStyle(.bordered)
+                .disabled(object.isEmpty || model.selecting)
+        }
+        HStack(spacing: 6) {
+            if model.selecting { ProgressView().controlSize(.small) }
+            Caption(hint)
+        }
+    }
+
+    private var hint: String {
+        if model.selecting { return model.selectModelLoaded ? "Selecting…" : "Loading the selection model…" }
+        if object.isEmpty { return "Tap the thing to select, paint over it, or circle it. Two fingers zoom." }
+        return model.selectRemoves ? "Tap or paint over what to leave out." : "Tap or paint over more to add it."
     }
 }
 
@@ -1538,6 +1612,9 @@ private struct AddRegionItems: View {
 
     var body: some View {
         Section("Found in This Photo") { RegionButtons(regions: regions, action: action) }
+        if EditorModel.canSelectObjects {
+            Section { Button("Select Object", systemImage: MaskRegion.selected.systemImage) { action(.selected) } }
+        }
         Section("Draw") { RegionButtons(regions: EditorModel.drawnRegions, action: action) }
     }
 }
@@ -1559,8 +1636,8 @@ private struct RegionButtons: View {
 /// the eye that shows it on the picture, and Edit. Open (`EditorModel.selectionOpen`, the mask
 /// shown meanwhile): its parts, its own first then each one added or subtracted, the tapped one
 /// with its controls under it, then Add and Subtract (masks found in this photo, gradients). People
-/// shows the person's edge only. A gradient's Draw opens draw mode; a brush and objects are drawn
-/// on the Mac for now.
+/// shows the person's edge only. A gradient's or brush's Draw, and an object's Select Again, open
+/// draw mode.
 private struct SelectionStrip: View {
     @ObservedObject var model: EditorModel
     let item: MaskItem
@@ -1678,7 +1755,7 @@ private struct SelectionStrip: View {
     }
 
     /// A part's own controls: its edge (Choke, Feather); a gradient's Draw (and a radial one's
-    /// Feather); a brush (painted on the Mac) none here yet.
+    /// Feather); a brush's Draw; an object's edge and Select Again.
     @ViewBuilder private func controls(_ selection: MaskSelection) -> some View {
         switch selection.source {
         case .gradient(let gradient):
@@ -1692,6 +1769,12 @@ private struct SelectionStrip: View {
             EditSlider("Choke", value: $model.settings[steps: item.id, selection: selection.id].choke, model: model)
             EditSlider("Feather", value: $model.settings[steps: item.id, selection: selection.id].feather,
                        range: 0...1, model: model, display: wholePercent)
+            if selection.selected != nil, EditorModel.canSelectObjects {
+                Button("Select Again", systemImage: MaskRegion.selected.systemImage) { model.draw(selection, in: item) }
+                    .chipStyle(selected: false)
+                    .disabled(model.readOnly || model.matting)
+                    .fadesWhileSliding()
+            }
         }
     }
 

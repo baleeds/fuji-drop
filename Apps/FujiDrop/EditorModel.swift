@@ -175,7 +175,7 @@ final class EditorModel: ObservableObject {
         adding(region) {
             let id = settings.addMaskItem(region)
             selectedMask = id
-            if !Self.drawnRegions.contains(region) { selectionOpen = false }
+            if !Self.drawsInDrawMode(region) { selectionOpen = false }
             return selectedItem.map { ($0.id, $0.main.selections[0].id) }
         }
     }
@@ -186,6 +186,16 @@ final class EditorModel: ObservableObject {
     /// Draw, and the strip's Draw.
     static let drawnRegions: [MaskRegion] = [.linearGradient, .radialGradient, .brush]
 
+    /// Whether this iPhone selects objects (Vision's iterative segmentation, iOS 27): the + and
+    /// Add menus' Select Object, and the strip's Select Again.
+    static var canSelectObjects: Bool {
+        if #available(iOS 27, *) { return true }
+        return false
+    }
+
+    /// Whether a new part of `region` is made in draw mode: the drawn ones, and an object.
+    static func drawsInDrawMode(_ region: MaskRegion) -> Bool { drawnRegions.contains(region) || region == .selected }
+
     /// Drawing a mask's part over the picture (docs/MASKS-PLAN.md, The phone): the editor's
     /// panel, tool row and top bar hide, the mask shows, and the draw bar holds the part's
     /// controls. One finger draws (a gradient's handles); two zoom and pan.
@@ -195,6 +205,9 @@ final class EditorModel: ObservableObject {
         /// The edit before drawing began (before the part was added, when it's new): Cancel goes
         /// back to it.
         let start: EditSettings
+        /// This drawing, among others of the same part (what Vision selects for one given up is
+        /// dropped).
+        let id = UUID()
     }
     @Published private(set) var drawing: Drawing?
 
@@ -208,12 +221,14 @@ final class EditorModel: ObservableObject {
     var drawnGradient: MaskGradient? { drawnSelection?.gradient }
     /// Whether the part being drawn is a brush, painted over the picture.
     var drawsBrush: Bool { drawnSelection?.brush != nil }
+    /// The object being selected over the picture, when the part drawn is one.
+    var drawnObject: MaskSelected? { drawnSelection?.selected }
 
     /// Adds a mask or part of `region` (`add` returns its layer's and its own id): a drawn one
     /// starts draw mode from the edit as it was before (Cancel goes back to it).
     private func adding(_ region: MaskRegion, _ add: () -> (layer: UUID, selection: UUID)?) {
         let start = settings
-        guard let ids = add(), Self.drawnRegions.contains(region) else { return }
+        guard let ids = add(), Self.drawsInDrawMode(region) else { return }
         beginDrawing(layer: ids.layer, selection: ids.selection, from: start)
     }
 
@@ -226,16 +241,22 @@ final class EditorModel: ObservableObject {
         selectedMask = layer
         selectedSelection = selection
         drawing = Drawing(layer: layer, selection: selection, start: start)
+        selectRemoves = false
         showMask = true
     }
 
-    /// Done drawing: back to the editor with the Selection strip open on the part.
+    /// Done drawing: back to the editor with the Selection strip open on the part (an object's
+    /// edge refined now, `matte`).
     func doneDrawing() {
-        guard drawing != nil else { return }
+        guard let d = drawing else { return }
         Haptics.selection()
         endStroke()
         strokes.forget()
         drawing = nil
+        if drawnObjectAt(d) != nil {
+            finishedSelecting = d.id
+            matte(d.layer, d.selection)
+        }
         selectionOpen = true
         showMask = true
     }
@@ -338,6 +359,148 @@ final class EditorModel: ObservableObject {
         drawnSaving = Task { await before?.value; await library.saveDrawn(file, png: png, of: key) }
     }
 
+    // MARK: Select Object
+
+    /// Taps and strokes leave out of the object (the draw bar's Remove) rather than add to it.
+    @Published var selectRemoves = false
+    /// Vision asked: the next tap or stroke waits.
+    @Published private(set) var selecting = false
+    /// Whether Vision's model has been loaded since Keepers opened (the first select waits for it).
+    @Published private(set) var selectModelLoaded = EditorModel.selectModelWasLoaded
+    private static var selectModelWasLoaded = false
+    /// An object's edge being refined (`matte`).
+    @Published private(set) var matting = false
+    /// Smart select over this photo (a `SmartSelector`), made at its first tap.
+    private var selector: AnyObject?
+    /// The drawing of an object last finished (Done): what Vision was still working on for it is
+    /// kept, then matted (`select`).
+    private var finishedSelecting: UUID?
+    /// Objects to matte once the one being matted is, in turn.
+    private var matteWaiting: [(layer: UUID, selection: UUID)] = []
+    /// How long refining an object's edge may take on the iPhone (docs/MASKS-PLAN.md: about 30 s):
+    /// one taking longer is said so in the log.
+    static let mattingCeiling: TimeInterval = 30
+
+    private func drawnObjectAt(_ d: Drawing) -> MaskSelected? { settings[selected: d.layer, selection: d.selection] }
+
+    /// A tap on the picture at `point` (normalized in the picture as shown) while an object's
+    /// drawn: the first selects what's there; then it adds to the last object, or with Remove
+    /// leaves out what's there.
+    func selectTap(at point: CGPoint) {
+        guard let d = drawing, let object = drawnObject, let source, !(selectRemoves && object.isEmpty) else { return }
+        let p = EditRenderer.decodedPoint(point, settings: settings, size: source.size, cropShown: true)
+        select(object.adding(.init(p, included: !selectRemoves)), in: d)
+    }
+
+    /// A stroke painted on the picture (normalized in the picture as shown; `width` a share of
+    /// its width as shown), over an object or around it: the object added, or with Remove what
+    /// it's over left out.
+    func selectStroke(_ points: [CGPoint], width: Double) {
+        guard let d = drawing, let object = drawnObject, let source, let first = points.first,
+              !(selectRemoves && object.isEmpty) else { return }
+        let decode = { EditRenderer.decodedPoint($0, settings: self.settings, size: source.size, cropShown: true) }
+        // The width measured in the decode, through the crop, straighten and turns.
+        let a = decode(first), b = decode(CGPoint(x: first.x + width, y: first.y))
+        let s = source.size
+        let w = hypot((b.x - a.x) * s.width, (b.y - a.y) * s.height) / max(s.width, s.height)
+        select(object.adding(MaskSelected.Stroke(points.map(decode), width: w), included: !selectRemoves), in: d)
+    }
+
+    /// The object being selected emptied: the next tap or stroke starts it again.
+    func startSelectionOver() {
+        guard let d = drawing, let object = drawnObject, !object.isEmpty, !selecting else { return }
+        Haptics.reset()
+        settings[selected: d.layer, selection: d.selection] = MaskSelected()
+        selectRemoves = false
+    }
+
+    /// Asks Vision for `next` (`SmartSelector`, made at the first tap from the photo's reference
+    /// decode) and puts what it selected in the edit, its file kept with the photo. Kept if the
+    /// drawing finished meanwhile (then matted), dropped if it was given up.
+    private func select(_ next: MaskSelected, in d: Drawing) {
+        guard #available(iOS 27, *), !readOnly, !selecting, let reading, case .library(let key, _) = target else { return }
+        selecting = true
+        Haptics.selection()
+        Task {
+            defer { selecting = false }
+            do {
+                let selector: SmartSelector
+                if let kept = self.selector as? SmartSelector {
+                    selector = kept
+                } else {
+                    let picture = try await Background.editor { Result { try reading.picture } }.get()
+                    selector = SmartSelector(picture: picture)
+                    self.selector = selector
+                }
+                let started = Date()
+                let plane = try await selector.select(next)
+                RenderLog.write(String(format: "object selected in %.2f s (%d parts)", Date().timeIntervalSince(started), next.parts.count))
+                Self.selectModelWasLoaded = true
+                selectModelLoaded = true
+                let live = drawing?.id == d.id
+                guard live || finishedSelecting == d.id else { return }
+                var made = next
+                // Encoded off the main thread.
+                if let plane, let (file, png) = await Task.detached(operation: { DrawnMasks.shared.keep(plane) }).value {
+                    made.file = file
+                    if let png { saveDrawn(file, png: png, of: key) }
+                }
+                settings[selected: d.layer, selection: d.selection] = made
+                if !live { matte(d.layer, d.selection) }
+            } catch {
+                log("Smart select failed: \(error.localizedDescription)")
+                say("Couldn't select: \(error.localizedDescription)", .error)
+            }
+        }
+    }
+
+    /// The object's edge refined (`MaskSelected.matted`, the Subject's model) off the main
+    /// thread, and put in the edit unless the object's changed meanwhile. One that can't be is
+    /// kept as Vision selected it. Timed in the render log against `mattingCeiling`.
+    private func matte(_ layer: UUID, _ selection: UUID) {
+        guard !matting else {
+            if !matteWaiting.contains(where: { $0 == (layer, selection) }) { matteWaiting.append((layer, selection)) }
+            return
+        }
+        guard let source, case .library(let key, _) = target, let object = settings[selected: layer, selection: selection],
+              object.needsMatting, let file = object.file else { return }
+        matting = true
+        say("Refining the edge…", .progress, about: .matting)
+        let started = Date()
+        Task {
+            let made = await Background.editor { Result { try MaskSelected.matted(file, source: source).flatMap { DrawnMasks.shared.keep($0) } } }
+            let seconds = Date().timeIntervalSince(started)
+            let line = String(format: "object matted in %.1f s%@", seconds, seconds > Self.mattingCeiling ? " (over the ceiling)" : "")
+            RenderLog.write(line)
+            log(line)
+            matting = false
+            clearMessage(about: .matting)
+            // Then those that waited (each matted only if it still needs it).
+            defer {
+                let waiting = matteWaiting
+                matteWaiting = []
+                for w in waiting { matte(w.layer, w.selection) }
+            }
+            switch made {
+            case .success(let (matted, png)?):
+                // Selected again meanwhile: that matted instead.
+                guard var now = settings[selected: layer, selection: selection], now.file == file else {
+                    matte(layer, selection)
+                    return
+                }
+                if let png { saveDrawn(matted, png: png, of: key) }
+                now.matted = matted
+                settings[selected: layer, selection: selection] = now
+            case .success(nil):
+                // Nothing sure inside to refine from (a thin or tiny object): kept as selected.
+                break
+            case .failure(let error):
+                log("Matting the object failed: \(error.localizedDescription)")
+                say("Couldn't refine the edge; the selection is kept as it is.", .error)
+            }
+        }
+    }
+
     /// The selected mask's part whose controls show: `selectedSelection` when the mask has it,
     /// else its first.
     func edgeSelection(of item: MaskItem) -> MaskSelection {
@@ -427,7 +590,7 @@ final class EditorModel: ObservableObject {
         }
         /// What it's about, for clearing it when that's done, without clearing something
         /// else said since.
-        enum Topic { case whiteBalance, importStock }
+        enum Topic { case whiteBalance, importStock, matting }
         let text: String
         let kind: Kind
         var topic: Topic?
