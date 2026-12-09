@@ -497,14 +497,14 @@ final class EditRendererTests: XCTestCase {
         // Forward, the way geometry() moves pixels: straighten, then crop.
         let decoded = CGPoint(x: 0.4, y: 0.55)
         let moved = CGPoint(x: decoded.x * 600, y: (1 - decoded.y) * 400)
-            .applying(EditRenderer.straightenTransform(extent: CGRect(origin: .zero, size: size), degrees: 7))
+            .applying(Upright.turn(extent: CGRect(origin: .zero, size: size), degrees: 7))
         let straight = CGPoint(x: moved.x / 600, y: 1 - moved.y / 400)
         let shown = CGPoint(x: (straight.x - 0.2) / 0.5, y: (straight.y - 0.1) / 0.6)
         let back = EditRenderer.decodedPoint(shown, settings: s, size: size, cropShown: true)
         XCTAssertEqual(back.x, decoded.x, accuracy: 1e-9)
         XCTAssertEqual(back.y, decoded.y, accuracy: 1e-9)
         // The straightened picture still covers the whole frame.
-        let t = EditRenderer.straightenTransform(extent: CGRect(origin: .zero, size: size), degrees: 7)
+        let t = Upright.turn(extent: CGRect(origin: .zero, size: size), degrees: 7)
         XCTAssertTrue(CGRect(origin: .zero, size: size).applying(t).contains(CGRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5)))
     }
 

@@ -75,10 +75,15 @@ import Foundation
 ///   selections (`MaskSelection.gradient`, `.brush`, `.selected`). Only edits with such a mask are
 ///   saved as 20, so older apps, which would render only the first or can't read one made by hand,
 ///   leave those alone.
+/// - 21: Vertical and Horizontal (`vertical`, `horizontal`, `focal35`; `Upright`): the picture
+///   as the camera would have taken it turned level and square on. Only edits that use them are
+///   saved as 21, so older apps, which would drop them, leave those alone.
 public struct EditSettings: Codable, Equatable, Sendable {
-    public static let currentVersion = 20
+    public static let currentVersion = 21
     /// The first version with masks of several selections; edits without them save as an earlier one.
     static let maskSelectionsVersion = 20
+    /// The first version with Vertical and Horizontal; edits without them save as an earlier one.
+    static let uprightVersion = 21
     /// The first version with Highlights on the Background mask; edits without them save as an earlier one.
     static let backgroundHighlightsVersion = 19
     /// The first version with steps on a layer's mask; edits without them save as an earlier one.
@@ -385,6 +390,19 @@ public struct EditSettings: Codable, Equatable, Sendable {
 
     /// Degrees, −45…45; positive turns the picture counter-clockwise.
     public var straighten: Double = 0
+    /// Degrees the camera was tipped up from level (−30…30, `Upright`): positive straightens
+    /// buildings that lean in towards the top. After `straighten`, so along the straightened
+    /// picture's up.
+    public var vertical: Double = 0
+    /// Degrees the camera was turned right of square on (−30…30, `Upright`): positive brings
+    /// the right side forward, so a wall running away to the right faces the lens.
+    public var horizontal: Double = 0
+    /// The lens's 35 mm-equivalent focal length (`EditRenderer.Source.focal35`), set with
+    /// `vertical` and `horizontal` so every render warps alike; 0 if unknown (`Upright` takes
+    /// 35 mm). The angles only mean what they say with the lens's own.
+    public var focal35: Double = 0
+    /// Whether Vertical or Horizontal is set (more than a turn).
+    public var usesUpright: Bool { abs(vertical) > 0.001 || abs(horizontal) > 0.001 }
     /// In the straightened picture, before `mirrored` and `rotation` (`shownCrop` is the same
     /// rectangle in the finished picture).
     public var crop: Crop = .full
@@ -522,6 +540,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
             (texture, clarity, sharpening, noise) = (o.texture, o.clarity, o.sharpening, o.noise)
         case .geometry:
             (crop, straighten, rotation, mirrored) = (o.crop, o.straighten, o.rotation, o.mirrored)
+            (vertical, horizontal, focal35) = (o.vertical, o.horizontal, o.focal35)
         }
     }
 
@@ -555,6 +574,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         case version, baseExposure, exposure, temperature, tint, highlights, shadows, whites, blacks
         case shadowsLocal, highlightsLocal, contrast, unsharpClarity, linearMaskBlend
         case saturation, vibrance, look, lookAmount, grain, grainSize, halation, vignette, straighten, crop, dehaze
+        case vertical, horizontal, focal35
         case rotation, mirrored
         case layers
         case noise, faceSkin, faceEyes, faceTeeth, faceLips, faceHair, texture, clarity, sharpening
@@ -605,6 +625,9 @@ public struct EditSettings: Codable, Equatable, Sendable {
         halation = try c.decodeIfPresent(Double.self, forKey: .halation) ?? 0
         vignette = try c.decodeIfPresent(Double.self, forKey: .vignette) ?? 0
         straighten = try c.decodeIfPresent(Double.self, forKey: .straighten) ?? 0
+        vertical = try c.decodeIfPresent(Double.self, forKey: .vertical) ?? 0
+        horizontal = try c.decodeIfPresent(Double.self, forKey: .horizontal) ?? 0
+        focal35 = try c.decodeIfPresent(Double.self, forKey: .focal35) ?? 0
         crop = try c.decodeIfPresent(Crop.self, forKey: .crop) ?? .full
         rotation = ((try c.decodeIfPresent(Int.self, forKey: .rotation) ?? 0) % 4 + 4) % 4
         mirrored = try c.decodeIfPresent(Bool.self, forKey: .mirrored) ?? false
@@ -675,7 +698,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
     var forStorage: EditSettings {
         var s = self
         // The newest feature it uses, else the oldest version this format is still read as.
-        let uses = [(Self.maskSelectionsVersion, layers.contains { $0.isCombined || $0.isDrawn }),
+        let uses = [(Self.uprightVersion, usesUpright), (Self.maskSelectionsVersion, layers.contains { $0.isCombined || $0.isDrawn }),
                     (Self.backgroundHighlightsVersion, activeLayers.contains { $0.region == .background && $0.adjustments.usesHighlights }),
                     (Self.maskStepsVersion, activeSelections.contains { !$0.steps.isIdentity }), (Self.layersVersion, !layers.isEmpty), (Self.maskHighlightsVersion, usesVersion16Masks), (Self.colorToolsVersion, usesColorTools),
                     (Self.orientationVersion, rotation != 0 || mirrored)]

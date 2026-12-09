@@ -127,6 +127,9 @@ public enum DNGWriter {
         if let dateTime { exifIFD.ascii(36867, dateTime) }
         if let b = Exposure.number(exif[kCGImagePropertyExifExposureBiasValue as String]) { exifIFD.srational(37380, [b]) }
         if let f = Exposure.number(exif[kCGImagePropertyExifFocalLength as String]) { exifIFD.rational(37386, [f]) }
+        if let f = Exposure.number(exif[kCGImagePropertyExifFocalLenIn35mmFilm as String]), f > 0 {
+            exifIFD.short(41989, [UInt16(min(f, 65535))]) // FocalLengthIn35mmFilm, for Vertical and Horizontal
+        }
         if let lensMake = exif[kCGImagePropertyExifLensMake as String] as? String { exifIFD.ascii(42035, lensMake) }
         if let lens = exif[kCGImagePropertyExifLensModel as String] as? String { exifIFD.ascii(42036, lens) }
 
