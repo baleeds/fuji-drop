@@ -1319,14 +1319,15 @@ private struct MaskControls: View {
             .padding(.vertical, 4)
             .fadesWhileSliding()
         }
-        // The selected mask's Selection strip, and its ⋯ beside it.
+        // The selected mask's Selection strip, its ⋯ in it (alone when it can't be adjusted).
         if let selected {
-            HStack(alignment: .top, spacing: 8) {
-                if model.isAvailable(selected) { SelectionStrip(model: model, item: selected, regions: model.addableRegions) }
-                if !model.readOnly {
-                    menu(selected)
-                        .padding(.top, 10)
-                        .fadesWhileSliding()
+            Group {
+                if model.isAvailable(selected) {
+                    SelectionStrip(model: model, item: selected, regions: model.addableRegions) {
+                        if !model.readOnly { menu(selected) }
+                    }
+                } else if !model.readOnly {
+                    HStack { Spacer(); menu(selected) }.fadesWhileSliding()
                 }
             }
             .padding(.vertical, 4)
@@ -1373,9 +1374,14 @@ private struct MaskControls: View {
             Divider()
             Button("Delete", systemImage: "trash", role: .destructive) { model.deleteMask(item) }
         } label: {
+            // The strip's icon buttons' size (`IconButton`).
             Image(systemName: "ellipsis.circle")
+                .foregroundStyle(.secondary)
+                .frame(width: 36, height: 32)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
+        .accessibilityLabel("Mask Actions")
     }
 
     /// Said in place of the strip: the masks being found or not found, none picked yet, or the
@@ -1538,11 +1544,13 @@ private struct RegionButtons: View {
 /// with its controls under it, then Add and Subtract (masks found in this photo, gradients). People
 /// shows the person's edge only. A gradient's Draw opens draw mode; a brush and objects are drawn
 /// on the Mac for now.
-private struct SelectionStrip: View {
+private struct SelectionStrip<Actions: View>: View {
     @ObservedObject var model: EditorModel
     let item: MaskItem
     /// What Add and Subtract offer: the masks found in this photo (`EditorModel.addableRegions`).
     let regions: [MaskRegion]
+    /// The mask's ⋯, in the header beside the eye.
+    @ViewBuilder let actions: () -> Actions
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -1573,7 +1581,10 @@ private struct SelectionStrip: View {
                 if item.main.selections.contains(where: \.edgeChanged) { Self.edgeDot }
             }
             Spacer(minLength: 4)
-            EyeButton(model: model)
+            HStack(spacing: 0) {
+                EyeButton(model: model)
+                actions()
+            }
             Text(open ? "Done" : "Edit").foregroundStyle(Color.accentColor)
         }
         .font(.subheadline)
