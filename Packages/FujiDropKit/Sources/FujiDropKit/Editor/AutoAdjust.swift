@@ -224,8 +224,6 @@ public enum AutoAdjust {
         /// `withMaskHighlights`.
         var skinCap = AutoTuning.targets.skinCap
         var skinTop = 0.0
-        /// The targets Auto solved with (the scene rules in), for solving again (`AutoSky`).
-        var targets: Targets?
         /// The edit with Auto's values.
         public var settings: EditSettings { values.applied(to: edit) }
         /// The light and content Auto read (class → confidence).
@@ -242,19 +240,18 @@ public enum AutoAdjust {
 
         /// With the region recipe on what `masks` found, the sky's colour measured in the
         /// picture Auto made; then Skin's and Windows' Highlights (`withMaskHighlights`).
-        /// `sky`: whether the land is metered without the sky first, and the sky pulled to its
-        /// target after the recipe (`AutoSky`; off in the editor until they're fitted).
-        public func withRegions(_ masks: EditMasks, sky: AutoSky.Options = AutoSkyTuning.options,
+        /// `skyPull`: whether a white sky is pulled until its detail is back after the recipe
+        /// (`AutoSky`; off in the editor until it's checked).
+        public func withRegions(_ masks: EditMasks, skyPull: Bool = AutoSkyTuning.enabled,
                                 progress: Progress? = nil) -> Result {
             var found = Found(masks)
             if let scene { found.portraitFaces = scene.faces.count }
-            let start = sky.landMeter ? landMetered(masks, found: found, progress: progress) ?? self : self
             if found.sky > 0, let map = masks.scene?.maps[.sky] {
                 progress?("Measuring the sky's colour and haze")
-                found.skyColour = scene?.colour(start.values, in: map)
+                found.skyColour = scene?.colour(values, in: map)
             }
-            var r = start.withRegions(found)
-            if sky.skyTarget { r = r.withSkyTarget(masks, found: found, progress: progress) }
+            var r = withRegions(found)
+            if skyPull { r = r.withSkyPull(masks, found: found, progress: progress) }
             return r.withMaskHighlights(masks, progress: progress)
         }
     }
@@ -697,10 +694,7 @@ public enum AutoAdjust {
         }
 
         /// `t`: with the scene rules for `classes` already in (`Targets.adjusted(for:)`).
-        /// `meter`: a reading to solve from in place of the scene's own (`AutoSky`'s land meter).
-        public func solve(targets t: Targets, settings: EditSettings, meter given: Meter? = nil,
-                          progress: Progress? = nil) -> Result {
-            let meter = given ?? self.meter
+        public func solve(targets t: Targets, settings: EditSettings, progress: Progress? = nil) -> Result {
             progress?("Metering exposure")
             var v = Values()
             v.vibrance = t.vibrance
@@ -732,8 +726,7 @@ public enum AutoAdjust {
             notes.append(String(format: "highlights %+.2f, shadows %+.2f: %@ dark end %+.2f stops", v.highlights, v.shadows,
                                 meter.subject ? "subject's" : "frame's", meter.darkEnd + v.exposure))
             let limited = v.limited(asShotTemperature: source.asShotTemperature, asShotTint: source.asShotTint)
-            return Result(values: limited, notes: notes, edit: settings, scene: self, skinCap: skinCap, skinTop: t.skinTop,
-                          targets: t)
+            return Result(values: limited, notes: notes, edit: settings, scene: self, skinCap: skinCap, skinTop: t.skinTop)
         }
 
         /// Where the skin's edge, falling in x (set into `v` by `set`) near `x0` where it's

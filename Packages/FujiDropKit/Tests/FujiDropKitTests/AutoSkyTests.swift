@@ -2,7 +2,7 @@ import CoreImage
 @testable import FujiDropKit
 import XCTest
 
-/// `AutoSky`'s land meter on a made-up grid (no samples needed).
+/// `AutoSky`'s land reading (the meter without the sky's cells) on a made-up grid (no samples needed).
 final class AutoSkyTests: XCTestCase {
     /// A 96×64 frame: the top half bright "sky", the bottom half dark "land".
     private func grid() -> AutoAdjust.Meter.Grid {

@@ -3,15 +3,15 @@ import Foundation
 @testable import FujiDropKit
 import XCTest
 
-/// The sky and land metered apart (`AutoSky`): what's needed to set its targets from the
+/// The sky pulled until its detail is back (`AutoSky`): what's needed to check it against the
 /// owner's landscape edits, and a sheet to judge it by. For every photo with a sky Auto's
 /// recipe would treat (`AutoRegionTuning.skyCoverage`, no portrait faces):
 ///
 /// - the light read apart (`AutoSky.Reading`: the meter as today, without the sky, and on the
-///   sky alone, stops from mid-grey) and the light classes;
+///   sky alone, stops from mid-grey; the sky's gap over the land) and the light classes;
 /// - the sky's and the land's luma (median and 90th percentile, 0–100) in the picture as it
-///   opens, Auto today, Auto with the land meter, Auto with both, and the owner's edit where
-///   there is one (with the owner's Exposure and Sky Exposure);
+///   opens, Auto today, Auto with the sky pulled, and the owner's edit where there is one
+///   (with the owner's Exposure and Sky Exposure);
 /// - the pictures, 640 px, side by side in `build/sky-sheets/index.html`.
 ///
 /// Writes `build/auto-data/sky-data.json`. Photos: `AutoReference.rafs` (FUJIDROP_SAMPLES=1:
@@ -45,17 +45,17 @@ final class AutoSkyDataTests: XCTestCase {
         try Self.html(rows).write(to: out.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
 
         print("Sky data: \(rows.count) of \(urls.count) photos with a sky; build/auto-data/sky-data.json, \(out.path)/index.html")
-        print("photo      light          sky%  land−whole  exposure today→land  sky p50: today / land / both / owner  sky exp: recipe / both / owner")
+        print("photo      light          sky%  gap    sky p50: today / pulled / owner   sky p90: today / pulled / owner   sky exp: recipe / pulled / owner")
         for r in rows {
             let l = r["luma"] as! [String: [String: Double]]
-            func p50(_ k: String) -> String { l[k]?["skyP50"].map { String(format: "%3.0f", $0) } ?? "  –" }
-            let e = r["exposure"] as! [String: Double]
+            func p(_ k: String, _ q: String) -> String { l[k]?[q].map { String(format: "%3.0f", $0) } ?? "  –" }
             let sky = r["skyExposure"] as! [String: Double]
-            print(String(format: "%-10@ %-14@ %4.0f  %+9.2f   %+.2f → %+.2f           %@ / %@ / %@ / %@                  %+.2f / %+.2f / %@",
+            print(String(format: "%-10@ %-14@ %4.0f  %+.2f  %@ / %@ / %@               %@ / %@ / %@               %+.2f / %+.2f / %@",
                          r["photo"] as! String, r["light"] as! String, (r["sky"] as! Double) * 100,
-                         (r["reading"] as! [String: Double])["landMinusWhole"]!, e["today"]!, e["land"]!,
-                         p50("today"), p50("land"), p50("both"), p50("owner"), sky["recipe"]!, sky["both"]!,
-                         sky["owner"].map { String(format: "%+.2f", $0) } ?? "–"))
+                         (r["reading"] as! [String: Double])["skyMinusLand"]!,
+                         p("today", "skyP50"), p("pulled", "skyP50"), p("owner", "skyP50"),
+                         p("today", "skyP90"), p("pulled", "skyP90"), p("owner", "skyP90"),
+                         sky["recipe"]!, sky["pulled"]!, sky["owner"].map { String(format: "%+.2f", $0) } ?? "–"))
         }
     }
 
@@ -71,8 +71,7 @@ final class AutoSkyDataTests: XCTestCase {
         found.portraitFaces = solved.scene?.faces.count ?? 0
         guard found.isLandscape, let scene = solved.scene, let reading = scene.skyReading(map) else { return nil }
         let today = solved.withRegions(masks)
-        let land = solved.withRegions(masks, sky: .init(landMeter: true))
-        let both = solved.withRegions(masks, sky: .all)
+        let pulled = solved.withRegions(masks, skyPull: true)
         let owner = AutoReference.edit(for: url)
 
         let folder = out.appendingPathComponent(folderName, isDirectory: true)
@@ -82,7 +81,7 @@ final class AutoSkyDataTests: XCTestCase {
         var analyses: [EditAnalysis] = []
         let scale = source.scale(forLongEdge: longEdge)
         for (key, label, settings) in [("opened", "Opened", opened), ("today", "Auto today", today.settings),
-                                       ("land", "Land meter", land.settings), ("both", "Land meter + sky target", both.settings),
+                                       ("pulled", "Sky pulled", pulled.settings),
                                        ("owner", "Owner", owner)] as [(String, String, EditSettings?)] {
             guard let settings else { continue }
             var analysis = analyses.first { $0.matches(settings) }
@@ -100,8 +99,8 @@ final class AutoSkyDataTests: XCTestCase {
 
         func meter(_ m: AutoAdjust.Meter) -> [String: Any] { ["mean": m.mean, "brightEnd": m.brightEnd, "darkEnd": m.darkEnd, "subject": m.subject] }
         let lights = scene.classes.filter { AutoAdjust.SceneClass.lights.contains($0.key) }.sorted { $0.value > $1.value }
-        var skyExposure: [String: Double] = ["recipe": today.settings[.sky].exposure, "both": both.settings[.sky].exposure]
-        var exposure: [String: Double] = ["today": today.values.exposure, "land": land.values.exposure]
+        var skyExposure: [String: Double] = ["recipe": today.settings[.sky].exposure, "pulled": pulled.settings[.sky].exposure]
+        var exposure: [String: Double] = ["today": today.values.exposure]
         if let owner {
             skyExposure["owner"] = owner[.sky].exposure
             exposure["owner"] = owner.exposure
@@ -112,13 +111,12 @@ final class AutoSkyDataTests: XCTestCase {
             "light": lights.first.map { String(format: "%@ %.2f", $0.key.rawValue, $0.value) } ?? "–",
             "classes": Dictionary(uniqueKeysWithValues: scene.classes.map { ($0.key.rawValue, $0.value) }),
             "sky": reading.sky,
-            "reading": ["landMinusWhole": reading.land.mean - reading.whole.mean,
-                        "skyMinusLand": reading.skyMeter.mean - reading.land.mean],
+            "reading": ["landMinusWhole": reading.land.mean - reading.whole.mean, "skyMinusLand": reading.gap],
             "meters": ["whole": meter(reading.whole), "land": meter(reading.land), "sky": meter(reading.skyMeter)],
             "exposure": exposure,
             "skyExposure": skyExposure,
             "luma": luma,
-            "notes": both.notes,
+            "notes": pulled.notes,
             "pictures": pictures,
         ]
     }
@@ -152,7 +150,7 @@ final class AutoSkyDataTests: XCTestCase {
 
     static func html(_ rows: [[String: Any]]) -> String {
         let esc = AutoReference.esc
-        var body = "<p class=note>Luma is the median, 0–100, as the waveform shows it. The sky target is a stand-in until the owner's landscape edits set it.</p>"
+        var body = "<p class=note>Luma is the median, 0–100, as the waveform shows it. Sky pulled: Sky Exposure down until nearly all the white that can come back has.</p>"
         for r in rows {
             let luma = r["luma"] as? [String: [String: Double]] ?? [:]
             body += "<section><h2>\(esc(r["photo"] as? String ?? "")) · \(esc(r["light"] as? String ?? ""))</h2><div class=strip>"
@@ -163,7 +161,7 @@ final class AutoSkyDataTests: XCTestCase {
                 body += "<figure><img loading=lazy src=\"\(esc(p["file"]!))\"><figcaption>\(esc(p["label"]!))\(l)</figcaption></figure>"
             }
             body += "</div>"
-            for n in r["notes"] as? [String] ?? [] where n.contains("sky") || n.contains("land") || n.hasPrefix("exposure") {
+            for n in r["notes"] as? [String] ?? [] where n.hasPrefix("sky") {
                 body += "<p class=note>\(esc(n))</p>"
             }
             body += "</section>"

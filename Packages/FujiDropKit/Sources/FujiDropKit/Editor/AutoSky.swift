@@ -1,59 +1,39 @@
 import CoreImage
 import Foundation
 
-/// Auto's sky and land metered apart (`docs/AUTO-PLAN.md`, "Sky and land metered apart"), in
-/// the region stage, once the masks are found:
+/// Auto pulls a white sky back (`docs/AUTO-PLAN.md`, "Sky pulled until its detail is back"),
+/// in the region stage, once the masks are found, as the owner does by eye: Sky Exposure down
+/// until the waveform shows nearly all the detail back from pure white.
 ///
-/// - **Land meter**: in a landscape (sky over `AutoRegionTuning.skyCoverage`, no portrait faces),
-///   the meter is read again without the sky's cells and Auto solved again from that reading,
-///   so a bright sky doesn't pull the land down (the glacier, DSCF0547: −1.53 EV from a centre
-///   that was a third sky).
-/// - **Sky target**: the Sky mask's Exposure is solved so the sky's luma at `skyPercentile`, in
-///   Auto's picture, reaches the light's target (`target(for:)`). Pixels still white with the
-///   sky at `skyExposureFloor` (every channel clipped: nothing to bring back) are left out, so
-///   a sun-blown patch doesn't drag the rest of the sky down chasing it. Auto only pulls down.
+/// - **When**: in a landscape whose sky meters at least `minGap` stops over its land (the
+///   edges of the day; in broad daylight the two sit close and the recipe is left alone).
+/// - **How far**: the sky's white pixels (luma ≥ `whiteLuma` in Auto's picture) that come back
+///   at `skyExposureFloor` are what can be recovered; the rest are stuck. Sky Exposure is
+///   solved so that all but `leftWhite` of the recoverable ones are under white. Nothing, or
+///   too little, to recover: the recipe is left alone.
 ///
-/// Both are off (`options`) until the owner's landscape edits set the targets: the land
-/// meter's correction was fitted on centre and subject readings, and the sky's target is a
-/// stand-in. `AutoSkyDataTests` dumps what's needed to set both.
+/// Off (`enabled`) until checked against the owner's edits on the sheet: `minGap` and
+/// `leftWhite` come from 22 of their Neutral landscape edits (9 with a sky gap over 3 stops).
 public enum AutoSkyTuning {
-    /// What Auto does today: neither.
-    public static let options = AutoSky.Options()
-    /// The land meter needs at least this much of the frame left without the sky.
+    /// What the editor does: no sky pull yet.
+    public static let enabled = false
+    /// The land needs at least this much of the frame for the sky–land gap to be read.
     public static let minLand = 0.25
-    /// The sky's luma (0–100, as the waveform shows it) is measured at this percentile.
-    public static let skyPercentile = 0.5
-    /// The sky's target luma at `skyPercentile`. A stand-in (not fitted): about where the
-    /// glacier's sky sat with the land lifted half a stop and the sky a stop under Auto.
-    public static let skyTarget = 72.0
-    /// Per light (`SceneClass.lights`), added to `skyTarget` by the classifier's confidence.
-    /// Empty until the owner's landscape edits say what each light asks for.
-    public static let skyTargetOffsets: [AutoAdjust.SceneClass: Double] = [:]
-    /// The furthest Auto pulls the Sky mask's Exposure: past about −1 the mask's edge shows
-    /// along ridgelines (the glacier at −1.5: a pink rim on the right-hand mountain).
-    public static let skyExposureFloor = -1.0
-    /// A sky pixel at or over this luma with the sky at `skyExposureFloor` can't come back.
-    public static let stuckLuma = 97.0
-    /// A sky with less than this share left once its stuck pixels are out is left alone.
-    public static let minRecoverable = 0.2
+    /// The sky's meter over the land's, in stops, from which the sky is pulled. The owner's
+    /// edits: every pull of −0.85 or more is at a gap of 3.0 or over; under 3.0, none past −0.28.
+    public static let minGap = 3.0
+    /// Pure white on the waveform (0–100).
+    public static let whiteLuma = 97.0
+    /// The share of the recoverable white left at or over `whiteLuma` once pulled.
+    public static let leftWhite = 0.1
+    /// Recoverable white under this share of the sky: nothing worth pulling for.
+    public static let minRecoverable = 0.02
+    /// The furthest Auto pulls Sky Exposure. The owner's pulls: −0.85 to −1.15. Past about −1.5
+    /// the mask's edge shows along ridgelines (the glacier: a pink rim on the right-hand mountain).
+    public static let skyExposureFloor = -1.25
 }
 
 public enum AutoSky {
-    /// Which parts run (`AutoSkyTuning.options` for the editor; tests turn them on).
-    public struct Options: Sendable, Equatable {
-        public var landMeter = false
-        public var skyTarget = false
-        public init(landMeter: Bool = false, skyTarget: Bool = false) {
-            (self.landMeter, self.skyTarget) = (landMeter, skyTarget)
-        }
-        public static let all = Options(landMeter: true, skyTarget: true)
-    }
-
-    /// The sky's target luma for `classes` (class → confidence).
-    public static func target(for classes: [AutoAdjust.SceneClass: Double]) -> Double {
-        classes.reduce(AutoSkyTuning.skyTarget) { $0 + $1.value * (AutoSkyTuning.skyTargetOffsets[$1.key] ?? 0) }
-    }
-
     /// The photo's light read apart: the land (the meter without the sky's cells) and the
     /// sky (the meter on the sky's cells alone), in stops from mid-grey at the decode's
     /// exposure, as `AutoAdjust.Meter` reads them.
@@ -65,6 +45,9 @@ public enum AutoSky {
         public let land: AutoAdjust.Meter
         /// The sky's cells alone.
         public let skyMeter: AutoAdjust.Meter
+
+        /// How many stops the sky meters over the land.
+        public var gap: Double { skyMeter.mean - land.mean }
     }
 }
 
@@ -83,53 +66,48 @@ extension AutoAdjust.Scene {
 }
 
 extension AutoAdjust.Result {
-    /// Auto solved again from the land meter (`AutoSky`) where `found` is a landscape; nil
-    /// where it isn't, or the sky or land is too small to read.
-    func landMetered(_ masks: EditMasks, found: AutoAdjust.Found, progress: AutoAdjust.Progress? = nil) -> AutoAdjust.Result? {
-        guard let scene, let targets, found.isLandscape, let map = masks.scene?.maps[.sky],
-              let reading = scene.skyReading(map) else { return nil }
-        progress?("Metering the land without the sky")
-        var solved = scene.solve(targets: targets, settings: edit, meter: reading.land)
-        solved.notes.append(String(format: "land metered without the sky (%.0f%%): mean %+.2f, bright end %+.2f stops; exposure %+.2f → %+.2f",
-                                   reading.sky * 100, reading.land.mean, reading.land.brightEnd, values.exposure, solved.values.exposure))
-        return solved
-    }
-
-    /// With the Sky mask's Exposure solved toward the light's target (`AutoSky`), over the
-    /// recipe's; as it is where there's no sky to pull (not a landscape, snow, too little of
-    /// it can come back, or already at or under the target).
-    func withSkyTarget(_ masks: EditMasks, found: AutoAdjust.Found, progress: AutoAdjust.Progress? = nil) -> AutoAdjust.Result {
+    /// With Sky Exposure pulled until nearly all the sky's recoverable white is back (`AutoSky`),
+    /// over the recipe's; as it is where there's no sky to pull (not a landscape, snow, a gap
+    /// under `minGap`, or too little white that can come back).
+    func withSkyPull(_ masks: EditMasks, found: AutoAdjust.Found, progress: AutoAdjust.Progress? = nil) -> AutoAdjust.Result {
         let t = AutoSkyTuning.self
-        guard let scene, found.isLandscape, found.snow <= AutoRegionTuning.skySnowFloor else { return self }
-        progress?("Metering the sky")
+        guard let scene, found.isLandscape, found.snow <= AutoRegionTuning.skySnowFloor, let map = masks.scene?.maps[.sky],
+              let reading = scene.skyReading(map) else { return self }
+        var result = self
+        guard reading.gap >= t.minGap else {
+            result.notes.append(String(format: "sky %.1f stops over the land: left to the recipe", reading.gap))
+            return result
+        }
+        let recipe = edit[.sky].exposure
+        guard recipe > t.skyExposureFloor else { return self }
+        progress?("Bringing the sky's detail back")
         let all = scene.pixels(in: .sky, masks: masks)
         guard !all.isEmpty else { return self }
-        var result = self
-        // What can come back: the sky's pixels not still white at the floor.
+        // Sky Exposure from the recipe's (u = 0) to the floor (u = 1).
+        let set = { (e: inout EditSettings, u: Double) in e[.sky].exposure = recipe + (t.skyExposureFloor - recipe) * u }
         var floor = edit
-        floor[.sky].exposure = t.skyExposureFloor
-        let kept = zip(all, scene.regionLumas(values, edit: floor, masks: masks, at: all)).filter { Double($0.1) < t.stuckLuma }
-        let share = Double(kept.count) / Double(all.count)
-        guard share >= t.minRecoverable else {
-            result.notes.append(String(format: "sky: %.0f%% can't come back; left to the recipe", (1 - share) * 100))
+        set(&floor, 1)
+        let white = Float(t.whiteLuma)
+        let now = scene.regionLumas(values, edit: edit, masks: masks, at: all)
+        let pulled = scene.regionLumas(values, edit: floor, masks: masks, at: all)
+        let recoverable = all.indices.filter { now[$0] >= white && pulled[$0] < white }
+        let stuck = all.indices.filter { pulled[$0] >= white }.count
+        let share = Double(recoverable.count) / Double(all.count)
+        guard share >= t.minRecoverable, recoverable.count >= AutoHighlightTuning.minPixels else {
+            result.notes.append(String(format: "sky %.1f stops over the land, %.0f%% white that can come back (%.0f%% stuck): left to the recipe",
+                                       reading.gap, share * 100, Double(stuck) / Double(all.count) * 100))
             return result
         }
-        guard kept.count >= AutoHighlightTuning.minPixels else {
-            result.notes.append(String(format: "sky: only %d pixels can come back; left to the recipe", kept.count))
-            return result
-        }
-        let target = AutoSky.target(for: scene.classes)
-        let recipe = edit[.sky].exposure
-        guard let solved = strength(target, kept.map(\.0), percentile: t.skyPercentile,
-                                    full: Double(percentile(kept.map(\.1), t.skyPercentile)), edit: edit, masks: masks,
-                                    { e, u in e[.sky].exposure = t.skyExposureFloor * u }) else {
-            result.notes.append(String(format: "sky at or under its target %.0f: recipe's exposure %+.2f kept", target, recipe))
-            return result
-        }
-        result.edit[.sky].exposure = min(t.skyExposureFloor * solved.strength, recipe)
-        result.notes.append(String(format: "sky %.0f at the %.0fth → target %.0f (%.0f%% stuck white, left out): exposure %+.2f (recipe %+.2f)%@",
-                                   solved.start, t.skyPercentile * 100, target, (1 - share) * 100, result.edit[.sky].exposure, recipe,
-                                   solved.strength >= 1 ? ", at the floor" : ""))
+        // Nearly all the recoverable white under white: their (1 − leftWhite) percentile just under it.
+        let p = 1 - t.leftWhite
+        guard let solved = strength(t.whiteLuma - 1, recoverable.map { all[$0] }, percentile: p,
+                                    start: Double(percentile(recoverable.map { now[$0] }, p)),
+                                    full: Double(percentile(recoverable.map { pulled[$0] }, p)),
+                                    edit: edit, masks: masks, set) else { return result }
+        set(&result.edit, solved.strength)
+        result.notes.append(String(format: "sky %.1f stops over the land, %.0f%% white that can come back (%.0f%% stuck): exposure %+.2f (recipe %+.2f)%@",
+                                   reading.gap, share * 100, Double(stuck) / Double(all.count) * 100,
+                                   result.edit[.sky].exposure, recipe, solved.strength >= 1 ? ", at the floor" : ""))
         return result
     }
 }
