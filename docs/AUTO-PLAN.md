@@ -820,6 +820,10 @@ Each ends with a gate, as in the film plan.
     sliders each region shows (`testDetailOnlyThroughShownSliders`). `RegionTests` no longer
     judges detail against the owner's earlier edits (the recipe is theirs now): 38.4 per photo,
     setting nothing 90.0, on the values it still judges.
+  - **Fewer region masks (Dec 9, owner).** Ground, water, animals and walls dropped from the
+    detail recipe: still found, but Auto adds no mask for them. Greenery's Texture went too; it
+    only takes back the whole frame's Sharpening (twigs stay unsharpened), so a portrait or a
+    photo with a person as Subject, with no whole-frame Sharpening, gets no greenery mask.
   - **Land sharpened (Dec 9).** The owner's own landscapes (9 of the 50 exported Neutral edits)
     sharpen everything but the sky with an inverted Sky layer: Sharpening +6 to +14 (median
     +8), Texture +5 to +11 (median +9), the whole frame left at 0; a few mountains more (net

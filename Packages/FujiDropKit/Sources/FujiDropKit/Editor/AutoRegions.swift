@@ -77,7 +77,7 @@ public enum AutoRegionTuning {
     /// frame (a portrait none: its subject and background have their own). Sharpening +8 (Dec 9):
     /// the owner's own landscapes sharpened everything but the sky (an inverted Sky layer) +6 to
     /// +14, median +8, Texture median +9. None when the Subject is a person (`Found.subjectIsPerson`);
-    /// the sky and greenery keep theirs (`netSharpening`).
+    /// the sky keeps its own, greenery none (`netSharpening`).
     public static let landscapeDetail = EditSettings.MaskAdjustments(clarity: 0.02, texture: 0.08, sharpening: 0.08)
     /// `landscapeDetail` for what was found: no Sharpening when the Subject is a person.
     public static func landscapeDetail(for found: AutoAdjust.Found) -> EditSettings.MaskAdjustments {
@@ -92,22 +92,19 @@ public enum AutoRegionTuning {
     public static let personSubjectShare = 0.25
     /// Every photo, in each region found (offsets on the whole frame's: `EditRenderer` adds them;
     /// only sliders the region shows, `MaskRegion.sliders`).
-    /// Sky, mountains and greenery the owner's; the rest mild guesses: crisper where there's
-    /// surface to show (ground, buildings, fur), softer on plain walls. Dec 2 review: the sky's
-    /// Texture −25 (−5 left it +3 under a landscape's +8, crisping its grain; −25 for negative
-    /// Texture's colour smoothing, the sky's mottling being mostly colour), and no Sharpening
-    /// on greenery (on Apple's RAW sharpening, twigs went crunchy).
+    /// Sky and mountains the owner's; the rest mild guesses: crisper where there's surface to
+    /// show (buildings). Dec 2 review: the sky's Texture −25 (−5 left it +3 under a landscape's
+    /// +8, crisping its grain; −25 for negative Texture's colour smoothing, the sky's mottling
+    /// being mostly colour). Ground, water, animals and walls get nothing (owner, Dec 9): still
+    /// found, but Auto adds no mask for them. Greenery only takes back the whole frame's
+    /// Sharpening (on Apple's RAW sharpening, twigs went crunchy): no mask without it.
     public static let regionDetail: [(MaskRegion, EditSettings.MaskAdjustments)] = [
         (.sky, .init(clarity: 0.03, texture: -0.25, sharpening: -0.05)),
         (.mountains, .init(clarity: 0.02, sharpening: 0.05)),
-        (.greenery, .init(texture: 0.03)),
+        (.greenery, .init()),
         (.flowers, .init(texture: 0.03, sharpening: 0.03)),
-        (.water, .init(sharpening: 0.03)),
         (.buildings, .init(clarity: 0.03, texture: 0.03, sharpening: 0.05)),
-        (.walls, .init(texture: -0.03)),
-        (.ground, .init(clarity: 0.02, texture: 0.03, sharpening: 0.03)),
         (.vehicles, .init(clarity: 0.02, sharpening: 0.05)),
-        (.animals, .init(clarity: 0.02, texture: 0.05, sharpening: 0.05)),
     ]
 }
 

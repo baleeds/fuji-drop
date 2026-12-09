@@ -21,18 +21,17 @@ final class RegionRecipeTests: XCTestCase {
     }
 
     /// Not a portrait: Texture +8, Clarity +2 and Sharpening +8 on the whole frame, each region's
-    /// detail on top; the sky's and greenery's Sharpening stays what it is in a portrait.
+    /// detail on top; the sky's and greenery's Sharpening stays what it is in a portrait. Walls
+    /// and ground get no mask, greenery only its Sharpening taken back (owner, Dec 9).
     func testLandscapeDetail() {
         let (s, notes) = AutoAdjust.regions(.init(sky: 0.4, regions: [.greenery, .walls, .windows, .ground]), on: EditSettings())
         XCTAssertEqual([s.texture, s.clarity, s.sharpening], [0.08, 0.02, 0.08])
-        XCTAssertEqual(s[.greenery].texture, 0.03)
-        XCTAssertEqual(s.sharpening + s[.greenery].sharpening, 0, accuracy: 1e-12, "greenery unsharpened")
+        for region in [MaskRegion.walls, .ground] { XCTAssertTrue(s[region].isIdentity, "\(region) not added") }
+        XCTAssertEqual(s[.greenery], .init(sharpening: -0.08), "greenery: the whole frame's Sharpening taken back, nothing else")
         XCTAssertEqual(s.sharpening + s[.sky].sharpening, -0.05, accuracy: 1e-12, "the sky as in a portrait")
-        XCTAssertEqual(s[.ground].sharpening, 0.03, "an offset on the whole frame's")
         let again = AutoAdjust.regions(.init(sky: 0.4, regions: [.greenery]), on: s).settings
         XCTAssertEqual(again.sharpening + again[.greenery].sharpening, 0, accuracy: 1e-12, "Auto again: still unsharpened")
         XCTAssertEqual(again.sharpening + again[.sky].sharpening, -0.05, accuracy: 1e-12)
-        XCTAssertEqual(s[.walls].texture, -0.03)
         XCTAssertTrue(s[.windows].isIdentity, "no detail sliders")
         XCTAssertEqual(s[.sky].texture, -0.25)
         XCTAssertEqual(s[.sky].contrast, AutoRegionTuning.skyContrast, "and the rest of the sky's recipe")
@@ -42,10 +41,11 @@ final class RegionRecipeTests: XCTestCase {
         let kept = AutoAdjust.regions(.init(sky: 0.4), on: own).settings
         XCTAssertEqual([kept.texture, kept.sharpening], [-0.2, 0], "the edit's own kept")
         XCTAssertEqual(kept[.sky].sharpening, -0.05, "the edit's own Sharpening not taken off")
-        var people = AutoAdjust.Found(subject: true, sky: 0.4)
+        var people = AutoAdjust.Found(subject: true, sky: 0.4, regions: [.greenery])
         people.personSubject = 0.6
         let person = AutoAdjust.regions(people, on: EditSettings()).settings
         XCTAssertEqual([person.texture, person.sharpening], [0.08, 0], "no Sharpening when the Subject is a person")
+        XCTAssertTrue(person[.greenery].isIdentity, "nothing to take back: no greenery mask")
         people.personSubject = 0.1
         XCTAssertEqual(AutoAdjust.regions(people, on: EditSettings()).settings.sharpening, 0.08, "a person beside the Subject")
     }
