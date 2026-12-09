@@ -194,7 +194,7 @@ final class MacEditorModel: ObservableObject {
             guard tool != oldValue else { return }
             if tool == .masks { findMasks() }
             if tool == .stock { scheduleThumbnails() }
-            if tool != .masks, showMask { showMask = false }
+            if tool != .masks { selectionOpen = false; showMask = false }
             if tool != .color { pickingNeutral = false }
             pickedChanged()
         }
@@ -283,8 +283,19 @@ final class MacEditorModel: ObservableObject {
     @Published var selectedSelection: UUID? {
         didSet { if selectedSelection != oldValue { pickedChanged() } }
     }
+    /// The selected mask shown over the picture (the Selection strip's eye).
     @Published var showMask = false {
         didSet { if showMask != oldValue { overlayChanged() } }
+    }
+    /// The Selection strip under the list of masks is open (docs/MASKS-PLAN.md, Masks panel):
+    /// its parts and their edges show, and the mask with them. Brush painting and selecting an
+    /// object happen only while it's open; closing it ends selecting.
+    @Published var selectionOpen = false {
+        didSet {
+            guard selectionOpen != oldValue else { return }
+            showMask = selectionOpen
+            pickedChanged()
+        }
     }
     @Published var mixerColor = MixerColor.red
 
@@ -465,6 +476,7 @@ final class MacEditorModel: ObservableObject {
         selecting = false
         matting = false
         selectingObject = nil
+        selectionOpen = false
         unmattable = []
     }
 
@@ -1008,29 +1020,32 @@ final class MacEditorModel: ObservableObject {
     var addableRegions: [MaskRegion] { masks.masks?.addableRegions ?? [] }
 
     /// The Masks list's +: a new layer on the region's mask (People: the one there is), selected;
-    /// a gradient's with its handles out, a brush's ready to paint (its mask shown), an object
-    /// being selected (`adding`).
+    /// a found one with the Selection strip closed (adjusting is next), a drawn one with it open
+    /// (making it is): a gradient's handles out, a brush ready to paint, an object being
+    /// selected (`adding`).
     func addMask(_ region: MaskRegion) {
+        // From the list: a new object's Done and Cancel close the strip again.
+        selectionOpen = false
         adding(region) {
             selectedMask = settings.addMaskItem(region)
             selectedSelection = selectedMask
+            selectionOpen = region.isDrawn
         }
     }
 
-    /// Adds a mask or selection of `region` (`add`): a brush's mask shown; an object's being
-    /// selected from the edit as it was before (Cancel goes back to it).
+    /// Adds a mask or selection of `region` (`add`): an object's being selected from the edit as
+    /// it was before, and the Selection strip as it was (Done and Cancel go back to it).
     private func adding(_ region: MaskRegion, _ add: () -> Void) {
-        let start = checkpoint()
+        let start = checkpoint(), wasOpen = selectionOpen
         add()
-        if region == .brush { showMask = true }
-        if region == .selected { beginSelecting(from: start) }
+        if region == .selected { beginSelecting(from: start, stripWasOpen: wasOpen) }
     }
 
     /// The selection drawn on over the picture (docs/MASKS-PLAN.md M5 steps 2, 3): the picked
-    /// selection of the selected mask, in the Masks tool; not while cropping, comparing or showing
-    /// the original.
+    /// selection of the selected mask, in the Masks tool, while its Selection strip is open; not
+    /// while cropping, comparing or showing the original.
     private var drawnTarget: (layer: UUID, selection: MaskSelection)? {
-        guard !cropping, !comparing, !showingOriginal else { return nil }
+        guard selectionOpen, !cropping, !comparing, !showingOriginal else { return nil }
         return picked
     }
 
@@ -1045,7 +1060,9 @@ final class MacEditorModel: ObservableObject {
     /// picked, not being selected, that wasn't matted (left before it was) is matted.
     private func pickedChanged() {
         let picked = self.picked
-        if let s = selectingObject, picked?.layer != s.layer || picked?.selection.id != s.selection { finishSelecting() }
+        if let s = selectingObject, !selectionOpen || picked?.layer != s.layer || picked?.selection.id != s.selection {
+            finishSelecting()
+        }
         if selectingObject == nil, let p = picked, let selected = p.selection.selected, selected.needsMatting,
            let file = selected.file, !unmattable.contains(file) {
             matte(p.layer, p.selection.id)
@@ -1080,6 +1097,19 @@ final class MacEditorModel: ObservableObject {
     @Published var brushErases = false
     static let brushSizes: ClosedRange<Double> = 0.003...0.25
     static let brushSizeDefault = 0.04, brushFeatherDefault = 0.6
+
+    /// [ and ] while a brush is ready to paint: its size a step smaller or larger (by a quarter,
+    /// so small brushes step finely); with ⇧ ({ and }), its Feather by 0.1. False when no brush is.
+    func stepBrush(larger: Bool, feather: Bool) -> Bool {
+        guard brushTarget != nil else { return false }
+        if feather {
+            brushFeather = min(max(brushFeather + (larger ? 0.1 : -0.1), 0), 1)
+        } else {
+            let size = larger ? brushSize * 1.25 : brushSize / 1.25
+            brushSize = min(max(size, Self.brushSizes.lowerBound), Self.brushSizes.upperBound)
+        }
+        return true
+    }
 
     /// The stroke being painted: its canvas and where it goes.
     private var stroke: (canvas: BrushCanvas, key: String, layer: UUID, selection: UUID, control: UUID)?
@@ -1174,6 +1204,9 @@ final class MacEditorModel: ObservableObject {
         let layer: UUID
         let selection: UUID
         let start: Checkpoint
+        /// Whether the Selection strip was open before: Done and Cancel put it back (a new object's
+        /// mask from the list closes it: adjusting is next).
+        let stripWasOpen: Bool
         let id = UUID()
     }
     @Published private var selectingObject: Selecting? {
@@ -1207,20 +1240,28 @@ final class MacEditorModel: ObservableObject {
 
     /// Starts selecting the smart selection picked, from the edit as it was at `start`: before
     /// it was added, when it's new.
-    private func beginSelecting(from start: Checkpoint) {
+    private func beginSelecting(from start: Checkpoint, stripWasOpen: Bool) {
         guard canSmartSelect, let p = picked, p.selection.selected != nil else { return }
-        showMask = true
-        selectingObject = Selecting(layer: p.layer, selection: p.selection.id, start: start)
+        selectionOpen = true
+        selectingObject = Selecting(layer: p.layer, selection: p.selection.id, start: start, stripWasOpen: stripWasOpen)
     }
 
     /// The picked smart selection selected again over the picture.
-    func selectAgain() { beginSelecting(from: checkpoint()) }
+    func selectAgain() { beginSelecting(from: checkpoint(), stripWasOpen: selectionOpen) }
 
     /// Done selecting: its edge refined now (`MaskSelected.matted`).
     func finishSelecting() {
         guard let s = selectingObject else { return }
         selectingObject = nil
         matte(s.layer, s.selection)
+    }
+
+    /// Done over the picture (its bar, ↵): selecting finished, the Selection strip as it was
+    /// before.
+    func doneSelecting() {
+        guard let s = selectingObject else { return }
+        finishSelecting()
+        selectionOpen = s.stripWasOpen
     }
 
     /// Selecting given up: the edit as it was before it began, the steps since gone (a new
@@ -1230,6 +1271,7 @@ final class MacEditorModel: ObservableObject {
         selectingObject = nil
         rollBack(to: s.start)
         if selectedItem == nil { selectedMask = nil }
+        selectionOpen = s.stripWasOpen
     }
 
     /// A click on the picture at `point` (normalized in the decoded picture): the first selects

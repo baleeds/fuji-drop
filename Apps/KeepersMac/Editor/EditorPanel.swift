@@ -668,11 +668,12 @@ private struct DetailControls: View {
     }
 }
 
-/// Masks (docs/MASKS-PLAN.md M3): the edit's mask layers as a list, in the Masks tool's fixed
-/// order (`MaskRegion.toolOrder`; People is the person, their skin and Face Enhance as one), each with what it
-/// covers and Invert; + adds a mask found in the photo, and a right-click renames, duplicates,
-/// regenerates or deletes one. Under it, what the selected one covers with Show Mask, its
-/// selections and edge, then its sliders in groups, and for People, Face.
+/// Masks (docs/MASKS-PLAN.md M3, and its Masks panel): the edit's mask layers as a list, in the
+/// Masks tool's fixed order (`MaskRegion.toolOrder`; People is the person, their skin and Face
+/// Enhance as one), each with what it covers; + adds a mask found in the photo, an object or a
+/// drawn one, and a right-click renames, inverts, duplicates, regenerates or deletes one. Under
+/// it, the selected one's Selection strip (what it's made of), then its sliders in groups, and
+/// for People, Face.
 private struct MaskControls: View {
     @ObservedObject var model: MacEditorModel
     @State private var renaming: UUID?
@@ -682,15 +683,15 @@ private struct MaskControls: View {
     var body: some View {
         let items = model.settings.maskItems
         let selected = model.selectedItem
-        HStack {
+        HStack(spacing: 6) {
             Text("Masks").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            if model.masks.isFinding || model.regeneratingMasks {
+                ProgressView().controlSize(.mini)
+                Text("Finding masks…").font(.caption).foregroundStyle(.secondary)
+            }
             Spacer()
             Menu {
-                Section("Found in This Photo") { RegionButtons(regions: model.addableRegions, action: model.addMask) }
-                if model.canSmartSelect {
-                    Section { Button("Select Object…", systemImage: MaskRegion.selected.systemImage) { model.addMask(.selected) } }
-                }
-                Section("Draw") { RegionButtons(regions: MaskRegion.drawn, action: model.addMask) }
+                AddRegionItems(model: model, action: model.addMask)
             } label: {
                 Image(systemName: "plus")
             }
@@ -701,8 +702,10 @@ private struct MaskControls: View {
             .help("Add a mask found in this photo, select an object in it, or draw one: a gradient or a brush")
         }
         if items.isEmpty {
-            Text(model.masks.isFinding ? "Finding masks…" : model.addableRegions.isEmpty ? "No masks found in this photo: + draws one"
-                 : "Add a mask with +").font(.caption).foregroundStyle(.secondary)
+            if !model.masks.isFinding {
+                Text(model.addableRegions.isEmpty ? "No masks found in this photo: + draws one" : "Add a mask with +")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         } else {
             List(selection: Binding(get: { selected?.id }, set: { id in if let id { model.selectedMask = id } })) {
                 ForEach(items) { item in row(item).tag(item.id) }
@@ -711,73 +714,13 @@ private struct MaskControls: View {
             .frame(height: CGFloat(items.count) * 26 + 6)
             .disabled(model.readOnly)
         }
-        HStack(spacing: 8) {
-            if model.masks.isFinding || model.regeneratingMasks { ProgressView().controlSize(.mini) }
-            Text(status).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-            Spacer(minLength: 4)
-            if let selected, model.isAvailable(selected) {
-                Button(model.showMask ? "Hide Mask" : "Show Mask", systemImage: model.showMask ? "eye.slash" : "eye") {
-                    model.showMask.toggle()
-                }
-                .buttonStyle(.borderless)
-                .font(.caption)
-            }
+        if let note = note(selected) {
+            Text(note).font(.caption).foregroundStyle(.secondary).lineLimit(2)
         }
-        .padding(.horizontal, 10).padding(.vertical, 8)
-        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
         if let selected {
             Group {
-                // The area first (People: the person's): its selections, then the edge of the one
-                // picked among them; then what it does to that area.
-                if !selected.isPeople { MaskSelections(model: model, item: selected) }
-                let edge = model.edgeSelection(of: selected)
-                switch edge.source {
-                case .gradient(.radial(let ellipse)):
-                    // A radial gradient's own softness; a linear one's is its handles' spacing.
-                    SectionHeader(selected.main.isCombined ? "Gradient · \(edge.title)" : "Gradient")
-                    EditSlider("Feather", value: Binding(
-                        get: { ellipse.feather },
-                        set: { v in
-                            var e = ellipse
-                            e.feather = v
-                            model.setGradient(.radial(e), layer: selected.id, selection: edge.id)
-                        }), range: 0...1, model: model)
-                case .gradient(.linear):
-                    EmptyView()
-                case .brush:
-                    SectionHeader(selected.main.isCombined ? "Brush · \(edge.title)" : "Brush")
-                    Picker("Brush", selection: $model.brushErases) {
-                        Text("Paint").tag(false)
-                        Text("Erase").tag(true)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    EditSlider("Size", value: $model.brushSize, range: MacEditorModel.brushSizes, defaultValue: MacEditorModel.brushSizeDefault, model: model) {
-                        String(format: "%.1f%%", $0 * 100)
-                    }
-                    EditSlider("Feather", value: $model.brushFeather, range: 0...1, defaultValue: MacEditorModel.brushFeatherDefault, model: model)
-                    Text("Drag over the picture to paint; hold ⌥ to do the opposite.")
-                        .font(.caption).foregroundStyle(.secondary)
-                case .selected:
-                    SectionHeader(selected.main.isCombined ? "Edge · \(edge.title)" : "Edge")
-                    EditSlider("Choke", value: $model.settings[steps: selected.id, selection: edge.id].choke, model: model)
-                    EditSlider("Feather", value: $model.settings[steps: selected.id, selection: edge.id].feather, range: 0...1, model: model)
-                    if model.isSelectingObject {
-                        Text("Selecting on the picture: Done or Return when it's right.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    } else if model.canSmartSelect {
-                        Button("Select Again") { model.selectAgain() }
-                            .controlSize(.small)
-                            .disabled(model.matting)
-                            .help("Click or paint on the picture to change what's selected")
-                    } else {
-                        Text("Selecting needs macOS 27.").font(.caption).foregroundStyle(.secondary)
-                    }
-                case .auto:
-                    SectionHeader(selected.main.isCombined ? "Edge · \(edge.title)" : "Edge")
-                    EditSlider("Choke", value: $model.settings[steps: selected.id, selection: edge.id].choke, model: model)
-                    EditSlider("Feather", value: $model.settings[steps: selected.id, selection: edge.id].feather, range: 0...1, model: model)
-                }
+                SelectionStrip(model: model, item: selected)
+                    .padding(.top, 6)
                 ForEach(selected.layers) { layer in MaskSliders(model: model, layer: layer) }
                 if selected.isPeople, model.hasFaces || model.settings.usesFaces {
                     SectionHeader("Face")
@@ -807,15 +750,6 @@ private struct MaskControls: View {
             }
             Spacer(minLength: 4)
             Text(coverage(item)).font(.caption).monospacedDigit().foregroundStyle(.secondary)
-            Button { model.invertMask(item) } label: {
-                Image(systemName: "circle.lefthalf.filled")
-                    .foregroundStyle(item.main.inverted ? Color.accentColor : .secondary)
-            }
-            .buttonStyle(.borderless)
-            .help(item.main.inverted ? "Inverted: click to adjust inside the mask" : "Invert: adjust everything outside the mask")
-            // People's person and skin go together: no Invert (kept in place so the rows line up).
-            .opacity(item.isPeople ? 0 : 1)
-            .disabled(item.isPeople)
         }
         .contextMenu {
             Button("Rename…") {
@@ -848,91 +782,225 @@ private struct MaskControls: View {
         ("Smooth Skin", \.faceSkin), ("Eyes", \.faceEyes), ("Teeth", \.faceTeeth), ("Lips", \.faceLips), ("Hair", \.faceHair),
     ]
 
-    private var status: String {
+    /// Said under the list only when there's something wrong: the masks weren't found, or the
+    /// selected one can't be adjusted (not in this photo, or the scene model failed).
+    private func note(_ item: MaskItem?) -> String? {
         switch model.masks {
-        case .unknown, .finding: return "Finding masks…"
         case .failed: return "Couldn't find masks"
         case .found(let masks):
-            guard let item = model.selectedItem else { return "" }
-            return masks.summary(of: item, named: true)
+            guard let item, !model.isAvailable(item) else { return nil }
+            return masks.summary(of: item)
+        default: return nil
         }
     }
 }
 
-/// A mask's selections (docs/MASKS-PLAN.md M5): its own first, then each one added or
-/// subtracted, in order. + adds or subtracts another of the masks found in this photo; a row's
-/// buttons invert or remove it, and clicking it puts its edge under the Edge sliders.
-private struct MaskSelections: View {
+/// The selected mask's Selection strip (docs/MASKS-PLAN.md, Masks panel): closed, one line
+/// summing up what it's made of ("Sky − Person", a dot when a part's edge is changed), the eye
+/// that shows it on the picture, and Edit. Open (`MacEditorModel.selectionOpen`, the mask shown
+/// meanwhile): its parts, its own first then each one added or subtracted, the picked one with
+/// its controls under it (its edge, a brush's or gradient's), then Add and Subtract. People shows
+/// the person's edge only.
+private struct SelectionStrip: View {
     @ObservedObject var model: MacEditorModel
     let item: MaskItem
 
     var body: some View {
-        let selections = item.main.selections
-        let edge = model.edgeSelection(of: item)
-        HStack {
-            SectionHeader("Selections")
-            Menu {
-                ForEach([MaskSelection.Mode.add, .subtract], id: \.self) { mode in
-                    Section(mode.title) {
-                        RegionButtons(regions: model.addableRegions + MaskRegion.drawn) { model.addSelection($0, mode: mode, to: item) }
-                        if model.canSmartSelect {
-                            Button("Select Object…", systemImage: MaskRegion.selected.systemImage) { model.addSelection(.selected, mode: mode, to: item) }
+        VStack(alignment: .leading, spacing: 4) {
+            header
+            if model.selectionOpen { parts }
+        }
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+        .overlay {
+            if model.selectionOpen { RoundedRectangle(cornerRadius: 8).strokeBorder(Color.white.opacity(0.12)) }
+        }
+    }
+
+    /// Closed: what it's made of, the eye, Edit; open: Selection, the eye, Done. Clicking it
+    /// opens or closes it.
+    private var header: some View {
+        let open = model.selectionOpen
+        return HStack(spacing: 6) {
+            Image(systemName: open ? "chevron.down" : "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+            if open {
+                Text("Selection").fontWeight(.semibold)
+            } else {
+                Text(summary).lineLimit(1).truncationMode(.middle)
+                if item.main.selections.contains(where: Self.edgeChanged) { Self.edgeDot }
+            }
+            Spacer(minLength: 4)
+            eye
+            Text(open ? "Done" : "Edit").foregroundStyle(Color.accentColor)
+        }
+        .font(.callout)
+        .contentShape(Rectangle())
+        .onTapGesture { model.selectionOpen.toggle() }
+        .help(open ? "Close the selection" : "What this mask is made of: click to change it")
+    }
+
+    /// The open strip's parts (People: the person's edge), then Add and Subtract.
+    @ViewBuilder private var parts: some View {
+        Group {
+            if item.isPeople {
+                controls(item.main.selections[0])
+            } else {
+                let selections = item.main.selections
+                let picked = model.edgeSelection(of: item)
+                ForEach(Array(selections.enumerated()), id: \.element.id) { i, selection in
+                    part(selection, first: i == 0, picked: selection.id == picked.id, combined: selections.count > 1)
+                }
+                HStack(spacing: 6) {
+                    ForEach([MaskSelection.Mode.add, .subtract], id: \.self) { mode in
+                        Menu {
+                            AddRegionItems(model: model) { model.addSelection($0, mode: mode, to: item) }
+                        } label: {
+                            Label(mode.title, systemImage: mode == .add ? "plus" : "minus")
                         }
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .controlSize(.small)
+                        .help(mode == .add ? "Add to this mask another mask found in this photo, an object, a gradient or a brush"
+                              : "Take out of this mask another mask found in this photo, an object, a gradient or a brush")
                     }
                 }
-            } label: {
-                Image(systemName: "plus")
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .padding(.top, 14)
-            .disabled(model.readOnly)
-            .help("Add to this mask, or subtract from it, another mask found in this photo, an object, a gradient or a brush")
-        }
-        VStack(spacing: 2) {
-            ForEach(Array(selections.enumerated()), id: \.element.id) { i, selection in
-                row(selection, first: i == 0, picked: selection.id == edge.id && selections.count > 1)
+                .padding(.top, 4)
             }
         }
         .disabled(model.readOnly)
     }
 
-    private func row(_ selection: MaskSelection, first: Bool, picked: Bool) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: first ? "circle" : selection.mode.systemImage)
-                .frame(width: 16).foregroundStyle(.secondary)
-                .help(first ? "The mask's own" : selection.mode.help)
-            Image(systemName: selection.region.systemImage).frame(width: 18).foregroundStyle(.secondary)
-            Text(selection.title).lineLimit(1)
-            Spacer(minLength: 4)
-            Button { model.invertSelection(selection, in: item) } label: {
-                Image(systemName: "circle.lefthalf.filled").foregroundStyle(selection.inverted ? Color.accentColor : .secondary)
-            }
-            .buttonStyle(.borderless)
-            .help(selection.inverted ? "Inverted: click to use the area itself" : "Invert: use everything outside it")
-            Button { model.removeSelection(selection, from: item) } label: {
-                Image(systemName: "xmark").foregroundStyle(.secondary)
-            }
-            .buttonStyle(.borderless)
-            .opacity(first ? 0 : 1)
-            .disabled(first)
-            .help("Remove from this mask")
+    /// The eye: the mask shown on the picture or not.
+    private var eye: some View {
+        Button { model.showMask.toggle() } label: {
+            Image(systemName: model.showMask ? "eye.fill" : "eye")
+                .foregroundStyle(model.showMask ? Color.accentColor : .secondary)
         }
-        .padding(.horizontal, 6).padding(.vertical, 3)
-        .background(picked ? Color.accentColor.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 5))
-        .contentShape(Rectangle())
-        .onTapGesture { model.selectedSelection = selection.id }
-        .contextMenu {
-            if !first {
-                ForEach([MaskSelection.Mode.add, .subtract], id: \.self) { mode in
-                    Button(mode.title) { model.setSelectionMode(mode, of: selection, in: item) }.disabled(selection.mode == mode)
+        .buttonStyle(.borderless)
+        .help(model.showMask ? "Hide the mask on the picture" : "Show the mask on the picture")
+    }
+
+    /// A part's line (+ / −, its icon and title, the edge dot, Invert, ✕ but for the first), and
+    /// when it's picked (or the only one), its controls under it. Clicking the line picks it.
+    @ViewBuilder private func part(_ selection: MaskSelection, first: Bool, picked: Bool, combined: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Image(systemName: first ? "circle" : selection.mode.systemImage)
+                    .frame(width: 16).foregroundStyle(.secondary)
+                    .help(first ? "The mask's own" : selection.mode.help)
+                Image(systemName: selection.region.systemImage).frame(width: 18).foregroundStyle(.secondary)
+                Text(selection.title).lineLimit(1).fontWeight(picked && combined ? .semibold : .regular)
+                if Self.edgeChanged(selection) { Self.edgeDot }
+                Spacer(minLength: 4)
+                Button { model.invertSelection(selection, in: item) } label: {
+                    Image(systemName: "circle.lefthalf.filled").foregroundStyle(selection.inverted ? Color.accentColor : .secondary)
                 }
-                Divider()
+                .buttonStyle(.borderless)
+                .help(selection.inverted ? "Inverted: click to use the area itself" : "Invert: use everything outside it")
+                Button { model.removeSelection(selection, from: item) } label: {
+                    Image(systemName: "xmark").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .opacity(first ? 0 : 1)
+                .disabled(first)
+                .help("Remove from this mask")
             }
-            Button(selection.inverted ? "Don't Invert" : "Invert") { model.invertSelection(selection, in: item) }
-            if !first { Button("Remove") { model.removeSelection(selection, from: item) } }
+            .contentShape(Rectangle())
+            .onTapGesture { model.selectedSelection = selection.id }
+            .contextMenu {
+                if !first {
+                    ForEach([MaskSelection.Mode.add, .subtract], id: \.self) { mode in
+                        Button(mode.title) { model.setSelectionMode(mode, of: selection, in: item) }.disabled(selection.mode == mode)
+                    }
+                    Divider()
+                }
+                Button(selection.inverted ? "Don't Invert" : "Invert") { model.invertSelection(selection, in: item) }
+                if !first { Button("Remove") { model.removeSelection(selection, from: item) } }
+            }
+            if picked { controls(selection).padding(.leading, combined ? 22 : 0) }
         }
+        .padding(.horizontal, 4).padding(.vertical, 3)
+        .background(picked && combined ? Color.white.opacity(0.06) : .clear, in: RoundedRectangle(cornerRadius: 6))
+    }
+
+    /// A part's own controls: its edge (Choke, Feather; an object's Select Again), a brush's,
+    /// a radial gradient's Feather, a linear one's hint.
+    @ViewBuilder private func controls(_ selection: MaskSelection) -> some View {
+        switch selection.source {
+        case .gradient(.radial(let ellipse)):
+            // A radial gradient's own softness; a linear one's is its handles' spacing.
+            EditSlider("Feather", value: Binding(
+                get: { ellipse.feather },
+                set: { v in
+                    var e = ellipse
+                    e.feather = v
+                    model.setGradient(.radial(e), layer: item.id, selection: selection.id)
+                }), range: 0...1, model: model)
+        case .gradient(.linear):
+            Text("Drag its handles on the picture; the farther apart, the softer.")
+                .font(.caption).foregroundStyle(.secondary)
+        case .brush:
+            Picker("Brush", selection: $model.brushErases) {
+                Text("Paint").tag(false)
+                Text("Erase").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            EditSlider("Size", value: $model.brushSize, range: MacEditorModel.brushSizes, defaultValue: MacEditorModel.brushSizeDefault, model: model) {
+                String(format: "%.1f%%", $0 * 100)
+            }
+            EditSlider("Feather", value: $model.brushFeather, range: 0...1, defaultValue: MacEditorModel.brushFeatherDefault, model: model)
+            Text("Drag over the picture to paint; hold ⌥ to do the opposite. [ and ] change the size, ⇧[ and ⇧] the feather.")
+                .font(.caption).foregroundStyle(.secondary)
+        case .selected:
+            edge(selection)
+            if model.isSelectingObject {
+                Text("Selecting on the picture: Done or Return when it's right.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if model.canSmartSelect {
+                Button("Select Again") { model.selectAgain() }
+                    .controlSize(.small)
+                    .disabled(model.matting)
+                    .help("Click or paint on the picture to change what's selected")
+            } else {
+                Text("Selecting needs macOS 27.").font(.caption).foregroundStyle(.secondary)
+            }
+        case .auto:
+            edge(selection)
+        }
+    }
+
+    @ViewBuilder private func edge(_ selection: MaskSelection) -> some View {
+        EditSlider("Choke", value: $model.settings[steps: item.id, selection: selection.id].choke, model: model)
+        EditSlider("Feather", value: $model.settings[steps: item.id, selection: selection.id].feather, range: 0...1, model: model)
+    }
+
+    /// What it's made of, in a line: "Sky − Person"; People: the person's share, skin and faces.
+    private var summary: String {
+        if item.isPeople { return model.masks.masks?.summary(of: item) ?? "Person" }
+        let selections = item.main.selections
+        return selections.enumerated().map { i, s in i == 0 ? s.title : "\(s.mode.sign) \(s.title)" }.joined(separator: " ")
+    }
+
+    /// Whether a part's edge isn't at the defaults (Choke and Feather 0).
+    private static func edgeChanged(_ selection: MaskSelection) -> Bool { !selection.steps.isIdentity }
+    private static var edgeDot: some View {
+        Circle().fill(Color.yellow).frame(width: 5, height: 5).help("Its edge is changed")
+    }
+}
+
+/// What a mask or a mask's part can be made from, for the Masks list's + and the Selection
+/// strip's Add and Subtract: the masks found in this photo, an object, a drawn one.
+private struct AddRegionItems: View {
+    @ObservedObject var model: MacEditorModel
+    let action: (MaskRegion) -> Void
+
+    var body: some View {
+        Section("Found in This Photo") { RegionButtons(regions: model.addableRegions, action: action) }
+        if model.canSmartSelect {
+            Section { Button("Select Object…", systemImage: MaskRegion.selected.systemImage) { action(.selected) } }
+        }
+        Section("Draw") { RegionButtons(regions: MaskRegion.drawn, action: action) }
     }
 }
 
@@ -961,6 +1029,14 @@ private extension MaskSelection.Mode {
         case .add: return "plus.circle"
         case .subtract: return "minus.circle"
         case .intersect: return "circle.circle"
+        }
+    }
+    /// Its sign in a selection's summary ("Sky − Person").
+    var sign: String {
+        switch self {
+        case .add: return "+"
+        case .subtract: return "−"
+        case .intersect: return "∩"
         }
     }
     var help: String {

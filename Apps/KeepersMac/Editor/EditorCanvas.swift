@@ -698,7 +698,7 @@ private struct SelectObjectBar: View {
                     .disabled(isEmpty || model.selecting)
                 Button("Cancel") { model.cancelSelecting() }
                     .help("Put the mask back as it was (Esc)")
-                Button("Done") { model.finishSelecting() }
+                Button("Done") { model.doneSelecting() }
                     .buttonStyle(.borderedProminent)
                     .disabled(model.selecting)
                     .help("Keep this selection and refine its edge (Return)")

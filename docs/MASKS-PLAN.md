@@ -239,9 +239,12 @@ edit-version bump: 16 → 17 or later, whatever's current when this lands.
     Background, Sky, Windows, Mountains, Water, Greenery, Ground, then the rest; a duplicate
     after its original. Render order is as the layers were made and isn't shown; the Mac's drag
     to reorder is gone. (Dec 6 to 7 the items were in render order, which put People last.)
+  - **Order again (owner, Dec 9):** items in render order, which is the order they were added;
+    layers made through `settings[region]` (Auto, `addLayer`) go in at their place in the order
+    above, so Auto's masks list in it. + (People too) adds after the rest. Edits saved before
+    keep their layers' order; + offers its regions in the order above as before.
   - Reset clears the selected item's adjustments and keeps the layer. Show Mask tints the
-    selected item through the resolver. New layers from + render on top (after the rest);
-    layers made through `settings[region]` (Auto) render in the old region order.
+    selected item through the resolver. New layers from + render on top (after the rest).
 - **Tests:** `MaskLayerTests`: migration and re-decoding, saving as 17 only with layers, a
   newer app's layer skipped, regions adding and removing layers, titles, items grouping and
   moving People, an inverted layer acting outside its mask (equal to the old Background), two
@@ -1016,6 +1019,86 @@ should work too.
   0.47), 0.21 %, had nothing sure at the least band and was kept as selected (0.10 s, no model).
   DSCF0003's person 44.44 → 44.50 %, as before. The kit's 622 tests pass (the matting probe
   folded into `MaskSelectedTests.testMattesOnAPhoto`, which takes FUJIDROP_TAPS).
+
+### Masks panel: Selection strip (plan, owner, Dec 9)
+
+The owner found the Mac's Masks panel confusing. From the mocks in
+`docs/mockups/masks-options.html` they first chose option 3 (an Adjust / Selection switch under
+the list of masks), then **option 3b**: no switch; in its place, under the list of masks, a
+**Selection strip**. Closed, it is one line summing up the picked mask's selection ("Sky −
+Person", a dot when a part's edge is changed) with an eye (show the mask on the picture) and
+Edit. Open, it holds the parts with their edges and Add / Subtract; the mask's sliders stay
+under it either way. The word is **Selection** (owner). **Mac first**, then the phone (the strip
+under its row of mask chips, in place of the status line). Under "Selection" a mask has one
+selection, made of parts; the code keeps `MaskSelection` for a part.
+
+What today's panel gets wrong, as the mocks list it: two + menus offering nearly the same list
+(a mask, a part); Invert on both the mask's row and its first part; Show Mask apart from what it
+shows; the Edge sliders following whichever part row is highlighted; where and how much in one
+scroll.
+
+Plan (Mac; the owner said yes to 3b, Dec 9; `EditorPanel.MaskControls`, `MaskSelections`,
+`MacEditorModel`):
+
+1. **Model.** `showMask` stays (the eye); a new `selectionOpen` says whether the strip is open.
+   Opening the strip shows the mask; closing it hides the mask again. Leaving the Masks tool or
+   opening another photo closes the strip and hides the mask.
+2. **Open or closed for a new mask.** A found mask starts closed; Select Object, a brush or a
+   gradient start open (they start by making it). Otherwise the strip stays as it was when
+   switching masks. `beginSelecting` (Select Object, Select Again) opens it.
+3. **The list of masks.** One + (found, Select Object…, draw), the rows with coverage and the
+   adjusted dot; the Invert button leaves the row (Invert stays in its context menu and on the
+   part in the strip). The status box and its Show Mask button go; "Finding masks…" and its
+   spinner show in the list's header line, and the mask's summary (e.g. "scene masks failed")
+   under the list when it has one to say.
+4. **The strip, closed.** One line: ▸, the parts as a sum ("Sky − Person"), a dot when a part's
+   edge isn't at the defaults, the eye, Edit. Clicking it opens it.
+5. **The strip, open.** A header line (▾ Selection, the eye, Done). Each part one line (+ / −
+   mark, icon, title, the edge dot, Invert, ✕ except the first). The picked part
+   (`selectedSelection`, the first by default) opens under its line with its own controls: Choke
+   and Feather (found, object: with Select Again), the brush's Paint/Erase, Size and Feather, a
+   radial gradient's Feather, a linear one's hint. Then **Add** and **Subtract** (menus: found,
+   Select Object…, draw). People shows its person's edge only, no Add or Subtract, as now.
+6. **Under the strip,** always: the mask's sliders (`MaskSliders`) and People's Face.
+7. **Drawing over the picture** follows the strip: brush painting, selecting an object and a
+   gradient's handles only while it's open (owner, Dec 9: handles over a closed strip looked
+   like a bug).
+8. **After Done** on a new object the strip closes (adjusting is next); after Select Again it
+   stays open.
+
+Checked by hand in the app (no UI tests on the Mac): each kind of mask added and adjusted, parts
+added and subtracted, Select Object, brush and gradients, Cancel and undo, switching masks and
+tools. Then the phone.
+
+Built on the Mac (Dec 9), with, from the owner the same day: [ and ] step the brush's size (by a
+quarter), ⇧[ and ⇧] its Feather (by 0.1), only while a brush is ready to paint (not for selecting
+an object); the masks list in the order they were added (see Order again, M3).
+
+#### The phone (plan, owner, Dec 9)
+
+Today the phone has the mask chips, + for masks found in the photo, a status line with Show Mask
+and ⋯, the sliders, the first part's edge only, and Face; no combining or drawing. The list's
+order change is already there (`maskItems`, shared).
+
+**Draw mode (owner):** brushing, selecting an object and **gradients** (owner: consistent) are
+done in a draw mode: the editor's panel, tool row and top bar hide, the photo gets the screen
+with the mask shown on it, and a bar at the bottom holds only the drawing controls. One finger
+draws (paints, selects, drags a gradient's handles); two fingers zoom and pan. Proposed by Claude,
+not yet confirmed: a new brush, object or gradient (+ or Add) goes straight into draw mode; an
+existing one's part in the open strip has a Draw button (an object: Select Again); Done comes back
+with the strip open on that part (a new object's mask: closed, as on the Mac); Cancel on a new
+one removes it. The bar: a brush's Paint/Erase, Size, Feather, the eye, Undo, Done; an object's
+Add/Remove, Start Over, Cancel, Done (the Mac's bar); a gradient's Linear/Radial handles over the
+picture, a radial one's Feather, Done.
+
+Steps, each tried on the owner's phone before the next:
+1. **The Selection strip** with found masks: the status line becomes the strip (summary, edge
+   dot, eye, Edit); open, each part on a line with Invert and ✕, the tapped part's Choke and
+   Feather (a radial gradient's Feather) under it, Add and Subtract (found masks). The ⋯ stays.
+2. **Draw mode with gradients.**
+3. **Brush** in draw mode (`BrushCanvas`, shared); its files kept with the photo as on the Mac.
+4. **Select Object** in draw mode (`SmartSelector` is iOS 27 too); matting timed on the phone
+   against the 30 s ceiling, the selection kept unmatted if it can't be.
 
 ### Smart select spike (Dec 8)
 

@@ -104,7 +104,7 @@ struct KeeperViewer: View {
         .onKeyPress(.return) {
             guard editing else { return .ignored }
             if editor.isSelectingObject {
-                editor.finishSelecting()
+                editor.doneSelecting()
                 return .handled
             }
             guard editor.cropping else { return .ignored }
@@ -126,6 +126,11 @@ struct KeeperViewer: View {
             default: editor.auto()
             }
             return .handled
+        }
+        .onKeyPress(characters: .init(charactersIn: "[]{}"), phases: [.down, .repeat]) { press in
+            guard editing, press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
+            let c = press.characters
+            return editor.stepBrush(larger: c == "]" || c == "}", feather: c == "{" || c == "}") ? .handled : .ignored
         }
         .onKeyPress(.delete, phases: .down) { press in
             guard !editing, press.modifiers == .command else { return .ignored }
