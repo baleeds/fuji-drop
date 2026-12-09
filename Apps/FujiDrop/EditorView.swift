@@ -1289,14 +1289,14 @@ private struct MaskControls: View {
         let selected = model.selectedItem
         ChipRow(scrolls: true) {
             ForEach(items) { item in
-                Button {
-                    model.selectMask(item)
-                } label: {
-                    // A dot on masks that have adjustments.
-                    Label(item.title, systemImage: item.systemImage)
-                        .editedDot(model.settings.isAdjusted(item))
+                if item.id == selected?.id, !model.readOnly {
+                    // The selected mask's chip: a tap opens its actions (the ⋯ says so).
+                    Menu { actions(item) } label: { chip(item, menu: true) }
+                        .chipStyle(selected: true)
+                } else {
+                    Button { model.selectMask(item) } label: { chip(item, menu: false) }
+                        .chipStyle(selected: item.id == selected?.id)
                 }
-                .chipStyle(selected: selected?.id == item.id)
             }
             Menu {
                 AddRegionItems(regions: model.addableRegions, action: model.addMask)
@@ -1305,6 +1305,13 @@ private struct MaskControls: View {
             }
             .chipStyle(selected: false)
             .disabled(model.readOnly)
+        }
+        .alert("Rename Mask", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("Name", text: $newName)
+            Button("Rename") { if let item = renaming { model.renameMask(item, to: newName) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Leave it empty for the mask's own name.")
         }
         // Said only when there's no mask to show, or something's wrong with it; the spinner
         // while masks are found or regenerated.
@@ -1319,24 +1326,11 @@ private struct MaskControls: View {
             .padding(.vertical, 4)
             .fadesWhileSliding()
         }
-        // The selected mask's Selection strip, its ⋯ in it (alone when it can't be adjusted).
+        // The selected mask's Selection strip.
         if let selected {
-            Group {
-                if model.isAvailable(selected) {
-                    SelectionStrip(model: model, item: selected, regions: model.addableRegions) {
-                        if !model.readOnly { menu(selected) }
-                    }
-                } else if !model.readOnly {
-                    HStack { Spacer(); menu(selected) }.fadesWhileSliding()
-                }
-            }
-            .padding(.vertical, 4)
-            .alert("Rename Mask", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-                TextField("Name", text: $newName)
-                Button("Rename") { if let item = renaming { model.renameMask(item, to: newName) } }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("Leave it empty for the mask's own name.")
+            if model.isAvailable(selected) {
+                SelectionStrip(model: model, item: selected, regions: model.addableRegions)
+                    .padding(.vertical, 4)
             }
             Group {
                 ForEach(selected.layers) { layer in
@@ -1355,35 +1349,39 @@ private struct MaskControls: View {
         }
     }
 
-    private func menu(_ item: MaskItem) -> some View {
-        Menu {
-            Button("Rename…", systemImage: "pencil") {
-                newName = item.main.name ?? ""
-                renaming = item
+    /// A mask's chip: its icon and title, a dot when it has adjustments; selected, a ⋯ (its
+    /// actions open from it).
+    private func chip(_ item: MaskItem, menu: Bool) -> some View {
+        HStack(spacing: 4) {
+            Label(item.title, systemImage: item.systemImage)
+                .editedDot(model.settings.isAdjusted(item))
+            if menu {
+                Image(systemName: "ellipsis").font(.caption2.weight(.bold))
             }
-            if !item.isPeople {
-                Button(item.main.inverted ? "Don't Invert" : "Invert", systemImage: "circle.lefthalf.filled") { model.invertMask(item) }
-                Button("Duplicate", systemImage: "plus.square.on.square") { model.duplicateMask(item) }
-            }
-            // People's here (it has no parts); the others' on their found parts (`SelectionStrip`).
-            if case .library = model.target, item.isPeople {
-                Button { model.regenerateMasks(item.groups) } label: {
-                    Label("Regenerate Mask", systemImage: "arrow.triangle.2.circlepath")
-                    Text("For every variant of this photo")
-                }
-                .disabled(!model.canRegenerateMasks)
-            }
-            Divider()
-            Button("Delete", systemImage: "trash", role: .destructive) { model.deleteMask(item) }
-        } label: {
-            // The strip's icon buttons' size (`IconButton`).
-            Image(systemName: "ellipsis.circle")
-                .foregroundStyle(.secondary)
-                .frame(width: 36, height: 32)
-                .contentShape(Rectangle())
         }
-        .buttonStyle(.borderless)
-        .accessibilityLabel("Mask Actions")
+        .accessibilityHint(menu ? "Shows the mask's actions" : "")
+    }
+
+    /// The selected mask's actions, from its chip.
+    @ViewBuilder private func actions(_ item: MaskItem) -> some View {
+        Button("Rename…", systemImage: "pencil") {
+            newName = item.main.name ?? ""
+            renaming = item
+        }
+        if !item.isPeople {
+            Button(item.main.inverted ? "Don't Invert" : "Invert", systemImage: "circle.lefthalf.filled") { model.invertMask(item) }
+            Button("Duplicate", systemImage: "plus.square.on.square") { model.duplicateMask(item) }
+        }
+        // People's here (it has no parts); the others' on their found parts (`SelectionStrip`).
+        if case .library = model.target, item.isPeople {
+            Button { model.regenerateMasks(item.groups) } label: {
+                Label("Regenerate Mask", systemImage: "arrow.triangle.2.circlepath")
+                Text("For every variant of this photo")
+            }
+            .disabled(!model.canRegenerateMasks)
+        }
+        Divider()
+        Button("Delete", systemImage: "trash", role: .destructive) { model.deleteMask(item) }
     }
 
     /// Said in place of the strip: the masks being found or not found, none picked yet, or the
@@ -1552,13 +1550,11 @@ private struct RegionButtons: View {
 /// with its controls under it, then Add and Subtract (masks found in this photo, gradients). People
 /// shows the person's edge only. A gradient's Draw opens draw mode; a brush and objects are drawn
 /// on the Mac for now.
-private struct SelectionStrip<Actions: View>: View {
+private struct SelectionStrip: View {
     @ObservedObject var model: EditorModel
     let item: MaskItem
     /// What Add and Subtract offer: the masks found in this photo (`EditorModel.addableRegions`).
     let regions: [MaskRegion]
-    /// The mask's ⋯, in the header beside the eye.
-    @ViewBuilder let actions: () -> Actions
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -1589,10 +1585,7 @@ private struct SelectionStrip<Actions: View>: View {
                 if item.main.selections.contains(where: \.edgeChanged) { Self.edgeDot }
             }
             Spacer(minLength: 4)
-            HStack(spacing: 0) {
-                EyeButton(model: model)
-                actions()
-            }
+            EyeButton(model: model)
             Text(open ? "Done" : "Edit").foregroundStyle(Color.accentColor)
         }
         .font(.subheadline)
