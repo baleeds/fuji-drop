@@ -686,16 +686,8 @@ private struct MaskControls: View {
             Text("Masks").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             Spacer()
             Menu {
-                Section("Found in This Photo") {
-                    ForEach(model.addableRegions, id: \.self) { region in
-                        Button(region.title, systemImage: region.systemImage) { model.addMask(region) }
-                    }
-                }
-                Section("Draw") {
-                    ForEach(MaskRegion.gradients, id: \.self) { region in
-                        Button(region.title, systemImage: region.systemImage) { model.addMask(region) }
-                    }
-                }
+                Section("Found in This Photo") { RegionButtons(regions: model.addableRegions, action: model.addMask) }
+                Section("Draw") { RegionButtons(regions: MaskRegion.gradients, action: model.addMask) }
             } label: {
                 Image(systemName: "plus")
             }
@@ -803,7 +795,7 @@ private struct MaskControls: View {
                 Button(item.main.inverted ? "Don't Invert" : "Invert") { model.invertMask(item) }
                 Button("Duplicate") { model.duplicateMask(item) }
             }
-            if !item.main.region.isGradient {
+            if !item.groups.isEmpty {
                 Button("Regenerate Mask") { model.regenerateMasks(item) }.disabled(!model.canRegenerateMasks)
             }
             Divider()
@@ -848,14 +840,9 @@ private struct MaskSelections: View {
         HStack {
             SectionHeader("Selections")
             Menu {
-                Section("Add") {
-                    ForEach(model.addableRegions + MaskRegion.gradients, id: \.self) { region in
-                        Button(region.title, systemImage: region.systemImage) { model.addSelection(region, mode: .add, to: item) }
-                    }
-                }
-                Section("Subtract") {
-                    ForEach(model.addableRegions + MaskRegion.gradients, id: \.self) { region in
-                        Button(region.title, systemImage: region.systemImage) { model.addSelection(region, mode: .subtract, to: item) }
+                ForEach([MaskSelection.Mode.add, .subtract], id: \.self) { mode in
+                    Section(mode.title) {
+                        RegionButtons(regions: model.addableRegions + MaskRegion.gradients) { model.addSelection($0, mode: mode, to: item) }
                     }
                 }
             } label: {
@@ -878,9 +865,9 @@ private struct MaskSelections: View {
 
     private func row(_ selection: MaskSelection, first: Bool, picked: Bool) -> some View {
         HStack(spacing: 6) {
-            Image(systemName: first ? "circle" : selection.mode == .subtract ? "minus.circle" : selection.mode == .add ? "plus.circle" : "circle.circle")
+            Image(systemName: first ? "circle" : selection.mode.systemImage)
                 .frame(width: 16).foregroundStyle(.secondary)
-                .help(first ? "The mask's own" : selection.mode == .subtract ? "Subtracted" : selection.mode == .add ? "Added" : "Only where both are")
+                .help(first ? "The mask's own" : selection.mode.help)
             Image(systemName: selection.region.systemImage).frame(width: 18).foregroundStyle(.secondary)
             Text(selection.title).lineLimit(1)
             Spacer(minLength: 4)
@@ -903,12 +890,49 @@ private struct MaskSelections: View {
         .onTapGesture { model.selectedSelection = selection.id }
         .contextMenu {
             if !first {
-                Button("Add") { model.setSelectionMode(.add, of: selection, in: item) }.disabled(selection.mode == .add)
-                Button("Subtract") { model.setSelectionMode(.subtract, of: selection, in: item) }.disabled(selection.mode == .subtract)
+                ForEach([MaskSelection.Mode.add, .subtract], id: \.self) { mode in
+                    Button(mode.title) { model.setSelectionMode(mode, of: selection, in: item) }.disabled(selection.mode == mode)
+                }
                 Divider()
             }
             Button(selection.inverted ? "Don't Invert" : "Invert") { model.invertSelection(selection, in: item) }
             if !first { Button("Remove") { model.removeSelection(selection, from: item) } }
+        }
+    }
+}
+
+/// A menu's buttons, one per region (its title and icon).
+private struct RegionButtons: View {
+    let regions: [MaskRegion]
+    let action: (MaskRegion) -> Void
+
+    var body: some View {
+        ForEach(regions, id: \.self) { region in
+            Button(region.title, systemImage: region.systemImage) { action(region) }
+        }
+    }
+}
+
+private extension MaskSelection.Mode {
+    var title: String {
+        switch self {
+        case .add: return "Add"
+        case .subtract: return "Subtract"
+        case .intersect: return "Intersect"
+        }
+    }
+    var systemImage: String {
+        switch self {
+        case .add: return "plus.circle"
+        case .subtract: return "minus.circle"
+        case .intersect: return "circle.circle"
+        }
+    }
+    var help: String {
+        switch self {
+        case .add: return "Added"
+        case .subtract: return "Subtracted"
+        case .intersect: return "Only where both are"
         }
     }
 }

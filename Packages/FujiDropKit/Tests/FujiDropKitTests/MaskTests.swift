@@ -11,9 +11,9 @@ final class MaskTests: XCTestCase {
     func testOldEditsOpenWithOneLayerPerRegionInUse() throws {
         let s = try XCTUnwrap(EditSettings.decode(old16))
         XCTAssertEqual(s.layers.map(\.region), [.sky, .background, .person, .skin], "in the old render order; People with its skin")
-        XCTAssertEqual(s.layers[1].mask.kind, .subject, "Background is the Subject…")
+        XCTAssertEqual(s.layers[1].kind, .subject, "Background is the Subject…")
         XCTAssertTrue(s.layers[1].inverted, "…inverted")
-        XCTAssertEqual(s.layers.map(\.mask.version), [nil, nil, nil, nil], "on the current masks")
+        XCTAssertEqual(s.layers.map { $0.selections[0].autoMask?.version }, [nil, nil, nil, nil], "on the current masks")
         XCTAssertEqual(s[.sky].exposure, -0.5)
         XCTAssertEqual(s[.background].saturation, 0.2)
         XCTAssertEqual(s[.person].exposure, 0.3)
@@ -40,7 +40,7 @@ final class MaskTests: XCTestCase {
     func testANewerAppsLayerIsSkipped() throws {
         let json = #"{"version":17,"stock":"standard","layers":[{"id":"6D61736B-0000-4000-8000-000000000001","mask":{"kind":"clouds","version":1},"inverted":false,"adjustments":{"exposure":1}},{"id":"6D61736B-0000-4000-8000-000000000002","mask":{"kind":"sky","version":2},"inverted":false,"adjustments":{"exposure":-1}}]}"#
         let s = try JSONDecoder().decode(EditSettings.self, from: Data(json.utf8))
-        XCTAssertEqual(s.layers.map(\.mask), [AutoMaskRef(.sky, version: 2)])
+        XCTAssertEqual(s.layers.map { $0.selections[0].autoMask }, [AutoMaskRef(.sky, version: 2)])
         XCTAssertTrue(s.hasUnreadableLayers)
         XCTAssertTrue(s.isFromNewerApp)
         XCTAssertNil(EditSettings.decode(Data(json.utf8)), "not opened for editing")

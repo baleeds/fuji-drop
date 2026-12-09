@@ -319,7 +319,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         usesFaces || activeLayers.contains { layer in
             let detail = bandDetail(layer.adjustments).usesDetail
             return layer.selections.contains {
-                $0.mask.kind == .skin || (detail && ($0.mask.kind == .subject || $0.mask.kind.isGradient || $0.inverted))
+                $0.kind == .skin || (detail && ($0.kind == .subject || $0.autoMask == nil || $0.inverted))
             }
         }
     }
@@ -354,10 +354,10 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var usesMasks: Bool { !activeLayers.isEmpty }
     /// Whether a mask that changes the picture uses one of the photo's measured masks (not only
     /// gradients).
-    public var usesMeasuredMasks: Bool { activeSelections.contains { !$0.mask.kind.isGradient } }
-    public var usesScene: Bool { activeSelections.contains { $0.mask.kind.sceneGroup != nil } }
-    public var usesSubject: Bool { activeSelections.contains { $0.mask.kind == .subject } }
-    public var usesPeople: Bool { activeSelections.contains { $0.mask.kind.isPeople } }
+    public var usesMeasuredMasks: Bool { activeLayers.contains(where: \.isMeasured) }
+    public var usesScene: Bool { activeSelections.contains { $0.kind.sceneGroup != nil } }
+    public var usesSubject: Bool { activeSelections.contains { $0.kind == .subject } }
+    public var usesPeople: Bool { activeSelections.contains { $0.kind.isPeople } }
     /// Every selection of the layers that change the picture.
     var activeSelections: [MaskSelection] { activeLayers.flatMap(\.selections) }
     /// Whether a mask's tone is blended in stops (version 16; Highlights are only ever).
@@ -665,7 +665,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
     var forStorage: EditSettings {
         var s = self
         // The newest feature it uses, else the oldest version this format is still read as.
-        let uses = [(Self.maskSelectionsVersion, layers.contains { $0.isCombined || $0.isDrawn }),
+        let uses = [(Self.maskSelectionsVersion, layers.contains { $0.isCombined || $0.gradient != nil }),
                     (Self.backgroundHighlightsVersion, activeLayers.contains { $0.region == .background && $0.adjustments.usesHighlights }),
                     (Self.maskStepsVersion, activeSelections.contains { !$0.steps.isIdentity }), (Self.layersVersion, !layers.isEmpty), (Self.maskHighlightsVersion, usesVersion16Masks), (Self.colorToolsVersion, usesColorTools),
                     (Self.orientationVersion, rotation != 0 || mirrored)]

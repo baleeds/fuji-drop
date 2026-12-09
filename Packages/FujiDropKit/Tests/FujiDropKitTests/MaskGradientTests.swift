@@ -8,7 +8,7 @@ import XCTest
 /// their handles land where they're drawn through a crop, straighten and quarter turn.
 final class MaskGradientTests: XCTestCase {
     private let guide = CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5)).cropped(to: CGRect(x: 0, y: 0, width: 400, height: 200))
-    private let masks = EditMasks(people: nil, scene: nil, sceneError: nil)
+    private let masks = EditMasks.unmeasured
 
     /// The mask's value at normalized (x, y), top-left origin.
     private func value(_ mask: CIImage, _ x: Double, _ y: Double) -> Float {
@@ -68,6 +68,9 @@ final class MaskGradientTests: XCTestCase {
         let radial = try XCTUnwrap(s.addSelection(.radialGradient, mode: .subtract, toLayer: s.layers[sky].id))
         s[gradient: s.layers[sky].id, selection: radial] = .radial(GradientEllipse(center: CGPoint(x: 0.3, y: 0.2), radii: CGSize(width: 0.1, height: 0.2)))
         let saved = try s.encoded()
+        let json = String(decoding: saved, as: UTF8.self)
+        XCTAssertFalse(json.contains(#""kind":"linear""#), "a gradient isn't an auto mask")
+        XCTAssertTrue(json.contains(#""gradient":{"linear""#))
         let loaded = try XCTUnwrap(EditSettings.decode(saved))
         XCTAssertEqual(loaded, s)
         XCTAssertFalse(loaded.hasUnreadableLayers)
@@ -88,7 +91,8 @@ final class MaskGradientTests: XCTestCase {
         XCTAssertEqual(value(try XCTUnwrap(resolver.mask(l)), 0.5, 0.75), 1, accuracy: 0.01, "inverted")
         l.inverted = false
         // And a radial one round the bottom right added to it.
-        l.addSelection(.radial(GradientEllipse(center: CGPoint(x: 0.9, y: 0.9), radii: CGSize(width: 0.05, height: 0.05), feather: 0)), mode: .add)
+        l.addSelection(MaskSelection(source: .gradient(.radial(GradientEllipse(center: CGPoint(x: 0.9, y: 0.9), radii: CGSize(width: 0.05, height: 0.05), feather: 0)))),
+                       mode: .add)
         let both = try XCTUnwrap(resolver.mask(l))
         XCTAssertEqual(value(both, 0.9, 0.9), 1, accuracy: 0.02)
         XCTAssertEqual(value(both, 0.5, 0.75), 0, accuracy: 0.01)
@@ -113,19 +117,26 @@ final class MaskGradientTests: XCTestCase {
         XCTAssertTrue(s.needsMasks, "the sky is measured")
     }
 
-    /// Held on its parameters: rendering it again makes nothing, a new end makes it again.
-    func testHeldOnItsParameters() throws {
+    /// Drawn inline, never held: a handle drag would make a new bitmap every frame. A mask with
+    /// one isn't held either.
+    func testNotHeld() throws {
         let held = HeldMaps(rect: guide.extent)
         var l = Mask(.linearGradient)
         func resolve() -> CIImage? {
             EditRenderer.$heldMaps.withValue(held) { EditRenderer.MaskResolver(masks: masks, guide: guide).mask(l) }
         }
-        let first = try XCTUnwrap(resolve())
-        XCTAssertEqual(held.made, 1)
-        XCTAssertTrue(try XCTUnwrap(resolve()) === first)
-        l.gradient = .linear(GradientLine(start: CGPoint(x: 0, y: 0), end: CGPoint(x: 1, y: 1)))
-        _ = resolve()
-        XCTAssertEqual(held.made, 2)
+        XCTAssertNotNil(resolve())
+        l.addSelection(.radialGradient, mode: .subtract)
+        XCTAssertNotNil(resolve())
+        XCTAssertEqual(held.made, 0)
+    }
+
+    /// `allCases` is every region but the gradients (the measured ones).
+    func testAllCasesAreTheMeasuredRegions() {
+        let every: [MaskRegion] = [.sky, .mountains, .greenery, .flowers, .water, .buildings, .walls, .windows, .ground,
+                                   .vehicles, .animals, .background, .subject, .person, .skin, .linearGradient, .radialGradient]
+        for region in every { XCTAssertEqual(MaskRegion.allCases.contains(region), !region.isGradient, "\(region)") }
+        XCTAssertEqual(MaskRegion.allCases.count + MaskRegion.gradients.count, every.count)
     }
 
     /// `shownPoint` undoes `decodedPoint` through a crop, a straighten, a quarter turn and a

@@ -202,7 +202,8 @@ public struct EditMasks: @unchecked Sendable {
     public func has(_ region: MaskRegion) -> Bool {
         if let group = region.sceneGroup { return scene?.has(group) ?? false }
         switch region {
-        case .linearGradient, .radialGradient: return true
+        // Drawn, not found.
+        case .linearGradient, .radialGradient: return false
         case .subject, .background: return subject != nil
         default: return people != nil
         }
@@ -215,7 +216,6 @@ public struct EditMasks: @unchecked Sendable {
         case .skin: return people?.skinCoverage
         case .subject: return subject?.coverage
         case .background: return subject.map { 1 - $0.coverage }
-        case .linearGradient, .radialGradient: return nil
         default: return region.sceneGroup.flatMap { scene?.coverage[$0] }
         }
     }
@@ -241,7 +241,7 @@ public struct EditMasks: @unchecked Sendable {
     public func coverage(_ layer: Mask) -> Double? {
         guard !layer.isCombined else { return nil }
         guard layer.invertsMask else { return coverage(layer.region) }
-        return coverage(layer.mask.kind).map { 1 - $0 }
+        return coverage(layer.kind).map { 1 - $0 }
     }
 
     /// The region's median sRGB-encoded luminance: its Contrast pivot.

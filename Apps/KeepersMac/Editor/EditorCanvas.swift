@@ -411,16 +411,8 @@ private struct GradientHandles: View {
         Path { p in p.move(to: a); p.addLine(to: b) }
             .stroke(.white.opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
             .allowsHitTesting(false)
-        handle(at: a, help: "Where it's full") { g in
-            var l = line
-            l.start = inDecode(g.location)
-            return .linear(l)
-        }
-        handle(at: b, help: "Where it's gone") { g in
-            var l = line
-            l.end = inDecode(g.location)
-            return .linear(l)
-        }
+        handle(at: a, help: "Where it's full", moving(\.start, of: line))
+        handle(at: b, help: "Where it's gone", moving(\.end, of: line))
         handle(at: mid, big: true, help: "Move it") { g in moved(by: g) }
     }
 
@@ -453,14 +445,14 @@ private struct GradientHandles: View {
         }
         handle(at: cs, big: true, help: "Move it") { g in moved(by: g) }
         handle(at: xs, help: "Size and turn it") { g in
-            let p = pixels(inDecode(g.location)), v = CGVector(dx: p.x - c.x, dy: p.y - c.y)
+            let v = offset(g, from: c)
             var out = e
             out.radii.width = max(hypot(v.dx, v.dy) / long, 0.005)
             out.angle = atan2(v.dy, v.dx)
             return .radial(out)
         }
         handle(at: ys, help: "Size it across") { g in
-            let p = pixels(inDecode(g.location)), v = CGVector(dx: p.x - c.x, dy: p.y - c.y)
+            let v = offset(g, from: c)
             var out = e
             // Along the short axis only, so it doesn't turn.
             out.radii.height = max(abs(v.dx * across.dx + v.dy * across.dy) / long, 0.005)
@@ -469,6 +461,21 @@ private struct GradientHandles: View {
     }
 
     // MARK: Dragging
+
+    /// A linear gradient's end (`key`) moved to the pointer.
+    private func moving(_ key: WritableKeyPath<GradientLine, CGPoint>, of line: GradientLine) -> (DragGesture.Value) -> MaskGradient {
+        { g in
+            var l = line
+            l[keyPath: key] = inDecode(g.location)
+            return .linear(l)
+        }
+    }
+
+    /// From `center` (decode pixels) to the pointer, in decode pixels.
+    private func offset(_ g: DragGesture.Value, from center: CGPoint) -> CGVector {
+        let p = pixels(inDecode(g.location))
+        return CGVector(dx: p.x - center.x, dy: p.y - center.y)
+    }
 
     /// The gradient as it started, moved by the drag (in the decode, so it follows the picture).
     private func moved(by g: DragGesture.Value) -> MaskGradient {

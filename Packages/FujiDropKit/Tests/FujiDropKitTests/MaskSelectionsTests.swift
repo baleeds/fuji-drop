@@ -33,7 +33,7 @@ final class MaskSelectionsTests: XCTestCase {
         XCTAssertEqual(loaded.layers[0].selections.map(\.region), [.sky, .subject])
         XCTAssertEqual(loaded.layers[0].selections[1].steps.choke, 0.5)
         XCTAssertTrue(loaded.usesSubject, "the Subject is measured for it")
-        XCTAssertNil(EditMasks(people: nil, scene: nil, sceneError: nil).coverage(loaded.layers[0]), "unmeasured together")
+        XCTAssertNil(EditMasks.unmeasured.coverage(loaded.layers[0]), "unmeasured together")
 
         s.removeSelection(id: added, fromLayer: id)
         XCTAssertEqual(s.forStorage.version, EditSettings.layersVersion, "back to one")
@@ -56,9 +56,9 @@ final class MaskSelectionsTests: XCTestCase {
         s[.sky].exposure = -0.5
         s.addSelection(.subject, mode: .subtract, toLayer: s.layers[0].id)
         let pinned = s.pinningMasks(["scene.sky": 2, "subject": 3])
-        XCTAssertEqual(pinned.layers[0].selections.map(\.mask.version), [2, 3])
+        XCTAssertEqual(pinned.layers[0].selections.map(\.autoMask?.version), [2, 3])
         XCTAssertEqual(pinned.maskVersions, ["scene.sky": 2, "subject": 3])
-        XCTAssertEqual(pinned.unpinningMasks(["subject"]).layers[0].selections.map(\.mask.version), [2, nil])
+        XCTAssertEqual(pinned.unpinningMasks(["subject"]).layers[0].selections.map(\.autoMask?.version), [2, nil])
     }
 
     func testDuplicatesGetTheirOwnSelectionIDs() throws {

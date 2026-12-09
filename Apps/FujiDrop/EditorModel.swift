@@ -887,7 +887,7 @@ final class EditorModel: ObservableObject {
     func regenerateMasks(_ item: MaskItem? = nil) {
         guard canRegenerateMasks, case .library(let key, let variant) = target, let library = AppLibrary.shared.library,
               let source else { return }
-        let groups = item.map { Set([$0.group]) }
+        let groups = item.map(\.groups)
         regeneratingMasks = true
         let previous = masks, previousTask = masksTask
         masks = .finding
@@ -922,9 +922,8 @@ final class EditorModel: ObservableObject {
         }
     }
 
-    /// Whether the item's mask (for People, or a face) was found in this photo; a mask
-    /// of gradients only, always (they're drawn, not found).
-    func isAvailable(_ item: MaskItem) -> Bool { masks.masks.map { $0.has(item) } ?? !item.main.isMeasured }
+    /// Whether the item can be adjusted (`MaskItem.isAvailable`).
+    func isAvailable(_ item: MaskItem) -> Bool { item.isAvailable(in: masks.masks) }
 
     var hasFaces: Bool { masks.masks?.hasFaces ?? false }
 

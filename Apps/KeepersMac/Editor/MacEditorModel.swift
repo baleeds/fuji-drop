@@ -958,9 +958,8 @@ final class MacEditorModel: ObservableObject {
 
     var hasFaces: Bool { masks.masks?.hasFaces ?? false }
 
-    /// Whether the item's mask (for People, or a face) was found in this photo; a mask
-    /// of gradients only, always (they're drawn, not found).
-    func isAvailable(_ item: MaskItem) -> Bool { masks.masks.map { $0.has(item) } ?? !item.main.isMeasured }
+    /// Whether the item can be adjusted (`MaskItem.isAvailable`).
+    func isAvailable(_ item: MaskItem) -> Bool { item.isAvailable(in: masks.masks) }
 
     /// What the Masks list's + offers: the masks found in this photo. None until they're found.
     var addableRegions: [MaskRegion] { masks.masks?.addableRegions ?? [] }
@@ -1322,7 +1321,7 @@ final class MacEditorModel: ObservableObject {
 
     func regenerateMasks(_ item: MaskItem? = nil) {
         guard canRegenerateMasks, let photo, let library = session.library, let source else { return }
-        let key = photo.key, groups = item.map { Set([$0.group]) }
+        let key = photo.key, groups = item.map(\.groups)
         regeneratingMasks = true
         let previous = masks, previousTask = masksTask
         masks = .finding

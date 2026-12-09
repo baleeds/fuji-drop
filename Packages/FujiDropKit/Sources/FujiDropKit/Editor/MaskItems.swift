@@ -10,11 +10,18 @@ public struct MaskItem: Identifiable, Equatable, Sendable {
     public var id: UUID { layers[0].id }
     /// The layer the item's name, Invert and Show Mask colour follow (People: the person).
     public var main: Mask { layers[0] }
-    public var isPeople: Bool { main.mask.kind.isPeople }
+    public var isPeople: Bool { main.kind.isPeople }
     public var title: String { main.title }
     public var systemImage: String { main.region.systemImage }
-    /// The mask group Regenerate measures again for it (`MaskRegion.maskGroup`).
-    public var group: String { main.mask.group }
+    /// The mask groups Regenerate measures again for it (`MaskRegion.maskGroup`): its auto
+    /// masks'. None for gradients only.
+    public var groups: Set<String> { Set(layers.flatMap(\.selections).compactMap { $0.autoMask?.group }) }
+
+    /// Whether it can be adjusted, given the photo's masks (nil: not found yet): its own selection
+    /// found in this photo (People: or a face); one drawn (a gradient) always.
+    public func isAvailable(in masks: EditMasks?) -> Bool {
+        main.gradient != nil || (masks?.has(self) ?? false)
+    }
 }
 
 extension EditSettings {
@@ -24,7 +31,7 @@ extension EditSettings {
     public var maskItems: [MaskItem] {
         var items: [MaskItem] = []
         for layer in layers {
-            if layer.mask.kind == .skin, let last = items.last, last.main.mask.kind == .person, last.layers.count == 1 {
+            if layer.kind == .skin, let last = items.last, last.main.kind == .person, last.layers.count == 1 {
                 items[items.count - 1].layers.append(layer)
             } else {
                 items.append(MaskItem(layers: [layer]))
@@ -52,34 +59,31 @@ extension EditSettings {
     /// The steps of the layer with `id` on its mask (Choke, Feather; none if there's no such
     /// layer, set: ignored then): what an item's edge sliders bind to.
     public subscript(steps id: UUID) -> MaskSteps {
-        get { layerIndex(id: id).map { layers[$0].steps } ?? MaskSteps() }
-        set { if let i = layerIndex(id: id) { layers[i].steps = newValue } }
+        get { self[steps: id, selection: id] }
+        set { self[steps: id, selection: id] = newValue }
+    }
+
+    /// Where selection `selection` of the layer with `layer` is: the layer's index and its.
+    private func selectionPath(_ layer: UUID, _ selection: UUID) -> (Int, Int)? {
+        guard let i = layerIndex(id: layer), let j = layers[i].selectionIndex(id: selection) else { return nil }
+        return (i, j)
     }
 
     /// The steps of selection `selection` of the layer with `layer` (none if there's no such
     /// selection; set: ignored then): what a selection's edge sliders bind to.
     public subscript(steps layer: UUID, selection selection: UUID) -> MaskSteps {
-        get {
-            guard let i = layerIndex(id: layer), let j = layers[i].selectionIndex(id: selection) else { return MaskSteps() }
-            return layers[i].selections[j].steps
-        }
-        set {
-            guard let i = layerIndex(id: layer), let j = layers[i].selectionIndex(id: selection) else { return }
-            layers[i].selections[j].steps = newValue
-        }
+        get { selectionPath(layer, selection).map { layers[$0].selections[$1].steps } ?? MaskSteps() }
+        set { if let (i, j) = selectionPath(layer, selection) { layers[i].selections[j].steps = newValue } }
     }
 
     /// The gradient of selection `selection` of the layer with `layer` (nil if there's no such
     /// selection or it isn't drawn; set: ignored then, and nil ignored): what a gradient's handles
     /// and Feather bind to.
     public subscript(gradient layer: UUID, selection selection: UUID) -> MaskGradient? {
-        get {
-            guard let i = layerIndex(id: layer), let j = layers[i].selectionIndex(id: selection) else { return nil }
-            return layers[i].selections[j].gradient
-        }
+        get { selectionPath(layer, selection).flatMap { layers[$0].selections[$1].gradient } }
         set {
-            guard let newValue, let i = layerIndex(id: layer), let j = layers[i].selectionIndex(id: selection),
-                  layers[i].selections[j].gradient?.region == newValue.region else { return }
+            guard let newValue, let (i, j) = selectionPath(layer, selection),
+                  layers[i].selections[j].kind == newValue.region else { return }
             layers[i].selections[j].gradient = newValue
         }
     }
@@ -88,7 +92,7 @@ extension EditSettings {
     /// joined by `mode`; not to People (its person and skin go together) nor People's. Returns its id.
     @discardableResult
     public mutating func addSelection(_ region: MaskRegion, mode: MaskSelection.Mode, toLayer id: UUID) -> UUID? {
-        guard let i = layerIndex(id: id), !layers[i].mask.kind.isPeople, !region.isPeople || region == .person else { return nil }
+        guard let i = layerIndex(id: id), !layers[i].kind.isPeople, !region.isPeople || region == .person else { return nil }
         return layers[i].addSelection(region, mode: mode)
     }
 
@@ -99,13 +103,13 @@ extension EditSettings {
 
     /// How a selection of the layer with `id` (not its first) joins the ones before it.
     public mutating func setSelectionMode(_ mode: MaskSelection.Mode, id selection: UUID, inLayer id: UUID) {
-        guard let i = layerIndex(id: id), let j = layers[i].selectionIndex(id: selection), j > 0 else { return }
+        guard let (i, j) = selectionPath(id, selection), j > 0 else { return }
         layers[i].selections[j].mode = mode
     }
 
     /// Inverts a selection of the layer with `id`, or back (its first: as `toggleInverted`).
     public mutating func toggleSelectionInverted(id selection: UUID, inLayer id: UUID) {
-        guard let i = layerIndex(id: id), let j = layers[i].selectionIndex(id: selection) else { return }
+        guard let (i, j) = selectionPath(id, selection) else { return }
         if j == 0 { return toggleInverted(id: id) }
         layers[i].selections[j].inverted.toggle()
     }
@@ -113,7 +117,7 @@ extension EditSettings {
     /// Inverts the layer with `id`, or back. Not People's: its person and skin go together, and
     /// skin warmth on everything but the skin isn't a People edit.
     public mutating func toggleInverted(id: UUID) {
-        if let i = layerIndex(id: id), !layers[i].mask.kind.isPeople { layers[i].inverted.toggle() }
+        if let i = layerIndex(id: id), !layers[i].kind.isPeople { layers[i].inverted.toggle() }
     }
 
     /// Names the layer with `id`; blank goes back to its mask's own name.
@@ -151,7 +155,7 @@ extension EditSettings {
     /// copy's id.
     @discardableResult
     public mutating func duplicateLayer(id: UUID) -> UUID? {
-        guard let i = layerIndex(id: id), !layers[i].mask.kind.isPeople else { return nil }
+        guard let i = layerIndex(id: id), !layers[i].kind.isPeople else { return nil }
         let copy = layers[i].copied(id: UUID())
         layers.insert(copy, at: i + 1)
         return copy.id
@@ -183,17 +187,17 @@ extension EditMasks {
 
     /// Whether the item's mask was found in this photo (People: or a face).
     public func has(_ item: MaskItem) -> Bool {
-        item.isPeople ? hasPeople : has(item.main.mask.kind)
+        item.isPeople ? hasPeople : has(item.main.kind)
     }
 
     /// What the Masks tool says of an item: what it covers (People: the person's and skin's share
     /// and the faces), that it isn't in this photo, or that the scene model failed. `named`: a
     /// mask's share after its title.
     public func summary(of item: MaskItem, named: Bool = false) -> String {
-        if sceneError != nil, item.main.mask.kind.sceneGroup != nil {
+        if sceneError != nil, item.main.kind.sceneGroup != nil {
             return "Sky, greenery and other scene masks failed on this photo"
         }
-        guard has(item) else { return "Not in this photo" }
+        guard item.isAvailable(in: self) else { return "Not in this photo" }
         if item.main.isCombined {
             return (named ? "\(item.title): " : "") + "\(item.main.selections.count) selections"
         }

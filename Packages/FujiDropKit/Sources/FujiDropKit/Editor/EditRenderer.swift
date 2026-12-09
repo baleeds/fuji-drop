@@ -288,9 +288,9 @@ extension EditRenderer {
         }
         // Without the photo's masks (not needed, or not come yet), gradients still draw; masks
         // found in the photo are left out until they come.
-        let masks = s.usesMasks ? masks ?? .unmeasured : masks
-        let layers = masks.flatMap { s.usesMasks ? MaskResolver(masks: $0, guide: guide) : nil }
-        if let layers, let masks {
+        let masks = masks ?? .unmeasured
+        let layers = s.usesMasks ? MaskResolver(masks: masks, guide: guide) : nil
+        if let layers {
             // Each layer's own white balance, then its haze removed, then its tone.
             let balanced = s.activeLayers.filter(\.adjustments.usesBalance)
             light = maskAdjust(light, layers: layers, of: balanced) { image, a in
@@ -366,7 +366,7 @@ extension EditRenderer {
                 Self.colour(image, warmth: a.warmth, saturation: a.saturation, hue: a.hue)
             }
         }
-        if let faces = masks?.faces, s.usesFaces {
+        if let faces = masks.faces, s.usesFaces {
             picture = faceEnhance(picture, guide: guide, skin: s.faceSkin, eyes: s.faceEyes, teeth: s.faceTeeth,
                                   lips: s.faceLips, hair: s.faceHair, faces: faces, noiseLimit: noiseLimit)
         }
@@ -548,12 +548,10 @@ extension EditRenderer {
         /// holds its maps (`HeldMaps`), each keyed on the measured maps it's made from. With
         /// steps, held as `layer`'s (each layer keeps its own).
         func mask(_ region: MaskRegion, steps: MaskSteps = MaskSteps(), layer: UUID? = nil) -> CIImage? {
-            // A gradient is a selection's (`mask(_ layer:)`), not the photo's.
-            guard masks.has(region), !region.isGradient else { return nil }
+            guard masks.has(region) else { return nil }
             // The Background is the Subject inverted: growing it shrinks the Subject.
             if region == .background {
-                return mask(.subject, steps: MaskSteps(choke: -steps.choke, feather: steps.feather), layer: layer)?
-                    .applyingFilter("CIColorInvert").cropped(to: guide.extent)
+                return mask(.subject, steps: steps.onInverse, layer: layer).map { inverted($0, true) }
             }
             // The people are taken out of a scene region after its steps, so growing it doesn't take
             // them in. Held maps are keyed on the person mask taken out (matted when there is one).
@@ -623,44 +621,43 @@ extension EditRenderer {
         /// The one resolver (docs/MASKS-PLAN.md M3, M5): a layer's mask, its selections combined
         /// in order, each with its steps done and inverted if it says so. The editor, Show Mask and
         /// export all take a layer's mask from here. A selection not found in this photo is left
-        /// out; without the first there's no mask. The combination is held like the selections
-        /// (`HeldMaps`), so it's made again only when one of them is.
+        /// out; without the first there's no mask. A combination of found masks is held like they
+        /// are (`HeldMaps`), so it's made again only when one of them is; one with a gradient is
+        /// made as it's drawn, inline.
         func mask(_ layer: Mask) -> CIImage? {
-            guard layer.isCombined else {
-                if layer.gradient != nil { return uninverted(layer.selections[0], key: layer.id).map { inverted($0, layer.inverted) } }
-                return mask(layer.region, steps: layer.steps, layer: layer.id).map { inverted($0, layer.invertsMask) }
-            }
-            // Held on the selections as their own maps are held (not inverted: that makes a new
-            // image every time), their inversions and modes in the tag.
             let found = layer.selections.enumerated().compactMap { i, s in
                 uninverted(s, key: i == 0 ? layer.id : s.id).map { (s, $0) }
             }
             guard let first = found.first, first.0.id == layer.id else { return nil }
-            let tag = found.map { "\($0.0.mode.rawValue)\($0.0.inverted ? "~" : "")" }.joined(separator: " ")
-            return EditRenderer.held("selections \(layer.id)", from: found.map(\.1), tag: tag) {
+            func combination() -> CIImage {
                 found.dropFirst().reduce(inverted(first.1, first.0.inverted)) {
                     combined($0, inverted($1.1, $1.0.inverted), $1.0.mode)
                 }
             }
+            guard found.count > 1, !layer.selections.contains(where: { $0.gradient != nil }) else { return combination() }
+            // Held on the selections as their own maps are held (not inverted: that makes a new
+            // image every time), their inversions and modes in the tag.
+            let tag = found.map { "\($0.0.mode.rawValue)\($0.0.inverted ? "~" : "")" }.joined(separator: " ")
+            return EditRenderer.held("selections \(layer.id)", from: found.map(\.1), tag: tag, combination)
         }
 
         /// One selection's mask (held under `key`) before it's inverted, which the selection does
-        /// when `inverted`: its auto mask's with its steps done. The Background is the Subject so
-        /// laid, its Choke the other way (growing the Background shrinks the Subject), then
-        /// inverted, as `mask(_:steps:layer:)` makes it.
+        /// when `inverted`. An auto mask's with its steps done: the Background (the Subject
+        /// inverted) is the Subject with them done on the inverse. A gradient drawn at this
+        /// decode's size, not held: a few per-pixel filters, cheaper inline than a bitmap made
+        /// again on every frame of a handle drag.
         private func uninverted(_ selection: MaskSelection, key: UUID) -> CIImage? {
-            // A gradient: drawn at this decode's size, held on its parameters (no Choke or Feather:
-            // a radial one has its own feather, a linear one is all edge).
-            if let gradient = selection.gradient {
-                return EditRenderer.held("gradient \(key)", from: [], tag: "\(gradient)") { gradient.image(in: guide.extent) }
+            switch selection.source {
+            case .gradient(let gradient):
+                return gradient.image(in: guide.extent)
+            case .auto(let ref):
+                let steps = selection.region == .background ? selection.steps.onInverse : selection.steps
+                return mask(ref.kind, steps: steps, layer: key)
             }
-            let s = selection.steps
-            let steps = selection.region == .background ? MaskSteps(choke: -s.choke, feather: s.feather) : s
-            return mask(selection.mask.kind, steps: steps, layer: key)
         }
 
         /// `mask` inverted when `invert`.
-        private func inverted(_ mask: CIImage, _ invert: Bool) -> CIImage {
+        func inverted(_ mask: CIImage, _ invert: Bool) -> CIImage {
             invert ? mask.applyingFilter("CIColorInvert").cropped(to: guide.extent) : mask
         }
 
@@ -1042,7 +1039,7 @@ extension EditRenderer {
         }
         // Masks held over this decode as the editor holds them over its own (8 bits each,
         // `HeldMaps`), so export blends with the editor's very weights (docs/MASKS-PLAN.md M3).
-        let maps = heldMaps ?? (settings.usesMasks || (masks != nil && settings.needsMasks) ? HeldMaps(rect: decoded.extent) : nil)
+        let maps = heldMaps ?? (masks != nil && settings.needsMasks ? HeldMaps(rect: decoded.extent) : nil)
         return $heldMaps.withValue(maps) {
             finish(decoded, settings: settings, analysis: analysis, masks: masks, noiseISO: source.noiseISO)
         }

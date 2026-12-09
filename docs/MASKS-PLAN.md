@@ -806,11 +806,14 @@ over 8 levels (6 masks); hair strands and branches stay, a little softer
   straighten and turns. Both eased by smoothstep. Two kinds, `MaskRegion.linearGradient` and
   `.radialGradient` ("linear", "radial"), outside `allCases` (the measured regions), with the
   sky's sliders and an Exposure range of −2…2.
-- **Storage:** a selection's `gradient` (the first selection's under the mask's `gradient` key);
-  an edit with any saves as 19. Not versioned (`maskGroup` "drawn"); no Regenerate.
-- **Rendering:** drawn at the decode's size and held on its parameters (`HeldMaps`, tag the
-  gradient), so a slider drag doesn't draw it again and a handle drag draws it once a frame. No
-  Choke or Feather steps on a gradient.
+- **Storage:** a selection is of a `MaskSelection.Source`, `.auto(AutoMaskRef)` or
+  `.gradient(MaskGradient)` (simplified the same day from a gradient kept beside a stand-in auto
+  mask), stored under `mask` or `gradient` (the first selection's on the mask, as before); an edit
+  with a gradient saves as 19. Gradients aren't versioned and Regenerate leaves them alone
+  (`MaskItem.groups`: its auto masks' groups).
+- **Rendering:** drawn at the decode's size, inline, not held: a few per-pixel filters, cheaper
+  than a bitmap made again on every frame of a handle drag. A mask combining a gradient isn't
+  held either; one of found masks only is. No Choke or Feather steps on a gradient.
 - **Mac:** the Masks + has a Draw section (Linear Gradient, Radial Gradient); a Selections +
   adds or subtracts either. The picked gradient shows handles over the picture (not while
   cropping, comparing or showing the original): linear, a line where it's full and one where
@@ -819,14 +822,14 @@ over 8 levels (6 masks); hair strands and branches stay, a little softer
   turns it, one on the short axis. One undo step per drag. In place of Edge, a radial gradient
   shows Feather; a linear one nothing. `EditRenderer.shownPoint` is `decodedPoint` undone.
 - **Nothing measured needed** (fixed the same day): `needsMasks` counts only found masks
-  (`usesMeasuredMasks`) and faces, so an edit whose masks are only gradients doesn't measure the
+  (`usesMeasuredMasks`, `Mask.isMeasured`) and faces, so an edit whose masks are only gradients doesn't measure the
   photo to render, export or make a preview. Without the photo's masks (not needed, or not come
   yet), the render resolves masks against `EditMasks.unmeasured`: gradients draw, found masks are
   left out until they come. Both editors treat a mask of gradients only as available before the
-  masks are found (its sliders, Show Mask).
+  masks are found (its sliders, Show Mask; `MaskItem.isAvailable(in:)`).
 - **Not yet:** not on the phone (it renders them). Not tried in the running app.
-- Tests: `MaskGradientTests` (shapes, turning, saving, combining, holding, `shownPoint`, rendering
-  without measured masks). On
+- Tests: `MaskGradientTests` (shapes, turning, saving, combining, not held, `shownPoint`, rendering
+  without measured masks, `allCases` the measured regions). On
   DSCF0765 (a probe, since removed): a linear one from the top to 45 % at −1.5 EV darkened the sky
   and heads and faded out by the middle; an inverted radial darkened round the centre.
 
