@@ -355,7 +355,33 @@ private struct WorkingIndicator: View {
 /// it, one on its long axis that sizes and turns it, and one on its short axis that sizes that.
 /// Kept in the decode's coordinates (`MaskGradient`), drawn through the crop, straighten and
 /// turns (`EditRenderer.shownPoint`). One undo step per drag.
-private struct GradientHandles: View {
+/// Drawing on the decode over the picture on screen (the gradients' handles, the brush): points
+/// mapped through the crop, straighten and turns (`EditRenderer.shownPoint`, `decodedPoint`).
+private protocol DrawnOverPicture {
+    var settings: EditSettings { get }
+    /// The decoded picture's size, pixels.
+    var size: CGSize { get }
+    /// The picture's size on screen, points.
+    var shown: CGSize { get }
+}
+
+extension DrawnOverPicture {
+    var long: CGFloat { max(size.width, size.height) }
+
+    /// A decode point (normalized) on screen, and back.
+    func onScreen(_ p: CGPoint) -> CGPoint {
+        let n = EditRenderer.shownPoint(p, settings: settings, size: size, cropShown: true)
+        return CGPoint(x: n.x * shown.width, y: n.y * shown.height)
+    }
+    func inDecode(_ p: CGPoint) -> CGPoint {
+        EditRenderer.decodedPoint(CGPoint(x: p.x / shown.width, y: p.y / shown.height), settings: settings, size: size, cropShown: true)
+    }
+    /// Normalized decode point ↔ decode pixels (y down).
+    func pixels(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x * size.width, y: p.y * size.height) }
+    func normalized(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x / size.width, y: p.y / size.height) }
+}
+
+private struct GradientHandles: View, DrawnOverPicture {
     @ObservedObject var model: MacEditorModel
     let layer: UUID
     let selection: UUID
@@ -368,20 +394,6 @@ private struct GradientHandles: View {
     @State private var control = UUID()
     /// The gradient as the drag started, and where (decode pixels), for a move.
     @State private var start: (MaskGradient, CGPoint)?
-
-    private var long: CGFloat { max(size.width, size.height) }
-
-    /// A decode point (normalized) on screen, and back.
-    private func onScreen(_ p: CGPoint) -> CGPoint {
-        let n = EditRenderer.shownPoint(p, settings: settings, size: size, cropShown: true)
-        return CGPoint(x: n.x * shown.width, y: n.y * shown.height)
-    }
-    private func inDecode(_ p: CGPoint) -> CGPoint {
-        EditRenderer.decodedPoint(CGPoint(x: p.x / shown.width, y: p.y / shown.height), settings: settings, size: size, cropShown: true)
-    }
-    /// Normalized decode point ↔ decode pixels (y down).
-    private func pixels(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x * size.width, y: p.y * size.height) }
-    private func normalized(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x / size.width, y: p.y / size.height) }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -526,7 +538,7 @@ private struct GradientHandles: View {
 /// dashed inside, follows the pointer. Points go to the decode's coordinates through the crop,
 /// straighten and turns (`EditRenderer.decodedPoint`), as the gradients' do. One undo step per
 /// stroke.
-private struct BrushPainter: View {
+private struct BrushPainter: View, DrawnOverPicture {
     @ObservedObject var model: MacEditorModel
     let settings: EditSettings
     /// The decoded picture's size, pixels.
@@ -536,18 +548,12 @@ private struct BrushPainter: View {
     @State private var pointer: CGPoint?
     @State private var painting = false
 
-    private func inDecode(_ p: CGPoint) -> CGPoint {
-        EditRenderer.decodedPoint(CGPoint(x: p.x / shown.width, y: p.y / shown.height), settings: settings, size: size, cropShown: true)
-    }
-
     /// The brush's radius on screen at `p`: its share of the decode's long edge, through the
     /// crop's scale.
     private func radius(at p: CGPoint) -> CGFloat {
-        let d = inDecode(p), long = max(size.width, size.height), r = model.brushSize * long
-        let across = CGPoint(x: d.x + r / size.width, y: d.y)
-        let a = EditRenderer.shownPoint(d, settings: settings, size: size, cropShown: true)
-        let b = EditRenderer.shownPoint(across, settings: settings, size: size, cropShown: true)
-        return hypot((b.x - a.x) * shown.width, (b.y - a.y) * shown.height)
+        let d = inDecode(p)
+        let a = onScreen(d), b = onScreen(CGPoint(x: d.x + model.brushSize * long / size.width, y: d.y))
+        return hypot(b.x - a.x, b.y - a.y)
     }
 
     var body: some View {

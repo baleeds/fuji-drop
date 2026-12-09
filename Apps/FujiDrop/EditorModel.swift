@@ -78,8 +78,26 @@ final class EditorModel: ObservableObject {
             // The tool bar's dots are hidden mid-drag: worked out when it ends.
             if !dragging { updateAdjustedTools() }
             if settings.maskVersions != loadedMaskVersions { reloadMasksForVersions() }
+            if !DrawnMasks.shared.has(settings.brushFiles) { loadBrushes() }
             pictureChanged()
             scheduleAutosave()
+        }
+    }
+    /// Brush files asked of the library (`loadBrushes`), so a file not to be had isn't asked
+    /// again at every change.
+    private var brushFilesAsked: Set<String> = []
+
+    /// Puts the edit's brushes' pixels that aren't here (painted on the Mac; docs/MASKS-PLAN.md M5
+    /// step 3) in `DrawnMasks`, however the edit came (opened, undone, another device's), and
+    /// renders again.
+    private func loadBrushes() {
+        let missing = settings.brushFiles.filter { !DrawnMasks.shared.has($0) && !brushFilesAsked.contains($0.hash) }
+        guard !missing.isEmpty, case .library(let key, _) = target, let library = AppLibrary.shared.library else { return }
+        brushFilesAsked.formUnion(missing.map(\.hash))
+        let settings = self.settings
+        Task {
+            await library.loadDrawn(settings, of: key)
+            requestRender()
         }
     }
     /// The tools whose values differ from a new edit's (their dots in the tool bar).
@@ -363,10 +381,6 @@ final class EditorModel: ObservableObject {
             if case .library(let key, _) = target, let library = AppLibrary.shared.library,
                await library.useSavedMasks(of: key, in: engine.reading, versions: start.maskVersions, saving: !readOnly) {
                 maskLog("Edit \(name): masks saved with the photo, used on open")
-            }
-            // Its brushes' pixels (docs/MASKS-PLAN.md M5 step 3; painted on the Mac).
-            if case .library(let key, _) = target, let library = AppLibrary.shared.library {
-                await library.loadDrawn(start, of: key)
             }
             self.engine = engine
             fresh = start.cleared
@@ -1148,8 +1162,6 @@ final class EditorModel: ObservableObject {
                 if await library.item(key) != nil { conflict = .deleted }
             } else if let variant, changes.variants.contains(VariantRef(key: key, id: id)),
                       variant.modified.device.id != library.device.id, variant.settings != settings {
-                await library.loadDrawn(variant.settings, of: key)
-                guard libraryVariant == id, conflict == nil else { return }
                 conflict = .changed(device: variant.modified.device.name, theirs: variant.settings, theirsAuto: variant.auto)
             }
             if conflict != nil { autosaveTask?.cancel() }

@@ -777,37 +777,31 @@ public actor KeepersLibrary {
     /// named by content: kept here, and sent to the store ahead of the variant that refers to it
     /// (the outbox goes in order; the keeper's writes wait while a file of it isn't there).
     public func saveDrawn(_ file: MaskFile, png: Data, of key: String) {
-        guard let item = entries[key]?.item, !item.isReadOnly else { return }
-        let folder = measurementFolder(key), url = folder.appendingPathComponent(file.fileName)
-        guard !FileManager.default.fileExists(atPath: url.path) else { return }
+        guard let item = entries[key]?.item, !item.isReadOnly,
+              !FileManager.default.fileExists(atPath: measurementFolder(key).appendingPathComponent(file.fileName).path) else { return }
+        putMeasurementFile(file.fileName, data: png, of: key)
+    }
+
+    /// A measurement file of the keeper kept here and queued to the store.
+    private func putMeasurementFile(_ name: String, data: Data, of key: String) {
+        let folder = measurementFolder(key)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try? png.write(to: url, options: .atomic)
-        enqueue(key, .putMeasurementFile(name: file.fileName, data: png))
+        try? data.write(to: folder.appendingPathComponent(name), options: .atomic)
+        enqueue(key, .putMeasurementFile(name: name, data: data))
     }
 
     /// Puts the pixels of the brushes `settings` names (`brushFiles`) in `DrawnMasks`, for
-    /// renders to read: this device's copies, else (`fetching`) the store's. False if one isn't
-    /// to be had.
-    @discardableResult
-    public func loadDrawn(_ settings: EditSettings, of key: String, fetching: Bool = true) async -> Bool {
-        let missing = settings.brushFiles.filter { !DrawnMasks.shared.has($0) }
-        guard !missing.isEmpty else { return true }
-        guard let item = entries[key]?.item else { return false }
-        var all = true
-        for file in missing {
-            guard let png = await measurementFile(file.fileName, of: item, fetching: fetching) else {
-                all = false
-                continue
-            }
-            DrawnMasks.shared.add(file, png: png)
+    /// renders to read: this device's copies, else the store's. Those not to be had stay out
+    /// (`hasDrawn`).
+    public func loadDrawn(_ settings: EditSettings, of key: String) async {
+        guard let item = entries[key]?.item else { return }
+        for file in settings.brushFiles where !DrawnMasks.shared.has(file) {
+            if let png = await measurementFile(file.fileName, of: item, fetching: true) { DrawnMasks.shared.add(file, png: png) }
         }
-        return all
     }
 
     /// Whether the pixels of every brush `variant` uses are here (`loadDrawn`).
-    nonisolated func hasDrawn(_ variant: Variant) -> Bool {
-        variant.settings.brushFiles.allSatisfy(DrawnMasks.shared.has)
-    }
+    nonisolated func hasDrawn(_ variant: Variant) -> Bool { DrawnMasks.shared.has(variant.settings.brushFiles) }
 
     /// The keeper's measurements record, without its masks.
     public func savedMeasurements(of key: String, fetching: Bool = true) async -> PhotoMeasurements? {
@@ -1020,12 +1014,9 @@ public actor KeepersLibrary {
         guard var item = entries[key]?.item, !item.isReadOnly else { return nil }
         if let kept = item.measurements, kept != replacing, !regenerated || kept.generation >= measurements.generation { return kept }
         guard let (ref, record) = measurements.stored() else { return nil }
-        let folder = measurementFolder(key)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let needed = files.filter { measurements.allFiles.contains($0.key) }
         for (name, data) in needed.sorted(by: { $0.key < $1.key }) + [(ref.file, record)] {
-            try? data.write(to: folder.appendingPathComponent(name), options: .atomic)
-            enqueue(key, .putMeasurementFile(name: name, data: data))
+            putMeasurementFile(name, data: data, of: key)
         }
         item.measurements = ref
         try? storeItem(item)

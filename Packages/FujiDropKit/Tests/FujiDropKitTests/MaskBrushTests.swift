@@ -82,7 +82,7 @@ final class MaskBrushTests: XCTestCase {
         let (brush, png) = try XCTUnwrap(c.finish(drawn: mine))
         let file = try XCTUnwrap(brush.file)
         let data = try XCTUnwrap(png)
-        XCTAssertFalse(file.isLive)
+        XCTAssertFalse(DrawnMasks.isLive(file))
         XCTAssertEqual(file.fileName, "\(file.hash).png")
         XCTAssertLessThan(file.boxWidth, 1500, "cropped to what's painted")
         XCTAssertTrue(mine.has(file))
@@ -114,11 +114,10 @@ final class MaskBrushTests: XCTestCase {
         c.begin(size: 0.02, feather: 0.5, erase: false)
         c.paint(to: CGPoint(x: 0.5, y: 0.5))
         let painted = try XCTUnwrap(c.finish(drawn: DrawnMasks()))
-        // Painting: not an edit to save until the stroke is a file.
+        // Painting: a stand-in, until the stroke is a file.
         s[brush: id, selection: id] = c.painting(drawn: DrawnMasks())
-        XCTAssertTrue(s.isPainting)
+        XCTAssertTrue(DrawnMasks.isLive(try XCTUnwrap(s[brush: id, selection: id]?.file)))
         s[brush: id, selection: id] = painted.brush
-        XCTAssertFalse(s.isPainting)
         // A brush added to a sky mask too.
         let sky = s.addLayer(.sky)
         let added = try XCTUnwrap(s.addSelection(.brush, mode: .subtract, toLayer: s.layers[sky].id))
@@ -162,6 +161,14 @@ final class MaskBrushTests: XCTestCase {
         let less = try resolve()
         XCTAssertEqual(value(less, 0.15, 0.05), 0, accuracy: 0.02, "taken out")
         XCTAssertEqual(value(less, 0.15, 0.15), 1, accuracy: 0.02)
+        // A stroke being painted: rendered, not held (a new one comes with every move).
+        let painting = c.painting()
+        let madeBefore = held.made
+        let live = try XCTUnwrap(EditRenderer.$heldMaps.withValue(held) {
+            EditRenderer.MaskResolver(masks: .unmeasured, guide: guide).mask(Mask(MaskSelection(source: .brush(painting))))
+        })
+        XCTAssertEqual(value(live, 0.15, 0.15), 1, accuracy: 0.02)
+        XCTAssertEqual(held.made, madeBefore)
         // Inverted.
         l.removeSelection(id: l.selections[1].id)
         l.inverted = true

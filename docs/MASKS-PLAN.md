@@ -866,16 +866,19 @@ over 8 levels (6 masks); hair strands and branches stay, a little softer
 - **Rendering:** the renders read a brush's pixels from `DrawnMasks.shared`, keyed by the file:
   PNGs kept, the last 6 decoded pictures kept. `KeepersLibrary.masks(for:…)` (export, the
   library's previews) first puts in the variant's (`loadDrawn`: this device's copies, else
-  fetched); both editors do on open and when another device's edit arrives. The library's preview
+  fetched); both editors do whenever their edit names pixels not here (opened, undone, another
+  device's). The library's preview
   renders wait while a brush's pixels aren't here (`hasDrawn`). The resolver scales them plainly
-  (Lanczos, clamped) over the decode, held per selection. Without its pixels a brush is no mask
+  (Lanczos, clamped) over the decode, held per selection once saved (a stroke being painted
+  isn't: a new one comes with every move). Without its pixels a brush is no mask
   as a mask's own selection and empty as a later one. A brush needs nothing measured.
 - **Mac:** Brush under the + menus' Draw. The picked brush selection shows a circle the brush's
   size (its feather dashed inside) over the picture; a drag paints, ⌥ does the opposite. In place
   of Edge: Paint or Erase, Size (0.3–25 % of the long edge, default 4 %), Feather (default 0.6),
   both remembered on the Mac. Adding a brush turns Show Mask on. While a stroke is painted the
-  edit holds a stand-in file (`MaskFile.isLive`, `EditSettings.isPainting`), which is never saved;
-  one undo step per stroke.
+  edit holds a stand-in file (`DrawnMasks.isLive`); the Mac's autosave waits while anything is
+  dragged (a slider, a handle, a stroke). One undo step per stroke; the next stroke on the same
+  file paints on the last one's canvas rather than decoding the file again.
 - **Phone:** renders brushes and loads their pixels; shows no Edge for one. Can't paint.
 - Tests: `MaskBrushTests` (strokes, building up, erasing, files, saving, rendering the right way
   up, combining, holding, missing pixels, nothing measured) and

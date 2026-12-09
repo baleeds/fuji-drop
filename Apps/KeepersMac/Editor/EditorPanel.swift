@@ -749,10 +749,10 @@ private struct MaskControls: View {
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
-                    EditSlider("Size", value: $model.brushSize, range: MacEditorModel.brushSizes, defaultValue: 0.04, model: model) {
+                    EditSlider("Size", value: $model.brushSize, range: MacEditorModel.brushSizes, defaultValue: MacEditorModel.brushSizeDefault, model: model) {
                         String(format: "%.1f%%", $0 * 100)
                     }
-                    EditSlider("Feather", value: $model.brushFeather, range: 0...1, defaultValue: 0.6, model: model)
+                    EditSlider("Feather", value: $model.brushFeather, range: 0...1, defaultValue: MacEditorModel.brushFeatherDefault, model: model)
                     Text("Drag over the picture to paint; hold ⌥ to do the opposite.")
                         .font(.caption).foregroundStyle(.secondary)
                 case .auto:

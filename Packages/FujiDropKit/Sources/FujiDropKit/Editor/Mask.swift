@@ -31,11 +31,8 @@ public struct Mask: Codable, Equatable, Sendable, Identifiable {
         get { selections[0].inverted }
         set { selections[0].inverted = newValue }
     }
-    /// The first selection's gradient, when it's drawn (M5).
-    public var gradient: MaskGradient? {
-        get { selections[0].gradient }
-        set { selections[0].gradient = newValue }
-    }
+    /// Whether the first selection is drawn (a gradient or brush, M5), not one of the photo's masks.
+    public var isDrawn: Bool { selections[0].isDrawn }
     /// What's done to the first selection before its adjustments (docs/MASKS-PLAN.md M4b): Choke
     /// and Feather.
     public var steps: MaskSteps {
@@ -455,7 +452,7 @@ extension EditSettings {
     /// inverted Sky adjusts everything but the sky), nor one combining others with it (Sky less
     /// the buildings), nor one drawn. Auto's and the region subscript's layer.
     public func layerIndex(_ region: MaskRegion) -> Int? {
-        layers.firstIndex { $0.region == region && !$0.invertsMask && !$0.isCombined && !$0.selections[0].isDrawn }
+        layers.firstIndex { $0.region == region && !$0.invertsMask && !$0.isCombined && !$0.isDrawn }
     }
 
     /// Where a new layer on `region` goes: by `MaskRegion` order among the layers there (People's

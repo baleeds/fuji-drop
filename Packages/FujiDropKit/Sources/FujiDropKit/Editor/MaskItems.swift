@@ -20,7 +20,7 @@ public struct MaskItem: Identifiable, Equatable, Sendable {
     /// Whether it can be adjusted, given the photo's masks (nil: not found yet): its own selection
     /// found in this photo (People: or a face); one drawn (a gradient, a brush) always.
     public func isAvailable(in masks: EditMasks?) -> Bool {
-        main.selections[0].isDrawn || (masks?.has(self) ?? false)
+        main.isDrawn || (masks?.has(self) ?? false)
     }
 }
 
@@ -97,10 +97,6 @@ extension EditSettings {
             layers[i].selections[j].brush = newValue
         }
     }
-
-    /// Whether a stroke is being painted (a brush on pixels not saved, `BrushCanvas.painting`):
-    /// not an edit to save.
-    public var isPainting: Bool { brushFiles.contains(where: \.isLive) }
 
     /// Adds a selection on the region's auto mask (a gradient: a new one) to the layer with `id`,
     /// joined by `mode`; not to People (its person and skin go together) nor People's. Returns its id.
@@ -215,7 +211,7 @@ extension EditMasks {
         if item.main.isCombined {
             return (named ? "\(item.title): " : "") + "\(item.main.selections.count) selections"
         }
-        if item.main.selections[0].isDrawn { return (named ? "\(item.title): " : "") + "drawn by hand" }
+        if item.main.isDrawn { return (named ? "\(item.title): " : "") + "drawn by hand" }
         guard item.isPeople else { return (named ? "\(item.title): " : "") + "\(Self.percent(coverage(item.main))) of photo" }
         var parts: [String] = []
         if people != nil {

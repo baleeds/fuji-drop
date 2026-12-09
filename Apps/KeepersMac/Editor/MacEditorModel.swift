@@ -105,6 +105,7 @@ final class MacEditorModel: ObservableObject {
             // The scopes' area is a place in the finished picture: re-framed, it's somewhere else.
             if scopeRegion != nil, settings.differs(in: .geometry, from: oldValue) { scopeRegion = nil }
             if settings.maskVersions != loadedMaskVersions { reloadMasksForVersions() }
+            if !DrawnMasks.shared.has(settings.brushFiles) { loadBrushes() }
             pictureChanged()
             // Mid-drag only marked: the save is scheduled when it ends (`setDragging`).
             if dragging { unsaved = true } else { scheduleAutosave() }
@@ -364,8 +365,6 @@ final class MacEditorModel: ObservableObject {
                 // The keeper's saved masks (docs/MASKS-PLAN.md M2): never measured again here.
                 await library.useSavedMasks(of: key, in: engine.reading, versions: start.maskVersions,
                                             saving: !variant.isReadOnly)
-                // Its brushes' pixels (docs/MASKS-PLAN.md M5 step 3).
-                await library.loadDrawn(start, of: key)
                 guard generation == self.generation else { return }
                 self.engine = engine
                 engine.heldDecodes = comparing ? 2 : 1
@@ -450,6 +449,8 @@ final class MacEditorModel: ObservableObject {
         scopes.clear()
         undoStack = []
         redoStack = []
+        lastCanvas = nil
+        brushFilesAsked = []
     }
 
     /// Leaving the photo (another opened, or the editor closed), as the iPhone's editor closes:
@@ -974,13 +975,17 @@ final class MacEditorModel: ObservableObject {
         if region == .brush { showMask = true }
     }
 
-    /// The gradient whose handles show over the picture (docs/MASKS-PLAN.md M5 step 2): the
-    /// picked selection of the selected mask, in the Masks tool, when it's a gradient; not while
-    /// cropping, comparing or showing the original.
-    var gradientHandles: (layer: UUID, selection: UUID, gradient: MaskGradient)? {
+    /// The selection drawn on over the picture (docs/MASKS-PLAN.md M5 steps 2, 3): the picked
+    /// selection of the selected mask, in the Masks tool; not while cropping, comparing or showing
+    /// the original.
+    private var drawnTarget: (layer: UUID, selection: MaskSelection)? {
         guard tool == .masks, !cropping, !comparing, !showingOriginal, !readOnly, let item = selectedItem else { return nil }
-        let selection = edgeSelection(of: item)
-        return selection.gradient.map { (item.id, selection.id, $0) }
+        return (item.id, edgeSelection(of: item))
+    }
+
+    /// The gradient whose handles show over the picture: `drawnTarget` when it's a gradient.
+    var gradientHandles: (layer: UUID, selection: UUID, gradient: MaskGradient)? {
+        drawnTarget.flatMap { t in t.selection.gradient.map { (t.layer, t.selection.id, $0) } }
     }
 
     /// A gradient moved by its handles (or its Feather).
@@ -988,35 +993,56 @@ final class MacEditorModel: ObservableObject {
         settings[gradient: layer, selection: selection] = gradient
     }
 
-    /// The brush painted with over the picture (docs/MASKS-PLAN.md M5 step 3): the picked
-    /// selection of the selected mask, in the Masks tool, when it's a brush; as `gradientHandles`.
+    /// The brush painted with over the picture (docs/MASKS-PLAN.md M5 step 3): `drawnTarget`
+    /// when it's a brush.
     var brushTarget: (layer: UUID, selection: UUID, brush: MaskBrush)? {
-        guard tool == .masks, !cropping, !comparing, !showingOriginal, !readOnly, let item = selectedItem else { return nil }
-        let selection = edgeSelection(of: item)
-        return selection.brush.map { (item.id, selection.id, $0) }
+        drawnTarget.flatMap { t in t.selection.brush.map { (t.layer, t.selection.id, $0) } }
     }
 
     /// The brush's radius, a share of the picture's long edge, and how much of it fades out
     /// (0…1); remembered on this Mac.
-    @Published var brushSize = UserDefaults.standard.object(forKey: "brushSize") as? Double ?? 0.04 {
+    @Published var brushSize = UserDefaults.standard.object(forKey: "brushSize") as? Double ?? MacEditorModel.brushSizeDefault {
         didSet { UserDefaults.standard.set(brushSize, forKey: "brushSize") }
     }
-    @Published var brushFeather = UserDefaults.standard.object(forKey: "brushFeather") as? Double ?? 0.6 {
+    @Published var brushFeather = UserDefaults.standard.object(forKey: "brushFeather") as? Double ?? MacEditorModel.brushFeatherDefault {
         didSet { UserDefaults.standard.set(brushFeather, forKey: "brushFeather") }
     }
     /// The brush takes away rather than paints (the panel's Erase; ⌥ while painting flips it).
     @Published var brushErases = false
     static let brushSizes: ClosedRange<Double> = 0.003...0.25
+    static let brushSizeDefault = 0.04, brushFeatherDefault = 0.6
 
     /// The stroke being painted: its canvas and where it goes.
     private var stroke: (canvas: BrushCanvas, layer: UUID, selection: UUID, control: UUID)?
+    /// The last stroke's canvas and the file it ended on: the next stroke on that file paints on
+    /// from it rather than decoding the file again.
+    private var lastCanvas: (canvas: BrushCanvas, layer: UUID, selection: UUID, file: MaskFile?)?
+    /// Brush files asked of the library for this photo (`loadBrushes`), so a file not to be had
+    /// isn't asked again at every change.
+    private var brushFilesAsked: Set<String> = []
+
+    /// Puts the edit's brushes' pixels that aren't here in `DrawnMasks` (docs/MASKS-PLAN.md M5
+    /// step 3), however the edit came (opened, undone, another device's), and renders again.
+    private func loadBrushes() {
+        let missing = settings.brushFiles.filter { !DrawnMasks.shared.has($0) && !brushFilesAsked.contains($0.hash) }
+        guard !missing.isEmpty, let key = photo?.key, let library = session.library else { return }
+        brushFilesAsked.formUnion(missing.map(\.hash))
+        let settings = self.settings, generation = self.generation
+        Task {
+            await library.loadDrawn(settings, of: key)
+            if generation == self.generation { requestRender() }
+        }
+    }
 
     /// A stroke starts at `point` (normalized in the decoded picture); `flip` (⌥) erases when
     /// the brush paints, and paints when it erases. The picture shows it as it's painted; it's
     /// one undo step, saved as the brush's new file when it ends (`endStroke`).
     func beginStroke(at point: CGPoint, flip: Bool) {
         guard stroke == nil, let target = brushTarget, let source else { return }
-        guard let canvas = BrushCanvas(brush: target.brush, decodedSize: source.size) else {
+        let kept = lastCanvas.flatMap { last in
+            last.layer == target.layer && last.selection == target.selection && last.file == target.brush.file ? last.canvas : nil
+        }
+        guard let canvas = kept ?? BrushCanvas(brush: target.brush, decodedSize: source.size) else {
             say("This brush's strokes aren't on this Mac yet.", error: true)
             return
         }
@@ -1029,8 +1055,7 @@ final class MacEditorModel: ObservableObject {
 
     /// The stroke on to `point`.
     func paintStroke(to point: CGPoint) {
-        guard let stroke else { return }
-        stroke.canvas.paint(to: point)
+        guard let stroke, stroke.canvas.paint(to: point) else { return }
         settings[brush: stroke.layer, selection: stroke.selection] = stroke.canvas.painting()
     }
 
@@ -1044,7 +1069,9 @@ final class MacEditorModel: ObservableObject {
                 Task { await library.saveDrawn(file, png: png, of: key) }
             }
             settings[brush: stroke.layer, selection: stroke.selection] = brush
+            lastCanvas = (stroke.canvas, stroke.layer, stroke.selection, brush.file)
         } else {
+            lastCanvas = nil
             say("Couldn't keep the stroke.", error: true)
             settings = committed.settings
         }
@@ -1476,7 +1503,8 @@ final class MacEditorModel: ObservableObject {
     }
 
     private func writeVariant() async {
-        guard unsaved, conflict == nil, let photo, let library = session.library else { return }
+        // Mid-drag (a slider, a handle, a brush stroke): saved when it ends (`setDragging`).
+        guard unsaved, !dragging, conflict == nil, let photo, let library = session.library else { return }
         unsaved = false
         if await !write(current, to: photo, in: library) { unsaved = true }
     }
@@ -1484,8 +1512,6 @@ final class MacEditorModel: ObservableObject {
     /// Writes an edit to its variant (autosave, and leaving the photo). False if it couldn't.
     /// `flush` false: written here and sent to the store later (`flushOutbox`).
     private func write(_ edit: Snapshot, to photo: VariantRef, in library: KeepersLibrary, flush: Bool = true) async -> Bool {
-        // Mid-stroke: saved when it ends, with its file.
-        guard !edit.settings.isPainting else { return false }
         do {
             try await library.updateVariant(photo.id, of: photo.key, settings: edit.settings, auto: .some(edit.auto), flush: flush)
             return true
@@ -1538,8 +1564,6 @@ final class MacEditorModel: ObservableObject {
                 if await library.item(key) != nil { conflict = .deleted }
             } else if let variant, changes.variants.contains(ref),
                       variant.modified.device.id != library.device.id, variant.settings != settings {
-                await library.loadDrawn(variant.settings, of: key)
-                guard photo == ref, conflict == nil else { return }
                 conflict = .changed(device: variant.modified.device.name, theirs: variant.settings, theirsAuto: variant.auto)
             }
             if conflict != nil { autosaveTask?.cancel() }
