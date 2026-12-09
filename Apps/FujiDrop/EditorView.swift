@@ -306,8 +306,7 @@ private struct EditorCanvas: View {
                                   onImageFrame: model.drawing == nil ? nil : { [imageFrame] frame in
                                       DispatchQueue.main.async { imageFrame.rect = frame }
                                   },
-                                  onStroke: model.drawsBrush || model.drawnObject != nil
-                                      ? { [imageFrame] in stroke($0, frame: imageFrame) } : nil)
+                                  onStroke: strokeHandler(frame: imageFrame))
                         .overlay(alignment: .topLeading) {
                             if model.drawing != nil { DrawnOverlay(model: model, frame: imageFrame) }
                         }
@@ -356,10 +355,16 @@ private struct EditorCanvas: View {
         .padding(8)
     }
 
-    /// A finger painting the brush (the stroke, and the brush shown where it is), or selecting an
-    /// object.
+    /// What one finger on the picture does in draw mode: selects an object, paints a brush, or
+    /// (a gradient, or not drawing) nothing (it pans).
+    private func strokeHandler(frame: ImageFrame) -> ((StrokePhase) -> Void)? {
+        if model.drawnObject != nil { return { selectStroke($0, frame: frame) } }
+        if model.drawsBrush { return { stroke($0, frame: frame) } }
+        return nil
+    }
+
+    /// A finger painting the brush: the stroke, and the brush shown where it is.
     private func stroke(_ phase: StrokePhase, frame: ImageFrame) {
-        if model.drawnObject != nil { return selectStroke(phase, frame: frame) }
         frame.finger = phase.point
         switch phase {
         case .began(let p): model.beginStroke(at: p)
@@ -377,7 +382,11 @@ private struct EditorCanvas: View {
     private func selectStroke(_ phase: StrokePhase, frame: ImageFrame) {
         switch phase {
         case .began(let p): frame.painted = [p]
-        case .moved(let p): frame.painted.append(p)
+        case .moved(let p):
+            // Points under 2 pt apart add nothing to the stroke, but redraw it.
+            let size = frame.rect.size
+            if let last = frame.painted.last, hypot((p.x - last.x) * size.width, (p.y - last.y) * size.height) < 2 { return }
+            frame.painted.append(p)
         case .cancelled: frame.painted = []
         case .ended:
             let points = frame.painted, size = frame.rect.size
@@ -429,15 +438,13 @@ private struct DrawnOverlay: View, DrawnOverPicture {
                                 dragging: { model.setDragging($0) })
                     .frame(width: r.width, height: r.height)
                     .offset(x: r.minX, y: r.minY)
-            } else if model.drawnObject != nil {
-                if frame.painted.count > 1 {
-                    Path { $0.addLines(frame.painted.map { CGPoint(x: $0.x * r.width, y: $0.y * r.height) }) }
-                        .stroke((model.selectRemoves ? Color.red : Color.white).opacity(0.55),
-                                style: StrokeStyle(lineWidth: EditorCanvas.selectWidth, lineCap: .round, lineJoin: .round))
-                        .frame(width: r.width, height: r.height)
-                        .offset(x: r.minX, y: r.minY)
-                        .allowsHitTesting(false)
-                }
+            } else if model.drawnObject != nil, frame.painted.count > 1 {
+                Path { $0.addLines(frame.painted.map { CGPoint(x: $0.x * r.width, y: $0.y * r.height) }) }
+                    .stroke((model.selectRemoves ? Color.red : Color.white).opacity(0.55),
+                            style: StrokeStyle(lineWidth: EditorCanvas.selectWidth, lineCap: .round, lineJoin: .round))
+                    .frame(width: r.width, height: r.height)
+                    .offset(x: r.minX, y: r.minY)
+                    .allowsHitTesting(false)
             } else if model.drawsBrush {
                 GeometryReader { geo in
                     if let at = brushCenter(r, in: geo.size) {
@@ -1535,7 +1542,7 @@ private struct ObjectControls: View {
     }
 
     private var hint: String {
-        if model.selecting { return model.selectModelLoaded ? "Selecting…" : "Loading the selection model…" }
+        if model.selecting { return EditorModel.selectModelLoaded ? "Selecting…" : "Loading the selection model…" }
         if object.isEmpty { return "Tap the thing to select, paint over it, or circle it. Two fingers zoom." }
         return model.selectRemoves ? "Tap or paint over what to leave out." : "Tap or paint over more to add it."
     }
