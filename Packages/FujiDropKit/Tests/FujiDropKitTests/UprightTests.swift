@@ -72,7 +72,7 @@ final class UprightTests: XCTestCase {
         }
         for rotation in 0..<4 { for mirrored in [false, true] {
             var s = EditSettings()
-            (s.rotation, s.mirrored, s.focal35) = (rotation, mirrored, 35)
+            (s.rotation, s.mirrored) = (rotation, mirrored)
             s.shownVertical = 10
             XCTAssertEqual(s.shownVertical, 10, accuracy: 1e-9)
             XCTAssertEqual(s.shownHorizontal, 0, accuracy: 1e-9)
@@ -131,19 +131,16 @@ final class UprightTests: XCTestCase {
         }
     }
 
-    /// The lens is the photo's: Reset keeps it, and Geometry pasted from another photo (its
-    /// Vertical and Horizontal) warps with this photo's lens; Geometry back at its start isn't a
-    /// change.
+    /// The lens is the photo's, not Geometry's: Reset keeps it, copying Geometry brings the
+    /// angles but not the lens, and a lens alone isn't a Geometry change.
     func testTheLensStaysWithThePhoto() {
         var here = EditSettings(), there = EditSettings()
         (here.focal35, there.focal35) = (23, 84)
         (there.vertical, there.horizontal) = (5, -3)
         XCTAssertEqual(here.cleared.focal35, 23)
-        let fresh = here.cleared
+        XCTAssertFalse(EditSettings().differs(in: .geometry, from: here))
         here.copy(.geometry, from: there)
         XCTAssertEqual([here.vertical, here.horizontal, here.focal35], [5, -3, 23])
-        here.copy(.geometry, from: fresh)
-        XCTAssertFalse(here.differs(in: .geometry, from: fresh))
     }
 
     func testDecodedPointUndoesTheWarpAndCrop() {

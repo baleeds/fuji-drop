@@ -398,10 +398,10 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// the right side forward, so a wall running away to the right faces the lens.
     public var horizontal: Double = 0
     /// The lens's 35 mm-equivalent focal length (`EditRenderer.Source.focal35`), for Vertical and
-    /// Horizontal: the photo's, as its base exposure is, so it's set when an edit is made or
-    /// opened (`unedited`, `prepareForEditing`) and kept by Reset and by pasting Geometry from
-    /// another photo. Kept with the edit so every render (and the crop overlay, which has no
-    /// source) warps alike. 0 if unknown (`Upright` takes 35 mm).
+    /// Horizontal. The photo's, like `baseExposure`: set by `unedited` and `prepareForEditing`,
+    /// kept by `cleared`, not part of Geometry (so resetting it, or a later paste from another
+    /// photo, keeps this lens). Stored so every render and the crop overlay warp alike. 0 if
+    /// unknown (`Upright` takes 35 mm).
     public var focal35: Double = 0
     /// Whether Vertical or Horizontal is set (more than a turn).
     public var usesUpright: Bool { abs(vertical) > 0.001 || abs(horizontal) > 0.001 }
