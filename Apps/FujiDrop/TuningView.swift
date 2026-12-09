@@ -26,6 +26,9 @@ struct TuningView: View {
     @ObservedObject private var appLibrary = AppLibrary.shared
     @Environment(\.dismiss) private var dismiss
 
+    /// Not while an export runs, and only with edits to read (Photos' or the library's).
+    private var canExport: Bool { !exporting && !(saved.isEmpty && appLibrary.library == nil) }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -67,9 +70,9 @@ struct TuningView: View {
                 LibrarySettingsSection(appLibrary: appLibrary)
                 Section {
                     Button(exporting ? "Exporting…" : "Export Edits for Auto") { exportEdits(allStocks: false) }
-                        .disabled(exporting || (saved.isEmpty && appLibrary.library == nil))
+                        .disabled(!canExport)
                     Button("Back Up All Edits") { exportEdits(allStocks: true) }
-                        .disabled(exporting || (saved.isEmpty && appLibrary.library == nil))
+                        .disabled(!canExport)
                 } header: {
                     Text("Developer")
                 } footer: {
@@ -109,15 +112,20 @@ struct TuningView: View {
             let report: @Sendable (String) -> (Int, Int) -> Void = { source in
                 { done, total in Task { @MainActor in exportStatus = "\(source): exporting \(done) of \(total)…" } }
             }
-            // The library first; then keepers still only in Photos (not yet moved into it).
+            // The library first; then keepers still only in Photos (not yet moved into it), and
+            // those moved in unedited (a Photos edit Keepers couldn't read stays in Photos).
             var r = await appLibrary.exportEdits(stock: stock, into: folder, progress: report("Library"))
-            let inLibrary = await appLibrary.library?.keys ?? []
-            let photosIDs = saved.filter { $0.value != $0.key && !inLibrary.contains($0.key) }.map(\.value)
+            let inLibrary = (await appLibrary.library?.keys ?? []).subtracting(r.uneditedInLibrary)
+            let photos = saved.filter { $0.value != $0.key && !inLibrary.contains($0.key) }
+            r.notEdited -= photos.keys.filter(r.uneditedInLibrary.contains).count   // Photos counts them now
+            let photosIDs = photos.map(\.value)
             r = await PhotoEditor.exportEdits(assetIDs: photosIDs, stock: stock, into: folder, adding: r,
                                               progress: report("Photos"))
             var status = allStocks
                 ? "Backed up \(r.exported) edits; skipped \(r.older) from before the film engine, \(r.notEdited) unedited."
                 : "Exported \(r.exported) on Neutral; skipped \(r.otherStock) on other stocks, \(r.older) from before the film engine, \(r.notEdited) unedited."
+            if r.jpegs > 0 { status += " \(r.jpegs) JPEG keepers left out (Auto reads RAWs)." }
+            if r.waitingForWiFi > 0 { status += " \(r.waitingForWiFi) originals in Google Drive waiting for Wi-Fi (Use Cellular Data is off)." }
             if !r.failed.isEmpty { status += " Failed: " + r.failed.joined(separator: "; ") }
             exportStatus = status
             exporting = false

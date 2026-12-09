@@ -11,6 +11,14 @@ public struct EditExport: Sendable {
     /// Photos edits from before the film engine: they open on Standard, but weren't made on it.
     public var older = 0
     public var failed: [String] = []
+    /// JPEG keepers left out of Auto's export (Auto reads RAWs; a backup has them).
+    public var jpegs = 0
+    /// Keepers whose original is only in Google Drive, not downloaded: the cellular setting
+    /// (Settings › Use Cellular Data) is off and there's no Wi-Fi.
+    public var waitingForWiFi = 0
+    /// Library keepers with no edit here: a Photos edit Keepers couldn't read stays behind when
+    /// a keeper is moved in (`editLeftBehind`), so Photos is asked for theirs.
+    public var uneditedInLibrary: Set<String> = []
     /// File names used so far, so a second photo with the same name doesn't overwrite the first.
     var names = Set<String>()
 
@@ -31,18 +39,25 @@ public struct EditExport: Sendable {
 extension LibrarySession {
     /// Writes each keeper's edit into `directory`: the main variant's when it's on `stock` (nil:
     /// any) and changes something Auto sets, else the most recently changed variant that does.
-    /// Originals in Google Drive are downloaded. JPEG keepers are skipped (Auto reads RAWs).
+    /// Originals in Google Drive are downloaded, over cellular only as its setting allows. JPEG
+    /// keepers are skipped for Auto (`stock` set: Auto reads RAWs), kept in a backup.
     public func exportEdits(stock: String?, into directory: URL, adding start: EditExport = EditExport(),
                             progress: @escaping @Sendable (Int, Int) -> Void) async -> EditExport {
         var result = start
         guard let library else { return result }
-        let items = await library.items.filter { $0.original.kind != .jpeg }
+        var items = await library.items
+        if stock != nil {
+            let raws = items.filter { $0.original.kind != .jpeg }
+            result.jpegs += items.count - raws.count
+            items = raws
+        }
         for (i, item) in items.enumerated() {
             progress(i, items.count)
             let edited = await library.variants(of: item.key)
                 .filter { !$0.isReadOnly && AutoAdjust.Values($0.settings) != AutoAdjust.Values() }
             guard !edited.isEmpty else {
                 result.notEdited += 1
+                result.uneditedInLibrary.insert(item.key)
                 continue
             }
             let main = await library.mainVariant(of: item.key)?.id
@@ -52,12 +67,19 @@ extension LibrarySession {
                 continue
             }
             do {
-                let original = try await originalFile(for: item.key)
+                // Not `asked`: a whole library could otherwise come down over cellular.
+                let original = try await originalFile(for: item.key, asked: false)
                 let stem = result.claim(item.name)
                 let ext = (item.original.fileName as NSString).pathExtension
-                try FileManager.default.copyItem(at: original, to: directory.appendingPathComponent("\(stem).\(ext)"))
-                try variant.settings.encoded().write(to: directory.appendingPathComponent("\(stem).json"))
+                let settings = variant.settings
+                // The copy (a RAW, tens of MB) off the main actor.
+                try await Task.detached {
+                    try FileManager.default.copyItem(at: original, to: directory.appendingPathComponent("\(stem).\(ext)"))
+                    try settings.encoded().write(to: directory.appendingPathComponent("\(stem).json"))
+                }.value
                 result.exported += 1
+            } catch DriveError.waitingForWiFi {
+                result.waitingForWiFi += 1
             } catch {
                 result.failed.append("\(item.name): \(error.localizedDescription)")
             }
