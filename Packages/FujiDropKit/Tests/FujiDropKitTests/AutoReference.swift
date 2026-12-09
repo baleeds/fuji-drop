@@ -12,8 +12,9 @@ import XCTest
 ///
 /// Only edits made on the film engine count (`EditSettings.decodeFilmEdit`: earlier ones open
 /// on Standard but weren't made on it), and only if they change something Auto sets.
-/// Developer › Export edits for Auto in the app writes both files for every Neutral edit
-/// (`PhotoEditor.exportEdits`).
+/// Developer › Export edits for Auto in the app writes the JSON (and, from Photos, the AAE) for
+/// every Neutral edit in the Keepers library and in Photos
+/// (`LibrarySession.exportEdits`, `PhotoEditor.exportEdits`).
 enum AutoReference {
     /// The owner's edit of `raf`, if a sidecar is there and holds a Keepers edit.
     static func edit(for raf: URL) -> EditSettings? {

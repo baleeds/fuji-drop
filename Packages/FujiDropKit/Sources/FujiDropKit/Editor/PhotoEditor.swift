@@ -113,29 +113,18 @@ public enum PhotoEditor {
         }
     }
 
-    /// Developer: the owner's Keepers edits as ground truth for Auto (`docs/AUTO-PLAN.md`).
+    /// Developer: the owner's Keepers edits in Photos as ground truth for Auto (`EditExport`).
     /// For each asset with a Keepers edit made on the film engine, on `stock` (nil: any), with
     /// at least one of the values Auto sets changed, writes its RAW and, beside it,
     /// `<name>.json` (the edit's `EditSettings` as saved) and `<name>.AAE` (Photos' adjustment-data
-    /// resource as stored, when Photos gives it). `directory` is emptied first.
-    public struct EditExport: Sendable {
-        public var exported = 0
-        public var otherStock = 0
-        public var notEdited = 0
-        /// Edits from before the film engine: they open on Standard, but weren't made on it.
-        public var older = 0
-        public var failed: [String] = []
-    }
-
+    /// resource as stored, when Photos gives it), adding to `start`.
     public static func exportEdits(assetIDs: [String], stock: String? = StockLibrary.standardID, into directory: URL,
+                                   adding start: EditExport = EditExport(),
                                    progress: @escaping @Sendable (Int, Int) -> Void) async -> EditExport {
-        var result = EditExport()
-        try? FileManager.default.removeItem(at: directory)
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var result = start
         let fetched = PHAsset.fetchAssets(withLocalIdentifiers: assetIDs, options: nil)
         var assets: [PHAsset] = []
         fetched.enumerateObjects { asset, _, _ in assets.append(asset) }
-        var names = Set<String>()
         let options = PHAssetResourceRequestOptions()
         options.isNetworkAccessAllowed = true
         for (i, asset) in assets.enumerated() {
@@ -158,9 +147,7 @@ public enum PhotoEditor {
                 if AutoAdjust.Values(settings) == AutoAdjust.Values() { result.notEdited += 1; continue }
                 if let stock, settings.stock != stock { result.otherStock += 1; continue }
                 // One name per file; a second card's DSCF number gets a suffix.
-                var stem = (rawResource.originalFilename as NSString).deletingPathExtension
-                if names.contains(stem) { stem += "-\(i)" }
-                names.insert(stem)
+                let stem = result.claim((rawResource.originalFilename as NSString).deletingPathExtension)
                 let ext = (rawResource.originalFilename as NSString).pathExtension
                 try await PHAssetResourceManager.default().writeData(
                     for: rawResource, toFile: directory.appendingPathComponent("\(stem).\(ext)"), options: options)

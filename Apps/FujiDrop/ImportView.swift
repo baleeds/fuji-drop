@@ -99,7 +99,7 @@ private struct RootContent: View {
                            showSettings = false
                            model.endSession()
                        } : nil,
-                       savedAssetIDs: Array(model.saved.values))
+                       saved: model.saved)
             .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showConnect) {

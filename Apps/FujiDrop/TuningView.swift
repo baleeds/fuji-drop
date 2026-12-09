@@ -14,8 +14,9 @@ struct TuningView: View {
     /// Ends the camera session; nil when there isn't one.
     var disconnectTitle = "Disconnect camera"
     let disconnect: (() -> Void)?
-    /// Photos assets Keepers saved, for Developer › Export edits for Auto.
-    var savedAssetIDs: [String] = []
+    /// Keepers saved (key: Photos asset id, or the key itself for a library keep), for
+    /// Developer › Export edits for Auto.
+    var saved: [String: String] = [:]
     @AppStorage("showGroupingDetails") private var showDetails = false
     @AppStorage(SaveFormat.key) private var saveFormat = SaveFormat.raf
     @AppStorage(SaveFormat.keepRAFKey) private var keepRAF = false
@@ -66,13 +67,13 @@ struct TuningView: View {
                 LibrarySettingsSection(appLibrary: appLibrary)
                 Section {
                     Button(exporting ? "Exporting…" : "Export Edits for Auto") { exportEdits(allStocks: false) }
-                        .disabled(exporting || savedAssetIDs.isEmpty)
+                        .disabled(exporting || (saved.isEmpty && appLibrary.library == nil))
                     Button("Back Up All Edits") { exportEdits(allStocks: true) }
-                        .disabled(exporting || savedAssetIDs.isEmpty)
+                        .disabled(exporting || (saved.isEmpty && appLibrary.library == nil))
                 } header: {
                     Text("Developer")
                 } footer: {
-                    Text(exportStatus ?? "Export writes the RAW and settings of every Keepers edit on Neutral into the app's Documents/AutoExport, for Auto's contact sheets on the Mac. Back up writes every Keepers edit on any stock into Documents/EditBackup.")
+                    Text(exportStatus ?? "Export writes the RAW and settings of every Keepers edit on Neutral, in the Keepers Library and in Photos, into the app's Documents/AutoExport, for Auto's contact sheets on the Mac. Back up writes every Keepers edit on any stock into Documents/EditBackup.")
                 }
                 LibraryDeveloperSection(appLibrary: appLibrary)
                 Section {
@@ -99,13 +100,21 @@ struct TuningView: View {
     /// Auto's Neutral ground truth into Documents/AutoExport.
     private func exportEdits(allStocks: Bool) {
         exporting = true
-        let ids = savedAssetIDs
+        let saved = saved
+        let stock = allStocks ? nil : StockLibrary.standardID
         let folder = URL.documentsDirectory.appendingPathComponent(allStocks ? "EditBackup" : "AutoExport", isDirectory: true)
+        try? FileManager.default.removeItem(at: folder)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         Task {
-            let r = await PhotoEditor.exportEdits(assetIDs: ids, stock: allStocks ? nil : StockLibrary.standardID,
-                                                  into: folder) { done, total in
-                Task { @MainActor in exportStatus = "Exporting \(done) of \(total)…" }
+            let report: @Sendable (String) -> (Int, Int) -> Void = { source in
+                { done, total in Task { @MainActor in exportStatus = "\(source): exporting \(done) of \(total)…" } }
             }
+            // The library first; then keepers still only in Photos (not yet moved into it).
+            var r = await appLibrary.exportEdits(stock: stock, into: folder, progress: report("Library"))
+            let inLibrary = await appLibrary.library?.keys ?? []
+            let photosIDs = saved.filter { $0.value != $0.key && !inLibrary.contains($0.key) }.map(\.value)
+            r = await PhotoEditor.exportEdits(assetIDs: photosIDs, stock: stock, into: folder, adding: r,
+                                              progress: report("Photos"))
             var status = allStocks
                 ? "Backed up \(r.exported) edits; skipped \(r.older) from before the film engine, \(r.notEdited) unedited."
                 : "Exported \(r.exported) on Neutral; skipped \(r.otherStock) on other stocks, \(r.older) from before the film engine, \(r.notEdited) unedited."
