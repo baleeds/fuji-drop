@@ -477,6 +477,8 @@ final class MacEditorModel: ObservableObject {
         selectingObject = nil
         selectionOpen = false
         unmattable = []
+        matteWaiting = []
+        finishedSelecting = nil
     }
 
     /// Leaving the photo (another opened, or the editor closed), as the iPhone's editor closes:
@@ -1113,8 +1115,8 @@ final class MacEditorModel: ObservableObject {
     /// Brush files being queued to the store (`KeepersLibrary.saveDrawn`), in order: a write of
     /// the edit waits for them, so the store never has an edit before its brush's file.
     private var drawnSaving: Task<Void, Never>?
-    /// Brush and selection files asked of the library for this photo (`loadDrawn`), so a file not to be had
-    /// isn't asked again at every change.
+    /// Brush and selection files being asked of the library (`loadDrawn`): not asked again
+    /// meanwhile.
     private var drawnFilesAsked: Set<String> = []
 
     /// Puts the edit's brushes' and smart selections' pixels that aren't here in `DrawnMasks`
@@ -1126,7 +1128,9 @@ final class MacEditorModel: ObservableObject {
         let settings = self.settings, generation = self.generation
         Task {
             await library.loadDrawn(settings, of: key)
-            if generation == self.generation { requestRender() }
+            // Asked again at the next change (the library fetches again only now and then).
+            drawnFilesAsked.subtract(missing.map(\.hash))
+            if generation == self.generation, missing.contains(where: { DrawnMasks.shared.has($0) }) { requestRender() }
         }
     }
 
@@ -1223,6 +1227,11 @@ final class MacEditorModel: ObservableObject {
     private var selector: AnyObject?
     /// Selections whose matting failed on this photo: not tried again each time it's picked.
     private var unmattable: Set<MaskFile> = []
+    /// Selections to matte once the one being matted is (`matte`), in turn.
+    private var matteWaiting: [(layer: UUID, selection: UUID)] = []
+    /// The selecting last finished (Done, or another mask picked): what Vision was still working
+    /// on for it is kept, then matted (`select`).
+    private var finishedSelecting: UUID?
 
     /// Starts selecting the smart selection picked, from the edit as it was at `start`: before
     /// it was added, when it's new.
@@ -1239,6 +1248,7 @@ final class MacEditorModel: ObservableObject {
     func finishSelecting() {
         guard let s = selectingObject else { return }
         selectingObject = nil
+        finishedSelecting = s.id
         matte(s.layer, s.selection)
     }
 
@@ -1284,7 +1294,7 @@ final class MacEditorModel: ObservableObject {
 
     /// Asks Vision for `next` (`SmartSelector`, made at the first click from the photo's reference
     /// decode) and puts what it selected in the edit as one undo step, its file kept with the
-    /// photo. Dropped if selecting ended meanwhile (Done waits for it; Cancel doesn't).
+    /// photo. Kept if selecting finished meanwhile (then matted), dropped if it was given up.
     private func select(_ next: MaskSelected, layer: UUID, selection: UUID) {
         guard #available(macOS 27, *), !selecting, let session = selectingObject?.id, let reading = engine?.reading,
               let key = photo?.key else { return }
@@ -1303,7 +1313,8 @@ final class MacEditorModel: ObservableObject {
                 }
                 let plane = try await selector.select(next)
                 selectModelLoaded = true
-                guard generation == self.generation, selectingObject?.id == session else { return }
+                let live = selectingObject?.id == session
+                guard generation == self.generation, live || finishedSelecting == session else { return }
                 var made = next
                 // Encoded off the main thread.
                 if let plane, let (file, png) = await Task.detached(operation: { DrawnMasks.shared.keep(plane) }).value {
@@ -1311,6 +1322,7 @@ final class MacEditorModel: ObservableObject {
                     if let png { saveDrawn(file, png: png, of: key) }
                 }
                 settings[selected: layer, selection: selection] = made
+                if !live { matte(layer, selection) }
             } catch {
                 Self.log.error("Smart select failed: \(error.localizedDescription, privacy: .public)")
                 if generation == self.generation { say("Couldn't select: \(error.localizedDescription)", error: true) }
@@ -1321,7 +1333,11 @@ final class MacEditorModel: ObservableObject {
     /// The selection's matte, made off the main thread and put in the edit as part of the step
     /// that made the selection (not one of its own), unless it's changed meanwhile.
     private func matte(_ layer: UUID, _ selection: UUID) {
-        guard !matting, let source, let key = photo?.key, let selected = settings[selected: layer, selection: selection],
+        guard !matting else {
+            if !matteWaiting.contains(where: { $0 == (layer, selection) }) { matteWaiting.append((layer, selection)) }
+            return
+        }
+        guard let source, let key = photo?.key, let selected = settings[selected: layer, selection: selection],
               selected.needsMatting, let file = selected.file else { return }
         matting = true
         let generation = self.generation
@@ -1330,10 +1346,19 @@ final class MacEditorModel: ObservableObject {
             let made = await Background.editor { Result { try MaskSelected.matted(file, source: source).flatMap { DrawnMasks.shared.keep($0) } } }
             guard generation == self.generation else { return }
             matting = false
+            // Then those that waited (each matted only if it still needs it).
+            defer {
+                let waiting = matteWaiting
+                matteWaiting = []
+                for w in waiting { matte(w.layer, w.selection) }
+            }
             switch made {
             case .success(let (matted, png)?):
-                // Selected again meanwhile: matted when that's done.
-                guard var selected = settings[selected: layer, selection: selection], selected.file == file else { return }
+                // Selected again meanwhile: that matted instead.
+                guard var selected = settings[selected: layer, selection: selection], selected.file == file else {
+                    matte(layer, selection)
+                    return
+                }
                 if let png { saveDrawn(matted, png: png, of: key) }
                 selected.matted = matted
                 guard !dragging else {

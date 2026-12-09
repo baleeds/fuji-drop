@@ -142,7 +142,7 @@ final class MaskRegionTests: XCTestCase {
         s[.greenery].saturation = 0.3
         XCTAssertEqual(s[.person].exposure, 0.5, "people keep their saved keys")
         XCTAssertEqual(s[.skin].hue, -0.3)
-        XCTAssertEqual(s.masksInUse, [.sky, .greenery, .person, .skin])
+        XCTAssertEqual(s.masksInUse, [.person, .skin, .sky, .greenery], "the Masks tool's order")
         XCTAssertTrue(s.usesScene)
         XCTAssertTrue(s.usesPeople)
         XCTAssertEqual(EditSettings.decode(try s.encoded()), s)
@@ -168,7 +168,7 @@ final class MaskRegionTests: XCTestCase {
         s[.ground].warmth = 0.2
         s[.subject].exposure = 0.3
         s[.background].clarity = -0.6
-        XCTAssertEqual(s.masksInUse, [.mountains, .buildings, .ground, .background, .subject])
+        XCTAssertEqual(s.masksInUse, [.subject, .background, .mountains, .ground, .buildings], "the Masks tool's order")
         XCTAssertTrue(s.usesScene)
         XCTAssertTrue(s.usesSubject)
         XCTAssertFalse(s.usesPeople)
@@ -217,7 +217,7 @@ final class MaskRegionTests: XCTestCase {
         s[.windows].exposure = -1
         s[.vehicles].clarity = 0.4
         s[.animals].saturation = 0.1
-        XCTAssertEqual(s.masksInUse, [.flowers, .walls, .windows, .vehicles, .animals])
+        XCTAssertEqual(s.masksInUse, [.windows, .flowers, .walls, .vehicles, .animals], "the Masks tool's order")
         XCTAssertEqual(s[.windows].exposure, -1)
         XCTAssertEqual(EditSettings.decode(try s.encoded()), s)
         let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: s.encoded()) as? [String: Any])

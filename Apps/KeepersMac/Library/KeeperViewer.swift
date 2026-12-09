@@ -104,7 +104,8 @@ struct KeeperViewer: View {
         .onKeyPress(.return) {
             guard editing else { return .ignored }
             if editor.isSelectingObject {
-                editor.doneSelecting()
+                // As its Done: not while Vision's working on a click.
+                if !editor.selecting { editor.doneSelecting() }
                 return .handled
             }
             guard editor.cropping else { return .ignored }

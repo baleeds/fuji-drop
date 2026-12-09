@@ -143,6 +143,17 @@ final class MaskTests: XCTestCase {
         XCTAssertEqual(s.layers.count, 5, "reset keeps the layers")
     }
 
+    func testAutoAddsAfterDrawnMasks() {
+        var s = EditSettings()
+        s.addMaskItem(.water)
+        s.addMaskItem(.linearGradient)
+        s[.water].exposure = 0.2
+        s[.sky].exposure = -0.3
+        s[.greenery].saturation = 0.1
+        XCTAssertEqual(s.layers.map(\.region), [.water, .linearGradient, .sky, .greenery],
+                       "Auto's after the gradient added first, in the tool order")
+    }
+
     func testPlusAddsPeopleAfterTheRest() {
         var s = EditSettings()
         s.addMaskItem(.sky)

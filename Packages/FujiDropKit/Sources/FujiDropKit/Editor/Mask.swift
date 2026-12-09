@@ -514,12 +514,14 @@ extension EditSettings {
         layers.firstIndex { $0.region == region && !$0.invertsMask && !$0.isCombined && !$0.isDrawn }
     }
 
-    /// Where a new layer on `region` goes: by the Masks tool's order (`MaskRegion.toolOrder`)
-    /// among the layers there (People's skin straight after its person), so the masks Auto adds
-    /// list and render in that order (owner, Dec 9).
+    /// Where a new layer on `region` goes: after any drawn one (masks list and render in the order
+    /// added), and among the found ones after it by the Masks tool's order (`MaskRegion.toolOrder`;
+    /// People's skin straight after its person), so the masks Auto adds list and render in that
+    /// order (owner, Dec 9).
     func insertionIndex(_ region: MaskRegion) -> Int {
         let rank = region.toolRank
-        return layers.firstIndex { $0.region.toolRank > rank } ?? layers.count
+        let start = layers.lastIndex(where: \.isDrawn).map { $0 + 1 } ?? 0
+        return layers[start...].firstIndex { $0.region.toolRank > rank } ?? layers.count
     }
 
     /// Adds the region's layer (People: the person and their skin), unless there is one.

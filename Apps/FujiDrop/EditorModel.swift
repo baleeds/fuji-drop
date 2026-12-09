@@ -83,8 +83,8 @@ final class EditorModel: ObservableObject {
             scheduleAutosave()
         }
     }
-    /// Brush files asked of the library (`loadBrushes`), so a file not to be had isn't asked
-    /// again at every change.
+    /// Brush and selection files being asked of the library (`loadDrawn`): not asked again
+    /// meanwhile.
     private var drawnFilesAsked: Set<String> = []
 
     /// Puts the edit's brushes' and smart selections' pixels that aren't here (made on the Mac;
@@ -97,7 +97,9 @@ final class EditorModel: ObservableObject {
         let settings = self.settings
         Task {
             await library.loadDrawn(settings, of: key)
-            requestRender()
+            // Asked again at the next change (the library fetches again only now and then).
+            drawnFilesAsked.subtract(missing.map(\.hash))
+            if missing.contains(where: { DrawnMasks.shared.has($0) }) { requestRender() }
         }
     }
     /// The tools whose values differ from a new edit's (their dots in the tool bar).

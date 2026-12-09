@@ -241,7 +241,8 @@ edit-version bump: 16 → 17 or later, whatever's current when this lands.
     to reorder is gone. (Dec 6 to 7 the items were in render order, which put People last.)
   - **Order again (owner, Dec 9):** items in render order, which is the order they were added;
     layers made through `settings[region]` (Auto, `addLayer`) go in at their place in the order
-    above, so Auto's masks list in it. + (People too) adds after the rest. Edits saved before
+    above, among the layers after the last drawn one (a drawn mask added first stays first), so
+    Auto's masks list in it. + (People too) adds after the rest. Edits saved before
     keep their layers' order; + offers its regions in the order above as before.
   - Reset clears the selected item's adjustments and keeps the layer. Show Mask tints the
     selected item through the resolver. New layers from + render on top (after the rest).

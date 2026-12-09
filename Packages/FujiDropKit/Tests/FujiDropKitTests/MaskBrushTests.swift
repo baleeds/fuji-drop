@@ -101,6 +101,25 @@ final class MaskBrushTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(empty.brush.file).isEmpty)
     }
 
+    func testKeepsPNGsUpToABudget() throws {
+        func painted(at x: Double) throws -> (MaskFile, Data) {
+            let c = try canvas()
+            c.begin(size: 0.03, feather: 0.3, erase: false)
+            c.paint(to: CGPoint(x: x, y: 0.2))
+            let (brush, png) = try XCTUnwrap(c.finish(drawn: DrawnMasks()))
+            return (try XCTUnwrap(brush.file), try XCTUnwrap(png))
+        }
+        let (a, pa) = try painted(at: 0.1), (b, pb) = try painted(at: 0.5), (c, pc) = try painted(at: 0.8)
+        let drawn = DrawnMasks(pngBytesKept: pa.count + pb.count)
+        drawn.add(a, png: pa)
+        drawn.add(b, png: pb)
+        XCTAssertNotNil(drawn.plane(a), "a used: b's now the oldest")
+        drawn.add(c, png: pc)
+        XCTAssertTrue(drawn.has(a))
+        XCTAssertFalse(drawn.has(b), "let go: read again from the library when needed")
+        XCTAssertTrue(drawn.has(c))
+    }
+
     func testStrokesOneAtATimeOnAPart() throws {
         let strokes = BrushStrokes(), layer = UUID(), part = UUID(), size = CGSize(width: 3000, height: 2000)
         XCTAssertTrue(strokes.begin(MaskBrush(), key: "k", layer: layer, selection: part, decodedSize: size,

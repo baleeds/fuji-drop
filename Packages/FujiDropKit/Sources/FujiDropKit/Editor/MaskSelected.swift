@@ -231,8 +231,14 @@ public final class SmartSelector: @unchecked Sendable {
     public func select(_ selected: MaskSelected) async throws -> MaskPlane? {
         guard !selected.isEmpty else { return nil }
         var made: [Asked] = []
-        for (i, part) in selected.parts.enumerated() {
-            made.append(try await select(part, kept: i < asked.count ? asked[i] : nil))
+        do {
+            for (i, part) in selected.parts.enumerated() {
+                made.append(try await select(part, kept: i < asked.count ? asked[i] : nil))
+            }
+        } catch {
+            // The failed object's request may hold clicks its part doesn't: asked again anew.
+            asked = made
+            throw error
         }
         asked = made
         guard var union = made.first?.plane.data else { return nil }

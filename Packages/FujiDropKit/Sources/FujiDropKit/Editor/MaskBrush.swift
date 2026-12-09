@@ -40,7 +40,11 @@ public final class DrawnMasks: @unchecked Sendable {
     public static let shared = DrawnMasks()
 
     private let lock = NSLock()
-    private var pngs: [String: Data] = [:]
+    /// Files' PNGs, the most recently used last, up to `pngBytesKept`: one let go is read again
+    /// from where the library keeps it (`KeepersLibrary.loadDrawn`) when it's next needed.
+    private var pngs: [(hash: String, png: Data)] = []
+    private var pngBytes = 0
+    private let pngBytesKept: Int
     /// The pictures made, the most recently used last.
     private var images: [(hash: String, image: CIImage)] = []
     private let imagesKept = 6
@@ -54,13 +58,13 @@ public final class DrawnMasks: @unchecked Sendable {
     /// new one comes with each move.
     static func isLive(_ file: MaskFile) -> Bool { file.hash.hasPrefix(livePrefix) }
 
-    public init() {}
+    public init(pngBytesKept: Int = 48 << 20) { self.pngBytesKept = pngBytesKept }
 
     /// Whether it has `file`'s pixels (a stroke being painted's too).
     public func has(_ file: MaskFile) -> Bool {
         lock.withLock {
             // A stroke being painted's always: `image` gives the latest.
-            file.isEmpty || Self.isLive(file) || pngs[file.hash] != nil || images.contains { $0.hash == file.hash }
+            file.isEmpty || Self.isLive(file) || pngs.contains { $0.hash == file.hash } || images.contains { $0.hash == file.hash }
         }
     }
 
@@ -69,14 +73,14 @@ public final class DrawnMasks: @unchecked Sendable {
 
     /// `file`'s pixels as saved.
     public func add(_ file: MaskFile, png: Data) {
-        lock.withLock { pngs[file.hash] = png }
+        lock.withLock { keepPNG(file.hash, png) }
     }
 
     /// `file`'s pixels as painted, `plane` (`MaskFile.make`'s): kept as a picture too, so the
     /// render after a stroke doesn't decode its PNG.
     func add(_ file: MaskFile, png: Data?, plane: MaskPlane) {
         lock.withLock {
-            if let png { pngs[file.hash] = png }
+            if let png { keepPNG(file.hash, png) }
             keep(file.hash, plane.image)
         }
     }
@@ -93,7 +97,7 @@ public final class DrawnMasks: @unchecked Sendable {
                 images.append(kept)
                 return kept.image
             }
-            let png = pngs[file.hash]
+            let png = usedPNG(file.hash)
             guard file.isEmpty || png != nil, let plane = file.plane(png) else { return nil }
             let image = plane.image
             keep(file.hash, image)
@@ -103,7 +107,7 @@ public final class DrawnMasks: @unchecked Sendable {
 
     /// `file`'s pixels as a plane (to paint on); nil if they aren't here.
     func plane(_ file: MaskFile) -> MaskPlane? {
-        let png = lock.withLock { pngs[file.hash] }
+        let png = lock.withLock { usedPNG(file.hash) }
         guard file.isEmpty || png != nil else { return nil }
         return file.plane(png)
     }
@@ -119,6 +123,22 @@ public final class DrawnMasks: @unchecked Sendable {
             if live.count > 3 { live.removeFirst(live.count - 3) }
             return MaskBrush(file: file)
         }
+    }
+
+    /// A PNG kept, the least recently used let go past the budget (never the one just kept).
+    private func keepPNG(_ hash: String, _ png: Data) {
+        if let i = pngs.firstIndex(where: { $0.hash == hash }) { pngBytes -= pngs.remove(at: i).png.count }
+        pngs.append((hash, png))
+        pngBytes += png.count
+        while pngBytes > pngBytesKept, pngs.count > 1 { pngBytes -= pngs.removeFirst().png.count }
+    }
+
+    /// A kept PNG, now the most recently used.
+    private func usedPNG(_ hash: String) -> Data? {
+        guard let i = pngs.firstIndex(where: { $0.hash == hash }) else { return nil }
+        let kept = pngs.remove(at: i)
+        pngs.append(kept)
+        return kept.png
     }
 
     private func keep(_ hash: String, _ image: CIImage) {
