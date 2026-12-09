@@ -1,6 +1,7 @@
 import CoreGraphics
 import CoreImage
 import Foundation
+import os
 #if canImport(Vision)
 import CoreVideo
 import Vision
@@ -165,7 +166,7 @@ public struct MaskSelected: Codable, Hashable, Sendable {
     /// How many points along a stroke that leaves out are left out.
     static let pointsLeftOut = 8
 
-    /// Started again from `box`.
+    /// One object from `box` (no longer made in the app: for tests, as edits made before were).
     public static func boxed(_ rect: CGRect) -> MaskSelected { MaskSelected(parts: [Part(box: Box(rect))]) }
 
     /// The selection `file` (its pixels in `drawn`; nil when they aren't) matted over `source`'s
@@ -181,15 +182,19 @@ public struct MaskSelected: Codable, Hashable, Sendable {
                 let decoded = try ReferenceDecode.mattingDecode(source)
                 let guide = EditRenderer.maskGuide(decoded)
                 let e = guide.extent
-                // Lanczos can ring past 0…1.
-                guard let laid = EditRenderer.eightBit(EditRenderer.enlarged(plane.image, guide: guide).applyingFilter("CIColorClamp").cropped(to: e))
-                else { return nil }
-                let selected = Self.share(laid)
-                let (inside, outside) = band(selected: selected, aspect: e.width / max(e.height, 1))
-                let matte = try SubjectMatting().matte(laid, over: guide, inside: inside, outside: outside)
-                let kept = selected > 0 ? Self.share(matte) / selected : 1
-                let made = kept >= Self.keptAtLeast ? matte : laid
-                return MaskPlane(made.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY)), depth: .uint8)
+                // Lanczos can ring past 0…1. At origin 0 (the decode's may not be).
+                let toOrigin = CGAffineTransform(translationX: -e.minX, y: -e.minY)
+                guard let laid = MaskPlane.eightBit(EditRenderer.enlarged(plane.image, guide: guide).applyingFilter("CIColorClamp")
+                    .cropped(to: e).transformed(by: toOrigin)) else { return nil }
+                let (inside, outside) = band(selected: plane.share, aspect: e.width / max(e.height, 1))
+                let matte = try SubjectMatting().matte(laid.image.transformed(by: toOrigin.inverted()), over: guide,
+                                                       inside: inside, outside: outside)
+                guard let matted = MaskPlane.eightBit(matte.transformed(by: toOrigin)) else { return nil }
+                guard laid.share == 0 || matted.share / laid.share >= keptAtLeast else {
+                    log.notice("Matting kept \(Int(100 * matted.share / laid.share))% of the selection: the selection kept as it is")
+                    return laid
+                }
+                return matted
             }
         }
     }
@@ -211,13 +216,7 @@ public struct MaskSelected: Codable, Hashable, Sendable {
     /// How much of the selection the matte must keep to be used (else the selection is).
     static let keptAtLeast = 0.5
 
-    /// The share of `mask`'s extent it covers (0…1).
-    private static func share(_ mask: CIImage) -> Double {
-        let e = mask.extent
-        let avg = mask.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: e)])
-        return Double(EditRenderer.rgbaFloats(avg, bounds: CGRect(x: avg.extent.minX, y: avg.extent.minY, width: 1, height: 1),
-                                              colorSpace: nil)[0])
-    }
+    private static let log = Logger(subsystem: "FujiDropKit", category: "MaskSelected")
 }
 
 extension DrawnMasks {
@@ -242,8 +241,10 @@ extension DrawnMasks {
 @available(macOS 27, iOS 27, *)
 public final class SmartSelector: @unchecked Sendable {
     private let picture: CGImage
-    /// Each object's request, what it's been given, and what it selected.
-    private var asked: [(request: GenerateIterativeSegmentationRequest, part: MaskSelected.Part, plane: MaskPlane)] = []
+    /// An object's request, what it's been given, and what it selected.
+    private typealias Asked = (request: GenerateIterativeSegmentationRequest, part: MaskSelected.Part, plane: MaskPlane)
+    /// Each object's, in order.
+    private var asked: [Asked] = []
 
     public init(picture: CGImage) { self.picture = picture }
 
@@ -258,25 +259,18 @@ public final class SmartSelector: @unchecked Sendable {
     /// none selected when Vision finds nothing. Nil when it's empty.
     public func select(_ selected: MaskSelected) async throws -> MaskPlane? {
         guard !selected.isEmpty else { return nil }
-        var made: [(request: GenerateIterativeSegmentationRequest, part: MaskSelected.Part, plane: MaskPlane)] = []
+        var made: [Asked] = []
         for (i, part) in selected.parts.enumerated() {
             made.append(try await select(part, kept: i < asked.count ? asked[i] : nil))
         }
         asked = made
         guard var union = made.first?.plane.data else { return nil }
-        for other in made.dropFirst() {
-            other.plane.data.withUnsafeBytes { o in
-                union.withUnsafeMutableBytes { u in
-                    for j in 0..<u.count where o[j] > u[j] { u[j] = o[j] }
-                }
-            }
-        }
+        for other in made.dropFirst() { Self.maximum(&union, other.plane.data) }
         return MaskPlane(x: 0, y: 0, width: picture.width, height: picture.height, depth: .uint8, data: union)
     }
 
     /// One object: as it was, its request given the clicks it's gained, or a new request.
-    private func select(_ part: MaskSelected.Part, kept: (request: GenerateIterativeSegmentationRequest, part: MaskSelected.Part, plane: MaskPlane)?)
-        async throws -> (request: GenerateIterativeSegmentationRequest, part: MaskSelected.Part, plane: MaskPlane) {
+    private func select(_ part: MaskSelected.Part, kept: Asked?) async throws -> Asked {
         if let kept, kept.part == part { return kept }
         let request: GenerateIterativeSegmentationRequest
         let new: ArraySlice<MaskSelected.Tap>
@@ -312,8 +306,25 @@ public final class SmartSelector: @unchecked Sendable {
         let m = CIImage(cgImage: try mask.cgImage, options: [.colorSpace: NSNull()])
         let laid = m.transformed(by: CGAffineTransform(scaleX: size.width / m.extent.width, y: size.height / m.extent.height))
             .cropped(to: CGRect(origin: .zero, size: size))
-        guard let plane = MaskPlane(laid, depth: .uint8) else { throw CocoaError(.featureUnsupported) }
+        guard let plane = MaskPlane.eightBit(laid) else { throw CocoaError(.featureUnsupported) }
         return (request, part, plane)
+    }
+
+    /// `a` made the larger of it and `b` byte by byte (the same length), 16 at a time.
+    static func maximum(_ a: inout Data, _ b: Data) {
+        b.withUnsafeBytes { o in
+            a.withUnsafeMutableBytes { u in
+                let n = min(u.count, o.count), wide = n / 16 * 16
+                var j = 0
+                while j < wide {
+                    let m = pointwiseMax(u.loadUnaligned(fromByteOffset: j, as: SIMD16<UInt8>.self),
+                                         o.loadUnaligned(fromByteOffset: j, as: SIMD16<UInt8>.self))
+                    u.storeBytes(of: m, toByteOffset: j, as: SIMD16<UInt8>.self)
+                    j += 16
+                }
+                while j < n { u[j] = max(u[j], o[j]); j += 1 }
+            }
+        }
     }
 
     /// `stroke` painted white on black, one channel, at half the picture's size (as well

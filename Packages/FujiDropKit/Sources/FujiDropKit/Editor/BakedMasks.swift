@@ -123,16 +123,7 @@ extension EditRenderer {
 
     /// `mask` rendered into memory at 8 bits (as masks are kept), at its place. Nil for an empty
     /// or infinite extent.
-    static func eightBit(_ mask: CIImage) -> CIImage? {
-        let e = mask.extent
-        guard !e.isEmpty, !e.isInfinite else { return nil }
-        let rect = e.integral, w = Int(rect.width), h = Int(rect.height)
-        var data = Data(count: w * h)
-        data.withUnsafeMutableBytes { b in
-            context.render(mask, toBitmap: b.baseAddress!, rowBytes: w, bounds: rect, format: .L8, colorSpace: nil)
-        }
-        return maskImage(data, width: w, height: h).transformed(by: CGAffineTransform(translationX: rect.minX, y: rect.minY))
-    }
+    static func eightBit(_ mask: CIImage) -> CIImage? { MaskPlane.eightBit(mask)?.image }
 
     /// A scene region's coarse map fitted to `guide`: colour-guided (`guided`, or edge-preserving
     /// if it's missing), then the windows' own rule. The people not taken out. The bright areas'

@@ -874,7 +874,10 @@ private struct MaskSelections: View {
             Menu {
                 ForEach([MaskSelection.Mode.add, .subtract], id: \.self) { mode in
                     Section(mode.title) {
-                        RegionButtons(regions: model.addableRegions + model.madeByHand) { model.addSelection($0, mode: mode, to: item) }
+                        RegionButtons(regions: model.addableRegions + MaskRegion.drawn) { model.addSelection($0, mode: mode, to: item) }
+                        if model.canSmartSelect {
+                            Button("Select Object…", systemImage: MaskRegion.selected.systemImage) { model.addSelection(.selected, mode: mode, to: item) }
+                        }
                     }
                 }
             } label: {

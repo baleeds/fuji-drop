@@ -1,5 +1,4 @@
 import CoreImage
-import ImageIO
 import XCTest
 @testable import FujiDropKit
 
@@ -46,15 +45,9 @@ final class MatteLossProbeTests: XCTestCase {
     }
 
     private func write(_ image: CIImage, to url: URL) throws {
-        let cg = try XCTUnwrap(EditRenderer.context.createCGImage(image, from: image.extent, format: .RGBA8, colorSpace: SRGB.space))
-        let dest = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, "public.jpeg" as CFString, 1, nil))
-        CGImageDestinationAddImage(dest, cg, nil)
-        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        try AutoSheetTests.write(try XCTUnwrap(EditRenderer.context.createCGImage(image, from: image.extent, format: .RGBA8,
+                                                                                   colorSpace: SRGB.space)), to: url)
     }
 
-    private func mean(_ m: CIImage) -> Double {
-        let e = m.extent
-        let avg = m.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: e)])
-        return Double(EditRenderer.rgbaFloats(avg, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), colorSpace: nil)[0])
-    }
+    private func mean(_ m: CIImage) -> Double { RenderTimings.mean(m) }
 }

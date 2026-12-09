@@ -369,9 +369,9 @@ private struct WorkingIndicator: View {
 /// it, one on its long axis that sizes and turns it, and one on its short axis that sizes that.
 /// Kept in the decode's coordinates (`MaskGradient`), drawn through the crop, straighten and
 /// turns (`EditRenderer.shownPoint`). One undo step per drag.
-/// Drawing on the decode over the picture on screen (the gradients' handles, the brush, smart
-/// select's taps): points
-/// mapped through the crop, straighten and turns (`EditRenderer.shownPoint`, `decodedPoint`).
+/// Drawing on the decode over the picture on screen (the gradients' handles, the brush, an
+/// object's clicks and strokes): points mapped through the crop, straighten and turns
+/// (`EditRenderer.shownPoint`, `decodedPoint`).
 private protocol DrawnOverPicture {
     var settings: EditSettings { get }
     /// The decoded picture's size, pixels.

@@ -62,6 +62,26 @@ public struct MaskPlane: Codable, Sendable, Equatable {
         (self.x, self.y, self.width, self.height, self.depth, self.data) = (x, y, width, height, depth, data)
     }
 
+    /// `image` (one channel, raw values) rendered straight to 8 bits over its extent, at its
+    /// place: no float copy on the way. Nil for an empty or infinite extent.
+    public static func eightBit(_ image: CIImage) -> MaskPlane? {
+        let e = image.extent
+        guard !e.isEmpty, !e.isInfinite, e.width.isFinite, e.height.isFinite else { return nil }
+        let rect = e.integral, w = Int(rect.width), h = Int(rect.height)
+        var data = Data(count: w * h)
+        data.withUnsafeMutableBytes { b in
+            EditRenderer.context.render(image, toBitmap: b.baseAddress!, rowBytes: w, bounds: rect, format: .L8, colorSpace: nil)
+        }
+        return MaskPlane(x: rect.minX, y: rect.minY, width: w, height: h, depth: .uint8, data: data)
+    }
+
+    /// The share of it an 8-bit plane covers (0…1): its mean level.
+    public var share: Double {
+        guard depth == .uint8, !data.isEmpty else { return 0 }
+        let sum = data.withUnsafeBytes { $0.reduce(into: UInt64(0)) { $0 += UInt64($1) } }
+        return Double(sum) / (255 * Double(data.count))
+    }
+
     /// The red channel of `image` over its extent. Nil for an empty or infinite extent.
     public init?(_ image: CIImage, depth: Depth) {
         let e = image.extent
