@@ -44,7 +44,9 @@ struct MaskPartActions<Model: MaskPartEditing>: View {
         }
         if !first {
             Divider()
+            // Red, as a destructive action is, not the accent (which a menu's icons take).
             Button("Remove", systemImage: "trash", role: .destructive) { model.removeSelection(selection, from: item) }
+                .tint(.red)
         }
     }
 }

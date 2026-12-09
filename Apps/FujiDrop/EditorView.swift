@@ -1430,7 +1430,9 @@ private struct MaskControls: View {
             .disabled(!model.canRegenerateMasks)
         }
         Divider()
+        // Red, as a destructive action is, not the chip's accent (which a menu's icons take).
         Button("Delete", systemImage: "trash", role: .destructive) { model.deleteMask(item) }
+            .tint(.red)
     }
 
     /// Said in place of the strip: the masks being found or not found, none picked yet, or the
