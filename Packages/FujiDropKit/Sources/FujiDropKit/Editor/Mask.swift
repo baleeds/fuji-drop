@@ -486,12 +486,12 @@ extension EditSettings {
         layers.firstIndex { $0.region == region && !$0.invertsMask && !$0.isCombined && !$0.isDrawn }
     }
 
-    /// Where a new layer on `region` goes: by `MaskRegion` order among the layers there (People's
-    /// skin straight after its person), so an edit made region by region renders as before M3.
+    /// Where a new layer on `region` goes: by the Masks tool's order (`MaskRegion.toolOrder`)
+    /// among the layers there (People's skin straight after its person), so the masks Auto adds
+    /// list and render in that order (owner, Dec 9).
     func insertionIndex(_ region: MaskRegion) -> Int {
-        let order = MaskRegion.allCases
-        let rank = order.firstIndex(of: region) ?? order.count
-        return layers.firstIndex { (order.firstIndex(of: $0.region) ?? order.count) > rank } ?? layers.count
+        let rank = region.toolRank
+        return layers.firstIndex { $0.region.toolRank > rank } ?? layers.count
     }
 
     /// Adds the region's layer (People: the person and their skin), unless there is one.

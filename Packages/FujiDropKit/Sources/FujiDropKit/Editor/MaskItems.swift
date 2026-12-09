@@ -25,9 +25,9 @@ public struct MaskItem: Identifiable, Equatable, Sendable {
 }
 
 extension EditSettings {
-    /// The Masks tool's items, in the tool's fixed order (`MaskRegion.toolOrder`; owner, Dec 7),
-    /// not render order: each layer, People's skin joined to its person; layers on the same
-    /// region (a duplicate) in render order.
+    /// The Masks tool's items, in the order they render, which is the order they were added
+    /// (owner, Dec 9; Auto adds its masks in `MaskRegion.toolOrder`): each layer, People's skin
+    /// joined to its person.
     public var maskItems: [MaskItem] {
         var items: [MaskItem] = []
         for layer in layers {
@@ -37,10 +37,7 @@ extension EditSettings {
                 items.append(MaskItem(layers: [layer]))
             }
         }
-        // A stable sort: `sorted(by:)` isn't guaranteed to keep equal items in order.
-        return items.enumerated()
-            .sorted { ($0.element.main.region.toolRank, $0.offset) < ($1.element.main.region.toolRank, $1.offset) }
-            .map(\.element)
+        return items
     }
 
     /// The item holding the layer `selected` (an editor's selection), else the first.
@@ -159,12 +156,13 @@ extension EditSettings {
     }
 
     /// The Masks tool's +: a new layer on the region's mask, on top of the rest (People: its
-    /// person and skin, where they go, or the People there is). Returns its id.
+    /// person and skin, or the People there is). Returns its id.
     @discardableResult
     public mutating func addMaskItem(_ region: MaskRegion) -> UUID {
-        if region.isPeople { return layers[addLayer(.person)].id }
-        let layer = fresh(region)
+        if region.isPeople, let i = layerIndex(.person) { return layers[i].id }
+        let layer = fresh(region.isPeople ? .person : region)
         layers.append(layer)
+        if region.isPeople, layerIndex(.skin) == nil { layers.append(fresh(.skin)) }
         return layer.id
     }
 
@@ -211,20 +209,19 @@ extension EditMasks {
     }
 
     /// What the Masks tool says of an item: what it covers (People: the person's and skin's share
-    /// and the faces), that it isn't in this photo, or that the scene model failed. `named`: a
-    /// mask's share after its title.
-    public func summary(of item: MaskItem, named: Bool = false) -> String {
+    /// and the faces), that it isn't in this photo, or that the scene model failed.
+    public func summary(of item: MaskItem) -> String {
         if sceneError != nil, item.main.kind.sceneGroup != nil {
             return "Sky, greenery and other scene masks failed on this photo"
         }
         guard item.isAvailable(in: self) else { return "Not in this photo" }
         if item.main.isCombined {
-            return (named ? "\(item.title): " : "") + "\(item.main.selections.count) selections"
+            return "\(item.main.selections.count) selections"
         }
         if item.main.isDrawn {
-            return (named ? "\(item.title): " : "") + (item.main.kind == .selected ? "selected by hand" : "drawn by hand")
+            return item.main.kind == .selected ? "selected by hand" : "drawn by hand"
         }
-        guard item.isPeople else { return (named ? "\(item.title): " : "") + "\(Self.percent(coverage(item.main))) of photo" }
+        guard item.isPeople else { return "\(Self.percent(coverage(item.main))) of photo" }
         var parts: [String] = []
         if people != nil {
             parts.append("\(Self.percent(coverage(item.main))) of photo")

@@ -83,27 +83,27 @@ final class MaskTests: XCTestCase {
         s[.sky].exposure = 1
         s[.subject].clarity = 0.2
         s[.windows].exposure = -1
-        XCTAssertEqual(s.layers.map(\.region), [.sky, .windows, .subject], "placed in region order")
-        s.layers[0].name = "Top"
+        XCTAssertEqual(s.layers.map(\.region), [.subject, .sky, .windows], "placed in the tool's order")
+        s.layers[1].name = "Top"
         s[.sky] = .init()
-        XCTAssertEqual(s.layers.map(\.region), [.sky, .windows, .subject], "back to no change, the layer stays (named, say)")
-        XCTAssertEqual(s.masksInUse, [.windows, .subject], "and changes nothing")
-        s.removeLayer(id: s.layers[0].id)
+        XCTAssertEqual(s.layers.map(\.region), [.subject, .sky, .windows], "back to no change, the layer stays (named, say)")
+        XCTAssertEqual(s.masksInUse, [.subject, .windows], "and changes nothing")
+        s.removeLayer(id: s.layers[1].id)
         s[.skin].hue = 0.2
-        XCTAssertEqual(s.layers.map(\.region), [.windows, .subject, .person, .skin], "People: the person and their skin")
+        XCTAssertEqual(s.layers.map(\.region), [.person, .skin, .subject, .windows], "People: the person and their skin")
         s[.skin] = .init()
         XCTAssertEqual(s.layers.count, 4, "People stays")
-        s.removeLayer(id: s.layers[2].id)
-        XCTAssertEqual(s.layers.map(\.region), [.windows, .subject])
+        s.removeLayer(id: s.layers[0].id)
+        XCTAssertEqual(s.layers.map(\.region), [.subject, .windows])
         s.addLayer(.skin)
         s.addLayer(.person)
-        XCTAssertEqual(s.layers.map(\.region), [.windows, .subject, .person, .skin], "one People")
-        s.removeLayer(id: s.layers[3].id)
-        XCTAssertEqual(s.layers.map(\.region), [.windows, .subject], "removed together")
+        XCTAssertEqual(s.layers.map(\.region), [.person, .skin, .subject, .windows], "one People")
+        s.removeLayer(id: s.layers[1].id)
+        XCTAssertEqual(s.layers.map(\.region), [.subject, .windows], "removed together")
         // A Subject layer inverted is the Background; adding the Subject again gets a new id.
-        s.layers[1].inverted = true
+        s.layers[0].inverted = true
         let i = s.addLayer(.subject)
-        XCTAssertEqual(s.layers.map(\.region), [.windows, .background, .subject])
+        XCTAssertEqual(s.layers.map(\.region), [.subject, .background, .windows])
         XCTAssertNotEqual(s.layers[i].id, s.layers[1].id)
     }
 
@@ -118,20 +118,22 @@ final class MaskTests: XCTestCase {
         XCTAssertEqual(Mask(.person).title, "People")
     }
 
-    func testItemsGroupPeopleInTheToolsOrder() {
+    func testItemsGroupPeopleInTheOrderAdded() {
         var s = EditSettings()
+        // Auto's way (by region): the tool's order whatever order they come in.
         s.addLayer(.sky)
         s.addLayer(.person)
         s.addLayer(.background)
+        XCTAssertEqual(s.layers.map(\.region), [.person, .skin, .background, .sky], "the tool's order")
+        // The +: after the rest.
         s.addMaskItem(.windows)
-        XCTAssertEqual(s.layers.map(\.region), [.sky, .background, .person, .skin, .windows], "render order")
-        XCTAssertEqual(s.maskItems.map(\.title), ["People", "Background", "Sky", "Windows"], "the tool's order")
+        XCTAssertEqual(s.maskItems.map(\.title), ["People", "Background", "Sky", "Windows"], "render order")
         XCTAssertEqual(s.maskItems[0].layers.map(\.region), [.person, .skin])
         s.layers.removeLast()
-        let copy = s.duplicateLayer(id: s.layers[0].id)
-        XCTAssertEqual(s.layers[1].id, copy)
-        XCTAssertNil(s.duplicateLayer(id: s.layers[3].id), "one People")
-        s.layers[0].adjustments.exposure = 1
+        let copy = s.duplicateLayer(id: s.layers[3].id)
+        XCTAssertEqual(s.layers[4].id, copy)
+        XCTAssertNil(s.duplicateLayer(id: s.layers[0].id), "one People")
+        s.layers[3].adjustments.exposure = 1
         s.faceEyes = 0.5
         XCTAssertEqual(s.maskItems.map(\.title), ["People", "Background", "Sky", "Sky"], "a duplicate after its original")
         XCTAssertTrue(s.isAdjusted(s.maskItems[2]))
@@ -139,6 +141,15 @@ final class MaskTests: XCTestCase {
         s.resetMaskItem(s.maskItems[0])
         XCTAssertEqual(s.faceEyes, 0)
         XCTAssertEqual(s.layers.count, 5, "reset keeps the layers")
+    }
+
+    func testPlusAddsPeopleAfterTheRest() {
+        var s = EditSettings()
+        s.addMaskItem(.sky)
+        let id = s.addMaskItem(.person)
+        XCTAssertEqual(s.layers.map(\.region), [.sky, .person, .skin])
+        XCTAssertEqual(s.maskItems.map(\.title), ["Sky", "People"])
+        XCTAssertEqual(s.addMaskItem(.person), id, "one People")
     }
 
     /// M3's check: a layered edit (an inverted Subject, two Sky layers, People, an inverted Sky)
