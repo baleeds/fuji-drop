@@ -767,6 +767,11 @@ private struct MaskControls: View {
                              : "Click to add to the selection; hold ⌥ to leave out; drag a box to start over.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
+                    if !made.isEmpty, model.canSmartSelect {
+                        Button("Start Over") { model.startSelectionOver() }
+                            .controlSize(.small)
+                            .disabled(model.selecting)
+                    }
                 case .auto:
                     SectionHeader(selected.main.isCombined ? "Edge · \(edge.title)" : "Edge")
                     EditSlider("Choke", value: $model.settings[steps: selected.id, selection: edge.id].choke, model: model)

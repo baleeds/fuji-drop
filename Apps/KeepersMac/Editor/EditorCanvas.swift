@@ -610,7 +610,8 @@ private struct BrushPainter: View, DrawnOverPicture {
 
 /// Smart select over the picture (docs/MASKS-PLAN.md M5 step 4): a click selects what's there,
 /// another adds to it, ⌥-click leaves out what's there; a drag selects what's in its box, starting
-/// over. The taps show as dots (white in, red out), the box dashed. Points go to the decode's
+/// over. The taps show as dots (white in, red out), the box dashed only while it's dragged (it's
+/// kept with the selection, not shown). Points go to the decode's
 /// coordinates through the crop, straighten and turns, as the brush's do.
 private struct SmartSelectTaps: View, DrawnOverPicture {
     @ObservedObject var model: MacEditorModel
@@ -626,18 +627,6 @@ private struct SmartSelectTaps: View, DrawnOverPicture {
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color.clear.contentShape(Rectangle())
-            if let box = selected.box {
-                // Its corners through the crop and turns: drawn as the shape they make.
-                let r = box.rect
-                Path { p in
-                    p.addLines([CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY), CGPoint(x: r.maxX, y: r.maxY),
-                                CGPoint(x: r.minX, y: r.maxY)].map(onScreen))
-                    p.closeSubpath()
-                }
-                .stroke(.white.opacity(0.8), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                .shadow(color: .black.opacity(0.6), radius: 1)
-                .allowsHitTesting(false)
-            }
             if let dragged {
                 Rectangle()
                     .stroke(.white, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))

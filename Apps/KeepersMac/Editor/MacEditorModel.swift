@@ -1181,6 +1181,14 @@ final class MacEditorModel: ObservableObject {
         }
     }
 
+    /// The smart selection being made emptied (one undo step): its taps, box and pixels gone, the
+    /// next click starting it again.
+    func startSelectionOver() {
+        guard let target = selectTarget, !target.selected.isEmpty, !selecting else { return }
+        mattingTimer?.cancel()
+        settings[selected: target.layer, selection: target.selection] = MaskSelected()
+    }
+
     /// Mattes the smart selection being made once it's left alone a moment (`mattingDelay`):
     /// what's selected, its edge set by the picture (`MaskSelected.matted`). Also when one not
     /// matted yet is picked again (left before it was).
