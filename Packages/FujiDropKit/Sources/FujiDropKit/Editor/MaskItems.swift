@@ -246,7 +246,9 @@ extension EditMasks {
 
 /// Show Mask (both editors): an item's layers tinted over the picture, everything outside them
 /// dimmed so what they cover stands out whatever its colour; straight over the picture before
-/// geometry. People adds each face's parts on top.
+/// geometry. Inside, the picture goes grey and takes the layer's colour (multiplied), so the
+/// colour shows as strongly on a bright or like-coloured area (a pale or warm sky) as elsewhere,
+/// the detail still there. People adds each face's parts on top.
 public struct MaskOverlay: Equatable, Sendable {
     public var layers: [Mask]
     public var faces: Bool
@@ -260,9 +262,17 @@ public struct MaskOverlay: Equatable, Sendable {
         let resolver = EditRenderer.MaskResolver(masks: masks, guide: guide)
         let found = layers.compactMap { layer in resolver.mask(layer).map { (layer.region, $0) } }
         let extent = guide.extent
+        // The picture in grey, lifted so dark areas still take the colour.
+        let grey = guide
+            .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0, kCIInputBrightnessKey: -0.15, kCIInputContrastKey: 0.8])
+            .applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: 0.6])
         var tints = found.map { region, mask -> CIImage in
             let c = region.tint
-            return EditRenderer.maskOverlay(mask, red: c.red, green: c.green, blue: c.blue, alpha: c.alpha)
+            let colour = CIImage(color: CIColor(red: c.red, green: c.green, blue: c.blue)).cropped(to: extent)
+                .applyingFilter("CIMultiplyBlendMode", parameters: [kCIInputBackgroundImageKey: grey])
+            // Where the mask is, at `strength`.
+            let alpha = EditRenderer.maskOverlay(mask, red: 1, green: 1, blue: 1, alpha: Self.strength)
+            return colour.applyingFilter("CISourceInCompositing", parameters: [kCIInputBackgroundImageKey: alpha])
         }
         // People can have faces with no person or skin mask: their parts still show (undimmed).
         if faces, let parts = masks.faces?.overlay(over: extent) { tints.append(parts) }
@@ -279,8 +289,9 @@ public struct MaskOverlay: Equatable, Sendable {
         return tints.reduce(below) { below, layer in below.map { layer.composited(over: $0) } ?? layer }
     }
 
-    /// How dark Show Mask makes the picture outside the mask.
-    public static let outsideDim = 0.6
+    /// How dark Show Mask makes the picture outside the mask, and how much of the tint shows
+    /// inside it.
+    public static let outsideDim = 0.6, strength = 0.8
 }
 
 extension MaskRegion {
@@ -311,24 +322,24 @@ extension MaskRegion {
     /// Show Mask colour: saturated, and far from what the region usually holds, so it shows
     /// against it (greenery magenta, sky and water orange, ground and buildings cyan). People
     /// are yellow with their skin blue, so the two read apart.
-    public var tint: (red: Double, green: Double, blue: Double, alpha: Double) {
+    public var tint: (red: Double, green: Double, blue: Double) {
         switch self {
-        case .person: return (1, 0.85, 0.1, 0.5)
-        case .skin: return (0.25, 0.5, 1, 0.55)
-        case .subject: return (1, 0.25, 0.4, 0.5)
-        case .background: return (0.25, 0.55, 1, 0.5)
-        case .sky: return (1, 0.5, 0.05, 0.55)
-        case .mountains: return (1, 0.85, 0.1, 0.5)
-        case .greenery: return (1, 0.15, 0.75, 0.55)
-        case .flowers: return (0.15, 1, 0.45, 0.5)
-        case .water: return (1, 0.45, 0.05, 0.55)
-        case .buildings: return (0.1, 0.9, 1, 0.5)
-        case .walls: return (0.35, 0.45, 1, 0.55)
-        case .windows: return (1, 0.25, 0.25, 0.55)
-        case .ground: return (0.1, 0.85, 1, 0.5)
-        case .vehicles: return (0.65, 1, 0.1, 0.5)
-        case .animals: return (1, 0.2, 0.9, 0.5)
-        case .linearGradient, .radialGradient, .brush, .selected: return (0.6, 0.35, 1, 0.5)
+        case .person: return (1, 0.85, 0.1)
+        case .skin: return (0.25, 0.5, 1)
+        case .subject: return (1, 0.25, 0.4)
+        case .background: return (0.25, 0.55, 1)
+        case .sky: return (1, 0.5, 0.05)
+        case .mountains: return (1, 0.85, 0.1)
+        case .greenery: return (1, 0.15, 0.75)
+        case .flowers: return (0.15, 1, 0.45)
+        case .water: return (1, 0.45, 0.05)
+        case .buildings: return (0.1, 0.9, 1)
+        case .walls: return (0.35, 0.45, 1)
+        case .windows: return (1, 0.25, 0.25)
+        case .ground: return (0.1, 0.85, 1)
+        case .vehicles: return (0.65, 1, 0.1)
+        case .animals: return (1, 0.2, 0.9)
+        case .linearGradient, .radialGradient, .brush, .selected: return (0.6, 0.35, 1)
         }
     }
 }
