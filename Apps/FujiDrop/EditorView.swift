@@ -1536,13 +1536,21 @@ private struct ObjectControls: View {
                 .disabled(object.isEmpty || model.selecting)
         }
         HStack(spacing: 6) {
-            if model.selecting { ProgressView().controlSize(.small) }
+            if model.selecting || model.selectModel == .getting { ProgressView().controlSize(.small) }
             Caption(hint)
+            if case .failed = model.selectModel {
+                Button("Retry") { model.prepareSelectModel() }.buttonStyle(.bordered).controlSize(.small)
+            }
         }
     }
 
     private var hint: String {
-        if model.selecting { return EditorModel.selectModelLoaded ? "Selecting…" : "Loading the selection model…" }
+        switch model.selectModel {
+        case .getting: return "Getting the selection model (the first time, a download)…"
+        case .failed(let why): return "Couldn't get the selection model: \(why)"
+        case .unknown, .ready: break
+        }
+        if model.selecting { return "Selecting…" }
         if object.isEmpty { return "Tap the thing to select, paint over it, or circle it. Two fingers zoom." }
         return model.selectRemoves ? "Tap or paint over what to leave out." : "Tap or paint over more to add it."
     }

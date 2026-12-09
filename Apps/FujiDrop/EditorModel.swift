@@ -240,6 +240,7 @@ final class EditorModel: ObservableObject {
         drawing = Drawing(layer: layer, selection: selection, start: start)
         selectRemoves = false
         showMask = true
+        if drawnObject != nil { prepareSelectModel() }
     }
 
     /// Done drawing: back to the editor with the Selection strip open on the part (an object's
@@ -362,9 +363,14 @@ final class EditorModel: ObservableObject {
     @Published var selectRemoves = false
     /// Vision asked: the next tap or stroke waits.
     @Published private(set) var selecting = false
-    /// Whether Vision's model has been loaded since Keepers opened (the first select waits for
-    /// it). Read while `selecting`, whose change redraws.
-    private(set) static var selectModelLoaded = false
+    /// Vision's selection model on this iPhone (`SmartSelector.prepare`): got when an object's
+    /// drawing begins, before the first tap (the first time, a download). Selecting waits for it.
+    enum SelectModel: Equatable { case unknown, getting, ready, failed(String) }
+    @Published private(set) var selectModel: SelectModel = EditorModel.selectModelReady ? .ready : .unknown
+    /// Whether the model's been got since Keepers opened, and the getting under way (shared by
+    /// the editors; one that failed is tried again).
+    private static var selectModelReady = false
+    private static var preparing: Task<Void, Error>?
     /// An object's edge being refined (`matte`).
     @Published private(set) var matting = false
     /// Smart select over this photo (a `SmartSelector`), made at a drawing's first tap and let go
@@ -412,11 +418,48 @@ final class EditorModel: ObservableObject {
         selectRemoves = false
     }
 
+    /// Gets Vision's selection model, unless it's here or being got: the draw bar says so, and
+    /// render.log has how long it took or why it failed. Its Retry, after a failure.
+    func prepareSelectModel() {
+        guard #available(iOS 27, *), !Self.selectModelReady, selectModel != .getting else { return }
+        selectModel = .getting
+        let task = Self.preparing ?? Task { try await SmartSelector.prepare() }
+        Self.preparing = task
+        let started = Date()
+        RenderLog.write("selection model: getting")
+        Task {
+            do {
+                try await task.value
+                Self.selectModelReady = true
+                RenderLog.write(String(format: "selection model: ready in %.1f s", Date().timeIntervalSince(started)))
+                selectModel = .ready
+            } catch {
+                if Self.preparing == task { Self.preparing = nil }
+                let line = "selection model: failed after \(Int(Date().timeIntervalSince(started))) s: \(Self.described(error))"
+                RenderLog.write(line)
+                log(line)
+                selectModel = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    /// An error with its domain, code and what's under it, for the logs.
+    private static func described(_ error: Error) -> String {
+        let ns = error as NSError
+        var text = "\(ns.domain) \(ns.code): \(ns.localizedDescription)"
+        if let under = ns.userInfo[NSUnderlyingErrorKey] as? NSError {
+            text += " (under it: \(under.domain) \(under.code): \(under.localizedDescription))"
+        }
+        return text
+    }
+
     /// Asks Vision for `next` (`SmartSelector`, made at the first tap from the photo's reference
     /// decode) and puts what it selected in the edit, its file kept with the photo; dropped if the
     /// drawing was given up meanwhile (Done waits for it).
     private func select(_ next: MaskSelected, in d: Drawing) {
         guard #available(iOS 27, *), !readOnly, !selecting, let reading, case .library(let key, _) = target else { return }
+        // Not until the model's here (a tap after it failed tries again).
+        guard selectModel == .ready else { return prepareSelectModel() }
         selecting = true
         Haptics.selection()
         Task {
@@ -433,7 +476,6 @@ final class EditorModel: ObservableObject {
                 let started = Date()
                 let plane = try await selector.select(next)
                 RenderLog.write(String(format: "object selected in %.2f s (%d parts)", Date().timeIntervalSince(started), next.parts.count))
-                Self.selectModelLoaded = true
                 guard drawing?.id == d.id else { return }
                 var made = next
                 // Encoded off the main thread.
@@ -443,7 +485,8 @@ final class EditorModel: ObservableObject {
                 }
                 settings[selected: d.layer, selection: d.selection] = made
             } catch {
-                log("Smart select failed: \(error.localizedDescription)")
+                RenderLog.write("object select failed: \(Self.described(error))")
+                log("Smart select failed: \(Self.described(error))")
                 say("Couldn't select: \(error.localizedDescription)", .error)
             }
         }
