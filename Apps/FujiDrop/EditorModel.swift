@@ -232,6 +232,7 @@ final class EditorModel: ObservableObject {
         guard drawing != nil else { return }
         Haptics.selection()
         endStroke()
+        strokes.forget()
         drawing = nil
         selectionOpen = true
         showMask = true
@@ -241,7 +242,8 @@ final class EditorModel: ObservableObject {
     /// the strip as it was.
     func cancelDrawing() {
         guard let d = drawing else { return }
-        endStroke()
+        cancelStroke()
+        strokes.forget()
         drawing = nil
         settings = d.start
         if !settings.layers.contains(where: { $0.id == d.layer }) { selectedMask = nil }
@@ -261,12 +263,10 @@ final class EditorModel: ObservableObject {
     /// The brush takes away rather than paints (the draw bar's Erase).
     @Published var brushErases = false
 
-    /// The stroke being painted: its canvas, the keeper, the part, the edit before it (put back
-    /// if it can't be kept) and its drag's id.
-    private var stroke: (canvas: BrushCanvas, key: String, layer: UUID, selection: UUID, before: EditSettings, control: UUID)?
-    /// The last stroke's canvas, painted on by the next on the same part (rather than decoding
-    /// its file again), while the edit still has what it made.
-    private var lastCanvas: (canvas: BrushCanvas, layer: UUID, selection: UUID, file: MaskFile?)?
+    /// The brush's strokes, and the edit before the one under way (put back if it can't be kept,
+    /// or a second finger takes it back).
+    private let strokes = BrushStrokes()
+    private var beforeStroke: EditSettings?
     /// The brushes' files being saved, in turn: an edit is written after them (`writeVariant`),
     /// so the store never has an edit before its brush's pixels.
     private var drawnSaving: Task<Void, Never>?
@@ -274,50 +274,46 @@ final class EditorModel: ObservableObject {
     /// A finger down on the picture while a brush is drawn: a stroke starts at `point`
     /// (normalized in the picture as shown, top-left origin).
     func beginStroke(at point: CGPoint) {
-        guard stroke == nil, !readOnly, let d = drawing, let brush = drawnSelection?.brush, let source,
+        guard !readOnly, let d = drawing, let brush = drawnSelection?.brush, let source,
               case .library(let key, _) = target else { return }
-        let kept = lastCanvas.flatMap { $0.layer == d.layer && $0.selection == d.selection && $0.file == brush.file ? $0.canvas : nil }
-        guard let canvas = kept ?? BrushCanvas(brush: brush, decodedSize: source.size) else {
-            say("This brush's strokes aren't on this iPhone yet.", .error)
+        guard strokes.begin(brush, key: key, layer: d.layer, selection: d.selection, decodedSize: source.size,
+                            size: brushSize, feather: brushFeather, erase: brushErases) else {
+            if !strokes.isPainting { say("This brush's strokes aren't on this iPhone yet.", .error) }
             return
         }
-        canvas.begin(size: brushSize, feather: brushFeather, erase: brushErases)
-        let control = UUID()
-        stroke = (canvas, key, d.layer, d.selection, settings, control)
-        setDragging(control)
+        beforeStroke = settings
+        setDragging(UUID())
         paintStroke(to: point)
     }
 
     func paintStroke(to point: CGPoint) {
         // The shown picture is straightened, turned and cropped: back to the decode.
-        guard let stroke, let source,
-              stroke.canvas.paint(to: EditRenderer.decodedPoint(point, settings: settings, size: source.size, cropShown: true)) else { return }
-        settings[brush: stroke.layer, selection: stroke.selection] = stroke.canvas.painting()
+        guard let source,
+              let p = strokes.paint(to: EditRenderer.decodedPoint(point, settings: settings, size: source.size, cropShown: true))
+        else { return }
+        settings[brush: p.layer, selection: p.selection] = p.brush
     }
 
     /// The finger lifted: the stroke kept (its pixels in a file, saved to the library).
     func endStroke() {
-        guard let stroke else { return }
-        self.stroke = nil
-        if let (brush, png) = stroke.canvas.finish() {
-            if let png, let file = brush.file { saveDrawn(file, png: png, of: stroke.key) }
-            settings[brush: stroke.layer, selection: stroke.selection] = brush
-            lastCanvas = (stroke.canvas, stroke.layer, stroke.selection, brush.file)
+        guard let ended = strokes.end() else { return }
+        if let (brush, png) = ended.kept {
+            if let png, let file = brush.file { saveDrawn(file, png: png, of: ended.key) }
+            settings[brush: ended.layer, selection: ended.selection] = brush
         } else {
-            lastCanvas = nil
             say("Couldn't keep the stroke.", .error)
-            settings = stroke.before
+            if let beforeStroke { settings = beforeStroke }
         }
+        beforeStroke = nil
         setDragging(nil)
     }
 
-    /// A second finger came (to zoom or pan): the stroke taken back.
+    /// A second finger came (to zoom or pan), or drawing's given up: the stroke taken back.
     func cancelStroke() {
-        guard let stroke else { return }
-        self.stroke = nil
-        // Its pixels are painted on the canvas: the next stroke starts from the file.
-        lastCanvas = nil
-        settings = stroke.before
+        guard strokes.isPainting else { return }
+        strokes.cancel()
+        if let beforeStroke { settings = beforeStroke }
+        beforeStroke = nil
         setDragging(nil)
     }
 
@@ -607,6 +603,7 @@ final class EditorModel: ObservableObject {
             Haptics.prepareNotch()
         } else {
             updateAdjustedTools()
+            if unsaved { scheduleAutosave() }
             requestRender()
             scheduleDetail(settle: .zero)
             scheduleThumbnails()
@@ -1468,7 +1465,8 @@ final class EditorModel: ObservableObject {
         autosaveTask?.cancel()
         autosaveTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1))
-            guard !Task.isCancelled else { return }
+            // Mid-drag (a slider, a handle, a brush stroke): saved when it ends (`setDragging`).
+            guard !Task.isCancelled, self?.dragging == false else { return }
             await self?.writeVariant()
         }
     }
@@ -1477,11 +1475,11 @@ final class EditorModel: ObservableObject {
     /// False if it couldn't be written (the edit is still unsaved).
     @discardableResult
     private func writeVariant(flush: Bool = true) async -> Bool {
+        // A stroke under way (leaving mid-stroke) ends first: its pixels become a file.
+        endStroke()
         guard unsaved else { return true }
         guard conflict == nil, case .library(let key, _) = target, let id = libraryVariant,
               let library = AppLibrary.shared.library else { return false }
-        // Mid-stroke: written when it ends (its pixels aren't a file yet).
-        guard stroke == nil else { return true }
         unsaved = false
         // Its brushes' files first.
         await drawnSaving?.value

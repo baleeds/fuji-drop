@@ -946,9 +946,7 @@ private struct SelectionStrip: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            EditSlider("Size", value: $model.brushSize, range: MaskBrush.sizes, defaultValue: MaskBrush.sizeDefault, model: model) {
-                String(format: "%.1f%%", $0 * 100)
-            }
+            EditSlider("Size", value: $model.brushSize, range: MaskBrush.sizes, defaultValue: MaskBrush.sizeDefault, model: model, display: MaskBrush.sizeText)
             EditSlider("Feather", value: $model.brushFeather, range: 0...1, defaultValue: MaskBrush.featherDefault, model: model)
             Text("Drag over the picture to paint; hold ⌥ to do the opposite. [ and ] change the size, ⇧[ and ⇧] the feather.")
                 .font(.caption).foregroundStyle(.secondary)

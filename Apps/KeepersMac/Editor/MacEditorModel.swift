@@ -468,9 +468,8 @@ final class MacEditorModel: ObservableObject {
         undoStack = []
         redoStack = []
         // A drag the last photo's overlay didn't see end (it went with the photo).
-        stroke = nil
+        strokes.cancel()
         activeControl = nil
-        lastCanvas = nil
         drawnFilesAsked = []
         selector = nil
         selecting = false
@@ -1109,14 +1108,11 @@ final class MacEditorModel: ObservableObject {
         return true
     }
 
-    /// The stroke being painted: its canvas and where it goes.
-    private var stroke: (canvas: BrushCanvas, key: String, layer: UUID, selection: UUID, control: UUID)?
+    /// The brush's strokes: the one being painted, and the last one's canvas.
+    private let strokes = BrushStrokes()
     /// Brush files being queued to the store (`KeepersLibrary.saveDrawn`), in order: a write of
     /// the edit waits for them, so the store never has an edit before its brush's file.
     private var drawnSaving: Task<Void, Never>?
-    /// The last stroke's canvas and the file it ended on: the next stroke on that file paints on
-    /// from it rather than decoding the file again.
-    private var lastCanvas: (canvas: BrushCanvas, layer: UUID, selection: UUID, file: MaskFile?)?
     /// Brush and selection files asked of the library for this photo (`loadDrawn`), so a file not to be had
     /// isn't asked again at every change.
     private var drawnFilesAsked: Set<String> = []
@@ -1138,39 +1134,31 @@ final class MacEditorModel: ObservableObject {
     /// the brush paints, and paints when it erases. The picture shows it as it's painted; it's
     /// one undo step, saved as the brush's new file when it ends (`endStroke`).
     func beginStroke(at point: CGPoint, flip: Bool) {
-        guard stroke == nil, let target = brushTarget, let source, let key = photo?.key else { return }
-        let kept = lastCanvas.flatMap { last in
-            last.layer == target.layer && last.selection == target.selection && last.file == target.brush.file ? last.canvas : nil
-        }
-        guard let canvas = kept ?? BrushCanvas(brush: target.brush, decodedSize: source.size) else {
-            say("This brush's strokes aren't on this Mac yet.", error: true)
+        guard let target = brushTarget, let source, let key = photo?.key else { return }
+        guard strokes.begin(target.brush, key: key, layer: target.layer, selection: target.selection, decodedSize: source.size,
+                            size: brushSize, feather: brushFeather, erase: brushErases != flip) else {
+            if !strokes.isPainting { say("This brush's strokes aren't on this Mac yet.", error: true) }
             return
         }
-        canvas.begin(size: brushSize, feather: brushFeather, erase: brushErases != flip)
-        let control = UUID()
-        stroke = (canvas, key, target.layer, target.selection, control)
-        setDragging(control)
+        setDragging(UUID())
         paintStroke(to: point)
     }
 
     /// The stroke on to `point`.
     func paintStroke(to point: CGPoint) {
-        guard let stroke, stroke.canvas.paint(to: point) else { return }
-        settings[brush: stroke.layer, selection: stroke.selection] = stroke.canvas.painting()
+        guard let p = strokes.paint(to: point) else { return }
+        settings[brush: p.layer, selection: p.selection] = p.brush
     }
 
     /// The stroke ends (the pointer's up, or the brush is going away: another tool, undo, the
     /// photo left): its pixels become the brush's new file, kept with the photo it was painted
     /// on and sent to the store ahead of the edit that refers to it (`drawnSaving`).
     func endStroke() {
-        guard let stroke else { return }
-        self.stroke = nil
-        if let (brush, png) = stroke.canvas.finish() {
-            if let png, let file = brush.file { saveDrawn(file, png: png, of: stroke.key) }
-            settings[brush: stroke.layer, selection: stroke.selection] = brush
-            lastCanvas = (stroke.canvas, stroke.layer, stroke.selection, brush.file)
+        guard let ended = strokes.end() else { return }
+        if let (brush, png) = ended.kept {
+            if let png, let file = brush.file { saveDrawn(file, png: png, of: ended.key) }
+            settings[brush: ended.layer, selection: ended.selection] = brush
         } else {
-            lastCanvas = nil
             say("Couldn't keep the stroke.", error: true)
             settings = committed.settings
         }

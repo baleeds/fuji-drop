@@ -357,11 +357,12 @@ private struct EditorCanvas: View {
 
     /// A finger painting the brush: the stroke, and the brush shown where it is.
     private func stroke(_ phase: StrokePhase, frame: ImageFrame) {
+        frame.finger = phase.point
         switch phase {
-        case .began(let p): frame.finger = p; model.beginStroke(at: p)
-        case .moved(let p): frame.finger = p; model.paintStroke(to: p)
-        case .ended: frame.finger = nil; model.endStroke()
-        case .cancelled: frame.finger = nil; model.cancelStroke()
+        case .began(let p): model.beginStroke(at: p)
+        case .moved(let p): model.paintStroke(to: p)
+        case .ended: model.endStroke()
+        case .cancelled: model.cancelStroke()
         }
     }
 
@@ -390,20 +391,22 @@ private struct DrawnOverlay: View, DrawnOverPicture {
     var shown: CGSize { frame.rect.size }
 
     var body: some View {
-        GeometryReader { geo in
-            let r = frame.rect
-            if let drawing = model.drawing, size.width > 0, r.width > 0 {
-                Group {
-                    if let gradient = model.drawnGradient {
-                        GradientHandles(gradient: gradient, settings: settings, size: size, shown: shown,
-                                        change: { model.settings[gradient: drawing.layer, selection: drawing.selection] = $0 },
-                                        dragging: { model.setDragging($0) })
-                    } else if model.drawsBrush, let at = brushCenter(r, in: geo.size) {
+        let r = frame.rect
+        if let drawing = model.drawing, size.width > 0, r.width > 0 {
+            if let gradient = model.drawnGradient {
+                GradientHandles(gradient: gradient, settings: settings, size: size, shown: shown,
+                                change: { model.settings[gradient: drawing.layer, selection: drawing.selection] = $0 },
+                                dragging: { model.setDragging($0) })
+                    .frame(width: r.width, height: r.height)
+                    .offset(x: r.minX, y: r.minY)
+            } else if model.drawsBrush {
+                GeometryReader { geo in
+                    if let at = brushCenter(r, in: geo.size) {
                         BrushRing(center: at, radius: brushRadius(model.brushSize, at: at), feather: model.brushFeather)
+                            .frame(width: r.width, height: r.height)
+                            .offset(x: r.minX, y: r.minY)
                     }
                 }
-                .frame(width: r.width, height: r.height)
-                .offset(x: r.minX, y: r.minY)
             }
         }
     }
@@ -1422,7 +1425,7 @@ private struct DrawBar: View {
                     .labelsHidden()
                     .fadesWhileSliding()
                     EditSlider("Size", value: $model.brushSize, range: MaskBrush.sizes, defaultValue: MaskBrush.sizeDefault,
-                               model: model) { String(format: "%.1f%%", $0 * 100) }
+                               model: model, display: MaskBrush.sizeText)
                     EditSlider("Feather", value: $model.brushFeather, range: 0...1, defaultValue: MaskBrush.featherDefault,
                                model: model, display: wholePercent)
                     Caption("One finger paints; two zoom and pan.")

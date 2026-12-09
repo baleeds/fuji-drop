@@ -74,6 +74,14 @@ struct ZoomableImage: UIViewRepresentable {
 /// A one-finger stroke over a zoomable image (`ZoomableImage.onStroke`): points normalized in it.
 enum StrokePhase {
     case began(CGPoint), moved(CGPoint), ended, cancelled
+
+    /// Where the finger is, while it's down.
+    var point: CGPoint? {
+        switch self {
+        case .began(let p), .moved(let p): p
+        case .ended, .cancelled: nil
+        }
+    }
 }
 
 final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
@@ -85,15 +93,16 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
     var onVisibleRect: ((CGRect) -> Void)?
     /// The photo's size at fit zoom, whenever it's laid out (the pager places marks on it).
     var onFitted: ((CGSize) -> Void)?
-    var onTap: ((CGPoint) -> Void)? { didSet { updateGestures() } }
-    var onHold: ((Bool) -> Void)? { didSet { updateGestures() } }
+    // Set again at every SwiftUI update: the gestures change only when one comes or goes.
+    var onTap: ((CGPoint) -> Void)? { didSet { if (onTap == nil) != (oldValue == nil) { updateGestures() } } }
+    var onHold: ((Bool) -> Void)? { didSet { if (onHold == nil) != (oldValue == nil) { updateGestures() } } }
     private let singleTap = UITapGestureRecognizer()
     private let hold = UILongPressGestureRecognizer()
     private let doubleTap = UITapGestureRecognizer()
     /// A finger down, at once (no wait, no movement needed): the stroke.
     private let strokePress = UILongPressGestureRecognizer()
     private let strokeDelegate = Simultaneous()
-    var onStroke: ((StrokePhase) -> Void)? { didSet { updateGestures() } }
+    var onStroke: ((StrokePhase) -> Void)? { didSet { if (onStroke == nil) != (oldValue == nil) { updateGestures() } } }
     private let detailView = UIImageView()
     private var lastVisible: CGRect?
     /// Set: drawing over the image, so one finger is left to that (panning takes two; the hold
@@ -173,7 +182,6 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
         strokePress.addTarget(self, action: #selector(stroked(_:)))
         strokePress.minimumPressDuration = 0
         strokePress.allowableMovement = .greatestFiniteMagnitude
-        strokePress.numberOfTouchesRequired = 1
         strokePress.delegate = strokeDelegate
         strokePress.isEnabled = false
         addGestureRecognizer(strokePress)

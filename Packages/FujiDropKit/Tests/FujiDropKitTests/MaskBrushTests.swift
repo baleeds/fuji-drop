@@ -101,6 +101,29 @@ final class MaskBrushTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(empty.brush.file).isEmpty)
     }
 
+    func testStrokesOneAtATimeOnAPart() throws {
+        let strokes = BrushStrokes(), layer = UUID(), part = UUID(), size = CGSize(width: 3000, height: 2000)
+        XCTAssertTrue(strokes.begin(MaskBrush(), key: "k", layer: layer, selection: part, decodedSize: size,
+                                    size: 0.05, feather: 0.5, erase: false))
+        XCTAssertFalse(strokes.begin(MaskBrush(), key: "k", layer: layer, selection: part, decodedSize: size,
+                                     size: 0.05, feather: 0.5, erase: false), "one at a time")
+        let painted = try XCTUnwrap(strokes.paint(to: CGPoint(x: 0.5, y: 0.5)))
+        XCTAssertEqual(painted.layer, layer)
+        let ended = try XCTUnwrap(strokes.end())
+        XCTAssertEqual(ended.key, "k")
+        let kept = try XCTUnwrap(ended.kept)
+        XCTAssertNotNil(kept.brush.file)
+        XCTAssertNotNil(kept.png)
+        XCTAssertNil(strokes.end(), "none under way")
+
+        // Taken back: nothing painted to end.
+        XCTAssertTrue(strokes.begin(kept.brush, key: "k", layer: layer, selection: part, decodedSize: size,
+                                    size: 0.05, feather: 0.5, erase: true))
+        strokes.cancel()
+        XCTAssertFalse(strokes.isPainting)
+        XCTAssertNil(strokes.paint(to: CGPoint(x: 0.4, y: 0.4)))
+    }
+
     func testBrushMaskSavesAndLoads() throws {
         var s = EditSettings()
         let id = s.addMaskItem(.brush)

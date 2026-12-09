@@ -18,6 +18,8 @@ public struct MaskBrush: Codable, Hashable, Sendable {
     /// Feather, at first.
     public static let sizes: ClosedRange<Double> = 0.003...0.25
     public static let sizeDefault = 0.04, featherDefault = 0.6
+    /// A Size as the editors show it: "4.0%".
+    public static func sizeText(_ size: Double) -> String { String(format: "%.1f%%", size * 100) }
 
     /// Its pixels' size for a decoded picture of `size`: the reference size, the long edge 1500.
     static func pixelSize(for size: CGSize) -> (width: Int, height: Int) {
@@ -251,5 +253,66 @@ public final class BrushCanvas {
                 }
             }
         }
+    }
+}
+
+/// A brush part's strokes, one at a time (both editors): the stroke under way, and the last one's
+/// canvas, which the next stroke on the same part paints on from (while the edit still has the file
+/// it ended on) rather than decoding that file again.
+public final class BrushStrokes {
+    /// A stroke ended: where it goes, and its brush with the PNG to save (`kept` nil if the pixels
+    /// wouldn't encode).
+    public struct Ended {
+        public let key: String
+        public let layer: UUID
+        public let selection: UUID
+        public let kept: (brush: MaskBrush, png: Data?)?
+    }
+
+    private var current: (canvas: BrushCanvas, key: String, layer: UUID, selection: UUID)?
+    private var last: (canvas: BrushCanvas, layer: UUID, selection: UUID, file: MaskFile?)?
+
+    public init() {}
+
+    public var isPainting: Bool { current != nil }
+
+    /// Starts a stroke on `brush` (the part `layer`, `selection` of the keeper `key`) at `size`,
+    /// `feather` (`BrushCanvas.begin`). False if one is under way, or the brush's pixels aren't
+    /// here (`DrawnMasks`).
+    public func begin(_ brush: MaskBrush, key: String, layer: UUID, selection: UUID, decodedSize: CGSize,
+                      size: Double, feather: Double, erase: Bool) -> Bool {
+        guard current == nil else { return false }
+        let kept = last.flatMap { $0.layer == layer && $0.selection == selection && $0.file == brush.file ? $0.canvas : nil }
+        guard let canvas = kept ?? BrushCanvas(brush: brush, decodedSize: decodedSize) else { return false }
+        canvas.begin(size: size, feather: feather, erase: erase)
+        current = (canvas, key, layer, selection)
+        return true
+    }
+
+    /// The stroke on to `point` (normalized in the decode): the part and its brush so far to
+    /// render, nil if nothing changed.
+    public func paint(to point: CGPoint) -> (layer: UUID, selection: UUID, brush: MaskBrush)? {
+        guard let current, current.canvas.paint(to: point) else { return nil }
+        return (current.layer, current.selection, current.canvas.painting())
+    }
+
+    /// The stroke ends: its pixels a file (`BrushCanvas.finish`). Nil if none was under way.
+    public func end() -> Ended? {
+        guard let c = current else { return nil }
+        current = nil
+        let kept = c.canvas.finish()
+        last = kept.map { (c.canvas, c.layer, c.selection, $0.brush.file) }
+        return Ended(key: c.key, layer: c.layer, selection: c.selection, kept: kept)
+    }
+
+    /// The stroke taken back (its pixels are on the canvas, so the next starts from the file).
+    public func cancel() {
+        current = nil
+        last = nil
+    }
+
+    /// Drawing's done: the last canvas let go (the next stroke decodes the file again).
+    public func forget() {
+        if current == nil { last = nil }
     }
 }
