@@ -84,6 +84,10 @@ struct EditorCanvas: View {
                                 settings: model.settings, size: source.size, shown: shown)
                     .frame(width: shown.width, height: shown.height)
             }
+            if model.brushTarget != nil, let source = model.source {
+                BrushPainter(model: model, settings: model.settings, size: source.size, shown: shown)
+                    .frame(width: shown.width, height: shown.height)
+            }
             if !model.cropping, let area = areaDrag ?? model.scopeRegion {
                 ScopeAreaOutline()
                     .frame(width: max(area.width * shown.width, 1), height: max(area.height * shown.height, 1))
@@ -514,5 +518,77 @@ private struct GradientHandles: View {
                     model.setDragging(nil)
                 })
             .pointerStyle(.grabIdle)
+    }
+}
+
+/// Painting a brush selection (docs/MASKS-PLAN.md M5 step 3): a drag over the picture paints
+/// (⌥: the opposite of the panel's Paint or Erase), and a circle the brush's size, its feather
+/// dashed inside, follows the pointer. Points go to the decode's coordinates through the crop,
+/// straighten and turns (`EditRenderer.decodedPoint`), as the gradients' do. One undo step per
+/// stroke.
+private struct BrushPainter: View {
+    @ObservedObject var model: MacEditorModel
+    let settings: EditSettings
+    /// The decoded picture's size, pixels.
+    let size: CGSize
+    /// The picture's size on screen, points.
+    let shown: CGSize
+    @State private var pointer: CGPoint?
+    @State private var painting = false
+
+    private func inDecode(_ p: CGPoint) -> CGPoint {
+        EditRenderer.decodedPoint(CGPoint(x: p.x / shown.width, y: p.y / shown.height), settings: settings, size: size, cropShown: true)
+    }
+
+    /// The brush's radius on screen at `p`: its share of the decode's long edge, through the
+    /// crop's scale.
+    private func radius(at p: CGPoint) -> CGFloat {
+        let d = inDecode(p), long = max(size.width, size.height), r = model.brushSize * long
+        let across = CGPoint(x: d.x + r / size.width, y: d.y)
+        let a = EditRenderer.shownPoint(d, settings: settings, size: size, cropShown: true)
+        let b = EditRenderer.shownPoint(across, settings: settings, size: size, cropShown: true)
+        return hypot((b.x - a.x) * shown.width, (b.y - a.y) * shown.height)
+    }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear.contentShape(Rectangle())
+            if let pointer {
+                let r = radius(at: pointer), inner = r * (1 - min(max(model.brushFeather, 0), 1))
+                Circle()
+                    .stroke(.white.opacity(0.9), lineWidth: 1.5)
+                    .shadow(color: .black.opacity(0.6), radius: 1.5)
+                    .frame(width: 2 * r, height: 2 * r)
+                    .position(pointer)
+                    .allowsHitTesting(false)
+                if inner > 2 {
+                    Circle()
+                        .stroke(.white.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                        .frame(width: 2 * inner, height: 2 * inner)
+                        .position(pointer)
+                        .allowsHitTesting(false)
+                }
+            }
+        }
+        .frame(width: shown.width, height: shown.height)
+        .onContinuousHover { phase in
+            if case .active(let p) = phase { pointer = p } else if !painting { pointer = nil }
+        }
+        .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .local)
+            .onChanged { g in
+                pointer = g.location
+                if painting {
+                    model.paintStroke(to: inDecode(g.location))
+                } else {
+                    painting = true
+                    model.beginStroke(at: inDecode(g.location), flip: NSEvent.modifierFlags.contains(.option))
+                }
+            }
+            .onEnded { _ in
+                painting = false
+                model.endStroke()
+            })
+        .pointerStyle(.rectSelection)
+        .help(model.brushErases ? "Drag to erase; ⌥ to paint" : "Drag to paint; ⌥ to erase")
     }
 }

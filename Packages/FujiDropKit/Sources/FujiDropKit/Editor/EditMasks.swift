@@ -8,9 +8,9 @@ import Foundation
 public enum MaskRegion: String, CaseIterable, Sendable {
     case sky, mountains, greenery, flowers, water, buildings, walls, windows, ground, vehicles, animals
     case background, subject, person, skin
-    /// Drawn, not found (docs/MASKS-PLAN.md M5): a selection's gradient (`MaskGradient`). Not in
-    /// `allCases`, which are the regions measured in a photo.
-    case linearGradient = "linear", radialGradient = "radial"
+    /// Drawn, not found (docs/MASKS-PLAN.md M5): a selection's gradient (`MaskGradient`) or brush
+    /// (`MaskBrush`). Not in `allCases`, which are the regions measured in a photo.
+    case linearGradient = "linear", radialGradient = "radial", brush
 
     /// The regions measured in a photo, in render order (not the gradients, which are drawn).
     public static let allCases: [MaskRegion] = [
@@ -18,11 +18,14 @@ public enum MaskRegion: String, CaseIterable, Sendable {
         .background, .subject, .person, .skin,
     ]
 
-    /// The gradients, as the Masks tool offers them.
-    public static let gradients: [MaskRegion] = [.linearGradient, .radialGradient]
+    /// What's drawn by hand, as the Masks tool offers them: the gradients and the brush.
+    public static let drawn: [MaskRegion] = [.linearGradient, .radialGradient, .brush]
 
-    /// Whether it's drawn (a gradient), not found in the photo.
+    /// Whether it's a gradient.
     public var isGradient: Bool { self == .linearGradient || self == .radialGradient }
+
+    /// Whether it's drawn (a gradient or brush), not found in the photo.
+    public var isDrawn: Bool { isGradient || self == .brush }
 
     /// The scene model's group; nil for the rest (Vision).
     public var sceneGroup: SceneGroup? {
@@ -38,7 +41,7 @@ public enum MaskRegion: String, CaseIterable, Sendable {
         case .ground: return .ground
         case .vehicles: return .vehicle
         case .animals: return .animal
-        case .background, .subject, .person, .skin, .linearGradient, .radialGradient: return nil
+        case .background, .subject, .person, .skin, .linearGradient, .radialGradient, .brush: return nil
         }
     }
 
@@ -70,8 +73,9 @@ public enum MaskRegion: String, CaseIterable, Sendable {
         case .subject: return [.exposure, .contrast, .clarity, .texture, .sharpening, .warmth, .saturation]
         case .person: return [.exposure, .contrast]
         case .skin: return [.highlights, .warmth, .saturation, .hue]
-        // A graduated filter's: the sky's, as a gradient is mostly over sky or light.
-        case .linearGradient, .radialGradient:
+        // A graduated filter's: the sky's, as a gradient is mostly over sky or light. A brush's the
+        // same: it can be over anything.
+        case .linearGradient, .radialGradient, .brush:
             return [.exposure, .contrast, .dehaze, .clarity, .texture, .sharpening, .warmth, .saturation, .hue]
         }
     }
@@ -203,7 +207,7 @@ public struct EditMasks: @unchecked Sendable {
         if let group = region.sceneGroup { return scene?.has(group) ?? false }
         switch region {
         // Drawn, not found.
-        case .linearGradient, .radialGradient: return false
+        case .linearGradient, .radialGradient, .brush: return false
         case .subject, .background: return subject != nil
         default: return people != nil
         }

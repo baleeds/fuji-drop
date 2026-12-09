@@ -651,11 +651,16 @@ extension EditRenderer {
         /// when `inverted`. An auto mask's with its steps done: the Background (the Subject
         /// inverted) is the Subject with them done on the inverse. A gradient drawn at this
         /// decode's size, not held: a few per-pixel filters, cheaper inline than a bitmap made
-        /// again on every frame of a handle drag.
+        /// again on every frame of a handle drag. A brush's pixels (`DrawnMasks`; nil when they
+        /// aren't here) scaled plainly over the decode, held.
         private func uninverted(_ selection: MaskSelection, key: UUID) -> CIImage? {
             switch selection.source {
             case .gradient(let gradient):
                 return gradient.image(in: guide.extent)
+            case .brush(let brush):
+                guard let file = brush.file else { return Self.nothing.cropped(to: guide.extent) }
+                guard let pixels = DrawnMasks.shared.image(file) else { return nil }
+                return EditRenderer.held("brush \(key)", from: [pixels]) { brush.laid(pixels, over: guide.extent) }
             case .auto(let ref):
                 let steps = selection.region == .background ? selection.steps.onInverse : selection.steps
                 return mask(ref.kind, steps: steps, layer: key)

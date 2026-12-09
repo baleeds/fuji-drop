@@ -24,7 +24,8 @@ results", under Rendering). M4b2 built Dec 7: the Subject matted by MEMatte on t
 from Subject ("M4b2 results", under Rendering). M4bM built Dec 7: one gate for every model call
 ("M4bM results", under Rendering). M5 started Dec 8: three tools, a mask as a list of selections, auto ones the photo's and the rest the mask's, Mac first; smart
 select spike ("M5: masks added by hand" and "Smart select spike", under Rendering). Steps 1 (masks of
-selections) and 2 (gradients, Mac) built Dec 8 ("M5 step 1 results", "M5 step 2 results").
+selections), 2 (gradients, Mac) and 3 (brush, Mac) built Dec 8 ("M5 step 1 results", "M5 step 2
+results", "M5 step 3 results").
 
 ## Why
 
@@ -841,6 +842,45 @@ over 8 levels (6 masks); hair strands and branches stay, a little softer
   without measured masks, `allCases` the measured regions). On
   DSCF0765 (a probe, since removed): a linear one from the top to 45 % at −1.5 EV darkened the sky
   and heads and faded out by the middle; an inverted radial darkened round the centre.
+
+### M5 step 3 results (Dec 8): brush
+
+- **Built:** `MaskBrush` (Editor/MaskBrush.swift): a selection's source `.brush`, stored under
+  `brush` as the file of its pixels (`MaskFile`: hash, frame, crop box), nil before anything's
+  painted. Pixels cover the decoded picture (before crop, straighten, turns, as gradients' points
+  do) at 1500 px on the long edge, 8-bit. Kind `MaskRegion.brush` ("brush"), outside `allCases`,
+  with the gradients' sliders; `MaskRegion.drawn` (both gradients and the brush) is what the + menus
+  offer. An edit with a brush saves as 19.
+- **Painting** (`BrushCanvas`): dabs a tenth of the radius apart; each full inside its hard part
+  and eased (smoothstep) to its radius. Within a stroke each pixel takes the most any dab gives
+  (going back over a spot doesn't build it up); the stroke is then laid on what was there as a
+  screen (painting) or taken away by its share (erasing). Only the dabs' areas are worked on. Size
+  is the radius as a share of the long edge.
+- **Files:** each stroke's end makes a new file of the whole brush (`MaskFile.make`: cropped to
+  what's painted, PNG, named by content), saved as a measurement file of the keeper
+  (`KeepersLibrary.saveDrawn`): kept on the device and queued to the store. Undo goes back to
+  the file before. Nothing removes them yet (as with other measurement files, until the keeper
+  goes).
+- **Sync:** the outbox already held a keeper's item back while one of its measurement files
+  failed to upload; now its variants' writes wait too (`testBrushFilesGoAheadOfTheVariant`).
+- **Rendering:** the renders read a brush's pixels from `DrawnMasks.shared`, keyed by the file:
+  PNGs kept, the last 6 decoded pictures kept. `KeepersLibrary.masks(for:…)` (export, the
+  library's previews) first puts in the variant's (`loadDrawn`: this device's copies, else
+  fetched); both editors do on open and when another device's edit arrives. The library's preview
+  renders wait while a brush's pixels aren't here (`hasDrawn`). The resolver scales them plainly
+  (Lanczos, clamped) over the decode, held per selection. Without its pixels a brush is no mask
+  as a mask's own selection and empty as a later one. A brush needs nothing measured.
+- **Mac:** Brush under the + menus' Draw. The picked brush selection shows a circle the brush's
+  size (its feather dashed inside) over the picture; a drag paints, ⌥ does the opposite. In place
+  of Edge: Paint or Erase, Size (0.3–25 % of the long edge, default 4 %), Feather (default 0.6),
+  both remembered on the Mac. Adding a brush turns Show Mask on. While a stroke is painted the
+  edit holds a stand-in file (`MaskFile.isLive`, `EditSettings.isPainting`), which is never saved;
+  one undo step per stroke.
+- **Phone:** renders brushes and loads their pixels; shows no Edge for one. Can't paint.
+- Tests: `MaskBrushTests` (strokes, building up, erasing, files, saving, rendering the right way
+  up, combining, holding, missing pixels, nothing measured) and
+  `PhotoMeasurementsTests.testBrushFilesGoAheadOfTheVariant`; the kit's 613 tests pass. Both apps
+  build. Not tried in the running app.
 
 ### Smart select spike (Dec 8)
 

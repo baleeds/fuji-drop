@@ -71,9 +71,9 @@ import Foundation
 ///   background behind people in shade. Only edits that use them are saved as 19, so older apps,
 ///   which would drop them, leave those alone.
 /// - 20: masks of several selections (`Mask.selections`; docs/MASKS-PLAN.md M5): the first
-///   stored as before, the rest added, subtracted or intersected; and gradients
-///   (`MaskSelection.gradient`). Only edits with such a mask are saved as 20, so older apps, which
-///   would render only the first or can't read a gradient, leave those alone.
+///   stored as before, the rest added, subtracted or intersected; and gradients and brushes
+///   (`MaskSelection.gradient`, `.brush`). Only edits with such a mask are saved as 20, so older
+///   apps, which would render only the first or can't read one drawn, leave those alone.
 public struct EditSettings: Codable, Equatable, Sendable {
     public static let currentVersion = 20
     /// The first version with masks of several selections; edits without them save as an earlier one.
@@ -310,8 +310,9 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// which is exact on faces): the editor and the save ask the same. The Subject's and the
     /// Background's detail stop at skin, so they need it exact too: without the face parts skin
     /// is the colour rule, which takes in pale clothes, and the save would differ from the preview.
-    /// Gradients alone need nothing measured (docs/MASKS-PLAN.md M5 step 2): they're drawn.
-    /// A gradient's detail stops at skin too (`needsFaceParts`), so one with detail needs them.
+    /// Gradients and brushes alone need nothing measured (docs/MASKS-PLAN.md M5 steps 2, 3): they're
+    /// drawn (a brush's pixels come with the edit, `brushFiles`). Their detail stops at skin too
+    /// (`needsFaceParts`), so one with detail needs them.
     public var needsMasks: Bool { usesMeasuredMasks || needsFaceParts }
     /// Skin is exact on faces with the face parts; a mask's detail stops at skin, so a layer that
     /// takes in people (the Subject, an inverted mask) needs them too: without, skin is the colour
@@ -354,8 +355,11 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var masksInUse: [MaskRegion] { activeLayers.map(\.region) }
     public var usesMasks: Bool { !activeLayers.isEmpty }
     /// Whether a mask that changes the picture uses one of the photo's measured masks (not only
-    /// gradients).
+    /// drawn ones).
     public var usesMeasuredMasks: Bool { activeLayers.contains(where: \.isMeasured) }
+    /// The brushes' files of every mask (Show Mask shows one without adjustments): what renders
+    /// need besides the photo's masks (`DrawnMasks`).
+    public var brushFiles: [MaskFile] { layers.flatMap(\.brushFiles) }
     public var usesScene: Bool { activeSelections.contains { $0.kind.sceneGroup != nil } }
     public var usesSubject: Bool { activeSelections.contains { $0.kind == .subject } }
     public var usesPeople: Bool { activeSelections.contains { $0.kind.isPeople } }
@@ -666,7 +670,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
     var forStorage: EditSettings {
         var s = self
         // The newest feature it uses, else the oldest version this format is still read as.
-        let uses = [(Self.maskSelectionsVersion, layers.contains { $0.isCombined || $0.gradient != nil }),
+        let uses = [(Self.maskSelectionsVersion, layers.contains { $0.isCombined || $0.selections[0].isDrawn }),
                     (Self.backgroundHighlightsVersion, activeLayers.contains { $0.region == .background && $0.adjustments.usesHighlights }),
                     (Self.maskStepsVersion, activeSelections.contains { !$0.steps.isIdentity }), (Self.layersVersion, !layers.isEmpty), (Self.maskHighlightsVersion, usesVersion16Masks), (Self.colorToolsVersion, usesColorTools),
                     (Self.orientationVersion, rotation != 0 || mirrored)]

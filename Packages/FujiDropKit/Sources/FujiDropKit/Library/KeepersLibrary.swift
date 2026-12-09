@@ -710,7 +710,8 @@ public actor KeepersLibrary {
                 let masks = await masks(for: variant, of: ref.key, original: original, background: true)
                 // An editor opened while the masks were measured, or they aren't to be had yet: later
                 // (the renderer would measure its own).
-                if previewRendersHeld || masks == nil && needsMasks(variant, original: original) { continue }
+                // So are its brushes' pixels.
+                if previewRendersHeld || masks == nil && needsMasks(variant, original: original) || !hasDrawn(variant) { continue }
                 // After the masks: measuring or baking them may have saved the keeper's record.
                 let version = previewVersion(variant, of: ref.key)
                 let data = try await renderer.preview(of: variant, item: item, original: original, masks: masks)
@@ -772,6 +773,42 @@ public actor KeepersLibrary {
         return (masks, measurements)
     }
 
+    /// Saves a brush's pixels (docs/MASKS-PLAN.md M5 step 3) as a measurement file of the keeper,
+    /// named by content: kept here, and sent to the store ahead of the variant that refers to it
+    /// (the outbox goes in order; the keeper's writes wait while a file of it isn't there).
+    public func saveDrawn(_ file: MaskFile, png: Data, of key: String) {
+        guard let item = entries[key]?.item, !item.isReadOnly else { return }
+        let folder = measurementFolder(key), url = folder.appendingPathComponent(file.fileName)
+        guard !FileManager.default.fileExists(atPath: url.path) else { return }
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? png.write(to: url, options: .atomic)
+        enqueue(key, .putMeasurementFile(name: file.fileName, data: png))
+    }
+
+    /// Puts the pixels of the brushes `settings` names (`brushFiles`) in `DrawnMasks`, for
+    /// renders to read: this device's copies, else (`fetching`) the store's. False if one isn't
+    /// to be had.
+    @discardableResult
+    public func loadDrawn(_ settings: EditSettings, of key: String, fetching: Bool = true) async -> Bool {
+        let missing = settings.brushFiles.filter { !DrawnMasks.shared.has($0) }
+        guard !missing.isEmpty else { return true }
+        guard let item = entries[key]?.item else { return false }
+        var all = true
+        for file in missing {
+            guard let png = await measurementFile(file.fileName, of: item, fetching: fetching) else {
+                all = false
+                continue
+            }
+            DrawnMasks.shared.add(file, png: png)
+        }
+        return all
+    }
+
+    /// Whether the pixels of every brush `variant` uses are here (`loadDrawn`).
+    nonisolated func hasDrawn(_ variant: Variant) -> Bool {
+        variant.settings.brushFiles.allSatisfy(DrawnMasks.shared.has)
+    }
+
     /// The keeper's measurements record, without its masks.
     public func savedMeasurements(of key: String, fetching: Bool = true) async -> PhotoMeasurements? {
         guard let item = entries[key]?.item, let ref = item.measurements,
@@ -785,7 +822,9 @@ public actor KeepersLibrary {
     /// every render and device after this one uses the same (docs/MASKS-PLAN.md M2).
     /// `background` (previews made while the app syncs): measured on the preview queue, and not
     /// at all while an editor holds preview renders (nil then: skip the render).
+    /// Its brushes' pixels are put in `DrawnMasks` first (`loadDrawn`), whatever the masks.
     public func masks(for variant: Variant, of key: String, original: URL?, background: Bool = false) async -> EditMasks? {
+        if !variant.isUnedited { await loadDrawn(variant.settings, of: key) }
         guard let original, !variant.isUnedited, variant.settings.needsMasks else { return nil }
         return await masks(of: key, original: original, background: background, versions: variant.settings.maskVersions)
     }
@@ -1064,7 +1103,9 @@ public actor KeepersLibrary {
             for pending in round {
                 // Replaced by a newer write to the same record, or dropped (keeper deleted).
                 guard isCurrent(pending) else { continue }
-                if filesMissing.contains(pending.key), case .write(.item, _) = pending.operation { continue }
+                // The keeper's record and variants refer to its measurement files (masks, brushes):
+                // not sent while one of them isn't there.
+                if filesMissing.contains(pending.key), case .write = pending.operation { continue }
                 do {
                     try await perform(pending)
                     if isCurrent(pending) { dropOutbox(pending.slot) }

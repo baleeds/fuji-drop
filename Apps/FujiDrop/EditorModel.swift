@@ -364,6 +364,10 @@ final class EditorModel: ObservableObject {
                await library.useSavedMasks(of: key, in: engine.reading, versions: start.maskVersions, saving: !readOnly) {
                 maskLog("Edit \(name): masks saved with the photo, used on open")
             }
+            // Its brushes' pixels (docs/MASKS-PLAN.md M5 step 3; painted on the Mac).
+            if case .library(let key, _) = target, let library = AppLibrary.shared.library {
+                await library.loadDrawn(start, of: key)
+            }
             self.engine = engine
             fresh = start.cleared
             fresh.noise = source.tunedNoise
@@ -1144,6 +1148,8 @@ final class EditorModel: ObservableObject {
                 if await library.item(key) != nil { conflict = .deleted }
             } else if let variant, changes.variants.contains(VariantRef(key: key, id: id)),
                       variant.modified.device.id != library.device.id, variant.settings != settings {
+                await library.loadDrawn(variant.settings, of: key)
+                guard libraryVariant == id, conflict == nil else { return }
                 conflict = .changed(device: variant.modified.device.name, theirs: variant.settings, theirsAuto: variant.auto)
             }
             if conflict != nil { autosaveTask?.cancel() }

@@ -687,7 +687,7 @@ private struct MaskControls: View {
             Spacer()
             Menu {
                 Section("Found in This Photo") { RegionButtons(regions: model.addableRegions, action: model.addMask) }
-                Section("Draw") { RegionButtons(regions: MaskRegion.gradients, action: model.addMask) }
+                Section("Draw") { RegionButtons(regions: MaskRegion.drawn, action: model.addMask) }
             } label: {
                 Image(systemName: "plus")
             }
@@ -695,10 +695,10 @@ private struct MaskControls: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .disabled(model.readOnly)
-            .help("Add a mask found in this photo, or a gradient")
+            .help("Add a mask found in this photo, or draw one: a gradient or a brush")
         }
         if items.isEmpty {
-            Text(model.masks.isFinding ? "Finding masks…" : model.addableRegions.isEmpty ? "No masks found in this photo: + draws a gradient"
+            Text(model.masks.isFinding ? "Finding masks…" : model.addableRegions.isEmpty ? "No masks found in this photo: + draws one"
                  : "Add a mask with +").font(.caption).foregroundStyle(.secondary)
         } else {
             List(selection: Binding(get: { selected?.id }, set: { id in if let id { model.selectedMask = id } })) {
@@ -728,8 +728,8 @@ private struct MaskControls: View {
                 // picked among them; then what it does to that area.
                 if !selected.isPeople { MaskSelections(model: model, item: selected) }
                 let edge = model.edgeSelection(of: selected)
-                switch edge.gradient {
-                case .radial(let ellipse):
+                switch edge.source {
+                case .gradient(.radial(let ellipse)):
                     // A radial gradient's own softness; a linear one's is its handles' spacing.
                     SectionHeader(selected.main.isCombined ? "Gradient · \(edge.title)" : "Gradient")
                     EditSlider("Feather", value: Binding(
@@ -739,9 +739,23 @@ private struct MaskControls: View {
                             e.feather = v
                             model.setGradient(.radial(e), layer: selected.id, selection: edge.id)
                         }), range: 0...1, model: model)
-                case .linear:
+                case .gradient(.linear):
                     EmptyView()
-                case nil:
+                case .brush:
+                    SectionHeader(selected.main.isCombined ? "Brush · \(edge.title)" : "Brush")
+                    Picker("Brush", selection: $model.brushErases) {
+                        Text("Paint").tag(false)
+                        Text("Erase").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    EditSlider("Size", value: $model.brushSize, range: MacEditorModel.brushSizes, defaultValue: 0.04, model: model) {
+                        String(format: "%.1f%%", $0 * 100)
+                    }
+                    EditSlider("Feather", value: $model.brushFeather, range: 0...1, defaultValue: 0.6, model: model)
+                    Text("Drag over the picture to paint; hold ⌥ to do the opposite.")
+                        .font(.caption).foregroundStyle(.secondary)
+                case .auto:
                     SectionHeader(selected.main.isCombined ? "Edge · \(edge.title)" : "Edge")
                     EditSlider("Choke", value: $model.settings[steps: selected.id, selection: edge.id].choke, model: model)
                     EditSlider("Feather", value: $model.settings[steps: selected.id, selection: edge.id].feather, range: 0...1, model: model)
@@ -842,7 +856,7 @@ private struct MaskSelections: View {
             Menu {
                 ForEach([MaskSelection.Mode.add, .subtract], id: \.self) { mode in
                     Section(mode.title) {
-                        RegionButtons(regions: model.addableRegions + MaskRegion.gradients) { model.addSelection($0, mode: mode, to: item) }
+                        RegionButtons(regions: model.addableRegions + MaskRegion.drawn) { model.addSelection($0, mode: mode, to: item) }
                     }
                 }
             } label: {
@@ -853,7 +867,7 @@ private struct MaskSelections: View {
             .fixedSize()
             .padding(.top, 14)
             .disabled(model.readOnly)
-            .help("Add to this mask, or subtract from it, another mask found in this photo or a gradient")
+            .help("Add to this mask, or subtract from it, another mask found in this photo, a gradient or a brush")
         }
         VStack(spacing: 2) {
             ForEach(Array(selections.enumerated()), id: \.element.id) { i, selection in

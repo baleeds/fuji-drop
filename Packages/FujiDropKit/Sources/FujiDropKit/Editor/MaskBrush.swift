@@ -1,0 +1,248 @@
+import CoreGraphics
+import CoreImage
+import Foundation
+
+/// A brush selection (docs/MASKS-PLAN.md M5 step 3): what's been painted, baked into pixels (nobody
+/// edits a stroke as a parameter). Its pixels cover the decoded picture (before the crop,
+/// straighten and quarter turns, as a gradient's points do) at the reference size (1500 px long
+/// edge, `EditAnalysis.decodeLongEdge`), 8-bit, saved as a file of the keeper named by its content
+/// (`MaskFile`), which the edit refers to. Each stroke makes a new file, so undo goes back to the
+/// file before it.
+public struct MaskBrush: Codable, Hashable, Sendable {
+    /// Its pixels' file; nil before anything's painted (nothing selected).
+    public var file: MaskFile?
+
+    public init(file: MaskFile? = nil) { self.file = file }
+
+    /// Its pixels' size for a decoded picture of `size`: the reference size, the long edge 1500.
+    public static func pixelSize(for size: CGSize) -> (width: Int, height: Int) {
+        let long = max(size.width, size.height)
+        guard long > 0 else { return (0, 0) }
+        let k = EditAnalysis.decodeLongEdge / long
+        return (max(Int((size.width * k).rounded()), 1), max(Int((size.height * k).rounded()), 1))
+    }
+
+    /// `pixels` (its file's, `DrawnMasks.image`) laid over `extent` (the decode's, which they
+    /// cover), scaled plainly.
+    func laid(_ pixels: CIImage, over extent: CGRect) -> CIImage {
+        let m = pixels.extent
+        guard m != extent, m.width > 0, m.height > 0 else { return pixels }
+        let sx = extent.width / m.width, sy = extent.height / m.height
+        return pixels.transformed(by: CGAffineTransform(translationX: -m.minX, y: -m.minY)).clampedToExtent()
+            .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: sx, kCIInputAspectRatioKey: sy / sx])
+            .applyingFilter("CIColorClamp")
+            .transformed(by: CGAffineTransform(translationX: extent.minX, y: extent.minY))
+            .cropped(to: extent)
+    }
+}
+
+/// The brush selections' pixels this app has (docs/MASKS-PLAN.md M5 step 3), by file: what the
+/// renders read a brush's pixels from. Content-addressed, so a file's pixels are the same wherever
+/// they were read; the library puts in the ones an edit names before it renders
+/// (`KeepersLibrary.loadDrawn`), the editor each stroke as it's made. Their PNGs are kept (small:
+/// strokes compress well), the pictures made from them only for the last few used.
+public final class DrawnMasks: @unchecked Sendable {
+    public static let shared = DrawnMasks()
+
+    private let lock = NSLock()
+    private var pngs: [String: Data] = [:]
+    /// The pictures made, the most recently used last.
+    private var images: [(hash: String, image: CIImage)] = []
+    private let imagesKept = 6
+    /// Strokes being painted (`BrushCanvas.painting`), the latest last: a few, for renders still
+    /// under way when the next comes.
+    private var live: [(hash: String, image: CIImage)] = []
+    private var liveMade = 0
+    static let livePrefix = "live-"
+
+    public init() {}
+
+    /// Whether it has `file`'s pixels.
+    public func has(_ file: MaskFile) -> Bool {
+        lock.withLock { file.isEmpty || pngs[file.hash] != nil || images.contains { $0.hash == file.hash } }
+    }
+
+    /// `file`'s pixels as saved (nil data: an empty mask).
+    public func add(_ file: MaskFile, png: Data?) {
+        lock.withLock { if let png { pngs[file.hash] = png } }
+    }
+
+    /// `file`'s pixels as painted, `plane` (`MaskFile.make`'s): kept as a picture too, so the
+    /// render after a stroke doesn't decode its PNG.
+    func add(_ file: MaskFile, png: Data?, plane: MaskPlane) {
+        lock.withLock {
+            if let png { pngs[file.hash] = png }
+            keep(file.hash, plane.image)
+        }
+    }
+
+    /// `file`'s pixels as a picture at the reference size (its origin 0); nil if they aren't here.
+    /// The same picture each time while it's kept, so maps made from it are held (`HeldMaps`).
+    func image(_ file: MaskFile) -> CIImage? {
+        lock.withLock {
+            if let kept = live.first(where: { $0.hash == file.hash }) { return kept.image }
+            if let i = images.firstIndex(where: { $0.hash == file.hash }) {
+                let kept = images.remove(at: i)
+                images.append(kept)
+                return kept.image
+            }
+            let png = pngs[file.hash]
+            guard file.isEmpty || png != nil, let plane = file.plane(png) else { return nil }
+            let image = plane.image
+            keep(file.hash, image)
+            return image
+        }
+    }
+
+    /// `file`'s pixels as a plane (to paint on); nil if they aren't here.
+    func plane(_ file: MaskFile) -> MaskPlane? {
+        let png = lock.withLock { pngs[file.hash] }
+        guard file.isEmpty || png != nil else { return nil }
+        return file.plane(png)
+    }
+
+    /// Its PNG (nil for an empty mask or one not here).
+    public func png(_ file: MaskFile) -> Data? { lock.withLock { pngs[file.hash] } }
+
+    /// A stroke being painted as a brush to render, not saved: its pixels kept under a name of
+    /// their own (never a file's) while the next few strokes are.
+    func live(_ plane: MaskPlane) -> MaskBrush {
+        lock.withLock {
+            liveMade += 1
+            let file = MaskFile(hash: "\(Self.livePrefix)\(liveMade)", x: 0, y: 0, width: plane.width, height: plane.height,
+                                left: 0, top: 0, boxWidth: plane.width, boxHeight: plane.height)
+            live.append((file.hash, plane.image))
+            if live.count > 3 { live.removeFirst(live.count - 3) }
+            return MaskBrush(file: file)
+        }
+    }
+
+    private func keep(_ hash: String, _ image: CIImage) {
+        images.removeAll { $0.hash == hash }
+        images.append((hash, image))
+        if images.count > imagesKept { images.removeFirst(images.count - imagesKept) }
+    }
+}
+
+/// Painting on a brush selection's pixels (docs/MASKS-PLAN.md M5 step 3): one stroke at a time,
+/// dabs along the pointer's path. A stroke covers each pixel by the most any of its dabs does (so
+/// going back over a spot in the same stroke doesn't build it up), then is laid on what was there:
+/// painted, it adds to it as a screen does (a soft edge painted twice gets fuller); erased, it
+/// takes away that much. Only the area each dab touches is worked on.
+public final class BrushCanvas {
+    public let width: Int
+    public let height: Int
+    /// The pixels before this stroke, and with it so far.
+    private var base: [UInt8]
+    private var out: [UInt8]
+    /// This stroke's cover.
+    private var stroke: [UInt8]
+    private var radius = 0.0, hardness = 0.0, erase = false
+    /// The last dab's centre (pixels), nil before the stroke's first.
+    private var last: CGPoint?
+
+    /// A canvas over `plane` (a brush's pixels), or empty at `width` × `height`.
+    public init(width: Int, height: Int, plane: MaskPlane? = nil) {
+        (self.width, self.height) = (width, height)
+        let n = width * height
+        if let plane, plane.width == width, plane.height == height, plane.depth == .uint8, plane.data.count == n {
+            base = [UInt8](plane.data)
+        } else {
+            base = [UInt8](repeating: 0, count: n)
+        }
+        out = base
+        stroke = [UInt8](repeating: 0, count: n)
+    }
+
+    /// A canvas for a brush's pixels at the reference size for a decoded picture of `size`: what
+    /// it's painted so far (nil when they aren't here, `DrawnMasks`).
+    public convenience init?(brush: MaskBrush, decodedSize size: CGSize, drawn: DrawnMasks = .shared) {
+        let (w, h) = MaskBrush.pixelSize(for: size)
+        guard w > 0, h > 0 else { return nil }
+        guard let file = brush.file else { self.init(width: w, height: h); return }
+        guard let plane = drawn.plane(file) else { return nil }
+        self.init(width: plane.width, height: plane.height, plane: plane)
+    }
+
+    /// Starts a stroke: `size` the brush's radius as a share of the long edge; `feather` 0…1 how
+    /// much of it fades out; `erase` takes away.
+    public func begin(size: Double, feather: Double, erase: Bool) {
+        base = out
+        stroke = [UInt8](repeating: 0, count: width * height)
+        radius = max(size * Double(max(width, height)), 0.5)
+        hardness = 1 - min(max(feather, 0), 1)
+        self.erase = erase
+        last = nil
+    }
+
+    /// The stroke on to `point` (normalized in the decoded picture, top-left origin): dabs a tenth
+    /// of the radius apart.
+    public func paint(to point: CGPoint) {
+        let p = CGPoint(x: point.x * Double(width), y: point.y * Double(height))
+        guard let from = last else {
+            dab(p)
+            last = p
+            return
+        }
+        let d = hypot(p.x - from.x, p.y - from.y), step = max(radius * 0.1, 0.5)
+        guard d >= step else { return }
+        let n = Int(d / step)
+        for i in 1...n {
+            let t = Double(i) * step / d
+            dab(CGPoint(x: from.x + (p.x - from.x) * t, y: from.y + (p.y - from.y) * t))
+        }
+        last = CGPoint(x: from.x + (p.x - from.x) * Double(n) * step / d, y: from.y + (p.y - from.y) * Double(n) * step / d)
+    }
+
+    /// The pixels as painted so far.
+    public var plane: MaskPlane {
+        MaskPlane(x: 0, y: 0, width: width, height: height, depth: .uint8, data: Data(out))
+    }
+
+    /// The stroke so far, to render as it's painted (`DrawnMasks.live`): not saved.
+    public func painting(drawn: DrawnMasks = .shared) -> MaskBrush { drawn.live(plane) }
+
+    /// The pixels as painted, as a brush's file: kept in `drawn`, and returned with the PNG to save
+    /// (nil when nothing's painted: no file). Nil if they won't encode.
+    public func finish(drawn: DrawnMasks = .shared) -> (brush: MaskBrush, png: Data?)? {
+        let plane = self.plane
+        guard let (file, png) = MaskFile.make(plane) else { return nil }
+        drawn.add(file, png: png, plane: plane)
+        return (MaskBrush(file: file), png)
+    }
+
+    /// One dab at `c` (pixels): full inside the hard part, easing out (smoothstep) to the radius.
+    private func dab(_ c: CGPoint) {
+        let r = radius, inner = r * hardness
+        let x0 = max(Int((c.x - r).rounded(.down)), 0), x1 = min(Int((c.x + r).rounded(.up)), width - 1)
+        let y0 = max(Int((c.y - r).rounded(.down)), 0), y1 = min(Int((c.y + r).rounded(.up)), height - 1)
+        guard x0 <= x1, y0 <= y1 else { return }
+        let w = width, soft = max(r - inner, 0.001), erase = erase
+        stroke.withUnsafeMutableBufferPointer { s in
+            base.withUnsafeBufferPointer { b in
+                out.withUnsafeMutableBufferPointer { o in
+                    for y in y0...y1 {
+                        let dy = Double(y) + 0.5 - c.y
+                        for x in x0...x1 {
+                            let dx = Double(x) + 0.5 - c.x
+                            let d = (dx * dx + dy * dy).squareRoot()
+                            guard d < r else { continue }
+                            var v = 1.0
+                            if d > inner {
+                                let t = 1 - (d - inner) / soft
+                                v = t * t * (3 - 2 * t)
+                            }
+                            let level = UInt8((v * 255).rounded())
+                            let i = y * w + x
+                            guard level > s[i] else { continue }
+                            s[i] = level
+                            let k = Int(level), base = Int(b[i])
+                            // Screen (painting), or the base less the stroke's share (erasing).
+                            o[i] = UInt8(erase ? (base * (255 - k) + 127) / 255 : base + ((255 - base) * k + 127) / 255)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

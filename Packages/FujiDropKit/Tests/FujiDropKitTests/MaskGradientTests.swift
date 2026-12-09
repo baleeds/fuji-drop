@@ -137,12 +137,12 @@ final class MaskGradientTests: XCTestCase {
         XCTAssertEqual(held.made, 0)
     }
 
-    /// `allCases` is every region but the gradients (the measured ones).
+    /// `allCases` is every region but the drawn ones (the measured ones).
     func testAllCasesAreTheMeasuredRegions() {
         let every: [MaskRegion] = [.sky, .mountains, .greenery, .flowers, .water, .buildings, .walls, .windows, .ground,
-                                   .vehicles, .animals, .background, .subject, .person, .skin, .linearGradient, .radialGradient]
-        for region in every { XCTAssertEqual(MaskRegion.allCases.contains(region), !region.isGradient, "\(region)") }
-        XCTAssertEqual(MaskRegion.allCases.count + MaskRegion.gradients.count, every.count)
+                                   .vehicles, .animals, .background, .subject, .person, .skin, .linearGradient, .radialGradient, .brush]
+        for region in every { XCTAssertEqual(MaskRegion.allCases.contains(region), !region.isDrawn, "\(region)") }
+        XCTAssertEqual(MaskRegion.allCases.count + MaskRegion.drawn.count, every.count)
     }
 
     /// `shownPoint` undoes `decodedPoint` through a crop, a straighten, a quarter turn and a

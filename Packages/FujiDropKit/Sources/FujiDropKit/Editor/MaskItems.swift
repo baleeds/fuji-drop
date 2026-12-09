@@ -14,13 +14,13 @@ public struct MaskItem: Identifiable, Equatable, Sendable {
     public var title: String { main.title }
     public var systemImage: String { main.region.systemImage }
     /// The mask groups Regenerate measures again for it (`MaskRegion.maskGroup`): its auto
-    /// masks'. None for gradients only.
+    /// masks'. None for drawn ones only.
     public var groups: Set<String> { Set(layers.flatMap(\.selections).compactMap { $0.autoMask?.group }) }
 
     /// Whether it can be adjusted, given the photo's masks (nil: not found yet): its own selection
-    /// found in this photo (People: or a face); one drawn (a gradient) always.
+    /// found in this photo (People: or a face); one drawn (a gradient, a brush) always.
     public func isAvailable(in masks: EditMasks?) -> Bool {
-        main.gradient != nil || (masks?.has(self) ?? false)
+        main.selections[0].isDrawn || (masks?.has(self) ?? false)
     }
 }
 
@@ -87,6 +87,20 @@ extension EditSettings {
             layers[i].selections[j].gradient = newValue
         }
     }
+
+    /// The brush of selection `selection` of the layer with `layer` (nil if there's no such
+    /// selection or it isn't a brush; set: ignored then, and nil ignored): what painting sets.
+    public subscript(brush layer: UUID, selection selection: UUID) -> MaskBrush? {
+        get { selectionPath(layer, selection).flatMap { layers[$0].selections[$1].brush } }
+        set {
+            guard let newValue, let (i, j) = selectionPath(layer, selection) else { return }
+            layers[i].selections[j].brush = newValue
+        }
+    }
+
+    /// Whether a stroke is being painted (a brush on pixels not saved, `BrushCanvas.painting`):
+    /// not an edit to save.
+    public var isPainting: Bool { brushFiles.contains(where: \.isLive) }
 
     /// Adds a selection on the region's auto mask (a gradient: a new one) to the layer with `id`,
     /// joined by `mode`; not to People (its person and skin go together) nor People's. Returns its id.
@@ -201,7 +215,7 @@ extension EditMasks {
         if item.main.isCombined {
             return (named ? "\(item.title): " : "") + "\(item.main.selections.count) selections"
         }
-        if item.main.gradient != nil { return (named ? "\(item.title): " : "") + "drawn by hand" }
+        if item.main.selections[0].isDrawn { return (named ? "\(item.title): " : "") + "drawn by hand" }
         guard item.isPeople else { return (named ? "\(item.title): " : "") + "\(Self.percent(coverage(item.main))) of photo" }
         var parts: [String] = []
         if people != nil {
@@ -283,6 +297,7 @@ extension MaskRegion {
         case .animals: return "pawprint"
         case .linearGradient: return "square.tophalf.filled"
         case .radialGradient: return "circle.dashed"
+        case .brush: return "paintbrush.pointed"
         }
     }
 
@@ -306,7 +321,7 @@ extension MaskRegion {
         case .ground: return (0.1, 0.85, 1, 0.5)
         case .vehicles: return (0.65, 1, 0.1, 0.5)
         case .animals: return (1, 0.2, 0.9, 0.5)
-        case .linearGradient, .radialGradient: return (0.6, 0.35, 1, 0.5)
+        case .linearGradient, .radialGradient, .brush: return (0.6, 0.35, 1, 0.5)
         }
     }
 }

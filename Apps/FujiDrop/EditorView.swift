@@ -1257,10 +1257,10 @@ private struct MaskControls: View {
                 ForEach(selected.layers) { layer in
                     MaskSliders(model: model, layer: layer)
                 }
-                // The mask itself (People: the person's), after its adjustments. A gradient (made on
-                // the Mac) has no Choke or Feather steps: a radial one its own Feather.
-                switch selected.main.gradient {
-                case .radial(let ellipse):
+                // The mask itself (People: the person's), after its adjustments. A gradient or brush
+                // (made on the Mac) has no Choke or Feather steps: a radial gradient its own Feather.
+                switch selected.main.selections[0].source {
+                case .gradient(.radial(let ellipse)):
                     SectionHeader("Gradient")
                     EditSlider("Feather", value: Binding(
                         get: { ellipse.feather },
@@ -1269,9 +1269,9 @@ private struct MaskControls: View {
                             e.feather = v
                             model.settings[gradient: selected.id, selection: selected.id] = .radial(e)
                         }), range: 0...1, model: model, display: Self.wholePercent)
-                case .linear:
+                case .gradient(.linear), .brush:
                     EmptyView()
-                case nil:
+                case .auto:
                     SectionHeader("Edge")
                     EditSlider("Choke", value: $model.settings[steps: selected.id].choke, model: model)
                     EditSlider("Feather", value: $model.settings[steps: selected.id].feather, range: 0...1, model: model, display: Self.wholePercent)

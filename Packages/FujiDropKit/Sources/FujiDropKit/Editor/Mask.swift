@@ -5,7 +5,7 @@ import Foundation
 /// and the adjustments inside it. An edit's layers render in order, each seeing the ones before it.
 ///
 /// The first selection is the mask's own: its region gives the layer its behaviour (sliders, Show
-/// Mask colour, tones), and it's stored as layers were before M5 (`mask` or, drawn, `gradient`;
+/// Mask colour, tones), and it's stored as layers were before M5 (`mask` or, drawn, `gradient` or `brush`;
 /// `inverted`, `steps`), so a layer with one auto selection reads and saves as it did. Later
 /// selections are added to it, subtracted from it or intersected with it (`MaskSelection.Mode`).
 ///
@@ -24,7 +24,7 @@ public struct Mask: Codable, Equatable, Sendable, Identifiable {
     public var adjustments: EditSettings.MaskAdjustments
 
     /// What the first selection is of: its auto mask's region (the Subject for the Background), or
-    /// its gradient's kind.
+    /// its gradient's kind, or the brush.
     public var kind: MaskRegion { selections[0].kind }
     /// Whether the first selection is inverted.
     public var inverted: Bool {
@@ -59,12 +59,12 @@ public struct Mask: Codable, Equatable, Sendable, Identifiable {
         self.init(MaskSelection(source: .gradient(gradient)), adjustments: adjustments)
     }
 
-    private enum CodingKeys: String, CodingKey { case id, mask, name, inverted, adjustments, steps, selections, gradient }
+    private enum CodingKeys: String, CodingKey { case id, mask, name, inverted, adjustments, steps, selections, gradient, brush }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         var first = MaskSelection(id: try c.decode(UUID.self, forKey: .id),
-                                  source: try MaskSelection.Source(from: c, auto: .mask, gradient: .gradient),
+                                  source: try MaskSelection.Source(from: c, auto: .mask, gradient: .gradient, brush: .brush),
                                   inverted: try c.decode(Bool.self, forKey: .inverted))
         // Layers from before version 18 have none.
         first.steps = try c.decodeIfPresent(MaskSteps.self, forKey: .steps) ?? MaskSteps()
@@ -77,7 +77,7 @@ public struct Mask: Codable, Equatable, Sendable, Identifiable {
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id)
-        try selections[0].source.encode(to: &c, auto: .mask, gradient: .gradient)
+        try selections[0].source.encode(to: &c, auto: .mask, gradient: .gradient, brush: .brush)
         try c.encodeIfPresent(name, forKey: .name)
         try c.encode(inverted, forKey: .inverted)
         try c.encode(adjustments, forKey: .adjustments)
@@ -87,11 +87,11 @@ public struct Mask: Codable, Equatable, Sendable, Identifiable {
     }
 
     /// A new layer on the region (`MaskSelection(region)`: Background is the Subject inverted, a
-    /// gradient a new one). Its id is the region's own (`regionID`), so an old edit decodes to the
-    /// same layers every time, and Auto run twice makes equal edits; a gradient's is new.
+    /// gradient or brush a new one). Its id is the region's own (`regionID`), so an old edit decodes
+    /// to the same layers every time, and Auto run twice makes equal edits; a drawn one's is new.
     public init(_ region: MaskRegion, adjustments: EditSettings.MaskAdjustments = .init()) {
         var first = MaskSelection(region)
-        if !region.isGradient { first.id = Self.regionID(region) }
+        if !region.isDrawn { first.id = Self.regionID(region) }
         self.init(first, adjustments: adjustments)
     }
 
@@ -138,8 +138,11 @@ public struct Mask: Codable, Equatable, Sendable, Identifiable {
         return selection.id
     }
 
-    /// Whether any of its selections is one of the photo's measured masks (not a gradient).
+    /// Whether any of its selections is one of the photo's measured masks (not drawn).
     public var isMeasured: Bool { selections.contains { $0.autoMask != nil } }
+
+    /// Its brushes' files (`MaskBrush`): what renders it needs besides the photo's masks.
+    public var brushFiles: [MaskFile] { selections.compactMap { $0.brush?.file } }
 
     /// Removes a selection; not the first (the mask's own).
     public mutating func removeSelection(id: UUID) {
@@ -157,7 +160,7 @@ public struct Mask: Codable, Equatable, Sendable, Identifiable {
 }
 
 /// One selection in a mask (docs/MASKS-PLAN.md M5): one of the photo's auto masks, or a gradient
-/// drawn in the mask, inverted or not, with its own Choke and Feather (an auto mask's only), and
+/// or brush drawn in the mask, inverted or not, with its own Choke and Feather (an auto mask's only), and
 /// how it joins the selections before it.
 public struct MaskSelection: Codable, Equatable, Sendable, Identifiable {
     /// How it joins the mask so far: the larger of the two, the mask less it, or the two
@@ -166,24 +169,28 @@ public struct MaskSelection: Codable, Equatable, Sendable, Identifiable {
         case add, subtract, intersect
     }
 
-    /// What it's of: one of the photo's auto masks (and which of its versions), or a gradient
-    /// drawn in the mask. Stored under `mask` or `gradient`.
+    /// What it's of: one of the photo's auto masks (and which of its versions), or a gradient or
+    /// brush drawn in the mask. Stored under `mask`, `gradient` or `brush`.
     public enum Source: Hashable, Sendable {
         case auto(AutoMaskRef)
         case gradient(MaskGradient)
+        case brush(MaskBrush)
 
-        init<K: CodingKey>(from c: KeyedDecodingContainer<K>, auto: K, gradient: K) throws {
+        init<K: CodingKey>(from c: KeyedDecodingContainer<K>, auto: K, gradient: K, brush: K) throws {
             if let g = try c.decodeIfPresent(MaskGradient.self, forKey: gradient) {
                 self = .gradient(g)
+            } else if let b = try c.decodeIfPresent(MaskBrush.self, forKey: brush) {
+                self = .brush(b)
             } else {
                 self = .auto(try c.decode(AutoMaskRef.self, forKey: auto))
             }
         }
 
-        func encode<K: CodingKey>(to c: inout KeyedEncodingContainer<K>, auto: K, gradient: K) throws {
+        func encode<K: CodingKey>(to c: inout KeyedEncodingContainer<K>, auto: K, gradient: K, brush: K) throws {
             switch self {
             case .auto(let ref): try c.encode(ref, forKey: auto)
             case .gradient(let g): try c.encode(g, forKey: gradient)
+            case .brush(let b): try c.encode(b, forKey: brush)
             }
         }
     }
@@ -193,7 +200,7 @@ public struct MaskSelection: Codable, Equatable, Sendable, Identifiable {
     public var mode: Mode
     public var inverted: Bool
     /// Choke and Feather on it (docs/MASKS-PLAN.md M4b), before it's combined. An auto mask's
-    /// only: a gradient has its own softness.
+    /// only: a gradient or brush has its own softness.
     public var steps: MaskSteps
 
     public init(id: UUID = UUID(), source: Source, mode: Mode = .add, inverted: Bool = false, steps: MaskSteps = MaskSteps()) {
@@ -201,23 +208,24 @@ public struct MaskSelection: Codable, Equatable, Sendable, Identifiable {
     }
 
     /// A selection on the region's mask (Background: the Subject inverted; a gradient: a new one,
-    /// `MaskGradient.standard`), on a new id.
+    /// `MaskGradient.standard`; a brush: nothing painted yet), on a new id.
     public init(_ region: MaskRegion) {
         if region.isGradient {
             self.init(source: .gradient(.standard(region)))
+        } else if region == .brush {
+            self.init(source: .brush(MaskBrush()))
         } else {
             self.init(source: .auto(AutoMaskRef(region == .background ? .subject : region)), inverted: region == .background)
         }
     }
 
-    /// Its auto mask; nil for a gradient.
+    /// Its auto mask; nil for one drawn.
     public var autoMask: AutoMaskRef? {
         if case .auto(let ref) = source { return ref }
         return nil
     }
 
-    /// Its gradient; nil for an auto mask. Set: replaces a gradient (a nil, or an auto mask's, is
-    /// ignored).
+    /// Its gradient; nil for the rest. Set: replaces a gradient (a nil, or another's, is ignored).
     public var gradient: MaskGradient? {
         get {
             if case .gradient(let g) = source { return g }
@@ -229,11 +237,28 @@ public struct MaskSelection: Codable, Equatable, Sendable, Identifiable {
         }
     }
 
-    /// What it's of: its auto mask's region (the Subject for the Background), or its gradient's kind.
+    /// Its brush; nil for the rest. Set: replaces a brush (a nil, or another's, is ignored).
+    public var brush: MaskBrush? {
+        get {
+            if case .brush(let b) = source { return b }
+            return nil
+        }
+        set {
+            guard let newValue, brush != nil else { return }
+            source = .brush(newValue)
+        }
+    }
+
+    /// Whether it's drawn in the mask (a gradient or brush), not one of the photo's masks.
+    public var isDrawn: Bool { autoMask == nil }
+
+    /// What it's of: its auto mask's region (the Subject for the Background), its gradient's
+    /// kind, or the brush.
     public var kind: MaskRegion {
         switch source {
         case .auto(let ref): return ref.kind
         case .gradient(let g): return g.region
+        case .brush: return .brush
         }
     }
 
@@ -253,12 +278,12 @@ public struct MaskSelection: Codable, Equatable, Sendable, Identifiable {
         }
     }
 
-    private enum CodingKeys: String, CodingKey { case id, mask, mode, inverted, steps, gradient }
+    private enum CodingKeys: String, CodingKey { case id, mask, mode, inverted, steps, gradient, brush }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
-        source = try Source(from: c, auto: .mask, gradient: .gradient)
+        source = try Source(from: c, auto: .mask, gradient: .gradient, brush: .brush)
         mode = try c.decodeIfPresent(Mode.self, forKey: .mode) ?? .add
         inverted = try c.decodeIfPresent(Bool.self, forKey: .inverted) ?? false
         steps = try c.decodeIfPresent(MaskSteps.self, forKey: .steps) ?? MaskSteps()
@@ -267,7 +292,7 @@ public struct MaskSelection: Codable, Equatable, Sendable, Identifiable {
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id)
-        try source.encode(to: &c, auto: .mask, gradient: .gradient)
+        try source.encode(to: &c, auto: .mask, gradient: .gradient, brush: .brush)
         if mode != .add { try c.encode(mode, forKey: .mode) }
         if inverted { try c.encode(inverted, forKey: .inverted) }
         if !steps.isIdentity { try c.encode(steps, forKey: .steps) }
@@ -379,6 +404,7 @@ extension MaskRegion: Codable {
         case .skin: return "Skin"
         case .linearGradient: return "Linear Gradient"
         case .radialGradient: return "Radial Gradient"
+        case .brush: return "Brush"
         default: return rawValue.prefix(1).uppercased() + rawValue.dropFirst()
         }
     }
@@ -427,9 +453,9 @@ extension EditSettings {
 
     /// The first layer that is the region's mask as it is, if any: not one that inverts it (an
     /// inverted Sky adjusts everything but the sky), nor one combining others with it (Sky less
-    /// the buildings), nor a gradient. Auto's and the region subscript's layer.
+    /// the buildings), nor one drawn. Auto's and the region subscript's layer.
     public func layerIndex(_ region: MaskRegion) -> Int? {
-        layers.firstIndex { $0.region == region && !$0.invertsMask && !$0.isCombined && $0.gradient == nil }
+        layers.firstIndex { $0.region == region && !$0.invertsMask && !$0.isCombined && !$0.selections[0].isDrawn }
     }
 
     /// Where a new layer on `region` goes: by `MaskRegion` order among the layers there (People's

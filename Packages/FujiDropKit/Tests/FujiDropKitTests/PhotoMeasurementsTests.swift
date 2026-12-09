@@ -226,6 +226,51 @@ final class PhotoMeasurementsTests: XCTestCase {
         XCTAssertNotNil(onMac)
     }
 
+    /// A brush painted on one device (docs/MASKS-PLAN.md M5 step 3): its file goes to the store
+    /// ahead of the variant that refers to it, which waits while it doesn't upload; the other
+    /// device fetches it for the variant's renders.
+    func testBrushFilesGoAheadOfTheVariant() async throws {
+        let gate = GatedStore(store.device())
+        let phone = try KeepersLibrary(store: gate, catalogDirectory: temp.appendingPathComponent("iPhone-catalog"),
+                                       device: DeviceID(name: "iPhone"), now: clock.read)
+        let mac = try library("Mac")
+        let request = try keepRequest(1)
+        let item = try await phone.keep(request)
+        try await sent(phone)
+        try await mac.reconcile()
+        // Painted into its own `DrawnMasks`, so the app's shared one, which both libraries here
+        // read, hasn't got it.
+        let canvas = try XCTUnwrap(BrushCanvas(brush: MaskBrush(), decodedSize: CGSize(width: 300, height: 200)))
+        canvas.begin(size: 0.1, feather: 0.5, erase: false)
+        canvas.paint(to: CGPoint(x: 0.4, y: 0.5))
+        let (brush, png) = try XCTUnwrap(canvas.finish(drawn: DrawnMasks()))
+        let file = try XCTUnwrap(brush.file)
+        var settings = EditSettings()
+        let id = settings.addMaskItem(.brush)
+        settings[brush: id, selection: id] = brush
+        settings[layer: id].exposure = 0.5
+
+        await gate.setFailMeasurementFiles(true)
+        await phone.saveDrawn(file, png: try XCTUnwrap(png), of: request.key)
+        _ = try await phone.updateVariant(item.mainVariant, of: request.key, settings: settings)
+        _ = await phone.flushOutbox()
+        try await mac.reconcile()
+        let early = await mac.variant(item.mainVariant, of: request.key)
+        XCTAssertNotEqual(early?.settings, settings, "not before its brush's file")
+
+        await gate.setFailMeasurementFiles(false)
+        try await sent(phone)
+        try await mac.reconcile()
+        let synced = await mac.variant(item.mainVariant, of: request.key)
+        let variant = try XCTUnwrap(synced)
+        XCTAssertEqual(variant.settings, settings)
+        XCTAssertFalse(mac.hasDrawn(variant))
+        XCTAssertFalse(variant.settings.needsMasks, "nothing measured")
+        _ = await mac.masks(for: variant, of: request.key, original: request.original)
+        XCTAssertTrue(mac.hasDrawn(variant), "fetched for its renders")
+        XCTAssertEqual(DrawnMasks.shared.plane(file), canvas.plane)
+    }
+
     /// Regenerate: previews of the variants that use masks are due again, under a new version,
     /// so a preview made with the old masks is never fetched for the new ones; here and on the
     /// device that syncs it.

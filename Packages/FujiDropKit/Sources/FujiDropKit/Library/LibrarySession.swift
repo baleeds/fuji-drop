@@ -534,6 +534,8 @@ public final class LibrarySession: ObservableObject {
                         if item.measurements == nil { failedRenders.insert(Self.renderSlot(ref, variant)) }
                         continue
                     }
+                    // Nor its brushes' pixels (not fetched yet): later.
+                    if !library.hasDrawn(variant) { continue }
                     // After the masks: measuring or baking them may have saved the keeper's record.
                     let version = await library.previewVersion(variant, of: key)
                     guard let data = try? await LibraryPreviewRenderer().preview(of: variant, item: item, original: original,

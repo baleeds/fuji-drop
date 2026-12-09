@@ -284,6 +284,8 @@ public struct MaskFile: Codable, Sendable, Hashable {
     public var boxHeight: Int
 
     public var isEmpty: Bool { boxWidth == 0 || boxHeight == 0 }
+    /// A stroke being painted, not a file (`DrawnMasks.live`).
+    public var isLive: Bool { hash.hasPrefix(DrawnMasks.livePrefix) }
     /// Its file's name: "<hash>.png".
     public var fileName: String { "\(hash).png" }
 
