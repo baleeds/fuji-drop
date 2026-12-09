@@ -120,11 +120,39 @@ extension AutoAdjust.Scene {
     /// The trial picture's pixels (indices) over half in `region`'s mask, laid over Auto's plain
     /// picture: the mask doesn't move with the sliders Auto tries, so it's measured once.
     func pixels(in region: MaskRegion, masks: EditMasks) -> [Int] {
-        let (_, guide) = EditRenderer.finishWithGuide(decoded, settings: base, analysis: analysis, masks: masks)
-        guard let mask = EditRenderer.maskImages([region], masks: masks, guide: guide).first?.1 else { return [] }
-        var m = [Float](repeating: 0, count: width * height)
-        EditRenderer.context.render(mask, toBitmap: &m, rowBytes: width * 4, bounds: decoded.extent.integral, format: .Rf, colorSpace: nil)
+        let m = mask(region, masks: masks)
         return m.indices.filter { m[$0] > 0.5 }
+    }
+
+    /// `region`'s mask over the trial picture (0…1 per pixel, row by row); empty without one.
+    func mask(_ region: MaskRegion, masks: EditMasks) -> [Float] {
+        self.masks([region], masks: masks).first ?? []
+    }
+
+    /// The `regions`' masks (those found, in order) over the trial picture, as `mask` makes
+    /// them, along one guide.
+    func masks(_ regions: [MaskRegion], masks: EditMasks) -> [[Float]] {
+        let (_, guide) = EditRenderer.finishWithGuide(decoded, settings: base, analysis: analysis, masks: masks)
+        return EditRenderer.maskImages(regions, masks: masks, guide: guide).map { _, mask in
+            var m = [Float](repeating: 0, count: width * height)
+            EditRenderer.context.render(mask, toBitmap: &m, rowBytes: width * 4, bounds: decoded.extent.integral, format: .Rf, colorSpace: nil)
+            return m
+        }
+    }
+
+    /// Share of the Subject that's people (both masks over half), nil without both: whether the
+    /// Subject is a person.
+    func subjectPersonShare(masks: EditMasks) -> Double? {
+        guard masks.has(.subject), masks.has(.person) else { return nil }
+        let both = self.masks([.subject, .person], masks: masks)
+        guard both.count == 2 else { return nil }
+        let (subject, person) = (both[0], both[1])
+        var inSubject = 0, overlap = 0
+        for i in subject.indices where subject[i] > 0.5 {
+            inSubject += 1
+            if person[i] > 0.5 { overlap += 1 }
+        }
+        return inSubject == 0 ? nil : Double(overlap) / Double(inSubject)
     }
 
     /// The luma (0–100) at `percentile` of `pixels` (non-empty indices into the trial picture)

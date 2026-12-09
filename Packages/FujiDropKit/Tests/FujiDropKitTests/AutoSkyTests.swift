@@ -38,4 +38,16 @@ final class AutoSkyTests: XCTestCase {
         XCTAssertTrue(subject.subject && land.subject)
         XCTAssertGreaterThan(subject.mean, land.mean + 3)
     }
+
+    /// The horizon's bands: a 10×10 mask, sky in rows 0–3, a soft edge in row 4, land below;
+    /// with radius 2 the sky's band is row 3 (2 from the land's first row, 5) and the land's is
+    /// row 5 (2 from the sky's last row, 3); the soft row is in neither.
+    func testHorizonBands() {
+        let w = 10, h = 10
+        let mask: [Float] = (0..<(w * h)).map { i in i / w < 4 ? 1 : i / w == 4 ? 0.3 : 0 }
+        let band = AutoSky.horizon(mask, width: w, height: h, radius: 2)
+        XCTAssertEqual(Set(band.sky.map { $0 / w }), [3])
+        XCTAssertEqual(Set(band.land.map { $0 / w }), [5])
+        XCTAssertEqual(band.sky.count, w)
+    }
 }

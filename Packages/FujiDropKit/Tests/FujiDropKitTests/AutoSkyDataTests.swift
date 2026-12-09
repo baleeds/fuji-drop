@@ -70,7 +70,7 @@ final class AutoSkyDataTests: XCTestCase {
         var found = AutoAdjust.Found(masks)
         found.portraitFaces = solved.scene?.faces.count ?? 0
         guard found.isLandscape, let scene = solved.scene, let reading = scene.skyReading(map) else { return nil }
-        let today = solved.withRegions(masks)
+        let today = solved.withRegions(masks, skyPull: false)
         let pulled = solved.withRegions(masks, skyPull: true)
         let owner = AutoReference.edit(for: url)
 
@@ -140,9 +140,12 @@ final class AutoSkyDataTests: XCTestCase {
             let l = AutoAdjust.Scene.luma(px, i)
             if m[i] > 0.5 { skyLuma.append(l) } else if m[i] < 0.1 { landLuma.append(l) }
         }
+        // Along the horizon (`AutoSky.horizon`), as Auto measures it.
+        let band = AutoSky.horizon(m, width: w, height: h)
+        let horizonSky = band.sky.map { AutoAdjust.Scene.luma(px, $0) }, horizonLand = band.land.map { AutoAdjust.Scene.luma(px, $0) }
         // Keys only where there are pixels: JSON has no NaN.
         var luma: [String: Double] = [:]
-        for (key, v) in [("sky", skyLuma), ("land", landLuma)] where !v.isEmpty {
+        for (key, v) in [("sky", skyLuma), ("land", landLuma), ("horizonSky", horizonSky), ("horizonLand", horizonLand)] where !v.isEmpty {
             (luma[key + "P50"], luma[key + "P90"]) = (Double(percentile(v, 0.5)), Double(percentile(v, 0.9)))
         }
         return (cg, luma)

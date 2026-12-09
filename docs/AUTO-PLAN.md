@@ -548,7 +548,7 @@ where Windows' Exposure ran out at −2 and its mask missed panes.
   little strong); Windows blown at their 90th percentile (> 95) come down to 88 by Exposure −3 and
   Highlights −80 per unit strength. Auto's other values are unchanged on the 33 edits.
 
-### Sky pulled until its detail is back (Dec 8, off)
+### Sky pulled until its detail is back (Dec 8)
 
 The owner's ask (Dec 8): meter the sky on its own and bring it to a baseline that depends on
 the light. Built first as a land meter and a sky target for each light, both off; then
@@ -592,6 +592,35 @@ Measured on the 22 (Sky Exposure: Auto pulled / owner):
   the owner's exposure is 1.65 EV under Auto's; Auto's sky stays at 100 at the floor.
 - Pulled by hand on the glacier: past about −1.5 on the Sky mask, a pink rim shows along the
   right-hand ridgeline, and the recovered clouds turn magenta as they're pulled down.
+
+Horizon guard (Dec 8): the owner found the pull looked wrong where what's under the sky is
+also bright: the red car at sunset (`samples/edit-backup-2026-12-02/DSCF3621`, edited on
+Ektar, so not in the Neutral export). Sky 5.0 stops over the land; the haze over the far
+ridges is land, nearly as bright as the sky. Pulled −1.08, the sky along the horizon went
+under the haze with a dark seam at the join; the owner's Sky Exposure is −0.25.
+
+- A guard over the whole land (its 90th percentile, 47 here) didn't catch it: the land is
+  mostly the road and the car.
+- Now: along the horizon (sky and land within 3 % of the long edge of each other,
+  `AutoSky.horizon`), the sky's median is kept 5 luma over the land's 75th percentile there,
+  and a sky already there isn't pulled. DSCF3621: −0.36. With the land's 90th percentile
+  instead, DSCF0382 was held at −0.81 (owner −1.12); at the 75th it isn't held. None of the
+  other 22 is held.
+- Measured on the owner's own edits, the horizon sky sits under the horizon land's 90th
+  percentile on several pulled photos (DSCF0546, the glacier's bracket: 77 against 99, snow;
+  DSCF0058: 76 against 91).
+- Review (Dec 9): a Sky mask whose soft edge is wider than the band leaves no horizon, and
+  the sky went unguarded. Now the band widens to 9 %, and with no horizon even so the sky
+  isn't pulled; none of the 23 lost theirs. The white that can come back is now what falls
+  under 96 at the floor, the solve's target (was under 97, which sent a sky whose white
+  stopped between the two to the floor): DSCF0382 −1.14 → −1.09 (owner −1.12), DSCF0546
+  −1.15 → −1.09 (−1.13), DSCF5724 −1.25 → −1.21 (−1.15), DSCF3099 −1.25 → −1.22 (−0.03);
+  the rest unchanged.
+- `RegionTests.testRecipeAgainstTheOwner` (33 older sample edits) is over its bar with the
+  pull on: 45.6 per photo against 45.0 (90.0 / 2); 42.8 with it off. DSCF3099 alone: the sky
+  pulled where the owner left it (error 31 → 147); DSCF0934 improves (58 → 34).
+
+The pull is on in the editor (`AutoSkyTuning.enabled`) since the owner checked the sheet.
 
 ## Testing
 
@@ -765,6 +794,14 @@ Each ends with a gate, as in the film plan.
     sliders each region shows (`testDetailOnlyThroughShownSliders`). `RegionTests` no longer
     judges detail against the owner's earlier edits (the recipe is theirs now): 38.4 per photo,
     setting nothing 90.0, on the values it still judges.
+  - **Land sharpened (Dec 9).** The owner's own landscapes (9 of the 50 exported Neutral edits)
+    sharpen everything but the sky with an inverted Sky layer: Sharpening +6 to +14 (median
+    +8), Texture +5 to +11 (median +9), the whole frame left at 0; a few mountains more (net
+    Sharpening +9 to +16, Clarity to +12). None on the photos whose Subject is a person
+    (DSCF0203, DSCF0934: a small person in a landscape). Auto now: whole frame 8/2/8 when the
+    Subject isn't a person, the sky's and greenery's Sharpening net of it (sky −5, greenery 0,
+    as before). The Subject is a person when 25 % of it is in the Person mask: on the 33
+    sample edits, Subjects with people run 72–100 %.
   - Not yet: the rest of the recipe judged on the corrected picture (only the sky is); greenery,
     ground, buildings (one or two edits each).
 - **A6. Straighten**: horizon detection. Gate: the owner's four straightened frames within

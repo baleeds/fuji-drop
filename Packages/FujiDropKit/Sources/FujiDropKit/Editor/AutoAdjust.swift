@@ -241,11 +241,15 @@ public enum AutoAdjust {
         /// With the region recipe on what `masks` found, the sky's colour measured in the
         /// picture Auto made; then Skin's and Windows' Highlights (`withMaskHighlights`).
         /// `skyPull`: whether a white sky is pulled until its detail is back after the recipe
-        /// (`AutoSky`; off in the editor until it's checked).
+        /// (`AutoSky`; on, `AutoSkyTuning.enabled`, since the owner checked it, Dec 8).
         public func withRegions(_ masks: EditMasks, skyPull: Bool = AutoSkyTuning.enabled,
                                 progress: Progress? = nil) -> Result {
             var found = Found(masks)
-            if let scene { found.portraitFaces = scene.faces.count }
+            if let scene {
+                found.portraitFaces = scene.faces.count
+                // Only read where it's used: Auto's whole-frame detail (`AutoRegionTuning.landscapeDetail`).
+                if found.portraitFaces == 0, !edit.detail.usesDetail { found.personSubject = scene.subjectPersonShare(masks: masks) }
+            }
             if found.sky > 0, let map = masks.scene?.maps[.sky] {
                 progress?("Measuring the sky's colour and haze")
                 found.skyColour = scene?.colour(values, in: map)
