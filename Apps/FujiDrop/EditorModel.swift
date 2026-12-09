@@ -118,6 +118,7 @@ final class EditorModel: ObservableObject {
             // The dropper belongs to Color: armed elsewhere, a tap to look closer would set
             // white balance.
             pickingNeutral = false
+            if tool != .masks { selectionOpen = false; showMask = false }
             pictureChanged()
         }
     }
@@ -139,11 +140,23 @@ final class EditorModel: ObservableObject {
     }
     /// The item the Masks tool is adjusting: the selected one, else the first.
     var selectedItem: MaskItem? { settings.maskItem(selected: selectedMask) }
-    /// Tints what the selected mask will change (`MaskOverlay`), dimming the rest.
+    /// The selected mask's part whose controls show in the open Selection strip (docs/MASKS-PLAN.md
+    /// M5); nil or one it doesn't have: its first.
+    @Published var selectedSelection: UUID?
+    /// Tints what the selected mask will change (`MaskOverlay`), dimming the rest: the Selection
+    /// strip's eye.
     @Published var showMask = false {
         didSet {
             guard showMask != oldValue else { return }
             overlayChanged()
+        }
+    }
+    /// The Selection strip under the mask chips is open (docs/MASKS-PLAN.md, Masks panel): the
+    /// selected mask's parts and their edges show, and the mask with them.
+    @Published var selectionOpen = false {
+        didSet {
+            guard selectionOpen != oldValue else { return }
+            showMask = selectionOpen
         }
     }
     /// A mask chip tapped: selects it.
@@ -152,10 +165,38 @@ final class EditorModel: ObservableObject {
         selectedMask = item.id
     }
 
-    /// The Masks tool's +: a new layer on the region's mask (People: the one there is), selected.
+    /// The Masks tool's +: a new layer on the region's mask (People: the one there is), selected,
+    /// with the Selection strip closed (adjusting is next).
     func addMask(_ region: MaskRegion) {
         Haptics.selection()
         selectedMask = settings.addMaskItem(region)
+        selectedSelection = selectedMask
+        selectionOpen = false
+    }
+
+    /// The selected mask's part whose controls show: `selectedSelection` when the mask has it,
+    /// else its first.
+    func edgeSelection(of item: MaskItem) -> MaskSelection {
+        item.main.selections.first { $0.id == selectedSelection } ?? item.main.selections[0]
+    }
+
+    /// Adds a part on the region's mask to the item (added or subtracted), and picks it.
+    func addSelection(_ region: MaskRegion, mode: MaskSelection.Mode, to item: MaskItem) {
+        Haptics.selection()
+        if let id = settings.addSelection(region, mode: mode, toLayer: item.id) { selectedSelection = id }
+    }
+
+    func removeSelection(_ selection: MaskSelection, from item: MaskItem) {
+        Haptics.reset()
+        settings.removeSelection(id: selection.id, fromLayer: item.id)
+    }
+
+    func setSelectionMode(_ mode: MaskSelection.Mode, of selection: MaskSelection, in item: MaskItem) {
+        settings.setSelectionMode(mode, id: selection.id, inLayer: item.id)
+    }
+
+    func invertSelection(_ selection: MaskSelection, in item: MaskItem) {
+        settings.toggleSelectionInverted(id: selection.id, inLayer: item.id)
     }
 
     func invertMask(_ item: MaskItem) { settings.toggleInverted(id: item.id) }

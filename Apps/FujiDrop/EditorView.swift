@@ -1226,25 +1226,29 @@ private struct MaskControls: View {
             .chipStyle(selected: false)
             .disabled(model.addableRegions.isEmpty || model.readOnly)
         }
-        // What the selected mask covers, with Show Mask as a plain link beside it (a chip would
-        // read as another mask), and its ⋯.
-        HStack(spacing: 8) {
-            if model.masks.isFinding || model.regeneratingMasks { ProgressView().controlSize(.mini) }
-            Text(status).foregroundStyle(.secondary).lineLimit(2)
-            Spacer(minLength: 4)
-            if let selected, model.isAvailable(selected) {
-                Button(model.showMask ? "Hide Mask" : "Show Mask", systemImage: model.showMask ? "eye.slash" : "eye") {
-                    model.showMask.toggle()
-                }
-                .buttonStyle(.borderless)
+        // Said only when there's no mask to show, or something's wrong with it.
+        if let note = note(selected) {
+            HStack(spacing: 8) {
+                if model.masks.isFinding || model.regeneratingMasks { ProgressView().controlSize(.mini) }
+                Text(note).foregroundStyle(.secondary).lineLimit(2)
+                Spacer(minLength: 4)
             }
-            if let selected, !model.readOnly { menu(selected) }
+            .font(.footnote)
+            .padding(.vertical, 4)
+            .fadesWhileSliding()
         }
-        .font(.footnote)
-        .padding(.horizontal, 10).padding(.vertical, 8)
-        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+        // The selected mask's Selection strip, and its ⋯ beside it.
+        HStack(alignment: .top, spacing: 8) {
+            if let selected, model.isAvailable(selected) {
+                SelectionStrip(model: model, item: selected)
+            }
+            if let selected, !model.readOnly {
+                menu(selected)
+                    .padding(.top, 10)
+                    .fadesWhileSliding()
+            }
+        }
         .padding(.vertical, 4)
-        .fadesWhileSliding()
         .alert("Rename Mask", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $newName)
             Button("Rename") { if let item = renaming { model.renameMask(item, to: newName) } }
@@ -1257,33 +1261,13 @@ private struct MaskControls: View {
                 ForEach(selected.layers) { layer in
                     MaskSliders(model: model, layer: layer)
                 }
-                // The mask itself (People: the person's), after its adjustments. A gradient or brush
-                // (made on the Mac) has no Choke or Feather steps: a radial gradient its own Feather.
-                // A smart selection (made on the Mac) has them, as a found mask does.
-                switch selected.main.selections[0].source {
-                case .gradient(.radial(let ellipse)):
-                    SectionHeader("Gradient")
-                    EditSlider("Feather", value: Binding(
-                        get: { ellipse.feather },
-                        set: { v in
-                            var e = ellipse
-                            e.feather = v
-                            model.settings[gradient: selected.id, selection: selected.id] = .radial(e)
-                        }), range: 0...1, model: model, display: Self.wholePercent)
-                case .gradient(.linear), .brush:
-                    EmptyView()
-                case .auto, .selected:
-                    SectionHeader("Edge")
-                    EditSlider("Choke", value: $model.settings[steps: selected.id].choke, model: model)
-                    EditSlider("Feather", value: $model.settings[steps: selected.id].feather, range: 0...1, model: model, display: Self.wholePercent)
-                }
                 if selected.isPeople, model.hasFaces || model.settings.usesFaces {
                     SectionHeader("Face")
-                    EditSlider("Smooth Skin", value: $model.settings.faceSkin, range: 0...1, model: model, display: Self.wholePercent)
-                    EditSlider("Eyes", value: $model.settings.faceEyes, range: 0...1, model: model, display: Self.wholePercent)
-                    EditSlider("Teeth", value: $model.settings.faceTeeth, range: 0...1, model: model, display: Self.wholePercent)
-                    EditSlider("Lips", value: $model.settings.faceLips, range: 0...1, model: model, display: Self.wholePercent)
-                    EditSlider("Hair", value: $model.settings.faceHair, range: 0...1, model: model, display: Self.wholePercent)
+                    EditSlider("Smooth Skin", value: $model.settings.faceSkin, range: 0...1, model: model, display: wholePercent)
+                    EditSlider("Eyes", value: $model.settings.faceEyes, range: 0...1, model: model, display: wholePercent)
+                    EditSlider("Teeth", value: $model.settings.faceTeeth, range: 0...1, model: model, display: wholePercent)
+                    EditSlider("Lips", value: $model.settings.faceLips, range: 0...1, model: model, display: wholePercent)
+                    EditSlider("Hair", value: $model.settings.faceHair, range: 0...1, model: model, display: wholePercent)
                 }
             }
             .disabled(!model.isAvailable(selected))
@@ -1314,22 +1298,203 @@ private struct MaskControls: View {
         .buttonStyle(.borderless)
     }
 
-    private var status: String {
+    /// Said in place of the strip: the masks being found or not found, none picked yet, or the
+    /// selected one can't be adjusted (not in this photo, or the scene model failed: Vision's
+    /// masks still work then, and the summary says so).
+    private func note(_ item: MaskItem?) -> String? {
         switch model.masks {
         case .unknown, .finding: return "Finding masks…"
         case .failed: return "Couldn't find masks"
         case .found(let masks):
-            guard let item = model.selectedItem else {
+            guard let item else {
                 return masks.addableRegions.isEmpty ? "No masks found in this photo" : "Add a mask found in this photo"
             }
-            // Vision's masks still work when the scene model fails: the summary says so, or its
-            // masks just vanish.
-            return masks.summary(of: item)
+            return model.isAvailable(item) ? nil : masks.summary(of: item)
+        }
+    }
+}
+
+/// A 0…1 slider as 0…100.
+private func wholePercent(_ v: Double) -> String { "\(Int((v * 100).rounded()))" }
+
+/// The selected mask's Selection strip (docs/MASKS-PLAN.md, Masks panel; the Mac's alike): closed,
+/// one line summing up what it's made of ("Sky − Person", a dot when a part's edge is changed),
+/// the eye that shows it on the picture, and Edit. Open (`EditorModel.selectionOpen`, the mask
+/// shown meanwhile): its parts, its own first then each one added or subtracted, the tapped one
+/// with its controls under it, then Add and Subtract (masks found in this photo). People shows
+/// the person's edge only. A gradient's handles, a brush and objects are drawn on the Mac for now.
+private struct SelectionStrip: View {
+    @ObservedObject var model: EditorModel
+    let item: MaskItem
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            header
+            if model.selectionOpen { parts }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background {
+            // The box fades while a slider drags; a slider in it stays (`EditSlider`).
+            RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.06)).fadesWhileSliding()
         }
     }
 
-    /// A 0…1 slider as 0…100.
-    private static func wholePercent(_ v: Double) -> String { "\(Int((v * 100).rounded()))" }
+    /// Closed: what it's made of, the eye, Edit; open: Selection, the eye, Done. Tapping it opens
+    /// or closes it.
+    private var header: some View {
+        let open = model.selectionOpen
+        return HStack(spacing: 8) {
+            Image(systemName: open ? "chevron.down" : "chevron.right")
+                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            if open {
+                Text("Selection").fontWeight(.semibold)
+            } else {
+                Text(summary).lineLimit(1).truncationMode(.middle)
+                if item.main.selections.contains(where: Self.edgeChanged) { Self.edgeDot }
+            }
+            Spacer(minLength: 4)
+            Button { model.showMask.toggle() } label: {
+                Image(systemName: model.showMask ? "eye.fill" : "eye")
+                    .foregroundStyle(model.showMask ? Color.accentColor : .secondary)
+                    .frame(width: 32, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(model.showMask ? "Hide Mask" : "Show Mask")
+            Text(open ? "Done" : "Edit").foregroundStyle(Color.accentColor)
+        }
+        .font(.subheadline)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            Haptics.selection()
+            model.selectionOpen.toggle()
+        }
+        .accessibilityAddTraits(.isButton)
+        .fadesWhileSliding()
+    }
+
+    @ViewBuilder private var parts: some View {
+        if item.isPeople {
+            controls(item.main.selections[0])
+        } else {
+            let selections = item.main.selections
+            let picked = model.edgeSelection(of: item)
+            ForEach(Array(selections.enumerated()), id: \.element.id) { i, selection in
+                part(selection, first: i == 0, picked: selection.id == picked.id, combined: selections.count > 1)
+            }
+            if !model.readOnly {
+                HStack(spacing: 8) {
+                    ForEach([MaskSelection.Mode.add, .subtract], id: \.self) { mode in
+                        Menu {
+                            ForEach(model.addableRegions, id: \.self) { region in
+                                Button(region.title, systemImage: region.systemImage) {
+                                    model.addSelection(region, mode: mode, to: item)
+                                }
+                            }
+                        } label: {
+                            Label(mode == .add ? "Add" : "Subtract", systemImage: mode == .add ? "plus" : "minus")
+                        }
+                        .chipStyle(selected: false)
+                        .disabled(model.addableRegions.isEmpty)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.top, 2)
+                .fadesWhileSliding()
+            }
+        }
+    }
+
+    /// A part's line (+ / −, its icon and title, the edge dot, Invert, ✕ but for the first), and
+    /// when it's picked (or the only one), its controls under it. Tapping the line picks it; a
+    /// long press switches it between added and subtracted.
+    @ViewBuilder private func part(_ selection: MaskSelection, first: Bool, picked: Bool, combined: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 8) {
+                Image(systemName: first ? "circle" : selection.mode == .subtract ? "minus.circle" : "plus.circle")
+                    .foregroundStyle(.secondary)
+                Image(systemName: selection.region.systemImage).foregroundStyle(.secondary)
+                Text(selection.title).lineLimit(1).fontWeight(picked && combined ? .semibold : .regular)
+                if Self.edgeChanged(selection) { Self.edgeDot }
+                Spacer(minLength: 4)
+                if !model.readOnly {
+                    Button { model.invertSelection(selection, in: item) } label: {
+                        Image(systemName: "circle.lefthalf.filled")
+                            .foregroundStyle(selection.inverted ? Color.accentColor : .secondary)
+                            .frame(width: 32, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(selection.inverted ? "Don't Invert" : "Invert")
+                    Button { model.removeSelection(selection, from: item) } label: {
+                        Image(systemName: "xmark")
+                            .foregroundStyle(.secondary)
+                            .frame(width: 32, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .opacity(first ? 0 : 1)
+                    .disabled(first)
+                    .accessibilityLabel("Remove")
+                }
+            }
+            .font(.subheadline)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if !picked { Haptics.selection() }
+                model.selectedSelection = selection.id
+            }
+            .contextMenu {
+                if !first, !model.readOnly {
+                    Button("Add", systemImage: "plus.circle") { model.setSelectionMode(.add, of: selection, in: item) }
+                        .disabled(selection.mode == .add)
+                    Button("Subtract", systemImage: "minus.circle") { model.setSelectionMode(.subtract, of: selection, in: item) }
+                        .disabled(selection.mode == .subtract)
+                }
+            }
+            .fadesWhileSliding()
+            if picked { controls(selection) }
+        }
+        .padding(.horizontal, 6).padding(.vertical, 4)
+        .background {
+            RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(picked && combined ? 0.06 : 0)).fadesWhileSliding()
+        }
+    }
+
+    /// A part's own controls: its edge (Choke, Feather), a radial gradient's Feather; a linear
+    /// gradient, a brush (drawn on the Mac) none here yet.
+    @ViewBuilder private func controls(_ selection: MaskSelection) -> some View {
+        switch selection.source {
+        case .gradient(.radial(let ellipse)):
+            EditSlider("Feather", value: Binding(
+                get: { ellipse.feather },
+                set: { v in
+                    var e = ellipse
+                    e.feather = v
+                    model.settings[gradient: item.id, selection: selection.id] = .radial(e)
+                }), range: 0...1, model: model, display: wholePercent)
+        case .gradient(.linear), .brush:
+            Caption("Drawn on the Mac.")
+        case .auto, .selected:
+            EditSlider("Choke", value: $model.settings[steps: item.id, selection: selection.id].choke, model: model)
+            EditSlider("Feather", value: $model.settings[steps: item.id, selection: selection.id].feather,
+                       range: 0...1, model: model, display: wholePercent)
+        }
+    }
+
+    /// What it's made of, in a line: "Sky − Person"; People: the person's share, skin and faces.
+    private var summary: String {
+        if item.isPeople { return model.masks.masks?.summary(of: item) ?? "People" }
+        return item.main.selections.enumerated().map { i, s in
+            i == 0 ? s.title : "\(s.mode == .subtract ? "−" : s.mode == .intersect ? "∩" : "+") \(s.title)"
+        }.joined(separator: " ")
+    }
+
+    /// Whether a part's edge isn't at the defaults (Choke and Feather 0).
+    private static func edgeChanged(_ selection: MaskSelection) -> Bool { !selection.steps.isIdentity }
+    private static var edgeDot: some View {
+        Circle().fill(Color.yellow).frame(width: 6, height: 6).accessibilityLabel("Edge changed")
+    }
 }
 
 /// One layer's sliders, in its region's sections (`MaskRegion.sliderSections`, shared by both
