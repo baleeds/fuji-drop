@@ -72,12 +72,17 @@ struct EditorCanvas: View {
             }
             if model.cropping, let source = model.source {
                 CropOverlay(crop: $model.settings.shownCrop,
-                            aspect: model.cropAspect(imageSize: model.settings.orientedSize(source.size)))
+                            aspect: model.cropAspect(imageSize: model.settings.orientedSize(source.size)),
+                            fine: model.straightening)
                     .frame(width: shown.width, height: shown.height)
                     // One undo step per drag of the frame.
                     .simultaneousGesture(DragGesture(minimumDistance: 1)
                         .onChanged { _ in if model.activeControl != cropControl { model.setDragging(cropControl) } }
                         .onEnded { _ in model.setDragging(nil) })
+            }
+            if model.straightening, !model.cropping {
+                CropGrid(fine: true)
+                    .frame(width: shown.width, height: shown.height)
             }
             if let handles = model.gradientHandles, let source = model.source {
                 GradientHandles(gradient: handles.gradient, settings: model.settings, size: source.size, shown: shown,

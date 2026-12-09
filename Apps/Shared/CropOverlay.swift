@@ -3,10 +3,12 @@ import SwiftUI
 
 /// The crop frame over the straightened picture: drag inside to move it, drag a corner to
 /// resize (keeping `aspect`, normalized width / height, when set). Outside is dimmed, with
-/// rule-of-thirds lines inside.
+/// rule-of-thirds lines inside, or a fine grid while straightening (`CropGrid`).
 struct CropOverlay: View {
     @Binding var crop: EditSettings.Crop
     let aspect: Double?
+    /// A fine grid in place of the thirds: while Straighten, Vertical or Horizontal is dragged.
+    var fine = false
 
     @State private var start: EditSettings.Crop?
 
@@ -25,15 +27,9 @@ struct CropOverlay: View {
                 .fill(Color.black.opacity(0.55), style: FillStyle(eoFill: true))
                 .allowsHitTesting(false)
 
-                Path { p in
-                    for i in 1...2 {
-                        let x = r.minX + r.width * Double(i) / 3, y = r.minY + r.height * Double(i) / 3
-                        p.move(to: CGPoint(x: x, y: r.minY)); p.addLine(to: CGPoint(x: x, y: r.maxY))
-                        p.move(to: CGPoint(x: r.minX, y: y)); p.addLine(to: CGPoint(x: r.maxX, y: y))
-                    }
-                }
-                .stroke(Color.white.opacity(0.35), lineWidth: 0.5)
-                .allowsHitTesting(false)
+                CropGrid(fine: fine)
+                    .frame(width: r.width, height: r.height)
+                    .offset(x: r.minX, y: r.minY)
 
                 Rectangle()
                     .strokeBorder(Color.white, lineWidth: 1.5)
@@ -121,5 +117,38 @@ struct CropOverlay: View {
                 ctx.stroke(p, with: .color(.white), style: StrokeStyle(lineWidth: 4, lineCap: .square))
             }
         }
+    }
+}
+
+/// Lines over the picture to judge it by: the rule of thirds, or (`fine`, while straightening) a
+/// grid of near-square cells, `cells` across the long side, to line verticals and horizons up
+/// against, the thirds a little brighter among them.
+struct CropGrid: View {
+    let fine: Bool
+    static let cells = 12
+
+    var body: some View {
+        Canvas { ctx, size in
+            func lines(_ xs: [Double], _ ys: [Double]) -> Path {
+                Path { p in
+                    for x in xs { p.move(to: CGPoint(x: x, y: 0)); p.addLine(to: CGPoint(x: x, y: size.height)) }
+                    for y in ys { p.move(to: CGPoint(x: 0, y: y)); p.addLine(to: CGPoint(x: size.width, y: y)) }
+                }
+            }
+            func split(_ length: Double, _ n: Int) -> [Double] { (1..<max(n, 1)).map { length * Double($0) / Double(n) } }
+            let thirds = lines(split(size.width, 3), split(size.height, 3))
+            if fine {
+                let cell = max(size.width, size.height) / Double(Self.cells)
+                let grid = lines(split(size.width, Int((size.width / cell).rounded())),
+                                 split(size.height, Int((size.height / cell).rounded())))
+                // A dark line under each light one, so the grid shows over bright sky as well.
+                ctx.stroke(grid, with: .color(.black.opacity(0.25)), lineWidth: 1.5)
+                ctx.stroke(grid, with: .color(.white.opacity(0.45)), lineWidth: 0.5)
+                ctx.stroke(thirds, with: .color(.white.opacity(0.7)), lineWidth: 0.75)
+            } else {
+                ctx.stroke(thirds, with: .color(.white.opacity(0.35)), lineWidth: 0.5)
+            }
+        }
+        .allowsHitTesting(false)
     }
 }

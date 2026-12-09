@@ -289,7 +289,8 @@ private struct EditorCanvas: View {
                             .resizable()
                             .frame(width: fitted.width, height: fitted.height)
                         // The picture shows rotated: so does the crop frame.
-                        CropOverlay(crop: $model.settings.shownCrop, aspect: model.cropAspect(imageSize: image.size))
+                        CropOverlay(crop: $model.settings.shownCrop, aspect: model.cropAspect(imageSize: image.size),
+                                    fine: model.straightening)
                             .frame(width: fitted.width, height: fitted.height)
                     }
                     .frame(width: geo.size.width, height: geo.size.height)
@@ -692,9 +693,12 @@ private struct EditSlider: View {
     let defaultValue: Double
     let model: EditorModel
     var display: ((Double) -> String)?
+    /// Hears the drag start and end.
+    var onEditing: ((Bool) -> Void)?
 
     init(_ title: String, value: Binding<Double>, range: ClosedRange<Double> = -1...1, format: String? = nil,
-         defaultValue: Double = 0, model: EditorModel, display: ((Double) -> String)? = nil) {
+         defaultValue: Double = 0, model: EditorModel, display: ((Double) -> String)? = nil,
+         onEditing: ((Bool) -> Void)? = nil) {
         self.title = title
         _value = value
         self.range = range
@@ -702,6 +706,7 @@ private struct EditSlider: View {
         self.defaultValue = defaultValue
         self.model = model
         self.display = display
+        self.onEditing = onEditing
     }
 
     var body: some View {
@@ -717,6 +722,7 @@ private struct EditSlider: View {
             Slider(value: snapping, in: range) { editing in
                 self.editing = editing
                 model.setDragging(editing ? id : nil)
+                onEditing?(editing)
             }
             // The fill dims at rest; the handle stays bright, so it's easy to find.
             .tint(Color.accentColor.opacity(editing ? 1 : Self.restingOpacity))
@@ -1929,9 +1935,13 @@ private struct CropControls: View {
             }
             .chipStyle(selected: false)
             // As the picture shows: the same drag turns it the same way, flipped or not.
-            EditSlider("Straighten", value: $model.settings.shownStraighten, range: -15...15, format: "%+.1f°", model: model)
-            EditSlider("Vertical", value: $model.settings.shownVertical, range: -30...30, format: "%+.1f°", model: model)
-            EditSlider("Horizontal", value: $model.settings.shownHorizontal, range: -30...30, format: "%+.1f°", model: model)
+            // A fine grid over the picture while any of these drags (`CropGrid`).
+            EditSlider("Straighten", value: $model.settings.shownStraighten, range: -15...15, format: "%+.1f°", model: model,
+                       onEditing: { model.straightening = $0 })
+            EditSlider("Vertical", value: $model.settings.shownVertical, range: -30...30, format: "%+.1f°", model: model,
+                       onEditing: { model.straightening = $0 })
+            EditSlider("Horizontal", value: $model.settings.shownHorizontal, range: -30...30, format: "%+.1f°", model: model,
+                       onEditing: { model.straightening = $0 })
         }
     }
 }

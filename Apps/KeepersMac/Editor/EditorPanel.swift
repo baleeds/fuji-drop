@@ -333,6 +333,8 @@ struct EditSlider: View {
     let defaultValue: Double
     @ObservedObject var model: MacEditorModel
     var display: ((Double) -> String)?
+    /// Hears the drag start and end.
+    var onEditing: ((Bool) -> Void)?
     @State private var id = UUID()
     private var editing: Bool { model.activeControl == id }
     /// How bright a slider shows when it isn't being dragged (as on the iPhone): the picture
@@ -340,7 +342,8 @@ struct EditSlider: View {
     private static let restingOpacity = 0.45
 
     init(_ title: String, value: Binding<Double>, range: ClosedRange<Double> = -1...1, format: String? = nil,
-         defaultValue: Double = 0, model: MacEditorModel, display: ((Double) -> String)? = nil) {
+         defaultValue: Double = 0, model: MacEditorModel, display: ((Double) -> String)? = nil,
+         onEditing: ((Bool) -> Void)? = nil) {
         self.title = title
         _value = value
         self.range = range
@@ -348,6 +351,7 @@ struct EditSlider: View {
         self.defaultValue = defaultValue
         self.model = model
         self.display = display
+        self.onEditing = onEditing
     }
 
     var body: some View {
@@ -361,7 +365,10 @@ struct EditSlider: View {
             .contentShape(Rectangle())
             .onTapGesture(count: 2) { value = defaultValue }
             .help("Double-click to reset")
-            Slider(value: $value, in: range) { editing in model.setDragging(editing ? id : nil) }
+            Slider(value: $value, in: range) { editing in
+                model.setDragging(editing ? id : nil)
+                onEditing?(editing)
+            }
             .controlSize(.small)
             .tint(Color.keepers.opacity(editing ? 1 : Self.restingOpacity))
         }
@@ -1084,9 +1091,13 @@ private struct CropControls: View {
             Chip(title: "Rotate", systemImage: "rotate.left") { model.rotateLeft() }
             Chip(title: "Flip", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") { model.mirror() }
         }
-        EditSlider("Straighten", value: $model.settings.shownStraighten, range: -15...15, format: "%+.1f°", model: model)
-        EditSlider("Vertical", value: $model.settings.shownVertical, range: -30...30, format: "%+.1f°", model: model)
-        EditSlider("Horizontal", value: $model.settings.shownHorizontal, range: -30...30, format: "%+.1f°", model: model)
+        // A fine grid over the picture while any of these drags (`CropGrid`).
+        EditSlider("Straighten", value: $model.settings.shownStraighten, range: -15...15, format: "%+.1f°", model: model,
+                   onEditing: { model.straightening = $0 })
+        EditSlider("Vertical", value: $model.settings.shownVertical, range: -30...30, format: "%+.1f°", model: model,
+                   onEditing: { model.straightening = $0 })
+        EditSlider("Horizontal", value: $model.settings.shownHorizontal, range: -30...30, format: "%+.1f°", model: model,
+                   onEditing: { model.straightening = $0 })
         Note(model.cropping ? "Drag the frame's corners or inside it. ↵ or Done shows the crop." : "C or Show Crop Frame shows the whole picture with the crop frame.")
     }
 }
