@@ -882,7 +882,7 @@ private struct SelectionStrip: View {
         .help(model.showMask ? "Hide the mask on the picture" : "Show the mask on the picture")
     }
 
-    /// A part's line (+ / − but for the first, its icon and title, the edge dot, Invert, ✕ but for the first), and
+    /// A part's line (+ / − but for the first, its icon and title, inverted or not, the edge dot, its ⋯), and
     /// when it's picked (or the only one), its controls under it. Clicking the line picks it.
     @ViewBuilder private func part(_ selection: MaskSelection, first: Bool, picked: Bool, combined: Bool) -> some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -895,43 +895,49 @@ private struct SelectionStrip: View {
                 }
                 Image(systemName: selection.region.systemImage).frame(width: 18).foregroundStyle(.secondary)
                 Text(selection.title).lineLimit(1).fontWeight(picked && combined ? .semibold : .regular)
+                // Inverted (from its menu): said after its name.
+                if selection.inverted {
+                    Image(systemName: "circle.lefthalf.filled").font(.caption).foregroundStyle(.secondary)
+                        .help("Inverted: everything outside it")
+                }
                 if selection.edgeChanged { Self.edgeDot }
                 Spacer(minLength: 4)
-                Button { model.invertSelection(selection, in: item) } label: {
-                    Image(systemName: "circle.lefthalf.filled").foregroundStyle(selection.inverted ? Color.accentColor : .secondary)
+                Menu { partActions(selection, first: first) } label: {
+                    Image(systemName: "ellipsis.circle").foregroundStyle(.secondary)
                 }
-                .buttonStyle(.borderless)
-                .help(selection.inverted ? "Inverted: click to use the area itself" : "Invert: use everything outside it")
-                Button { model.removeSelection(selection, from: item) } label: {
-                    Image(systemName: "xmark").foregroundStyle(.secondary)
-                }
-                .buttonStyle(.borderless)
-                .opacity(first ? 0 : 1)
-                .disabled(first)
-                .help("Remove from this mask")
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Add or Subtract, Invert, Regenerate, Remove")
             }
             .contentShape(Rectangle())
             .onTapGesture { model.selectedSelection = selection.id }
-            .contextMenu {
-                if !first {
-                    ForEach([MaskSelection.Mode.add, .subtract], id: \.self) { mode in
-                        Button(mode.title) { model.setSelectionMode(mode, of: selection, in: item) }.disabled(selection.mode == mode)
-                    }
-                    Divider()
-                }
-                Button(selection.inverted ? "Don't Invert" : "Invert") { model.invertSelection(selection, in: item) }
-                if !first { Button("Remove") { model.removeSelection(selection, from: item) } }
-                if let ref = selection.autoMask {
-                    Divider()
-                    Button("Regenerate \(selection.region.title)") { model.regenerateMasks([ref.group]) }
-                        .disabled(!model.canRegenerateMasks)
-                        .help("Find it again: every mask using it changes, in every variant of this photo")
-                }
-            }
+            .contextMenu { partActions(selection, first: first) }
             if picked { controls(selection).padding(.leading, combined ? 22 : 0) }
         }
         .padding(.horizontal, 4).padding(.vertical, 3)
         .background(picked && combined ? Color.white.opacity(0.06) : .clear, in: RoundedRectangle(cornerRadius: 6))
+    }
+
+    /// A part's actions (its ⋯, a right-click): Add or Subtract and Remove but for the first,
+    /// Invert, a found one's Regenerate.
+    @ViewBuilder private func partActions(_ selection: MaskSelection, first: Bool) -> some View {
+        if !first {
+            ForEach([MaskSelection.Mode.add, .subtract], id: \.self) { mode in
+                Button(mode.title) { model.setSelectionMode(mode, of: selection, in: item) }.disabled(selection.mode == mode)
+            }
+            Divider()
+        }
+        Button(selection.inverted ? "Don't Invert" : "Invert") { model.invertSelection(selection, in: item) }
+        if let ref = selection.autoMask {
+            Button("Regenerate \(selection.region.title)") { model.regenerateMasks([ref.group]) }
+                .disabled(!model.canRegenerateMasks)
+                .help("Find it again: every mask using it changes, in every variant of this photo")
+        }
+        if !first {
+            Divider()
+            Button("Remove", role: .destructive) { model.removeSelection(selection, from: item) }
+        }
     }
 
     /// A part's own controls: its edge (Choke, Feather; an object's Select Again), a brush's,
