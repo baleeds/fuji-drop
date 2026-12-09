@@ -1085,15 +1085,9 @@ private struct CropControls: View {
             Chip(title: "Flip", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") { model.mirror() }
         }
         EditSlider("Straighten", value: $model.settings.shownStraighten, range: -15...15, format: "%+.1f°", model: model)
-        EditSlider("Vertical", value: upright(\.shownVertical), range: -30...30, format: "%+.1f°", model: model)
-        EditSlider("Horizontal", value: upright(\.shownHorizontal), range: -30...30, format: "%+.1f°", model: model)
+        EditSlider("Vertical", value: $model.settings.shownVertical, range: -30...30, format: "%+.1f°", model: model)
+        EditSlider("Horizontal", value: $model.settings.shownHorizontal, range: -30...30, format: "%+.1f°", model: model)
         Note(model.cropping ? "Drag the frame's corners or inside it. ↵ or Done shows the crop." : "C or Show Crop Frame shows the whole picture with the crop frame.")
-    }
-
-    /// Vertical or Horizontal as the finished picture shows it (`EditSettings.shownUpright`).
-    private func upright(_ key: WritableKeyPath<EditSettings, Double>) -> Binding<Double> {
-        Binding(get: { model.settings[keyPath: key] },
-                set: { model.settings.setShown(key, $0, lens: model.source) })
     }
 }
 

@@ -131,14 +131,19 @@ final class UprightTests: XCTestCase {
         }
     }
 
-    /// The lens is let go when Vertical and Horizontal are both back at 0: the edit is as it was.
-    func testSlidersLetGoOfTheLens() {
-        var s = EditSettings()
-        (s.vertical, s.horizontal, s.focal35) = (4, 2, 23)
-        s.setShown(\.shownVertical, 0, lens: nil)
-        XCTAssertEqual(s.focal35, 23)
-        s.setShown(\.shownHorizontal, 0, lens: nil)
-        XCTAssertEqual(s, EditSettings())
+    /// The lens is the photo's: Reset keeps it, and Geometry pasted from another photo (its
+    /// Vertical and Horizontal) warps with this photo's lens; Geometry back at its start isn't a
+    /// change.
+    func testTheLensStaysWithThePhoto() {
+        var here = EditSettings(), there = EditSettings()
+        (here.focal35, there.focal35) = (23, 84)
+        (there.vertical, there.horizontal) = (5, -3)
+        XCTAssertEqual(here.cleared.focal35, 23)
+        let fresh = here.cleared
+        here.copy(.geometry, from: there)
+        XCTAssertEqual([here.vertical, here.horizontal, here.focal35], [5, -3, 23])
+        here.copy(.geometry, from: fresh)
+        XCTAssertFalse(here.differs(in: .geometry, from: fresh))
     }
 
     func testDecodedPointUndoesTheWarpAndCrop() {

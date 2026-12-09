@@ -60,7 +60,7 @@ final class HorizonProbeTests: XCTestCase {
                     // Roll and Vertical together, where the upright lines gave a tip.
                     if label == "both" {
                         guard let tip = meter.vertical else { continue }
-                        (turned.vertical, turned.focal35) = (tip, source.focal35)
+                        turned.vertical = tip
                     }
                     let picture = try EditRenderer.render(source, settings: turned, scale: source.scale(forLongEdge: 1400))
                     try AutoSheetTests.write(try XCTUnwrap(EditRenderer.cgImage(picture)),

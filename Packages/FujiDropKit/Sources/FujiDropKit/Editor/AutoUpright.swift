@@ -68,11 +68,7 @@ extension AutoAdjust.Result {
             result.notes.append("lines: " + (read.isEmpty ? "none to straighten by" : read.joined(separator: ", ") + ": left as is"))
             return result
         }
-        result.edit.straighten = turn.straighten
-        if turn.vertical != 0 {
-            result.edit.vertical = turn.vertical
-            result.edit.focal35 = scene.source.focal35
-        }
+        (result.edit.straighten, result.edit.vertical) = (turn.straighten, turn.vertical)
         result.notes.append("lines: " + read.joined(separator: ", ")
                             + String(format: ": straighten %+.2f°, vertical %+.1f°", turn.straighten, turn.vertical))
         return result

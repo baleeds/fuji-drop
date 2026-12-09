@@ -1930,15 +1930,9 @@ private struct CropControls: View {
             .chipStyle(selected: false)
             // As the picture shows: the same drag turns it the same way, flipped or not.
             EditSlider("Straighten", value: $model.settings.shownStraighten, range: -15...15, format: "%+.1f°", model: model)
-            EditSlider("Vertical", value: upright(\.shownVertical), range: -30...30, format: "%+.1f°", model: model)
-            EditSlider("Horizontal", value: upright(\.shownHorizontal), range: -30...30, format: "%+.1f°", model: model)
+            EditSlider("Vertical", value: $model.settings.shownVertical, range: -30...30, format: "%+.1f°", model: model)
+            EditSlider("Horizontal", value: $model.settings.shownHorizontal, range: -30...30, format: "%+.1f°", model: model)
         }
-    }
-
-    /// Vertical or Horizontal as the finished picture shows it (`EditSettings.shownUpright`).
-    private func upright(_ key: WritableKeyPath<EditSettings, Double>) -> Binding<Double> {
-        Binding(get: { model.settings[keyPath: key] },
-                set: { model.settings.setShown(key, $0, lens: model.source) })
     }
 }
 

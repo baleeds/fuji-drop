@@ -397,9 +397,11 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// Degrees the camera was turned right of square on (−30…30, `Upright`): positive brings
     /// the right side forward, so a wall running away to the right faces the lens.
     public var horizontal: Double = 0
-    /// The lens's 35 mm-equivalent focal length (`EditRenderer.Source.focal35`), set with
-    /// `vertical` and `horizontal` so every render warps alike; 0 if unknown (`Upright` takes
-    /// 35 mm). The angles only mean what they say with the lens's own.
+    /// The lens's 35 mm-equivalent focal length (`EditRenderer.Source.focal35`), for Vertical and
+    /// Horizontal: the photo's, as its base exposure is, so it's set when an edit is made or
+    /// opened (`unedited`, `prepareForEditing`) and kept by Reset and by pasting Geometry from
+    /// another photo. Kept with the edit so every render (and the crop overlay, which has no
+    /// source) warps alike. 0 if unknown (`Upright` takes 35 mm).
     public var focal35: Double = 0
     /// Whether Vertical or Horizontal is set (more than a turn).
     public var usesUpright: Bool { abs(vertical) > 0.001 || abs(horizontal) > 0.001 }
@@ -441,15 +443,6 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var shownHorizontal: Double {
         get { shownUpright.horizontal }
         set { shownUpright.horizontal = newValue }
-    }
-
-    /// `shownVertical` or `shownHorizontal` set to `value`, as the sliders set them: with the
-    /// lens's focal length taken from `source` the first time (`focal35`), and let go when both
-    /// are back at 0 (so the edit is as it was).
-    public mutating func setShown(_ key: WritableKeyPath<EditSettings, Double>, _ value: Double,
-                                  lens source: EditRenderer.Source?) {
-        self[keyPath: key] = value
-        if !usesUpright { focal35 = 0 } else if focal35 == 0, let source { focal35 = source.focal35 }
     }
 
     /// Whether the finished picture is turned on its side (its width and height swap).
@@ -521,14 +514,15 @@ public struct EditSettings: Codable, Equatable, Sendable {
         var s = EditSettings()
         s.baseExposure = source.filmBaseExposure
         s.noise = source.tunedNoise
+        s.focal35 = source.focal35
         return s
     }
 
     /// No edits, on the default stock (as a new edit opens), keeping this edit's base exposure
-    /// (Reset).
+    /// and lens (Reset).
     public var cleared: EditSettings {
         var s = EditSettings().onDefaultStock
-        s.baseExposure = baseExposure
+        (s.baseExposure, s.focal35) = (baseExposure, focal35)
         return s
     }
 
@@ -574,7 +568,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
             (texture, clarity, sharpening, noise) = (o.texture, o.clarity, o.sharpening, o.noise)
         case .geometry:
             (crop, straighten, rotation, mirrored) = (o.crop, o.straighten, o.rotation, o.mirrored)
-            (vertical, horizontal, focal35) = (o.vertical, o.horizontal, o.focal35)
+            (vertical, horizontal) = (o.vertical, o.horizontal)
         }
     }
 
@@ -790,10 +784,13 @@ extension EditSettings {
     }
 
     /// Makes an edit ready to open on `source` (both editors, so an old recipe opens the same
-    /// everywhere): the base exposure an edit from before the film stocks lacks, and white
-    /// balance and noise again for one made on a stack. Returns what changed.
+    /// everywhere): the base exposure an edit from before the film stocks lacks, white balance
+    /// and noise again for one made on a stack, and the lens one made before Vertical and
+    /// Horizontal lacks (`focal35`; not said: it changes nothing until they're used). Returns
+    /// what changed.
     public mutating func prepareForEditing(on source: EditRenderer.Source) -> [OpeningChange] {
         var changes: [OpeningChange] = []
+        if focal35 == 0 { focal35 = source.focal35 }
         if needsBaseExposure {
             baseExposure = source.filmBaseExposure
             needsBaseExposure = false
