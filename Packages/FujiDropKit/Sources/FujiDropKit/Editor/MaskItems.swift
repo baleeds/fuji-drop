@@ -262,17 +262,26 @@ public struct MaskOverlay: Equatable, Sendable {
         let resolver = EditRenderer.MaskResolver(masks: masks, guide: guide)
         let found = layers.compactMap { layer in resolver.mask(layer).map { (layer.region, $0) } }
         let extent = guide.extent
-        // The picture in grey, lifted so dark areas still take the colour.
-        let grey = guide
-            .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0, kCIInputBrightnessKey: -0.15, kCIInputContrastKey: 0.8])
-            .applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: 0.6])
-        var tints = found.map { region, mask -> CIImage in
+        // Each layer's colour where it is, at `strength`, stacked in order; then multiplied by the
+        // picture in grey (lifted, so dark areas still take it) in one pass, however many layers.
+        let colours = found.map { region, mask -> CIImage in
             let c = region.tint
-            let colour = CIImage(color: CIColor(red: c.red, green: c.green, blue: c.blue)).cropped(to: extent)
-                .applyingFilter("CIMultiplyBlendMode", parameters: [kCIInputBackgroundImageKey: grey])
-            // Where the mask is, at `strength`.
             let alpha = EditRenderer.maskOverlay(mask, red: 1, green: 1, blue: 1, alpha: Self.strength)
-            return colour.applyingFilter("CISourceInCompositing", parameters: [kCIInputBackgroundImageKey: alpha])
+            return CIImage(color: CIColor(red: c.red, green: c.green, blue: c.blue)).cropped(to: extent)
+                .applyingFilter("CISourceInCompositing", parameters: [kCIInputBackgroundImageKey: alpha])
+        }
+        var tints: [CIImage] = []
+        if let first = colours.first {
+            let stack = colours.dropFirst().reduce(first) { $1.composited(over: $0) }.cropped(to: extent)
+            let grey = guide
+                .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0, kCIInputBrightnessKey: -0.15, kCIInputContrastKey: 0.8])
+                .applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: 0.6])
+            // The stack's colour made opaque, times the grey; then only as much as the stack is there.
+            let opaque = stack.unpremultiplyingAlpha().applyingFilter("CIColorMatrix", parameters: [
+                "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0), "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+            ])
+            tints.append(opaque.applyingFilter("CIMultiplyBlendMode", parameters: [kCIInputBackgroundImageKey: grey])
+                .applyingFilter("CISourceInCompositing", parameters: [kCIInputBackgroundImageKey: stack]))
         }
         // People can have faces with no person or skin mask: their parts still show (undimmed).
         if faces, let parts = masks.faces?.overlay(over: extent) { tints.append(parts) }

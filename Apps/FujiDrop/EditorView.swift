@@ -1289,13 +1289,15 @@ private struct MaskControls: View {
         let selected = model.selectedItem
         ChipRow(scrolls: true) {
             ForEach(items) { item in
-                if item.id == selected?.id, !model.readOnly {
+                let isSelected = item.id == selected?.id
+                if isSelected, !model.readOnly {
                     // The selected mask's chip: a tap opens its actions (the ⋯ says so).
                     Menu { actions(item) } label: { chip(item, menu: true) }
                         .chipStyle(selected: true)
                 } else {
+                    // Selected here only on a photo that can't be edited.
                     Button { model.selectMask(item) } label: { chip(item, menu: false) }
-                        .chipStyle(selected: item.id == selected?.id)
+                        .chipStyle(selected: isSelected)
                 }
             }
             Menu {
@@ -1487,14 +1489,22 @@ private struct IconButton: View {
     }
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .foregroundStyle(on ? Color.accentColor : .secondary)
-                .frame(width: 36, height: 32)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.borderless)
-        .accessibilityLabel(label)
+        Button(action: action) { IconLabel(systemImage: systemImage, on: on) }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(label)
+    }
+}
+
+/// `IconButton`'s look, for a menu's label too.
+private struct IconLabel: View {
+    let systemImage: String
+    var on = false
+
+    var body: some View {
+        Image(systemName: systemImage)
+            .foregroundStyle(on ? Color.accentColor : .secondary)
+            .frame(width: 36, height: 32)
+            .contentShape(Rectangle())
     }
 }
 
@@ -1646,11 +1656,8 @@ private struct SelectionStrip: View {
                 if selection.edgeChanged { Self.edgeDot }
                 Spacer(minLength: 4)
                 if !model.readOnly {
-                    Menu { partActions(selection, first: first) } label: {
-                        // The strip's icon buttons' size (`IconButton`).
-                        Image(systemName: "ellipsis.circle").foregroundStyle(.secondary)
-                            .frame(width: 36, height: 32)
-                            .contentShape(Rectangle())
+                    Menu { MaskPartActions(model: model, selection: selection, item: item, first: first) } label: {
+                        IconLabel(systemImage: "ellipsis.circle")
                     }
                     .buttonStyle(.borderless)
                     .accessibilityLabel("\(selection.title) Actions")
@@ -1662,37 +1669,12 @@ private struct SelectionStrip: View {
                 if !picked { Haptics.selection() }
                 model.selectedSelection = selection.id
             }
-            .contextMenu { if !model.readOnly { partActions(selection, first: first) } }
+            .contextMenu { if !model.readOnly { MaskPartActions(model: model, selection: selection, item: item, first: first) } }
             .fadesWhileSliding()
             if picked { controls(selection) }
         }
         .padding(.horizontal, 6).padding(.vertical, 4)
         .background { Self.box(cornerRadius: 8, shown: highlighted) }
-    }
-
-    /// A part's actions (its ⋯, a long press): Add or Subtract and Remove but for the first,
-    /// Invert, a found one's Regenerate.
-    @ViewBuilder private func partActions(_ selection: MaskSelection, first: Bool) -> some View {
-        if !first {
-            ForEach([MaskSelection.Mode.add, .subtract], id: \.self) { mode in
-                Button(mode.title, systemImage: mode.systemImage) { model.setSelectionMode(mode, of: selection, in: item) }
-                    .disabled(selection.mode == mode)
-            }
-        }
-        Button(selection.inverted ? "Don't Invert" : "Invert", systemImage: "circle.lefthalf.filled") {
-            model.invertSelection(selection, in: item)
-        }
-        if let ref = selection.autoMask, case .library = model.target {
-            Button { model.regenerateMasks([ref.group]) } label: {
-                Label("Regenerate \(selection.region.title)", systemImage: "arrow.triangle.2.circlepath")
-                Text("Every mask using it changes, in every variant")
-            }
-            .disabled(!model.canRegenerateMasks)
-        }
-        if !first {
-            Divider()
-            Button("Remove", systemImage: "trash", role: .destructive) { model.removeSelection(selection, from: item) }
-        }
     }
 
     /// A part's own controls: its edge (Choke, Feather); a gradient's Draw (and a radial one's

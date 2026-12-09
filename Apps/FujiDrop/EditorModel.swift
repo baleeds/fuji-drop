@@ -314,14 +314,11 @@ final class EditorModel: ObservableObject {
     var canUndoStroke: Bool { drawing.map { strokes.canUndo(drawnSelection?.brush, layer: $0.layer, selection: $0.selection) } ?? false }
     var canRedoStroke: Bool { drawing.map { strokes.canRedo(drawnSelection?.brush, layer: $0.layer, selection: $0.selection) } ?? false }
 
-    func undoStroke() {
-        guard let d = drawing, let brush = strokes.undo(drawnSelection?.brush, layer: d.layer, selection: d.selection) else { return }
-        Haptics.selection()
-        settings[brush: d.layer, selection: d.selection] = brush
-    }
+    func undoStroke() { stepStroke(strokes.undo) }
+    func redoStroke() { stepStroke(strokes.redo) }
 
-    func redoStroke() {
-        guard let d = drawing, let brush = strokes.redo(drawnSelection?.brush, layer: d.layer, selection: d.selection) else { return }
+    private func stepStroke(_ step: (MaskBrush?, UUID, UUID) -> MaskBrush?) {
+        guard let d = drawing, let brush = step(drawnSelection?.brush, d.layer, d.selection) else { return }
         Haptics.selection()
         settings[brush: d.layer, selection: d.selection] = brush
     }
@@ -1108,8 +1105,13 @@ final class EditorModel: ObservableObject {
     /// all. Every mask on those groups moves, in every variant (`MaskRegion.maskGroup`).
     /// Undo Changes and Undo Auto go back to the masks before. Library photos only, not while
     /// masks are being found.
+    var offersRegenerate: Bool {
+        if case .library = target { return true }
+        return false
+    }
+
     var canRegenerateMasks: Bool {
-        guard case .library = target, !readOnly, source != nil else { return false }
+        guard offersRegenerate, !readOnly, source != nil else { return false }
         if case .finding = masks { return false }
         return !regeneratingMasks
     }
@@ -1646,3 +1648,5 @@ final class ScopeTraces: ObservableObject {
 
     func set(vector: CGImage?, waveform: CGImage?) { current = (vector, waveform) }
 }
+
+extension EditorModel: MaskPartEditing {}

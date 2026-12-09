@@ -468,8 +468,7 @@ final class MacEditorModel: ObservableObject {
         undoStack = []
         redoStack = []
         // A drag the last photo's overlay didn't see end (it went with the photo).
-        strokes.cancel()
-        strokes.forget()
+        strokes.reset()
         activeControl = nil
         drawnFilesAsked = []
         selector = nil
@@ -1154,13 +1153,11 @@ final class MacEditorModel: ObservableObject {
     var canUndoStroke: Bool { brushTarget.map { strokes.canUndo($0.brush, layer: $0.layer, selection: $0.selection) } ?? false }
     var canRedoStroke: Bool { brushTarget.map { strokes.canRedo($0.brush, layer: $0.layer, selection: $0.selection) } ?? false }
 
-    func undoStroke() {
-        guard let t = brushTarget, let brush = strokes.undo(t.brush, layer: t.layer, selection: t.selection) else { return }
-        settings[brush: t.layer, selection: t.selection] = brush
-    }
+    func undoStroke() { stepStroke(strokes.undo) }
+    func redoStroke() { stepStroke(strokes.redo) }
 
-    func redoStroke() {
-        guard let t = brushTarget, let brush = strokes.redo(t.brush, layer: t.layer, selection: t.selection) else { return }
+    private func stepStroke(_ step: (MaskBrush?, UUID, UUID) -> MaskBrush?) {
+        guard let t = brushTarget, let brush = step(t.brush, t.layer, t.selection) else { return }
         settings[brush: t.layer, selection: t.selection] = brush
     }
 
@@ -1723,6 +1720,9 @@ final class MacEditorModel: ObservableObject {
     /// saved for every variant; `groups` only (a part's, People's: the person, skin and faces), or
     /// all. Every mask on those groups moves, in every variant (`MaskRegion.maskGroup`). Undo goes
     /// back to the masks before.
+    /// Every photo here is a library photo's.
+    var offersRegenerate: Bool { true }
+
     var canRegenerateMasks: Bool {
         guard photo != nil, !readOnly, source != nil, !regeneratingMasks else { return false }
         if case .finding = masks { return false }
@@ -1951,3 +1951,5 @@ final class MacScopeTraces: ObservableObject {
     func set(_ vector: CGImage?, _ waveform: CGImage?, _ histogram: Scopes.Histogram?) { current = (vector, waveform, histogram) }
     func clear() { if current.vector != nil || current.waveform != nil || current.histogram != nil { current = (nil, nil, nil) } }
 }
+
+extension MacEditorModel: MaskPartEditing {}

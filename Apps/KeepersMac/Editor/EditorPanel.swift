@@ -902,42 +902,21 @@ private struct SelectionStrip: View {
                 }
                 if selection.edgeChanged { Self.edgeDot }
                 Spacer(minLength: 4)
-                Menu { partActions(selection, first: first) } label: {
+                Menu { MaskPartActions(model: model, selection: selection, item: item, first: first) } label: {
                     Image(systemName: "ellipsis.circle").foregroundStyle(.secondary)
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .help("Add or Subtract, Invert, Regenerate, Remove")
+                .help("\(selection.title)'s actions")
             }
             .contentShape(Rectangle())
             .onTapGesture { model.selectedSelection = selection.id }
-            .contextMenu { partActions(selection, first: first) }
+            .contextMenu { MaskPartActions(model: model, selection: selection, item: item, first: first) }
             if picked { controls(selection).padding(.leading, combined ? 22 : 0) }
         }
         .padding(.horizontal, 4).padding(.vertical, 3)
         .background(picked && combined ? Color.white.opacity(0.06) : .clear, in: RoundedRectangle(cornerRadius: 6))
-    }
-
-    /// A part's actions (its ⋯, a right-click): Add or Subtract and Remove but for the first,
-    /// Invert, a found one's Regenerate.
-    @ViewBuilder private func partActions(_ selection: MaskSelection, first: Bool) -> some View {
-        if !first {
-            ForEach([MaskSelection.Mode.add, .subtract], id: \.self) { mode in
-                Button(mode.title) { model.setSelectionMode(mode, of: selection, in: item) }.disabled(selection.mode == mode)
-            }
-            Divider()
-        }
-        Button(selection.inverted ? "Don't Invert" : "Invert") { model.invertSelection(selection, in: item) }
-        if let ref = selection.autoMask {
-            Button("Regenerate \(selection.region.title)") { model.regenerateMasks([ref.group]) }
-                .disabled(!model.canRegenerateMasks)
-                .help("Find it again: every mask using it changes, in every variant of this photo")
-        }
-        if !first {
-            Divider()
-            Button("Remove", role: .destructive) { model.removeSelection(selection, from: item) }
-        }
     }
 
     /// A part's own controls: its edge (Choke, Feather; an object's Select Again), a brush's,

@@ -339,6 +339,13 @@ public final class BrushStrokes {
         last = nil
     }
 
+    /// Everything let go (another photo): any stroke under way, the last canvas, the strokes to
+    /// undo.
+    public func reset() {
+        current = nil
+        forget()
+    }
+
     /// Drawing's done: the last canvas and the strokes to undo let go (the next stroke decodes
     /// the file again).
     public func forget() {

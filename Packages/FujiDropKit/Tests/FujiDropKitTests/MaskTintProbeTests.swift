@@ -1,7 +1,5 @@
 import CoreImage
 @testable import FujiDropKit
-import ImageIO
-import UniformTypeIdentifiers
 import XCTest
 
 /// Show Mask's tints on the samples: each found region's tint over the picture, side by side.
@@ -18,7 +16,7 @@ final class MaskTintProbeTests: XCTestCase {
             let masks = try reading.masks
             let picture = CIImage(cgImage: try reading.picture)
             let name = url.deletingPathExtension().lastPathComponent
-            let regions = MaskRegion.allCases.filter { !$0.isDrawn && $0 != .skin && ($0 == .person ? masks.coverage(.person) ?? 0 : masks.coverage($0) ?? 0) > 0.03 }
+            let regions = MaskRegion.allCases.filter { !$0.isDrawn && $0 != .skin && (masks.coverage($0) ?? 0) > 0.03 }
             guard !regions.isEmpty else { continue }
             html += "<h3>\(name)</h3><div style='display:flex;gap:6px;flex-wrap:wrap'>"
             for region in regions {
@@ -36,9 +34,7 @@ final class MaskTintProbeTests: XCTestCase {
 
     private func write(_ image: CIImage, extent: CGRect, to url: URL) throws {
         let scaled = image.cropped(to: extent).transformed(by: CGAffineTransform(scaleX: 0.5, y: 0.5))
-        let out = try XCTUnwrap(EditRenderer.context.createCGImage(scaled, from: scaled.extent, format: .RGBA8, colorSpace: SRGB.space))
-        let dest = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil))
-        CGImageDestinationAddImage(dest, out, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
-        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        let cg = try XCTUnwrap(EditRenderer.context.createCGImage(scaled, from: scaled.extent, format: .RGBA8, colorSpace: SRGB.space))
+        try AutoSheetTests.write(cg, to: url)
     }
 }
