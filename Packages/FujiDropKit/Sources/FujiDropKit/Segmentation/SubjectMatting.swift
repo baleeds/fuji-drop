@@ -39,7 +39,7 @@ public struct SubjectMatting: Sendable {
     /// The trimap's unsure band, a fraction of the picture's long edge: inside the mask's edge
     /// (`inside`) and outside it (`outside`); sure beyond, both ways (owner, Dec 7: 1.5 % out let
     /// neither a wooden floor in nor a hole in the hair).
-    static let inside = 0.03, outside = 0.015
+    public static let inside = 0.03, outside = 0.015
     /// Where the mask counts as sure: over `sureInLevel` inside the band, under `sureOutLevel`
     /// outside it.
     static let sureInLevel = 0.95, sureOutLevel = 0.05
@@ -72,10 +72,12 @@ public struct SubjectMatting: Sendable {
 
     /// The thing's matte over `picture` (sRGB-encoded, as `EditRenderer.maskGuide` makes it), at
     /// the picture's extent, 8-bit: `mask` (0…1, at the picture's extent) as a trimap, the unsure
-    /// band matted by the model, the sure parts as they are. Shrunk to fit the model when the
-    /// picture is larger than it, and enlarged back. The inputs are rendered, and Core Image's
-    /// caches emptied, before the model loads; the model is let go before the result is made.
-    public func matte(_ mask: CIImage, over picture: CIImage) throws -> CIImage {
+    /// band matted by the model, the sure parts as they are. The band is `inside` and `outside`
+    /// of the long edge (the Subject's by default). Shrunk to fit the model when the picture is
+    /// larger than it, and enlarged back. The inputs are rendered, and Core Image's caches
+    /// emptied, before the model loads; the model is let go before the result is made.
+    public func matte(_ mask: CIImage, over picture: CIImage, inside: Double = Self.inside,
+                      outside: Double = Self.outside) throws -> CIImage {
         let e = picture.extent.integral
         let function = Self.function(for: e.size)
         let fit = min(1, Double(function.width) / e.width, Double(function.height) / e.height)
@@ -90,7 +92,7 @@ public struct SubjectMatting: Sendable {
         let black = CIImage(color: .black).cropped(to: canvas)
         let (image, trimap) = try autoreleasepool {
             let (sureIn, sureOut) = Self.sure(mask.clampedToExtent().transformed(by: toCanvas).cropped(to: placed),
-                                              longEdge: Double(max(w, h)))
+                                              longEdge: Double(max(w, h)), inside: inside, outside: outside)
             return (try buffer(picture.clampedToExtent().transformed(by: toCanvas).cropped(to: placed).composited(over: black),
                                canvas, kCVPixelFormatType_32BGRA),
                     try buffer(Self.trimap(sureIn: sureIn, sureOut: sureOut).composited(over: black),
@@ -128,7 +130,8 @@ public struct SubjectMatting: Sendable {
     /// Where the mask is sure inside, and sure outside (1, else 0): beyond the unsure band, `inside`
     /// of the long edge inside its edge (0.5) and `outside` outside it, and not soft (over
     /// `sureInLevel`, under `sureOutLevel`).
-    static func sure(_ mask: CIImage, longEdge: Double) -> (inside: CIImage, outside: CIImage) {
+    static func sure(_ mask: CIImage, longEdge: Double, inside: Double = Self.inside,
+                     outside: Double = Self.outside) -> (inside: CIImage, outside: CIImage) {
         func over(_ t: Double) -> CIImage { mask.applyingFilter("CIColorThreshold", parameters: ["inputThreshold": t]) }
         func both(_ a: CIImage, _ b: CIImage) -> CIImage {
             a.applyingFilter("CIMinimumCompositing", parameters: [kCIInputBackgroundImageKey: b])

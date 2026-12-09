@@ -969,6 +969,21 @@ should work too.
   Vision on the made-up picture adds a stroke over the disk and a loop round it. The mask tests
   (107) pass. Both apps build. Not tried in the running app.
 
+### M5 step 4: small selections lost to matting (Dec 9)
+
+- **Seen:** on DSCF3466 the owner's selection of the green sign at the left vanished when its
+  edge was refined. Reproduced (`MatteLossProbeTests`, taps on the sign): Vision selected 0.50 %
+  of the picture; matted, 0.02 %. The Subject's band (3 % of the long edge inside the edge, 1.5 %
+  outside; about 74 px inside at the model's 2464 px) is wider than half the sign's height there
+  (about 115 px), so the trimap had no sure inside, and the model gave back almost nothing.
+- **Changed:** `SubjectMatting.matte` takes the band (the Subject's by default). A smart
+  selection's is the Subject's, or for a small one 15 % of the side of a square of its area
+  (`MaskSelected.band`), the outside half the inside as before. If the matte keeps under half of
+  the selection, the selection itself is used as the matte (`keptAtLeast`).
+- **After:** the sign matted 0.49 %: solid, the letters filled, the faint glow above it gone
+  (`build/smart-select/probe/`). A tap at (0.33, 0.33) selecting 0.09 % kept it all. Selections
+  as large as DSCF0003's person keep the Subject's band (the photo test unchanged).
+
 ### Smart select spike (Dec 8)
 
 `SmartSelectProbeTests` on DSCF0003, 0267, 0575, 0659, 0765, 1737, 2063 and 2828; contact sheet
