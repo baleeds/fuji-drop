@@ -713,6 +713,8 @@ final class EditorModel: ObservableObject {
     /// The slider being dragged, if any (`EditSlider`'s id): everything but the picture, the
     /// scopes and that slider fades.
     @Published private(set) var activeSlider: UUID?
+    /// Straighten, Vertical or Horizontal is being dragged: the crop frame shows a fine grid.
+    @Published var straightening = false
     var dragging: Bool { activeSlider != nil }
     /// The picture is zoomed in.
     @Published private(set) var zoomed = false

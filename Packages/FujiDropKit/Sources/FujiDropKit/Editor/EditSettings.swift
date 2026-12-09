@@ -75,10 +75,15 @@ import Foundation
 ///   selections (`MaskSelection.gradient`, `.brush`, `.selected`). Only edits with such a mask are
 ///   saved as 20, so older apps, which would render only the first or can't read one made by hand,
 ///   leave those alone.
+/// - 21: Vertical and Horizontal (`vertical`, `horizontal`, `focal35`; `Upright`): the picture
+///   as the camera would have taken it turned level and square on. Only edits that use them are
+///   saved as 21, so older apps, which would drop them, leave those alone.
 public struct EditSettings: Codable, Equatable, Sendable {
-    public static let currentVersion = 20
+    public static let currentVersion = 21
     /// The first version with masks of several selections; edits without them save as an earlier one.
     static let maskSelectionsVersion = 20
+    /// The first version with Vertical and Horizontal; edits without them save as an earlier one.
+    static let uprightVersion = 21
     /// The first version with Highlights on the Background mask; edits without them save as an earlier one.
     static let backgroundHighlightsVersion = 19
     /// The first version with steps on a layer's mask; edits without them save as an earlier one.
@@ -385,6 +390,21 @@ public struct EditSettings: Codable, Equatable, Sendable {
 
     /// Degrees, −45…45; positive turns the picture counter-clockwise.
     public var straighten: Double = 0
+    /// Degrees the camera was tipped up from level (−30…30, `Upright`): positive straightens
+    /// buildings that lean in towards the top. After `straighten`, so along the straightened
+    /// picture's up.
+    public var vertical: Double = 0
+    /// Degrees the camera was turned right of square on (−30…30, `Upright`): positive brings
+    /// the right side forward, so a wall running away to the right faces the lens.
+    public var horizontal: Double = 0
+    /// The lens's 35 mm-equivalent focal length (`EditRenderer.Source.focal35`), for Vertical and
+    /// Horizontal. The photo's, like `baseExposure`: set by `unedited` and `prepareForEditing`,
+    /// kept by `cleared`, not part of Geometry (so resetting it, or a later paste from another
+    /// photo, keeps this lens). Stored so every render and the crop overlay warp alike. 0 if
+    /// unknown (`Upright` takes 35 mm).
+    public var focal35: Double = 0
+    /// Whether Vertical or Horizontal is set (more than a turn).
+    public var usesUpright: Bool { abs(vertical) > 0.001 || abs(horizontal) > 0.001 }
     /// In the straightened picture, before `mirrored` and `rotation` (`shownCrop` is the same
     /// rectangle in the finished picture).
     public var crop: Crop = .full
@@ -398,6 +418,31 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var shownStraighten: Double {
         get { mirrored ? -straighten : straighten }
         set { straighten = mirrored ? -newValue : newValue }
+    }
+
+    /// Vertical and Horizontal as they move the finished picture: Vertical widens its top,
+    /// Horizontal enlarges its right side. The warp comes before the mirror and the quarter
+    /// turns, so on a sideways picture they swap, and a flip or turn can change their sign.
+    /// Each quarter turn clockwise brings the left side to the top (as `orientedPoint`).
+    var shownUpright: (vertical: Double, horizontal: Double) {
+        get {
+            var p = (vertical: vertical, horizontal: mirrored ? -horizontal : horizontal)
+            for _ in 0..<rotation { p = (-p.horizontal, p.vertical) }
+            return p
+        }
+        set {
+            var p = newValue
+            for _ in 0..<rotation { p = (p.horizontal, -p.vertical) }
+            (vertical, horizontal) = (p.vertical, mirrored ? -p.horizontal : p.horizontal)
+        }
+    }
+    public var shownVertical: Double {
+        get { shownUpright.vertical }
+        set { shownUpright.vertical = newValue }
+    }
+    public var shownHorizontal: Double {
+        get { shownUpright.horizontal }
+        set { shownUpright.horizontal = newValue }
     }
 
     /// Whether the finished picture is turned on its side (its width and height swap).
@@ -469,14 +514,15 @@ public struct EditSettings: Codable, Equatable, Sendable {
         var s = EditSettings()
         s.baseExposure = source.filmBaseExposure
         s.noise = source.tunedNoise
+        s.focal35 = source.focal35
         return s
     }
 
     /// No edits, on the default stock (as a new edit opens), keeping this edit's base exposure
-    /// (Reset).
+    /// and lens (Reset).
     public var cleared: EditSettings {
         var s = EditSettings().onDefaultStock
-        s.baseExposure = baseExposure
+        (s.baseExposure, s.focal35) = (baseExposure, focal35)
         return s
     }
 
@@ -522,6 +568,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
             (texture, clarity, sharpening, noise) = (o.texture, o.clarity, o.sharpening, o.noise)
         case .geometry:
             (crop, straighten, rotation, mirrored) = (o.crop, o.straighten, o.rotation, o.mirrored)
+            (vertical, horizontal) = (o.vertical, o.horizontal)
         }
     }
 
@@ -555,6 +602,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         case version, baseExposure, exposure, temperature, tint, highlights, shadows, whites, blacks
         case shadowsLocal, highlightsLocal, contrast, unsharpClarity, linearMaskBlend
         case saturation, vibrance, look, lookAmount, grain, grainSize, halation, vignette, straighten, crop, dehaze
+        case vertical, horizontal, focal35
         case rotation, mirrored
         case layers
         case noise, faceSkin, faceEyes, faceTeeth, faceLips, faceHair, texture, clarity, sharpening
@@ -605,6 +653,9 @@ public struct EditSettings: Codable, Equatable, Sendable {
         halation = try c.decodeIfPresent(Double.self, forKey: .halation) ?? 0
         vignette = try c.decodeIfPresent(Double.self, forKey: .vignette) ?? 0
         straighten = try c.decodeIfPresent(Double.self, forKey: .straighten) ?? 0
+        vertical = try c.decodeIfPresent(Double.self, forKey: .vertical) ?? 0
+        horizontal = try c.decodeIfPresent(Double.self, forKey: .horizontal) ?? 0
+        focal35 = try c.decodeIfPresent(Double.self, forKey: .focal35) ?? 0
         crop = try c.decodeIfPresent(Crop.self, forKey: .crop) ?? .full
         rotation = ((try c.decodeIfPresent(Int.self, forKey: .rotation) ?? 0) % 4 + 4) % 4
         mirrored = try c.decodeIfPresent(Bool.self, forKey: .mirrored) ?? false
@@ -675,7 +726,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
     var forStorage: EditSettings {
         var s = self
         // The newest feature it uses, else the oldest version this format is still read as.
-        let uses = [(Self.maskSelectionsVersion, layers.contains { $0.isCombined || $0.isDrawn }),
+        let uses = [(Self.uprightVersion, usesUpright), (Self.maskSelectionsVersion, layers.contains { $0.isCombined || $0.isDrawn }),
                     (Self.backgroundHighlightsVersion, activeLayers.contains { $0.region == .background && $0.adjustments.usesHighlights }),
                     (Self.maskStepsVersion, activeSelections.contains { !$0.steps.isIdentity }), (Self.layersVersion, !layers.isEmpty), (Self.maskHighlightsVersion, usesVersion16Masks), (Self.colorToolsVersion, usesColorTools),
                     (Self.orientationVersion, rotation != 0 || mirrored)]
@@ -733,10 +784,13 @@ extension EditSettings {
     }
 
     /// Makes an edit ready to open on `source` (both editors, so an old recipe opens the same
-    /// everywhere): the base exposure an edit from before the film stocks lacks, and white
-    /// balance and noise again for one made on a stack. Returns what changed.
+    /// everywhere): the base exposure an edit from before the film stocks lacks, white balance
+    /// and noise again for one made on a stack, and the lens one made before Vertical and
+    /// Horizontal lacks (`focal35`; not said: it changes nothing until they're used). Returns
+    /// what changed.
     public mutating func prepareForEditing(on source: EditRenderer.Source) -> [OpeningChange] {
         var changes: [OpeningChange] = []
+        if focal35 == 0 { focal35 = source.focal35 }
         if needsBaseExposure {
             baseExposure = source.filmBaseExposure
             needsBaseExposure = false

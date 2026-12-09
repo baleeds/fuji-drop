@@ -62,6 +62,9 @@ public enum EditRenderer {
         public var noiseISO: Double? { iso.map { $0 / mergedLight } }
         /// The exposure compensation the photographer dialled in (EXIF), stops; 0 if unknown.
         public let exposureCompensation: Double
+        /// The lens's 35 mm-equivalent focal length (EXIF), for Vertical and Horizontal
+        /// (`EditSettings.focal35`); 0 if the file doesn't say.
+        public let focal35: Double
 
         public init(url: URL) throws {
             guard let f = CIRAWFilter(imageURL: url), let image = f.outputImage else {
@@ -79,6 +82,8 @@ public enum EditRenderer {
             let tiff = properties[kCGImagePropertyTIFFDictionary as String] as? [String: Any]
             mergedLight = DNGWriter.mergedLight(software: tiff?[kCGImagePropertyTIFFSoftware as String] as? String)
             exposureCompensation = exif?.bias ?? 0
+            let exifDictionary = properties[kCGImagePropertyExifDictionary as String] as? [String: Any]
+            focal35 = Exposure.number(exifDictionary?[kCGImagePropertyExifFocalLenIn35mmFilm as String]).map { max($0, 0) } ?? 0
         }
 
         /// Stops the camera underexposed the RAW for its DR mode (DR100/200/400: 0/1/2), from a
@@ -965,12 +970,12 @@ extension EditRenderer {
         ]).premultiplyingAlpha()
     }
 
-    /// Straighten, crop, then mirror and quarter turns.
+    /// Straighten, Vertical and Horizontal (`Upright`), crop, then mirror and quarter turns.
     public static func geometry(_ image: CIImage, settings s: EditSettings) -> CIImage {
         var image = image
         let extent = image.extent
-        if abs(s.straighten) > 0.001 {
-            image = image.transformed(by: straightenTransform(extent: extent, degrees: s.straighten)).cropped(to: extent)
+        if let upright = Upright(extent: extent, settings: s) {
+            image = upright.apply(to: image).cropped(to: extent)
         }
         let c = s.crop.clamped
         if !c.isFull {
@@ -987,18 +992,9 @@ extension EditRenderer {
         return image.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
     }
 
-    /// Straighten: rotation about the centre (positive turns the picture counter-clockwise),
-    /// scaled up just enough to fill the frame, so there are no empty corners.
-    public static func straightenTransform(extent e: CGRect, degrees: Double) -> CGAffineTransform {
-        let a = degrees * .pi / 180
-        let fill = abs(cos(a)) + abs(sin(a)) * max(e.width / e.height, e.height / e.width)
-        return CGAffineTransform(translationX: e.midX, y: e.midY)
-            .rotated(by: a).scaledBy(x: fill, y: fill).translatedBy(x: -e.midX, y: -e.midY)
-    }
-
     /// The point in the decoded picture (normalized, top-left origin) that shows at `point` in
     /// the finished one: undoes the quarter turns and mirror, the crop (when `cropShown`) and the
-    /// straighten.
+    /// straighten, Vertical and Horizontal.
     public static func decodedPoint(_ point: CGPoint, settings s: EditSettings, size: CGSize,
                                     cropShown: Bool) -> CGPoint {
         var p = s.unorientedPoint(point)
@@ -1006,10 +1002,9 @@ extension EditRenderer {
             let c = s.crop.clamped
             p = CGPoint(x: c.x + p.x * c.width, y: c.y + p.y * c.height)
         }
-        guard abs(s.straighten) > 0.001, size.width > 0, size.height > 0 else { return p }
-        let e = CGRect(origin: .zero, size: size)
-        let back = CGPoint(x: p.x * size.width, y: (1 - p.y) * size.height)
-            .applying(straightenTransform(extent: e, degrees: s.straighten).inverted())
+        guard size.width > 0, size.height > 0,
+              let upright = Upright(extent: CGRect(origin: .zero, size: size), settings: s) else { return p }
+        let back = upright.unapply(CGPoint(x: p.x * size.width, y: (1 - p.y) * size.height))
         return CGPoint(x: back.x / size.width, y: 1 - back.y / size.height)
     }
 
@@ -1019,10 +1014,8 @@ extension EditRenderer {
     /// gradient's handles).
     public static func shownPoint(_ point: CGPoint, settings s: EditSettings, size: CGSize, cropShown: Bool) -> CGPoint {
         var p = point
-        if abs(s.straighten) > 0.001, size.width > 0, size.height > 0 {
-            let e = CGRect(origin: .zero, size: size)
-            let q = CGPoint(x: p.x * size.width, y: (1 - p.y) * size.height)
-                .applying(straightenTransform(extent: e, degrees: s.straighten))
+        if size.width > 0, size.height > 0, let upright = Upright(extent: CGRect(origin: .zero, size: size), settings: s) {
+            let q = upright.apply(CGPoint(x: p.x * size.width, y: (1 - p.y) * size.height))
             p = CGPoint(x: q.x / size.width, y: 1 - q.y / size.height)
         }
         if cropShown {

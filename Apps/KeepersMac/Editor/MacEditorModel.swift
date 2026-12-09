@@ -223,6 +223,8 @@ final class MacEditorModel: ObservableObject {
 
     /// The slider (or wheel) being dragged: renders approximate until it's let go.
     @Published private(set) var activeControl: UUID?
+    /// Straighten, Vertical or Horizontal is being dragged: the picture shows a fine grid.
+    @Published var straightening = false
     var dragging: Bool { activeControl != nil }
 
     /// The exact picture for what's shown hasn't come yet (`isWorking`).
