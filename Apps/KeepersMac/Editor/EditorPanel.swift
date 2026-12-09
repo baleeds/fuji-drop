@@ -827,7 +827,7 @@ private struct SelectionStrip: View {
                 Text("Selection").fontWeight(.semibold)
             } else {
                 Text(summary).lineLimit(1).truncationMode(.middle)
-                if item.main.selections.contains(where: Self.edgeChanged) { Self.edgeDot }
+                if item.main.selections.contains(where: \.edgeChanged) { Self.edgeDot }
             }
             Spacer(minLength: 4)
             eye
@@ -890,7 +890,7 @@ private struct SelectionStrip: View {
                     .help(first ? "The mask's own" : selection.mode.help)
                 Image(systemName: selection.region.systemImage).frame(width: 18).foregroundStyle(.secondary)
                 Text(selection.title).lineLimit(1).fontWeight(picked && combined ? .semibold : .regular)
-                if Self.edgeChanged(selection) { Self.edgeDot }
+                if selection.edgeChanged { Self.edgeDot }
                 Spacer(minLength: 4)
                 Button { model.invertSelection(selection, in: item) } label: {
                     Image(systemName: "circle.lefthalf.filled").foregroundStyle(selection.inverted ? Color.accentColor : .secondary)
@@ -977,13 +977,10 @@ private struct SelectionStrip: View {
 
     /// What it's made of, in a line: "Sky − Person"; People: the person's share, skin and faces.
     private var summary: String {
-        if item.isPeople { return model.masks.masks?.summary(of: item) ?? "Person" }
-        let selections = item.main.selections
-        return selections.enumerated().map { i, s in i == 0 ? s.title : "\(s.mode.sign) \(s.title)" }.joined(separator: " ")
+        if item.isPeople { return model.masks.masks?.summary(of: item) ?? item.title }
+        return item.selectionSummary
     }
 
-    /// Whether a part's edge isn't at the defaults (Choke and Feather 0).
-    private static func edgeChanged(_ selection: MaskSelection) -> Bool { !selection.steps.isIdentity }
     private static var edgeDot: some View {
         Circle().fill(Color.yellow).frame(width: 5, height: 5).help("Its edge is changed")
     }
@@ -1017,28 +1014,6 @@ private struct RegionButtons: View {
 }
 
 private extension MaskSelection.Mode {
-    var title: String {
-        switch self {
-        case .add: return "Add"
-        case .subtract: return "Subtract"
-        case .intersect: return "Intersect"
-        }
-    }
-    var systemImage: String {
-        switch self {
-        case .add: return "plus.circle"
-        case .subtract: return "minus.circle"
-        case .intersect: return "circle.circle"
-        }
-    }
-    /// Its sign in a selection's summary ("Sky − Person").
-    var sign: String {
-        switch self {
-        case .add: return "+"
-        case .subtract: return "−"
-        case .intersect: return "∩"
-        }
-    }
     var help: String {
         switch self {
         case .add: return "Added"

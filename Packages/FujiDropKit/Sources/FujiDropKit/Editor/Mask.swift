@@ -167,7 +167,35 @@ public struct MaskSelection: Codable, Equatable, Sendable, Identifiable {
     /// multiplied (only where both are).
     public enum Mode: String, Codable, Sendable, CaseIterable {
         case add, subtract, intersect
+
+        /// Its name in the editors' menus.
+        public var title: String {
+            switch self {
+            case .add: return "Add"
+            case .subtract: return "Subtract"
+            case .intersect: return "Intersect"
+            }
+        }
+        /// Its icon on a part's line.
+        public var systemImage: String {
+            switch self {
+            case .add: return "plus.circle"
+            case .subtract: return "minus.circle"
+            case .intersect: return "circle.circle"
+            }
+        }
+        /// Its sign in a selection's summary ("Sky − Person").
+        public var sign: String {
+            switch self {
+            case .add: return "+"
+            case .subtract: return "−"
+            case .intersect: return "∩"
+            }
+        }
     }
+
+    /// Whether its edge isn't at the defaults (Choke and Feather 0): the strips' yellow dot.
+    public var edgeChanged: Bool { !steps.isIdentity }
 
     /// What it's of: one of the photo's auto masks (and which of its versions), or a gradient,
     /// brush or smart selection made in the mask. Stored under `mask`, `gradient`, `brush` or

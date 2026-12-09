@@ -13,6 +13,14 @@ public struct MaskItem: Identifiable, Equatable, Sendable {
     public var isPeople: Bool { main.kind.isPeople }
     public var title: String { main.title }
     public var systemImage: String { main.region.systemImage }
+    /// Its part with `id`, else its first: the one whose controls the Selection strips show.
+    public func selection(id: UUID?) -> MaskSelection {
+        main.selections.first { $0.id == id } ?? main.selections[0]
+    }
+    /// What it's made of, in a line, for the Selection strips: "Sky − Person".
+    public var selectionSummary: String {
+        main.selections.enumerated().map { i, s in i == 0 ? s.title : "\(s.mode.sign) \(s.title)" }.joined(separator: " ")
+    }
     /// The mask groups Regenerate measures again for it (`MaskRegion.maskGroup`): its auto
     /// masks'. None for drawn ones only.
     public var groups: Set<String> { Set(layers.flatMap(\.selections).compactMap { $0.autoMask?.group }) }
@@ -51,13 +59,6 @@ extension EditSettings {
     public subscript(layer id: UUID) -> MaskAdjustments {
         get { layerIndex(id: id).map { layers[$0].adjustments } ?? MaskAdjustments() }
         set { if let i = layerIndex(id: id) { layers[i].adjustments = newValue } }
-    }
-
-    /// The steps of the layer with `id` on its mask (Choke, Feather; none if there's no such
-    /// layer, set: ignored then): what an item's edge sliders bind to.
-    public subscript(steps id: UUID) -> MaskSteps {
-        get { self[steps: id, selection: id] }
-        set { self[steps: id, selection: id] = newValue }
     }
 
     /// Where selection `selection` of the layer with `layer` is: the layer's index and its.

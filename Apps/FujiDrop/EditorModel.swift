@@ -170,14 +170,13 @@ final class EditorModel: ObservableObject {
     func addMask(_ region: MaskRegion) {
         Haptics.selection()
         selectedMask = settings.addMaskItem(region)
-        selectedSelection = selectedMask
         selectionOpen = false
     }
 
     /// The selected mask's part whose controls show: `selectedSelection` when the mask has it,
     /// else its first.
     func edgeSelection(of item: MaskItem) -> MaskSelection {
-        item.main.selections.first { $0.id == selectedSelection } ?? item.main.selections[0]
+        item.selection(id: selectedSelection)
     }
 
     /// Adds a part on the region's mask to the item (added or subtracted), and picks it.

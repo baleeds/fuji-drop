@@ -1383,7 +1383,7 @@ final class MacEditorModel: ObservableObject {
     /// The selected mask's selection the Edge sliders follow: `selectedSelection` when the mask
     /// has it, else its first.
     func edgeSelection(of item: MaskItem) -> MaskSelection {
-        item.main.selections.first { $0.id == selectedSelection } ?? item.main.selections[0]
+        item.selection(id: selectedSelection)
     }
 
     /// Adds a selection on the region's mask to the item (added or subtracted), and selects it.

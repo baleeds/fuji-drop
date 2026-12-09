@@ -254,19 +254,19 @@ final class MaskTests: XCTestCase {
         XCTAssertEqual(s.forStorage.version, EditSettings.layersVersion)
         XCTAssertFalse(String(decoding: try s.encoded(), as: UTF8.self).contains("steps"))
         let id = s.layers[0].id
-        s[steps: id].choke = 0.4
-        s[steps: id].feather = 0.25
+        s[steps: id, selection: id].choke = 0.4
+        s[steps: id, selection: id].feather = 0.25
         XCTAssertEqual(s.forStorage.version, 18)
         let saved = try s.encoded()
         XCTAssertTrue(String(decoding: saved, as: UTF8.self).contains(#""steps":{"choke":0.4,"feather":0.25}"#))
         XCTAssertEqual(EditSettings.decode(saved)?.layers[0].steps, MaskSteps(choke: 0.4, feather: 0.25))
-        s[steps: id] = MaskSteps()
+        s[steps: id, selection: id] = MaskSteps()
         XCTAssertEqual(s.forStorage.version, EditSettings.layersVersion, "back at none")
         // Reset clears them with the sliders; a layer that changes nothing doesn't save as 18.
-        s[steps: id].feather = 0.5
+        s[steps: id, selection: id].feather = 0.5
         s.resetMaskItem(try XCTUnwrap(s.maskItems.first))
         XCTAssertEqual(s.layers[0].steps, MaskSteps())
-        s[steps: id].feather = 0.5
+        s[steps: id, selection: id].feather = 0.5
         XCTAssertLessThan(s.forStorage.version, 18, "steps on a layer with no adjustments")
     }
 

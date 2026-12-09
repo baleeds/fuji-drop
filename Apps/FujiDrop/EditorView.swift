@@ -1217,20 +1217,20 @@ private struct MaskControls: View {
                 .chipStyle(selected: selected?.id == item.id)
             }
             Menu {
-                ForEach(model.addableRegions, id: \.self) { region in
-                    Button(region.title, systemImage: region.systemImage) { model.addMask(region) }
-                }
+                RegionButtons(regions: model.addableRegions, action: model.addMask)
             } label: {
                 Label(items.isEmpty ? "Add Mask" : "Add", systemImage: "plus")
             }
             .chipStyle(selected: false)
             .disabled(model.addableRegions.isEmpty || model.readOnly)
         }
-        // Said only when there's no mask to show, or something's wrong with it.
-        if let note = note(selected) {
+        // Said only when there's no mask to show, or something's wrong with it; the spinner
+        // while masks are found or regenerated.
+        let note = note(selected), working = model.masks.isFinding || model.regeneratingMasks
+        if note != nil || working {
             HStack(spacing: 8) {
-                if model.masks.isFinding || model.regeneratingMasks { ProgressView().controlSize(.mini) }
-                Text(note).foregroundStyle(.secondary).lineLimit(2)
+                if working { ProgressView().controlSize(.mini) }
+                if let note { Text(note).foregroundStyle(.secondary).lineLimit(2) }
                 Spacer(minLength: 4)
             }
             .font(.footnote)
@@ -1238,25 +1238,23 @@ private struct MaskControls: View {
             .fadesWhileSliding()
         }
         // The selected mask's Selection strip, and its ⋯ beside it.
-        HStack(alignment: .top, spacing: 8) {
-            if let selected, model.isAvailable(selected) {
-                SelectionStrip(model: model, item: selected)
-            }
-            if let selected, !model.readOnly {
-                menu(selected)
-                    .padding(.top, 10)
-                    .fadesWhileSliding()
-            }
-        }
-        .padding(.vertical, 4)
-        .alert("Rename Mask", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField("Name", text: $newName)
-            Button("Rename") { if let item = renaming { model.renameMask(item, to: newName) } }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Leave it empty for the mask's own name.")
-        }
         if let selected {
+            HStack(alignment: .top, spacing: 8) {
+                if model.isAvailable(selected) { SelectionStrip(model: model, item: selected, regions: model.addableRegions) }
+                if !model.readOnly {
+                    menu(selected)
+                        .padding(.top, 10)
+                        .fadesWhileSliding()
+                }
+            }
+            .padding(.vertical, 4)
+            .alert("Rename Mask", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+                TextField("Name", text: $newName)
+                Button("Rename") { if let item = renaming { model.renameMask(item, to: newName) } }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Leave it empty for the mask's own name.")
+            }
             Group {
                 ForEach(selected.layers) { layer in
                     MaskSliders(model: model, layer: layer)
@@ -1317,6 +1315,19 @@ private struct MaskControls: View {
 /// A 0…1 slider as 0…100.
 private func wholePercent(_ v: Double) -> String { "\(Int((v * 100).rounded()))" }
 
+/// A menu's buttons, one per region (its title and icon): the mask chips' Add, the strip's Add
+/// and Subtract.
+private struct RegionButtons: View {
+    let regions: [MaskRegion]
+    let action: (MaskRegion) -> Void
+
+    var body: some View {
+        ForEach(regions, id: \.self) { region in
+            Button(region.title, systemImage: region.systemImage) { action(region) }
+        }
+    }
+}
+
 /// The selected mask's Selection strip (docs/MASKS-PLAN.md, Masks panel; the Mac's alike): closed,
 /// one line summing up what it's made of ("Sky − Person", a dot when a part's edge is changed),
 /// the eye that shows it on the picture, and Edit. Open (`EditorModel.selectionOpen`, the mask
@@ -1326,6 +1337,8 @@ private func wholePercent(_ v: Double) -> String { "\(Int((v * 100).rounded()))"
 private struct SelectionStrip: View {
     @ObservedObject var model: EditorModel
     let item: MaskItem
+    /// What Add and Subtract offer: the masks found in this photo (`EditorModel.addableRegions`).
+    let regions: [MaskRegion]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -1333,10 +1346,26 @@ private struct SelectionStrip: View {
             if model.selectionOpen { parts }
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
-        .background {
-            // The box fades while a slider drags; a slider in it stays (`EditSlider`).
-            RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.06)).fadesWhileSliding()
+        .background { Self.box(cornerRadius: 10, shown: true) }
+    }
+
+    /// A rounded box behind the strip or a part, fading while a slider drags (a slider in it
+    /// stays, `EditSlider`).
+    private static func box(cornerRadius: CGFloat, shown: Bool) -> some View {
+        RoundedRectangle(cornerRadius: cornerRadius).fill(Color.white.opacity(shown ? 0.06 : 0)).fadesWhileSliding()
+    }
+
+    /// A small icon button with a finger-sized target: accent when `on`.
+    private func iconButton(_ systemImage: String, on: Bool = false, label: String,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .foregroundStyle(on ? Color.accentColor : .secondary)
+                .frame(width: 32, height: 28)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(label)
     }
 
     /// Closed: what it's made of, the eye, Edit; open: Selection, the eye, Done. Tapping it opens
@@ -1350,17 +1379,11 @@ private struct SelectionStrip: View {
                 Text("Selection").fontWeight(.semibold)
             } else {
                 Text(summary).lineLimit(1).truncationMode(.middle)
-                if item.main.selections.contains(where: Self.edgeChanged) { Self.edgeDot }
+                if item.main.selections.contains(where: \.edgeChanged) { Self.edgeDot }
             }
             Spacer(minLength: 4)
-            Button { model.showMask.toggle() } label: {
-                Image(systemName: model.showMask ? "eye.fill" : "eye")
-                    .foregroundStyle(model.showMask ? Color.accentColor : .secondary)
-                    .frame(width: 32, height: 28)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel(model.showMask ? "Hide Mask" : "Show Mask")
+            iconButton(model.showMask ? "eye.fill" : "eye", on: model.showMask,
+                       label: model.showMask ? "Hide Mask" : "Show Mask") { model.showMask.toggle() }
             Text(open ? "Done" : "Edit").foregroundStyle(Color.accentColor)
         }
         .font(.subheadline)
@@ -1379,23 +1402,20 @@ private struct SelectionStrip: View {
         } else {
             let selections = item.main.selections
             let picked = model.edgeSelection(of: item)
-            ForEach(Array(selections.enumerated()), id: \.element.id) { i, selection in
-                part(selection, first: i == 0, picked: selection.id == picked.id, combined: selections.count > 1)
+            ForEach(selections) { selection in
+                part(selection, first: selection.id == selections[0].id, picked: selection.id == picked.id,
+                     combined: selections.count > 1)
             }
             if !model.readOnly {
                 HStack(spacing: 8) {
                     ForEach([MaskSelection.Mode.add, .subtract], id: \.self) { mode in
                         Menu {
-                            ForEach(model.addableRegions, id: \.self) { region in
-                                Button(region.title, systemImage: region.systemImage) {
-                                    model.addSelection(region, mode: mode, to: item)
-                                }
-                            }
+                            RegionButtons(regions: regions) { model.addSelection($0, mode: mode, to: item) }
                         } label: {
-                            Label(mode == .add ? "Add" : "Subtract", systemImage: mode == .add ? "plus" : "minus")
+                            Label(mode.title, systemImage: mode == .add ? "plus" : "minus")
                         }
                         .chipStyle(selected: false)
-                        .disabled(model.addableRegions.isEmpty)
+                        .disabled(regions.isEmpty)
                     }
                     Spacer(minLength: 0)
                 }
@@ -1409,33 +1429,20 @@ private struct SelectionStrip: View {
     /// when it's picked (or the only one), its controls under it. Tapping the line picks it; a
     /// long press switches it between added and subtracted.
     @ViewBuilder private func part(_ selection: MaskSelection, first: Bool, picked: Bool, combined: Bool) -> some View {
+        let highlighted = picked && combined
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) {
-                Image(systemName: first ? "circle" : selection.mode == .subtract ? "minus.circle" : "plus.circle")
-                    .foregroundStyle(.secondary)
+                Image(systemName: first ? "circle" : selection.mode.systemImage).foregroundStyle(.secondary)
                 Image(systemName: selection.region.systemImage).foregroundStyle(.secondary)
-                Text(selection.title).lineLimit(1).fontWeight(picked && combined ? .semibold : .regular)
-                if Self.edgeChanged(selection) { Self.edgeDot }
+                Text(selection.title).lineLimit(1).fontWeight(highlighted ? .semibold : .regular)
+                if selection.edgeChanged { Self.edgeDot }
                 Spacer(minLength: 4)
                 if !model.readOnly {
-                    Button { model.invertSelection(selection, in: item) } label: {
-                        Image(systemName: "circle.lefthalf.filled")
-                            .foregroundStyle(selection.inverted ? Color.accentColor : .secondary)
-                            .frame(width: 32, height: 28)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel(selection.inverted ? "Don't Invert" : "Invert")
-                    Button { model.removeSelection(selection, from: item) } label: {
-                        Image(systemName: "xmark")
-                            .foregroundStyle(.secondary)
-                            .frame(width: 32, height: 28)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.borderless)
-                    .opacity(first ? 0 : 1)
-                    .disabled(first)
-                    .accessibilityLabel("Remove")
+                    iconButton("circle.lefthalf.filled", on: selection.inverted,
+                               label: selection.inverted ? "Don't Invert" : "Invert") { model.invertSelection(selection, in: item) }
+                    iconButton("xmark", label: "Remove") { model.removeSelection(selection, from: item) }
+                        .opacity(first ? 0 : 1)
+                        .disabled(first)
                 }
             }
             .font(.subheadline)
@@ -1446,19 +1453,17 @@ private struct SelectionStrip: View {
             }
             .contextMenu {
                 if !first, !model.readOnly {
-                    Button("Add", systemImage: "plus.circle") { model.setSelectionMode(.add, of: selection, in: item) }
-                        .disabled(selection.mode == .add)
-                    Button("Subtract", systemImage: "minus.circle") { model.setSelectionMode(.subtract, of: selection, in: item) }
-                        .disabled(selection.mode == .subtract)
+                    ForEach([MaskSelection.Mode.add, .subtract], id: \.self) { mode in
+                        Button(mode.title, systemImage: mode.systemImage) { model.setSelectionMode(mode, of: selection, in: item) }
+                            .disabled(selection.mode == mode)
+                    }
                 }
             }
             .fadesWhileSliding()
             if picked { controls(selection) }
         }
         .padding(.horizontal, 6).padding(.vertical, 4)
-        .background {
-            RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(picked && combined ? 0.06 : 0)).fadesWhileSliding()
-        }
+        .background { Self.box(cornerRadius: 8, shown: highlighted) }
     }
 
     /// A part's own controls: its edge (Choke, Feather), a radial gradient's Feather; a linear
@@ -1484,14 +1489,10 @@ private struct SelectionStrip: View {
 
     /// What it's made of, in a line: "Sky − Person"; People: the person's share, skin and faces.
     private var summary: String {
-        if item.isPeople { return model.masks.masks?.summary(of: item) ?? "People" }
-        return item.main.selections.enumerated().map { i, s in
-            i == 0 ? s.title : "\(s.mode == .subtract ? "−" : s.mode == .intersect ? "∩" : "+") \(s.title)"
-        }.joined(separator: " ")
+        if item.isPeople { return model.masks.masks?.summary(of: item) ?? item.title }
+        return item.selectionSummary
     }
 
-    /// Whether a part's edge isn't at the defaults (Choke and Feather 0).
-    private static func edgeChanged(_ selection: MaskSelection) -> Bool { !selection.steps.isIdentity }
     private static var edgeDot: some View {
         Circle().fill(Color.yellow).frame(width: 6, height: 6).accessibilityLabel("Edge changed")
     }
