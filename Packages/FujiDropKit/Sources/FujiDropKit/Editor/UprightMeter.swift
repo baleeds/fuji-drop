@@ -138,31 +138,29 @@ public enum UprightMeter {
     /// in pieces), if any do. Many short level edges (deck boards, steps, logs) don't count: away
     /// from the horizon, a tipped and turned camera slopes them.
     static func level(_ segments: [Segment], width: Double, weight: (Segment) -> Double = { _ in 1 }) -> (Double, [Segment])? {
-        let candidates = segments.filter { abs($0.angle) <= near }
+        // Each with its length as it counts (`skyWeight`).
+        let candidates = segments.filter { abs($0.angle) <= near }.map { (segment: $0, counted: $0.length * weight($0)) }
         guard !candidates.isEmpty else { return nil }
-        // Length as it counts (`skyWeight`).
-        var weights: [Segment: Double] = [:]
-        for c in candidates { weights[c] = c.length * weight(c) }
-        func counted(_ s: Segment) -> Double { weights[s] ?? 0 }
         // The angle with the most length near it (a kernel of `agreement / 2`).
         let sigma = agreement / 2
         func score(_ t: Double) -> Double {
-            candidates.reduce(0) { $0 + counted($1) * exp(-pow(($1.angle - t) / sigma, 2) / 2) }
+            candidates.reduce(0) { $0 + $1.counted * exp(-pow(($1.segment.angle - t) / sigma, 2) / 2) }
         }
-        let best = candidates.map(\.angle).max { score($0) < score($1) }!
-        let agreeing = candidates.filter { abs($0.angle - best) <= agreement }
+        let scores = candidates.map { score($0.segment.angle) }
+        let best = candidates[scores.indices.max { scores[$0] < scores[$1] }!].segment.angle
+        let agreeing = candidates.filter { abs($0.segment.angle - best) <= agreement }
         // Along one line: within 3 px of each other across it.
         let t = best * .pi / 180, normal = SIMD2(-sin(t), cos(t))
-        let across = agreeing.map { (simd_dot(($0.a + $0.b) / 2, normal), $0) }.sorted { $0.0 < $1.0 }
-        var lines: [[Segment]] = [], start = -Double.infinity
-        for (offset, s) in across {
-            if offset - start > 3 { lines.append([s]); start = offset } else { lines[lines.count - 1].append(s) }
+        let across = agreeing.map { (simd_dot(($0.segment.a + $0.segment.b) / 2, normal), $0) }.sorted { $0.0 < $1.0 }
+        var lines: [[(segment: Segment, counted: Double)]] = [], start = -Double.infinity
+        for (offset, c) in across {
+            if offset - start > 3 { lines.append([c]); start = offset } else { lines[lines.count - 1].append(c) }
         }
-        let long = lines.filter { $0.reduce(0) { $0 + counted($1) } >= width * 0.3 }.flatMap { $0 }
+        let long = lines.filter { $0.reduce(0) { $0 + $1.counted } >= width * 0.3 }.flatMap { $0 }
         guard !long.isEmpty else { return nil }
-        let length = long.reduce(0) { $0 + counted($1) }
-        let mean = long.reduce(0) { $0 + $1.angle * counted($1) } / length
-        return (mean, long)
+        let length = long.reduce(0) { $0 + $1.counted }
+        let mean = long.reduce(0) { $0 + $1.segment.angle * $1.counted } / length
+        return (mean, long.map(\.segment))
     }
 
     /// Sky's edge: the band (this share of the long edge) either side of where sky meets land.
@@ -177,7 +175,7 @@ public enum UprightMeter {
     /// under 0.5): 1 within `skyEdgeNear` of it, 0.75 within `skyEdgeFar`, else `farFromSky`. All
     /// `withoutSky` without a sky (under 0.5 % of the picture).
     static func skyWeight(_ sky: [Float]?, width w: Int, height h: Int) -> (Segment) -> Double {
-        guard let sky, sky.count == w * h, sky.filter({ $0 > 0.5 }).count * 200 >= sky.count else { return { _ in withoutSky } }
+        guard let sky, sky.count == w * h, sky.reduce(0, { $0 + ($1 > 0.5 ? 1 : 0) }) * 200 >= sky.count else { return { _ in withoutSky } }
         let long = Double(max(w, h))
         let isSky = sky.map { $0 > 0.5 ? Float(1) : 0 }, isLand = isSky.map { 1 - $0 }
         func band(_ share: Double) -> [Float] {
@@ -229,9 +227,7 @@ public enum UprightMeter {
         guard lines.count >= 4, weights(lines).reduce(0, +) >= Double(h) / 3,
               xs.max()! - xs.min()! >= Double(w) / 3 else { return nil }
         // Up through the meeting point, from the centre: its lean is the roll.
-        var d = SIMD2(point.x, point.y)
-        if d.y < 0 { d = -d }
-        let lean = -atan2(d.x, d.y) * 180 / .pi
+        let lean = Segment(a: .zero, b: SIMD2(point.x, point.y)).lean
         // How far the point is (in focal lengths) gives the tip: tan(tip) = f / distance. Above the
         // centre (y up in `point`'s frame is −y in pixels) is tipped up.
         let distance = simd_length(SIMD2(point.x, point.y))
@@ -358,21 +354,22 @@ public enum UprightMeter {
             // Too wide: it ran into texture beside the edge (waves under a horizon). As LSD's
             // refinement: grow again as tight as the gradients near the seed agree, then shrink
             // about the seed until it's a segment. What's dropped can seed again.
-            let (seedX, seedY) = (Double(s % gw), Double(s / gw))
-            let near = region.filter { hypot(Double($0 % gw) - seedX, Double($0 / gw) - seedY) <= 8 }
+            func distance(_ i: Int) -> Double { hypot(Double(i % gw - s % gw), Double(i / gw - s / gw)) }
+            let near = region.filter { distance($0) <= 8 }
             let mean = atan2(near.reduce(0) { $0 + Double(sin(angle[$1])) }, near.reduce(0) { $0 + Double(cos(angle[$1])) })
             let spread = (near.reduce(0) { $0 + pow(difference(Double(angle[$1]), mean), 2) } / Double(near.count)).squareRoot()
             release(region)
             region = grow(s, tolerance: min(tolerance / 2, max(2 * spread, 2 * .pi / 180)))
             var segment = region.count >= 12 ? fit(region, magnitude: magnitude, width: gw) : nil
-            var radius = region.map { hypot(Double($0 % gw) - seedX, Double($0 / gw) - seedY) }.max() ?? 0
-            while segment == nil, region.count >= 12 {
+            // Nearest the seed first: shrinking keeps a prefix (`fit` doesn't mind the order).
+            var byDistance = region.map { ($0, distance($0)) }.sorted { $0.1 < $1.1 }
+            var radius = byDistance.last?.1 ?? 0
+            while segment == nil, byDistance.count >= 12 {
                 radius *= 0.75
-                let (keep, drop) = (region.filter { hypot(Double($0 % gw) - seedX, Double($0 / gw) - seedY) <= radius },
-                                    region.filter { hypot(Double($0 % gw) - seedX, Double($0 / gw) - seedY) > radius })
-                release(drop)
-                region = keep
-                if region.count >= 12 { segment = fit(region, magnitude: magnitude, width: gw) }
+                let kept = byDistance.firstIndex { $0.1 > radius } ?? byDistance.count
+                release(byDistance[kept...].map(\.0))
+                byDistance.removeSubrange(kept...)
+                if byDistance.count >= 12 { segment = fit(byDistance.map(\.0), magnitude: magnitude, width: gw) }
             }
             if let segment { out.append(segment) }
         } }

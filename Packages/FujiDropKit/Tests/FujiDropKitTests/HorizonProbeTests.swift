@@ -35,63 +35,47 @@ final class HorizonProbeTests: XCTestCase {
 
     func testHorizonAgainstTheOwner() throws {
         guard ProcessInfo.processInfo.environment["FUJIDROP_SAMPLES"] == "1" else { throw XCTSkip("Set FUJIDROP_SAMPLES=1.") }
-        let folders = (try FileManager.default.contentsOfDirectory(atPath: FilmPathProbeTests.repoRoot.appendingPathComponent("samples").path))
-            .filter { $0.hasPrefix("auto-export-") }.sorted().map { "samples/" + $0 }
-        // The newest folder last, so its edit of a name wins.
-        var photos: [String: (raf: URL, edit: EditSettings)] = [:]
-        for folder in ["samples/edits"] + folders {
-            for raf in FilmPathProbeTests.rafs(in: folder) {
-                let json = raf.deletingPathExtension().appendingPathExtension("json")
-                guard let data = try? Data(contentsOf: json), let edit = EditSettings.decode(data) else { continue }
-                photos[raf.deletingPathExtension().lastPathComponent] = (raf, edit)
-            }
-        }
+        let photos = try AutoReference.newestEdits()
         let names = photos.keys.sorted()
         guard !names.isEmpty else { throw XCTSkip("No samples with edits.") }
         let rows = try AutoReference.eachPhoto(names.map { photos[$0]!.raf }) { raf -> Row in
             let name = raf.deletingPathExtension().lastPathComponent
             let source = try EditRenderer.Source(url: raf)
-            var s = EditSettings.unedited(source)
-            (s.straighten, s.crop, s.rotation, s.mirrored) = (0, .full, 0, false)
-            let scale = 1024 / max(source.size.width, source.size.height)
-            let image = try EditRenderer.render(source, settings: s, scale: scale)
-            let cg = try XCTUnwrap(EditRenderer.cgImage(image))
-            let request = VNDetectHorizonRequest()
-            try VNImageRequestHandler(cgImage: cg).perform([request])
-            let horizon = request.results?.first
+            let owner = photos[name]!.edit.straighten
             // The Sky map, for weighting level lines by the sky's edge.
             let sky = try EditMasks.measure(source, faces: false, subject: false).scene?.maps[.sky]
-            let meter = UprightMeter.measure(image, focal35: source.focal35 ?? 0, sky: sky)
+            let (meter, image) = try AutoUpright.lines(source, sky: sky)
+            let request = VNDetectHorizonRequest()
+            try VNImageRequestHandler(cgImage: try XCTUnwrap(EditRenderer.cgImage(image))).perform([request])
+            let horizon = request.results?.first
+            let vision = horizon.map { Double($0.angle) * 180 / .pi }
             if let out = ProcessInfo.processInfo.environment["FUJIDROP_TEST_OUT"] {
                 let folder = URL(fileURLWithPath: out, isDirectory: true)
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                let big = 1400 / max(source.size.width, source.size.height)
-                let turns = [("shot", 0.0), ("vision", horizon.map { Double($0.angle) * 180 / .pi } ?? 0),
-                             ("owner", photos[name]!.edit.straighten), ("lines", meter.straighten ?? 0)]
-                for (label, degrees) in turns + [("both", meter.straighten ?? 0)] where label == "shot" || abs(degrees) > 0.001 {
-                    var turned = s
+                let turns = [("shot", 0.0), ("vision", vision ?? 0), ("owner", owner), ("lines", meter.straighten ?? 0),
+                             ("both", meter.straighten ?? 0)]
+                for (label, degrees) in turns where label == "shot" || abs(degrees) > 0.001 {
+                    var turned = EditSettings.unedited(source)
                     turned.straighten = degrees
                     // Roll and Vertical together, where the upright lines gave a tip.
                     if label == "both" {
                         guard let tip = meter.vertical else { continue }
-                        (turned.vertical, turned.focal35) = (tip, source.focal35 ?? 0)
+                        (turned.vertical, turned.focal35) = (tip, source.focal35)
                     }
-                    let picture = try EditRenderer.render(source, settings: turned, scale: big)
-                    try CIContext().writeJPEGRepresentation(of: picture, to: folder.appendingPathComponent("\(name)-\(label).jpg"),
-                                                            colorSpace: CGColorSpace(name: CGColorSpace.displayP3)!)
+                    let picture = try EditRenderer.render(source, settings: turned, scale: source.scale(forLongEdge: 1400))
+                    try AutoSheetTests.write(try XCTUnwrap(EditRenderer.cgImage(picture)),
+                                             to: folder.appendingPathComponent("\(name)-\(label).jpg"))
                 }
             }
-            return Row(name: name, owner: photos[name]!.edit.straighten,
-                       vision: horizon.map { Double($0.angle) * 180 / .pi }, confidence: horizon.map { Double($0.confidence) },
+            return Row(name: name, owner: owner, vision: vision, confidence: horizon.map { Double($0.confidence) },
                        lines: meter.straighten, level: meter.level, upright: meter.upright, vertical: meter.vertical,
                        width: Int(image.extent.width), segments: meter.segments, levelLines: meter.levelLines,
                        uprightLines: meter.uprightLines, hasSky: sky != nil)
         }
         for r in rows {
-            let vision = r.vision.map { String(format: "%+6.2f°", $0) } ?? "   none"
             let confidence = r.confidence.map { String(format: "%.2f", $0) } ?? "-"
             func deg(_ v: Double?) -> String { v.map { String(format: "%+6.2f°", $0) } ?? "   none" }
-            print("HORIZON \(r.name) owner \(deg(r.owner)) vision \(vision) confidence \(confidence) lines \(deg(r.lines))"
+            print("HORIZON \(r.name) owner \(deg(r.owner)) vision \(deg(r.vision)) confidence \(confidence) lines \(deg(r.lines))"
                   + " level \(deg(r.level)) upright \(deg(r.upright)) vertical \(deg(r.vertical))")
         }
         let encoder = JSONEncoder()

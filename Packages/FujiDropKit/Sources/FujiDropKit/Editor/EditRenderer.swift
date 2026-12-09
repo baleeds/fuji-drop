@@ -63,8 +63,8 @@ public enum EditRenderer {
         /// The exposure compensation the photographer dialled in (EXIF), stops; 0 if unknown.
         public let exposureCompensation: Double
         /// The lens's 35 mm-equivalent focal length (EXIF), for Vertical and Horizontal
-        /// (`EditSettings.focal35`); nil if the file doesn't say.
-        public let focal35: Double?
+        /// (`EditSettings.focal35`); 0 if the file doesn't say.
+        public let focal35: Double
 
         public init(url: URL) throws {
             guard let f = CIRAWFilter(imageURL: url), let image = f.outputImage else {
@@ -83,7 +83,7 @@ public enum EditRenderer {
             mergedLight = DNGWriter.mergedLight(software: tiff?[kCGImagePropertyTIFFSoftware as String] as? String)
             exposureCompensation = exif?.bias ?? 0
             let exifDictionary = properties[kCGImagePropertyExifDictionary as String] as? [String: Any]
-            focal35 = Exposure.number(exifDictionary?[kCGImagePropertyExifFocalLenIn35mmFilm as String]).flatMap { $0 > 0 ? $0 : nil }
+            focal35 = Exposure.number(exifDictionary?[kCGImagePropertyExifFocalLenIn35mmFilm as String]).map { max($0, 0) } ?? 0
         }
 
         /// Stops the camera underexposed the RAW for its DR mode (DR100/200/400: 0/1/2), from a

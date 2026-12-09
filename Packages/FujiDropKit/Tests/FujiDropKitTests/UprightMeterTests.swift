@@ -7,9 +7,8 @@ final class UprightMeterTests: XCTestCase {
     let (w, h) = (900, 600)
 
     /// A light picture with dark lines `lines` (pixels, y down), 3 px wide, softly edged.
-    func picture(_ lines: [(SIMD2<Double>, SIMD2<Double>)], noise: Float = 0) -> [Float] {
+    func picture(_ lines: [(SIMD2<Double>, SIMD2<Double>)]) -> [Float] {
         var luma = [Float](repeating: 200, count: w * h)
-        var rng = SystemRandomNumberGenerator()
         for y in 0..<h { for x in 0..<w {
             let p = SIMD2(Double(x) + 0.5, Double(y) + 0.5)
             var d = Double.infinity
@@ -18,7 +17,7 @@ final class UprightMeterTests: XCTestCase {
                 d = min(d, simd_distance(p, a + t * (b - a)))
             }
             let ink = Float(max(0, min(1, 2 - d)))
-            luma[y * w + x] = 200 - 150 * ink + (noise > 0 ? Float.random(in: -noise...noise, using: &rng) : 0)
+            luma[y * w + x] = 200 - 150 * ink
         } }
         return luma
     }

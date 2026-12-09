@@ -12,7 +12,7 @@ extension AutoAdjust {
     }
 
     /// Every slider that differs between `before` and `after`, in the editor's order: Light,
-    /// Color, Face Enhance, Detail, then each mask region. −1…1 values shown ×100 as the sliders show
+    /// Color, Face Enhance, Crop, Detail, then each mask region. −1…1 values shown ×100 as the sliders show
     /// them; exposure in EV; white balance in kelvin and tint units (nil: `asShot`).
     public static func changes(from before: EditSettings, to after: EditSettings,
                                asShot: (temperature: Double, tint: Double)) -> [Change] {
@@ -43,6 +43,11 @@ extension AutoAdjust {
         add("Face Enhance", "Teeth", before.faceTeeth, after.faceTeeth, unit)
         add("Face Enhance", "Lips", before.faceLips, after.faceLips, unit)
         add("Face Enhance", "Hair", before.faceHair, after.faceHair, unit)
+
+        let degrees = { (x: Double) in String(format: "%+.1f°", x) }
+        add("Crop", "Straighten", before.shownStraighten, after.shownStraighten, degrees)
+        add("Crop", "Vertical", before.vertical, after.vertical, degrees)
+        add("Crop", "Horizontal", before.horizontal, after.horizontal, degrees)
 
         add("Detail", "Texture", before.texture, after.texture, slider)
         add("Detail", "Clarity", before.clarity, after.clarity, slider)

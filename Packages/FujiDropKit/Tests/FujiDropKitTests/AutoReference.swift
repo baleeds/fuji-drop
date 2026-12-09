@@ -113,6 +113,22 @@ enum AutoReference {
 
     /// The photos a data test reads: `selectedRAFs`, and those under FUJIDROP_RAF_DIR when it's
     /// set, each path once; skips the test without any.
+    /// Each sample's newest edit (any Keepers edit, Neutral or not) in `samples/edits` and
+    /// `samples/auto-export-*`, by name: the newest export's wins.
+    static func newestEdits() throws -> [String: (raf: URL, edit: EditSettings)] {
+        let folders = (try FileManager.default.contentsOfDirectory(atPath: FilmPathProbeTests.repoRoot.appendingPathComponent("samples").path))
+            .filter { $0.hasPrefix("auto-export-") }.sorted().map { "samples/" + $0 }
+        var photos: [String: (raf: URL, edit: EditSettings)] = [:]
+        for folder in ["samples/edits"] + folders {
+            for raf in FilmPathProbeTests.rafs(in: folder) {
+                let json = raf.deletingPathExtension().appendingPathExtension("json")
+                guard let data = try? Data(contentsOf: json), let edit = EditSettings.decode(data) else { continue }
+                photos[raf.deletingPathExtension().lastPathComponent] = (raf, edit)
+            }
+        }
+        return photos
+    }
+
     static func dataRAFs() throws -> [URL] {
         var urls = selectedRAFs
         if ProcessInfo.processInfo.environment["FUJIDROP_RAF_DIR"] != nil { urls += try rafsUnderFolder() }

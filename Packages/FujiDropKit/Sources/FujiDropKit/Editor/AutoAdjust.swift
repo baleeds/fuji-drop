@@ -244,8 +244,10 @@ public enum AutoAdjust {
         /// (`AutoSky`; on, `AutoSkyTuning.enabled`, since the owner checked it, Dec 8).
         /// `backgroundPull`: whether a bright background behind people is pulled back
         /// (`AutoBackground`; off, `AutoBackgroundTuning.enabled`, until it's checked).
+        /// `upright`: whether the photo is straightened by its lines (`AutoUpright`).
         public func withRegions(_ masks: EditMasks, skyPull: Bool = AutoSkyTuning.enabled,
-                                backgroundPull: Bool = AutoBackgroundTuning.enabled, progress: Progress? = nil) -> Result {
+                                backgroundPull: Bool = AutoBackgroundTuning.enabled,
+                                upright: Bool = AutoUprightTuning.enabled, progress: Progress? = nil) -> Result {
             var found = Found(masks)
             if let scene {
                 found.portraitFaces = scene.faces.count
@@ -259,6 +261,7 @@ public enum AutoAdjust {
             var r = withRegions(found)
             if skyPull { r = r.withSkyPull(masks, found: found, progress: progress) }
             if backgroundPull { r = r.withBackgroundPull(found: found) }
+            if upright { r = r.withUpright(masks, progress: progress) }
             return r.withMaskHighlights(masks, progress: progress)
         }
     }
