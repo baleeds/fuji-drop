@@ -14,6 +14,11 @@ public struct MaskBrush: Codable, Hashable, Sendable {
 
     public init(file: MaskFile? = nil) { self.file = file }
 
+    /// The brush's radius as a share of the picture's long edge (the editors' Size), and its
+    /// Feather, at first.
+    public static let sizes: ClosedRange<Double> = 0.003...0.25
+    public static let sizeDefault = 0.04, featherDefault = 0.6
+
     /// Its pixels' size for a decoded picture of `size`: the reference size, the long edge 1500.
     static func pixelSize(for size: CGSize) -> (width: Int, height: Int) {
         let long = max(size.width, size.height)

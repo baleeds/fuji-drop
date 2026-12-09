@@ -51,6 +51,9 @@ struct ZoomableImage: UIViewRepresentable {
     /// drawing over it (the editor's draw mode). While it's set, one finger is left to what's
     /// drawn over the image; two zoom and pan.
     var onImageFrame: ((CGRect) -> Void)?
+    /// While drawing (`onImageFrame`): one finger's stroke over the image, at normalized points
+    /// in it (the brush). A second finger, zooming or panning, cancels it.
+    var onStroke: ((StrokePhase) -> Void)?
 
     func makeUIView(context: Context) -> ZoomingScrollView {
         ZoomingScrollView(image: image, group: group, maxZoom: maxZoom)
@@ -61,10 +64,16 @@ struct ZoomableImage: UIViewRepresentable {
         view.onTap = onTap
         view.onHold = onHold
         view.onImageFrame = onImageFrame
+        view.onStroke = onStroke
         view.setImage(image)
         view.setDetail(detail)
         view.maximumZoomScale = maxZoom
     }
+}
+
+/// A one-finger stroke over a zoomable image (`ZoomableImage.onStroke`): points normalized in it.
+enum StrokePhase {
+    case began(CGPoint), moved(CGPoint), ended, cancelled
 }
 
 final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
@@ -80,6 +89,11 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
     var onHold: ((Bool) -> Void)? { didSet { updateGestures() } }
     private let singleTap = UITapGestureRecognizer()
     private let hold = UILongPressGestureRecognizer()
+    private let doubleTap = UITapGestureRecognizer()
+    /// A finger down, at once (no wait, no movement needed): the stroke.
+    private let strokePress = UILongPressGestureRecognizer()
+    private let strokeDelegate = Simultaneous()
+    var onStroke: ((StrokePhase) -> Void)? { didSet { updateGestures() } }
     private let detailView = UIImageView()
     private var lastVisible: CGRect?
     /// Set: drawing over the image, so one finger is left to that (panning takes two; the hold
@@ -98,6 +112,35 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
         panGestureRecognizer.minimumNumberOfTouches = drawing ? 2 : 1
         singleTap.isEnabled = onTap != nil && !drawing
         hold.isEnabled = onHold != nil && !drawing
+        let stroking = drawing && onStroke != nil
+        strokePress.isEnabled = stroking
+        // Two quick dabs aren't a zoom.
+        doubleTap.isEnabled = !stroking
+    }
+
+    @objc private func stroked(_ press: UILongPressGestureRecognizer) {
+        let p = press.location(in: imageView), size = imageView.bounds.size
+        let n = CGPoint(x: p.x / max(size.width, 1), y: p.y / max(size.height, 1))
+        switch press.state {
+        case .began: onStroke?(.began(n))
+        case .changed: onStroke?(.moved(n))
+        case .ended: onStroke?(.ended)
+        case .cancelled, .failed: onStroke?(.cancelled)
+        default: break
+        }
+    }
+
+    /// Two fingers zooming or panning: the stroke the first began is no stroke.
+    private func cancelStroke() {
+        guard strokePress.isEnabled, strokePress.state == .began || strokePress.state == .changed else { return }
+        strokePress.isEnabled = false
+        strokePress.isEnabled = true
+    }
+
+    /// Lets the stroke's press and the scroll view's pinch and pan see the same touches, so a
+    /// second finger can still zoom (and cancel the stroke).
+    private final class Simultaneous: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
     }
 
     init(image: UIImage, group: ZoomGroup?, maxZoom: CGFloat) {
@@ -114,7 +157,7 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
         showsVerticalScrollIndicator = false
         contentInsetAdjustmentBehavior = .never
 
-        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(doubleTapped(_:)))
+        doubleTap.addTarget(self, action: #selector(doubleTapped(_:)))
         doubleTap.numberOfTapsRequired = 2
         addGestureRecognizer(doubleTap)
 
@@ -127,6 +170,13 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
         hold.allowableMovement = 8
         hold.isEnabled = false
         addGestureRecognizer(hold)
+        strokePress.addTarget(self, action: #selector(stroked(_:)))
+        strokePress.minimumPressDuration = 0
+        strokePress.allowableMovement = .greatestFiniteMagnitude
+        strokePress.numberOfTouchesRequired = 1
+        strokePress.delegate = strokeDelegate
+        strokePress.isEnabled = false
+        addGestureRecognizer(strokePress)
         detailView.isHidden = true
         // Zoomed past 1:1, show hard-edged pixels (for reading exact values off the scopes).
         detailView.layer.magnificationFilter = .nearest
@@ -312,6 +362,10 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
     // MARK: UIScrollViewDelegate
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
+
+    func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) { cancelStroke() }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { cancelStroke() }
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
         centerContent()

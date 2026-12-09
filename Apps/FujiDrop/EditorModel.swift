@@ -182,7 +182,7 @@ final class EditorModel: ObservableObject {
 
     /// What draw mode draws on the phone (docs/MASKS-PLAN.md, The phone): the + and Add menus'
     /// Draw, and the strip's Draw.
-    static let drawnRegions: [MaskRegion] = [.linearGradient, .radialGradient]
+    static let drawnRegions: [MaskRegion] = [.linearGradient, .radialGradient, .brush]
 
     /// Drawing a mask's part over the picture (docs/MASKS-PLAN.md, The phone): the editor's
     /// panel, tool row and top bar hide, the mask shows, and the draw bar holds the part's
@@ -204,6 +204,8 @@ final class EditorModel: ObservableObject {
 
     /// The gradient being drawn, its handles over the picture.
     var drawnGradient: MaskGradient? { drawnSelection?.gradient }
+    /// Whether the part being drawn is a brush, painted over the picture.
+    var drawsBrush: Bool { drawnSelection?.brush != nil }
 
     /// Adds a mask or part of `region` (`add` returns its layer's and its own id): a drawn one
     /// starts draw mode from the edit as it was before (Cancel goes back to it).
@@ -229,6 +231,7 @@ final class EditorModel: ObservableObject {
     func doneDrawing() {
         guard drawing != nil else { return }
         Haptics.selection()
+        endStroke()
         drawing = nil
         selectionOpen = true
         showMask = true
@@ -238,10 +241,90 @@ final class EditorModel: ObservableObject {
     /// the strip as it was.
     func cancelDrawing() {
         guard let d = drawing else { return }
+        endStroke()
         drawing = nil
         settings = d.start
         if !settings.layers.contains(where: { $0.id == d.layer }) { selectedMask = nil }
         showMask = selectionOpen
+    }
+
+    // MARK: Brush
+
+    /// The brush's radius, a share of the picture's long edge, and how much of it fades out
+    /// (0…1); remembered on this iPhone.
+    @Published var brushSize = UserDefaults.standard.object(forKey: "brushSize") as? Double ?? MaskBrush.sizeDefault {
+        didSet { UserDefaults.standard.set(brushSize, forKey: "brushSize") }
+    }
+    @Published var brushFeather = UserDefaults.standard.object(forKey: "brushFeather") as? Double ?? MaskBrush.featherDefault {
+        didSet { UserDefaults.standard.set(brushFeather, forKey: "brushFeather") }
+    }
+    /// The brush takes away rather than paints (the draw bar's Erase).
+    @Published var brushErases = false
+
+    /// The stroke being painted: its canvas, the keeper, the part, the edit before it (put back
+    /// if it can't be kept) and its drag's id.
+    private var stroke: (canvas: BrushCanvas, key: String, layer: UUID, selection: UUID, before: EditSettings, control: UUID)?
+    /// The last stroke's canvas, painted on by the next on the same part (rather than decoding
+    /// its file again), while the edit still has what it made.
+    private var lastCanvas: (canvas: BrushCanvas, layer: UUID, selection: UUID, file: MaskFile?)?
+    /// The brushes' files being saved, in turn: an edit is written after them (`writeVariant`),
+    /// so the store never has an edit before its brush's pixels.
+    private var drawnSaving: Task<Void, Never>?
+
+    /// A finger down on the picture while a brush is drawn: a stroke starts at `point`
+    /// (normalized in the picture as shown, top-left origin).
+    func beginStroke(at point: CGPoint) {
+        guard stroke == nil, !readOnly, let d = drawing, let brush = drawnSelection?.brush, let source,
+              case .library(let key, _) = target else { return }
+        let kept = lastCanvas.flatMap { $0.layer == d.layer && $0.selection == d.selection && $0.file == brush.file ? $0.canvas : nil }
+        guard let canvas = kept ?? BrushCanvas(brush: brush, decodedSize: source.size) else {
+            say("This brush's strokes aren't on this iPhone yet.", .error)
+            return
+        }
+        canvas.begin(size: brushSize, feather: brushFeather, erase: brushErases)
+        let control = UUID()
+        stroke = (canvas, key, d.layer, d.selection, settings, control)
+        setDragging(control)
+        paintStroke(to: point)
+    }
+
+    func paintStroke(to point: CGPoint) {
+        // The shown picture is straightened, turned and cropped: back to the decode.
+        guard let stroke, let source,
+              stroke.canvas.paint(to: EditRenderer.decodedPoint(point, settings: settings, size: source.size, cropShown: true)) else { return }
+        settings[brush: stroke.layer, selection: stroke.selection] = stroke.canvas.painting()
+    }
+
+    /// The finger lifted: the stroke kept (its pixels in a file, saved to the library).
+    func endStroke() {
+        guard let stroke else { return }
+        self.stroke = nil
+        if let (brush, png) = stroke.canvas.finish() {
+            if let png, let file = brush.file { saveDrawn(file, png: png, of: stroke.key) }
+            settings[brush: stroke.layer, selection: stroke.selection] = brush
+            lastCanvas = (stroke.canvas, stroke.layer, stroke.selection, brush.file)
+        } else {
+            lastCanvas = nil
+            say("Couldn't keep the stroke.", .error)
+            settings = stroke.before
+        }
+        setDragging(nil)
+    }
+
+    /// A second finger came (to zoom or pan): the stroke taken back.
+    func cancelStroke() {
+        guard let stroke else { return }
+        self.stroke = nil
+        // Its pixels are painted on the canvas: the next stroke starts from the file.
+        lastCanvas = nil
+        settings = stroke.before
+        setDragging(nil)
+    }
+
+    private func saveDrawn(_ file: MaskFile, png: Data, of key: String) {
+        guard let library = AppLibrary.shared.library else { return }
+        let before = drawnSaving
+        drawnSaving = Task { await before?.value; await library.saveDrawn(file, png: png, of: key) }
     }
 
     /// The selected mask's part whose controls show: `selectedSelection` when the mask has it,
@@ -1397,7 +1480,11 @@ final class EditorModel: ObservableObject {
         guard unsaved else { return true }
         guard conflict == nil, case .library(let key, _) = target, let id = libraryVariant,
               let library = AppLibrary.shared.library else { return false }
+        // Mid-stroke: written when it ends (its pixels aren't a file yet).
+        guard stroke == nil else { return true }
         unsaved = false
+        // Its brushes' files first.
+        await drawnSaving?.value
         do {
             try await library.updateVariant(id, of: key, settings: settings, auto: .some(autoBaseline), flush: flush)
             return true

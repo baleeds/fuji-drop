@@ -305,7 +305,8 @@ private struct EditorCanvas: View {
                                   // after it (as the pager's `onFitted`).
                                   onImageFrame: model.drawing == nil ? nil : { [imageFrame] frame in
                                       DispatchQueue.main.async { imageFrame.rect = frame }
-                                  })
+                                  },
+                                  onStroke: model.drawsBrush ? { [imageFrame] in stroke($0, frame: imageFrame) } : nil)
                         .overlay(alignment: .topLeading) {
                             if model.drawing != nil { DrawnOverlay(model: model, frame: imageFrame) }
                         }
@@ -354,6 +355,16 @@ private struct EditorCanvas: View {
         .padding(8)
     }
 
+    /// A finger painting the brush: the stroke, and the brush shown where it is.
+    private func stroke(_ phase: StrokePhase, frame: ImageFrame) {
+        switch phase {
+        case .began(let p): frame.finger = p; model.beginStroke(at: p)
+        case .moved(let p): frame.finger = p; model.paintStroke(to: p)
+        case .ended: frame.finger = nil; model.endStroke()
+        case .cancelled: frame.finger = nil; model.cancelStroke()
+        }
+    }
+
     private func fit(_ image: CGSize, in space: CGSize) -> CGSize {
         guard image.width > 0, image.height > 0, space.width > 0, space.height > 0 else { return .zero }
         let s = min(space.width / image.width, space.height / image.height)
@@ -364,22 +375,44 @@ private struct EditorCanvas: View {
 /// Where the picture is on screen in draw mode (`ZoomableImage.onImageFrame`).
 private final class ImageFrame: ObservableObject {
     @Published var rect: CGRect = .zero
+    /// The finger painting the brush, normalized in the picture.
+    @Published var finger: CGPoint?
 }
 
-/// What's drawn over the picture in draw mode, following its zoom and pan: a gradient's handles.
-private struct DrawnOverlay: View {
+/// What's drawn over the picture in draw mode, following its zoom and pan: a gradient's handles,
+/// or the brush under the finger (in the middle while its Size or Feather slides).
+private struct DrawnOverlay: View, DrawnOverPicture {
     @ObservedObject var model: EditorModel
     @ObservedObject var frame: ImageFrame
 
+    var settings: EditSettings { model.settings }
+    var size: CGSize { model.source?.size ?? .zero }
+    var shown: CGSize { frame.rect.size }
+
     var body: some View {
-        let r = frame.rect
-        if let drawing = model.drawing, let gradient = model.drawnGradient, let source = model.source, r.width > 0 {
-            GradientHandles(gradient: gradient, settings: model.settings, size: source.size, shown: r.size,
-                            change: { model.settings[gradient: drawing.layer, selection: drawing.selection] = $0 },
-                            dragging: { model.setDragging($0) })
+        GeometryReader { geo in
+            let r = frame.rect
+            if let drawing = model.drawing, size.width > 0, r.width > 0 {
+                Group {
+                    if let gradient = model.drawnGradient {
+                        GradientHandles(gradient: gradient, settings: settings, size: size, shown: shown,
+                                        change: { model.settings[gradient: drawing.layer, selection: drawing.selection] = $0 },
+                                        dragging: { model.setDragging($0) })
+                    } else if model.drawsBrush, let at = brushCenter(r, in: geo.size) {
+                        BrushRing(center: at, radius: brushRadius(model.brushSize, at: at), feather: model.brushFeather)
+                    }
+                }
                 .frame(width: r.width, height: r.height)
                 .offset(x: r.minX, y: r.minY)
+            }
         }
+    }
+
+    /// Where the brush shows, in the picture `r` on screen: under the finger, or mid-screen
+    /// while its Size or Feather slides.
+    private func brushCenter(_ r: CGRect, in view: CGSize) -> CGPoint? {
+        if let f = frame.finger { return CGPoint(x: f.x * r.width, y: f.y * r.height) }
+        return model.dragging ? CGPoint(x: view.width / 2 - r.minX, y: view.height / 2 - r.minY) : nil
     }
 }
 
@@ -1374,12 +1407,28 @@ private struct DrawBar: View {
                     EyeButton(model: model)
                 }
                 .fadesWhileSliding()
-                if case .gradient(.radial(let ellipse)) = part.source {
+                switch part.source {
+                case .gradient(.radial(let ellipse)):
                     RadialFeatherSlider(model: model, ellipse: ellipse, layer: drawing.layer, selection: drawing.selection)
+                    Caption("Drag the middle to move it, the edge handles to size and turn it. Two fingers zoom.")
+                case .gradient(.linear):
+                    Caption("Drag the ends to set where it's full and where it's gone, the middle to move it. Two fingers zoom.")
+                case .brush:
+                    Picker("Brush", selection: $model.brushErases) {
+                        Text("Paint").tag(false)
+                        Text("Erase").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fadesWhileSliding()
+                    EditSlider("Size", value: $model.brushSize, range: MaskBrush.sizes, defaultValue: MaskBrush.sizeDefault,
+                               model: model) { String(format: "%.1f%%", $0 * 100) }
+                    EditSlider("Feather", value: $model.brushFeather, range: 0...1, defaultValue: MaskBrush.featherDefault,
+                               model: model, display: wholePercent)
+                    Caption("One finger paints; two zoom and pan.")
+                case .auto, .selected:
+                    EmptyView()
                 }
-                Caption(part.region == .radialGradient
-                        ? "Drag the middle to move it, the edge handles to size and turn it. Two fingers zoom."
-                        : "Drag the ends to set where it's full and where it's gone, the middle to move it. Two fingers zoom.")
                 HStack(spacing: 10) {
                     Button("Cancel", role: .cancel) { model.cancelDrawing() }
                         .buttonStyle(.bordered)
@@ -1613,7 +1662,7 @@ private struct SelectionStrip: View {
             }
             drawButton(selection)
         case .brush:
-            Caption("Painted on the Mac.")
+            drawButton(selection)
         case .auto, .selected:
             EditSlider("Choke", value: $model.settings[steps: item.id, selection: selection.id].choke, model: model)
             EditSlider("Feather", value: $model.settings[steps: item.id, selection: selection.id].feather,
@@ -1621,7 +1670,7 @@ private struct SelectionStrip: View {
         }
     }
 
-    /// Draw mode for a gradient: its handles over the picture.
+    /// Draw mode for a gradient (its handles over the picture) or a brush (painting).
     private func drawButton(_ selection: MaskSelection) -> some View {
         Button("Draw", systemImage: "hand.draw") { model.draw(selection, in: item) }
             .chipStyle(selected: false)

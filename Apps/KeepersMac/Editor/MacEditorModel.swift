@@ -1087,16 +1087,14 @@ final class MacEditorModel: ObservableObject {
 
     /// The brush's radius, a share of the picture's long edge, and how much of it fades out
     /// (0…1); remembered on this Mac.
-    @Published var brushSize = UserDefaults.standard.object(forKey: "brushSize") as? Double ?? MacEditorModel.brushSizeDefault {
+    @Published var brushSize = UserDefaults.standard.object(forKey: "brushSize") as? Double ?? MaskBrush.sizeDefault {
         didSet { UserDefaults.standard.set(brushSize, forKey: "brushSize") }
     }
-    @Published var brushFeather = UserDefaults.standard.object(forKey: "brushFeather") as? Double ?? MacEditorModel.brushFeatherDefault {
+    @Published var brushFeather = UserDefaults.standard.object(forKey: "brushFeather") as? Double ?? MaskBrush.featherDefault {
         didSet { UserDefaults.standard.set(brushFeather, forKey: "brushFeather") }
     }
     /// The brush takes away rather than paints (the panel's Erase; ⌥ while painting flips it).
     @Published var brushErases = false
-    static let brushSizes: ClosedRange<Double> = 0.003...0.25
-    static let brushSizeDefault = 0.04, brushFeatherDefault = 0.6
 
     /// [ and ] while a brush is ready to paint: its size a step smaller or larger (by a quarter,
     /// so small brushes step finely); with ⇧ ({ and }), its Feather by 0.1. False when no brush is.
@@ -1106,7 +1104,7 @@ final class MacEditorModel: ObservableObject {
             brushFeather = min(max(brushFeather + (larger ? 0.1 : -0.1), 0), 1)
         } else {
             let size = larger ? brushSize * 1.25 : brushSize / 1.25
-            brushSize = min(max(size, Self.brushSizes.lowerBound), Self.brushSizes.upperBound)
+            brushSize = min(max(size, MaskBrush.sizes.lowerBound), MaskBrush.sizes.upperBound)
         }
         return true
     }

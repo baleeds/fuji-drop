@@ -376,32 +376,11 @@ private struct BrushPainter: View, DrawnOverPicture {
     @State private var pointer: CGPoint?
     @State private var painting = false
 
-    /// The brush's radius on screen at `p`: its share of the decode's long edge, through the
-    /// crop's scale.
-    private func radius(at p: CGPoint) -> CGFloat {
-        let d = inDecode(p)
-        let a = onScreen(d), b = onScreen(CGPoint(x: d.x + model.brushSize * long / size.width, y: d.y))
-        return hypot(b.x - a.x, b.y - a.y)
-    }
-
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color.clear.contentShape(Rectangle())
             if let pointer {
-                let r = radius(at: pointer), inner = r * (1 - min(max(model.brushFeather, 0), 1))
-                Circle()
-                    .stroke(.white.opacity(0.9), lineWidth: 1.5)
-                    .shadow(color: .black.opacity(0.6), radius: 1.5)
-                    .frame(width: 2 * r, height: 2 * r)
-                    .position(pointer)
-                    .allowsHitTesting(false)
-                if inner > 2 {
-                    Circle()
-                        .stroke(.white.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                        .frame(width: 2 * inner, height: 2 * inner)
-                        .position(pointer)
-                        .allowsHitTesting(false)
-                }
+                BrushRing(center: pointer, radius: brushRadius(model.brushSize, at: pointer), feather: model.brushFeather)
             }
         }
         .frame(width: shown.width, height: shown.height)

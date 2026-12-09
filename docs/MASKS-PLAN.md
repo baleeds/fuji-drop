@@ -1098,6 +1098,12 @@ Steps, each tried on the owner's phone before the next:
    Feather (a radial gradient's Feather) under it, Add and Subtract (found masks). The ⋯ stays.
 2. **Draw mode with gradients.**
 3. **Brush** in draw mode (`BrushCanvas`, shared); its files kept with the photo as on the Mac.
+   Built (Dec 9, not yet tried on the phone): one finger paints from touch-down (a dab without
+   moving), a second finger zooming or panning takes the stroke back; the draw bar has Paint or
+   Erase, Size and Feather (the Mac's ranges and first values, `MaskBrush.sizes`), remembered on
+   the phone; the brush's ring under the finger, and mid-screen while Size or Feather slides. A
+   brush part's Draw in the strip; Brush in + and Add/Subtract's Draw. An edit is written after
+   its brush's file, never mid-stroke.
 4. **Select Object** in draw mode (`SmartSelector` is iOS 27 too); matting timed on the phone
    against the 30 s ceiling, the selection kept unmatted if it can't be.
 
