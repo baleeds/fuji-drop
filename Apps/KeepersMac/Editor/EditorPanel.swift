@@ -761,8 +761,10 @@ private struct MaskControls: View {
                 Button(item.main.inverted ? "Don't Invert" : "Invert") { model.invertMask(item) }
                 Button("Duplicate") { model.duplicateMask(item) }
             }
-            if !item.groups.isEmpty {
-                Button("Regenerate Mask") { model.regenerateMasks(item) }.disabled(!model.canRegenerateMasks)
+            // People's here (it has no parts); the others' on their found parts (`part`).
+            if item.isPeople {
+                Button("Regenerate Mask") { model.regenerateMasks(item.groups) }.disabled(!model.canRegenerateMasks)
+                    .help("Find the people again, for every variant of this photo")
             }
             Divider()
             Button("Delete") { model.deleteMask(item) }
@@ -919,6 +921,12 @@ private struct SelectionStrip: View {
                 }
                 Button(selection.inverted ? "Don't Invert" : "Invert") { model.invertSelection(selection, in: item) }
                 if !first { Button("Remove") { model.removeSelection(selection, from: item) } }
+                if let ref = selection.autoMask {
+                    Divider()
+                    Button("Regenerate \(selection.region.title)") { model.regenerateMasks([ref.group]) }
+                        .disabled(!model.canRegenerateMasks)
+                        .help("Find it again: every mask using it changes, in every variant of this photo")
+                }
             }
             if picked { controls(selection).padding(.leading, combined ? 22 : 0) }
         }

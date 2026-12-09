@@ -1365,11 +1365,13 @@ private struct MaskControls: View {
                 Button(item.main.inverted ? "Don't Invert" : "Invert", systemImage: "circle.lefthalf.filled") { model.invertMask(item) }
                 Button("Duplicate", systemImage: "plus.square.on.square") { model.duplicateMask(item) }
             }
-            if case .library = model.target {
-                if !item.groups.isEmpty {
-                    Button("Regenerate Mask", systemImage: "arrow.triangle.2.circlepath") { model.regenerateMasks(item) }
-                        .disabled(!model.canRegenerateMasks)
+            // People's here (it has no parts); the others' on their found parts (`SelectionStrip`).
+            if case .library = model.target, item.isPeople {
+                Button { model.regenerateMasks(item.groups) } label: {
+                    Label("Regenerate Mask", systemImage: "arrow.triangle.2.circlepath")
+                    Text("For every variant of this photo")
                 }
+                .disabled(!model.canRegenerateMasks)
             }
             Divider()
             Button("Delete", systemImage: "trash", role: .destructive) { model.deleteMask(item) }
@@ -1664,6 +1666,13 @@ private struct SelectionStrip<Actions: View>: View {
                         Button(mode.title, systemImage: mode.systemImage) { model.setSelectionMode(mode, of: selection, in: item) }
                             .disabled(selection.mode == mode)
                     }
+                }
+                if let ref = selection.autoMask, case .library = model.target, !model.readOnly {
+                    Button { model.regenerateMasks([ref.group]) } label: {
+                        Label("Regenerate \(selection.region.title)", systemImage: "arrow.triangle.2.circlepath")
+                        Text("Every mask using it changes, in every variant")
+                    }
+                    .disabled(!model.canRegenerateMasks)
                 }
             }
             .fadesWhileSliding()

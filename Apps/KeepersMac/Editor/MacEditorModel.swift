@@ -1720,8 +1720,9 @@ final class MacEditorModel: ObservableObject {
     private var preloadedFor: VariantRef?
 
     /// Regenerate Masks (docs/MASKS-PLAN.md M3, R6): the keeper's auto masks measured again and
-    /// saved for every variant; `item`'s only (People: the person, skin and faces), or all. Undo
-    /// goes back to the masks before.
+    /// saved for every variant; `groups` only (a part's, People's: the person, skin and faces), or
+    /// all. Every mask on those groups moves, in every variant (`MaskRegion.maskGroup`). Undo goes
+    /// back to the masks before.
     var canRegenerateMasks: Bool {
         guard photo != nil, !readOnly, source != nil, !regeneratingMasks else { return false }
         if case .finding = masks { return false }
@@ -1730,9 +1731,9 @@ final class MacEditorModel: ObservableObject {
 
     @Published private(set) var regeneratingMasks = false
 
-    func regenerateMasks(_ item: MaskItem? = nil) {
+    func regenerateMasks(_ groups: Set<String>? = nil) {
         guard canRegenerateMasks, let photo, let library = session.library, let source else { return }
-        let key = photo.key, groups = item.map(\.groups)
+        let key = photo.key
         regeneratingMasks = true
         let previous = masks, previousTask = masksTask
         masks = .finding

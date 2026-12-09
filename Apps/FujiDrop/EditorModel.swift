@@ -1104,7 +1104,8 @@ final class EditorModel: ObservableObject {
     }
 
     /// Regenerate Masks (docs/MASKS-PLAN.md M3, R6): the keeper's auto masks measured again and
-    /// saved for every variant; `item`'s only (People: the person, skin and faces), or all.
+    /// saved for every variant; `groups` only (a part's, People's: the person, skin and faces), or
+    /// all. Every mask on those groups moves, in every variant (`MaskRegion.maskGroup`).
     /// Undo Changes and Undo Auto go back to the masks before. Library photos only, not while
     /// masks are being found.
     var canRegenerateMasks: Bool {
@@ -1115,10 +1116,9 @@ final class EditorModel: ObservableObject {
 
     @Published private(set) var regeneratingMasks = false
 
-    func regenerateMasks(_ item: MaskItem? = nil) {
+    func regenerateMasks(_ groups: Set<String>? = nil) {
         guard canRegenerateMasks, case .library(let key, let variant) = target, let library = AppLibrary.shared.library,
               let source else { return }
-        let groups = item.map(\.groups)
         regeneratingMasks = true
         let previous = masks, previousTask = masksTask
         masks = .finding
