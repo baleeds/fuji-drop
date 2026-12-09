@@ -106,6 +106,7 @@ final class MacEditorModel: ObservableObject {
             if scopeRegion != nil, settings.differs(in: .geometry, from: oldValue) { scopeRegion = nil }
             if settings.maskVersions != loadedMaskVersions { reloadMasksForVersions() }
             if !DrawnMasks.shared.has(settings.drawnFiles) { loadDrawn() }
+            pickedChanged()
             pictureChanged()
             // Mid-drag only marked: the save is scheduled when it ends (`setDragging`).
             if dragging { unsaved = true } else { scheduleAutosave() }
@@ -195,6 +196,7 @@ final class MacEditorModel: ObservableObject {
             if tool == .stock { scheduleThumbnails() }
             if tool != .masks, showMask { showMask = false }
             if tool != .color { pickingNeutral = false }
+            pickedChanged()
         }
     }
     @Published var colorPage = ColorPage.basic {
@@ -269,13 +271,18 @@ final class MacEditorModel: ObservableObject {
     @Published private(set) var masks = MasksState.unknown
     /// The Masks tool's selected item (a layer's id; docs/MASKS-PLAN.md M3); nil: the first.
     @Published var selectedMask: UUID? {
-        didSet { if selectedMask != oldValue, overlay != nil { overlayChanged() } }
+        didSet {
+            if selectedMask != oldValue, overlay != nil { overlayChanged() }
+            if selectedMask != oldValue { pickedChanged() }
+        }
     }
     /// The item the Masks tool is adjusting: the selected one, else the first.
     var selectedItem: MaskItem? { settings.maskItem(selected: selectedMask) }
     /// The selection of the selected mask whose Edge sliders show (docs/MASKS-PLAN.md M5); nil
     /// or one it doesn't have: its first.
-    @Published var selectedSelection: UUID?
+    @Published var selectedSelection: UUID? {
+        didSet { if selectedSelection != oldValue { pickedChanged() } }
+    }
     @Published var showMask = false {
         didSet { if showMask != oldValue { overlayChanged() } }
     }
@@ -458,7 +465,7 @@ final class MacEditorModel: ObservableObject {
         selecting = false
         matting = false
         selectingObject = nil
-        selectRemoves = false
+        unmattable = []
     }
 
     /// Leaving the photo (another opened, or the editor closed), as the iPhone's editor closes:
@@ -589,6 +596,26 @@ final class MacEditorModel: ObservableObject {
         if undoStack.count > 200 { undoStack.removeFirst() }
         redoStack = []
         committed = current
+    }
+
+    /// A point to come back to (`rollBack`): the edit, and its undo and redo, as they are.
+    private struct Checkpoint {
+        let edit: Snapshot
+        let undo: [Snapshot]
+        let redo: [Snapshot]
+    }
+
+    /// The edit as it is now, an undo step first, to come back to.
+    private func checkpoint() -> Checkpoint {
+        commit()
+        return Checkpoint(edit: current, undo: undoStack, redo: redoStack)
+    }
+
+    /// The edit, and its undo and redo, as they were at `checkpoint`: the steps since gone.
+    private func rollBack(to checkpoint: Checkpoint) {
+        undoStack = checkpoint.undo
+        redoStack = checkpoint.redo
+        replaceEdit(checkpoint.edit, saves: true)
     }
 
     func undo() {
@@ -993,19 +1020,36 @@ final class MacEditorModel: ObservableObject {
     /// Adds a mask or selection of `region` (`add`): a brush's mask shown; an object's being
     /// selected from the edit as it was before (Cancel goes back to it).
     private func adding(_ region: MaskRegion, _ add: () -> Void) {
-        commit()
-        let (before, depth) = (current, undoStack.count)
+        let start = checkpoint()
         add()
         if region == .brush { showMask = true }
-        if region == .selected { beginSelecting(before: before, undoDepth: depth) }
+        if region == .selected { beginSelecting(from: start) }
     }
 
     /// The selection drawn on over the picture (docs/MASKS-PLAN.md M5 steps 2, 3): the picked
     /// selection of the selected mask, in the Masks tool; not while cropping, comparing or showing
     /// the original.
     private var drawnTarget: (layer: UUID, selection: MaskSelection)? {
-        guard tool == .masks, !cropping, !comparing, !showingOriginal, !readOnly, let item = selectedItem else { return nil }
+        guard !cropping, !comparing, !showingOriginal else { return nil }
+        return picked
+    }
+
+    /// The selection the Masks tool has picked: the selected mask's whose Edge sliders show.
+    private var picked: (layer: UUID, selection: MaskSelection)? {
+        guard tool == .masks, !readOnly, let item = selectedItem else { return nil }
         return (item.id, edgeSelection(of: item))
+    }
+
+    /// What the Masks tool has picked may have changed (another tool, mask or selection, or the
+    /// edit): an object being selected that isn't picked any more is done; a smart selection
+    /// picked, not being selected, that wasn't matted (left before it was) is matted.
+    private func pickedChanged() {
+        let picked = self.picked
+        if let s = selectingObject, picked?.layer != s.layer || picked?.selection.id != s.selection { finishSelecting() }
+        if selectingObject == nil, let p = picked, let selected = p.selection.selected, selected.needsMatting,
+           let file = selected.file, !unmattable.contains(file) {
+            matte(p.layer, p.selection.id)
+        }
     }
 
     /// The gradient whose handles show over the picture: `drawnTarget` when it's a gradient.
@@ -1125,13 +1169,11 @@ final class MacEditorModel: ObservableObject {
     }
 
     /// Selecting an object over the picture (docs/MASKS-PLAN.md M5 step 4): the smart selection
-    /// being made, the step before it began (Cancel goes back to it, the steps since gone), and
-    /// whether clicks and strokes leave out rather than add.
+    /// being made, and the edit as it was before it began (Cancel goes back to it).
     private struct Selecting {
         let layer: UUID
         let selection: UUID
-        let before: Snapshot
-        let undoDepth: Int
+        let start: Checkpoint
         let id = UUID()
     }
     @Published private var selectingObject: Selecting? {
@@ -1160,20 +1202,19 @@ final class MacEditorModel: ObservableObject {
     @Published private(set) var selectModelLoaded = false
     /// Smart select over this photo (a `SmartSelector`), made at its first click.
     private var selector: AnyObject?
+    /// Selections whose matting failed on this photo: not tried again each time it's picked.
+    private var unmattable: Set<MaskFile> = []
 
-    /// Starts selecting the smart selection `drawnTarget` is, from the edit as it was at `before`
-    /// (`undoDepth` steps back): before it was added, when it's new.
-    private func beginSelecting(before: Snapshot, undoDepth: Int) {
-        guard canSmartSelect, let t = drawnTarget, t.selection.selected != nil else { return }
+    /// Starts selecting the smart selection picked, from the edit as it was at `start`: before
+    /// it was added, when it's new.
+    private func beginSelecting(from start: Checkpoint) {
+        guard canSmartSelect, let p = picked, p.selection.selected != nil else { return }
         showMask = true
-        selectingObject = Selecting(layer: t.layer, selection: t.selection.id, before: before, undoDepth: undoDepth)
+        selectingObject = Selecting(layer: p.layer, selection: p.selection.id, start: start)
     }
 
-    /// The selected smart selection selected again over the picture.
-    func selectAgain() {
-        commit()
-        beginSelecting(before: current, undoDepth: undoStack.count)
-    }
+    /// The picked smart selection selected again over the picture.
+    func selectAgain() { beginSelecting(from: checkpoint()) }
 
     /// Done selecting: its edge refined now (`MaskSelected.matted`).
     func finishSelecting() {
@@ -1187,10 +1228,7 @@ final class MacEditorModel: ObservableObject {
     func cancelSelecting() {
         guard let s = selectingObject else { return }
         selectingObject = nil
-        commit()
-        undoStack = Array(undoStack.prefix(s.undoDepth))
-        redoStack = []
-        replaceEdit(s.before, saves: true)
+        rollBack(to: s.start)
         if selectedItem == nil { selectedMask = nil }
     }
 
@@ -1252,18 +1290,6 @@ final class MacEditorModel: ObservableObject {
         }
     }
 
-    /// Whether the smart selection shown, not being selected, wasn't matted (`matteIfNeeded`).
-    var selectedObjectNeedsMatting: Bool {
-        selectingObject == nil && drawnTarget?.selection.selected?.needsMatting == true
-    }
-
-    /// A smart selection shown, not being selected, that wasn't matted (left before it was):
-    /// matted now.
-    func matteIfNeeded() {
-        guard selectedObjectNeedsMatting, let t = drawnTarget else { return }
-        matte(t.layer, t.selection.id)
-    }
-
     /// The selection's matte, made off the main thread and put in the edit as part of the step
     /// that made the selection (not one of its own), unless it's changed meanwhile.
     private func matte(_ layer: UUID, _ selection: UUID) {
@@ -1290,8 +1316,9 @@ final class MacEditorModel: ObservableObject {
                 s[selected: layer, selection: selection] = selected
                 replaceEdit(Snapshot(settings: s, auto: autoBaseline), saves: true)
             case .success(nil):
-                break
+                unmattable.insert(file)
             case .failure(let error):
+                unmattable.insert(file)
                 Self.log.error("Matting the selection failed: \(error.localizedDescription, privacy: .public)")
                 say("Couldn't refine the selection's edge: \(error.localizedDescription)", error: true)
             }

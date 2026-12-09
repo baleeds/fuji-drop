@@ -984,6 +984,25 @@ should work too.
   (`build/smart-select/probe/`). A tap at (0.33, 0.33) selecting 0.09 % kept it all. Selections
   as large as DSCF0003's person keep the Subject's band (the photo test unchanged).
 
+### M5 step 4: the band for every matte, selecting in the editor (Dec 9)
+
+- **Band (owner: yes, with limits):** `SubjectMatting.matte` sizes its band to the mask for every
+  caller, the auto Subject's (and so People's) included: the full band (3 % / 1.5 %) as the most;
+  for a mask under about 6 % of the picture, 15 % of the side of a square of its area
+  (`bandOfSize`), never under 0.4 % of the long edge inside (`leastInside`); outside half the
+  inside, as before. `MaskSelected.band` is gone. Subject mattes already baked are kept (masks
+  persist); new and regenerated ones get it. The bake version stays 4.
+- **On DSCF3466,** seven people selected and matted kept 89–109 % of their selection (0.21–2.47 %
+  of the picture); the sign still 0.49 % of 0.50 %. The fallback to the selection
+  (`keptAtLeast`) stays with smart selections only.
+- **Mac:** selecting ends in the model, not with the overlay. When the Masks tool's picked
+  selection changes (another tool, mask or selection, or the edit), an object being selected that
+  isn't picked any more is done (matted), and a smart selection picked unmatted is matted, once:
+  one whose matting failed isn't tried again on that photo. Comparing, Before or cropping hide the
+  overlay without ending it. Cancel goes back to an undo checkpoint taken when selecting began
+  (the edit, its undo and redo as they were), not a count of steps.
+- The kit's 623 tests pass. Both apps build.
+
 ### Smart select spike (Dec 8)
 
 `SmartSelectProbeTests` on DSCF0003, 0267, 0575, 0659, 0765, 1737, 2063 and 2828; contact sheet

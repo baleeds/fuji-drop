@@ -94,4 +94,21 @@ final class SubjectMattingTests: XCTestCase {
             }
         }
     }
+
+    /// The band: the full one for a large mask (a person, 44 % of a 3:2 picture); for a small one
+    /// (a sign, 0.5 %) narrowed to a share of its size, so it doesn't reach the middle; never
+    /// under its least; the same for a portrait picture.
+    func testBandFitsTheMask() {
+        let large = SubjectMatting.band(covering: 0.44, aspect: 1.5)
+        XCTAssertEqual(large.inside, SubjectMatting.inside)
+        XCTAssertEqual(large.outside, SubjectMatting.outside)
+        let sign = SubjectMatting.band(covering: 0.005, aspect: 1.5)
+        XCTAssertLessThan(sign.inside, 0.01)
+        XCTAssertEqual(sign.outside, sign.inside / 2, accuracy: 1e-12)
+        // Its side about 5.8 % of the long edge: the band well short of half of it.
+        XCTAssertLessThan(sign.inside, 0.5 * (0.005 / 1.5).squareRoot() / 2)
+        XCTAssertEqual(SubjectMatting.band(covering: 0.005, aspect: 1 / 1.5).inside, sign.inside, accuracy: 1e-12)
+        XCTAssertEqual(SubjectMatting.band(covering: 1e-6, aspect: 1.5).inside, SubjectMatting.leastInside, "its least")
+        XCTAssertEqual(SubjectMatting.band(covering: 0, aspect: 1.5).inside, SubjectMatting.leastInside)
+    }
 }

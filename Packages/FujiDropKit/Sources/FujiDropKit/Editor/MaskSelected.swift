@@ -171,9 +171,9 @@ public struct MaskSelected: Codable, Hashable, Sendable {
 
     /// The selection `file` (its pixels in `drawn`; nil when they aren't) matted over `source`'s
     /// reference decode at the matting size (`ReferenceDecode.mattingDecode`) by learned matting
-    /// (`SubjectMatting`), as the Subject is: its edge, hair and all, set by the picture. Its
-    /// unsure band is sized to what's selected (`band`), so a small thing keeps a sure middle;
-    /// should the matte still lose most of it (`kept`), the selection as it is. At the matting
+    /// (`SubjectMatting`, its band sized to what's selected), as the Subject is: its edge, hair
+    /// and all, set by the picture. Should the matte still lose most of it (`keptAtLeast`), the
+    /// selection as it is. At the matting
     /// size, its origin 0. Slow (a decode and the model): not on the main thread.
     public static func matted(_ file: MaskFile, source: EditRenderer.Source, drawn: DrawnMasks = .shared) throws -> MaskPlane? {
         guard let plane = drawn.plane(file) else { return nil }
@@ -186,9 +186,7 @@ public struct MaskSelected: Codable, Hashable, Sendable {
                 let toOrigin = CGAffineTransform(translationX: -e.minX, y: -e.minY)
                 guard let laid = MaskPlane.eightBit(EditRenderer.enlarged(plane.image, guide: guide).applyingFilter("CIColorClamp")
                     .cropped(to: e).transformed(by: toOrigin)) else { return nil }
-                let (inside, outside) = band(selected: plane.share, aspect: e.width / max(e.height, 1))
-                let matte = try SubjectMatting().matte(laid.image.transformed(by: toOrigin.inverted()), over: guide,
-                                                       inside: inside, outside: outside)
+                let matte = try SubjectMatting().matte(laid.image.transformed(by: toOrigin.inverted()), over: guide)
                 guard let matted = MaskPlane.eightBit(matte.transformed(by: toOrigin)) else { return nil }
                 guard laid.share == 0 || matted.share / laid.share >= keptAtLeast else {
                     log.notice("Matting kept \(Int(100 * matted.share / laid.share))% of the selection: the selection kept as it is")
@@ -199,20 +197,6 @@ public struct MaskSelected: Codable, Hashable, Sendable {
         }
     }
 
-    /// The matting band (shares of the long edge, inside the selection's edge and outside it) for
-    /// a selection covering `selected` of a picture `aspect` wide to high: the Subject's
-    /// (`SubjectMatting.inside`, `.outside`), narrowed for a small one to `bandOfSize` of the side
-    /// of a square of its area, so the band never reaches its middle. On DSCF3466 a sign 0.5 % of
-    /// the picture lost all but 0.02 % to the Subject's band.
-    static func band(selected: Double, aspect: Double) -> (inside: Double, outside: Double) {
-        // The square's side as a share of the long edge.
-        let side = (selected * min(aspect, 1 / aspect)).squareRoot()
-        let inside = min(SubjectMatting.inside, bandOfSize * side)
-        return (inside, inside * SubjectMatting.outside / SubjectMatting.inside)
-    }
-
-    /// The band's share of a small selection's size (`band`).
-    static let bandOfSize = 0.15
     /// How much of the selection the matte must keep to be used (else the selection is).
     static let keptAtLeast = 0.5
 

@@ -266,13 +266,7 @@ public enum RenderTimings {
     }
 
     /// The picture's mean, 0…1, of red, green and blue (a one-channel map's value).
-    static func mean(_ image: CIImage) -> Double {
-        var px = [Float](repeating: 0, count: 4)
-        let average = image.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: image.extent)])
-        EditRenderer.context.render(average, toBitmap: &px, rowBytes: 16, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
-                                    format: .RGBAf, colorSpace: nil)
-        return Double(px[0] + px[1] + px[2]) / 3
-    }
+    static func mean(_ image: CIImage) -> Double { EditRenderer.mean(image) }
 
     /// The hardware model ("iPhone17,3", "Mac16,1").
     static var machine: String {

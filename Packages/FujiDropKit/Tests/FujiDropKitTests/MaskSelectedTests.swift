@@ -114,20 +114,6 @@ final class MaskSelectedTests: XCTestCase {
         XCTAssertTrue(try JSONDecoder().decode(MaskSelected.self, from: Data("{}".utf8)).isEmpty)
     }
 
-    /// The matting band: the Subject's for a large selection; for a small one (a sign, 0.5 % of a
-    /// 3:2 picture) narrowed to a share of its size, so it doesn't reach the middle.
-    func testMattingBandFitsTheSelection() {
-        let large = MaskSelected.band(selected: 0.44, aspect: 1.5)
-        XCTAssertEqual(large.inside, SubjectMatting.inside)
-        XCTAssertEqual(large.outside, SubjectMatting.outside)
-        let sign = MaskSelected.band(selected: 0.005, aspect: 1.5)
-        XCTAssertLessThan(sign.inside, 0.01)
-        XCTAssertEqual(sign.outside, sign.inside / 2, accuracy: 1e-12)
-        // Its side about 5.8 % of the long edge: the band well short of half of it.
-        XCTAssertLessThan(sign.inside, 0.5 * (0.005 / 1.5).squareRoot() / 2)
-        XCTAssertEqual(MaskSelected.band(selected: 0.005, aspect: 1 / 1.5).inside, sign.inside, accuracy: 1e-12, "portrait the same")
-    }
-
     /// The matte renders once there, else the selection; at the top left of the decode (Core
     /// Image's y is up); Choke grows it; held on its pixels and steps.
     func testRendersTheMatteTheRightWayUpWithSteps() throws {

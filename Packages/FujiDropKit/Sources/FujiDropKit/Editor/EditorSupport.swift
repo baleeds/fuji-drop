@@ -119,6 +119,16 @@ extension EditRenderer {
             ]).cropped(to: e).settingAlphaOne(in: e)
     }
 
+    /// `image`'s mean over its extent, its red, green and blue averaged (a mask's: the share
+    /// of it covered, 0…1).
+    static func mean(_ image: CIImage) -> Double {
+        var px = [Float](repeating: 0, count: 4)
+        let average = image.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: image.extent)])
+        context.render(average, toBitmap: &px, rowBytes: 16, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+                       format: .RGBAf, colorSpace: nil)
+        return Double(px[0] + px[1] + px[2]) / 3
+    }
+
     /// `image` rendered over `bounds` as interleaved RGBA floats (row 0 at the top).
     static func rgbaFloats(_ image: CIImage, bounds: CGRect, colorSpace: CGColorSpace?) -> [Float] {
         let w = Int(bounds.width), h = Int(bounds.height)

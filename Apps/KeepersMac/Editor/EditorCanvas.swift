@@ -91,9 +91,6 @@ struct EditorCanvas: View {
             if let target = model.selectTarget, let source = model.source {
                 SmartSelectStrokes(model: model, selected: target.selected, settings: model.settings, size: source.size, shown: shown)
                     .frame(width: shown.width, height: shown.height)
-            } else if model.selectedObjectNeedsMatting {
-                // Left before its edge was refined: refined now.
-                Color.clear.allowsHitTesting(false).onAppear { model.matteIfNeeded() }
             }
             if !model.cropping, let area = areaDrag ?? model.scopeRegion {
                 ScopeAreaOutline()
@@ -668,7 +665,6 @@ private struct SmartSelectStrokes: View, DrawnOverPicture {
                 model.selectStroke(MaskSelected.Stroke(points.map(inDecode), width: decodeWidth(at: points[0])), removing: removing)
             })
         .onModifierKeysChanged { _, keys in option = keys.contains(.option) }
-        .onDisappear { model.finishSelecting() }
         .pointerStyle(.rectSelection)
     }
 
