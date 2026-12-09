@@ -1352,13 +1352,14 @@ private struct MaskControls: View {
     /// A mask's chip: its icon and title, a dot when it has adjustments; selected, a ⋯ (its
     /// actions open from it).
     private func chip(_ item: MaskItem, menu: Bool) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 7) {
             Label(item.title, systemImage: item.systemImage)
-                .editedDot(model.settings.isAdjusted(item))
             if menu {
-                Image(systemName: "ellipsis").font(.caption2.weight(.bold))
+                Image(systemName: "ellipsis").font(.footnote.weight(.bold))
             }
         }
+        // The dot at the chip's end, past the ⋯ when there is one.
+        .editedDot(model.settings.isAdjusted(item))
         .accessibilityHint(menu ? "Shows the mask's actions" : "")
     }
 
