@@ -106,9 +106,12 @@ struct TuningView: View {
         let saved = saved
         let stock = allStocks ? nil : StockLibrary.standardID
         let folder = URL.documentsDirectory.appendingPathComponent(allStocks ? "EditBackup" : "AutoExport", isDirectory: true)
-        try? FileManager.default.removeItem(at: folder)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         Task {
+            // Emptied off the main thread: a backup folder can hold hundreds of RAWs.
+            await Task.detached {
+                try? FileManager.default.removeItem(at: folder)
+                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            }.value
             let report: @Sendable (String) -> (Int, Int) -> Void = { source in
                 { done, total in Task { @MainActor in exportStatus = "\(source): exporting \(done) of \(total)…" } }
             }
