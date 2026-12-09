@@ -449,6 +449,9 @@ final class MacEditorModel: ObservableObject {
         scopes.clear()
         undoStack = []
         redoStack = []
+        // A drag the last photo's overlay didn't see end (it went with the photo).
+        stroke = nil
+        activeControl = nil
         lastCanvas = nil
         brushFilesAsked = []
     }
@@ -583,6 +586,7 @@ final class MacEditorModel: ObservableObject {
     }
 
     func undo() {
+        endStroke()
         commit()
         guard let previous = undoStack.popLast() else { return }
         redoStack.append(current)
@@ -590,6 +594,7 @@ final class MacEditorModel: ObservableObject {
     }
 
     func redo() {
+        endStroke()
         guard let next = redoStack.popLast() else { return }
         undoStack.append(current)
         replaceEdit(next, saves: true)
@@ -609,6 +614,8 @@ final class MacEditorModel: ObservableObject {
 
     private func saveHistory() {
         guard let photo else { return }
+        // A stroke under way ends first: the history never holds one half painted.
+        endStroke()
         commit()
         histories[photo] = (undoStack, redoStack)
     }
@@ -1013,7 +1020,10 @@ final class MacEditorModel: ObservableObject {
     static let brushSizeDefault = 0.04, brushFeatherDefault = 0.6
 
     /// The stroke being painted: its canvas and where it goes.
-    private var stroke: (canvas: BrushCanvas, layer: UUID, selection: UUID, control: UUID)?
+    private var stroke: (canvas: BrushCanvas, key: String, layer: UUID, selection: UUID, control: UUID)?
+    /// Brush files being queued to the store (`KeepersLibrary.saveDrawn`), in order: a write of
+    /// the edit waits for them, so the store never has an edit before its brush's file.
+    private var drawnSaving: Task<Void, Never>?
     /// The last stroke's canvas and the file it ended on: the next stroke on that file paints on
     /// from it rather than decoding the file again.
     private var lastCanvas: (canvas: BrushCanvas, layer: UUID, selection: UUID, file: MaskFile?)?
@@ -1038,7 +1048,7 @@ final class MacEditorModel: ObservableObject {
     /// the brush paints, and paints when it erases. The picture shows it as it's painted; it's
     /// one undo step, saved as the brush's new file when it ends (`endStroke`).
     func beginStroke(at point: CGPoint, flip: Bool) {
-        guard stroke == nil, let target = brushTarget, let source else { return }
+        guard stroke == nil, let target = brushTarget, let source, let key = photo?.key else { return }
         let kept = lastCanvas.flatMap { last in
             last.layer == target.layer && last.selection == target.selection && last.file == target.brush.file ? last.canvas : nil
         }
@@ -1048,7 +1058,7 @@ final class MacEditorModel: ObservableObject {
         }
         canvas.begin(size: brushSize, feather: brushFeather, erase: brushErases != flip)
         let control = UUID()
-        stroke = (canvas, target.layer, target.selection, control)
+        stroke = (canvas, key, target.layer, target.selection, control)
         setDragging(control)
         paintStroke(to: point)
     }
@@ -1059,14 +1069,19 @@ final class MacEditorModel: ObservableObject {
         settings[brush: stroke.layer, selection: stroke.selection] = stroke.canvas.painting()
     }
 
-    /// The stroke ends: its pixels become the brush's new file, kept with the photo and sent to
-    /// the store ahead of the edit that refers to it.
+    /// The stroke ends (the pointer's up, or the brush is going away: another tool, undo, the
+    /// photo left): its pixels become the brush's new file, kept with the photo it was painted
+    /// on and sent to the store ahead of the edit that refers to it (`drawnSaving`).
     func endStroke() {
         guard let stroke else { return }
         self.stroke = nil
         if let (brush, png) = stroke.canvas.finish() {
-            if let png, let file = brush.file, let key = photo?.key, let library = session.library {
-                Task { await library.saveDrawn(file, png: png, of: key) }
+            if let png, let file = brush.file, let library = session.library {
+                let before = drawnSaving
+                drawnSaving = Task {
+                    await before?.value
+                    await library.saveDrawn(file, png: png, of: stroke.key)
+                }
             }
             settings[brush: stroke.layer, selection: stroke.selection] = brush
             lastCanvas = (stroke.canvas, stroke.layer, stroke.selection, brush.file)
@@ -1512,6 +1527,8 @@ final class MacEditorModel: ObservableObject {
     /// Writes an edit to its variant (autosave, and leaving the photo). False if it couldn't.
     /// `flush` false: written here and sent to the store later (`flushOutbox`).
     private func write(_ edit: Snapshot, to photo: VariantRef, in library: KeepersLibrary, flush: Bool = true) async -> Bool {
+        // Its brushes' files first.
+        await drawnSaving?.value
         do {
             try await library.updateVariant(photo.id, of: photo.key, settings: edit.settings, auto: .some(edit.auto), flush: flush)
             return true

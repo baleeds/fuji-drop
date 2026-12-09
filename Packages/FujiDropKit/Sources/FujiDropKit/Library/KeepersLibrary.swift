@@ -792,16 +792,35 @@ public actor KeepersLibrary {
 
     /// Puts the pixels of the brushes `settings` names (`brushFiles`) in `DrawnMasks`, for
     /// renders to read: this device's copies, else the store's. Those not to be had stay out
-    /// (`hasDrawn`).
+    /// (`hasDrawn`); one the store hadn't isn't asked of it again for a while
+    /// (`drawnRetryInterval`), so the previews that wait for it don't ask at every pass.
     public func loadDrawn(_ settings: EditSettings, of key: String) async {
         guard let item = entries[key]?.item else { return }
         for file in settings.brushFiles where !DrawnMasks.shared.has(file) {
-            if let png = await measurementFile(file.fileName, of: item, fetching: true) { DrawnMasks.shared.add(file, png: png) }
+            let fetching = drawnMissing[file.hash].map { now().timeIntervalSince($0) > Self.drawnRetryInterval } ?? true
+            if let png = await measurementFile(file.fileName, of: item, fetching: fetching) {
+                DrawnMasks.shared.add(file, png: png)
+                drawnMissing[file.hash] = nil
+            } else if fetching {
+                drawnMissing[file.hash] = now()
+            }
         }
     }
 
+    /// Brush files the store hadn't (`loadDrawn`), and when it was asked.
+    private var drawnMissing: [String: Date] = [:]
+    static let drawnRetryInterval: TimeInterval = 10 * 60
+
     /// Whether the pixels of every brush `variant` uses are here (`loadDrawn`).
-    nonisolated func hasDrawn(_ variant: Variant) -> Bool { DrawnMasks.shared.has(variant.settings.brushFiles) }
+    public nonisolated func hasDrawn(_ variant: Variant) -> Bool { DrawnMasks.shared.has(variant.settings.brushFiles) }
+
+    /// An export's brushes' pixels aren't to be had (not on this device, nor in the store yet).
+    public struct BrushesMissing: LocalizedError {
+        public init() {}
+        public var errorDescription: String? {
+            "A brush painted on another device hasn't reached this one yet. Try again when it's online."
+        }
+    }
 
     /// The keeper's measurements record, without its masks.
     public func savedMeasurements(of key: String, fetching: Bool = true) async -> PhotoMeasurements? {

@@ -193,6 +193,39 @@ final class MaskBrushTests: XCTestCase {
         XCTAssertEqual(value(try XCTUnwrap(resolver.mask(l)), 0.5, 0.5), 1, "empty, then added")
     }
 
+    /// A stroke being painted: a render that asks for an earlier state after it's gone gets the
+    /// latest, never nothing; a mask combining it isn't held (new every move); a mask combining a
+    /// brush with nothing painted is (the same empty image each render).
+    func testPaintingRendersAndHolds() throws {
+        let c = try canvas()
+        c.begin(size: 0.05, feather: 0, erase: false)
+        c.paint(to: CGPoint(x: 0.2, y: 0.5))
+        let first = c.painting()
+        for x in stride(from: 0.25, through: 0.6, by: 0.05) {
+            c.paint(to: CGPoint(x: x, y: 0.5))
+            _ = c.painting()
+        }
+        let firstFile = try XCTUnwrap(first.file)
+        XCTAssertTrue(DrawnMasks.shared.has(firstFile))
+        let resolver = EditRenderer.MaskResolver(masks: .unmeasured, guide: guide)
+        let late = try XCTUnwrap(resolver.mask(Mask(MaskSelection(source: .brush(first)))))
+        XCTAssertEqual(value(late, 0.55, 0.5), 1, accuracy: 0.02, "the latest stroke")
+
+        let held = HeldMaps(rect: guide.extent)
+        func made(_ l: Mask) throws -> Int {
+            let before = held.made
+            _ = try XCTUnwrap(EditRenderer.$heldMaps.withValue(held) { EditRenderer.MaskResolver(masks: .unmeasured, guide: guide).mask(l) })
+            return held.made - before
+        }
+        var live = Mask(.brush)
+        live.addSelection(MaskSelection(source: .brush(c.painting())), mode: .add)
+        XCTAssertEqual(try made(live), 0, "painting: not held")
+        var empty = Mask(.brush)
+        empty.addSelection(MaskSelection(source: .brush(try XCTUnwrap(c.finish()).brush)), mode: .add)
+        _ = try made(empty)
+        XCTAssertEqual(try made(empty), 0, "held from the render before")
+    }
+
     /// A mask of brushes needs nothing measured, and renders without the photo's masks.
     func testNeedsNothingMeasured() throws {
         let c = try canvas()

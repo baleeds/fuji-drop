@@ -52,7 +52,8 @@ public final class DrawnMasks: @unchecked Sendable {
     /// Whether it has `file`'s pixels (a stroke being painted's too).
     public func has(_ file: MaskFile) -> Bool {
         lock.withLock {
-            file.isEmpty || pngs[file.hash] != nil || images.contains { $0.hash == file.hash } || live.contains { $0.hash == file.hash }
+            // A stroke being painted's always: `image` gives the latest.
+            file.isEmpty || Self.isLive(file) || pngs[file.hash] != nil || images.contains { $0.hash == file.hash }
         }
     }
 
@@ -78,6 +79,8 @@ public final class DrawnMasks: @unchecked Sendable {
     func image(_ file: MaskFile) -> CIImage? {
         lock.withLock {
             if let kept = live.first(where: { $0.hash == file.hash }) { return kept.image }
+            // A stroke whose earlier state a slow render asks for after it's gone: the latest.
+            if Self.isLive(file) { return live.last?.image }
             if let i = images.firstIndex(where: { $0.hash == file.hash }) {
                 let kept = images.remove(at: i)
                 images.append(kept)

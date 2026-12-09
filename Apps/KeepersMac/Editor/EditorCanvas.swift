@@ -404,6 +404,8 @@ private struct GradientHandles: View, DrawnOverPicture {
         }
         .frame(width: shown.width, height: shown.height, alignment: .topLeading)
         .coordinateSpace(.named("gradient"))
+        // Taken away mid-drag (another tool, Before, the selection undone): the drag never ends.
+        .onDisappear { if model.activeControl == control { model.setDragging(nil) } }
     }
 
     // MARK: Linear
@@ -594,6 +596,8 @@ private struct BrushPainter: View, DrawnOverPicture {
                 painting = false
                 model.endStroke()
             })
+        // Taken away mid-stroke (another tool, Before, the selection undone): the drag never ends.
+        .onDisappear { if painting { model.endStroke() } }
         .pointerStyle(.rectSelection)
         .help(model.brushErases ? "Drag to erase; ⌥ to paint" : "Drag to paint; ⌥ to erase")
     }

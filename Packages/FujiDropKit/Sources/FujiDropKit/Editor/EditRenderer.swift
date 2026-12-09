@@ -637,7 +637,10 @@ extension EditRenderer {
                     combined($0, inverted($1.1, $1.0.inverted), $1.0.mode)
                 }
             }
-            guard found.count > 1, !layer.selections.contains(where: { $0.gradient != nil }) else { return combination() }
+            // Not held with a gradient (drawn inline) or a stroke being painted (new every move).
+            guard found.count > 1, !layer.selections.contains(where: { s in
+                s.gradient != nil || s.brush?.file.map(DrawnMasks.isLive) == true
+            }) else { return combination() }
             // Held on the selections as their own maps are held (not inverted: that makes a new
             // image every time), their inversions and modes in the tag.
             let tag = found.map { "\($0.0.mode.rawValue)\($0.0.inverted ? "~" : "")" }.joined(separator: " ")
@@ -646,6 +649,19 @@ extension EditRenderer {
 
         /// An empty mask, the same image every render (so a combination with it is held).
         static let nothing = CIImage(color: .black)
+
+        /// `nothing` over `extent`: the same image for the same extent every render (a brush with
+        /// nothing painted yet, so a combination with it is held).
+        static func nothing(in extent: CGRect) -> CIImage {
+            emptyLock.withLock {
+                if let kept = empties.first(where: { $0.extent == extent }) { return kept }
+                let image = nothing.cropped(to: extent)
+                empties = Array(([image] + empties).prefix(4))
+                return image
+            }
+        }
+        private nonisolated(unsafe) static var empties: [CIImage] = []
+        private static let emptyLock = NSLock()
 
         /// One selection's mask (held under `key`) before it's inverted, which the selection does
         /// when `inverted`. An auto mask's with its steps done: the Background (the Subject
@@ -658,7 +674,7 @@ extension EditRenderer {
             case .gradient(let gradient):
                 return gradient.image(in: guide.extent)
             case .brush(let brush):
-                guard let file = brush.file else { return Self.nothing.cropped(to: guide.extent) }
+                guard let file = brush.file else { return Self.nothing(in: guide.extent) }
                 guard let pixels = DrawnMasks.shared.image(file) else { return nil }
                 // Lanczos can ring past 0…1.
                 func laid() -> CIImage { EditRenderer.enlarged(pixels, guide: guide).applyingFilter("CIColorClamp") }
