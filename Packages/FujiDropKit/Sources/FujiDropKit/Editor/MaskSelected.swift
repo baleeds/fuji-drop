@@ -190,6 +190,25 @@ public struct MaskSelected: Codable, Hashable, Sendable {
     }
 }
 
+extension EditSettings {
+    /// These settings with the edges refined in `later` of their own smart selections (the same
+    /// selection, the same pixels) not refined here: going back to an edit from before a matte
+    /// landed (Cancel) keeps the matte rather than making it again.
+    public func keepingMattes(of later: EditSettings) -> EditSettings {
+        var out = self
+        for layer in layers {
+            for part in layer.selections {
+                guard var object = part.selected, object.matted == nil, let file = object.file,
+                      let done = later[selected: layer.id, selection: part.id], done.file == file, let matted = done.matted
+                else { continue }
+                object.matted = matted
+                out[selected: layer.id, selection: part.id] = object
+            }
+        }
+        return out
+    }
+}
+
 extension DrawnMasks {
     /// `plane` (8-bit, origin 0) as a file, kept here: the file and its PNG to save (nil when it's
     /// empty: no file). Nil if it won't encode.

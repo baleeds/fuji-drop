@@ -138,13 +138,19 @@ final class EditorModel: ObservableObject {
     @Published private(set) var masks = MasksState.unknown
     /// The Masks tool's selected item (a layer's id; docs/MASKS-PLAN.md M3); nil: the first.
     @Published var selectedMask: UUID? {
-        didSet { if selectedMask != oldValue, overlay != nil { overlayChanged() } }
+        didSet {
+            guard selectedMask != oldValue else { return }
+            if overlay != nil { overlayChanged() }
+            matteIfPicked()
+        }
     }
     /// The item the Masks tool is adjusting: the selected one, else the first.
     var selectedItem: MaskItem? { settings.maskItem(selected: selectedMask) }
     /// The selected mask's part whose controls show in the open Selection strip (docs/MASKS-PLAN.md
     /// M5); nil or one it doesn't have: its first.
-    @Published var selectedSelection: UUID?
+    @Published var selectedSelection: UUID? {
+        didSet { if selectedSelection != oldValue { matteIfPicked() } }
+    }
     /// Tints what the selected mask will change (`MaskOverlay`), dimming the rest: the Selection
     /// strip's eye.
     @Published var showMask = false {
@@ -159,6 +165,7 @@ final class EditorModel: ObservableObject {
         didSet {
             guard selectionOpen != oldValue else { return }
             showMask = selectionOpen
+            matteIfPicked()
         }
     }
     /// A mask chip tapped: selects it.
@@ -266,7 +273,8 @@ final class EditorModel: ObservableObject {
         strokes.forget()
         drawing = nil
         selector = nil
-        settings = d.start
+        // An edge refined meanwhile (an object's Done before) is kept.
+        settings = d.start.keepingMattes(of: settings)
         if !settings.layers.contains(where: { $0.id == d.layer }) { selectedMask = nil }
         showMask = selectionOpen
     }
@@ -378,6 +386,9 @@ final class EditorModel: ObservableObject {
     private var selector: AnyObject?
     /// Objects to matte once the one being matted is, in turn.
     private var matteWaiting: [(layer: UUID, selection: UUID)] = []
+    /// Objects whose edge couldn't be refined on this photo: not tried again each time they're
+    /// picked.
+    private var unmattable: Set<MaskFile> = []
     /// How long refining an object's edge may take on the iPhone (docs/MASKS-PLAN.md: about 30 s):
     /// one taking longer is said so in the log.
     static let mattingCeiling: TimeInterval = 30
@@ -492,6 +503,15 @@ final class EditorModel: ObservableObject {
         }
     }
 
+    /// The open strip's picked part, when it's an object whose edge wasn't refined (the editor
+    /// left, or the app put away, before it was): refined now, as on the Mac.
+    private func matteIfPicked() {
+        guard drawing == nil, tool == .masks, !readOnly, selectionOpen, let item = selectedItem else { return }
+        let part = edgeSelection(of: item)
+        guard let object = part.selected, object.needsMatting, let file = object.file, !unmattable.contains(file) else { return }
+        matte(item.id, part.id)
+    }
+
     /// The object's edge refined (`MaskSelected.matted`, the Subject's model) off the main
     /// thread, and put in the edit unless the object's changed meanwhile. One that can't be is
     /// kept as Vision selected it. Timed in the render log against `mattingCeiling`.
@@ -530,9 +550,12 @@ final class EditorModel: ObservableObject {
                 now.matted = matted
                 settings[selected: layer, selection: selection] = now
             case .success(nil):
-                // Nothing sure inside to refine from (a thin or tiny object): kept as selected.
-                break
+                // Its pixels aren't here (a too small one is kept as selected, not nil).
+                unmattable.insert(file)
+                log("Matting the object failed: its selection's pixels aren't on this iPhone")
+                say("Couldn't refine the edge: the selection's pixels aren't on this iPhone yet.", .error)
             case .failure(let error):
+                unmattable.insert(file)
                 log("Matting the object failed: \(error.localizedDescription)")
                 say("Couldn't refine the edge; the selection is kept as it is.", .error)
             }

@@ -70,6 +70,27 @@ final class MaskSelectedTests: XCTestCase {
 
     /// A tap more starts the pixels over (selected again, matted again); the first tap is always
     /// included (it starts the selection).
+    func testGoingBackKeepsMattesThatLanded() throws {
+        var before = EditSettings()
+        let id = before.addMaskItem(.selected)
+        let selection = try file(CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.2))
+        let matte = try file(CGRect(x: 0.1, y: 0.1, width: 0.25, height: 0.2), width: 3000, height: 2000)
+        var object = MaskSelected().adding(.init(CGPoint(x: 0.2, y: 0.2)))
+        object.file = selection
+        before[selected: id, selection: id] = object
+        var later = before
+        object.matted = matte
+        later[selected: id, selection: id] = object
+        let other = later.addMaskItem(.brush)
+        let kept = before.keepingMattes(of: later)
+        XCTAssertEqual(kept[selected: id, selection: id]?.matted, matte, "the matte that landed")
+        XCTAssertNil(kept.layerIndex(id: other), "nothing else of later")
+        // Selected again later: not that one's matte.
+        var reselected = later
+        reselected[selected: id, selection: id] = MaskSelected(parts: object.parts, file: matte, matted: matte)
+        XCTAssertNil(before.keepingMattes(of: reselected)[selected: id, selection: id]?.matted)
+    }
+
     func testTapsStartThePixelsOver() throws {
         var s = MaskSelected().adding(.init(CGPoint(x: 0.3, y: 0.3), included: false))
         XCTAssertEqual(s.parts.flatMap(\.taps).map(\.included), [true])

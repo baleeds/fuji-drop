@@ -362,6 +362,9 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// The brushes' and smart selections' files of every mask (Show Mask shows one without
     /// adjustments): what renders need besides the photo's masks (`DrawnMasks`).
     public var drawnFiles: [MaskFile] { layers.flatMap(\.drawnFiles) }
+    /// Those of the masks that change the picture: what a render, a preview or an export can't
+    /// do without (one kept only for Show Mask doesn't hold them up).
+    public var activeDrawnFiles: [MaskFile] { activeLayers.flatMap(\.drawnFiles) }
     public var usesScene: Bool { activeSelections.contains { $0.kind.sceneGroup != nil } }
     public var usesSubject: Bool { activeSelections.contains { $0.kind == .subject } }
     public var usesPeople: Bool { activeSelections.contains { $0.kind.isPeople } }

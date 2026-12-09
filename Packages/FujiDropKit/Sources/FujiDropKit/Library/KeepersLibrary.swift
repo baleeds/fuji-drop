@@ -811,8 +811,9 @@ public actor KeepersLibrary {
     private var drawnMissing: [String: Date] = [:]
     static let drawnRetryInterval: TimeInterval = 10 * 60
 
-    /// Whether the pixels of every brush and smart selection `variant` uses are here (`loadDrawn`).
-    public nonisolated func hasDrawn(_ variant: Variant) -> Bool { DrawnMasks.shared.has(variant.settings.drawnFiles) }
+    /// Whether the pixels of every brush and smart selection that changes `variant`'s picture are
+    /// here (`loadDrawn`): what its previews and exports wait for.
+    public nonisolated func hasDrawn(_ variant: Variant) -> Bool { DrawnMasks.shared.has(variant.settings.activeDrawnFiles) }
 
     /// An export's brushes' or smart selections' pixels aren't to be had (not on this device, nor
     /// in the store yet).

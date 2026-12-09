@@ -95,6 +95,8 @@ public final class DrawnMasks: @unchecked Sendable {
             if let i = images.firstIndex(where: { $0.hash == file.hash }) {
                 let kept = images.remove(at: i)
                 images.append(kept)
+                // Its PNG used too: the file in use isn't the first let go.
+                _ = usedPNG(file.hash)
                 return kept.image
             }
             let png = usedPNG(file.hash)
@@ -105,11 +107,15 @@ public final class DrawnMasks: @unchecked Sendable {
         }
     }
 
-    /// `file`'s pixels as a plane (to paint on); nil if they aren't here.
+    /// `file`'s pixels as a plane (to paint on, to matte); nil if they aren't here. From its PNG,
+    /// else its picture (`has` counts either), so a file whose PNG was let go still paints.
     func plane(_ file: MaskFile) -> MaskPlane? {
-        let png = lock.withLock { usedPNG(file.hash) }
-        guard file.isEmpty || png != nil else { return nil }
-        return file.plane(png)
+        let (png, image) = lock.withLock { () -> (Data?, CIImage?) in
+            let png = usedPNG(file.hash)
+            return (png, png == nil ? images.first { $0.hash == file.hash }?.image : nil)
+        }
+        if file.isEmpty || png != nil { return file.plane(png) }
+        return image.flatMap(MaskPlane.eightBit)
     }
 
     /// A stroke being painted as a brush to render, not saved: its pixels kept under a name of

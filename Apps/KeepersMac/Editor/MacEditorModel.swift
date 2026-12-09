@@ -624,11 +624,14 @@ final class MacEditorModel: ObservableObject {
         return Checkpoint(edit: current, undo: undoStack, redo: redoStack)
     }
 
-    /// The edit, and its undo and redo, as they were at `checkpoint`: the steps since gone.
+    /// The edit, and its undo and redo, as they were at `checkpoint`: the steps since gone (but
+    /// the edges refined meanwhile, `keepingMattes`).
     private func rollBack(to checkpoint: Checkpoint) {
         undoStack = checkpoint.undo
         redoStack = checkpoint.redo
-        replaceEdit(checkpoint.edit, saves: true)
+        var edit = checkpoint.edit
+        edit.settings = edit.settings.keepingMattes(of: settings)
+        replaceEdit(edit, saves: true)
     }
 
     func undo() {

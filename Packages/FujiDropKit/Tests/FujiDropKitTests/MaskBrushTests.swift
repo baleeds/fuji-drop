@@ -145,6 +145,25 @@ final class MaskBrushTests: XCTestCase {
         XCTAssertTrue(drawn.has(a))
         XCTAssertFalse(drawn.has(b), "let go: read again from the library when needed")
         XCTAssertTrue(drawn.has(c))
+
+        // A file whose picture's in use keeps its PNG; one whose PNG went still gives its pixels
+        // from its picture (it counts as here).
+        let used = DrawnMasks(pngBytesKept: pa.count + pb.count)
+        used.add(a, png: pa)
+        XCTAssertNotNil(used.image(a))
+        used.add(b, png: pb)
+        XCTAssertNotNil(used.image(a), "the picture's use keeps a's PNG too")
+        used.add(c, png: pc)
+        XCTAssertTrue(used.has(a))
+        let reference = try XCTUnwrap(a.plane(pa))
+        XCTAssertEqual(used.plane(a)?.data, reference.data)
+        // And with the PNG gone, from the picture.
+        let lost = DrawnMasks(pngBytesKept: 1)
+        lost.add(a, png: pa)
+        XCTAssertNotNil(lost.image(a))
+        lost.add(b, png: pb)
+        XCTAssertTrue(lost.has(a), "its picture's kept")
+        XCTAssertEqual(lost.plane(a)?.data, reference.data, "from the picture")
     }
 
     func testStrokesOneAtATimeOnAPart() throws {
@@ -192,6 +211,8 @@ final class MaskBrushTests: XCTestCase {
         let added = try XCTUnwrap(s.addSelection(.brush, mode: .subtract, toLayer: s.layers[sky].id))
         s[brush: s.layers[sky].id, selection: added] = painted.brush
         XCTAssertEqual(s.drawnFiles, [painted.brush.file, painted.brush.file])
+        // The sky mask has no adjustments: its brush is loaded (Show Mask) but not needed to render.
+        XCTAssertEqual(s.activeDrawnFiles, [painted.brush.file])
         let saved = try s.encoded()
         XCTAssertTrue(String(decoding: saved, as: UTF8.self).contains(#""brush":{"file""#))
         let loaded = try XCTUnwrap(EditSettings.decode(saved))
