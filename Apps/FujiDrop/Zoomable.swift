@@ -47,6 +47,12 @@ struct ZoomableImage: UIViewRepresentable {
     var onHold: ((Bool) -> Void)?
     /// A sharper rendering of part of the image, drawn over it (normalized rect).
     var detail: (image: UIImage, rect: CGRect)?
+    /// Where the image is on screen (in this view, zoomed and panned), whenever it moves: for
+    /// drawing over it.
+    var onImageFrame: ((CGRect) -> Void)?
+    /// Drawing over the image (the editor's draw mode): one finger is left to what's drawn over
+    /// it; two zoom and pan.
+    var drawing = false
 
     func makeUIView(context: Context) -> ZoomingScrollView {
         ZoomingScrollView(image: image, group: group, maxZoom: maxZoom)
@@ -56,6 +62,8 @@ struct ZoomableImage: UIViewRepresentable {
         view.onVisibleRect = onVisibleRect
         view.onTap = onTap
         view.onHold = onHold
+        view.onImageFrame = onImageFrame
+        view.drawing = drawing
         view.setImage(image)
         view.setDetail(detail)
         view.maximumZoomScale = maxZoom
@@ -71,12 +79,24 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
     var onVisibleRect: ((CGRect) -> Void)?
     /// The photo's size at fit zoom, whenever it's laid out (the pager places marks on it).
     var onFitted: ((CGSize) -> Void)?
-    var onTap: ((CGPoint) -> Void)? { didSet { singleTap.isEnabled = onTap != nil } }
-    var onHold: ((Bool) -> Void)? { didSet { hold.isEnabled = onHold != nil } }
+    var onTap: ((CGPoint) -> Void)? { didSet { singleTap.isEnabled = onTap != nil && !drawing } }
+    var onHold: ((Bool) -> Void)? { didSet { hold.isEnabled = onHold != nil && !drawing } }
     private let singleTap = UITapGestureRecognizer()
     private let hold = UILongPressGestureRecognizer()
     private let detailView = UIImageView()
     private var lastVisible: CGRect?
+    var onImageFrame: ((CGRect) -> Void)? { didSet { reportImageFrame() } }
+    private var lastImageFrame: CGRect?
+    /// One finger left to what's drawn over the image: panning takes two, and the hold for
+    /// Before and the tap are off.
+    var drawing = false {
+        didSet {
+            guard drawing != oldValue else { return }
+            panGestureRecognizer.minimumNumberOfTouches = drawing ? 2 : 1
+            hold.isEnabled = !drawing && onHold != nil
+            singleTap.isEnabled = !drawing && onTap != nil
+        }
+    }
 
     init(image: UIImage, group: ZoomGroup?, maxZoom: CGFloat) {
         super.init(frame: .zero)
@@ -196,7 +216,17 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
         return r.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
     }
 
+    /// The image's frame in this view's visible coordinates.
+    private func reportImageFrame() {
+        guard let onImageFrame, contentSize.width > 0 else { return }
+        let r = CGRect(x: -contentOffset.x, y: -contentOffset.y, width: contentSize.width, height: contentSize.height)
+        guard r != lastImageFrame else { return }
+        lastImageFrame = r
+        onImageFrame(r)
+    }
+
     private func reportVisible() {
+        reportImageFrame()
         guard let onVisibleRect else { return }
         let r = visibleRect
         if let last = lastVisible, abs(last.minX - r.minX) < 0.001, abs(last.minY - r.minY) < 0.001,

@@ -32,6 +32,8 @@ struct EditorView: View {
                 .toolbarBackground(.black, for: .navigationBar)
                 .toolbarColorScheme(.dark, for: .navigationBar)
                 .toolbar { toolbar }
+                // Draw mode has the screen to itself (the picture and the draw bar).
+                .toolbar(model.drawing == nil ? .visible : .hidden, for: .navigationBar)
                 // While a slider drags, only the picture, the scopes and that slider show.
                 .environment(\.activeSlider, model.activeSlider)
         }
@@ -89,6 +91,15 @@ struct EditorView: View {
         case .failed(let reason):
             ContentUnavailableView("Can't edit this photo", systemImage: "exclamationmark.triangle", description: Text(reason))
         case .ready, .saving:
+            Group {
+            if model.drawing != nil {
+                VStack(spacing: 0) {
+                    EditorCanvas(model: model).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    DrawBar(model: model)
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 4)
+                }
+            } else {
             GeometryReader { geo in
                 let scopes = showScopes && model.tool != .crop
                 VStack(spacing: 0) {
@@ -116,6 +127,8 @@ struct EditorView: View {
                                 .fadesWhileSliding()
                         }
                 }
+            }
+            }
             }
             .overlay(alignment: .top) {
                 if let conflict = model.conflict {
@@ -263,6 +276,8 @@ struct EditorView: View {
 /// tap sets white balance; in Crop, the crop frame is drawn over the straightened picture.
 private struct EditorCanvas: View {
     @ObservedObject var model: EditorModel
+    /// Where the picture is on screen (zoomed and panned), for drawing over it in draw mode.
+    @State private var imageFrame: CGRect = .zero
 
     var body: some View {
         GeometryReader { geo in
@@ -285,7 +300,24 @@ private struct EditorCanvas: View {
                                   onTap: { point in if model.pickingNeutral { model.pickNeutral(at: point) } },
                                   onHold: { model.showingOriginal = $0 },
                                   // The sharp zoomed area has no mask tint: hidden while one shows.
-                                  detail: model.showsMaskOverlay ? nil : model.detail)
+                                  detail: model.showsMaskOverlay ? nil : model.detail,
+                                  // Reported from UIKit's layout: set after this update.
+                                  onImageFrame: model.drawing == nil ? nil : { frame in
+                                      DispatchQueue.main.async { imageFrame = frame }
+                                  },
+                                  drawing: model.drawing != nil)
+                        .overlay(alignment: .topLeading) {
+                            // A gradient's handles over the picture, following its zoom.
+                            if let gradient = model.drawnGradient, let drawing = model.drawing, let source = model.source,
+                               imageFrame.width > 0 {
+                                GradientHandles(gradient: gradient, settings: model.settings, size: source.size, shown: imageFrame.size,
+                                                change: { model.settings[gradient: drawing.layer, selection: drawing.selection] = $0 },
+                                                dragging: { model.setDragging($0) })
+                                    .frame(width: imageFrame.width, height: imageFrame.height)
+                                    .offset(x: imageFrame.minX, y: imageFrame.minY)
+                            }
+                        }
+                        .clipped()
                         .overlay(alignment: .topLeading) {
                             if model.showingOriginal {
                                 Text("Before").font(.footnote.bold())
@@ -1217,12 +1249,12 @@ private struct MaskControls: View {
                 .chipStyle(selected: selected?.id == item.id)
             }
             Menu {
-                RegionButtons(regions: model.addableRegions, action: model.addMask)
+                AddRegionItems(regions: model.addableRegions, action: model.addMask)
             } label: {
                 Label(items.isEmpty ? "Add Mask" : "Add", systemImage: "plus")
             }
             .chipStyle(selected: false)
-            .disabled(model.addableRegions.isEmpty || model.readOnly)
+            .disabled(model.readOnly)
         }
         // Said only when there's no mask to show, or something's wrong with it; the spinner
         // while masks are found or regenerated.
@@ -1312,11 +1344,78 @@ private struct MaskControls: View {
     }
 }
 
+/// Draw mode's bar (docs/MASKS-PLAN.md, The phone), at the bottom in place of the panel and
+/// tools: what's being drawn and the eye, its controls (a radial gradient's Feather), how to
+/// draw it, and Cancel (when it was made for this) and Done.
+private struct DrawBar: View {
+    @ObservedObject var model: EditorModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let drawing = model.drawing, let part = model.drawnSelection {
+                HStack(spacing: 8) {
+                    Image(systemName: part.region.systemImage).foregroundStyle(.secondary)
+                    Text(part.region.title).font(.headline)
+                    Spacer(minLength: 4)
+                    Button { model.showMask.toggle() } label: {
+                        Image(systemName: model.showMask ? "eye.fill" : "eye")
+                            .foregroundStyle(model.showMask ? Color.accentColor : .secondary)
+                            .frame(width: 44, height: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(model.showMask ? "Hide Mask" : "Show Mask")
+                }
+                .fadesWhileSliding()
+                if case .gradient(.radial(let ellipse)) = part.source {
+                    EditSlider("Feather", value: Binding(
+                        get: { ellipse.feather },
+                        set: { v in
+                            var e = ellipse
+                            e.feather = v
+                            model.settings[gradient: drawing.layer, selection: drawing.selection] = .radial(e)
+                        }), range: 0...1, model: model, display: wholePercent)
+                }
+                Caption(part.region == .radialGradient
+                        ? "Drag the middle to move it, the edge handles to size and turn it. Two fingers zoom."
+                        : "Drag the ends to set where it's full and where it's gone, the middle to move it. Two fingers zoom.")
+                HStack(spacing: 10) {
+                    if drawing.new != nil {
+                        Button("Cancel", role: .cancel) { model.cancelDrawing() }
+                            .buttonStyle(.bordered)
+                    }
+                    Spacer(minLength: 0)
+                    Button("Done") { model.doneDrawing() }
+                        .buttonStyle(.borderedProminent)
+                }
+                .fadesWhileSliding()
+            }
+        }
+        .padding(14)
+        .background {
+            RoundedRectangle(cornerRadius: 22).fill(.black.opacity(0.35)).glassEffect(in: RoundedRectangle(cornerRadius: 22))
+                .fadesWhileSliding()
+        }
+    }
+}
+
 /// A 0…1 slider as 0…100.
 private func wholePercent(_ v: Double) -> String { "\(Int((v * 100).rounded()))" }
 
-/// A menu's buttons, one per region (its title and icon): the mask chips' Add, the strip's Add
-/// and Subtract.
+/// What a mask or a mask's part can be made from, for the mask chips' Add and the strip's Add and
+/// Subtract: the masks found in this photo, and the drawn ones the phone draws (gradients, in draw
+/// mode).
+private struct AddRegionItems: View {
+    let regions: [MaskRegion]
+    let action: (MaskRegion) -> Void
+
+    var body: some View {
+        Section("Found in This Photo") { RegionButtons(regions: regions, action: action) }
+        Section("Draw") { RegionButtons(regions: MaskRegion.drawn.filter(\.isGradient), action: action) }
+    }
+}
+
+/// A menu's buttons, one per region (its title and icon).
 private struct RegionButtons: View {
     let regions: [MaskRegion]
     let action: (MaskRegion) -> Void
@@ -1410,12 +1509,11 @@ private struct SelectionStrip: View {
                 HStack(spacing: 8) {
                     ForEach([MaskSelection.Mode.add, .subtract], id: \.self) { mode in
                         Menu {
-                            RegionButtons(regions: regions) { model.addSelection($0, mode: mode, to: item) }
+                            AddRegionItems(regions: regions) { model.addSelection($0, mode: mode, to: item) }
                         } label: {
                             Label(mode.title, systemImage: mode == .add ? "plus" : "minus")
                         }
                         .chipStyle(selected: false)
-                        .disabled(regions.isEmpty)
                     }
                     Spacer(minLength: 0)
                 }
@@ -1478,13 +1576,24 @@ private struct SelectionStrip: View {
                     e.feather = v
                     model.settings[gradient: item.id, selection: selection.id] = .radial(e)
                 }), range: 0...1, model: model, display: wholePercent)
-        case .gradient(.linear), .brush:
-            Caption("Drawn on the Mac.")
+            drawButton(selection)
+        case .gradient(.linear):
+            drawButton(selection)
+        case .brush:
+            Caption("Painted on the Mac.")
         case .auto, .selected:
             EditSlider("Choke", value: $model.settings[steps: item.id, selection: selection.id].choke, model: model)
             EditSlider("Feather", value: $model.settings[steps: item.id, selection: selection.id].feather,
                        range: 0...1, model: model, display: wholePercent)
         }
+    }
+
+    /// Draw mode for a gradient: its handles over the picture.
+    private func drawButton(_ selection: MaskSelection) -> some View {
+        Button("Draw", systemImage: "hand.draw") { model.draw(selection, in: item) }
+            .chipStyle(selected: false)
+            .disabled(model.readOnly)
+            .fadesWhileSliding()
     }
 
     /// What it's made of, in a line: "Sky − Person"; People: the person's share, skin and faces.
