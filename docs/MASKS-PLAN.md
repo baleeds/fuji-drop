@@ -880,6 +880,14 @@ over 8 levels (6 masks); hair strands and branches stay, a little softer
   dragged (a slider, a handle, a stroke). One undo step per stroke; the next stroke on the same
   file paints on the last one's canvas rather than decoding the file again.
 - **Phone:** renders brushes and loads their pixels; shows no Edge for one. Can't paint.
+- **Review fixes (Dec 8):** a stroke ends on undo, redo, leaving the photo, or the brush going
+  away (another tool, Before); a gradient drag ends when its handles go; changing photo clears a
+  drag left over. Brush files are queued in order and every write of the edit waits for them.
+  Export (both apps) fails when a brush's pixels aren't to be had
+  (`KeepersLibrary.BrushesMissing`); a file the store hadn't isn't asked for again for 10 minutes.
+  While painting, a mask combining the stroke isn't held, and a render asking for an earlier
+  state of it gets the latest; an unpainted brush is the same empty image each render, so a mask
+  combining it is held.
 - Tests: `MaskBrushTests` (strokes, building up, erasing, files, saving, rendering the right way
   up, combining, holding, missing pixels, nothing measured) and
   `PhotoMeasurementsTests.testBrushFilesGoAheadOfTheVariant`; the kit's 613 tests pass. Both apps
