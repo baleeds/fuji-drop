@@ -45,7 +45,7 @@ public enum RefinementTimings {
         let found = EditRenderer.maskImages(blended + matted, masks: unmatted, guide: guide)
             .map { ($0.0, EditRenderer.eightBit($0.1)!.insertingIntermediate()) }
         for (_, m) in found { readBack(m) }
-        line("found: " + found.map { String(format: "%@ %.0f%%", $0.0.rawValue, RenderTimings.mean($0.1) * 100) }.joined(separator: ", "))
+        line("found: " + found.map { String(format: "%@ %.0f%%", $0.0.rawValue, EditRenderer.mean($0.1) * 100) }.joined(separator: ", "))
 
         func refined(_ region: MaskRegion, _ mask: CIImage) -> CIImage {
             if blended.contains(region) {

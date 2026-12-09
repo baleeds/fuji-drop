@@ -1,6 +1,5 @@
 import CoreImage
 import CoreImage.CIFilterBuiltins
-import ImageIO
 import XCTest
 @testable import FujiDropKit
 
@@ -213,53 +212,52 @@ final class MaskSelectedTests: XCTestCase {
         XCTAssertLessThan(level(circled, 0.75, 0.7), 0.1)
     }
 
-    /// On a photo (DSCF0003, or FUJIDROP_ONLY's first, under FUJIDROP_RAF_DIR): a tap on the face
-    /// selected, then matted at the matting size over the photo: mostly where the selection was,
-    /// at the size the Subject is matted. Writes the two tinted over the picture to
-    /// build/smart-select/ to look at.
+    /// On a photo (DSCF0003, or FUJIDROP_ONLY's first, under FUJIDROP_RAF_DIR): each tap
+    /// (FUJIDROP_TAPS "x,y;x,y", normalized, top-left; else the middle) selected, then matted at
+    /// the matting size over the photo: mostly where the selection was, at the size the Subject is
+    /// matted. Writes each selection and matte tinted over the picture to build/smart-select/ to
+    /// look at.
     func testMattesOnAPhoto() async throws {
         guard #available(macOS 27, iOS 27, *) else { throw XCTSkip("Needs macOS 27.") }
-        let name = ProcessInfo.processInfo.environment["FUJIDROP_ONLY"]?.split(separator: ",").first.map(String.init) ?? "DSCF0003"
+        let env = ProcessInfo.processInfo.environment
+        let name = env["FUJIDROP_ONLY"]?.split(separator: ",").first.map(String.init) ?? "DSCF0003"
         let rafs = try AutoReference.rafsUnderFolder()
         let url = try XCTUnwrap(rafs.first { $0.deletingPathExtension().lastPathComponent == name }, "\(name) under FUJIDROP_RAF_DIR")
         do { try await SmartSelector.prepare() } catch { throw XCTSkip("Vision's segmentation model isn't to be had: \(error)") }
         let source = try EditRenderer.Source(url: url)
-        let reading = PhotoReading(reference: source)
-        let picture = try reading.picture
-        let tap = CGPoint(x: Double(ProcessInfo.processInfo.environment["FUJIDROP_TAP_X"] ?? "") ?? 0.5,
-                          y: Double(ProcessInfo.processInfo.environment["FUJIDROP_TAP_Y"] ?? "") ?? 0.5)
-        let plane = try await XCTUnwrapAsync(try await SmartSelector(picture: picture).select(MaskSelected().adding(.init(tap))))
-        let drawn = DrawnMasks()
-        let file = try XCTUnwrap(drawn.keep(plane)).file
-        let clock = ContinuousClock(), start = clock.now
-        let matte = try XCTUnwrap(try MaskSelected.matted(file, source: source, drawn: drawn))
-        print("matted \(name) in \(clock.now - start)")
-        let scale = ReferenceDecode.mattingScale(for: source)
-        XCTAssertEqual(Double(max(matte.width, matte.height)), Double(max(source.size.width, source.size.height)) * scale, accuracy: 2,
-                       "the matting size")
-        // Mostly where the selection was.
-        let selected = plane.image, matted = EditRenderer.enlarged(matte.image, guide: selected)
-        func mean(_ m: CIImage) -> Double {
-            let px = EditRenderer.rgbaFloats(m.transformed(by: CGAffineTransform(scaleX: 0.2, y: 0.2)),
-                                             bounds: CGRect(x: 0, y: 0, width: 300, height: 200), colorSpace: nil)
-            return stride(from: 0, to: px.count, by: 4).reduce(0.0) { $0 + Double(px[$1]) } / Double(px.count / 4)
+        let picture = try PhotoReading(reference: source).picture
+        let taps: [CGPoint] = (env["FUJIDROP_TAPS"] ?? "0.5,0.5").split(separator: ";").compactMap {
+            let v = $0.split(separator: ",").compactMap { Double($0) }
+            return v.count == 2 ? CGPoint(x: v[0], y: v[1]) : nil
         }
-        let a = mean(selected), b = mean(matted)
-        print(String(format: "%@ at (%.2f, %.2f): selected %.1f%%, matted %.1f%%", name, tap.x, tap.y, 100 * a, 100 * b))
-        XCTAssertGreaterThan(a, 0.01, "something selected")
-        XCTAssertEqual(b, a, accuracy: a * 0.25 + 0.005)
-        // To look at.
+        let selector = SmartSelector(picture: picture)
+        let scale = ReferenceDecode.mattingScale(for: source)
         let out = FilmPathProbeTests.repoRoot.appendingPathComponent("build/smart-select")
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         let pic = CIImage(cgImage: picture)
-        for (label, m) in [("selected", selected), ("matted", matted)] {
-            let tinted = CIImage(color: CIColor(red: 1, green: 0.2, blue: 0.6)).cropped(to: pic.extent)
-                .applyingFilter("CIBlendWithRedMask", parameters: [kCIInputBackgroundImageKey: pic, kCIInputMaskImageKey: m])
-            let cg = try XCTUnwrap(EditRenderer.context.createCGImage(tinted, from: pic.extent, format: .RGBA8, colorSpace: SRGB.space))
-            let dest = try XCTUnwrap(CGImageDestinationCreateWithURL(out.appendingPathComponent("\(name)-\(label).jpg") as CFURL,
-                                                                    "public.jpeg" as CFString, 1, nil))
-            CGImageDestinationAddImage(dest, cg, nil)
-            XCTAssertTrue(CGImageDestinationFinalize(dest))
+        for tap in taps {
+            let plane = try await XCTUnwrapAsync(try await selector.select(MaskSelected().adding(.init(tap))))
+            let drawn = DrawnMasks()
+            let file = try XCTUnwrap(drawn.keep(plane)).file
+            let clock = ContinuousClock(), start = clock.now
+            let matte = try XCTUnwrap(try MaskSelected.matted(file, source: source, drawn: drawn))
+            XCTAssertEqual(Double(max(matte.width, matte.height)), Double(max(source.size.width, source.size.height)) * scale, accuracy: 2,
+                           "the matting size")
+            // Mostly where the selection was.
+            let a = plane.share, b = matte.share
+            print(String(format: "%@ at (%.3f, %.3f): selected %.2f%%, matted %.2f%% in %@", name, tap.x, tap.y, 100 * a, 100 * b,
+                         "\(clock.now - start)"))
+            XCTAssertGreaterThan(a, 0.001, "something selected")
+            XCTAssertEqual(b, a, accuracy: a * 0.25 + 0.005)
+            // To look at.
+            let label = taps.count == 1 ? name : String(format: "%@-%.3f-%.3f", name, tap.x, tap.y)
+            for (kind, m) in [("selected", plane.image), ("matted", EditRenderer.enlarged(matte.image, guide: pic))] {
+                let tinted = CIImage(color: CIColor(red: 1, green: 0.2, blue: 0.6)).cropped(to: pic.extent)
+                    .applyingFilter("CIBlendWithRedMask", parameters: [kCIInputBackgroundImageKey: pic, kCIInputMaskImageKey: m])
+                try AutoSheetTests.write(try XCTUnwrap(EditRenderer.context.createCGImage(tinted, from: pic.extent, format: .RGBA8,
+                                                                                           colorSpace: SRGB.space)),
+                                         to: out.appendingPathComponent("\(label)-\(kind).jpg"))
+            }
         }
     }
 

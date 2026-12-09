@@ -38,14 +38,14 @@ public struct SubjectMatting: Sendable {
 
     /// The trimap's unsure band, a fraction of the picture's long edge: inside the mask's edge
     /// (`inside`) and outside it (`outside`); sure beyond, both ways (owner, Dec 7: 1.5 % out let
-    /// neither a wooden floor in nor a hole in the hair). The most it is: a small mask's is
-    /// narrower (`band`).
+    /// neither a wooden floor in nor a hole in the hair). The most it is: a small or thin mask's
+    /// is narrower (`fitted`).
     static let inside = 0.03, outside = 0.015
-    /// A small mask's band inside its edge: this share of the side of a square of its area, so it
-    /// never reaches the middle (on DSCF3466 a sign 0.5 % of the picture lost all but 0.02 % to
-    /// the full band); never under `leastInside` of the long edge. Outside, half as wide, as the
-    /// full band's.
-    static let bandOfSize = 0.15, leastInside = 0.004
+    /// A small or thin mask's band (`fitted`): halved, outside as inside, while it leaves less
+    /// than `keptSure` of the mask sure inside (on DSCF3466 a sign 0.5 % of the picture had none
+    /// left at the full band, and lost all but 0.02 % matted); never under `leastInside` of the
+    /// long edge.
+    static let keptSure = 0.25, leastInside = 0.004
     /// Where the mask counts as sure: over `sureInLevel` inside the band, under `sureOutLevel`
     /// outside it.
     static let sureInLevel = 0.95, sureOutLevel = 0.05
@@ -78,13 +78,16 @@ public struct SubjectMatting: Sendable {
 
     /// The thing's matte over `picture` (sRGB-encoded, as `EditRenderer.maskGuide` makes it), at
     /// the picture's extent, 8-bit: `mask` (0…1, at the picture's extent) as a trimap, the unsure
-    /// band matted by the model, the sure parts as they are; the band sized to the mask (`band`).
+    /// band matted by the model, the sure parts as they are; the band fitted to the mask
+    /// (`fitted`). A mask too small to keep anything sure inside is kept as it is, not matted.
     /// Shrunk to fit the model when the picture is larger than it, and enlarged back. The inputs
     /// are rendered, and Core Image's caches emptied, before the model loads; the model is let go
     /// before the result is made.
-    public func matte(_ mask: CIImage, over picture: CIImage) throws -> CIImage {
+    public func matte(_ mask: CIImage, over picture: CIImage) throws -> CIImage { try mattePlane(mask, over: picture).image }
+
+    /// `matte` as 8-bit pixels, at the picture's extent.
+    func mattePlane(_ mask: CIImage, over picture: CIImage) throws -> MaskPlane {
         let e = picture.extent.integral
-        let (inside, outside) = Self.band(covering: EditRenderer.mean(mask.cropped(to: e)), aspect: e.width / max(e.height, 1))
         let function = Self.function(for: e.size)
         let fit = min(1, Double(function.width) / e.width, Double(function.height) / e.height)
         let w = Int((e.width * fit).rounded()), h = Int((e.height * fit).rounded())
@@ -96,13 +99,17 @@ public struct SubjectMatting: Sendable {
         let canvas = CGRect(x: 0, y: 0, width: function.width, height: function.height)
         let placed = CGRect(x: 0, y: function.height - h, width: w, height: h)
         let black = CIImage(color: .black).cropped(to: canvas)
-        let (image, trimap) = try autoreleasepool {
-            let (sureIn, sureOut) = Self.sure(mask.clampedToExtent().transformed(by: toCanvas).cropped(to: placed),
-                                              longEdge: Double(max(w, h)), inside: inside, outside: outside)
+        let inputs = try autoreleasepool { () -> (CVPixelBuffer, CVPixelBuffer)? in
+            guard let (sureIn, sureOut) = Self.fitted(mask.clampedToExtent().transformed(by: toCanvas).cropped(to: placed),
+                                                      longEdge: Double(max(w, h))) else { return nil }
             return (try buffer(picture.clampedToExtent().transformed(by: toCanvas).cropped(to: placed).composited(over: black),
                                canvas, kCVPixelFormatType_32BGRA),
                     try buffer(Self.trimap(sureIn: sureIn, sureOut: sureOut).composited(over: black),
                                canvas, kCVPixelFormatType_OneComponent8))
+        }
+        guard let (image, trimap) = inputs else {
+            guard let kept = MaskPlane.eightBit(mask.cropped(to: e)) else { throw MattingError.badOutput }
+            return kept
         }
         let alpha: CVPixelBuffer
         do {
@@ -129,19 +136,25 @@ public struct SubjectMatting: Sendable {
             .applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: sureIn, kCIInputMaskImageKey: unsure])
             .transformed(by: toCanvas.inverted())
             .cropped(to: e)
-        guard let out = EditRenderer.eightBit(matte) else { throw MattingError.badOutput }
+        guard let out = MaskPlane.eightBit(matte) else { throw MattingError.badOutput }
         return out
     }
 
-    /// The band (shares of the long edge, inside the mask's edge and outside it) for a mask
-    /// covering `covered` of a picture `aspect` wide to high: the full band (`inside`,
-    /// `outside`), narrowed for a small mask to `bandOfSize` of the side of a square of its area,
-    /// down to `leastInside`.
-    static func band(covering covered: Double, aspect: Double) -> (inside: Double, outside: Double) {
-        // The square's side as a share of the long edge.
-        let side = (max(covered, 0) * min(aspect, 1 / aspect)).squareRoot()
-        let inside = min(Self.inside, max(leastInside, bandOfSize * side))
-        return (inside, inside * outside / Self.inside)
+    /// `sure` for `mask` (`longEdge` its long edge) with the band fitted to it: the full band,
+    /// halved while it leaves less than `keptSure` of the mask sure inside, down to
+    /// `leastInside`, so a small or thin mask keeps a sure middle. Nil when even the least leaves
+    /// nothing sure inside: too small to matte.
+    static func fitted(_ mask: CIImage, longEdge: Double) -> (inside: CIImage, outside: CIImage)? {
+        let whole = EditRenderer.mean(mask.applyingFilter("CIColorThreshold", parameters: ["inputThreshold": 0.5]))
+        guard whole > 0 else { return nil }
+        var inside = Self.inside
+        while true {
+            let band = sure(mask, longEdge: longEdge, inside: inside, outside: inside * outside / Self.inside)
+            let left = EditRenderer.mean(band.inside)
+            if left >= keptSure * whole { return band }
+            if inside <= leastInside { return left > 0 ? band : nil }
+            inside = max(leastInside, inside / 2)
+        }
     }
 
     /// Where the mask is sure inside, and sure outside (1, else 0): beyond the unsure band, `inside`

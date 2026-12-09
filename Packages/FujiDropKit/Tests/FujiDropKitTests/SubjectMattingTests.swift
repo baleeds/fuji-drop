@@ -13,7 +13,7 @@ final class SubjectMattingTests: XCTestCase {
         ])!.outputImage!.cropped(to: CGRect(x: 0, y: 0, width: size, height: size))
         let (sureIn, sureOut) = SubjectMatting.sure(disc, longEdge: size)
         let tri = SubjectMatting.trimap(sureIn: sureIn, sureOut: sureOut)
-        func value(_ x: Double) -> Double { Double(RenderTimings.mean(tri.cropped(to: CGRect(x: x, y: 500, width: 1, height: 1)))) }
+        func value(_ x: Double) -> Double { Double(EditRenderer.mean(tri.cropped(to: CGRect(x: x, y: 500, width: 1, height: 1)))) }
         // Along the centre row, from the centre outward: the edge at 800.
         XCTAssertEqual(value(500), 1, accuracy: 0.01)
         XCTAssertEqual(value(800 - 30 - 3), 1, accuracy: 0.01)
@@ -41,7 +41,7 @@ final class SubjectMattingTests: XCTestCase {
                 disc(250, 20).applyingFilter("CIColorInvert")])
         let out = EditMasks.person(person, subject: a, matte: matte)
         func value(_ x: Double, _ image: CIImage? = nil) -> Double {
-            Double(RenderTimings.mean((image ?? out).cropped(to: CGRect(x: x, y: 250, width: 1, height: 1))))
+            Double(EditRenderer.mean((image ?? out).cropped(to: CGRect(x: x, y: 250, width: 1, height: 1))))
         }
         XCTAssertEqual(value(250), 0, accuracy: 0.01, "the matte inside the Subject")
         XCTAssertEqual(value(350), 1, accuracy: 0.01)
@@ -76,7 +76,7 @@ final class SubjectMattingTests: XCTestCase {
                 times.append(Date().timeIntervalSince(start))
             }
             XCTAssertEqual(matte.extent, guide.extent.integral)
-            let before = MaskPlane(EditRenderer.eightBit(laid)!, depth: .uint8)!, after = MaskPlane(matte, depth: .uint8)!
+            let before = MaskPlane.eightBit(laid)!, after = MaskPlane.eightBit(matte)!
             let changed = zip(before.data, after.data).filter { abs(Int($0) - Int($1)) > 8 }.count
             print(String(format: "MATTE %@ %.0f × %.0f: %.2f s first, %.2f s, %.2f s; %.1f %% of pixels moved over 8 levels",
                          url.lastPathComponent, guide.extent.width, guide.extent.height, times[0], times[1], times[2],
@@ -95,20 +95,25 @@ final class SubjectMattingTests: XCTestCase {
         }
     }
 
-    /// The band: the full one for a large mask (a person, 44 % of a 3:2 picture); for a small one
-    /// (a sign, 0.5 %) narrowed to a share of its size, so it doesn't reach the middle; never
-    /// under its least; the same for a portrait picture.
-    func testBandFitsTheMask() {
-        let large = SubjectMatting.band(covering: 0.44, aspect: 1.5)
-        XCTAssertEqual(large.inside, SubjectMatting.inside)
-        XCTAssertEqual(large.outside, SubjectMatting.outside)
-        let sign = SubjectMatting.band(covering: 0.005, aspect: 1.5)
-        XCTAssertLessThan(sign.inside, 0.01)
-        XCTAssertEqual(sign.outside, sign.inside / 2, accuracy: 1e-12)
-        // Its side about 5.8 % of the long edge: the band well short of half of it.
-        XCTAssertLessThan(sign.inside, 0.5 * (0.005 / 1.5).squareRoot() / 2)
-        XCTAssertEqual(SubjectMatting.band(covering: 0.005, aspect: 1 / 1.5).inside, sign.inside, accuracy: 1e-12)
-        XCTAssertEqual(SubjectMatting.band(covering: 1e-6, aspect: 1.5).inside, SubjectMatting.leastInside, "its least")
-        XCTAssertEqual(SubjectMatting.band(covering: 0, aspect: 1.5).inside, SubjectMatting.leastInside)
+    /// The band fitted to the mask: the full one for a disc that keeps plenty sure inside at it
+    /// (radius 300 of 1000); narrower for a small one (radius 20, all unsure at the full band),
+    /// sure in the middle; none for one too small to keep anything sure (radius 3, under the
+    /// least band).
+    func testTheBandFitsTheMask() throws {
+        let size = 1000.0
+        func disc(_ r: Double) -> CIImage {
+            CIFilter(name: "CIRadialGradient", parameters: [
+                "inputCenter": CIVector(x: 500, y: 500), "inputRadius0": r - 0.5, "inputRadius1": r + 0.5,
+                "inputColor0": CIColor.white, "inputColor1": CIColor.black,
+            ])!.outputImage!.cropped(to: CGRect(x: 0, y: 0, width: size, height: size))
+        }
+        func sureMiddle(_ sure: CIImage) -> Double { EditRenderer.mean(sure.cropped(to: CGRect(x: 500, y: 500, width: 1, height: 1))) }
+        let large = try XCTUnwrap(SubjectMatting.fitted(disc(300), longEdge: size))
+        let full = SubjectMatting.sure(disc(300), longEdge: size)
+        XCTAssertEqual(EditRenderer.mean(large.inside), EditRenderer.mean(full.inside), accuracy: 1e-4, "the full band")
+        XCTAssertEqual(sureMiddle(SubjectMatting.sure(disc(20), longEdge: size).inside), 0, accuracy: 0.01, "all unsure at the full band")
+        let small = try XCTUnwrap(SubjectMatting.fitted(disc(20), longEdge: size))
+        XCTAssertEqual(sureMiddle(small.inside), 1, accuracy: 0.01, "sure in its middle")
+        XCTAssertNil(SubjectMatting.fitted(disc(3), longEdge: size), "too small to matte")
     }
 }

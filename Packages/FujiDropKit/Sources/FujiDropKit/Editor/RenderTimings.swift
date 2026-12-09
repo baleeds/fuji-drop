@@ -126,7 +126,7 @@ public enum RenderTimings {
         let guide = EditRenderer.finishWithGuide(small, settings: s, analysis: smallAnalysis, masks: masks, keepGuide: true).guide
         let layers = EditRenderer.MaskResolver(masks: masks, guide: guide)
         let candidates = MaskRegion.allCases.filter { $0.sliders.contains(.texture) && masks.has($0) }
-        let sized = candidates.compactMap { r in layers.mask(r).map { (r, mean($0)) } }.filter { $0.1 > 0.001 }
+        let sized = candidates.compactMap { r in layers.mask(r).map { (r, EditRenderer.mean($0)) } }.filter { $0.1 > 0.001 }
         guard let (region, coverage) = sized.min(by: { $0.1 < $1.1 }) else {
             out.section("whole frame: no mask that takes detail")
             return
@@ -264,9 +264,6 @@ public enum RenderTimings {
         EditRenderer.context.render(image, toBitmap: &buffer, rowBytes: Int(rect.width) * 4, bounds: rect, format: .RGBA8,
                                     colorSpace: SRGB.space)
     }
-
-    /// The picture's mean, 0…1, of red, green and blue (a one-channel map's value).
-    static func mean(_ image: CIImage) -> Double { EditRenderer.mean(image) }
 
     /// The hardware model ("iPhone17,3", "Mac16,1").
     static var machine: String {

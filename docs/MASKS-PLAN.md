@@ -1003,6 +1003,20 @@ should work too.
   (the edit, its undo and redo as they were), not a count of steps.
 - The kit's 623 tests pass. Both apps build.
 
+### M5 step 4: the band fitted by what stays sure (Dec 9)
+
+- **Changed:** the band is fitted to the mask itself, not guessed from its area
+  (`SubjectMatting.fitted`): the full band, halved (outside with inside) while it leaves less than
+  a quarter of the mask sure inside (`keptSure`), down to 0.4 % of the long edge. A mask with
+  nothing sure inside even then isn't matted: it's kept as it is (the model not run). Thin shapes
+  and selections of several objects are measured as they are. `band(covering:)`, the selections'
+  own fallback (`keptAtLeast`) and its log are gone.
+- **On DSCF3466** (selected → matted): the sign 0.50 → 0.49 %; people at (0.22, 0.55) 0.31 →
+  0.31 %, (0.28, 0.58) 0.36 → 0.29 %, (0.44, 0.62) 2.47 → 2.53 %; the person far off at (0.72,
+  0.47), 0.21 %, had nothing sure at the least band and was kept as selected (0.10 s, no model).
+  DSCF0003's person 44.44 → 44.50 %, as before. The kit's 622 tests pass (the matting probe
+  folded into `MaskSelectedTests.testMattesOnAPhoto`, which takes FUJIDROP_TAPS).
+
 ### Smart select spike (Dec 8)
 
 `SmartSelectProbeTests` on DSCF0003, 0267, 0575, 0659, 0765, 1737, 2063 and 2828; contact sheet

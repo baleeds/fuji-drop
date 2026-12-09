@@ -23,7 +23,7 @@ final class ReferenceDecodeTests: XCTestCase {
         }
         // The old edit's own decode is still at its base exposure: brighter than the models'.
         let old = edits[1].1
-        XCTAssertGreaterThan(RenderTimings.mean(try old.decoded), RenderTimings.mean(try reference.decoded) * 2)
+        XCTAssertGreaterThan(EditRenderer.mean(try old.decoded), EditRenderer.mean(try reference.decoded) * 2)
     }
 
     /// Render keeps given masks whatever the edit's exposure, white balance and noise reduction
@@ -48,7 +48,7 @@ final class ReferenceDecodeTests: XCTestCase {
             // The given mask lifts only the left half; measured ones (no people here) lift nothing.
             let e = withGiven.extent
             let quarter = CGRect(x: e.minX, y: e.minY, width: e.width / 4, height: e.height)
-            let leftLift = RenderTimings.mean(withGiven.cropped(to: quarter)) / RenderTimings.mean(measured.cropped(to: quarter))
+            let leftLift = EditRenderer.mean(withGiven.cropped(to: quarter)) / EditRenderer.mean(measured.cropped(to: quarter))
             XCTAssertGreaterThan(leftLift, 1.2, "\(s)")
         }
     }

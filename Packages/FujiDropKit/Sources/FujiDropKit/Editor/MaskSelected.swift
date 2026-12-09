@@ -1,7 +1,6 @@
 import CoreGraphics
 import CoreImage
 import Foundation
-import os
 #if canImport(Vision)
 import CoreVideo
 import Vision
@@ -171,36 +170,24 @@ public struct MaskSelected: Codable, Hashable, Sendable {
 
     /// The selection `file` (its pixels in `drawn`; nil when they aren't) matted over `source`'s
     /// reference decode at the matting size (`ReferenceDecode.mattingDecode`) by learned matting
-    /// (`SubjectMatting`, its band sized to what's selected), as the Subject is: its edge, hair
-    /// and all, set by the picture. Should the matte still lose most of it (`keptAtLeast`), the
-    /// selection as it is. At the matting
-    /// size, its origin 0. Slow (a decode and the model): not on the main thread.
+    /// (`SubjectMatting`, its band fitted to what's selected), as the Subject is: its edge, hair
+    /// and all, set by the picture. At the matting size, its origin 0. Slow (a decode and the
+    /// model): not on the main thread.
     public static func matted(_ file: MaskFile, source: EditRenderer.Source, drawn: DrawnMasks = .shared) throws -> MaskPlane? {
         guard let plane = drawn.plane(file) else { return nil }
         return try EditRenderer.$quality.withValue(.exact) {
             try EditRenderer.$heldMaps.withValue(nil) {
+                // At origin 0 (the decode's may not be).
                 let decoded = try ReferenceDecode.mattingDecode(source)
-                let guide = EditRenderer.maskGuide(decoded)
-                let e = guide.extent
-                // Lanczos can ring past 0…1. At origin 0 (the decode's may not be).
-                let toOrigin = CGAffineTransform(translationX: -e.minX, y: -e.minY)
-                guard let laid = MaskPlane.eightBit(EditRenderer.enlarged(plane.image, guide: guide).applyingFilter("CIColorClamp")
-                    .cropped(to: e).transformed(by: toOrigin)) else { return nil }
-                let matte = try SubjectMatting().matte(laid.image.transformed(by: toOrigin.inverted()), over: guide)
-                guard let matted = MaskPlane.eightBit(matte.transformed(by: toOrigin)) else { return nil }
-                guard laid.share == 0 || matted.share / laid.share >= keptAtLeast else {
-                    log.notice("Matting kept \(Int(100 * matted.share / laid.share))% of the selection: the selection kept as it is")
-                    return laid
-                }
-                return matted
+                let guide = EditRenderer.maskGuide(decoded).transformed(by: CGAffineTransform(translationX: -decoded.extent.minX,
+                                                                                              y: -decoded.extent.minY))
+                // Lanczos can ring past 0…1.
+                guard let laid = EditRenderer.eightBit(EditRenderer.enlarged(plane.image, guide: guide).applyingFilter("CIColorClamp")
+                    .cropped(to: guide.extent)) else { return nil }
+                return try SubjectMatting().mattePlane(laid, over: guide)
             }
         }
     }
-
-    /// How much of the selection the matte must keep to be used (else the selection is).
-    static let keptAtLeast = 0.5
-
-    private static let log = Logger(subsystem: "FujiDropKit", category: "MaskSelected")
 }
 
 extension DrawnMasks {

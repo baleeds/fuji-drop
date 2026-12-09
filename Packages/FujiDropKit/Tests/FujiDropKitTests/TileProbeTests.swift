@@ -64,7 +64,7 @@ final class TileProbeTests: XCTestCase {
             }
             for region in Self.regions {
                 guard let laid = EditRenderer.maskImage(region, masks: masks, guide: smallGuide), let raw = EditRenderer.eightBit(laid),
-                      RenderTimings.mean(raw) > 0.002 else { continue }
+                      EditRenderer.mean(raw) > 0.002 else { continue }
                 let base = try XCTUnwrap(EditRenderer.eightBit(Self.refined(region, raw, guide: smallGuide, masks: masks)))
                 let enlarged = EditRenderer.upsample(base, guide: guide)
                 var reference: CIImage!
@@ -216,7 +216,7 @@ final class TileProbeTests: XCTestCase {
             }.joined(separator: ", ") + ":\n"
             for region in Self.regions {
                 guard let laid = EditRenderer.maskImage(region, masks: masks, guide: smallGuide), let raw = EditRenderer.eightBit(laid),
-                      RenderTimings.mean(raw) > 0.002 else { continue }
+                      EditRenderer.mean(raw) > 0.002 else { continue }
                 let fullInput = EditRenderer.eightBit(EditRenderer.upsample(raw, guide: guide))!
                 let gatedFull = EditRenderer.eightBit(Self.refined(region, fullInput, guide: guide, masks: masks))!
                 let ungatedFull = region.deepExposure ? gatedFull
