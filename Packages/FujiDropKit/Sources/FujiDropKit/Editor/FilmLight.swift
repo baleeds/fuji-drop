@@ -61,9 +61,14 @@ public enum FilmTuning {
     /// and keeps its texture and shape. Skin: from the brightest normal skin, so it's glare and
     /// direct sun that come down (owner, Dec 4: "weighted towards glare", keeping the face's
     /// contrast). Windows: from the upper mid-tones, for a view outside several stops over.
+    /// Background (Dec 9): for hand edits on a sunlit background behind people in shade; from a
+    /// little higher than a window's view, so its sunlit mid-tones stay. Gentle: lifted with the
+    /// people, the background sits on the stock's shoulder, where it moves little (DSCF4840's
+    /// sunny grass at −100: 89 → 87 luma); the owner prefers its Exposure pulled for that.
     typealias Shoulder = (knee: Double, width: Double, slope: Double)
     static let skinHighlights: Shoulder = (knee: 68.0, width: 1.0, slope: 1.0)
     static let windowHighlights: Shoulder = (knee: 55.0, width: 1.5, slope: 0.8)
+    static let backgroundHighlights: Shoulder = (knee: 62.0, width: 1.5, slope: 0.8)
     /// The share of a pixel's stops measured from its region (`highlightsRegionShare`).
     static let highlightsRegionShare = 0.5
 }

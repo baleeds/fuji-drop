@@ -622,6 +622,32 @@ under the haze with a dark seam at the join; the owner's Sky Exposure is −0.25
 
 The pull is on in the editor (`AutoSkyTuning.enabled`) since the owner checked the sheet.
 
+### Background pulled behind people in shade (Dec 9)
+
+The owner's case: people in shade before a sunny background (DSCF4840, the UTV). Exposing for
+the people pushes the background up the stock's shoulder. The owner brings it back with the
+Background's Exposure, Highlights to finish; Highlights alone was the wrong lead (at −100 on
+the first shoulder the sunny grass moved 89 → 87 luma; Exposure −1.0 in all, 89 → 81, read
+better). The Background mask gained Highlights (edit version 19), kept gentle for hand edits.
+
+- Metering (`BackgroundMeterDataTests`, 48 sample photos with a Subject): the background's
+  mean over the Subject's misses DSCF4840 (+0.87, mid-pack: the shaded UTV beside the people
+  is background too). Its bright part, the 75th-percentile cells, finds it: +2.76.
+- Over +2.5 stops: 8 photos. Out by rule: snow (DSCF9535 0.82, DSCF0203 0.73; the owner: a
+  snowy background is meant to be bright) and no face found (DSCF0203, DSCF0934, DSCF3377).
+  DSCF1700 sits just under, at +2.49.
+- The owner's pulls (by hand, Dec 9), Background Exposure / Highlights: DSCF4840 −1.0 / −26,
+  DSCF3213 −0.7 / −22, DSCF0267 −0.8 / −30 (all three at +2.75 to +2.79), DSCF3628, a lit room
+  behind, −0.4 / −20 (at +2.97). The amount follows the light, not the gap.
+- DSCF0267 at −0.8: a white rim along her arm, the Subject mask reaching a pixel or two past
+  the skin. Background Choke +0.08 closes it; +0.15 draws a dark line on the skin.
+- `AutoBackground` (on since Dec 9, when the owner checked the sheet; `AutoBackgroundTuning.enabled`): portraits, not snow, at +2.5 or
+  over, eased in from +2.25: −0.85 / −26 in daylight, toward −0.4 / −20 with Auto's indoor
+  reading, Choke +0.08. On the owner's four: −0.85 / −26 (three), −0.47 / −21 (DSCF3628). It
+  also reaches DSCF1700 (−0.81, the sky behind a boy on a climbing frame) and DSCF0575 (−0.30,
+  the owner's own −0.17). Eased in from +2.0 it had reached DSCF0575 at −0.57, DSCF3657 at
+  −0.24 and DSCF3286; narrowed to +2.25 on the owner's word, Dec 9.
+
 ## Testing
 
 - **Contact sheets**: an `AutoSheetTests` like `StockSheetTests`: every sample as opened, and

@@ -111,6 +111,17 @@ enum AutoReference {
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
 
+    /// The photos a data test reads: `selectedRAFs`, and those under FUJIDROP_RAF_DIR when it's
+    /// set, each path once; skips the test without any.
+    static func dataRAFs() throws -> [URL] {
+        var urls = selectedRAFs
+        if ProcessInfo.processInfo.environment["FUJIDROP_RAF_DIR"] != nil { urls += try rafsUnderFolder() }
+        var seen = Set<String>()
+        urls = urls.filter { seen.insert($0.standardizedFileURL.path).inserted }
+        guard !urls.isEmpty else { throw XCTSkip("Set FUJIDROP_SAMPLES=1, FUJIDROP_TEST_RAF or FUJIDROP_RAF_DIR.") }
+        return urls
+    }
+
     /// `rafs`, only those named in FUJIDROP_ONLY (comma-separated, no extension) when it's set.
     static var selectedRAFs: [URL] {
         guard let only = ProcessInfo.processInfo.environment["FUJIDROP_ONLY"] else { return rafs }

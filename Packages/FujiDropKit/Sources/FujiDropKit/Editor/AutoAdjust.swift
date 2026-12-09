@@ -242,8 +242,10 @@ public enum AutoAdjust {
         /// picture Auto made; then Skin's and Windows' Highlights (`withMaskHighlights`).
         /// `skyPull`: whether a white sky is pulled until its detail is back after the recipe
         /// (`AutoSky`; on, `AutoSkyTuning.enabled`, since the owner checked it, Dec 8).
+        /// `backgroundPull`: whether a bright background behind people is pulled back
+        /// (`AutoBackground`; off, `AutoBackgroundTuning.enabled`, until it's checked).
         public func withRegions(_ masks: EditMasks, skyPull: Bool = AutoSkyTuning.enabled,
-                                progress: Progress? = nil) -> Result {
+                                backgroundPull: Bool = AutoBackgroundTuning.enabled, progress: Progress? = nil) -> Result {
             var found = Found(masks)
             if let scene {
                 found.portraitFaces = scene.faces.count
@@ -256,6 +258,7 @@ public enum AutoAdjust {
             }
             var r = withRegions(found)
             if skyPull { r = r.withSkyPull(masks, found: found, progress: progress) }
+            if backgroundPull { r = r.withBackgroundPull(found: found) }
             return r.withMaskHighlights(masks, progress: progress)
         }
     }

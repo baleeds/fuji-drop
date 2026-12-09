@@ -22,12 +22,7 @@ final class AutoSkyDataTests: XCTestCase {
     static let longEdge = 640.0
 
     func testDumpSkyData() throws {
-        let env = ProcessInfo.processInfo.environment
-        var urls = AutoReference.selectedRAFs
-        if env["FUJIDROP_RAF_DIR"] != nil { urls += try AutoReference.rafsUnderFolder() }
-        var seenPaths = Set<String>()
-        urls = urls.filter { seenPaths.insert($0.standardizedFileURL.path).inserted }
-        guard !urls.isEmpty else { throw XCTSkip("Set FUJIDROP_SAMPLES=1, FUJIDROP_TEST_RAF or FUJIDROP_RAF_DIR.") }
+        let urls = try AutoReference.dataRAFs()
         // A sheet folder per photo: Fuji's numbers repeat across cards, so a second DSCF0547 gets "DSCF0547-2".
         var seenNames: [String: Int] = [:]
         let folders = Dictionary(uniqueKeysWithValues: urls.map { url -> (URL, String) in

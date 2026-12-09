@@ -134,6 +134,8 @@ extension AutoAdjust {
         public var regions: Set<MaskRegion> = []
         /// Sky enough for the sky recipe and no portrait faces (`AutoRegionTuning.skyCoverage`).
         public var isLandscape: Bool { portraitFaces == 0 && sky >= AutoRegionTuning.skyCoverage }
+        /// Faces Auto counts and a Subject found: a portrait the background is metered against.
+        public var isPortrait: Bool { portraitFaces > 0 && subject }
 
         public init(faces: Int = 0, portraitFaces: Int? = nil, subject: Bool = false, sky: Double = 0, mountains: Double = 0,
                     regions: Set<MaskRegion> = []) {
@@ -159,7 +161,10 @@ extension AutoAdjust {
     public static func regions(_ found: Found, on s: EditSettings) -> (settings: EditSettings, notes: [String]) {
         let before = s.sharpening
         var (s, notes) = recipe(found, on: s)
-        detail(found, added: s.sharpening - before, &s, &notes)
+        // Auto's whole-frame Sharpening, whether this run or an earlier one added it (Auto again on
+        // an edit it made keeps the detail it set): the edit's when it's `landscapeDetail`'s.
+        let auto = abs(s.sharpening - AutoRegionTuning.landscapeDetail.sharpening) < 0.001
+        detail(found, added: auto ? s.sharpening : s.sharpening - before, &s, &notes)
         return (s, notes)
     }
 

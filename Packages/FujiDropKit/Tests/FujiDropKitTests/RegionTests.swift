@@ -29,6 +29,9 @@ final class RegionRecipeTests: XCTestCase {
         XCTAssertEqual(s.sharpening + s[.greenery].sharpening, 0, accuracy: 1e-12, "greenery unsharpened")
         XCTAssertEqual(s.sharpening + s[.sky].sharpening, -0.05, accuracy: 1e-12, "the sky as in a portrait")
         XCTAssertEqual(s[.ground].sharpening, 0.03, "an offset on the whole frame's")
+        let again = AutoAdjust.regions(.init(sky: 0.4, regions: [.greenery]), on: s).settings
+        XCTAssertEqual(again.sharpening + again[.greenery].sharpening, 0, accuracy: 1e-12, "Auto again: still unsharpened")
+        XCTAssertEqual(again.sharpening + again[.sky].sharpening, -0.05, accuracy: 1e-12)
         XCTAssertEqual(s[.walls].texture, -0.03)
         XCTAssertTrue(s[.windows].isIdentity, "no detail sliders")
         XCTAssertEqual(s[.sky].texture, -0.25)

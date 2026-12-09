@@ -385,29 +385,57 @@ final class EditRendererTests: XCTestCase {
         XCTAssertEqual(old.forStorage.version, EditSettings.layersVersion)
     }
 
+    /// A flat grey `y` (linear) through `region`'s masked tone with `adjustments`, under a mask of
+    /// `mask`: the light out.
+    static func masked(_ y: Double, _ adjustments: EditSettings.MaskAdjustments, region: MaskRegion, mask: Double = 1,
+                       stock: FilmStock) -> Double {
+        let light = CIImage(color: CIColor(red: y, green: y, blue: y, colorSpace: EditRenderer.linearSRGB)!)
+            .cropped(to: CGRect(x: 0, y: 0, width: 4, height: 4))
+        // A mask's values are as they are (`EditRenderer.lumaImage`), not colour-managed.
+        let m = CIImage(color: CIColor(red: mask, green: mask, blue: mask, colorSpace: EditRenderer.linearSRGB)!).cropped(to: light.extent)
+        let out = FilmLight.maskedTone(light, mask: m, adjustments: adjustments, region: region,
+                                       pivot: 0.18, base: EditRenderer.grey(light), shift: 0, stock: stock, exposure: 0)
+        var px = [Float](repeating: 0, count: 4)
+        EditRenderer.context.render(out, toBitmap: &px, rowBytes: 16, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+                                    format: .RGBAf, colorSpace: EditRenderer.linearSRGB)
+        return Double(px[1])
+    }
+
     /// A region's Highlights pull only its bright end: a grey well under the knee is untouched,
     /// one well over comes down, and blending in stops darkens a half-masked pixel by half the
     /// stops.
     func testRegionHighlightsAndStopsBlend() throws {
         let stock = try XCTUnwrap(StockLibrary.standard)
         let knee = FilmLight.light(rendering: FilmTuning.skinHighlights.knee, stock: stock, exposure: 0)
-        func gained(_ y: Double, amount: Double, mask: Double = 1, exposure: Double = 0) throws -> Double {
-            let light = CIImage(color: CIColor(red: y, green: y, blue: y, colorSpace: EditRenderer.linearSRGB)!)
-                .cropped(to: CGRect(x: 0, y: 0, width: 4, height: 4))
-            // A mask's values are as they are (`EditRenderer.lumaImage`), not colour-managed.
-            let m = CIImage(color: CIColor(red: mask, green: mask, blue: mask, colorSpace: EditRenderer.linearSRGB)!).cropped(to: light.extent)
-            let out = FilmLight.maskedTone(light, mask: m, adjustments: .init(exposure: exposure, highlights: amount), region: .skin,
-                                           pivot: 0.18, base: EditRenderer.grey(light), shift: 0, stock: stock, exposure: 0)
-            var px = [Float](repeating: 0, count: 4)
-            EditRenderer.context.render(out, toBitmap: &px, rowBytes: 16, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
-                                        format: .RGBAf, colorSpace: EditRenderer.linearSRGB)
-            return Double(px[1])
+        func gained(_ y: Double, amount: Double, mask: Double = 1, exposure: Double = 0) -> Double {
+            Self.masked(y, .init(exposure: exposure, highlights: amount), region: .skin, mask: mask, stock: stock)
         }
-        XCTAssertEqual(try gained(knee / 2, amount: -1), knee / 2, accuracy: knee * 0.01)
+        XCTAssertEqual(gained(knee / 2, amount: -1), knee / 2, accuracy: knee * 0.01)
         let bright = knee * 4
-        XCTAssertLessThan(try gained(bright, amount: -1), bright * 0.5)
-        XCTAssertGreaterThan(try gained(bright, amount: -1), knee, "a shoulder, not a cut")
-        XCTAssertEqual(try gained(0.5, amount: 0, mask: 0.5, exposure: -4), 0.5 * pow(2, -2), accuracy: 0.01)
+        XCTAssertLessThan(gained(bright, amount: -1), bright * 0.5)
+        XCTAssertGreaterThan(gained(bright, amount: -1), knee, "a shoulder, not a cut")
+        XCTAssertEqual(gained(0.5, amount: 0, mask: 0.5, exposure: -4), 0.5 * pow(2, -2), accuracy: 0.01)
+    }
+
+    /// Version 19: the Background mask's Highlights (a sunlit background behind people in shade):
+    /// kept through its sliders, saved as 19 only when used, and a shoulder of its own.
+    func testBackgroundHighlights() throws {
+        XCTAssertTrue(MaskRegion.background.sliders.contains(.highlights))
+        var s = EditSettings()
+        s[.background] = .init(exposure: -0.13)
+        XCTAssertEqual(s.forStorage.version, EditSettings.layersVersion, "without Highlights, as before")
+        s[.background].highlights = -0.6
+        XCTAssertEqual(s[.background].highlights, -0.6)
+        XCTAssertTrue(EditAnalysis.isNeeded(for: s), "Highlights read the base layer")
+        XCTAssertEqual(s.forStorage.version, 19)
+        let back = try XCTUnwrap(EditSettings.decode(s.encoded()))
+        XCTAssertEqual(back[.background].highlights, -0.6)
+
+        let stock = try XCTUnwrap(StockLibrary.standard)
+        let knee = FilmLight.light(rendering: FilmTuning.backgroundHighlights.knee, stock: stock, exposure: 0)
+        func pulled(_ y: Double) -> Double { Self.masked(y, .init(highlights: -1), region: .background, stock: stock) }
+        XCTAssertEqual(pulled(knee / 2), knee / 2, accuracy: knee * 0.01, "mid-tones kept")
+        XCTAssertLessThan(pulled(knee * 4), knee * 4 * 0.6, "the bright end down")
     }
 
     func testFinishedSizeIsGeometrys() {
