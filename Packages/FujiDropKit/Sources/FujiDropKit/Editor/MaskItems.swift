@@ -214,7 +214,7 @@ extension EditMasks {
 
     /// An item's share of the photo, as the Masks list shows it.
     public func coverageText(of item: MaskItem) -> String {
-        guard has(item) else { return "—" }
+        guard item.isAvailable(in: self) else { return "—" }
         return coverage(item.main).map { Self.percent($0) } ?? ""
     }
 

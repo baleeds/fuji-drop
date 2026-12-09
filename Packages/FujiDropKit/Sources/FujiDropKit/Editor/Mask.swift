@@ -425,10 +425,11 @@ extension EditSettings {
     /// The layers that change the picture, in render order.
     public var activeLayers: [Mask] { layers.filter(\.isActive) }
 
-    /// The first layer taking the region's behaviour (`Mask.region`), if any: not one that
-    /// inverts its mask (an inverted Sky adjusts everything but the sky).
+    /// The first layer that is the region's mask as it is, if any: not one that inverts it (an
+    /// inverted Sky adjusts everything but the sky), nor one combining others with it (Sky less
+    /// the buildings), nor a gradient. Auto's and the region subscript's layer.
     public func layerIndex(_ region: MaskRegion) -> Int? {
-        layers.firstIndex { $0.region == region && !$0.invertsMask }
+        layers.firstIndex { $0.region == region && !$0.invertsMask && !$0.isCombined && $0.gradient == nil }
     }
 
     /// Where a new layer on `region` goes: by `MaskRegion` order among the layers there (People's

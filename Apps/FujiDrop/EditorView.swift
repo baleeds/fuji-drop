@@ -1257,10 +1257,25 @@ private struct MaskControls: View {
                 ForEach(selected.layers) { layer in
                     MaskSliders(model: model, layer: layer)
                 }
-                // The mask itself (People: the person's), after its adjustments.
-                SectionHeader("Edge")
-                EditSlider("Choke", value: $model.settings[steps: selected.id].choke, model: model)
-                EditSlider("Feather", value: $model.settings[steps: selected.id].feather, range: 0...1, model: model, display: Self.wholePercent)
+                // The mask itself (People: the person's), after its adjustments. A gradient (made on
+                // the Mac) has no Choke or Feather steps: a radial one its own Feather.
+                switch selected.main.gradient {
+                case .radial(let ellipse):
+                    SectionHeader("Gradient")
+                    EditSlider("Feather", value: Binding(
+                        get: { ellipse.feather },
+                        set: { v in
+                            var e = ellipse
+                            e.feather = v
+                            model.settings[gradient: selected.id, selection: selected.id] = .radial(e)
+                        }), range: 0...1, model: model, display: Self.wholePercent)
+                case .linear:
+                    EmptyView()
+                case nil:
+                    SectionHeader("Edge")
+                    EditSlider("Choke", value: $model.settings[steps: selected.id].choke, model: model)
+                    EditSlider("Feather", value: $model.settings[steps: selected.id].feather, range: 0...1, model: model, display: Self.wholePercent)
+                }
                 if selected.isPeople, model.hasFaces || model.settings.usesFaces {
                     SectionHeader("Face")
                     EditSlider("Smooth Skin", value: $model.settings.faceSkin, range: 0...1, model: model, display: Self.wholePercent)
@@ -1285,8 +1300,10 @@ private struct MaskControls: View {
                 Button("Duplicate", systemImage: "plus.square.on.square") { model.duplicateMask(item) }
             }
             if case .library = model.target {
-                Button("Regenerate Mask", systemImage: "arrow.triangle.2.circlepath") { model.regenerateMasks(item) }
-                    .disabled(!model.canRegenerateMasks)
+                if !item.groups.isEmpty {
+                    Button("Regenerate Mask", systemImage: "arrow.triangle.2.circlepath") { model.regenerateMasks(item) }
+                        .disabled(!model.canRegenerateMasks)
+                }
             }
             Divider()
             Button("Delete", systemImage: "trash", role: .destructive) { model.deleteMask(item) }

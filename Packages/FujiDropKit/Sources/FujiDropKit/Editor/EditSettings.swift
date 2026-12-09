@@ -311,7 +311,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// Background's detail stop at skin, so they need it exact too: without the face parts skin
     /// is the colour rule, which takes in pale clothes, and the save would differ from the preview.
     /// Gradients alone need nothing measured (docs/MASKS-PLAN.md M5 step 2): they're drawn.
-    public var needsMasks: Bool { usesMeasuredMasks || usesFaces }
+    /// A gradient's detail stops at skin too (`needsFaceParts`), so one with detail needs them.
+    public var needsMasks: Bool { usesMeasuredMasks || needsFaceParts }
     /// Skin is exact on faces with the face parts; a mask's detail stops at skin, so a layer that
     /// takes in people (the Subject, an inverted mask) needs them too: without, skin is the colour
     /// rule, which takes in pale clothes, and the save would differ from the preview.

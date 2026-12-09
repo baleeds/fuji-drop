@@ -113,6 +113,12 @@ final class MaskGradientTests: XCTestCase {
         let drawn = EditRenderer.finish(light, settings: s, analysis: nil, masks: nil)
         XCTAssertLessThan(value(drawn, 0.5, 0.02), value(plain, 0.5, 0.02) * 0.7, "darker at the top")
         XCTAssertEqual(value(drawn, 0.5, 0.9), value(plain, 0.5, 0.9), accuracy: 0.0005, "as it was below")
+        XCTAssertEqual(masks.coverageText(of: try XCTUnwrap(s.maskItems.first)), "", "no share, but not missing")
+        // Detail stops at skin, so a gradient with detail needs the skin measured.
+        s[layer: id].texture = 0.5
+        XCTAssertTrue(s.needsMasks)
+        XCTAssertTrue(s.needsFaceParts)
+        s[layer: id].texture = 0
         s.addSelection(.sky, mode: .add, toLayer: id)
         XCTAssertTrue(s.needsMasks, "the sky is measured")
     }

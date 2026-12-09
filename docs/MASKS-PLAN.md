@@ -827,7 +827,16 @@ over 8 levels (6 masks); hair strands and branches stay, a little softer
   yet), the render resolves masks against `EditMasks.unmeasured`: gradients draw, found masks are
   left out until they come. Both editors treat a mask of gradients only as available before the
   masks are found (its sliders, Show Mask; `MaskItem.isAvailable(in:)`).
-- **Not yet:** not on the phone (it renders them). Not tried in the running app.
+- **Review fixes (Dec 8):** a gradient with detail (Texture, Clarity, Sharpening) needs the
+  masks measured with face parts, as its detail stops at skin (`needsMasks` takes in
+  `needsFaceParts`), so its export matches the preview. A later selection not found in the photo
+  is empty, still inverted and joined (Sky ∩ missing Water: nothing; Sky + inverted missing Water:
+  everything). Auto and the region subscript (`layerIndex(_ region:)`) skip a combined or gradient
+  mask and make their own. A combined mask's Contrast pivots on the default tones, not its first
+  selection's. The Masks list shows no share, not "—", for a gradient. The phone shows a
+  gradient's Feather (radial) in place of Edge, and no Regenerate for a mask of gradients only.
+- **Not yet:** making gradients on the phone (it renders and adjusts them). Not tried in the
+  running app.
 - Tests: `MaskGradientTests` (shapes, turning, saving, combining, not held, `shownPoint`, rendering
   without measured masks, `allCases` the measured regions). On
   DSCF0765 (a probe, since removed): a linear one from the top to 45 % at −1.5 EV darkened the sky

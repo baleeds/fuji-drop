@@ -620,15 +620,18 @@ extension EditRenderer {
 
         /// The one resolver (docs/MASKS-PLAN.md M3, M5): a layer's mask, its selections combined
         /// in order, each with its steps done and inverted if it says so. The editor, Show Mask and
-        /// export all take a layer's mask from here. A selection not found in this photo is left
-        /// out; without the first there's no mask. A combination of found masks is held like they
+        /// export all take a layer's mask from here. A later selection not found in this photo is
+        /// empty; without the first there's no mask. A combination of found masks is held like they
         /// are (`HeldMaps`), so it's made again only when one of them is; one with a gradient is
         /// made as it's drawn, inline.
         func mask(_ layer: Mask) -> CIImage? {
-            let found = layer.selections.enumerated().compactMap { i, s in
-                uninverted(s, key: i == 0 ? layer.id : s.id).map { (s, $0) }
+            // Without the first there's no mask; a later one not found is empty, still inverted
+            // and joined as it says (an intersect with it leaves nothing).
+            guard let own = uninverted(layer.selections[0], key: layer.id) else { return nil }
+            let found = [(layer.selections[0], own)] + layer.selections.dropFirst().map { s in
+                (s, uninverted(s, key: s.id) ?? Self.nothing)
             }
-            guard let first = found.first, first.0.id == layer.id else { return nil }
+            let first = found[0]
             func combination() -> CIImage {
                 found.dropFirst().reduce(inverted(first.1, first.0.inverted)) {
                     combined($0, inverted($1.1, $1.0.inverted), $1.0.mode)
@@ -640,6 +643,9 @@ extension EditRenderer {
             let tag = found.map { "\($0.0.mode.rawValue)\($0.0.inverted ? "~" : "")" }.joined(separator: " ")
             return EditRenderer.held("selections \(layer.id)", from: found.map(\.1), tag: tag, combination)
         }
+
+        /// An empty mask, the same image every render (so a combination with it is held).
+        static let nothing = CIImage(color: .black)
 
         /// One selection's mask (held under `key`) before it's inverted, which the selection does
         /// when `inverted`. An auto mask's with its steps done: the Background (the Subject

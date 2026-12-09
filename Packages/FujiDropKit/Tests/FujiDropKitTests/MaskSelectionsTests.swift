@@ -108,6 +108,48 @@ final class MaskSelectionsTests: XCTestCase {
         XCTAssertEqual(try sky(.add, invertFirst: true), [1, 1, 0, 1], "everything but the sky, and the Subject")
     }
 
+    /// A later selection not in the photo is empty, still inverted and joined as it says: an
+    /// intersect with it leaves nothing, an inverted one added takes everything (no water here).
+    func testAMissingSelectionIsEmpty() throws {
+        let (m, guide) = skyAndSubject()
+        let resolver = EditRenderer.MaskResolver(masks: m, guide: guide)
+        var l = Mask(.sky)
+        let water = l.addSelection(.water, mode: .add)
+        XCTAssertEqual(samples(try XCTUnwrap(resolver.mask(l))), [0, 1, 1, 0], "added: the sky alone")
+        l.selections[1].mode = .intersect
+        XCTAssertEqual(samples(try XCTUnwrap(resolver.mask(l))), [0, 0, 0, 0], "only where both are: nowhere")
+        l.selections[1].mode = .add
+        l.selections[l.selectionIndex(id: water)!].inverted = true
+        XCTAssertEqual(samples(try XCTUnwrap(resolver.mask(l))), [1, 1, 1, 1], "everything that isn't water")
+        // Held all the same.
+        let held = HeldMaps(rect: guide.extent)
+        let a = EditRenderer.$heldMaps.withValue(held) { EditRenderer.MaskResolver(masks: m, guide: guide).mask(l) }
+        let b = EditRenderer.$heldMaps.withValue(held) { EditRenderer.MaskResolver(masks: m, guide: guide).mask(l) }
+        XCTAssertTrue(try XCTUnwrap(a) === XCTUnwrap(b))
+    }
+
+    /// Auto (the region subscript) leaves a mask that combines others alone: it makes its own.
+    func testAutoLeavesCombinedMasksAlone() throws {
+        var s = EditSettings()
+        s[.sky].exposure = 0.5
+        let mine = s.layers[0].id
+        s.addSelection(.buildings, mode: .subtract, toLayer: mine)
+        XCTAssertNil(s.layerIndex(.sky))
+        XCTAssertEqual(s[.sky].exposure, 0, "not mine")
+        s[.sky].exposure = -0.3
+        XCTAssertEqual(s.layers.count, 2)
+        XCTAssertEqual(s[layer: mine].exposure, 0.5, "mine untouched")
+        XCTAssertEqual(s[.sky].exposure, -0.3)
+        // A combined mask's tones aren't its first selection's alone: the default pivot.
+        var m = EditMasks.unmeasured
+        m.subject = SubjectMask(subject: EditRenderer.lumaImage([1], width: 1, height: 1), coverage: 1,
+                                subjectTones: RegionTones(midtone: 0.7), backgroundTones: .empty)
+        var subject = Mask(.subject)
+        XCTAssertEqual(m.tones(subject).midtone, 0.7)
+        subject.addSelection(.sky, mode: .subtract)
+        XCTAssertEqual(m.tones(subject).midtone, RegionTones.empty.midtone)
+    }
+
     /// The combination is held like the masks it's made of: a second render makes nothing, an
     /// inverted selection included; a new mode makes it again.
     func testCombinedMasksAreHeld() throws {
