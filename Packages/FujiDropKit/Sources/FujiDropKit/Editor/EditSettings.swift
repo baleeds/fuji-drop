@@ -418,6 +418,40 @@ public struct EditSettings: Codable, Equatable, Sendable {
         set { straighten = mirrored ? -newValue : newValue }
     }
 
+    /// Vertical and Horizontal as they move the finished picture: Vertical widens its top,
+    /// Horizontal enlarges its right side. The warp comes before the mirror and the quarter
+    /// turns, so on a sideways picture they swap, and a flip or turn can change their sign.
+    /// Each quarter turn clockwise brings the left side to the top (as `orientedPoint`).
+    var shownUpright: (vertical: Double, horizontal: Double) {
+        get {
+            var p = (vertical: vertical, horizontal: mirrored ? -horizontal : horizontal)
+            for _ in 0..<rotation { p = (-p.horizontal, p.vertical) }
+            return p
+        }
+        set {
+            var p = newValue
+            for _ in 0..<rotation { p = (p.horizontal, -p.vertical) }
+            (vertical, horizontal) = (p.vertical, mirrored ? -p.horizontal : p.horizontal)
+        }
+    }
+    public var shownVertical: Double {
+        get { shownUpright.vertical }
+        set { shownUpright.vertical = newValue }
+    }
+    public var shownHorizontal: Double {
+        get { shownUpright.horizontal }
+        set { shownUpright.horizontal = newValue }
+    }
+
+    /// `shownVertical` or `shownHorizontal` set to `value`, as the sliders set them: with the
+    /// lens's focal length taken from `source` the first time (`focal35`), and let go when both
+    /// are back at 0 (so the edit is as it was).
+    public mutating func setShown(_ key: WritableKeyPath<EditSettings, Double>, _ value: Double,
+                                  lens source: EditRenderer.Source?) {
+        self[keyPath: key] = value
+        if !usesUpright { focal35 = 0 } else if focal35 == 0, let source { focal35 = source.focal35 }
+    }
+
     /// Whether the finished picture is turned on its side (its width and height swap).
     public var turnsSideways: Bool { rotation % 2 == 1 }
 

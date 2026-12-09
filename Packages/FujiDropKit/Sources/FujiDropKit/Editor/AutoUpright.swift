@@ -13,7 +13,8 @@ import Foundation
 ///   full would cut off heads and feet, so then it's roll only. Roll alone on a tipped camera
 ///   picks one post of a fan (DSCF3710's porch); the owner judged roll and Vertical together
 ///   good there and on DSCF3641's kitchen (Dec 9).
-/// - An edit with its own Straighten, Vertical or Horizontal keeps it.
+/// - An edit with its own Straighten, Vertical, Horizontal or crop keeps it (a turn would move
+///   what's in the crop).
 public enum AutoUprightTuning {
     /// Whether Auto straightens.
     public static let enabled = true
@@ -54,9 +55,9 @@ public enum AutoUpright {
 
 extension AutoAdjust.Result {
     /// Straightened by the photo's lines (`AutoUpright`); as it is if the edit has its own
-    /// Straighten, Vertical or Horizontal, or the lines don't say.
+    /// Straighten, Vertical, Horizontal or crop, or the lines don't say.
     func withUpright(_ masks: EditMasks, progress: AutoAdjust.Progress? = nil) -> AutoAdjust.Result {
-        guard let scene, edit.straighten == 0, !edit.usesUpright else { return self }
+        guard let scene, edit.straighten == 0, !edit.usesUpright, edit.crop.clamped.isFull else { return self }
         progress?("Finding the horizon and upright lines")
         guard let reading = try? AutoUpright.lines(scene.source, sky: masks.scene?.maps[.sky]).reading else { return self }
         var result = self

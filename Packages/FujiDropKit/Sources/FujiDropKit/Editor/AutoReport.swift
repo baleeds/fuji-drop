@@ -46,8 +46,8 @@ extension AutoAdjust {
 
         let degrees = { (x: Double) in String(format: "%+.1f°", x) }
         add("Crop", "Straighten", before.shownStraighten, after.shownStraighten, degrees)
-        add("Crop", "Vertical", before.vertical, after.vertical, degrees)
-        add("Crop", "Horizontal", before.horizontal, after.horizontal, degrees)
+        add("Crop", "Vertical", before.shownVertical, after.shownVertical, degrees)
+        add("Crop", "Horizontal", before.shownHorizontal, after.shownHorizontal, degrees)
 
         add("Detail", "Texture", before.texture, after.texture, slider)
         add("Detail", "Clarity", before.clarity, after.clarity, slider)

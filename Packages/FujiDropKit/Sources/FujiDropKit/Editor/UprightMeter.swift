@@ -199,8 +199,8 @@ public enum UprightMeter {
     }
 
     /// The upright lines' lean and the camera's tip, from where they meet (a point far above or
-    /// below, or none: parallel), if enough of them (three, half the height between them) agree on
-    /// it, with the lines that do.
+    /// below, or none: parallel), if enough of them agree on it (four, weighing a third of the
+    /// height between them, spread over a third of the width), with the lines that do.
     static func upright(_ segments: [Segment], width w: Int, height h: Int, focal f: Double)
         -> (lean: Double, tip: Double, lines: [Segment])? {
         var lines = segments.filter { abs($0.lean) <= near }
@@ -222,6 +222,8 @@ public enum UprightMeter {
             if kept.count == lines.count { break }
             lines = kept
         }
+        // Where the lines left meet (the last pass may have dropped some).
+        if lines.count >= 3 { point = meeting(lines, weights: weights(lines), centre: c, focal: f) }
         // Enough of them, across the picture (bunched together, where they meet is a guess).
         let xs = lines.flatMap { [$0.a.x, $0.b.x] }
         guard lines.count >= 4, weights(lines).reduce(0, +) >= Double(h) / 3,
@@ -407,7 +409,8 @@ public enum UprightMeter {
         }
         let (length, width) = (hi - lo + 1, nhi - nlo + 1)
         guard length >= 8 * width, Double(region.count) >= 0.6 * length * width else { return nil }
-        // Gradients sit at pixel corners: half a pixel on, to the pixels' centres' frame.
+        // Gradient (x, y) sits where pixels x and x + 1 (y and y + 1) meet: x + 1 with pixel x
+        // spanning x…x + 1, as the segments are measured.
         let centre = SIMD2(mx + 1, my + 1)
         return Segment(a: centre + dir * lo, b: centre + dir * hi)
     }

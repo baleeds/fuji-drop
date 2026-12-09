@@ -18,9 +18,13 @@ public struct Upright: Equatable, Sendable {
     /// homogeneous coordinates.
     public let matrix: simd_double3x3
 
-    /// The most Vertical or Horizontal there can be: beyond, a wide lens's corners turn past the
-    /// side of the camera.
+    /// The most Vertical or Horizontal there can be.
     public static let limit = 30.0
+    /// How far in front of the lens every corner of the picture stays (its depth, in focal
+    /// lengths, against 1 unturned): a wide lens turned far brings corners round to the side of
+    /// the camera, and past it the picture folds. Vertical and Horizontal are eased back together
+    /// until it holds.
+    static let nearest = 0.25
     /// The focal length taken when the file doesn't say (35 mm-equivalent).
     public static let defaultFocal35 = 35.0
     /// Angles this small (degrees) are none.
@@ -34,7 +38,7 @@ public struct Upright: Equatable, Sendable {
 
     /// Nil when there's nothing to undo.
     init?(extent e: CGRect, straighten: Double, vertical: Double = 0, horizontal: Double = 0, focal35: Double = 0) {
-        let v = min(max(vertical, -Self.limit), Self.limit), h = min(max(horizontal, -Self.limit), Self.limit)
+        var v = min(max(vertical, -Self.limit), Self.limit), h = min(max(horizontal, -Self.limit), Self.limit)
         guard abs(v) > Self.least || abs(h) > Self.least else {
             guard abs(straighten) > Self.least else { return nil }
             let t = Self.turn(extent: e, degrees: straighten)
@@ -44,8 +48,17 @@ public struct Upright: Equatable, Sendable {
         let f = Self.focalPixels(focal35, extent: e)
         let (cx, cy) = (Double(e.midX), Double(e.midY))
         let k = simd_double3x3(rows: [SIMD3(f, 0, cx), SIMD3(0, f, cy), SIMD3(0, 0, 1)])
-        let turned = k * Self.rotation(h, axis: [0, 1, 0]) * Self.rotation(-v, axis: [1, 0, 0])
-            * Self.rotation(straighten, axis: [0, 0, 1]) * k.inverse
+        func rotation() -> simd_double3x3 {
+            Self.rotation(h, axis: [0, 1, 0]) * Self.rotation(-v, axis: [1, 0, 0]) * Self.rotation(straighten, axis: [0, 0, 1])
+        }
+        let rays = [(e.minX, e.minY), (e.maxX, e.minY), (e.minX, e.maxY), (e.maxX, e.maxY)]
+            .map { k.inverse * SIMD3(Double($0.0), Double($0.1), 1) }
+        var r = rotation()
+        for _ in 0..<100 where rays.contains(where: { (r * $0).z < Self.nearest }) {
+            (v, h) = (v * 0.95, h * 0.95)
+            r = rotation()
+        }
+        let turned = k * r * k.inverse
         // The picture's centre back to the frame's (a long lens tipped far moves it out of frame),
         // then scaled about it to fill.
         let centre = Self.apply(turned, CGPoint(x: cx, y: cy))

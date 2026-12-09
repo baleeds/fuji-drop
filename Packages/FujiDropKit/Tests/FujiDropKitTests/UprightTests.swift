@@ -61,10 +61,39 @@ final class UprightTests: XCTestCase {
         XCTAssertGreaterThan(right, left)
     }
 
+    /// Shown Vertical widens the finished picture's top and shown Horizontal enlarges its right
+    /// side, however it's turned or flipped: what's at the finished picture's top (right) edge
+    /// spans less of the decoded picture than what's at its bottom (left).
+    func testShownUprightFollowsTheTurnAndFlip() {
+        func span(_ s: EditSettings, _ a: CGPoint, _ b: CGPoint) -> Double {
+            let (p, q) = (EditRenderer.decodedPoint(a, settings: s, size: size, cropShown: false),
+                          EditRenderer.decodedPoint(b, settings: s, size: size, cropShown: false))
+            return hypot((p.x - q.x) * size.width, (p.y - q.y) * size.height)
+        }
+        for rotation in 0..<4 { for mirrored in [false, true] {
+            var s = EditSettings()
+            (s.rotation, s.mirrored, s.focal35) = (rotation, mirrored, 35)
+            s.shownVertical = 10
+            XCTAssertEqual(s.shownVertical, 10, accuracy: 1e-9)
+            XCTAssertEqual(s.shownHorizontal, 0, accuracy: 1e-9)
+            let top = span(s, CGPoint(x: 0.2, y: 0.1), CGPoint(x: 0.8, y: 0.1))
+            let bottom = span(s, CGPoint(x: 0.2, y: 0.9), CGPoint(x: 0.8, y: 0.9))
+            XCTAssertLessThan(top, bottom * 0.98, "vertical, rotation \(rotation) mirrored \(mirrored)")
+            (s.shownVertical, s.shownHorizontal) = (0, 10)
+            XCTAssertEqual(s.shownVertical, 0, accuracy: 1e-9)
+            XCTAssertEqual(s.shownHorizontal, 10, accuracy: 1e-9)
+            let right = span(s, CGPoint(x: 0.9, y: 0.2), CGPoint(x: 0.9, y: 0.8))
+            let left = span(s, CGPoint(x: 0.1, y: 0.2), CGPoint(x: 0.1, y: 0.8))
+            XCTAssertLessThan(right, left * 0.98, "horizontal, rotation \(rotation) mirrored \(mirrored)")
+        } }
+    }
+
     /// Warped, the picture still covers the frame, and is no larger than it needs to be: some
     /// corner of the frame lies on its edge.
     func testFillsTheFrame() {
-        for (r, v, h, focal) in [(0.0, 15.0, 0.0, 35.0), (3, -8, 6, 27), (-4, 20, -12, 50), (0, 0, 25, 24)] {
+        for (r, v, h, focal) in [(0.0, 15.0, 0.0, 35.0), (3, -8, 6, 27), (-4, 20, -12, 50), (0, 0, 25, 24),
+                                    // A 13 mm-equivalent lens turned as far as it goes: eased back.
+                                    (2, 30, 30, 13), (0, -30, -30, 15)] {
             let up = Upright(extent: extent, straighten: r, vertical: v, horizontal: h, focal35: focal)!
             let corners = [CGPoint(x: 0, y: 0), CGPoint(x: 600, y: 0), CGPoint(x: 0, y: 400), CGPoint(x: 600, y: 400)]
             let back = corners.map(up.unapply)
@@ -88,6 +117,28 @@ final class UprightTests: XCTestCase {
             XCTAssertEqual(back.x, shown.x, accuracy: 1e-9)
             XCTAssertEqual(back.y, shown.y, accuracy: 1e-9)
         }
+    }
+
+    /// A wide lens turned far is eased back until every corner stays in front of the lens: its
+    /// warped corners keep their places round the frame (the picture doesn't fold).
+    func testWideLensDoesNotFold() {
+        let up = Upright(extent: extent, straighten: 0, vertical: 30, horizontal: 30, focal35: 13)!
+        let p = [CGPoint(x: 0, y: 0), CGPoint(x: 600, y: 0), CGPoint(x: 600, y: 400), CGPoint(x: 0, y: 400)].map(up.apply)
+        for i in 0..<4 {
+            let (a, b, c) = (p[i], p[(i + 1) % 4], p[(i + 2) % 4])
+            let cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x)
+            XCTAssertGreaterThan(cross, 0, "corner \(i + 1) turns the wrong way")
+        }
+    }
+
+    /// The lens is let go when Vertical and Horizontal are both back at 0: the edit is as it was.
+    func testSlidersLetGoOfTheLens() {
+        var s = EditSettings()
+        (s.vertical, s.horizontal, s.focal35) = (4, 2, 23)
+        s.setShown(\.shownVertical, 0, lens: nil)
+        XCTAssertEqual(s.focal35, 23)
+        s.setShown(\.shownHorizontal, 0, lens: nil)
+        XCTAssertEqual(s, EditSettings())
     }
 
     func testDecodedPointUndoesTheWarpAndCrop() {
