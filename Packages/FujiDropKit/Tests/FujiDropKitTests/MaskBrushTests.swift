@@ -4,7 +4,7 @@ import XCTest
 
 /// Brushes (docs/MASKS-PLAN.md M5 step 3): strokes painted on pixels at the reference size, soft
 /// at the edge, not building up within a stroke but across strokes, erased; saved as a file named
-/// by content that the edit refers to (version 19); rendered over the decode the right way up,
+/// by content that the edit refers to (version 20); rendered over the decode the right way up,
 /// combined, held; without their pixels, no mask; nothing measured needed.
 final class MaskBrushTests: XCTestCase {
     /// A 3:2 decode: the brush's pixels are 1500 × 1000.

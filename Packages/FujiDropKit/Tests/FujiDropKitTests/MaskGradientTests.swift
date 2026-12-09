@@ -3,7 +3,7 @@ import XCTest
 @testable import FujiDropKit
 
 /// Gradients (docs/MASKS-PLAN.md M5 step 2): a linear one full at its start and gone at its
-/// end, a radial one full inside and gone outside, both eased; saved as version 19 and loaded
+/// end, a radial one full inside and gone outside, both eased; saved as version 20 and loaded
 /// back; usable as a mask's own selection or added to another; held on their parameters; and
 /// their handles land where they're drawn through a crop, straighten and quarter turn.
 final class MaskGradientTests: XCTestCase {

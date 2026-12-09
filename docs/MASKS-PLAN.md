@@ -813,7 +813,7 @@ over 8 levels (6 masks); hair strands and branches stay, a little softer
 - **Storage:** a selection is of a `MaskSelection.Source`, `.auto(AutoMaskRef)` or
   `.gradient(MaskGradient)` (simplified the same day from a gradient kept beside a stand-in auto
   mask), stored under `mask` or `gradient` (the first selection's on the mask, as before); an edit
-  with a gradient saves as 19. Gradients aren't versioned and Regenerate leaves them alone
+  with a gradient saves as 20. Gradients aren't versioned and Regenerate leaves them alone
   (`MaskItem.groups`: its auto masks' groups).
 - **Rendering:** drawn at the decode's size, inline, not held: a few per-pixel filters, cheaper
   than a bitmap made again on every frame of a handle drag. A mask combining a gradient isn't
@@ -853,7 +853,7 @@ over 8 levels (6 masks); hair strands and branches stay, a little softer
   painted. Pixels cover the decoded picture (before crop, straighten, turns, as gradients' points
   do) at 1500 px on the long edge, 8-bit. Kind `MaskRegion.brush` ("brush"), outside `allCases`,
   with the gradients' sliders; `MaskRegion.drawn` (both gradients and the brush) is what the + menus
-  offer. An edit with a brush saves as 19.
+  offer. An edit with a brush saves as 20.
 - **Painting** (`BrushCanvas`): dabs a tenth of the radius apart; each full inside its hard part
   and eased (smoothstep) to its radius. Within a stroke each pixel takes the most any dab gives
   (going back over a spot doesn't build it up); the stroke is then laid on what was there as a
@@ -903,7 +903,7 @@ over 8 levels (6 masks); hair strands and branches stay, a little softer
   included or not; the first included), Vision's selection as a file (`file`, 1500 px, 8-bit) and,
   once done, its matte (`matted`, at the matting size). Kind `MaskRegion.selected` ("selected",
   "Smart Selection"), outside `allCases`, with the brush's sliders; `isDrawn` (made by hand)
-  takes it in, so it needs nothing measured and an edit with one saves as 19 (no new version).
+  takes it in, so it needs nothing measured and an edit with one saves as 20 (no new version).
 - **Selecting** (`SmartSelector`, macOS 27 and iOS 27): `GenerateIterativeSegmentationRequest`
   on the photo's reference decode (`PhotoReading.picture`), accurate. A tap more on the same
   selection is added to the request already made; another box or an undone tap makes a new one
@@ -958,7 +958,7 @@ should work too.
   selection is their maximum. A scribble is drawn at half the picture's size. An included click
   refines the last part; an included stroke adds a part; a click or stroke that leaves out goes
   to every part (a stroke as 8 points spread along it). One saved with the earlier `box` and
-  `taps` loads as one part. The kind's title is now "Object". Still version 19.
+  `taps` loads as one part. The kind's title is now "Object". Still version 20 (19 before the rebase onto main).
 - **Mac:** + → "Select Object…" (its own section, macOS 27). Adding one, or "Select Again" on one,
   starts selecting: a bar at the bottom of the picture (the hint, Add/Remove, Start Over, Cancel,
   Done). A click selects or refines; a drag paints a stroke (14 pt, shown while painted, then
