@@ -94,6 +94,25 @@ final class MaskGradientTests: XCTestCase {
         XCTAssertEqual(value(both, 0.5, 0.75), 0, accuracy: 0.01)
     }
 
+    /// A mask of gradients only needs nothing measured, and renders without the photo's masks;
+    /// one with a found mask in it still needs them.
+    func testNeedsNothingMeasured() throws {
+        var s = EditSettings()
+        let id = s.addMaskItem(.linearGradient)
+        s[gradient: id, selection: id] = .linear(GradientLine(start: CGPoint(x: 0.5, y: 0), end: CGPoint(x: 0.5, y: 0.5)))
+        s[layer: id].exposure = -1
+        XCTAssertTrue(s.usesMasks)
+        XCTAssertFalse(s.needsMasks, "nothing to measure")
+        let light = CIImage(color: CIColor(red: 0.18, green: 0.18, blue: 0.18, alpha: 1, colorSpace: EditRenderer.linearSRGB)!)
+            .cropped(to: guide.extent)
+        let plain = EditRenderer.finish(light, settings: EditSettings(), analysis: nil, masks: nil)
+        let drawn = EditRenderer.finish(light, settings: s, analysis: nil, masks: nil)
+        XCTAssertLessThan(value(drawn, 0.5, 0.02), value(plain, 0.5, 0.02) * 0.7, "darker at the top")
+        XCTAssertEqual(value(drawn, 0.5, 0.9), value(plain, 0.5, 0.9), accuracy: 0.0005, "as it was below")
+        s.addSelection(.sky, mode: .add, toLayer: id)
+        XCTAssertTrue(s.needsMasks, "the sky is measured")
+    }
+
     /// Held on its parameters: rendering it again makes nothing, a new end makes it again.
     func testHeldOnItsParameters() throws {
         let held = HeldMaps(rect: guide.extent)

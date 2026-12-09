@@ -189,6 +189,10 @@ public struct EditMasks: @unchecked Sendable {
         return reading.assembleMasks(picture: cg, scene: wantsScene, faces: wantsFaces, subject: wantsSubject)
     }
 
+    /// Nothing measured: what a render uses for an edit whose masks are only drawn (gradients),
+    /// or before the photo's masks have come.
+    public static let unmeasured = EditMasks(people: nil, scene: nil, sceneError: nil)
+
     /// Whether faces were found.
     public var hasFaces: Bool { !(faces?.faces.isEmpty ?? true) }
     /// Whether People has anything to adjust: people or faces.

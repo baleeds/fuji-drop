@@ -310,7 +310,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// which is exact on faces): the editor and the save ask the same. The Subject's and the
     /// Background's detail stop at skin, so they need it exact too: without the face parts skin
     /// is the colour rule, which takes in pale clothes, and the save would differ from the preview.
-    public var needsMasks: Bool { usesMasks || usesFaces }
+    /// Gradients alone need nothing measured (docs/MASKS-PLAN.md M5 step 2): they're drawn.
+    public var needsMasks: Bool { usesMeasuredMasks || usesFaces }
     /// Skin is exact on faces with the face parts; a mask's detail stops at skin, so a layer that
     /// takes in people (the Subject, an inverted mask) needs them too: without, skin is the colour
     /// rule, which takes in pale clothes, and the save would differ from the preview.
@@ -351,6 +352,9 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// The regions of the layers with adjustments, in render order.
     public var masksInUse: [MaskRegion] { activeLayers.map(\.region) }
     public var usesMasks: Bool { !activeLayers.isEmpty }
+    /// Whether a mask that changes the picture uses one of the photo's measured masks (not only
+    /// gradients).
+    public var usesMeasuredMasks: Bool { activeSelections.contains { !$0.mask.kind.isGradient } }
     public var usesScene: Bool { activeSelections.contains { $0.mask.kind.sceneGroup != nil } }
     public var usesSubject: Bool { activeSelections.contains { $0.mask.kind == .subject } }
     public var usesPeople: Bool { activeSelections.contains { $0.mask.kind.isPeople } }

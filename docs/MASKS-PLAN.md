@@ -818,10 +818,15 @@ over 8 levels (6 masks); hair strands and branches stay, a little softer
   where its feather starts, a centre handle that moves it, one on the long axis that sizes and
   turns it, one on the short axis. One undo step per drag. In place of Edge, a radial gradient
   shows Feather; a linear one nothing. `EditRenderer.shownPoint` is `decodedPoint` undone.
-- **Not yet:** a gradient renders only once the photo's masks have been measured (the mask
-  pass needs `EditMasks`), so on an unmeasured photo it shows when the Masks tool has found them.
-  Not on the phone (it renders them). Not tried in the running app.
-- Tests: `MaskGradientTests` (shapes, turning, saving, combining, holding, `shownPoint`). On
+- **Nothing measured needed** (fixed the same day): `needsMasks` counts only found masks
+  (`usesMeasuredMasks`) and faces, so an edit whose masks are only gradients doesn't measure the
+  photo to render, export or make a preview. Without the photo's masks (not needed, or not come
+  yet), the render resolves masks against `EditMasks.unmeasured`: gradients draw, found masks are
+  left out until they come. Both editors treat a mask of gradients only as available before the
+  masks are found (its sliders, Show Mask).
+- **Not yet:** not on the phone (it renders them). Not tried in the running app.
+- Tests: `MaskGradientTests` (shapes, turning, saving, combining, holding, `shownPoint`, rendering
+  without measured masks). On
   DSCF0765 (a probe, since removed): a linear one from the top to 45 % at −1.5 EV darkened the sky
   and heads and faded out by the middle; an inverted radial darkened round the centre.
 

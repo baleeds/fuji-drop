@@ -958,8 +958,9 @@ final class MacEditorModel: ObservableObject {
 
     var hasFaces: Bool { masks.masks?.hasFaces ?? false }
 
-    /// Whether the item's mask (for People, or a face) was found in this photo.
-    func isAvailable(_ item: MaskItem) -> Bool { masks.masks?.has(item) ?? false }
+    /// Whether the item's mask (for People, or a face) was found in this photo; a mask
+    /// of gradients only, always (they're drawn, not found).
+    func isAvailable(_ item: MaskItem) -> Bool { masks.masks.map { $0.has(item) } ?? !item.main.isMeasured }
 
     /// What the Masks list's + offers: the masks found in this photo. None until they're found.
     var addableRegions: [MaskRegion] { masks.masks?.addableRegions ?? [] }

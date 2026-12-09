@@ -762,7 +762,7 @@ private struct MaskControls: View {
                     }
                 }
             }
-            .disabled(model.masks.masks.map { !$0.has(selected) } ?? true)
+            .disabled(!model.isAvailable(selected))
         }
     }
 

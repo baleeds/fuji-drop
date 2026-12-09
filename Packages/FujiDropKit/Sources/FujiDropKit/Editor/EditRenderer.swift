@@ -271,7 +271,7 @@ extension EditRenderer {
         // Held maps (`HeldMaps`) follow this guide without being keyed on it: it changes only with
         // the decode, which they're kept with.
         var guide = maskGuide(fixed)
-        if keepGuide || s.needsMasks || (localTone && analysis != nil) { guide = guide.insertingIntermediate(cache: false) }
+        if keepGuide || s.needsMasks || s.usesMasks || (localTone && analysis != nil) { guide = guide.insertingIntermediate(cache: false) }
 
         let standard = StockLibrary.standard
         guard let stock = StockLibrary.stock(s.stock) ?? standard else {
@@ -286,6 +286,9 @@ extension EditRenderer {
         if localTone {
             light = FilmLight.shadowsHighlights(light, settings: s, middleGrey: middleGrey, base: base, analysis: analysis)
         }
+        // Without the photo's masks (not needed, or not come yet), gradients still draw; masks
+        // found in the photo are left out until they come.
+        let masks = s.usesMasks ? masks ?? .unmeasured : masks
         let layers = masks.flatMap { s.usesMasks ? MaskResolver(masks: $0, guide: guide) : nil }
         if let layers, let masks {
             // Each layer's own white balance, then its haze removed, then its tone.
@@ -1039,7 +1042,7 @@ extension EditRenderer {
         }
         // Masks held over this decode as the editor holds them over its own (8 bits each,
         // `HeldMaps`), so export blends with the editor's very weights (docs/MASKS-PLAN.md M3).
-        let maps = heldMaps ?? (masks != nil && settings.needsMasks ? HeldMaps(rect: decoded.extent) : nil)
+        let maps = heldMaps ?? (settings.usesMasks || (masks != nil && settings.needsMasks) ? HeldMaps(rect: decoded.extent) : nil)
         return $heldMaps.withValue(maps) {
             finish(decoded, settings: settings, analysis: analysis, masks: masks, noiseISO: source.noiseISO)
         }

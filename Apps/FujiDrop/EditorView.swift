@@ -1270,7 +1270,7 @@ private struct MaskControls: View {
                     EditSlider("Hair", value: $model.settings.faceHair, range: 0...1, model: model, display: Self.wholePercent)
                 }
             }
-            .disabled(model.masks.masks.map { !$0.has(selected) } ?? true)
+            .disabled(!model.isAvailable(selected))
         }
     }
 

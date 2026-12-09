@@ -922,8 +922,9 @@ final class EditorModel: ObservableObject {
         }
     }
 
-    /// Whether the item's mask (for People, or a face) was found in this photo.
-    func isAvailable(_ item: MaskItem) -> Bool { masks.masks?.has(item) ?? false }
+    /// Whether the item's mask (for People, or a face) was found in this photo; a mask
+    /// of gradients only, always (they're drawn, not found).
+    func isAvailable(_ item: MaskItem) -> Bool { masks.masks.map { $0.has(item) } ?? !item.main.isMeasured }
 
     var hasFaces: Bool { masks.masks?.hasFaces ?? false }
 

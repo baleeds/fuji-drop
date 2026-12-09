@@ -174,7 +174,7 @@ public final class PhotoEngine: @unchecked Sendable {
                 }
             }
             var shown = finished
-            if let overlay = request.overlay, let masks = request.masks, let tint = overlay.tint(masks, guide: guide) {
+            if let overlay = request.overlay, let tint = overlay.tint(request.masks ?? .unmeasured, guide: guide) {
                 // Straightened and cropped like the picture so it lines up.
                 shown = EditRenderer.geometry(tint, settings: s).composited(over: finished)
             }

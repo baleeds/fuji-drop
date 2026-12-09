@@ -145,6 +145,9 @@ public struct Mask: Codable, Equatable, Sendable, Identifiable {
         return selection.id
     }
 
+    /// Whether any of its selections is one of the photo's measured masks (not a gradient).
+    public var isMeasured: Bool { selections.contains { !$0.mask.kind.isGradient } }
+
     /// Whether any of its selections is drawn (a gradient).
     public var isDrawn: Bool { selections.contains { $0.gradient != nil } }
 
