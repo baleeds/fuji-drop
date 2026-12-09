@@ -25,7 +25,7 @@ from Subject ("M4b2 results", under Rendering). M4bM built Dec 7: one gate for e
 ("M4bM results", under Rendering). M5 started Dec 8: three tools, a mask as a list of selections, auto ones the photo's and the rest the mask's, Mac first; smart
 select spike ("M5: masks added by hand" and "Smart select spike", under Rendering). Steps 1 (masks of
 selections), 2 (gradients, Mac), 3 (brush, Mac) and 4 (smart select, Mac) built Dec 8 ("M5 step 1
-results", "M5 step 2 results", "M5 step 3 results", "M5 step 4 results").
+results", "M5 step 2 results", "M5 step 3 results", "M5 step 4 results", "M5 step 4 rework").
 
 ## Why
 
@@ -933,6 +933,41 @@ over 8 levels (6 masks); hair strands and branches stay, a little softer
   way up with Choke, held, missing pixels, nothing measured; Vision on a made-up picture: a tap, a
   tap more, a box; matting on a photo when `FUJIDROP_RAF_DIR` is set). The kit's 620 tests pass.
   Both apps build. Not tried in the running app.
+
+### M5 step 4 rework (Dec 9): selecting an object
+
+The owner found step 4's smart select confusing: the box from a drag stayed on the picture with
+no way to clear it, and asked whether painting over or circling a subject (as on the iPhone)
+should work too.
+
+- **Scribble spike** (on DSCF0003, the reference decode at 1500×1000): Vision's third seed,
+  `GenerateIterativeSegmentationRequest(seedScribbleBuffer:)`, a one-channel 8-bit buffer with the
+  stroke white on black. A stroke painted over the mug selected the mug (4.7 %); a loop drawn
+  around the person, outline only, selected the person (44.0 %, as a tap on her). A buffer at
+  half size or 512×512 selected the same as one at full size; 94–266 ms (the first in a run the
+  slowest). A second stroke over the sunglasses in the same buffer didn't add them (4.5 %): one
+  request follows one object. An excluded point on the mug after the loop took the mug out
+  (39.6 %, 28 ms).
+- **Built:** a smart selection is a list of parts (`MaskSelected.Part`), each an object from a
+  box, a stroke (`Stroke`: points and width, normalized; the width a share of the long edge) or
+  its first click, refined by its other clicks. `SmartSelector` runs a request for each part
+  (a part unchanged isn't asked again; one with clicks added reuses its request), and the
+  selection is their maximum. A scribble is drawn at half the picture's size. An included click
+  refines the last part; an included stroke adds a part; a click or stroke that leaves out goes
+  to every part (a stroke as 8 points spread along it). One saved with the earlier `box` and
+  `taps` loads as one part. The kind's title is now "Object". Still version 19.
+- **Mac:** + → "Select Object…" (its own section, macOS 27). Adding one, or "Select Again" on one,
+  starts selecting: a bar at the bottom of the picture (the hint, Add/Remove, Start Over, Cancel,
+  Done). A click selects or refines; a drag paints a stroke (14 pt, shown while painted, then
+  gone), over the object or around it; with Remove, or ⌥ held, both leave out. "Loading the
+  selection model…" until the first select returns. Return is Done, Esc Cancel. Done mattes then
+  (the bar reads "Refining the edge…"); nothing mattes while selecting (the 1.2 s timer is gone).
+  Cancel puts the edit back as it was when selecting began and drops the undo steps since.
+  Selecting ends as Done when the selection leaves the picture (another mask, tool or photo).
+  One shown unmatted, not being selected, is matted. No dots or box stay on the picture.
+- Tests: `MaskSelectedTests` adds strokes (spread, parts, leaving out, saving, the older form);
+  Vision on the made-up picture adds a stroke over the disk and a loop round it. The mask tests
+  (107) pass. Both apps build. Not tried in the running app.
 
 ### Smart select spike (Dec 8)
 

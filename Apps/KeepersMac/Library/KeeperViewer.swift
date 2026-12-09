@@ -102,7 +102,12 @@ struct KeeperViewer: View {
             return .handled
         }
         .onKeyPress(.return) {
-            guard editing, editor.cropping else { return .ignored }
+            guard editing else { return .ignored }
+            if editor.isSelectingObject {
+                editor.finishSelecting()
+                return .handled
+            }
+            guard editor.cropping else { return .ignored }
             editor.cropping = false
             return .handled
         }

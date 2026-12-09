@@ -89,8 +89,11 @@ struct EditorCanvas: View {
                     .frame(width: shown.width, height: shown.height)
             }
             if let target = model.selectTarget, let source = model.source {
-                SmartSelectTaps(model: model, selected: target.selected, settings: model.settings, size: source.size, shown: shown)
+                SmartSelectStrokes(model: model, selected: target.selected, settings: model.settings, size: source.size, shown: shown)
                     .frame(width: shown.width, height: shown.height)
+            } else if model.selectedObjectNeedsMatting {
+                // Left before its edge was refined: refined now.
+                Color.clear.allowsHitTesting(false).onAppear { model.matteIfNeeded() }
             }
             if !model.cropping, let area = areaDrag ?? model.scopeRegion {
                 ScopeAreaOutline()
@@ -288,6 +291,13 @@ struct EditorCanvas: View {
         }
         .padding(16)
         .allowsHitTesting(model.message != nil)
+        if model.isSelectingObject || model.matting {
+            VStack {
+                Spacer()
+                SelectObjectBar(model: model)
+            }
+            .padding(16)
+        }
         switch model.phase {
         case .loading:
             VStack(spacing: 8) {
@@ -608,12 +618,12 @@ private struct BrushPainter: View, DrawnOverPicture {
     }
 }
 
-/// Smart select over the picture (docs/MASKS-PLAN.md M5 step 4): a click selects what's there,
-/// another adds to it, ⌥-click leaves out what's there; a drag selects what's in its box, starting
-/// over. The taps show as dots (white in, red out), the box dashed only while it's dragged (it's
-/// kept with the selection, not shown). Points go to the decode's
-/// coordinates through the crop, straighten and turns, as the brush's do.
-private struct SmartSelectTaps: View, DrawnOverPicture {
+/// Selecting an object over the picture (docs/MASKS-PLAN.md M5 step 4): a click selects what's
+/// there, a stroke painted over something or around it selects that; then, with Add, a click adds
+/// to the last object and a stroke adds another; with Remove (or ⌥ held), each leaves out what it's
+/// over. The stroke shows while it's painted, then only what it selected. Points go to the
+/// decode's coordinates through the crop, straighten and turns, as the brush's do.
+private struct SmartSelectStrokes: View, DrawnOverPicture {
     @ObservedObject var model: MacEditorModel
     let selected: MaskSelected
     let settings: EditSettings
@@ -621,56 +631,94 @@ private struct SmartSelectTaps: View, DrawnOverPicture {
     let size: CGSize
     /// The picture's size on screen, points.
     let shown: CGSize
-    /// A box being dragged, on screen.
-    @State private var dragged: (from: CGPoint, to: CGPoint)?
+    /// The stroke being painted, on screen.
+    @State private var painted: [CGPoint] = []
+    /// Whether ⌥ is held: Remove while it is.
+    @State private var option = false
+
+    /// The stroke's width on screen, points.
+    private static let width: CGFloat = 14
+
+    private var removing: Bool { model.selectRemoves != option }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color.clear.contentShape(Rectangle())
-            if let dragged {
-                Rectangle()
-                    .stroke(.white, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                    .shadow(color: .black.opacity(0.6), radius: 1)
-                    .frame(width: abs(dragged.to.x - dragged.from.x), height: abs(dragged.to.y - dragged.from.y))
-                    .offset(x: min(dragged.from.x, dragged.to.x), y: min(dragged.from.y, dragged.to.y))
-                    .allowsHitTesting(false)
-            }
-            ForEach(Array(selected.taps.enumerated()), id: \.offset) { _, tap in
-                Circle()
-                    .fill(tap.included ? Color.white : Color.red)
-                    .overlay(Circle().stroke(.black.opacity(0.7), lineWidth: 1))
-                    .frame(width: 9, height: 9)
-                    .position(onScreen(tap.point))
-                    .allowsHitTesting(false)
-            }
-            if model.selecting || model.matting {
-                ProgressView()
-                    .controlSize(.small)
-                    .padding(6)
-                    .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
-                    .padding(8)
+            if painted.count > 1 {
+                Path { $0.addLines(painted) }
+                    .stroke((removing ? Color.red : Color.white).opacity(0.55),
+                            style: StrokeStyle(lineWidth: Self.width, lineCap: .round, lineJoin: .round))
                     .allowsHitTesting(false)
             }
         }
         .frame(width: shown.width, height: shown.height)
         .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .local)
             .onChanged { g in
-                if hypot(g.translation.width, g.translation.height) > 4 { dragged = (g.startLocation, g.location) }
+                if painted.isEmpty { painted = [g.startLocation] }
+                if let last = painted.last, hypot(g.location.x - last.x, g.location.y - last.y) >= 3 { painted.append(g.location) }
             }
             .onEnded { g in
-                defer { dragged = nil }
-                guard dragged != nil else {
-                    model.selectTap(at: inDecode(g.location), exclude: NSEvent.modifierFlags.contains(.option))
+                let points = painted
+                painted = []
+                let travelled = zip(points, points.dropFirst()).reduce(0) { $0 + hypot($1.1.x - $1.0.x, $1.1.y - $1.0.y) }
+                guard travelled > 6 else {
+                    model.selectTap(at: inDecode(g.location), removing: removing)
                     return
                 }
-                // The box's corners in the decode (turned, its sides may swap): what they span.
-                let a = inDecode(g.startLocation), b = inDecode(g.location)
-                model.selectBox(CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y)))
+                model.selectStroke(MaskSelected.Stroke(points.map(inDecode), width: decodeWidth(at: points[0])), removing: removing)
             })
-        // Picked again before it was matted (left too soon): matted now.
-        .onAppear { model.scheduleMatting() }
+        .onModifierKeysChanged { _, keys in option = keys.contains(.option) }
+        .onDisappear { model.finishSelecting() }
         .pointerStyle(.rectSelection)
-        .help(selected.isEmpty ? "Click what to select, or drag a box around it"
-              : "Click to add to the selection; ⌥-click to leave out; drag a box to start over")
+    }
+
+    /// The stroke's width as a share of the decode's long edge, measured at `p` on screen.
+    private func decodeWidth(at p: CGPoint) -> Double {
+        let a = pixels(inDecode(p)), b = pixels(inDecode(CGPoint(x: p.x + Self.width, y: p.y)))
+        return hypot(b.x - a.x, b.y - a.y) / long
+    }
+}
+
+/// The bar over the picture while an object's selected: what to do, Add or Remove, Start Over,
+/// Cancel (Esc) and Done (Return); and while its edge is refined after, that.
+private struct SelectObjectBar: View {
+    @ObservedObject var model: MacEditorModel
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if model.selecting || model.matting { ProgressView().controlSize(.small) }
+            Text(hint).font(.callout).lineLimit(1)
+            if model.isSelectingObject {
+                Picker("", selection: $model.selectRemoves) {
+                    Text("Add").tag(false)
+                    Text("Remove").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .disabled(isEmpty)
+                .help("Add: click or paint to select more. Remove: click or paint over what to leave out. Hold ⌥ to switch for a moment.")
+                Button("Start Over") { model.startSelectionOver() }
+                    .disabled(isEmpty || model.selecting)
+                Button("Cancel") { model.cancelSelecting() }
+                    .help("Put the mask back as it was (Esc)")
+                Button("Done") { model.finishSelecting() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.selecting)
+                    .help("Keep this selection and refine its edge (Return)")
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .background(.regularMaterial, in: Capsule())
+        .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
+    }
+
+    private var isEmpty: Bool { model.selectTarget?.selected.isEmpty ?? true }
+
+    private var hint: String {
+        if !model.isSelectingObject { return "Refining the edge…" }
+        if model.selecting { return model.selectModelLoaded ? "Selecting…" : "Loading the selection model…" }
+        if isEmpty { return "Click the thing to select, paint over it, or circle it" }
+        return model.selectRemoves ? "Click or paint over what to leave out" : "Click or paint over more to add it"
     }
 }

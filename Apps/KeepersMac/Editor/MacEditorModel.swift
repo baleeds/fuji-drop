@@ -457,7 +457,8 @@ final class MacEditorModel: ObservableObject {
         selector = nil
         selecting = false
         matting = false
-        mattingTimer?.cancel()
+        selectingObject = nil
+        selectRemoves = false
     }
 
     /// Leaving the photo (another opened, or the editor closed), as the iPhone's editor closes:
@@ -503,6 +504,7 @@ final class MacEditorModel: ObservableObject {
     /// was on.
     func cancelMode() -> Bool {
         if cropping { cropping = false; return true }
+        if isSelectingObject { cancelSelecting(); return true }
         if pickingNeutral { pickingNeutral = false; return true }
         if selectingScopeRegion { selectingScopeRegion = false; return true }
         return false
@@ -982,9 +984,12 @@ final class MacEditorModel: ObservableObject {
     /// a gradient's with its handles out, a brush's ready to paint, a smart selection's ready to
     /// tap (their masks shown).
     func addMask(_ region: MaskRegion) {
+        commit()
+        let (before, depth) = (current, undoStack.count)
         selectedMask = settings.addMaskItem(region)
         selectedSelection = selectedMask
         if region == .brush || region == .selected { showMask = true }
+        if region == .selected { beginSelecting(before: before, undoDepth: depth) }
     }
 
     /// The selection drawn on over the picture (docs/MASKS-PLAN.md M5 steps 2, 3): the picked
@@ -1111,48 +1116,112 @@ final class MacEditorModel: ObservableObject {
         return false
     }
 
-    /// What the + menus offer to make by hand: the gradients, the brush, and smart selections
-    /// where this Mac can make them.
+    /// What the Selections + offers to make by hand: the gradients, the brush, and smart
+    /// selections where this Mac can make them.
     var madeByHand: [MaskRegion] { MaskRegion.drawn + (canSmartSelect ? [.selected] : []) }
 
-    /// The smart selection selected with over the picture (docs/MASKS-PLAN.md M5 step 4):
-    /// `drawnTarget` when it's one.
+    /// Selecting an object over the picture (docs/MASKS-PLAN.md M5 step 4): the smart selection
+    /// being made, the step before it began (Cancel goes back to it, the steps since gone), and
+    /// whether clicks and strokes leave out rather than add.
+    private struct Selecting {
+        let layer: UUID
+        let selection: UUID
+        let before: Snapshot
+        let undoDepth: Int
+        let id = UUID()
+    }
+    private var selectingObject: Selecting? {
+        didSet { isSelectingObject = selectingObject != nil }
+    }
+    /// Whether an object's being selected over the picture: the bar over it shows, clicks and
+    /// strokes select.
+    @Published private(set) var isSelectingObject = false
+    /// Clicks and strokes leave out of the selection (Remove), rather than add (Add).
+    @Published var selectRemoves = false
+
+    /// The smart selection selected over the picture: the one being selected, while it's still
+    /// `drawnTarget`.
     var selectTarget: (layer: UUID, selection: UUID, selected: MaskSelected)? {
-        drawnTarget.flatMap { t in t.selection.selected.map { (t.layer, t.selection.id, $0) } }
+        guard let s = selectingObject, let t = drawnTarget, t.layer == s.layer, t.selection.id == s.selection,
+              let selected = t.selection.selected else { return nil }
+        return (t.layer, t.selection.id, selected)
     }
 
-    /// Vision asked: the next tap waits.
+    /// Vision asked: the next click waits.
     @Published private(set) var selecting = false
-    /// The selection being matted: a tap meanwhile starts it over (the matte's dropped).
+    /// The selection being matted.
     @Published private(set) var matting = false
-    /// Smart select over this photo (a `SmartSelector`), made at its first tap.
+    /// Whether Vision's model has been loaded since Keepers opened (the first select waits for it).
+    @Published private(set) var selectModelLoaded = false
+    /// Smart select over this photo (a `SmartSelector`), made at its first click.
     private var selector: AnyObject?
-    /// Matting the selection once it's left alone (`scheduleMatting`).
-    private var mattingTimer: Task<Void, Never>?
-    /// How long a selection is left alone before it's matted: taps come faster than that.
-    private static let mattingDelay = Duration.milliseconds(1200)
 
-    /// A tap on the picture at `point` (normalized in the decoded picture): the first starts the
-    /// selection, the rest add to it, or with `exclude` (⌥) leave out what's there.
-    func selectTap(at point: CGPoint, exclude: Bool) {
+    /// Starts selecting the smart selection `drawnTarget` is, from the edit as it was at `before`
+    /// (`undoDepth` steps back): before it was added, when it's new.
+    private func beginSelecting(before: Snapshot, undoDepth: Int) {
+        guard canSmartSelect, let t = drawnTarget, t.selection.selected != nil else { return }
+        selectRemoves = false
+        showMask = true
+        selectingObject = Selecting(layer: t.layer, selection: t.selection.id, before: before, undoDepth: undoDepth)
+    }
+
+    /// The selected smart selection selected again over the picture.
+    func selectAgain() {
+        commit()
+        beginSelecting(before: current, undoDepth: undoStack.count)
+    }
+
+    /// Done selecting: its edge refined now (`MaskSelected.matted`).
+    func finishSelecting() {
+        guard let s = selectingObject else { return }
+        selectingObject = nil
+        selectRemoves = false
+        matte(s.layer, s.selection)
+    }
+
+    /// Selecting given up: the edit as it was before it began, the steps since gone (a new
+    /// selection with its mask, when the mask was made for it).
+    func cancelSelecting() {
+        guard let s = selectingObject else { return }
+        selectingObject = nil
+        selectRemoves = false
+        commit()
+        undoStack = Array(undoStack.prefix(s.undoDepth))
+        redoStack = []
+        replaceEdit(s.before, saves: true)
+        if selectedItem == nil { selectedMask = nil }
+    }
+
+    /// A click on the picture at `point` (normalized in the decoded picture): the first selects
+    /// what's there; then it adds to the last object, or with Remove (or ⌥) leaves out what's
+    /// there.
+    func selectTap(at point: CGPoint, removing: Bool) {
         guard let target = selectTarget else { return }
-        select(target.selected.adding(.init(point, included: !exclude)), layer: target.layer, selection: target.selection)
+        if removing, target.selected.isEmpty { return }
+        select(target.selected.adding(.init(point, included: !removing)), layer: target.layer, selection: target.selection)
     }
 
-    /// A box dragged on the picture (normalized in the decoded picture): the selection started
-    /// again from what's in it.
-    func selectBox(_ rect: CGRect) {
-        guard let target = selectTarget, rect.width > 0.005, rect.height > 0.005 else { return }
-        select(.boxed(rect), layer: target.layer, selection: target.selection)
+    /// A stroke painted on the picture (normalized in the decoded picture), over an object or
+    /// around it: the object added, or with Remove (or ⌥) what it's over left out.
+    func selectStroke(_ stroke: MaskSelected.Stroke, removing: Bool) {
+        guard let target = selectTarget, !(removing && target.selected.isEmpty) else { return }
+        select(target.selected.adding(stroke, included: !removing), layer: target.layer, selection: target.selection)
     }
 
-    /// Asks Vision for `next` (`SmartSelector`, made at the first tap from the photo's reference
+    /// The selection being made emptied (one step): the next click or stroke starts it again.
+    func startSelectionOver() {
+        guard let target = selectTarget, !target.selected.isEmpty, !selecting else { return }
+        settings[selected: target.layer, selection: target.selection] = MaskSelected()
+        selectRemoves = false
+    }
+
+    /// Asks Vision for `next` (`SmartSelector`, made at the first click from the photo's reference
     /// decode) and puts what it selected in the edit as one undo step, its file kept with the
-    /// photo; matted once it's left alone (`scheduleMatting`).
+    /// photo. Dropped if selecting ended meanwhile (Done waits for it; Cancel doesn't).
     private func select(_ next: MaskSelected, layer: UUID, selection: UUID) {
-        guard #available(macOS 27, *), !selecting, let reading = engine?.reading, let key = photo?.key else { return }
+        guard #available(macOS 27, *), !selecting, let session = selectingObject?.id, let reading = engine?.reading,
+              let key = photo?.key else { return }
         selecting = true
-        mattingTimer?.cancel()
         let generation = self.generation
         Task {
             defer { if generation == self.generation { selecting = false } }
@@ -1166,14 +1235,14 @@ final class MacEditorModel: ObservableObject {
                     if generation == self.generation { self.selector = selector }
                 }
                 let plane = try await selector.select(next)
-                guard generation == self.generation else { return }
+                selectModelLoaded = true
+                guard generation == self.generation, selectingObject?.id == session else { return }
                 var made = next
                 if let plane, let (file, png) = DrawnMasks.shared.keep(plane) {
                     made.file = file
                     if let png { saveDrawn(file, png: png, of: key) }
                 }
                 settings[selected: layer, selection: selection] = made
-                scheduleMatting()
             } catch {
                 Self.log.error("Smart select failed: \(error.localizedDescription, privacy: .public)")
                 if generation == self.generation { say("Couldn't select: \(error.localizedDescription)", error: true) }
@@ -1181,32 +1250,23 @@ final class MacEditorModel: ObservableObject {
         }
     }
 
-    /// The smart selection being made emptied (one undo step): its taps, box and pixels gone, the
-    /// next click starting it again.
-    func startSelectionOver() {
-        guard let target = selectTarget, !target.selected.isEmpty, !selecting else { return }
-        mattingTimer?.cancel()
-        settings[selected: target.layer, selection: target.selection] = MaskSelected()
+    /// Whether the smart selection shown, not being selected, wasn't matted (`matteIfNeeded`).
+    var selectedObjectNeedsMatting: Bool {
+        selectingObject == nil && drawnTarget?.selection.selected?.needsMatting == true
     }
 
-    /// Mattes the smart selection being made once it's left alone a moment (`mattingDelay`):
-    /// what's selected, its edge set by the picture (`MaskSelected.matted`). Also when one not
-    /// matted yet is picked again (left before it was).
-    func scheduleMatting() {
-        mattingTimer?.cancel()
-        guard let target = selectTarget, target.selected.needsMatting else { return }
-        mattingTimer = Task {
-            try? await Task.sleep(for: Self.mattingDelay)
-            guard !Task.isCancelled else { return }
-            matte(target.layer, target.selection)
-        }
+    /// A smart selection shown, not being selected, that wasn't matted (left before it was):
+    /// matted now.
+    func matteIfNeeded() {
+        guard selectingObject == nil, let t = drawnTarget, t.selection.selected?.needsMatting == true else { return }
+        matte(t.layer, t.selection.id)
     }
 
     /// The selection's matte, made off the main thread and put in the edit as part of the step
     /// that made the selection (not one of its own), unless it's changed meanwhile.
     private func matte(_ layer: UUID, _ selection: UUID) {
-        guard !matting, let source, let key = photo?.key, let file = settings[selected: layer, selection: selection]?.file
-        else { return }
+        guard !matting, let source, let key = photo?.key, let selected = settings[selected: layer, selection: selection],
+              selected.needsMatting, let file = selected.file else { return }
         matting = true
         let generation = self.generation
         Task {
@@ -1215,11 +1275,8 @@ final class MacEditorModel: ObservableObject {
             matting = false
             switch made {
             case .success(let plane?):
-                guard var selected = settings[selected: layer, selection: selection], selected.file == file else {
-                    // Tapped again meanwhile: the new selection's turn.
-                    scheduleMatting()
-                    return
-                }
+                // Selected again meanwhile: matted when that's done.
+                guard var selected = settings[selected: layer, selection: selection], selected.file == file else { return }
                 guard let (matted, png) = DrawnMasks.shared.keep(plane) else { return }
                 if let png { saveDrawn(matted, png: png, of: key) }
                 selected.matted = matted
@@ -1260,8 +1317,11 @@ final class MacEditorModel: ObservableObject {
 
     /// Adds a selection on the region's mask to the item (added or subtracted), and selects it.
     func addSelection(_ region: MaskRegion, mode: MaskSelection.Mode, to item: MaskItem) {
+        commit()
+        let (before, depth) = (current, undoStack.count)
         if let id = settings.addSelection(region, mode: mode, toLayer: item.id) { selectedSelection = id }
         if region == .brush || region == .selected { showMask = true }
+        if region == .selected { beginSelecting(before: before, undoDepth: depth) }
     }
 
     func removeSelection(_ selection: MaskSelection, from item: MaskItem) {

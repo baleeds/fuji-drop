@@ -35,7 +35,7 @@ final class MaskSelectedTests: XCTestCase {
         s[layer: id].exposure = 0.5
         let i = try XCTUnwrap(s.layerIndex(id: id))
         XCTAssertEqual(s.layers[i].region, .selected)
-        XCTAssertEqual(s.layers[i].title, "Smart Selection")
+        XCTAssertEqual(s.layers[i].title, "Object")
         XCTAssertTrue(s.layers[i].isDrawn)
         XCTAssertEqual(s.forStorage.version, EditSettings.maskSelectionsVersion)
         XCTAssertEqual(s.drawnFiles, [], "nothing selected yet")
@@ -54,14 +54,14 @@ final class MaskSelectedTests: XCTestCase {
         let sky = s.addLayer(.sky)
         let added = try XCTUnwrap(s.addSelection(.selected, mode: .subtract, toLayer: s.layers[sky].id))
         var boxed = MaskSelected.boxed(CGRect(x: 0.6, y: 0.1, width: -0.2, height: 0.3))
-        XCTAssertEqual(boxed.box?.rect.minX ?? 0, 0.4, accuracy: 1e-9, "standardized")
+        XCTAssertEqual(boxed.parts.first?.box?.rect.minX ?? 0, 0.4, accuracy: 1e-9, "standardized")
         boxed.file = selection
         s[selected: s.layers[sky].id, selection: added] = boxed
         let saved = try s.encoded()
         XCTAssertTrue(String(decoding: saved, as: UTF8.self).contains(#""selected":{"#))
         let loaded = try XCTUnwrap(EditSettings.decode(saved))
         XCTAssertEqual(loaded, s)
-        XCTAssertEqual(loaded[selected: id, selection: id]?.taps.map(\.included), [true, false])
+        XCTAssertEqual(loaded[selected: id, selection: id]?.parts.flatMap(\.taps).map(\.included), [true, false])
         XCTAssertFalse(loaded.hasUnreadableLayers)
         // Not set on a brush through the subscript.
         let brush = s.addMaskItem(.brush)
@@ -73,22 +73,51 @@ final class MaskSelectedTests: XCTestCase {
     /// included (it starts the selection).
     func testTapsStartThePixelsOver() throws {
         var s = MaskSelected().adding(.init(CGPoint(x: 0.3, y: 0.3), included: false))
-        XCTAssertEqual(s.taps.map(\.included), [true])
+        XCTAssertEqual(s.parts.flatMap(\.taps).map(\.included), [true])
         s.file = try file(CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.2))
         s.matted = s.file
         let more = s.adding(.init(CGPoint(x: 0.4, y: 0.4), included: false))
-        XCTAssertEqual(more.taps.map(\.included), [true, false])
+        XCTAssertEqual(more.parts.flatMap(\.taps).map(\.included), [true, false])
         XCTAssertNil(more.file)
         XCTAssertNil(more.matted)
         XCTAssertFalse(more.needsMatting, "nothing to matte yet")
         let boxed = MaskSelected.boxed(CGRect(x: 0.1, y: 0.1, width: 0.5, height: 0.5)).adding(.init(CGPoint(x: 0.2, y: 0.2), included: false))
-        XCTAssertEqual(boxed.taps.map(\.included), [false], "after a box, a tap can leave out")
+        XCTAssertEqual(boxed.parts.flatMap(\.taps).map(\.included), [false], "after a box, a tap can leave out")
+    }
+
+    /// A stroke painted to include is another object; one to leave out, points along it left out
+    /// of every object (nothing, before there's one); an included click refines the last object.
+    func testStrokesAddObjectsOrLeaveOut() throws {
+        let line = MaskSelected.Stroke([CGPoint(x: 0.1, y: 0.1), CGPoint(x: 0.5, y: 0.1), CGPoint(x: 0.5, y: 0.5)], width: 0.02)
+        XCTAssertEqual(line.path.count, 3)
+        let spread = line.spread(5)
+        XCTAssertEqual(spread.count, 5)
+        XCTAssertEqual(spread[2].x, 0.5, accuracy: 1e-9, "halfway along: the corner")
+        XCTAssertEqual(spread[4], CGPoint(x: 0.5, y: 0.5))
+        XCTAssertTrue(MaskSelected().adding(line, included: false).isEmpty, "nothing to leave out of")
+        let painted = MaskSelected().adding(line, included: true)
+        XCTAssertEqual(painted.parts, [MaskSelected.Part(stroke: line)])
+        let two = painted.adding(.init(CGPoint(x: 0.8, y: 0.8))).adding(line, included: true)
+        XCTAssertEqual(two.parts.count, 2)
+        XCTAssertEqual(two.parts[0].taps.map(\.point), [CGPoint(x: 0.8, y: 0.8)], "a click refines the last object")
+        var left = two.adding(line, included: false)
+        XCTAssertEqual(left.parts.map { $0.taps.filter { !$0.included }.count }, [MaskSelected.pointsLeftOut, MaskSelected.pointsLeftOut])
+        left.file = try file(CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.2))
+        XCTAssertNil(left.adding(.init(CGPoint(x: 0.3, y: 0.3), included: false)).file, "the pixels start over")
+        // Saved and loaded; one saved before it had parts loads as one.
+        let data = try JSONEncoder().encode(left)
+        XCTAssertEqual(try JSONDecoder().decode(MaskSelected.self, from: data), left)
+        let old = #"{"box":{"x":0.1,"y":0.2,"width":0.3,"height":0.4},"taps":[{"x":0.2,"y":0.3,"included":false}]}"#
+        let loaded = try JSONDecoder().decode(MaskSelected.self, from: Data(old.utf8))
+        XCTAssertEqual(loaded.parts, [MaskSelected.Part(box: .init(CGRect(x: 0.1, y: 0.2, width: 0.3, height: 0.4)),
+                                                         taps: [.init(CGPoint(x: 0.2, y: 0.3), included: false)])])
+        XCTAssertTrue(try JSONDecoder().decode(MaskSelected.self, from: Data("{}".utf8)).isEmpty)
     }
 
     /// The matte renders once there, else the selection; at the top left of the decode (Core
     /// Image's y is up); Choke grows it; held on its pixels and steps.
     func testRendersTheMatteTheRightWayUpWithSteps() throws {
-        var selected = MaskSelected(taps: [.init(CGPoint(x: 0.2, y: 0.2))])
+        var selected = MaskSelected(parts: [.init(taps: [.init(CGPoint(x: 0.2, y: 0.2))])])
         selected.file = try file(CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.2))
         let held = HeldMaps(rect: guide.extent)
         var l = Mask(MaskSelection(source: .selected(selected)))
@@ -126,7 +155,7 @@ final class MaskSelectedTests: XCTestCase {
     func testMissingPixelsAndNothingMeasured() throws {
         let away = try file(CGRect(x: 0.4, y: 0.4, width: 0.2, height: 0.2), drawn: DrawnMasks())   // not in `shared`
         let resolver = EditRenderer.MaskResolver(masks: .unmeasured, guide: guide)
-        var l = Mask(MaskSelection(source: .selected(MaskSelected(taps: [.init(CGPoint(x: 0.5, y: 0.5))], file: away))))
+        var l = Mask(MaskSelection(source: .selected(MaskSelected(parts: [.init(taps: [.init(CGPoint(x: 0.5, y: 0.5))])], file: away))))
         XCTAssertNil(resolver.mask(l))
         l = Mask(.selected)
         XCTAssertEqual(value(try XCTUnwrap(resolver.mask(l)), 0.5, 0.5), 0, "nothing selected")
@@ -136,7 +165,7 @@ final class MaskSelectedTests: XCTestCase {
 
         var s = EditSettings()
         let id = s.addMaskItem(.selected)
-        s[selected: id, selection: id] = MaskSelected(taps: [.init(CGPoint(x: 0.5, y: 0.5))], file: try file(CGRect(x: 0, y: 0, width: 0.5, height: 1)))
+        s[selected: id, selection: id] = MaskSelected(parts: [.init(taps: [.init(CGPoint(x: 0.5, y: 0.5))])], file: try file(CGRect(x: 0, y: 0, width: 0.5, height: 1)))
         s[layer: id].exposure = -1
         XCTAssertTrue(s.usesMasks)
         XCTAssertFalse(s.needsMasks)
@@ -170,6 +199,18 @@ final class MaskSelectedTests: XCTestCase {
         let boxed = try await XCTUnwrapAsync(try await selector.select(.boxed(CGRect(x: 0.1, y: 0.05, width: 0.3, height: 0.5))))
         XCTAssertGreaterThan(level(boxed, 0.25, 0.3), 0.5, "the disk in the box")
         XCTAssertLessThan(level(boxed, 0.75, 0.7), 0.1)
+        // Painted over, circled, and with a second object painted over (a disk at the bottom right).
+        let over = MaskSelected.Stroke([CGPoint(x: 0.2, y: 0.3), CGPoint(x: 0.3, y: 0.3)], width: 0.02)
+        let painted = try await XCTUnwrapAsync(try await selector.select(MaskSelected().adding(over, included: true)))
+        XCTAssertGreaterThan(level(painted, 0.25, 0.3), 0.5, "the disk painted over")
+        XCTAssertLessThan(level(painted, 0.75, 0.7), 0.1)
+        let ring = MaskSelected.Stroke((0...24).map { i in
+            let a = Double(i) / 24 * 2 * .pi
+            return CGPoint(x: 0.25 + 0.17 * cos(a), y: 0.3 + 0.25 * sin(a))
+        }, width: 0.01)
+        let circled = try await XCTUnwrapAsync(try await selector.select(MaskSelected().adding(ring, included: true)))
+        XCTAssertGreaterThan(level(circled, 0.25, 0.3), 0.5, "the disk circled")
+        XCTAssertLessThan(level(circled, 0.75, 0.7), 0.1)
     }
 
     /// On a photo (DSCF0003, or FUJIDROP_ONLY's first, under FUJIDROP_RAF_DIR): a tap on the face
@@ -179,7 +220,8 @@ final class MaskSelectedTests: XCTestCase {
     func testMattesOnAPhoto() async throws {
         guard #available(macOS 27, iOS 27, *) else { throw XCTSkip("Needs macOS 27.") }
         let name = ProcessInfo.processInfo.environment["FUJIDROP_ONLY"]?.split(separator: ",").first.map(String.init) ?? "DSCF0003"
-        let url = try XCTUnwrap(try AutoReference.rafsUnderFolder().first { $0.deletingPathExtension().lastPathComponent == name }, "\(name) under FUJIDROP_RAF_DIR")
+        let rafs = try AutoReference.rafsUnderFolder()
+        let url = try XCTUnwrap(rafs.first { $0.deletingPathExtension().lastPathComponent == name }, "\(name) under FUJIDROP_RAF_DIR")
         do { try await SmartSelector.prepare() } catch { throw XCTSkip("Vision's segmentation model isn't to be had: \(error)") }
         let source = try EditRenderer.Source(url: url)
         let reading = PhotoReading(reference: source)

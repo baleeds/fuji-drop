@@ -432,7 +432,7 @@ extension MaskRegion: Codable {
         case .linearGradient: return "Linear Gradient"
         case .radialGradient: return "Radial Gradient"
         case .brush: return "Brush"
-        case .selected: return "Smart Selection"
+        case .selected: return "Object"
         default: return rawValue.prefix(1).uppercased() + rawValue.dropFirst()
         }
     }
