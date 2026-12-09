@@ -940,12 +940,22 @@ private struct SelectionStrip: View {
             Text("Drag its handles on the picture; the farther apart, the softer.")
                 .font(.caption).foregroundStyle(.secondary)
         case .brush:
-            Picker("Brush", selection: $model.brushErases) {
-                Text("Paint").tag(false)
-                Text("Erase").tag(true)
+            HStack(spacing: 6) {
+                Picker("Brush", selection: $model.brushErases) {
+                    Text("Paint").tag(false)
+                    Text("Erase").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                Button("Undo Stroke", systemImage: "arrow.uturn.backward") { model.undoStroke() }
+                    .labelStyle(.iconOnly)
+                    .disabled(!model.canUndoStroke)
+                    .help("Undo the last stroke")
+                Button("Redo Stroke", systemImage: "arrow.uturn.forward") { model.redoStroke() }
+                    .labelStyle(.iconOnly)
+                    .disabled(!model.canRedoStroke)
+                    .help("Redo the stroke undone")
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
             EditSlider("Size", value: $model.brushSize, range: MaskBrush.sizes, defaultValue: MaskBrush.sizeDefault, model: model, display: MaskBrush.sizeText)
             EditSlider("Feather", value: $model.brushFeather, range: 0...1, defaultValue: MaskBrush.featherDefault, model: model)
             Text("Drag over the picture to paint; hold ⌥ to do the opposite. [ and ] change the size, ⇧[ and ⇧] the feather.")

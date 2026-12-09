@@ -276,9 +276,10 @@ public final class BrushCanvas {
     }
 }
 
-/// A brush part's strokes, one at a time (both editors): the stroke under way, and the last one's
+/// A brush part's strokes, one at a time (both editors): the stroke under way; the last one's
 /// canvas, which the next stroke on the same part paints on from (while the edit still has the file
-/// it ended on) rather than decoding that file again.
+/// it ended on) rather than decoding that file again; and the part's strokes to undo and redo,
+/// each the brush before it and after (until another part's painted, or `forget`).
 public final class BrushStrokes {
     /// A stroke ended: where it goes, and its brush with the PNG to save (`kept` nil if the pixels
     /// wouldn't encode).
@@ -289,8 +290,10 @@ public final class BrushStrokes {
         public let kept: (brush: MaskBrush, png: Data?)?
     }
 
-    private var current: (canvas: BrushCanvas, key: String, layer: UUID, selection: UUID)?
+    private var current: (canvas: BrushCanvas, key: String, layer: UUID, selection: UUID, before: MaskBrush)?
     private var last: (canvas: BrushCanvas, layer: UUID, selection: UUID, file: MaskFile?)?
+    private typealias Step = (before: MaskBrush, after: MaskBrush)
+    private var history: (layer: UUID, selection: UUID, done: [Step], undone: [Step])?
 
     public init() {}
 
@@ -305,7 +308,7 @@ public final class BrushStrokes {
         let kept = last.flatMap { $0.layer == layer && $0.selection == selection && $0.file == brush.file ? $0.canvas : nil }
         guard let canvas = kept ?? BrushCanvas(brush: brush, decodedSize: decodedSize) else { return false }
         canvas.begin(size: size, feather: feather, erase: erase)
-        current = (canvas, key, layer, selection)
+        current = (canvas, key, layer, selection, brush)
         return true
     }
 
@@ -322,6 +325,11 @@ public final class BrushStrokes {
         current = nil
         let kept = c.canvas.finish()
         last = kept.map { (c.canvas, c.layer, c.selection, $0.brush.file) }
+        if let kept {
+            if history?.layer != c.layer || history?.selection != c.selection { history = (c.layer, c.selection, [], []) }
+            history?.done.append((c.before, kept.brush))
+            history?.undone = []
+        }
         return Ended(key: c.key, layer: c.layer, selection: c.selection, kept: kept)
     }
 
@@ -331,8 +339,33 @@ public final class BrushStrokes {
         last = nil
     }
 
-    /// Drawing's done: the last canvas let go (the next stroke decodes the file again).
+    /// Drawing's done: the last canvas and the strokes to undo let go (the next stroke decodes
+    /// the file again).
     public func forget() {
-        if current == nil { last = nil }
+        guard current == nil else { return }
+        last = nil
+        history = nil
+    }
+
+    /// Whether the part's last stroke can be undone (redone): the part's `brush` is as that left it
+    /// (nothing else changed it since: another undo, another device).
+    public func canUndo(_ brush: MaskBrush?, layer: UUID, selection: UUID) -> Bool {
+        current == nil && history.map { $0.layer == layer && $0.selection == selection && $0.done.last?.after == brush } ?? false
+    }
+    public func canRedo(_ brush: MaskBrush?, layer: UUID, selection: UUID) -> Bool {
+        current == nil && history.map { $0.layer == layer && $0.selection == selection && $0.undone.last?.before == brush } ?? false
+    }
+
+    /// The part's brush before its last stroke (after the one undone last, for `redo`); nil if
+    /// there's none to undo (`canUndo`).
+    public func undo(_ brush: MaskBrush?, layer: UUID, selection: UUID) -> MaskBrush? {
+        guard canUndo(brush, layer: layer, selection: selection), let step = history?.done.popLast() else { return nil }
+        history?.undone.append(step)
+        return step.before
+    }
+    public func redo(_ brush: MaskBrush?, layer: UUID, selection: UUID) -> MaskBrush? {
+        guard canRedo(brush, layer: layer, selection: selection), let step = history?.undone.popLast() else { return nil }
+        history?.done.append(step)
+        return step.after
     }
 }

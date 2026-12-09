@@ -1423,12 +1423,18 @@ private struct DrawBar: View {
                 case .gradient(.linear):
                     Caption("Drag the ends to set where it's full and where it's gone, the middle to move it. Two fingers zoom.")
                 case .brush:
-                    Picker("Brush", selection: $model.brushErases) {
-                        Text("Paint").tag(false)
-                        Text("Erase").tag(true)
+                    HStack(spacing: 4) {
+                        Picker("Brush", selection: $model.brushErases) {
+                            Text("Paint").tag(false)
+                            Text("Erase").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        IconButton("arrow.uturn.backward", label: "Undo Stroke") { model.undoStroke() }
+                            .disabled(!model.canUndoStroke)
+                        IconButton("arrow.uturn.forward", label: "Redo Stroke") { model.redoStroke() }
+                            .disabled(!model.canRedoStroke)
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
                     .fadesWhileSliding()
                     EditSlider("Size", value: $model.brushSize, range: MaskBrush.sizes, defaultValue: MaskBrush.sizeDefault,
                                model: model, display: MaskBrush.sizeText)

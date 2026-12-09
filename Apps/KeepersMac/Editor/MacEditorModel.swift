@@ -469,6 +469,7 @@ final class MacEditorModel: ObservableObject {
         redoStack = []
         // A drag the last photo's overlay didn't see end (it went with the photo).
         strokes.cancel()
+        strokes.forget()
         activeControl = nil
         drawnFilesAsked = []
         selector = nil
@@ -1146,6 +1147,21 @@ final class MacEditorModel: ObservableObject {
         }
         setDragging(UUID())
         paintStroke(to: point)
+    }
+
+    /// The panel's Undo and Redo Stroke: the picked brush's strokes, one at a time (⌘Z undoes
+    /// any step, a stroke among them).
+    var canUndoStroke: Bool { brushTarget.map { strokes.canUndo($0.brush, layer: $0.layer, selection: $0.selection) } ?? false }
+    var canRedoStroke: Bool { brushTarget.map { strokes.canRedo($0.brush, layer: $0.layer, selection: $0.selection) } ?? false }
+
+    func undoStroke() {
+        guard let t = brushTarget, let brush = strokes.undo(t.brush, layer: t.layer, selection: t.selection) else { return }
+        settings[brush: t.layer, selection: t.selection] = brush
+    }
+
+    func redoStroke() {
+        guard let t = brushTarget, let brush = strokes.redo(t.brush, layer: t.layer, selection: t.selection) else { return }
+        settings[brush: t.layer, selection: t.selection] = brush
     }
 
     /// The stroke on to `point`.

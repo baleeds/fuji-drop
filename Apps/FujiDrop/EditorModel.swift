@@ -310,6 +310,22 @@ final class EditorModel: ObservableObject {
         setDragging(nil)
     }
 
+    /// The draw bar's Undo and Redo: the brush's strokes since drawing began, one at a time.
+    var canUndoStroke: Bool { drawing.map { strokes.canUndo(drawnSelection?.brush, layer: $0.layer, selection: $0.selection) } ?? false }
+    var canRedoStroke: Bool { drawing.map { strokes.canRedo(drawnSelection?.brush, layer: $0.layer, selection: $0.selection) } ?? false }
+
+    func undoStroke() {
+        guard let d = drawing, let brush = strokes.undo(drawnSelection?.brush, layer: d.layer, selection: d.selection) else { return }
+        Haptics.selection()
+        settings[brush: d.layer, selection: d.selection] = brush
+    }
+
+    func redoStroke() {
+        guard let d = drawing, let brush = strokes.redo(drawnSelection?.brush, layer: d.layer, selection: d.selection) else { return }
+        Haptics.selection()
+        settings[brush: d.layer, selection: d.selection] = brush
+    }
+
     /// A second finger came (to zoom or pan), or drawing's given up: the stroke taken back.
     func cancelStroke() {
         guard strokes.isPainting else { return }

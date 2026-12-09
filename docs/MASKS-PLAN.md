@@ -1106,6 +1106,10 @@ Steps, each tried on the owner's phone before the next:
    brush part's Draw in the strip; Brush in + and Add/Subtract's Draw. An edit is written after
    its brush's file, never mid-drag (the Mac's rule; leaving mid-stroke ends it first). Cancel
    takes a stroke under way back. Both editors' strokes go through the kit's `BrushStrokes`.
+   Undo and Redo Stroke (owner, Dec 9): beside Paint/Erase in the phone's draw bar and the
+   Mac's brush controls; the part's strokes one at a time, while its brush is as the last left
+   it; on the phone, those since drawing began; on the Mac, until another part's painted (⌘Z
+   still undoes any step).
 4. **Select Object** in draw mode (`SmartSelector` is iOS 27 too); matting timed on the phone
    against the 30 s ceiling, the selection kept unmatted if it can't be.
 

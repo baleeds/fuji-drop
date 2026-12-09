@@ -101,6 +101,33 @@ final class MaskBrushTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(empty.brush.file).isEmpty)
     }
 
+    func testStrokesUndoAndRedo() throws {
+        let strokes = BrushStrokes(), layer = UUID(), part = UUID(), size = CGSize(width: 3000, height: 2000)
+        func stroke(_ brush: MaskBrush, at x: Double) throws -> MaskBrush {
+            XCTAssertTrue(strokes.begin(brush, key: "k", layer: layer, selection: part, decodedSize: size,
+                                        size: 0.03, feather: 0.5, erase: false))
+            _ = strokes.paint(to: CGPoint(x: x, y: 0.5))
+            return try XCTUnwrap(strokes.end()?.kept?.brush)
+        }
+        let empty = MaskBrush()
+        XCTAssertFalse(strokes.canUndo(empty, layer: layer, selection: part))
+        let one = try stroke(empty, at: 0.2)
+        let two = try stroke(one, at: 0.7)
+        XCTAssertNotEqual(one, two)
+        XCTAssertEqual(strokes.undo(two, layer: layer, selection: part), one)
+        XCTAssertEqual(strokes.undo(one, layer: layer, selection: part), empty)
+        XCTAssertNil(strokes.undo(empty, layer: layer, selection: part), "nothing left")
+        XCTAssertEqual(strokes.redo(empty, layer: layer, selection: part), one)
+        XCTAssertFalse(strokes.canRedo(two, layer: layer, selection: part), "the brush isn't as the undo left it")
+        XCTAssertFalse(strokes.canUndo(one, layer: layer, selection: UUID()), "another part's")
+        // Painting again from the undone state: the stroke after it's gone, and it paints on its pixels.
+        let three = try stroke(one, at: 0.4)
+        XCTAssertFalse(strokes.canRedo(three, layer: layer, selection: part))
+        XCTAssertEqual(strokes.undo(three, layer: layer, selection: part), one)
+        strokes.forget()
+        XCTAssertFalse(strokes.canRedo(one, layer: layer, selection: part))
+    }
+
     func testKeepsPNGsUpToABudget() throws {
         func painted(at x: Double) throws -> (MaskFile, Data) {
             let c = try canvas()
