@@ -100,6 +100,9 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     init(model: CullingModel) {
         self.model = model
         super.init()
+        // The variants shown before are shown again whether or not the place is put back.
+        savedPlace = UserDefaults.standard.data(forKey: Self.placeKey).flatMap { try? JSONDecoder().decode(Place.self, from: $0) }
+        shownVariants = savedPlace?.variants ?? [:]
         // Saves, removals and new moments land in `saved` and `keepers`; reload a moment later.
         observation = model.$book
             .map { (book: PickBook) -> Kept in Kept(saved: book.saved, keepers: book.keepers) }
@@ -253,6 +256,51 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     }
 
     func day(_ id: String) -> Day? { days.first { $0.id == id } }
+
+    // MARK: Where it was
+
+    /// The variant shown of each keeper, when it isn't the main one, as the viewer left it:
+    /// shown again when the keeper is opened again, this launch or the next. Not published:
+    /// only the viewer shows it, from its own copy.
+    var shownVariants: [String: UUID] = [:]
+    /// The keeper last shown in the viewer: Back to its day scrolls there, and the viewer is
+    /// saved on it.
+    var lastViewed: String?
+
+    private struct Place: Codable {
+        var path: [LibraryRoute]
+        var variants: [String: UUID]
+    }
+    private static let placeKey = "library.place"
+    /// The place saved at the last launch (read in `init`), until it's put back.
+    private var savedPlace: Place?
+    /// The saved place has been put back (or there was none to): until then it isn't written
+    /// over.
+    private var placeRestored = false
+
+    /// Saved going to the background: the Library's screens (`path`), the viewer on the photo
+    /// it's showing, and the variants shown.
+    func savePlace(_ path: [LibraryRoute]) {
+        guard placeRestored else { return }
+        var path = path
+        if case .moment? = path.last, let keeper = lastViewed {
+            path[path.count - 1] = .moment(LibraryMomentRef(ids: [keeper], start: keeper))
+        }
+        UserDefaults.standard.set(try? JSONEncoder().encode(Place(path: path, variants: shownVariants)), forKey: Self.placeKey)
+    }
+
+    /// `path` with the screens saved at the last launch put back, if the owner hasn't gone in
+    /// yet: as far as the Library still has them (a day or photo that's gone ends them there).
+    func restorePlace(over path: [LibraryRoute]) -> [LibraryRoute] {
+        placeRestored = true
+        guard path.isEmpty, let place = savedPlace else { return path }
+        return Array(place.path.prefix { route in
+            switch route {
+            case .day(let ref): return day(ref.id) != nil
+            case .moment(let ref): return (ref.start ?? ref.ids.first).flatMap { momentOf[$0] } != nil
+            }
+        })
+    }
 
     /// The ones select mode can pick (in the library, so they can be exported).
     func selectable(_ ids: [String]) -> [String] {

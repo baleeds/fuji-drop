@@ -43,8 +43,9 @@ private struct RootContent: View {
     /// Not observed here: the Library screens observe it themselves.
     let library: LibraryModel
     @ObservedObject var camera: CameraSession
+    @Environment(\.scenePhase) private var scenePhase
     @State private var mode = BrowseMode.library
-    @State private var libraryPath = NavigationPath()
+    @State private var libraryPath: [LibraryRoute] = []
     @State private var cameraPath = NavigationPath()
     @State private var showSettings = false
     @State private var showConnect = false
@@ -76,11 +77,11 @@ private struct RootContent: View {
                                     connect: { showConnect = true },
                                     showCard: { mode = .camera })
                         .toolbar { toolbar }
-                        .navigationDestination(for: LibraryDayRef.self) { ref in
-                            LibraryMomentsFeed(library: library, dayID: ref.id)
-                        }
-                        .navigationDestination(for: LibraryMomentRef.self) { ref in
-                            LibraryViewer(library: library, ids: ref.ids)
+                        .navigationDestination(for: LibraryRoute.self) { route in
+                            switch route {
+                            case .day(let ref): LibraryMomentsFeed(library: library, dayID: ref.id)
+                            case .moment(let ref): LibraryViewer(library: library, ids: ref.ids, start: ref.start)
+                            }
                         }
                 }
             }
@@ -125,7 +126,12 @@ private struct RootContent: View {
         .task {
             camera.startIfAllowed()
             await library.start()
+            // Back where the Library was at the last launch, once its first look is done; not
+            // later (a first sync filling it), which would move the owner mid-session.
+            _ = await library.$loaded.values.first { $0 }
+            libraryPath = library.restorePlace(over: libraryPath)
         }
+        .onChange(of: scenePhase) { if scenePhase == .background { library.savePlace(libraryPath) } }
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {

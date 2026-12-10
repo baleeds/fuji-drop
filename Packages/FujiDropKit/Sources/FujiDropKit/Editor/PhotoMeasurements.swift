@@ -192,10 +192,10 @@ public struct PhotoMeasurements: Codable, Sendable, Equatable {
 
     /// `masks` measured from `source`'s reference decode, as a record and its mask files (PNG,
     /// by file name, "<hash>.png"); only `groups`' masks when given (Regenerate of some). Nil if
-    /// a mask can't be read.
+    /// a mask can't be read. `removals`: those the masks were measured with (`EditMasks.measure`).
     public static func make(_ masks: EditMasks, of source: EditRenderer.Source, groups: Set<String>? = nil, generation: Int = 1,
-                            device: String, made: Date = Date()) -> (PhotoMeasurements, [String: Data])? {
-        guard var snapshot = masks.snapshot(of: source) else { return nil }
+                            device: String, made: Date = Date(), removals: [Removal] = []) -> (PhotoMeasurements, [String: Data])? {
+        guard var snapshot = masks.snapshot(of: source, removals: removals) else { return nil }
         var files: [String: MaskFile] = [:], data: [String: Data] = [:]
         for (kind, plane) in snapshot.planes where groups?.contains(EditMasks.Snapshot.group(ofKind: kind)) ?? true {
             guard let (file, png) = MaskFile.make(plane) else { return nil }
