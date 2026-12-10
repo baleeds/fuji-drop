@@ -1,0 +1,152 @@
+import CoreImage
+import XCTest
+@testable import FujiDropKit
+
+/// Lens Blur (docs/BOKEH-PLAN.md v1): the blur already there measured (`DefocusMap`), and the
+/// bokeh smoothed in proportion to it (`LensBlur`): more where it's out of focus, nothing where
+/// it's in focus or on the subject.
+final class LensBlurTests: XCTestCase {
+    // MARK: The setting
+
+    /// Lens Blur saves as version 23, and only edits that use it do.
+    func testLensBlurSavesAsVersion23() throws {
+        var s = EditSettings()
+        s[.background].saturation = 0.2
+        XCTAssertLessThan(s.forStorage.version, EditSettings.lensBlurVersion)
+        s[.background].lensBlur = 0.6
+        XCTAssertEqual(s.forStorage.version, EditSettings.lensBlurVersion)
+        XCTAssertTrue(s.usesLensBlur)
+        let opened = try XCTUnwrap(EditSettings.decode(try s.encoded()))
+        XCTAssertEqual(opened[.background].lensBlur, 0.6)
+        s[.background].lensBlur = 0
+        XCTAssertLessThan(s.forStorage.version, EditSettings.lensBlurVersion, "back at none")
+    }
+
+    /// On every mask but the Subject's own (it would only blur the subject) and Skin (People has
+    /// it); the Background, the Subject inverted, has it. A Subject layer that holds some anyway
+    /// doesn't render it.
+    func testLensBlurIsOnEveryMaskButTheSubject() {
+        XCTAssertFalse(MaskRegion.subject.sliders.contains(.lensBlur))
+        XCTAssertFalse(MaskRegion.skin.sliders.contains(.lensBlur))
+        for region in MaskRegion.allCases + MaskRegion.drawn where region != .subject && region != .skin {
+            XCTAssertTrue(region.sliders.contains(.lensBlur), "\(region)")
+        }
+        XCTAssertEqual(MaskRegion.background.sliderSections.last?.title, "Lens")
+        var s = EditSettings()
+        s.layers = [Mask(mask: AutoMaskRef(.subject), adjustments: .init())]
+        s.layers[0].adjustments.lensBlur = 1
+        XCTAssertFalse(s.usesLensBlur, "the Subject's own")
+        s.layers[0].inverted = true
+        XCTAssertTrue(s.usesLensBlur, "inverted: the Background")
+    }
+
+    // MARK: The blur already there
+
+    /// Sharp edges read as in focus, edges blurred by σ 3 px as about that.
+    func testDefocusMapReadsTheBlurThere() {
+        let w = 320, h = 96
+        let sharp = squareWave(width: w / 2, period: 20, low: 0.2, high: 0.6)
+        let soft = blurred(squareWave(width: w / 2, period: 40, low: 0.2, high: 0.6), sigma: 3)
+        let row = sharp + soft
+        let g = DefocusMap.Plane(width: w, height: h, values: (0..<h).flatMap { _ in row })
+        let sigma = DefocusMap.measure(g, matte: nil)
+        let left = median(sigma, x: 20..<(w / 2 - 20), h: h), right = median(sigma, x: (w / 2 + 20)..<(w - 20), h: h)
+        print("DEFOCUS sharp \(left) px, blurred σ 3: \(right) px")
+        XCTAssertLessThan(left, 1, "in focus")
+        XCTAssertEqual(right, 3, accuracy: 1.2, "σ 3 read as about that")
+    }
+
+    // MARK: Rendering
+
+    private let w = 384, h = 192
+
+    /// A subject on the left quarter (a sharp checkerboard), then stripes out of focus (σ 5 px),
+    /// a flat gap, and stripes in focus beside the subject's plane.
+    private var scene: (light: CIImage, masks: EditMasks) {
+        var row = [Float](repeating: 0.18, count: w)
+        let soft = blurred(squareWave(width: 144, period: 40, low: 0.06, high: 0.30), sigma: 5)
+        let crisp = squareWave(width: w - 288, period: 12, low: 0.06, high: 0.30)
+        for x in 96..<240 { row[x] = soft[x - 96] }
+        for x in 288..<w { row[x] = crisp[x - 288] }
+        var values = [Float](), matte = [Float]()
+        for y in 0..<h {
+            for x in 0..<w {
+                values.append(x < 96 ? ((x / 4 + y / 4) % 2 == 0 ? 0.06 : 0.30) : row[x])
+                matte.append(x < 96 ? 1 : 0)
+            }
+        }
+        var m = EditMasks(people: nil, scene: nil, sceneError: nil)
+        m.subject = SubjectMask(subject: EditRenderer.lumaImage(matte, width: w, height: h), coverage: 0.25,
+                                subjectTones: .empty, backgroundTones: .empty)
+        return (EditRenderer.lumaImage(values, width: w, height: h), m)
+    }
+
+    private func lensBlurred(_ amount: Double) -> (before: CIImage, after: CIImage) {
+        let (light, masks) = scene
+        var s = EditSettings()
+        s[.background].lensBlur = amount
+        let guide = EditRenderer.maskGuide(light)
+        let layers = EditRenderer.MaskResolver(masks: masks, guide: guide)
+        return (light, LensBlur.apply(light, settings: s, layers: layers, masks: masks, guide: guide, noiseISO: nil))
+    }
+
+    /// The out-of-focus stripes smoothed (less contrast), the in-focus ones and the subject as
+    /// they were; and more with more Lens Blur.
+    func testSmoothsWhatsOutOfFocusOnly() {
+        let (before, after) = lensBlurred(1)
+        let (_, half) = lensBlurred(0.4)
+        let soft = (before: deviation(before, x: 120..<216), after: deviation(after, x: 120..<216), half: deviation(half, x: 120..<216))
+        let crisp = (before: deviation(before, x: 300..<372), after: deviation(after, x: 300..<372))
+        print("LENS BLUR out of focus \(soft), in focus \(crisp)")
+        XCTAssertLessThan(soft.after, 0.85 * soft.before, "out of focus: smoothed")
+        XCTAssertLessThan(soft.after, soft.half, "more at 1 than at 0.4")
+        XCTAssertLessThan(soft.half, soft.before)
+        XCTAssertEqual(crisp.after / crisp.before, 1, accuracy: 0.05, "in focus: as it was, mask or not")
+        XCTAssertLessThan(meanDifference(before, after, x: 8..<88), 0.002, "the subject untouched")
+    }
+
+    /// Nothing at 0; no change outside the layers' masks.
+    func testNothingWithoutLensBlur() {
+        let (before, after) = lensBlurred(0)
+        XCTAssertLessThan(meanDifference(before, after, x: 0..<w), 1e-6)
+    }
+
+    // MARK: Helpers
+
+    private func squareWave(width: Int, period: Int, low: Float, high: Float) -> [Float] {
+        (0..<width).map { ($0 / (period / 2)) % 2 == 0 ? low : high }
+    }
+
+    /// `row` Gaussian-blurred by `sigma` px, its ends extended.
+    private func blurred(_ row: [Float], sigma: Float) -> [Float] {
+        let r = Int(3 * sigma)
+        let k = (-r...r).map { exp(-Float($0 * $0) / (2 * sigma * sigma)) }
+        let total = k.reduce(0, +)
+        return row.indices.map { x in
+            (-r...r).reduce(Float(0)) { $0 + row[min(max(x + $1, 0), row.count - 1)] * k[$1 + r] } / total
+        }
+    }
+
+    private func median(_ p: DefocusMap.Plane, x: Range<Int>, h: Int) -> Float {
+        let values = (10..<(h - 10)).flatMap { y in x.map { p.v[y * p.w + $0] } }.sorted()
+        return values[values.count / 2]
+    }
+
+    /// The green channel's values over columns `x`, rows clear of the edges.
+    private func greens(_ image: CIImage, x: Range<Int>) -> [Float] {
+        let rect = CGRect(x: x.lowerBound, y: 8, width: x.count, height: h - 16)
+        let px = EditRenderer.rgbaFloats(image, bounds: rect, colorSpace: nil)
+        return stride(from: 1, to: px.count, by: 4).map { px[$0] }
+    }
+
+    private func deviation(_ image: CIImage, x: Range<Int>) -> Float {
+        let v = greens(image, x: x)
+        let mean = v.reduce(0, +) / Float(v.count)
+        return (v.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Float(v.count)).squareRoot()
+    }
+
+    private func meanDifference(_ a: CIImage, _ b: CIImage, x: Range<Int>) -> Float {
+        let va = greens(a, x: x), vb = greens(b, x: x)
+        return zip(va, vb).reduce(0) { $0 + abs($1.0 - $1.1) } / Float(va.count)
+    }
+}

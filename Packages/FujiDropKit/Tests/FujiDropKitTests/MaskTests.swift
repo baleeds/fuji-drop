@@ -197,6 +197,10 @@ final class MaskTests: XCTestCase {
         }
         XCTAssertEqual(try compare(EditSettings.unedited(source), "unedited"), 0)
         XCTAssertEqual(try compare(s, "layers"), 0, "pixel-equal")
+        // Lens Blur (docs/BOKEH-PLAN.md): its defocus map measured over each one's own decode.
+        var blurred = s
+        blurred[.background].lensBlur = 0.7
+        XCTAssertEqual(try compare(blurred, "lens blur"), 0, "pixel-equal")
     }
 
     // MARK: Rendering
