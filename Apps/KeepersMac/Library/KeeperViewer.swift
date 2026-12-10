@@ -91,6 +91,8 @@ struct KeeperViewer: View {
         .focusEffectDisabled()
         .focused($focused)
         .onAppear { focused = true }
+        // Another day picked in the sidebar: the viewer stays, and ← → page it, not the sidebar.
+        .onChange(of: model.scope) { focused = true }
         .onKeyPress(.leftArrow) { model.page(-1); return .handled }
         .onKeyPress(.rightArrow) { model.page(1); return .handled }
         .onKeyPress(.escape) {

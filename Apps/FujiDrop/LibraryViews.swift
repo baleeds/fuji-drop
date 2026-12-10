@@ -5,8 +5,18 @@ import SwiftUI
 import UIKit
 
 /// Navigation values for the Library side.
-struct LibraryDayRef: Hashable { let id: String }
-struct LibraryMomentRef: Hashable { let ids: [String] }
+struct LibraryDayRef: Hashable, Codable { let id: String }
+/// `start`: the keeper to open on, when not the moment's first (put back at launch).
+struct LibraryMomentRef: Hashable, Codable {
+    let ids: [String]
+    var start: String?
+}
+/// The Library's screens over its days, as its navigation path: saved going to the background
+/// and put back at launch (iOS closes apps in the background freely).
+enum LibraryRoute: Hashable, Codable {
+    case day(LibraryDayRef)
+    case moment(LibraryMomentRef)
+}
 
 // MARK: - Days
 
@@ -34,6 +44,8 @@ struct LibraryDaysFeed: View {
             CameraBanner(model: model, camera: camera, closedFor: $bannerClosedFor, showCard: showCard)
         }
         .navigationBarTitleDisplayMode(.inline)
+        // Back at the days: opening a day again starts at its top, not at the photo last viewed.
+        .onAppear { library.lastViewed = nil }
     }
 
     @ViewBuilder private var content: some View {
@@ -64,7 +76,7 @@ struct LibraryDaysFeed: View {
         } else {
             LazyVStack(spacing: 14) {
                 ForEach(library.days) { day in
-                    NavigationLink(value: LibraryDayRef(id: day.id)) {
+                    NavigationLink(value: LibraryRoute.day(LibraryDayRef(id: day.id))) {
                         DayCollage(title: day.title, subtitle: day.subtitle, samples: day.sampleIDs) { id in
                             KeeperImage(picture: id.flatMap { library.keepers[$0]?.picture })
                         }
@@ -227,26 +239,35 @@ struct LibraryMomentsFeed: View {
     var body: some View {
         if let day = library.day(dayID) {
             ScrollView {
-                // Edit and export depend on the store: say when it can't be used.
-                LibraryStoreBanner(showsWaiting: false)
-                LazyVStack(spacing: 3) {
-                    ForEach(day.moments, id: \.first) { ids in
-                        let keys = library.selectable(ids)
-                        if selecting, !keys.isEmpty {
-                            let count = keys.filter(selected.contains).count
-                            Button { selected.toggleAll(keys) } label: { tile(ids) }
-                                .buttonStyle(.plain)
-                                .overlay(alignment: .topLeading) {
-                                    SelectCheck(selected: count > 0, count: count).padding(10)
-                                }
-                                .accessibilityAddTraits(count > 0 ? .isSelected : [])
-                        } else if selecting {
-                            // Nothing here can be exported (still in Photos): dimmed, and it
-                            // doesn't open the viewer mid-selection.
-                            tile(ids).opacity(0.4).accessibilityHint("Can't be exported: it's in Photos")
-                        } else {
-                            NavigationLink(value: LibraryMomentRef(ids: ids)) { tile(ids) }
-                                .buttonStyle(.plain)
+                ScrollViewReader { proxy in
+                    // Edit and export depend on the store: say when it can't be used.
+                    LibraryStoreBanner(showsWaiting: false)
+                    LazyVStack(spacing: 3) {
+                        ForEach(day.moments, id: \.first) { ids in
+                            let keys = library.selectable(ids)
+                            if selecting, !keys.isEmpty {
+                                let count = keys.filter(selected.contains).count
+                                Button { selected.toggleAll(keys) } label: { tile(ids) }
+                                    .buttonStyle(.plain)
+                                    .overlay(alignment: .topLeading) {
+                                        SelectCheck(selected: count > 0, count: count).padding(10)
+                                    }
+                                    .accessibilityAddTraits(count > 0 ? .isSelected : [])
+                            } else if selecting {
+                                // Nothing here can be exported (still in Photos): dimmed, and it
+                                // doesn't open the viewer mid-selection.
+                                tile(ids).opacity(0.4).accessibilityHint("Can't be exported: it's in Photos")
+                            } else {
+                                NavigationLink(value: LibraryRoute.moment(LibraryMomentRef(ids: ids))) { tile(ids) }
+                                    .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    // Back from the viewer: the photo last shown, which swiping may have taken far
+                    // from the one opened (a photo of another day isn't here, and nothing moves).
+                    .onAppear {
+                        if let head = library.lastViewed.flatMap({ library.liveMoment([$0]).first }) {
+                            proxy.scrollTo(Optional(head), anchor: .center)
                         }
                     }
                 }
@@ -340,8 +361,9 @@ struct LibraryViewer: View {
     /// Select mode: keepers picked in the strip, to export together.
     @State private var selecting = false
     @State private var selected: Set<String> = []
-    /// The variant shown per keeper, when it isn't the main one.
-    @State private var shownVariants: [String: UUID] = [:]
+    /// The variant shown per keeper, when it isn't the main one: the Library's copy to begin
+    /// with, and given back as it changes, so it outlasts this viewer.
+    @State private var shownVariants: [String: UUID]
     @State private var renaming: VariantAction?
     @State private var newName = ""
     @State private var confirmDeleteVariant: VariantAction?
@@ -351,6 +373,14 @@ struct LibraryViewer: View {
     @State private var cantEdit: String?
     @State private var relinkError: String?
     @Environment(\.dismiss) private var dismiss
+
+    /// `start`: the keeper to open on, rather than the first of `ids`.
+    init(library: LibraryModel, ids: [String], start: String? = nil) {
+        _library = ObservedObject(wrappedValue: library)
+        self.ids = ids
+        _current = State(initialValue: start)
+        _shownVariants = State(initialValue: library.shownVariants)
+    }
 
     var body: some View {
         // The whole day, for swiping and for the strip (moment by moment).
@@ -438,6 +468,9 @@ struct LibraryViewer: View {
         .photoEditor(item: $editing) { library.model.camera.record($0) }
         // A failure reported after this viewer has gone shouldn't surface in the next one.
         .onDisappear { library.failure = nil }
+        // Where Back to the day scrolls to, and the photo the viewer's saved on.
+        .onChange(of: shown, initial: true) { library.lastViewed = shown }
+        .onChange(of: shownVariants) { library.shownVariants = shownVariants }
         // The day's last photo went: nothing left to show.
         .onChange(of: day.isEmpty) { if day.isEmpty { dismiss() } }
     }
