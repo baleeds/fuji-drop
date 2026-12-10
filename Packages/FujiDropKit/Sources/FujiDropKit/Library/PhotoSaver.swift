@@ -59,7 +59,7 @@ public enum PhotoSaver {
                 let rawOptions = PHAssetResourceCreationOptions()
                 rawOptions.originalFilename = raw.lastPathComponent
                 rawOptions.uniformTypeIdentifier =
-                    UTType(filenameExtension: raw.pathExtension)?.identifier ?? "com.fuji.raw-image"
+                    UTType(filenameExtension: raw.pathExtension)?.identifier ?? UTType.rawImage.identifier
                 request.addResource(with: .alternatePhoto, fileURL: raw, options: rawOptions)
             }
 

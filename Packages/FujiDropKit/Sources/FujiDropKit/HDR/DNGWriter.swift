@@ -111,7 +111,7 @@ public enum DNGWriter {
         let props = image.properties
         let exif = props[kCGImagePropertyExifDictionary as String] as? [String: Any] ?? [:]
         let tiff = props[kCGImagePropertyTIFFDictionary as String] as? [String: Any] ?? [:]
-        let make = (tiff[kCGImagePropertyTIFFMake as String] as? String) ?? (image.make.isEmpty ? "FUJIFILM" : image.make)
+        let make = (tiff[kCGImagePropertyTIFFMake as String] as? String) ?? (image.make.isEmpty ? Cameras.profile(make: nil, model: image.model).make?.names.first ?? "" : image.make)
         let model = (tiff[kCGImagePropertyTIFFModel as String] as? String) ?? image.model
         let dateTime = (exif[kCGImagePropertyExifDateTimeOriginal as String] as? String)
             ?? (tiff[kCGImagePropertyTIFFDateTime as String] as? String)

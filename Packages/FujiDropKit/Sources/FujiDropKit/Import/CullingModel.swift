@@ -163,9 +163,12 @@ public final class CullingModel: ObservableObject {
     /// session's cameras save their own RAW.
     public var offersDNG: Bool { shots.isEmpty || shots.values.contains { $0.camera.linearProcessing != nil } }
 
-    /// The session's cameras that can't be saved as DNG, by name ("Nikon D7200"), for Settings.
+    /// The session's cameras that can't be saved as DNG, as Settings words them ("the Nikon D7200",
+    /// "this camera" for one it can't name).
     public var camerasWithoutDNG: [String] {
-        Set(shots.values.filter { $0.camera.linearProcessing == nil }.map(\.camera.displayName)).sorted()
+        Set(shots.values.map(\.camera).filter { $0.linearProcessing == nil }.map { c in
+            c.make == nil && c.model.isEmpty ? "this camera" : "the " + c.displayName
+        }).sorted()
     }
     private var cameraObservation: AnyCancellable?
     /// Where the session's shots come from; nil without a session.

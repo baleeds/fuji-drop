@@ -40,12 +40,12 @@ public struct CameraProfile: Sendable {
     public func noise(iso: Double?) -> EditSettings.Noise? { trait(\.noise)?.start(iso: iso) }
 
     /// What the make's maker note in one of its own RAWs says (settings for Info, a DR push):
-    /// the file's container finds the bytes (`RAWHeader.makerNote`), the make parses them. Nil
+    /// the file's container finds the bytes (`RAWContainers.makerNote`), the make parses them. Nil
     /// for the make's other files (our DNGs, its JPEGs), a make that reads none, or a RAW
     /// without one. Reads the file: blocking.
     public func makerNotes(of url: URL) -> MakerNotes? {
         guard let make, let parse = make.makerNotes, make.rawExtensions.contains(url.pathExtension.uppercased()),
-              let bytes = RAWHeader.makerNote(in: url) else { return nil }
+              let bytes = RAWContainers.makerNote(in: url) else { return nil }
         return parse(bytes)
     }
 

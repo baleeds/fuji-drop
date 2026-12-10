@@ -23,7 +23,7 @@ public enum ImageLoading {
     /// The camera's own JPEG embedded in a RAF or NEF, downscaled and upright (`thumbnail(at:)`
     /// on a RAW renders the RAW instead). A NEF's is its 1620 px preview (`TIFFRAWHeader`).
     public static func embeddedJPEG(inRAW url: URL, maxPixelSize: Int) -> CGImage? {
-        guard let data = RAWHeader.embeddedJPEG(in: url),
+        guard let data = try? RAWContainers.embeddedJPEG(in: url),
               let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         return thumbnail(source, maxPixelSize: maxPixelSize)
     }

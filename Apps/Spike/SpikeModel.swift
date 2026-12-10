@@ -168,8 +168,8 @@ final class SpikeModel: ObservableObject {
                 rafPreviews.append(Thumb(basename: basename, source: "\(raf.name ?? basename) preview", image: image,
                                          pixelSize: size, bytes: preview.jpeg.count, millis: ms, error: nil))
                 camera.record("""
-                RAF preview \(raf.name ?? basename): model \(preview.header.cameraModel), \
-                offset \(preview.header.jpegOffset), \(preview.jpeg.count / 1024) KB of \(Int(raf.fileSize) / 1_048_576) MB RAF, \
+                RAF preview \(raf.name ?? basename): model \(preview.cameraModel), \
+                offset \(preview.jpegOffset), \(preview.jpeg.count / 1024) KB of \(Int(raf.fileSize) / 1_048_576) MB RAF, \
                 \(Int(size.width))×\(Int(size.height)), \(ms) ms \
                 (header \(Int(preview.headerSeconds * 1000)) ms, JPEG \(Int(preview.jpegSeconds * 1000)) ms)
                 """)

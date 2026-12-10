@@ -212,7 +212,9 @@ public final class CameraSession: NSObject, ObservableObject {
     }
 
     public struct EmbeddedPreview: Sendable {
-        public var header: RAWHeader
+        /// The model and where the preview is, as the RAW's header says.
+        public var cameraModel: String
+        public var jpegOffset: Int
         public var jpeg: Data
         /// How long the header reads (one for a RAF, three for a NEF) and the JPEG read took,
         /// for diagnosing slow previews.
@@ -224,13 +226,13 @@ public final class CameraSession: NSObject, ObservableObject {
     /// one read; a NEF's IFDs in about three), then exactly the preview's byte range.
     public func embeddedPreview(of raw: ICCameraFile) async throws -> EmbeddedPreview {
         let t0 = Date()
-        let head = try await readData(raw, offset: 0, length: RAWHeader.readLength)
-        let header = try await RAWHeader.read(head: head) { offset, length in
+        let head = try await readData(raw, offset: 0, length: RAWContainers.readLength)
+        let header = try await RAWContainers.read(head: head) { offset, length in
             try await self.readData(raw, offset: offset, length: length)
         }
         let t1 = Date()
         let jpeg = try await readData(raw, offset: header.jpegOffset, length: header.jpegLength)
-        return EmbeddedPreview(header: header, jpeg: header.preview(from: jpeg), headerSeconds: t1.timeIntervalSince(t0),
+        return EmbeddedPreview(cameraModel: header.cameraModel, jpegOffset: header.jpegOffset, jpeg: header.preview(from: jpeg), headerSeconds: t1.timeIntervalSince(t0),
                                jpegSeconds: Date().timeIntervalSince(t1))
     }
 

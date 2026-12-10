@@ -64,10 +64,10 @@ public struct FujiMakerNote: Equatable, Sendable {
         self.init(makerNote: makerNote)
     }
 
-    /// Parses the MakerNote of a RAF file, from its embedded JPEG (`RAWHeader.makerNote`).
+    /// Parses the MakerNote of a RAF file, from its embedded JPEG (`RAWContainers.makerNote`).
     /// Nil for anything that isn't a Fujifilm RAW.
     public init?(raf url: URL) {
-        guard let note = RAWHeader.makerNote(in: url) else { return nil }
+        guard let note = RAWContainers.makerNote(in: url) else { return nil }
         self.init(makerNote: note)
     }
 
@@ -78,10 +78,10 @@ public struct FujiMakerNote: Equatable, Sendable {
 
     init?(makerNote b: [UInt8]) {
         guard b.count >= 12, String(decoding: b[0..<8], as: UTF8.self) == "FUJIFILM" else { return nil }
-        let reader = TIFFReader(bytes: b, littleEndian: true)
-        guard let ifd = reader.u32(8), let entries = reader.entries(at: Int(ifd)) else { return nil }
+        let reader = TIFFReader(window: ByteWindow(b), littleEndian: true)
+        guard let ifd = try? reader.u32(8), let entries = try? reader.entries(at: Int(ifd)) else { return nil }
         var tags: [UInt16: Value] = [:]
-        for entry in entries { tags[entry.tag] = reader.value(of: entry) }
+        for entry in entries.values { tags[UInt16(entry.tag)] = reader.value(of: entry) }
         self.tags = tags
     }
 

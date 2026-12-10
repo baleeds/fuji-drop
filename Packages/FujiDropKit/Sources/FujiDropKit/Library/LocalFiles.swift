@@ -30,14 +30,15 @@ public enum LocalFiles {
         }
 
         public var isRAW: Bool { LocalFiles.rawExtensions.contains(url.pathExtension.uppercased()) }
-        /// A RAW whose embedded preview the app reads itself (`RAWHeader`): a RAF or a NEF.
-        public var hasReadablePreview: Bool { ShotPairing.rawExtensions.contains(url.pathExtension.uppercased()) }
+        /// A RAW whose embedded preview the app reads itself (`RAWContainers`): a RAF or a NEF.
+        public var hasReadablePreview: Bool { RAWContainers.extensions.contains(url.pathExtension.uppercased()) }
     }
 
-    static let rawExtensions: Set<String> = ["RAF", "DNG", "ARW", "CR2", "CR3", "NEF", "ORF", "RW2"]
-
-    /// Extensions treated as photos. RAF and NEF previews are read directly; the rest go
+    /// RAWs: those the app reads itself (`RAWContainers`), and others whose previews go
     /// through ImageIO.
+    static let rawExtensions = RAWContainers.extensions.union(["DNG", "ARW", "CR2", "CR3", "ORF", "RW2"])
+
+    /// Extensions treated as photos.
     static let imageExtensions: Set<String> = rawExtensions.union(
         ["JPG", "JPEG", "HEIC", "HEIF", "PNG", "TIF", "TIFF"])
 
@@ -265,15 +266,13 @@ public enum LocalFiles {
         }
     }
 
-    /// The JPEG embedded in a RAF or NEF, as the camera path stores it (`RAWHeader.preview`).
+    /// The JPEG embedded in a RAF or NEF, as the camera path stores it (`RAWContainer.preview`).
     public static func embeddedPreview(of url: URL) throws -> Data {
         do {
-            return try RAWHeader.reading(url) { header, read in
-                let jpeg = try read(header.jpegOffset, header.jpegLength)
-                guard jpeg.count == header.jpegLength else { throw LocalFileError.shortRead(url) }
-                return header.preview(from: jpeg)
-            }
-        } catch is RAWHeader.ReadError, is TIFFRAWHeader.ReadError {
+            return try RAWContainers.embeddedJPEG(in: url)
+        } catch RAWContainers.ReadError.truncated {
+            throw LocalFileError.shortRead(url)
+        } catch is RAWContainers.ReadError {
             throw LocalFileError.noPreview(url)
         }
     }

@@ -8,7 +8,7 @@ import Foundation
 ///   0x1C  32 bytes  camera model, NUL-terminated ASCII
 ///   0x54  UInt32    embedded JPEG offset
 ///   0x58  UInt32    embedded JPEG length
-public struct RAFHeader: Equatable, Sendable {
+public struct RAFHeader: RAWContainer, Equatable, Sendable {
     public static let magic = "FUJIFILMCCD-RAW"
     /// Bytes to read to parse the header.
     public static let readLength = 0x100
@@ -23,11 +23,18 @@ public struct RAFHeader: Equatable, Sendable {
         self.jpegLength = jpegLength
     }
 
+    static func claims(_ head: Data) -> Bool {
+        head.starts(with: magic.utf8)
+    }
+
+    static func parse(_ window: ByteWindow) throws -> RAFHeader {
+        guard let header = RAFHeader(Data(try window.bytes(0, 0x5C))) else { throw RAWContainers.ReadError.noPreview }
+        return header
+    }
+
     public init?(_ data: Data) {
         let bytes = [UInt8](data)
-        guard bytes.count >= 0x5C,
-              String(decoding: bytes[0..<Self.magic.utf8.count], as: UTF8.self) == Self.magic
-        else { return nil }
+        guard bytes.count >= 0x5C, Self.claims(data) else { return nil }
         let modelBytes = bytes[0x1C..<0x3C].prefix { $0 != 0 }
         cameraModel = String(decoding: modelBytes, as: UTF8.self)
         jpegOffset = Int(Self.readBE(bytes, at: 0x54))
@@ -35,13 +42,15 @@ public struct RAFHeader: Equatable, Sendable {
         guard jpegOffset > 0, jpegLength > 0 else { return nil }
     }
 
+    /// A RAF's JPEG as is: it has the camera's EXIF.
+    public func preview(from jpeg: Data) -> Data { jpeg }
+
     /// The Exif MakerNote of the preview's EXIF: from the JPEG's start (an EXIF segment is at
     /// most 64 KB and comes first), and only if it isn't there all of it.
-    func makerNote(_ read: RAWHeader.FileRead) throws -> Data? {
+    func makerNote(_ window: ByteWindow) throws -> Data? {
         for length in Set([min(jpegLength, 0x20000), jpegLength]).sorted() {
-            let jpeg = try read(jpegOffset, length)
-            guard jpeg.count == length else { return nil }
-            if let tiff = EXIF.tiff(inJPEG: [UInt8](jpeg)), let note = EXIF.makerNote(inTIFF: tiff) { return Data(note) }
+            let jpeg = try window.bytes(jpegOffset, length)
+            if let tiff = EXIF.tiff(inJPEG: jpeg), let note = EXIF.makerNote(inTIFF: tiff) { return Data(note) }
         }
         return nil
     }

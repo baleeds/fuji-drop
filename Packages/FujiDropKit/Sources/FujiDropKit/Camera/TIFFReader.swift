@@ -25,97 +25,141 @@ enum EXIF {
 
     /// Follows IFD0 → Exif IFD → MakerNote and returns the MakerNote bytes.
     static func makerNote(inTIFF t: [UInt8]) -> [UInt8]? {
-        guard let reader = TIFFReader(tiff: t), let ifd0 = reader.u32(4),
-              let exifPointer = reader.entries(at: Int(ifd0))?.first(where: { $0.tag == 0x8769 }),
-              let exifOffset = reader.u32(exifPointer.valueField),
-              let makerEntry = reader.entries(at: Int(exifOffset))?.first(where: { $0.tag == 0x927C }),
-              let range = reader.dataRange(of: makerEntry)
-        else { return nil }
-        return Array(t[range])
+        guard let r = try? TIFFReader(tiff: ByteWindow(t)),
+              let exifOffset = try? r.integers(r.entries(at: r.firstIFD())[0x8769]).first,
+              let note = try? r.entries(at: exifOffset)[0x927C] else { return nil }
+        return try? r.bytes(of: note)
     }
 }
 
-/// Minimal bounds-checked TIFF/IFD reader. Every read returns nil instead of trapping.
+/// A bounds-checked TIFF/IFD reader over the bytes read so far: a read outside them throws
+/// (`ByteWindow.NeedBytes`), so a RAW's header asks for more of the file and a block in memory
+/// fails cleanly.
 struct TIFFReader {
+    /// One IFD entry: its type, count, and where its 4-byte value/offset field is.
     struct Entry {
-        var tag: UInt16
-        var type: UInt16
+        var tag: Int
+        var type: Int
         var count: Int
-        /// Position of the entry's 4-byte value/offset field.
         var valueField: Int
     }
 
-    let bytes: [UInt8]
+    let window: ByteWindow
     let littleEndian: Bool
 
-    static let typeSizes: [UInt16: Int] = [1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8]
+    static let typeSizes: [Int: Int] = [1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8, 13: 4]
 
-    func u16(_ o: Int) -> UInt16? {
-        guard o >= 0, o + 2 <= bytes.count else { return nil }
-        let a = UInt16(bytes[o]), b = UInt16(bytes[o + 1])
-        return littleEndian ? (b << 8 | a) : (a << 8 | b)
+    /// Whether `data` starts like a TIFF ("II*\0" or "MM\0*").
+    static func isTIFF(_ data: Data) -> Bool {
+        let b = [UInt8](data.prefix(4))
+        return b == [0x49, 0x49, 0x2A, 0x00] || b == [0x4D, 0x4D, 0x00, 0x2A]
     }
 
-    func u32(_ o: Int) -> UInt32? {
-        guard let hi = u16(littleEndian ? o + 2 : o), let lo = u16(littleEndian ? o : o + 2) else { return nil }
-        return UInt32(hi) << 16 | UInt32(lo)
+    /// A reader of a TIFF starting at the window's 0, its byte order from its header; nil if it
+    /// isn't one.
+    init?(tiff window: ByteWindow) throws {
+        let head = try window.bytes(0, 8)
+        guard Self.isTIFF(Data(head)) else { return nil }
+        self.init(window: window, littleEndian: head[0] == 0x49)
     }
 
-    func entries(at o: Int) -> [Entry]? {
-        guard let n = u16(o), n > 0, n < 1000, o + 2 + Int(n) * 12 <= bytes.count else { return nil }
-        return (0..<Int(n)).compactMap { k in
-            let base = o + 2 + k * 12
-            guard let tag = u16(base), let type = u16(base + 2), let count = u32(base + 4) else { return nil }
-            return Entry(tag: tag, type: type, count: Int(count), valueField: base + 8)
+    init(window: ByteWindow, littleEndian: Bool) {
+        self.window = window
+        self.littleEndian = littleEndian
+    }
+
+    func u8(_ o: Int) throws -> UInt8 {
+        let (d, i) = try window.locate(o, 1)
+        return d[i]
+    }
+
+    func u16(_ o: Int) throws -> Int {
+        let (d, i) = try window.locate(o, 2)
+        return littleEndian ? Int(d[i]) | Int(d[i + 1]) << 8 : Int(d[i]) << 8 | Int(d[i + 1])
+    }
+
+    func u32(_ o: Int) throws -> UInt32 {
+        let (d, i) = try window.locate(o, 4)
+        let b = (UInt32(d[i]), UInt32(d[i + 1]), UInt32(d[i + 2]), UInt32(d[i + 3]))
+        return littleEndian ? b.0 | b.1 << 8 | b.2 << 16 | b.3 << 24 : b.0 << 24 | b.1 << 16 | b.2 << 8 | b.3
+    }
+
+    /// Where IFD0 is, from the TIFF header.
+    func firstIFD() throws -> Int { Int(try u32(4)) }
+
+    /// The entries of the IFD at `offset`, by tag.
+    func entries(at offset: Int) throws -> [Int: Entry] {
+        let n = try u16(offset)
+        guard n < 1000 else { throw RAWContainers.ReadError.malformed }
+        // Every entry in one go, so a short read asks for the whole IFD at once.
+        _ = try window.locate(offset, 2 + 12 * n)
+        var out: [Int: Entry] = [:]
+        for i in 0..<n {
+            let p = offset + 2 + 12 * i
+            let tag = try u16(p)
+            out[tag] = Entry(tag: tag, type: try u16(p + 2), count: Int(try u32(p + 4)), valueField: p + 8)
+        }
+        return out
+    }
+
+    /// Where an entry's value starts: in its value field if it fits, else where that points.
+    func valueOffset(_ e: Entry) throws -> Int {
+        guard let size = Self.typeSizes[e.type], e.count >= 0, e.count < 1 << 24 else { throw RAWContainers.ReadError.malformed }
+        return size * e.count <= 4 ? e.valueField : Int(try u32(e.valueField))
+    }
+
+    /// An entry's value, as bytes.
+    func bytes(of e: Entry) throws -> [UInt8] {
+        try window.bytes(try valueOffset(e), Self.typeSizes[e.type]! * e.count)
+    }
+
+    /// BYTE, SHORT, LONG or IFD values, signed or not (at most `limit`: a SubIFD list, an
+    /// offset, an orientation).
+    func integers(_ e: Entry?, limit: Int = 16) throws -> [Int] {
+        guard let e, e.count > 0, e.count <= limit, [1, 3, 4, 6, 8, 9, 13].contains(e.type) else { return [] }
+        let at = try valueOffset(e)
+        switch e.type {
+        case 1: return try (0..<e.count).map { Int(try u8(at + $0)) }
+        case 6: return try (0..<e.count).map { Int(Int8(bitPattern: try u8(at + $0))) }
+        case 3: return try (0..<e.count).map { try u16(at + 2 * $0) }
+        case 8: return try (0..<e.count).map { Int(Int16(truncatingIfNeeded: try u16(at + 2 * $0))) }
+        case 4, 13: return try (0..<e.count).map { Int(try u32(at + 4 * $0)) }
+        case 9: return try (0..<e.count).map { Int(Int32(bitPattern: try u32(at + 4 * $0))) }
+        default: return []
         }
     }
 
-    func dataRange(of e: Entry) -> Range<Int>? {
-        guard let size = Self.typeSizes[e.type], e.count >= 0, e.count < 1 << 24 else { return nil }
-        let total = size * e.count
-        let start: Int
-        if total <= 4 {
-            start = e.valueField
-        } else {
-            guard let offset = u32(e.valueField) else { return nil }
-            start = Int(offset)
+    /// RATIONAL or SRATIONAL values.
+    func rationals(_ e: Entry?) throws -> [Double] {
+        guard let e, e.type == 5 || e.type == 10, e.count > 0, e.count <= 16 else { return [] }
+        let at = try valueOffset(e)
+        return try (0..<e.count).compactMap { i in
+            let n = try u32(at + 8 * i), d = try u32(at + 8 * i + 4)
+            let (num, den) = e.type == 10 ? (Double(Int32(bitPattern: n)), Double(Int32(bitPattern: d))) : (Double(n), Double(d))
+            return den == 0 ? nil : num / den
         }
-        guard start >= 0, start + total <= bytes.count else { return nil }
-        return start..<(start + total)
     }
 
+    /// ASCII, trimmed; nil if empty.
+    func string(_ e: Entry?) throws -> String? {
+        guard let e, e.type == 2, e.count > 0, e.count <= 256 else { return nil }
+        let b = try bytes(of: e).prefix { $0 != 0 }
+        let s = String(decoding: b, as: UTF8.self).trimmingCharacters(in: .whitespaces)
+        return s.isEmpty ? nil : s
+    }
+
+    /// Any entry's value, for maker notes; `.other` if it can't be read.
     func value(of e: Entry) -> FujiMakerNote.Value {
-        guard let range = dataRange(of: e) else { return .other(type: e.type, count: e.count) }
+        let other = FujiMakerNote.Value.other(type: UInt16(e.type), count: e.count)
         switch e.type {
         case 2:
-            let text = String(decoding: bytes[range].prefix { $0 != 0 }, as: UTF8.self)
-            return .text(text.trimmingCharacters(in: .whitespaces))
+            guard let b = try? bytes(of: e) else { return other }
+            return .text(String(decoding: b.prefix { $0 != 0 }, as: UTF8.self).trimmingCharacters(in: .whitespaces))
         case 1, 3, 4, 6, 8, 9:
-            guard e.count <= 64 else { return .other(type: e.type, count: e.count) }
-            let size = Self.typeSizes[e.type]!
-            let values: [Int] = (0..<e.count).compactMap { k in
-                let o = range.lowerBound + k * size
-                switch e.type {
-                case 1: return Int(bytes[o])
-                case 6: return Int(Int8(bitPattern: bytes[o]))
-                case 3: return u16(o).map { Int($0) }
-                case 8: return u16(o).map { Int(Int16(bitPattern: $0)) }
-                case 4: return u32(o).map { Int($0) }
-                default: return u32(o).map { Int(Int32(bitPattern: $0)) }
-                }
-            }
+            guard e.count <= 64, let values = try? integers(e, limit: 64) else { return other }
             return .ints(values)
         default:
-            return .other(type: e.type, count: e.count)
+            return other
         }
-    }
-}
-
-extension TIFFReader {
-    /// A reader of a whole TIFF block ("II*\0" or "MM\0*"), its byte order from its header;
-    /// its IFD0 is at `u32(4)`.
-    init?(tiff t: [UInt8]) {
-        guard t.count >= 8, TIFFRAWHeader.isTIFF(Data(t.prefix(4))) else { return nil }
-        self.init(bytes: t, littleEndian: t[0] == 0x49)
     }
 }

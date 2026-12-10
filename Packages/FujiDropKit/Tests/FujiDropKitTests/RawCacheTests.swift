@@ -36,6 +36,13 @@ final class RawCacheTests: XCTestCase {
         XCTAssertTrue(cache.contains(name: "DSC_0089", size: 7))
     }
 
+    /// A files session's other RAWs (and JPEGs) are found too, not only the RAWs the app reads.
+    func testFindsAnyAdoptedFile() throws {
+        let u = try cache.adopt(try download("IMG_0001", ext: "DNG"), name: "IMG_0001", size: 9)
+        XCTAssertEqual(cache.cachedURL(name: "IMG_0001", size: 9), u)
+        XCTAssertTrue(cache.contains(name: "IMG_0001", size: 9))
+    }
+
     /// A lower-case extension from a folder comes out in capitals, and is found.
     func testAdoptCapitalisesTheExtension() throws {
         let u = try cache.adopt(try download("DSC_0090", ext: "nef"), name: "DSC_0090", size: 8)

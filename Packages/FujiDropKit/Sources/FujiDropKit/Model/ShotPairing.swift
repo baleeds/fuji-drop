@@ -18,9 +18,6 @@ extension ShotPair: Identifiable {
 
 public enum ShotPairing {
     static let jpegExtensions: Set<String> = ["JPG", "JPEG"]
-    /// The RAWs the app imports: each known make's own (`Make.rawExtensions`, whose previews
-    /// `RAWHeader` reads).
-    static let rawExtensions = Set(Cameras.makes.flatMap(\.rawExtensions))
 
     /// Groups files into shots by basename (case-insensitive), sorted by basename.
     public static func pair<File>(_ files: [File], name: (File) -> String) -> [ShotPair<File>] {
@@ -33,7 +30,7 @@ public enum ShotPairing {
             var shot = byKey[key] ?? ShotPair(basename: base)
             if jpegExtensions.contains(ext), shot.jpeg == nil {
                 shot.jpeg = file
-            } else if rawExtensions.contains(ext), shot.raw == nil {
+            } else if RAWContainers.extensions.contains(ext), shot.raw == nil {
                 shot.raw = file
             } else {
                 shot.others.append(file)

@@ -48,12 +48,12 @@ final class TIFFRAWHeaderTests: XCTestCase {
     /// Reads from `data` as a camera would, counting the reads.
     private func read(_ data: Data) throws -> (TIFFRAWHeader, reads: Int) {
         var reads = 0
-        let head = data.prefix(RAWHeader.readLength)
-        let header = try TIFFRAWHeader.read(head: head) { offset, length in
+        let head = data.prefix(RAWContainers.readLength)
+        let header = try RAWContainers.read(head: head) { offset, length in
             reads += 1
-            return data.subdata(in: offset..<min(offset + length, data.count))
+            return data.subdata(in: min(offset, data.count)..<min(offset + length, data.count))
         }
-        return (header, reads)
+        return (try XCTUnwrap(header as? TIFFRAWHeader), reads)
     }
 
     func testFindsPreviewsAndMetadata() throws {
@@ -101,15 +101,29 @@ final class TIFFRAWHeaderTests: XCTestCase {
     }
 
     func testRejectsWhatIsntATIFFRAW() {
-        XCTAssertThrowsError(try RAWHeader.read(head: Data(repeating: 0x41, count: 256)) { _, _ in Data() })
+        XCTAssertThrowsError(try RAWContainers.read(head: Data(repeating: 0x41, count: 256)) { _, _ in Data() })
         var noPreview = Self.nef()
         noPreview[200_000..<200_400] = Data(repeating: 0, count: 400)
         XCTAssertThrowsError(try read(noPreview))
     }
 
-    func testRAWHeaderTellsRAFFromTIFF() throws {
-        let data = Self.nef()
-        let header = try RAWHeader.read(head: data.prefix(RAWHeader.readLength)) { o, l in data.subdata(in: o..<min(o + l, data.count)) }
+    /// An empty SubIFD, or a tag of a type the reader doesn't know, is skipped, not fatal.
+    func testToleratesEmptyIFDsAndOddTypes() throws {
+        var data = Self.nef()
+        data[200_000] = 0; data[200_001] = 0   // the first SubIFD (the full-size JPEG): no entries
+        let (h, _) = try read(data)
+        XCTAssertEqual(h.preview, .init(offset: 300_000, length: 700_000))
+    }
+
+    func testCutShortThrowsTruncated() {
+        let data = Self.nef().prefix(150_000)   // the SubIFDs are at 200 000
+        XCTAssertThrowsError(try read(data)) { error in
+            guard case RAWContainers.ReadError.truncated = error else { return XCTFail("\(error)") }
+        }
+    }
+
+    func testRegistryTellsRAFFromTIFF() throws {
+        let (header, _) = try read(Self.nef())   // read through the registry: a TIFFRAWHeader
         XCTAssertEqual(header.cameraModel, "NIKON D7200")
         XCTAssertEqual(header.jpegOffset, 300_000)
         XCTAssertEqual(header.jpegLength, 700_000)

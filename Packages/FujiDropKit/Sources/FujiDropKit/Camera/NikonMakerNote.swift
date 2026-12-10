@@ -15,26 +15,19 @@ public struct NikonMakerNote: Equatable, Sendable {
     var activeDLighting: Int?
 
     private enum Tag {
-        static let activeDLighting: UInt16 = 0x0022
-        static let pictureControlData: UInt16 = 0x0023
+        static let activeDLighting = 0x0022
+        static let pictureControlData = 0x0023
     }
 
     /// Parses the MakerNote bytes (starting with "Nikon\0").
     public init?(makerNote data: Data) {
         let b = [UInt8](data)
         guard b.count > 18, Array(b[0..<6]) == Array("Nikon\0".utf8) else { return nil }
-        let t = Array(b[10...])
-        guard let reader = TIFFReader(tiff: t), let ifd = reader.u32(4), let entries = reader.entries(at: Int(ifd)) else { return nil }
-        for entry in entries {
-            switch entry.tag {
-            case Tag.activeDLighting:
-                if case .ints(let v) = reader.value(of: entry) { activeDLighting = v.first }
-            case Tag.pictureControlData:
-                guard let range = reader.dataRange(of: entry) else { continue }
-                pictureControl = Self.pictureControlName(Array(t[range]))
-            default:
-                continue
-            }
+        guard let reader = try? TIFFReader(tiff: ByteWindow(Array(b[10...]))),
+              let entries = try? reader.entries(at: reader.firstIFD()) else { return nil }
+        if let entry = entries[Tag.activeDLighting], case .ints(let v) = reader.value(of: entry) { activeDLighting = v.first }
+        if let entry = entries[Tag.pictureControlData], let data = try? reader.bytes(of: entry) {
+            pictureControl = Self.pictureControlName(data)
         }
     }
 

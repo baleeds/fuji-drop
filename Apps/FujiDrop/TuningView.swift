@@ -30,7 +30,7 @@ struct TuningView: View {
     @Environment(\.dismiss) private var dismiss
 
     /// "the Nikon D7200", "the Nikon D5200 and Nikon D7200".
-    private var withoutDNG: String { "the " + ListFormatter.localizedString(byJoining: camerasWithoutDNG) }
+    private var withoutDNG: String { ListFormatter.localizedString(byJoining: camerasWithoutDNG) }
 
     /// Not while an export runs, and only with edits to read (Photos' or the library's).
     private var canExport: Bool { !exporting && !(saved.isEmpty && appLibrary.library == nil) }

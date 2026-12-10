@@ -36,13 +36,13 @@ public struct RawCache: Sendable {
         directory.appendingPathComponent("\(name)-\(size)", isDirectory: true)
     }
 
-    /// The cached file, whatever RAW it is: `adopt` names it with its extension in capitals
-    /// (DSC_0089.NEF), so this checks each RAW the app imports (`ShotPairing.rawExtensions`).
+    /// The cached file, whatever its type: `adopt` names it `name` with its own extension in
+    /// capitals (DSC_0089.NEF, or a files session's IMG_0001.DNG).
     private func file(name: String, size: Int64) -> URL? {
         let dir = folder(name: name, size: size)
-        return ShotPairing.rawExtensions.sorted().lazy
-            .map { dir.appendingPathComponent(name).appendingPathExtension($0) }
-            .first { FileManager.default.fileExists(atPath: $0.path) }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        return names.filter { ($0 as NSString).deletingPathExtension == name }.min()
+            .map { dir.appendingPathComponent($0) }
     }
 
     /// Whether the RAW is here, without marking it as used.
