@@ -36,6 +36,7 @@ SLICES = 8
 CRISP_GRADIENT = 0.04  # a full-size edge this strong (luma per px) ...
 CRISP_SIGMA = 1.2      # ... and this sharp (σ, px) is in focus
 CRISP_REACH = 6.0      # px round each crisp edge counted as in focus
+SHARP_MIN = 12         # an in-focus area narrower than twice this (px), inside blur, is blurred too
 
 
 # Kernels
@@ -105,8 +106,11 @@ def defocus(img, a):
     # Spread: the background's readings over the background, the subject's over the subject
     # (normalized convolution), a wide pass filling what the narrow one doesn't reach, then along
     # the picture's edges.
+    # Where crisp edges are dense, it's in focus whatever the coarser scales read (their bark,
+    # leaves or fabric averaged into soft-looking edges).
+    focus = 1 - smoothstep(ndimage.gaussian_filter(crisp, CRISP_REACH), 0.01, 0.05)
     out = np.zeros_like(g)
-    for part in (1 - a, a):
+    for i, part in enumerate((1 - a, a)):
         c = conf * part
         # From near to far: each pass where the one before had nothing in reach, then the
         # part's own mean where even the widest has none (a large flat area: water, a wall).
@@ -123,11 +127,13 @@ def defocus(img, a):
                 den = ndimage.gaussian_filter(c, r)
             trust = smoothstep(den / max(c.mean(), 1e-9), 0.02, 0.3)
             spread = spread + (est - spread) * trust
+        spread *= focus
+        if i == 0:
+            # Outside the subject, sharp only in areas of some size: depth changes smoothly but at
+            # an object's edge, so thin sharp things inside blur (a garland's twigs, high-contrast
+            # and sharpened in camera) are read wrong, not in focus. A closing: max then min.
+            spread = ndimage.grey_closing(spread, size=2 * SHARP_MIN + 1)
         out += spread * part
-    # Where crisp edges are dense, it's in focus whatever the coarser scales read (their bark,
-    # leaves or fabric averaged into soft-looking edges).
-    density = ndimage.gaussian_filter(crisp, CRISP_REACH)
-    out *= 1 - smoothstep(density, 0.01, 0.05)
     return np.clip(guided(g, out, 12, 1e-3), 0, SIGMA_MAX), sure
 
 

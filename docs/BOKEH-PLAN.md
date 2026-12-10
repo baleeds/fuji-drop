@@ -86,6 +86,13 @@ prototype found it needs:
   into soft-looking edges and reads as blurred: an in-focus log under the subject was smeared.
   Defocus can't make a strong crisp edge, so where those are dense at full size the area is in
   focus, whatever the coarser scales say.
+- **Sharp only in areas of some size** (owner, Dec 10, after a garland in the background stayed
+  sharp in v1). Depth changes smoothly but at an object's edge, so a blurred thing with crisp
+  bits punching through can't be a lens's doing: high-contrast twigs, sharpened in camera, pass
+  the crisp-edge test. Outside the subject, an in-focus area narrower than about 25 px (at
+  1500 px) inside blur is read as the blur round it (a closing on the map). A log, the ground or a
+  wall in the focus plane is wider; a thin thing really in focus beside the subject (a lamppost)
+  gets smoothed, and can be masked out. If a dense garland still holds, widen it (`sharpMinimum`).
 - **Wide fill for flat areas.** Calm water or a plain wall has no edges: filled from ever wider
   rings of readings, then the area's own mean.
 

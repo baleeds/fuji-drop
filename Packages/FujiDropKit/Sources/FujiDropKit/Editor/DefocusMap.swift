@@ -31,6 +31,11 @@ enum DefocusMap {
     /// A full-size edge this strong (luma per pixel) and this sharp (σ, px) is in focus, and so is
     /// what's within `crispReach` px of many of them.
     static let crispGradient: Float = 0.04, crispSigma: Float = 1.2, crispReach: Float = 6
+    /// Outside the subject an in-focus area narrower than twice this (px at `longEdge`) inside blur
+    /// is read as blurred too: depth changes smoothly but at an object's edge, so thin sharp things
+    /// inside blur (a garland's twigs, high-contrast and sharpened in camera) are misread, not in
+    /// focus. A wall, the ground or a log in the focus plane is wider.
+    static let sharpMinimum: Float = 12
     /// The weakest gradient that's an edge at all (Canny's low threshold in the prototype).
     static let edgeFloor: Float = 0.0098
 
@@ -88,12 +93,19 @@ enum DefocusMap {
         var sigma = Plane(width: w, height: h)
         for i in sigma.v.indices where conf.v[i] > 1e-4 { sigma.v[i] = num.v[i] / conf.v[i] }
 
+        // In focus where crisp edges are dense, whatever the coarser scales read (fine texture
+        // averaged into soft-looking edges there).
+        let density = crisp.shrunk(by: 2).gaussian(crispReach / 2).resized(width: w, height: h)
+        let focus = density.map { Float(1 - smoothstep(Double($0), 0.01, 0.05)) }
+        // Pixels of this plane per pixel at `longEdge`.
+        let scale = Float(max(w, h)) / Float(longEdge)
+
         // Spread: the subject's readings over the subject, the rest's over the rest, each from near
         // to far (each pass where the one before had nothing in reach), the part's own mean where
         // even the widest has none.
         var out = Plane(width: w, height: h)
         let parts: [Plane] = a.map { subject in [subject.map { 1 - $0 }, subject] } ?? [Plane(width: w, height: h, repeating: 1)]
-        for part in parts {
+        for (index, part) in parts.enumerated() {
             let c = conf.times(part), sc = sigma.times(c)
             let total = c.sum
             guard total > 0 else { continue }
@@ -111,11 +123,15 @@ enum DefocusMap {
                     spread.v[i] += (estFull.v[i] - spread.v[i]) * Float(trust)
                 }
             }
+            spread = spread.times(focus)
+            // The rest (not the subject): sharp only in areas of some size, a closing (the largest
+            // nearby, then the smallest of those).
+            if index == 0 {
+                let r = max(Int((sharpMinimum * scale).rounded()), 1)
+                spread = spread.morphed(radius: r, larger: true).morphed(radius: r, larger: false)
+            }
             out.add(spread.times(part))
         }
-        // In focus where crisp edges are dense.
-        let density = crisp.shrunk(by: 2).gaussian(crispReach / 2).resized(width: w, height: h)
-        for i in out.v.indices { out.v[i] *= Float(1 - smoothstep(Double(density.v[i]), 0.01, 0.05)) }
         var guided = Plane.guided(g, out, radius: 12, eps: 1e-3)
         for i in guided.v.indices { guided.v[i] = min(max(guided.v[i], 0), sigmaMax) }
         return guided
@@ -220,19 +236,22 @@ extension DefocusMap {
         }
 
         /// The largest value within `radius` px (a square), each pixel.
-        func maximum(radius r: Int) -> Plane {
+        func maximum(radius r: Int) -> Plane { morphed(radius: r, larger: true) }
+
+        /// The largest (or smallest) value within `radius` px (a square), each pixel.
+        func morphed(radius r: Int, larger: Bool) -> Plane {
             var mid = Plane(width: w, height: h), out = Plane(width: w, height: h)
             for y in 0..<h {
                 for x in 0..<w {
-                    var m = -Float.infinity
-                    for xx in max(x - r, 0)...min(x + r, w - 1) { m = max(m, v[y * w + xx]) }
+                    var m = larger ? -Float.infinity : Float.infinity
+                    for xx in max(x - r, 0)...min(x + r, w - 1) { m = larger ? max(m, v[y * w + xx]) : min(m, v[y * w + xx]) }
                     mid.v[y * w + x] = m
                 }
             }
             for y in 0..<h {
                 for x in 0..<w {
-                    var m = -Float.infinity
-                    for yy in max(y - r, 0)...min(y + r, h - 1) { m = max(m, mid.v[yy * w + x]) }
+                    var m = larger ? -Float.infinity : Float.infinity
+                    for yy in max(y - r, 0)...min(y + r, h - 1) { m = larger ? max(m, mid.v[yy * w + x]) : min(m, mid.v[yy * w + x]) }
                     out.v[y * w + x] = m
                 }
             }

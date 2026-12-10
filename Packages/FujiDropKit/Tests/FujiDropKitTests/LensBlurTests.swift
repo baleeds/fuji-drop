@@ -56,6 +56,28 @@ final class LensBlurTests: XCTestCase {
         XCTAssertEqual(right, 3, accuracy: 1.2, "σ 3 read as about that")
     }
 
+    /// Thin crisp things inside blur (a garland's twigs) are read as the blur round them; a sharp
+    /// area of some size stays in focus.
+    func testThinSharpThingsInsideBlurReadAsBlurred() {
+        let w = 360, h = 120
+        // Blurred stripes (σ 4) all along; thin dark lines, two pixels wide, cross the left half
+        // every 40 px; the right fifth is sharp stripes, 72 px wide.
+        let soft = blurred(squareWave(width: w, period: 40, low: 0.3, high: 0.6), sigma: 4)
+        let crisp = squareWave(width: 72, period: 12, low: 0.2, high: 0.7)
+        var values = [Float]()
+        for _ in 0..<h {
+            for x in 0..<w {
+                values.append(x >= w - 72 ? crisp[x - (w - 72)] : x < w / 2 && x % 40 < 2 ? 0.05 : soft[x])
+            }
+        }
+        let sigma = DefocusMap.measure(DefocusMap.Plane(width: w, height: h, values: values), matte: nil)
+        let twigs = (8..<(w / 2 - 8)).map { median(sigma, x: $0..<($0 + 1), h: h) }.min() ?? 0
+        let wide = median(sigma, x: (w - 52)..<(w - 20), h: h)
+        print("DEFOCUS thin lines inside blur: at least \(twigs) px; a wide sharp area \(wide) px")
+        XCTAssertGreaterThan(twigs, 2, "the twigs read as the blur round them")
+        XCTAssertLessThan(wide, 1, "a wide sharp area stays in focus")
+    }
+
     // MARK: Rendering
 
     private let w = 384, h = 192
