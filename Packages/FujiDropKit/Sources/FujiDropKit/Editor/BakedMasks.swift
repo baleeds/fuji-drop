@@ -23,7 +23,8 @@ extension EditMasks {
     /// - 2: M4b1. The same, Sky without `SkyRange`; Sky and Windows matted too (`matted`).
     /// - 3: M4b2. The same, and the Subject matted (`mattedSubject`).
     /// - 4: M4b2. The same, and the people from the Subject's matte (`mattedPerson`).
-    public static let bakeVersion = 4
+    /// - 5: The same, and the photo's depth (`depth`, Lens Blur's).
+    public static let bakeVersion = 5
 
     /// Every found scene group (`SceneMask.has`) baked over `decoded`, the reference decode
     /// (linear, as `PhotoReading.decoded` holds it), and the bright areas and the Subject matted
@@ -37,14 +38,18 @@ extension EditMasks {
     /// `baking(reference:source:)` with the half-size decode from `half` (nil: nothing matted),
     /// and the Subject matted by `matte` (its mask laid over the half-size picture, the picture;
     /// 8-bit, as masks are kept; nil if matting failed: it stays unmatted, and is tried again at the next bake).
+    /// The depth is measured by `depth` over the reference decode's guide (nil if it failed: tried
+    /// again at the next bake).
     func baking(reference decoded: CIImage, half: () -> CIImage?,
-                matte: (CIImage, CIImage) -> CIImage? = { try? SubjectMatting().matte($0, over: $1) }) -> EditMasks {
+                matte: (CIImage, CIImage) -> CIImage? = { try? SubjectMatting().matte($0, over: $1) },
+                depth measureDepth: (CIImage) -> CIImage? = { try? DepthEstimation.depth(of: $0) }) -> EditMasks {
         guard needsBaking else { return self }
         // Exact, and made here, not held: they're kept by the masks.
         return EditRenderer.$quality.withValue(.exact) { EditRenderer.$heldMaps.withValue(nil) {
             let guide = EditRenderer.maskGuide(decoded)
             let guided = scene?.maps.values.first.flatMap { GuidedMask(guide: guide, gridWidth: $0.extent.width) }
             var out = self
+            if out.depth == nil { out.depth = measureDepth(guide) }
             for region in MaskRegion.allCases {
                 guard let scene, let group = region.sceneGroup, scene.has(group), baked[group] == nil, let map = scene.maps[group] else { continue }
                 // At the reference decode's very extent, so a render at that size lays it as it is.
@@ -74,9 +79,9 @@ extension EditMasks {
         } }
     }
 
-    /// Whether a found scene group has no baked mask (masks saved before M4), or a bright area or
-    /// the Subject no matted one.
-    public var needsBaking: Bool { needsFitting || !unmatted.isEmpty || needsSubjectMatte || needsPersonMatte }
+    /// Whether a found scene group has no baked mask (masks saved before M4), a bright area or
+    /// the Subject no matted one, or the depth isn't measured.
+    public var needsBaking: Bool { needsFitting || !unmatted.isEmpty || needsSubjectMatte || needsPersonMatte || depth == nil }
 
     /// Whether the Subject was found and isn't matted yet.
     var needsSubjectMatte: Bool { subject != nil && mattedSubject == nil }

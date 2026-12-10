@@ -113,8 +113,27 @@ final class DepthSpikeProbeTests: XCTestCase {
                          name, focus, inSubject.count, scale, scale * DefocusMap.sigmaMax,
                          agree.map { abs(sigma[$0] - fromDepth[$0]) }.reduce(0, +) / Float(max(agree.count, 1))))
 
-            // Pictures: shown as Show Blur Map shows them (the map at 8 px full), side by side.
             let full8 = Float(LensBlur.shownFull / Double(DefocusMap.sigmaMax))
+            // The app's: the depth as the bake measures it, Lens Blur's map from it, and Lens Blur
+            // at 1 over the whole frame on the picture.
+            if env["DEPTH_APP"] != nil {
+                var withDepth = masks
+                withDepth.depth = try DepthEstimation.depth(of: guide)
+                let small = shrunk(light, k)
+                let map = LensBlur.defocus(masks: withDepth, guide: guide)
+                try write(map.applyingFilter("CIColorMatrix", parameters: [
+                    "inputRVector": CIVector(x: CGFloat(1 / full8), y: 0, z: 0, w: 0),
+                    "inputGVector": CIVector(x: CGFloat(1 / full8), y: 0, z: 0, w: 0),
+                    "inputBVector": CIVector(x: CGFloat(1 / full8), y: 0, z: 0, w: 0),
+                ]).applyingFilter("CIColorClamp"), dir.appendingPathComponent("\(name)-6-app-map.png"))
+                var lensBlur = s
+                lensBlur.lensBlur = 1
+                let resolver = EditRenderer.MaskResolver(masks: withDepth, guide: guide)
+                let blurred = LensBlur.apply(small, settings: lensBlur, layers: resolver, masks: withDepth, guide: guide)
+                try write(EditRenderer.maskGuide(blurred), dir.appendingPathComponent("\(name)-7-lens-blur.png"))
+            }
+
+            // Pictures: shown as Show Blur Map shows them (the map at 8 px full), side by side.
             try write(guide, dir.appendingPathComponent("\(name)-1-guide.png"))
             try write(EditRenderer.lumaImage(d, width: w, height: h), dir.appendingPathComponent("\(name)-2-depth.png"))
             try write(EditRenderer.lumaImage(sigma.map { min($0 / full8, 1) }, width: w, height: h), dir.appendingPathComponent("\(name)-3-defocus-now.png"))

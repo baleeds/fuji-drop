@@ -191,6 +191,10 @@ public struct EditMasks: @unchecked Sendable {
     /// M4b2), at the matted size, 8-bit. The Person layer, and the people taken out of the scene,
     /// render from it when it's there.
     public var mattedPerson: CIImage? = nil
+    /// The photo's depth (`DepthEstimation`), made in the bake from the reference decode: 0…1,
+    /// farthest to nearest, at the depth model's size in the picture's orientation, 8-bit. What
+    /// Lens Blur blurs by (`LensBlur.defocus`). Nil until baked, or if the model failed.
+    public var depth: CIImage? = nil
     /// How long each step took, for the editor's log ("decoded 0.21 s, people 0.40 s, …").
     public var timings = ""
 

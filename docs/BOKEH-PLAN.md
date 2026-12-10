@@ -171,7 +171,18 @@ phone against the 47–57 ms mask renders in `MASKS-PLAN.md`.
    order (`LensBlurTests.testTheWholeFrameSmoothsWhatsOutOfFocusOnly`, `testAMaskTakesItAway`,
    `testASoftSubjectTakesNoBackgroundColour`). Version 23 was never released, so its masks'
    values keep their meaning on their own; how they mix with each other changed (they add).
-3. **v2:** the depth model, if the defocus map falls short.
+3. **v2:** the depth model, if the defocus map falls short. It did (Show Blur Map on DSCF2808:
+   blotches on sweaters and fur, patches over water and trees); the spike is
+   `docs/depth-spike.md`. In the kit Dec 10: Depth Anything V2 Small (INT8, 24 MB,
+   `DepthEstimation`) measured in the bake (bake 5, `EditMasks.depth`, saved as "baked.depth"),
+   and Lens Blur's map from it (`DepthBlur`): no blur on the Subject, and elsewhere the distance
+   in depth past the Subject's own depth (at most 0.1 of the photo's), times a scale from the
+   defocus map's readings; the rest's depth read 3 depth pixels outside the Subject's matte and
+   filled in under it, so no sharp ring round it. Without a Subject, the focus plane is what the
+   defocus map reads as in focus. The defocus map is used as it is until a photo's masks have the
+   depth, or when the depth gives no focus plane or scale. On DSCF2821 at Lens Blur 1: his face
+   0.03 px σ (at 1500), her face 0.9, the trees 6.2, the water 5.9. Stray hairs outside the
+   Subject's matte (DSCF0003) are blurred with the background. Not yet tried on the phone.
 
 ## Step 1: the prototype, first plan (Dec 10)
 

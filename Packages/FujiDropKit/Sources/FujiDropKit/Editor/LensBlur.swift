@@ -149,12 +149,18 @@ enum LensBlur {
         return mean(capped: mean(capped: nil))
     }
 
-    /// The blur already there (`DefocusMap`, σ / its most), over the guide: measured once per
-    /// decode (it follows the guide, not a slider), and held, so Show Blur Map shares it.
+    /// The blur already there (σ / `DefocusMap.sigmaMax`), over the guide: from the photo's
+    /// depth (`DepthBlur`, scaled by the defocus map's readings) once the masks have it, else the
+    /// defocus map's (`DefocusMap`). Made once per decode (it follows the guide, not a slider),
+    /// and held, so Show Blur Map shares it.
     static func defocus(masks: EditMasks, guide: CIImage) -> CIImage {
         let matte = masks.mattedSubject ?? masks.subject?.subject
-        return EditRenderer.held("lens blur defocus", from: [matte], precise: true) {
+        let measured = EditRenderer.held("lens blur defocus", from: [matte], precise: true) {
             DefocusMap.image(guide: guide, matte: matte) ?? CIImage(color: .black).cropped(to: guide.extent)
+        }
+        guard let depth = masks.depth else { return measured }
+        return EditRenderer.held("lens blur depth", from: [depth, matte, measured], precise: true) {
+            DepthBlur.image(depth: depth, matte: matte, measured: measured, extent: guide.extent) ?? measured
         }
     }
 

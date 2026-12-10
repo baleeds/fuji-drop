@@ -15,6 +15,7 @@ struct FujiDropApp: App {
         SceneSegmenter.warmUp()
         SceneClassifier.warmUp()
         SubjectMatting.warmUp()
+        DepthEstimation.warmUp()
         #if DEBUG
         SceneSegmenter.debugProbeSaved()
         #endif
