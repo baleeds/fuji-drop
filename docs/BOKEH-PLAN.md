@@ -140,8 +140,11 @@ phone against the 47–57 ms mask renders in `MASKS-PLAN.md`.
 
 1. **Prototype** (Python, `tools/bokeh`): the first plan's steps (done, below), then the
    defocus map and the smoothing scaled by it, on stand-ins with real bokeh.
-2. **v1 in the kit:** the setting, slider and version 23 (done, Dec 10); the defocus map, the
-   strength map and slice render, steps 1–5; tests that the editor and export render alike.
+2. **v1 in the kit:** the setting, slider and version 23; the defocus map (`DefocusMap.swift`,
+   measured on the CPU once per decode, held) and the render (`LensBlur.swift`), steps 1–5; tests
+   (`LensBlurTests`, and Lens Blur in `MaskLayerTests.testEditorAndExportRenderLayersAlike`).
+   Written Dec 10 without a Swift toolchain: to build, run `tools/build-kernels.sh` for its kernels,
+   run the tests, and time the defocus map and a render on the phone.
 3. **v2:** the depth model, if the defocus map falls short.
 
 ## Step 1: the prototype, first plan (Dec 10)
