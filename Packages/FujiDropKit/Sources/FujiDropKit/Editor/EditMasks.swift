@@ -185,10 +185,13 @@ public struct EditMasks: @unchecked Sendable {
 
     /// Measures people (the scene when `scene` is set, face parts when `faces` is, the subject
     /// when `subject` is) from the photo's reference decode (`ReferenceDecode`), whatever the
-    /// edit; Vision, the face models and the scene model run side by side.
+    /// edit; Vision, the face models and the scene model run side by side. `removals` (an
+    /// edit's) are put in that decode first, so a removed person isn't found (docs/REMOVE-PLAN.md,
+    /// "Masks after a removal"); their fills must be in `RemovalPatches` and their holes in `DrawnMasks`.
     public static func measure(_ source: EditRenderer.Source, scene wantsScene: Bool = true,
-                               faces wantsFaces: Bool = true, subject wantsSubject: Bool = true) throws -> EditMasks {
-        let reading = PhotoReading(reference: source)
+                               faces wantsFaces: Bool = true, subject wantsSubject: Bool = true,
+                               removals: [Removal] = []) throws -> EditMasks {
+        let reading = PhotoReading(reference: source, removals: removals)
         let cg = try reading.picture
         reading.prime([.people] + (wantsFaces ? [.faces] : []) + (wantsSubject ? [.subject] : []) + (wantsScene ? [.scene, .classes] : []))
         return reading.assembleMasks(picture: cg, scene: wantsScene, faces: wantsFaces, subject: wantsSubject)

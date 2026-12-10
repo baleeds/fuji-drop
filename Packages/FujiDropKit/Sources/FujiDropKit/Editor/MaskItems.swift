@@ -252,11 +252,20 @@ extension EditMasks {
 public struct MaskOverlay: Equatable, Sendable {
     public var layers: [Mask]
     public var faces: Bool
+    /// A removal being marked (`RemovalDraft`): red, nothing dimmed round it.
+    public var removing = false
 
     public init(_ item: MaskItem) {
         layers = item.layers
         faces = item.isPeople
     }
+
+    init(removing layer: Mask) {
+        (layers, faces, removing) = ([layer], false, true)
+    }
+
+    /// A removal's red.
+    static let removalTint = (red: 1.0, green: 0.12, blue: 0.08)
 
     public func tint(_ masks: EditMasks, guide: CIImage) -> CIImage? {
         let resolver = EditRenderer.MaskResolver(masks: masks, guide: guide)
@@ -265,7 +274,7 @@ public struct MaskOverlay: Equatable, Sendable {
         // Each layer's colour where it is, at `strength`, stacked in order; then multiplied by the
         // picture in grey (lifted, so dark areas still take it) in one pass, however many layers.
         let colours = found.map { region, mask -> CIImage in
-            let c = region.tint
+            let c = removing ? Self.removalTint : region.tint
             let alpha = EditRenderer.maskOverlay(mask, red: 1, green: 1, blue: 1, alpha: Self.strength)
             return CIImage(color: CIColor(red: c.red, green: c.green, blue: c.blue)).cropped(to: extent)
                 .applyingFilter("CISourceInCompositing", parameters: [kCIInputBackgroundImageKey: alpha])
@@ -286,7 +295,7 @@ public struct MaskOverlay: Equatable, Sendable {
         // People can have faces with no person or skin mask: their parts still show (undimmed).
         if faces, let parts = masks.faces?.overlay(over: extent) { tints.append(parts) }
         var below: CIImage?
-        if let first = found.first?.1 {
+        if !removing, let first = found.first?.1 {
             let union = found.dropFirst().reduce(first) {
                 $0.applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: $1.1])
             }

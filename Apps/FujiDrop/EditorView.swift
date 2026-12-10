@@ -33,7 +33,7 @@ struct EditorView: View {
                 .toolbarColorScheme(.dark, for: .navigationBar)
                 .toolbar { toolbar }
                 // Draw mode has the screen to itself (the picture and the draw bar).
-                .toolbar(model.drawing == nil ? .visible : .hidden, for: .navigationBar)
+                .toolbar(model.inDrawMode ? .hidden : .visible, for: .navigationBar)
                 // While a slider drags, only the picture, the scopes and that slider show.
                 .environment(\.activeSlider, model.activeSlider)
         }
@@ -94,7 +94,7 @@ struct EditorView: View {
             GeometryReader { geo in
                 // Draw mode: the picture and the draw bar alone (one canvas either way, so the
                 // picture keeps its zoom going in and out).
-                let drawing = model.drawing != nil
+                let drawing = model.inDrawMode
                 let scopes = showScopes && model.tool != .crop && !drawing
                 VStack(spacing: 0) {
                     EditorCanvas(model: model)
@@ -304,12 +304,12 @@ private struct EditorCanvas: View {
                                   detail: model.showsMaskOverlay ? nil : model.detail,
                                   // Reported from UIKit's layout, maybe within this update: set
                                   // after it (as the pager's `onFitted`).
-                                  onImageFrame: model.drawing == nil ? nil : { [imageFrame] frame in
+                                  onImageFrame: !model.inDrawMode ? nil : { [imageFrame] frame in
                                       DispatchQueue.main.async { imageFrame.rect = frame }
                                   },
                                   onStroke: strokeHandler(frame: imageFrame))
                         .overlay(alignment: .topLeading) {
-                            if model.drawing != nil { DrawnOverlay(model: model, frame: imageFrame) }
+                            if model.inDrawMode { DrawnOverlay(model: model, frame: imageFrame) }
                         }
                         .clipped()
                         .overlay(alignment: .topLeading) {
@@ -432,8 +432,8 @@ private struct DrawnOverlay: View, DrawnOverPicture {
 
     var body: some View {
         let r = frame.rect
-        if let drawing = model.drawing, size.width > 0, r.width > 0 {
-            if let gradient = model.drawnGradient {
+        if model.inDrawMode, size.width > 0, r.width > 0 {
+            if let drawing = model.drawing, let gradient = model.drawnGradient {
                 GradientHandles(gradient: gradient, settings: settings, size: size, shown: shown,
                                 change: { model.settings[gradient: drawing.layer, selection: drawing.selection] = $0 },
                                 dragging: { model.setDragging($0) })
@@ -441,7 +441,7 @@ private struct DrawnOverlay: View, DrawnOverPicture {
                     .offset(x: r.minX, y: r.minY)
             } else if model.drawnObject != nil, frame.painted.count > 1 {
                 Path { $0.addLines(frame.painted.map { CGPoint(x: $0.x * r.width, y: $0.y * r.height) }) }
-                    .stroke((model.selectRemoves ? Color.red : Color.white).opacity(0.55),
+                    .stroke((model.selectSubtracts ? Color.red : Color.white).opacity(0.55),
                             style: StrokeStyle(lineWidth: EditorCanvas.selectWidth, lineCap: .round, lineJoin: .round))
                     .frame(width: r.width, height: r.height)
                     .offset(x: r.minX, y: r.minY)
@@ -469,13 +469,14 @@ private struct DrawnOverlay: View, DrawnOverPicture {
 // MARK: Tools
 
 /// The tools, as icons; the selected one in the accent colour, and a dot on any whose
-/// values the edit changes.
+/// values the edit changes. A divider before those that change what's in the frame.
 private struct ToolBar: View {
     @ObservedObject var model: EditorModel
 
     var body: some View {
         HStack(spacing: 0) {
             ForEach(EditorModel.Tool.allCases) { tool in
+                if tool.startsFrameTools { Divider().frame(height: 22) }
                 let selected = model.tool == tool
                 let adjusted = model.adjustedTools.contains(tool)
                 Button { model.tool = tool } label: {
@@ -548,6 +549,8 @@ private struct ToolPanel: View {
                     DetailControls(model: model)
                 case .crop:
                     CropControls(model: model)
+                case .remove:
+                    RemoveControls(model: model)
                 }
                 // Not while the masks are being found: there's nothing to reset yet.
                 if !(model.tool == .masks && model.masks.isFinding) {
@@ -1369,7 +1372,7 @@ private struct MaskControls: View {
         }
         // Said only when there's no mask to show, or something's wrong with it; the spinner
         // while masks are found or regenerated.
-        let note = note(selected), working = model.masks.isFinding || model.regeneratingMasks
+        let note = note(selected), working = model.masks.isFinding || model.regeneratingMasks || model.measuringRemovalMasks
         if note != nil || working {
             HStack(spacing: 8) {
                 if working { ProgressView().controlSize(.mini) }
@@ -1465,7 +1468,9 @@ private struct DrawBar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let drawing = model.drawing, let part = model.drawnSelection {
+            if model.removing != nil {
+                RemoveDrawControls(model: model)
+            } else if let drawing = model.drawing, let part = model.drawnSelection {
                 HStack(spacing: 8) {
                     Image(systemName: part.region.systemImage).foregroundStyle(.secondary)
                     Text(part.region.title).font(.headline)
@@ -1493,10 +1498,7 @@ private struct DrawBar: View {
                             .disabled(!model.canRedoStroke)
                     }
                     .fadesWhileSliding()
-                    EditSlider("Size", value: $model.brushSize, range: MaskBrush.sizes, defaultValue: MaskBrush.sizeDefault,
-                               model: model, display: MaskBrush.sizeText)
-                    EditSlider("Feather", value: $model.brushFeather, range: 0...1, defaultValue: MaskBrush.featherDefault,
-                               model: model, display: wholePercent)
+                    BrushSliders(model: model)
                     Caption("One finger paints; two zoom and pan.")
                 case .selected(let object):
                     ObjectControls(model: model, object: object)
@@ -1524,7 +1526,108 @@ private struct DrawBar: View {
     }
 }
 
-/// The draw bar's controls for selecting an object (the Mac's bar): Add or Remove, Start Over,
+/// The draw bar while marking what to remove (docs/REMOVE-PLAN.md): Object or Brush, Add or
+/// Subtract (an object's, the brush's Erase), the brush's Size and Feather, what to do next, then
+/// Undo (the last removal made here, whole), Remove and Done.
+private struct RemoveDrawControls: View {
+    @ObservedObject var model: EditorModel
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Picker("Mark", selection: $model.removeMarking) {
+                ForEach(RemoveMarking.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .disabled(!EditorModel.canSelectObjects)
+            Picker("Taps", selection: subtracts) {
+                Text(MaskSelection.Mode.add.title).tag(false)
+                Text(MaskSelection.Mode.subtract.title).tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .disabled(!model.hasMarked)
+        }
+        .fadesWhileSliding()
+        if model.removeMarking == .brush { BrushSliders(model: model) }
+        DrawHint(model: model, selects: model.removeMarking == .object && model.filling == nil, text: hint)
+            .fadesWhileSliding()
+        HStack(spacing: 10) {
+            IconButton("arrow.uturn.backward", label: "Undo") { model.undo() }
+                .disabled(!model.canUndo)
+            Spacer(minLength: 0)
+            Button("Remove", role: .destructive) { model.removeMarked() }
+                .buttonStyle(.borderedProminent)
+                .tint(.red)
+                .disabled(!model.hasMarked || busy)
+            Button("Done") { model.doneRemoving() }
+                .buttonStyle(.bordered)
+        }
+        .fadesWhileSliding()
+    }
+
+    /// Selecting, filling, or measuring masks (never alongside a fill on the iPhone).
+    private var busy: Bool { model.selecting || model.filling != nil || model.measuringRemovalMasks }
+
+    /// Add or Subtract: the object's, or the brush's Erase.
+    private var subtracts: Binding<Bool> {
+        model.removeMarking == .object ? $model.selectSubtracts : $model.brushErases
+    }
+
+    private var hint: String {
+        if model.filling != nil { return "Removing…" }
+        if !model.hasMarked {
+            return model.removeMarking == .object
+                ? "Tap the thing to remove, paint over it, or circle it. Two fingers zoom."
+                : "Paint over what to remove. Two fingers zoom."
+        }
+        return model.selectSubtracts || model.brushErases ? "Tap or paint over what to leave out." : "Remove fills what's red."
+    }
+}
+
+/// Remove's panel (docs/REMOVE-PLAN.md): Remove Something (draw mode again), then the removals,
+/// each with its eye (shown or not, to compare), Fill Again and ✕.
+private struct RemoveControls: View {
+    @ObservedObject var model: EditorModel
+
+    var body: some View {
+        Button {
+            model.beginRemoving()
+        } label: {
+            Label("Remove Something", systemImage: "eraser").frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(model.readOnly)
+        .padding(.top, 8)
+        SectionHeader("Removals")
+        let removals = model.settings.removals
+        if removals.isEmpty {
+            Caption("None yet.")
+        } else {
+            ForEach(Array(removals.enumerated()), id: \.element.id) { index, removal in
+                HStack(spacing: 6) {
+                    IconButton(removal.shown ? "eye.fill" : "eye", on: removal.shown,
+                               label: removal.shown ? "Hide" : "Show") { model.toggleShown(removal) }
+                    Text("\(removal.kind.title) \(index + 1)")
+                        .foregroundStyle(removal.shown ? .primary : .secondary)
+                    Spacer(minLength: 4)
+                    if model.filling == removal.id {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button("Fill Again") { model.fillAgain(removal) }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(model.filling != nil || model.measuringRemovalMasks || model.readOnly)
+                    }
+                    IconButton("xmark", label: "Delete") { model.deleteRemoval(removal) }
+                        .disabled(model.readOnly)
+                }
+            }
+        }
+    }
+}
+
+/// The draw bar's controls for selecting an object (the Mac's bar): Add or Subtract, Start Over,
 /// and what to do next (or that Vision's working).
 private struct ObjectControls: View {
     @ObservedObject var model: EditorModel
@@ -1532,9 +1635,9 @@ private struct ObjectControls: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Picker("Taps", selection: $model.selectRemoves) {
-                Text("Add").tag(false)
-                Text("Remove").tag(true)
+            Picker("Taps", selection: $model.selectSubtracts) {
+                Text(MaskSelection.Mode.add.title).tag(false)
+                Text(MaskSelection.Mode.subtract.title).tag(true)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -1543,24 +1646,52 @@ private struct ObjectControls: View {
                 .buttonStyle(.bordered)
                 .disabled(object.isEmpty || model.selecting)
         }
+        DrawHint(model: model, selects: true, text: hint)
+    }
+
+    private var hint: String {
+        if object.isEmpty { return "Tap the thing to select, paint over it, or circle it. Two fingers zoom." }
+        return model.selectSubtracts ? "Tap or paint over what to leave out." : "Tap or paint over more to add it."
+    }
+}
+
+/// The brush's Size and Feather (a mask's brush, Remove's).
+private struct BrushSliders: View {
+    @ObservedObject var model: EditorModel
+
+    var body: some View {
+        EditSlider("Size", value: $model.brushSize, range: MaskBrush.sizes, defaultValue: MaskBrush.sizeDefault,
+                   model: model, display: MaskBrush.sizeText)
+        EditSlider("Feather", value: $model.brushFeather, range: 0...1, defaultValue: MaskBrush.featherDefault,
+                   model: model, display: wholePercent)
+    }
+}
+
+/// The draw bar's line on what to do (`text`); when selecting an object, Vision's model's state
+/// first while it's being got or couldn't be (with Retry), and "Selecting…" while it works.
+private struct DrawHint: View {
+    @ObservedObject var model: EditorModel
+    let selects: Bool
+    let text: String
+
+    var body: some View {
         HStack(spacing: 6) {
-            if model.selecting || model.selectModel == .getting { ProgressView().controlSize(.small) }
-            Caption(hint)
-            if case .failed = model.selectModel {
+            if model.selecting || model.filling != nil || (selects && model.selectModel == .getting) {
+                ProgressView().controlSize(.small)
+            }
+            Caption(selects ? selectState ?? text : text)
+            if selects, case .failed = model.selectModel {
                 Button("Retry") { model.prepareSelectModel() }.buttonStyle(.bordered).controlSize(.small)
             }
         }
     }
 
-    private var hint: String {
+    private var selectState: String? {
         switch model.selectModel {
         case .getting: return "Getting the selection model (the first time, a download)…"
         case .failed(let why): return "Couldn't get the selection model: \(why)"
-        case .unknown, .ready: break
+        case .unknown, .ready: return model.selecting ? "Selecting…" : nil
         }
-        if model.selecting { return "Selecting…" }
-        if object.isEmpty { return "Tap the thing to select, paint over it, or circle it. Two fingers zoom." }
-        return model.selectRemoves ? "Tap or paint over what to leave out." : "Tap or paint over more to add it."
     }
 }
 

@@ -28,21 +28,27 @@ public final class PhotoReading: @unchecked Sendable {
     private let referenceReading: PhotoReading?
 
     /// `noise`: the photo's tuned noise reduction unless given (`EditSettings.Noise?`).
-    public init(_ source: EditRenderer.Source, baseExposure: Double, noise: EditSettings.Noise?? = nil) {
+    /// `removals`: an edit's, put in the decodes (the reference one too), for masks measured
+    /// after them (`EditMasks.measure`).
+    public init(_ source: EditRenderer.Source, baseExposure: Double, noise: EditSettings.Noise?? = nil,
+                removals: [Removal] = []) {
         self.source = source
         var s = EditSettings()
         s.baseExposure = baseExposure
         s.noise = noise ?? source.tunedNoise
+        s.removals = removals
         settings = s
-        let referenceSettings = ReferenceDecode.settings(for: source)
+        let referenceSettings = ReferenceDecode.settings(for: source, removals: removals)
         referenceReading = s.sameDecode(as: referenceSettings)
-            ? nil : PhotoReading(source, baseExposure: referenceSettings.baseExposure, noise: .some(referenceSettings.noise))
+            ? nil : PhotoReading(source, baseExposure: referenceSettings.baseExposure, noise: .some(referenceSettings.noise),
+                                 removals: removals)
     }
 
-    /// A reading at the photo's reference decode, whose pieces don't depend on any edit.
-    public convenience init(reference source: EditRenderer.Source) {
+    /// A reading at the photo's reference decode, whose pieces don't depend on any edit (but
+    /// `removals`, when given).
+    public convenience init(reference source: EditRenderer.Source, removals: [Removal] = []) {
         let s = ReferenceDecode.settings(for: source)
-        self.init(source, baseExposure: s.baseExposure, noise: .some(s.noise))
+        self.init(source, baseExposure: s.baseExposure, noise: .some(s.noise), removals: removals)
     }
 
     // MARK: Pieces
@@ -102,7 +108,7 @@ public final class PhotoReading: @unchecked Sendable {
             guard let cg = try? picture else { return (nil, "The photo didn't decode") }
             // The model sees the RAW as a finished photo; tones come from the fixed decode.
             let t0 = Date()
-            let input = SceneModelInput.make(source)
+            let input = SceneModelInput.make(source, patches: settings.renderedPatches)
             sceneInputSeconds = Date().timeIntervalSince(t0)
             if input == nil {
                 // The linear decode reads dark and flat to the model: worse masks, so say so.
@@ -174,7 +180,7 @@ public final class PhotoReading: @unchecked Sendable {
         // matted over a half-size decode made for it. This reading is the reference decode's (the
         // models' pieces come from it).
         if wantsScene, let decoded = try? decoded {
-            masks = masks.baking(reference: decoded, source: source)
+            masks = masks.baking(reference: decoded, source: source, removals: settings.removals)
         }
         masks.timings = timings
         masks.asShot = (source.asShotTemperature, source.asShotTint)

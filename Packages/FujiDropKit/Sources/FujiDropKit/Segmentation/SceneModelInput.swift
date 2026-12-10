@@ -23,14 +23,16 @@ enum SceneModelInput {
     /// Decode size: the model's input is 768 px on the long edge; a little over, for its resize.
     static let longEdge = 1024.0
 
-    /// The model's picture, RGBA8 sRGB, or nil if the RAW won't decode.
-    static func make(_ source: EditRenderer.Source) -> CGImage? {
+    /// The model's picture, RGBA8 sRGB, or nil if the RAW won't decode. `patches`: removals'
+    /// fills put in, each matched to the light round it here (`RemovalPatches.applyMatched`).
+    static func make(_ source: EditRenderer.Source, patches: [RemovalPatch] = []) -> CGImage? {
         guard let f = try? EditRenderer.rawFilter(source, settings: EditSettings(), scale: source.scale(forLongEdge: longEdge))
         else { return nil }
         f.extendedDynamicRangeAmount = 0
         guard let unmetered = f.outputImage else { return nil }
         f.exposure = Float(stops(unmetered))
-        guard let image = f.outputImage else { return nil }
+        guard let metered = f.outputImage else { return nil }
+        let image = patches.isEmpty ? metered : RemovalPatches.applyMatched(metered, patches: patches)
         return EditRenderer.context.createCGImage(image, from: image.extent, format: .RGBA8, colorSpace: SRGB.space)
     }
 
