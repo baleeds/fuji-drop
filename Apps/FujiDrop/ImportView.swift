@@ -125,10 +125,10 @@ private struct RootContent: View {
         .task {
             camera.startIfAllowed()
             await library.start()
-            // Back where the Library was at the last launch, once it has days to show, unless
-            // the owner has gone in already.
-            _ = await library.$days.values.first { !$0.isEmpty }
-            if libraryPath.isEmpty { libraryPath = library.restorePlace() }
+            // Back where the Library was at the last launch, once its first look is done; not
+            // later (a first sync filling it), which would move the owner mid-session.
+            _ = await library.$loaded.values.first { $0 }
+            libraryPath = library.restorePlace(over: libraryPath)
         }
         .onChange(of: scenePhase) { if scenePhase == .background { library.savePlace(libraryPath) } }
     }

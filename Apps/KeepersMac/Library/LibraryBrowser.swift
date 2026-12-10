@@ -371,7 +371,7 @@ private struct MomentGrid: View {
 
     /// The id of the row showing the moment `id` heads.
     private func row(holding id: String, in days: [LibraryListing.Day], width: CGFloat) -> String? {
-        guard let day = days.first(where: { $0.moments.contains { $0.first == id } }) else { return nil }
+        guard let dayID = model.day(of: id), let day = days.first(where: { $0.id == dayID }) else { return nil }
         return rows(day, width: width).first { $0.tiles.contains { $0.id == id } }?.id
     }
 

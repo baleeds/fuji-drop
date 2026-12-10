@@ -44,6 +44,8 @@ struct LibraryDaysFeed: View {
             CameraBanner(model: model, camera: camera, closedFor: $bannerClosedFor, showCard: showCard)
         }
         .navigationBarTitleDisplayMode(.inline)
+        // Back at the days: opening a day again starts at its top, not at the photo last viewed.
+        .onAppear { library.lastViewed = nil }
     }
 
     @ViewBuilder private var content: some View {

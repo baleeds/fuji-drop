@@ -37,8 +37,9 @@ final class MacLibraryModel: ObservableObject {
     /// out on each redraw.
     private(set) var shownDays: [LibraryListing.Day] = []
     private(set) var pageOrder: [String] = []
-    /// Each keeper's place in `pageOrder`.
+    /// Each keeper's place in `pageOrder`, and the shown day it's in.
     private var pageIndex: [String: Int] = [:]
+    private var dayOf: [String: String] = [:]
     /// Selected moments, by their first keeper's id.
     @Published var selection: Set<String> = []
     /// The keeper open in the viewer, and the variant shown.
@@ -63,7 +64,7 @@ final class MacLibraryModel: ObservableObject {
     /// The variant last shown of each keeper, when not its main one: shown again when paging
     /// back to it.
     private var lastVariant: [String: UUID] = [:]
-    /// Where Keepers was when it last closed, until the first listing that can show it.
+    /// Where Keepers was when it last closed, until the first listing.
     private var restoring: Place?
     /// Something asked for that failed (rename, delete…), shown once.
     @Published var failure: String?
@@ -97,6 +98,10 @@ final class MacLibraryModel: ObservableObject {
             loaded = false
             closeKeeper()
             selection = []
+            // Nothing of the last library's places carries over to the next one.
+            scope = .all
+            memory = [:]
+            lastVariant = [:]
             return
         }
         loading = Task {
@@ -112,8 +117,12 @@ final class MacLibraryModel: ObservableObject {
             let keys = Set(listing.keepers.keys)
             if culling.keptElsewhere != keys { culling.keptElsewhere = keys }
             loaded = true
-            // Back where it was at the last quit, once there's something to show.
-            if let place = restoring, !listing.keepers.isEmpty { restoring = nil; restore(place) }
+            // Back where it was at the last quit, on the first listing only: a library that
+            // fills later (a first sync) doesn't move the owner somewhere they didn't choose.
+            if let place = restoring {
+                restoring = nil
+                if !listing.keepers.isEmpty { restore(place) }
+            }
             // Gone in a sync or deleted: the nearest keeper still here, after it first, as
             // deleting one here does; the grid if none is.
             if let open, listing.keepers[open] == nil {
@@ -211,6 +220,7 @@ final class MacLibraryModel: ObservableObject {
         }
         pageOrder = shownDays.flatMap(\.moments).flatMap { $0 }
         pageIndex = Dictionary(uniqueKeysWithValues: pageOrder.enumerated().map { ($1, $0) })
+        dayOf = Dictionary(shownDays.flatMap { day in day.moments.flatMap { $0 }.map { ($0, day.id) } }, uniquingKeysWith: { a, _ in a })
     }
 
     var scopeTitle: String {
@@ -252,6 +262,9 @@ final class MacLibraryModel: ObservableObject {
 
     /// A keeper's place in `pageOrder`.
     func position(of key: String) -> Int? { pageIndex[key] }
+
+    /// The id of the shown day a keeper is in.
+    func day(of key: String) -> String? { dayOf[key] }
 
     /// Shows `key` on the variant last shown of it, if it still has it, else its main one.
     func openKeeper(_ key: String) {

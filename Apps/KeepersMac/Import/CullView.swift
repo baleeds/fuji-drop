@@ -25,6 +25,8 @@ struct CullView: View {
     /// another day) and coming back picks up there rather than at the first moment. Kept while
     /// Keepers is open; the view itself goes each time.
     @MainActor private static var lastShown: [String: String] = [:]
+    /// The frame `resume` just put back: the moment's best frame, once scored, doesn't replace it.
+    @State private var resumed: String?
 
     struct Compare: Equatable {
         var left: String
@@ -58,7 +60,7 @@ struct CullView: View {
         }
         .onChange(of: shown) { if let shown, let day = model.selectedDayID { Self.lastShown[day] = shown } }
         // A moment's best frame is known once it's scored: open on it, unless one was picked.
-        .onChange(of: ranking?.suggested) { if let best = ranking?.suggested, !moment.contains(where: model.isSelected) { shown = best } }
+        .onChange(of: ranking?.suggested) { if let best = ranking?.suggested, shown != resumed, !moment.contains(where: model.isSelected) { shown = best } }
         .onKeyPress(phases: .down) { press in
             comparing.map { handleCompare(press, $0) } ?? handleFrame(press)
         }
@@ -250,11 +252,13 @@ struct CullView: View {
               let i = moments.firstIndex(where: { $0.contains(last) }) else { showMoment(fallback); return }
         showMoment(i)
         shown = last
+        resumed = last
     }
 
     /// Opens moment `i` on its frame to show: one already kept, else the best, else the
     /// middle one. The model scores it first, and copies it and the next three first.
     private func showMoment(_ i: Int) {
+        resumed = nil
         guard !moments.isEmpty else { momentIndex = 0; shown = nil; return }
         momentIndex = min(max(i, 0), moments.count - 1)
         let ids = moment

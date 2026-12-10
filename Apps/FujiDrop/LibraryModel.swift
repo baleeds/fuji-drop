@@ -100,6 +100,9 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     init(model: CullingModel) {
         self.model = model
         super.init()
+        // The variants shown before are shown again whether or not the place is put back.
+        savedPlace = UserDefaults.standard.data(forKey: Self.placeKey).flatMap { try? JSONDecoder().decode(Place.self, from: $0) }
+        shownVariants = savedPlace?.variants ?? [:]
         // Saves, removals and new moments land in `saved` and `keepers`; reload a moment later.
         observation = model.$book
             .map { (book: PickBook) -> Kept in Kept(saved: book.saved, keepers: book.keepers) }
@@ -269,10 +272,16 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         var variants: [String: UUID]
     }
     private static let placeKey = "library.place"
+    /// The place saved at the last launch (read in `init`), until it's put back.
+    private var savedPlace: Place?
+    /// The saved place has been put back (or there was none to): until then it isn't written
+    /// over.
+    private var placeRestored = false
 
     /// Saved going to the background: the Library's screens (`path`), the viewer on the photo
     /// it's showing, and the variants shown.
     func savePlace(_ path: [LibraryRoute]) {
+        guard placeRestored else { return }
         var path = path
         if case .moment? = path.last, let keeper = lastViewed {
             path[path.count - 1] = .moment(LibraryMomentRef(ids: [keeper], start: keeper))
@@ -280,12 +289,11 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         UserDefaults.standard.set(try? JSONEncoder().encode(Place(path: path, variants: shownVariants)), forKey: Self.placeKey)
     }
 
-    /// The screens saved at the last launch, as far as the Library still has them (a day or
-    /// photo that's gone ends them there), with the variants shown then.
-    func restorePlace() -> [LibraryRoute] {
-        guard let data = UserDefaults.standard.data(forKey: Self.placeKey),
-              let place = try? JSONDecoder().decode(Place.self, from: data) else { return [] }
-        shownVariants = place.variants
+    /// `path` with the screens saved at the last launch put back, if the owner hasn't gone in
+    /// yet: as far as the Library still has them (a day or photo that's gone ends them there).
+    func restorePlace(over path: [LibraryRoute]) -> [LibraryRoute] {
+        placeRestored = true
+        guard path.isEmpty, let place = savedPlace else { return path }
         return Array(place.path.prefix { route in
             switch route {
             case .day(let ref): return day(ref.id) != nil
