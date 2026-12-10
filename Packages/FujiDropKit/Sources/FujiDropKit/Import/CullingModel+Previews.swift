@@ -126,8 +126,9 @@ extension CullingModel {
         Task { [weak self] in
             let t0 = Date()
             // The score and feature print saved from an earlier session, if still valid.
-            let (thumb, exposure, savedScore, savedPrint) = await Background.decode {
-                (ImageLoading.thumbnail(at: url, maxPixelSize: thumbnailPixels), Exposure(contentsOf: url),
+            let hint = self?.shots[id]?.camera.make
+            let (thumb, properties, savedScore, savedPrint) = await Background.decode {
+                (ImageLoading.thumbnail(at: url, maxPixelSize: thumbnailPixels), ImageLoading.properties(at: url),
                  cache?.readSidecar(.score, name: id, size: size).flatMap { SavedAnalysis.score(from: $0) },
                  cache?.readSidecar(.print, name: id, size: size).flatMap { SavedAnalysis.print(from: $0) })
             }
@@ -137,7 +138,14 @@ extension CullingModel {
                                            savedScore == nil ? "no" : "yes", savedPrint == nil ? "no" : "yes"))
             }
             guard let self, self.finishThumbnail(id, key: key, thumb) else { return }
-            self.update(id, key: key) { $0.exposure = exposure }
+            // The preview's EXIF (a RAF's own, or what `TIFFRAWHeader` wrote into a NEF's): the
+            // exposure for finding brackets, and which camera made the frame.
+            let exposure = Exposure(properties: properties)
+            let camera = Cameras.profile(properties: properties, hint: hint)
+            self.update(id, key: key) {
+                $0.exposure = exposure
+                if camera.make != nil { $0.camera = camera }
+            }
             if let savedScore {
                 self.update(id, key: key) { $0.score = savedScore }
             } else {

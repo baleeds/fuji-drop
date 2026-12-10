@@ -7,7 +7,10 @@ import UIKit
 /// behind it show with "Show grouping details". Changes regroup the open day immediately.
 struct TuningView: View {
     @Binding var grouper: MomentGrouper
-    let camera: FujiCamera
+    /// Settings › Save RAW as offers DNG: no session yet, or a camera in it can take it.
+    let offersDNG: Bool
+    /// The session's cameras that save their own RAW whatever the setting ("Nikon D7200").
+    let camerasWithoutDNG: [String]
     let cacheUsage: PreviewCache.Usage
     let log: [CameraSession.LogLine]
     let clearCache: () -> Void
@@ -46,7 +49,7 @@ struct TuningView: View {
                     Text(presetDescription)
                 }
                 if showDetails { details }
-                if camera.supportsXTransProcessing {
+                if offersDNG {
                     savingSection
                 } else {
                     Section {
@@ -54,7 +57,7 @@ struct TuningView: View {
                     } header: {
                         Text("Saving")
                     } footer: {
-                        Text("Saves the camera's RAF with a JPEG. DNG saving and Merge need an X-Trans sensor, which the \(camera.model) doesn't have.")
+                        Text("Saves the camera's RAF with a JPEG. DNG saving and Merge need an X-Trans sensor, which the \(ListFormatter.localizedString(byJoining: camerasWithoutDNG)) doesn't have.")
                     }
                 }
                 Section {
@@ -149,7 +152,8 @@ struct TuningView: View {
         } footer: {
             Text(saveFormat == .raf
                  ? "Saves the camera's RAF with a JPEG, as Photos imports from a camera."
-                 : "Converts each photo on the phone (a few seconds): sharper fine detail and less false colour than Apple's RAW engine, with a JPEG from the same conversion. Photos keeps one RAW per photo, so the RAF isn't in Photos; turn on Also keep RAF files to copy originals to Keepers' folder in the Files app. Fujifilm camera profiles in Lightroom may not apply to the DNG.")
+                 : "Converts each photo on the phone (a few seconds): sharper fine detail and less false colour than Apple's RAW engine, with a JPEG from the same conversion. Photos keeps one RAW per photo, so the RAF isn't in Photos; turn on Also keep RAF files to copy originals to Keepers' folder in the Files app. Fujifilm camera profiles in Lightroom may not apply to the DNG."
+                   + (camerasWithoutDNG.isEmpty ? "" : " Photos from the \(ListFormatter.localizedString(byJoining: camerasWithoutDNG)) save their own RAW: DNG needs an X-Trans sensor."))
         }
     }
 

@@ -60,11 +60,18 @@ public enum EditRenderer {
         /// The ISO a single frame with this one's noise would have: a merge of N frames of light
         /// is about N times cleaner (its noise ÷ √N). For holding detail back (`DetailTuning`).
         public var noiseISO: Double? { iso.map { $0 / mergedLight } }
+        /// The frame's noise for holding detail back: `noiseISO` and its camera's points.
+        public var frameNoise: FrameNoise? { noiseISO.map { FrameNoise(iso: $0, points: camera.detailNoise) } }
         /// The exposure compensation the photographer dialled in (EXIF), stops; 0 if unknown.
         public let exposureCompensation: Double
         /// The lens's 35 mm-equivalent focal length (EXIF), for Vertical and Horizontal
         /// (`EditSettings.focal35`); 0 if the file doesn't say.
         public let focal35: Double
+        /// The camera that made it (`Cameras`): its starting exposure and noise tuning.
+        public let camera: CameraProfile
+        /// Core Image's own noise reduction and sharpening for this file, for a camera with no
+        /// table of its own (`tunedNoise`).
+        public let appleNoise: EditSettings.Noise
 
         public init(url: URL) throws {
             guard let f = CIRAWFilter(imageURL: url), let image = f.outputImage else {
@@ -84,6 +91,9 @@ public enum EditRenderer {
             exposureCompensation = exif?.bias ?? 0
             let exifDictionary = properties[kCGImagePropertyExifDictionary as String] as? [String: Any]
             focal35 = Exposure.number(exifDictionary?[kCGImagePropertyExifFocalLenIn35mmFilm as String]).map { max($0, 0) } ?? 0
+            camera = Cameras.profile(properties: properties, hint: Cameras.make(forFileName: url.lastPathComponent))
+            appleNoise = EditSettings.Noise(luminance: Double(f.luminanceNoiseReductionAmount),
+                                            color: Double(f.colorNoiseReductionAmount), sharpness: Double(f.sharpnessAmount))
         }
 
         /// Stops the camera underexposed the RAW for its DR mode (DR100/200/400: 0/1/2), from a
@@ -91,10 +101,11 @@ public enum EditRenderer {
         /// brightness) and unknown files.
         public var dynamicRangeStops: Double { FujiMakerNote(raf: url)?.dynamicRangeStops ?? 0 }
 
-        /// A new film edit's base exposure (`docs/FILM-PLAN.md` M3): Standard's exposure constant
-        /// plus the frame's DR stops, whatever the stock (each stock's header makes it as bright as
+        /// A new film edit's base exposure (`docs/FILM-PLAN.md` M3): its camera's starting
+        /// exposure (`CameraProfile.startExposure`: Standard's constant for a Fujifilm) plus the
+        /// frame's DR stops, whatever the stock (each stock's header makes it as bright as
         /// Standard at the same exposure). Deterministic: no image matching.
-        public var filmBaseExposure: Double { StockLibrary.startExposure + dynamicRangeStops }
+        public var filmBaseExposure: Double { camera.startExposure + dynamicRangeStops }
     }
 
 }
@@ -234,20 +245,20 @@ extension EditRenderer {
 
     /// Step 2 (`filmFinish`): `analysis` (from `EditAnalysis.analyze`) is needed for dehaze and
     /// the local part of Highlights and Shadows, `masks` for the Masks tool and Face Enhance;
-    /// without them those are skipped. `noiseISO` (`Source.noiseISO`) holds positive Texture and
+    /// without them those are skipped. `noise` (`Source.frameNoise`) holds positive Texture and
     /// Sharpening back on noisy frames (nil: not at all).
     public static func finish(_ decoded: CIImage, settings s: EditSettings, analysis: EditAnalysis? = nil,
-                              masks: EditMasks? = nil, noiseISO: Double? = nil) -> CIImage {
-        finishWithGuide(decoded, settings: s, analysis: analysis, masks: masks, noiseISO: noiseISO).picture
+                              masks: EditMasks? = nil, noise: FrameNoise? = nil) -> CIImage {
+        finishWithGuide(decoded, settings: s, analysis: analysis, masks: masks, noise: noise).picture
     }
 
     /// `finish`, and what the masks were laid over (Show Mask lays its tint over the same, so it
     /// lines up with what the masks change): the light sRGB-encoded (kept as an intermediate
     /// when `keepGuide`).
     public static func finishWithGuide(_ decoded: CIImage, settings s: EditSettings, analysis: EditAnalysis? = nil,
-                                       masks: EditMasks? = nil, noiseISO: Double? = nil,
+                                       masks: EditMasks? = nil, noise: FrameNoise? = nil,
                                        keepGuide: Bool = false) -> (picture: CIImage, guide: CIImage) {
-        filmFinish(decoded, settings: s, analysis: analysis, masks: masks, noiseISO: noiseISO, keepGuide: keepGuide)
+        filmFinish(decoded, settings: s, analysis: analysis, masks: masks, noise: noise, keepGuide: keepGuide)
     }
 
     /// The film engine's step 2 (`docs/FILM-PLAN.md`): `decoded` is scene-linear light with the
@@ -265,7 +276,7 @@ extension EditRenderer {
     /// absolute contrasts, so a guide that followed those sliders would move the masks' edges as
     /// they're dragged. Kept as an intermediate when used.
     static func filmFinish(_ decoded: CIImage, settings s: EditSettings, analysis: EditAnalysis?,
-                           masks: EditMasks?, noiseISO: Double? = nil, keepGuide: Bool = false) -> (picture: CIImage, guide: CIImage) {
+                           masks: EditMasks?, noise: FrameNoise? = nil, keepGuide: Bool = false) -> (picture: CIImage, guide: CIImage) {
         var light = decoded
         if let analysis, abs(s.dehaze) > 0.001 {
             light = dehaze(light, amount: s.dehaze, analysis: analysis)
@@ -339,7 +350,7 @@ extension EditRenderer {
         // two added (a mask's sliders are offsets on the whole frame's) and applied once, all from
         // the same picture: sky −0.05 under a whole-frame +0.05 is exactly none, not a boost and
         // then a cut.
-        let noiseLimit = DetailTuning.noiseLimit(iso: noiseISO, exposure: s.exposure)
+        let noiseLimit = noise.map { DetailTuning.noiseLimit(iso: $0.iso, exposure: s.exposure, $0.points) } ?? 1
         let whole = s.detail
         // A mask's own detail; an edit from version 12 or earlier keeps its masks' Clarity as it
         // made it (below), the rest goes through the bands like any edit's.
@@ -1073,7 +1084,7 @@ extension EditRenderer {
         // `HeldMaps`), so export blends with the editor's very weights (docs/MASKS-PLAN.md M3).
         let maps = heldMaps ?? (masks != nil && settings.needsMasks ? HeldMaps(rect: decoded.extent) : nil)
         return $heldMaps.withValue(maps) {
-            finish(decoded, settings: settings, analysis: analysis, masks: masks, noiseISO: source.noiseISO)
+            finish(decoded, settings: settings, analysis: analysis, masks: masks, noise: source.frameNoise)
         }
     }
 

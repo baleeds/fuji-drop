@@ -98,7 +98,7 @@ public enum RenderProfile {
                     nudge += 0.001
                     var s = settings
                     s.contrast += nudge
-                    return EditRenderer.finish(image, settings: s, analysis: analysis, noiseISO: source.noiseISO)
+                    return EditRenderer.finish(image, settings: s, analysis: analysis, noise: source.frameNoise)
                 }
                 let toTexture = try best { try draw(next(), into: out) }
                 var line = String(format: "%@: %.0f ms to a texture", label, toTexture)
@@ -156,7 +156,7 @@ public enum RenderProfile {
                         nudge += 0.001
                         var v = s
                         v.contrast += nudge
-                        let image = build { EditRenderer.finish(held, settings: v, analysis: analysis, noiseISO: source.noiseISO) }
+                        let image = build { EditRenderer.finish(held, settings: v, analysis: analysis, noise: source.frameNoise) }
                         let t0 = Date()
                         guard let buffer = queue.makeCommandBuffer() else { return .nan }
                         let destination = CIRenderDestination(mtlTexture: texture, commandBuffer: buffer)
@@ -170,7 +170,7 @@ public enum RenderProfile {
                     _ = try once()
                     let times = try (0..<5).map { _ in try once() }.sorted()
                     line += String(format: " | %@ %.1f ms", label, times[2])
-                    let image = build { EditRenderer.finish(held, settings: s, analysis: analysis, noiseISO: source.noiseISO) }
+                    let image = build { EditRenderer.finish(held, settings: s, analysis: analysis, noise: source.frameNoise) }
                     context.render(image, toBitmap: &bitmap, rowBytes: w * 4, bounds: image.extent, format: .RGBA8,
                                    colorSpace: EditRenderer.displayP3)
                     if let reference {

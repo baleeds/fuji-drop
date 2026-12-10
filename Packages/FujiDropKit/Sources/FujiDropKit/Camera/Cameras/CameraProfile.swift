@@ -1,0 +1,217 @@
+import Foundation
+import ImageIO
+
+/// What the app knows about the camera that made a file, as adapters (`docs/CAMERAS-PLAN.md`):
+/// a `Make` (Fujifilm, Nikon), the `Body` (X-T1, D7200) and its `Sensor`. Each layer fills in
+/// the `CameraTraits` it knows; a trait falls through body → sensor → make → `Cameras.generic`.
+/// Call sites ask for a capability (`linearProcessing`, `startExposure`, `noise(iso:)`), never
+/// which camera it is.
+public struct CameraProfile: Sendable, Equatable {
+    public let make: Make?
+    public let body: Body?
+    public let sensor: Sensor?
+    /// The model as the make names it ("X-T1", "D7200"); empty if unknown.
+    public let model: String
+
+    public init(make: Make?, model: String, body: Body?, sensor: Sensor?) {
+        self.make = make
+        self.model = model
+        self.body = body
+        self.sensor = sensor
+    }
+
+    /// A trait from the most specific layer that has it.
+    public func trait<T>(_ key: KeyPath<CameraTraits, T?>) -> T? {
+        body?.traits[keyPath: key] ?? sensor?.traits[keyPath: key] ?? make?.traits[keyPath: key]
+            ?? Cameras.generic[keyPath: key]
+    }
+
+    // MARK: Capabilities
+
+    /// The LibRaw path (DNG saves, merges), if this camera's files can take it: X-Trans only.
+    public var linearProcessing: LinearProcessing? { sensor?.linearProcessing }
+
+    /// A new edit's starting exposure over Core Image's linear decode, before any maker-note
+    /// push (Fujifilm DR): where a photo matches the camera's JPEG (`FilmPathProbeTests`).
+    public var startExposure: Double { trait(\.startExposure) ?? 0 }
+
+    /// Starting noise reduction for a frame at `iso`; nil to keep Core Image's own defaults.
+    public func noise(iso: Double?) -> EditSettings.Noise? { trait(\.noise)?.start(iso: iso) }
+
+    /// When positive Texture and Sharpening are held back for noise (`DetailTuning`).
+    public var detailNoise: DetailNoise { trait(\.detailNoise) ?? .standard }
+
+    /// A body whose frames decode to ~240 MB (40 MP and up): a 3-frame merge may run the
+    /// phone out of memory.
+    public var isHighResolution: Bool { (sensor?.megapixels ?? 0) >= 40 }
+
+    /// "X-T1", "Nikon D7200", or the make alone when the model is unknown.
+    public var displayName: String {
+        guard let make else { return model.isEmpty ? "This camera" : model }
+        if model.isEmpty { return make.displayName }
+        return make.showsNameWithModel ? "\(make.displayName) \(model)" : model
+    }
+
+    public static func == (a: CameraProfile, b: CameraProfile) -> Bool {
+        a.make?.id == b.make?.id && a.model == b.model
+    }
+}
+
+/// What a layer (make, sensor, body) may know; nil where it has nothing to add.
+public struct CameraTraits: Sendable {
+    public var startExposure: Double?
+    public var noise: NoiseTable?
+    public var detailNoise: DetailNoise?
+
+    public init(startExposure: Double? = nil, noise: NoiseTable? = nil, detailNoise: DetailNoise? = nil) {
+        self.startExposure = startExposure
+        self.noise = noise
+        self.detailNoise = detailNoise
+    }
+}
+
+/// How a camera's RAWs can go through LibRaw (`XTransDecoder`, `DNGConverter`, merges).
+public enum LinearProcessing: Sendable, Equatable {
+    case xTrans
+}
+
+/// A camera maker: how it names its bodies, what it knows about them, and its defaults.
+public struct Make: Sendable {
+    /// "fujifilm", "nikon".
+    public let id: String
+    /// "Fujifilm", "Nikon".
+    public let displayName: String
+    /// Upper-case prefixes of the EXIF Make ("NIKON CORPORATION") or of a model or device name
+    /// that includes the maker ("FUJIFILM X-T1", "NIKON D7200").
+    public let names: [String]
+    /// "Nikon D7200" rather than "D7200" (Fujifilm's "X-T1" reads alone).
+    public let showsNameWithModel: Bool
+    /// The RAW extensions only this make writes ("RAF", "NEF"): a file's make before its
+    /// metadata is read.
+    public let rawExtensions: Set<String>
+    /// The model as the make names it, from a model or device name without the maker
+    /// ("X-T1", "GFX 50S II", "D7200"); empty if it can't tell.
+    public let normalize: @Sendable (String) -> String
+    /// Whether a name without the maker is one of this make's bodies ("D7200", "X-T1").
+    public let recognizes: @Sendable (String) -> Bool
+    /// Known bodies.
+    public let bodies: [Body]
+    /// The sensor of a body not in `bodies`, by the make's naming (any X body is X-Trans).
+    public let sensorFor: @Sendable (String) -> Sensor?
+    public let traits: CameraTraits
+
+    public init(id: String, displayName: String, names: [String], showsNameWithModel: Bool, rawExtensions: Set<String>,
+                normalize: @escaping @Sendable (String) -> String, recognizes: @escaping @Sendable (String) -> Bool,
+                bodies: [Body], sensorFor: @escaping @Sendable (String) -> Sensor?, traits: CameraTraits) {
+        self.id = id
+        self.displayName = displayName
+        self.names = names
+        self.showsNameWithModel = showsNameWithModel
+        self.rawExtensions = rawExtensions
+        self.normalize = normalize
+        self.recognizes = recognizes
+        self.bodies = bodies
+        self.sensorFor = sensorFor
+        self.traits = traits
+    }
+
+    /// The profile for a normalized model of this make.
+    func profile(model: String) -> CameraProfile {
+        let body = bodies.first { $0.model == model || $0.aliases.contains(model) }
+        return CameraProfile(make: self, model: body?.model ?? model, body: body,
+                             sensor: body?.sensor ?? sensorFor(model))
+    }
+}
+
+/// A camera body.
+public struct Body: Sendable {
+    /// As the make names it: "X-T1", "D7200".
+    public let model: String
+    /// Other names the files or USB give it.
+    public let aliases: [String]
+    public let sensor: Sensor
+    public let traits: CameraTraits
+
+    public init(_ model: String, aliases: [String] = [], sensor: Sensor, traits: CameraTraits = CameraTraits()) {
+        self.model = model
+        self.aliases = aliases
+        self.sensor = sensor
+        self.traits = traits
+    }
+}
+
+/// An image sensor: its colour filter pattern and size decide what the app can do with it.
+public struct Sensor: Sendable {
+    public enum Pattern: Sendable, Equatable {
+        case xTrans
+        case bayer
+    }
+
+    /// "x-trans-ii-16", "bayer".
+    public let id: String
+    public let pattern: Pattern
+    /// Nil where the make doesn't say (a body only known by its family).
+    public let megapixels: Double?
+    public let traits: CameraTraits
+
+    public init(id: String, pattern: Pattern, megapixels: Double? = nil, traits: CameraTraits = CameraTraits()) {
+        self.id = id
+        self.pattern = pattern
+        self.megapixels = megapixels
+        self.traits = traits
+    }
+
+    public var linearProcessing: LinearProcessing? { pattern == .xTrans ? .xTrans : nil }
+}
+
+/// The registry: every make the app knows, and how a file or device name resolves to one.
+public enum Cameras {
+    public static let makes: [Make] = [fujifilm, nikon]
+
+    /// What an unknown camera gets: Core Image's own brightness (no start offset) and noise
+    /// defaults, and today's detail hold-back.
+    public static let generic = CameraTraits(startExposure: 0, noise: nil, detailNoise: .standard)
+
+    /// The profile for a make and model as files report them (EXIF Make "NIKON CORPORATION",
+    /// Model "NIKON D7200"; a RAF's header: model only, "X-T1"), or a USB device name ("X-T1",
+    /// "D7200"). `hint` is the make to assume when the names don't say (the file's container:
+    /// a RAF is a Fujifilm).
+    public static func profile(make: String?, model: String?, hint: Make? = nil) -> CameraProfile {
+        let model = (model ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let upperMake = (make ?? "").uppercased(), upperModel = model.uppercased()
+        let found = makes.first { m in m.names.contains { upperMake.hasPrefix($0) } }
+            ?? makes.first { m in m.names.contains { upperModel.hasPrefix($0) } }
+            ?? makes.first { $0.recognizes(upperModel) }
+            ?? hint
+        guard let found else { return CameraProfile(make: nil, model: model, body: nil, sensor: nil) }
+        return found.profile(model: found.normalize(model))
+    }
+
+    /// The profile of an image's ImageIO properties (TIFF Make and Model).
+    public static func profile(properties: [String: Any], hint: Make? = nil) -> CameraProfile {
+        let tiff = properties[kCGImagePropertyTIFFDictionary as String] as? [String: Any]
+        return profile(make: tiff?[kCGImagePropertyTIFFMake as String] as? String,
+                       model: tiff?[kCGImagePropertyTIFFModel as String] as? String, hint: hint)
+    }
+
+    /// The profile of a RAW file on disk, from its metadata.
+    public static func profile(of url: URL) -> CameraProfile {
+        profile(properties: ImageLoading.properties(at: url), hint: make(forFileName: url.lastPathComponent))
+    }
+
+    /// The make whose RAW a file name is (DSCF1234.RAF: Fujifilm), if only one make writes it.
+    public static func make(forFileName name: String) -> Make? {
+        let ext = (name as NSString).pathExtension.uppercased()
+        return makes.first { $0.rawExtensions.contains(ext) }
+    }
+
+    /// Drops a leading maker name ("FUJIFILM X-T1" → "X-T1") and spaces.
+    static func dropping(_ names: [String], from model: String) -> String {
+        var s = model.uppercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        for name in names where s.hasPrefix(name) {
+            s = String(s.dropFirst(name.count)).trimmingCharacters(in: .whitespaces)
+            break
+        }
+        return s
+    }
+}

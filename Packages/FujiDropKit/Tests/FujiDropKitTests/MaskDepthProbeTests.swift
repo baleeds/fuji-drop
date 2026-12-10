@@ -29,7 +29,7 @@ final class MaskDepthProbeTests: XCTestCase {
             }
             let decoded = try reading.decoded
             let finished = EditRenderer.finish(decoded, settings: s, analysis: try reading.analysis, masks: masks,
-                                               noiseISO: source.noiseISO)
+                                               noise: source.frameNoise)
             let e = decoded.extent.integral
             try Data(RenderCostProbeTests.draw(finished, e)).write(to: dir.appendingPathComponent("\(name).rgba"))
             print("MASK DEPTH rendered \(name) \(Int(e.width))×\(Int(e.height)), masks in use \(s.masksInUse.map { "\($0)" }.sorted())")

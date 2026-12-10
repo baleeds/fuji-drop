@@ -36,10 +36,6 @@ public enum DetailTuning {
     /// ΔE): blotches go, real colour detail and edges stay. The share is −Texture ×
     /// `chromaGain`, at most 1. Positive Texture leaves colour alone (it would lift colour noise).
     public static let chromaRadius = 0.005, chromaThreshold = 0.02, chromaGain = 2.5
-    /// Positive Texture and Sharpening at full strength up to `cleanISO` (effective: ISO pushed
-    /// by Exposure), falling in stops to `noisyShare` at `noisyISO`. First guesses: tune at 100 %
-    /// on the owner's high-ISO frames.
-    public static let cleanISO = 800.0, noisyISO = 6400.0, noisyShare = 0.2
     /// Interactive renders (`EditRenderer.Quality`): Texture and Clarity's guided filters work
     /// out their coefficients at a reduced size, then enlarge them smoothly (fast guided filter,
     /// He & Sun 2015): the window radius, in reduced pixels, is at least this. About 3–4× faster
@@ -57,12 +53,12 @@ public enum DetailTuning {
     public static let hairDarkShare = 0.35
 
     /// The share of positive Texture and Sharpening a frame shot at `iso` and brightened by
-    /// `exposure` stops gets (1 if the ISO is unknown).
-    public static func noiseLimit(iso: Double?, exposure: Double) -> Double {
+    /// `exposure` stops gets (1 if the ISO is unknown), by its camera's `DetailNoise`.
+    public static func noiseLimit(iso: Double?, exposure: Double, _ points: DetailNoise = .standard) -> Double {
         guard let iso, iso > 0 else { return 1 }
         let effective = iso * pow(2, max(exposure, 0))
-        let t = min(max(log2(effective / cleanISO) / log2(noisyISO / cleanISO), 0), 1)
-        return 1 - (1 - noisyShare) * t
+        let t = min(max(log2(effective / points.cleanISO) / log2(points.noisyISO / points.cleanISO), 0), 1)
+        return 1 - (1 - points.noisyShare) * t
     }
 }
 
@@ -234,3 +230,35 @@ extension EditRenderer {
         """
     }
 }
+
+/// When a camera's noise starts to show in added detail (a `CameraTraits.detailNoise`):
+/// positive Texture and Sharpening at full strength up to `cleanISO` (effective: ISO pushed by
+/// Exposure), falling in stops to `noisyShare` at `noisyISO`.
+public struct DetailNoise: Sendable, Equatable {
+    public let cleanISO: Double
+    public let noisyISO: Double
+    public let noisyShare: Double
+
+    public init(cleanISO: Double, noisyISO: Double, noisyShare: Double) {
+        self.cleanISO = cleanISO
+        self.noisyISO = noisyISO
+        self.noisyShare = noisyShare
+    }
+
+    /// First guesses from the X-T1: tune at 100 % on the owner's high-ISO frames. Every camera's
+    /// until one is measured.
+    public static let standard = DetailNoise(cleanISO: 800, noisyISO: 6400, noisyShare: 0.2)
+}
+
+/// A frame's noise, for holding added detail back: its ISO (a merge's divided by its frames of
+/// light, `Source.noiseISO`) and its camera's points.
+public struct FrameNoise: Sendable, Equatable {
+    public let iso: Double
+    public let points: DetailNoise
+
+    public init(iso: Double, points: DetailNoise = .standard) {
+        self.iso = iso
+        self.points = points
+    }
+}
+

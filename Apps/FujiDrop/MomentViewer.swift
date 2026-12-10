@@ -748,8 +748,8 @@ private struct MergeSheet: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                if model.fujiCamera.isHighResolution {
-                    Label("\(model.fujiCamera.model) frames are large: the merge may run out of memory and close the app.",
+                if let large = model.largeFrames(ids) {
+                    Label("\(large.displayName) frames are large: the merge may run out of memory and close the app.",
                           systemImage: "exclamationmark.triangle.fill")
                         .font(.footnote)
                         .foregroundStyle(.orange)

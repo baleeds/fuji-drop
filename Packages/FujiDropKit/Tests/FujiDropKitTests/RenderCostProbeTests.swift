@@ -39,7 +39,7 @@ final class RenderCostProbeTests: XCTestCase {
         }
 
         func finish(_ s: EditSettings, masks: EditMasks?) -> CIImage {
-            EditRenderer.finish(held, settings: s, analysis: analysis, masks: masks, noiseISO: source.noiseISO)
+            EditRenderer.finish(held, settings: s, analysis: analysis, masks: masks, noise: source.frameNoise)
         }
     }
 

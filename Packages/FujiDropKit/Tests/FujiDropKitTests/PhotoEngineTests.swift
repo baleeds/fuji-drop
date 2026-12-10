@@ -52,7 +52,7 @@ final class PhotoEngineTests: XCTestCase {
         let decoded = try EditRenderer.decode(source, settings: s, scale: source.scale(forLongEdge: EditAnalysis.decodeLongEdge))
         let analysis = try EditAnalysis.analyze(source, settings: s)
         let direct = try XCTUnwrap(EditRenderer.cgImage(EditRenderer.finish(decoded, settings: s, analysis: analysis,
-                                                                              noiseISO: source.noiseISO)))
+                                                                              noise: source.frameNoise)))
         XCTAssertLessThanOrEqual(maxDifference(first.image, direct), 1, "engine against EditRenderer directly")
     }
 
@@ -77,7 +77,7 @@ final class PhotoEngineTests: XCTestCase {
         let decoded = try EditRenderer.decode(source, settings: s, scale: source.scale(forLongEdge: EditAnalysis.decodeLongEdge))
         let analysis = try EditAnalysis.analyze(source, settings: s)
         let direct = try XCTUnwrap(EditRenderer.cgImage(EditRenderer.finish(decoded, settings: s, analysis: analysis, masks: masks,
-                                                                              noiseISO: source.noiseISO)))
+                                                                              noise: source.frameNoise)))
         XCTAssertLessThanOrEqual(maxDifference(exact.image, direct), 2, "held masks against masks made afresh")
     }
 

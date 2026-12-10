@@ -270,31 +270,37 @@ final class MergeGroupsTests: XCTestCase {
 }
 
 final class NoiseTuningTests: XCTestCase {
+    private func start(_ iso: Double?) -> EditSettings.Noise { NoiseTuning.xT1.start(iso: iso)! }
+
     func testBaseISOIsAppleDefault() {
-        XCTAssertEqual(NoiseTuning.start(iso: 200), NoiseTuning.appleDefault)
-        XCTAssertEqual(NoiseTuning.start(iso: nil), NoiseTuning.appleDefault)
+        XCTAssertEqual(start(200), NoiseTuning.appleDefault)
+        XCTAssertEqual(start(nil), NoiseTuning.appleDefault)
     }
 
     func testRowsAreHitExactly() {
-        XCTAssertEqual(NoiseTuning.start(iso: 3200).luminance, 0.45, accuracy: 1e-9)
-        XCTAssertEqual(NoiseTuning.start(iso: 25600), NoiseTuning.start(iso: 6400))
+        XCTAssertEqual(start(3200).luminance, 0.45, accuracy: 1e-9)
+        XCTAssertEqual(start(25600), start(6400))
     }
 
     /// Between rows, in stops: ISO 1100 is about halfway between 800 and 1600 on a log scale
     /// (log2(1100/800) ≈ 0.46).
     func testInterpolatesInStops() {
-        let n = NoiseTuning.start(iso: 1131) // half a stop above 800
+        let n = start(1131) // half a stop above 800
         XCTAssertEqual(n.luminance, 0.225, accuracy: 0.002)
     }
 
     func testMoreNoiseReductionAndLessSharpeningAsISORises() {
-        var last = NoiseTuning.start(iso: 100)
+        var last = start(100)
         for iso in stride(from: 200.0, through: 12800, by: 100) {
-            let n = NoiseTuning.start(iso: iso)
+            let n = start(iso)
             XCTAssertGreaterThanOrEqual(n.luminance, last.luminance)
             XCTAssertGreaterThanOrEqual(n.color, last.color)
             XCTAssertLessThanOrEqual(n.sharpness, last.sharpness)
             last = n
         }
+    }
+
+    func testEmptyTableKeepsCoreImageDefaults() {
+        XCTAssertNil(NoiseTable([]).start(iso: 800))
     }
 }

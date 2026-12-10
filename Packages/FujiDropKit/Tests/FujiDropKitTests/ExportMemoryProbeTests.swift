@@ -51,7 +51,7 @@ final class ExportMemoryProbeTests: XCTestCase {
                 let start = Self.footprint()
                 let (peakNow, _) = try Self.peak {
                     let image = direct
-                        ? EditRenderer.finish(decoded, settings: s, analysis: analysis, masks: saved, noiseISO: source.noiseISO)
+                        ? EditRenderer.finish(decoded, settings: s, analysis: analysis, masks: saved, noise: source.frameNoise)
                         : try EditRenderer.$heldMaps.withValue(maps) {
                             try EditRenderer.render(source, decoded: decoded, settings: s, analysis: analysis, masks: saved)
                         }

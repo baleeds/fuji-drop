@@ -145,7 +145,7 @@ public enum RenderTimings {
         var buffer = [UInt8](repeating: 0, count: Int(e.width) * Int(e.height) * 4)
         func run(_ v: EditSettings, _ m: EditMasks?) -> Double {
             clock.measure { autoreleasepool {
-                draw(EditRenderer.finish(held, settings: v, analysis: analysis, masks: m, noiseISO: source.noiseISO), e, into: &buffer)
+                draw(EditRenderer.finish(held, settings: v, analysis: analysis, masks: m, noise: source.frameNoise), e, into: &buffer)
             } } / .milliseconds(1)
         }
         out.emit(String(format: "whole frame warm-up %.0f ms", run(withDetail, masks)))

@@ -16,10 +16,6 @@ public enum ShotSource {
         }
     }
 
-    /// A Fujifilm RAF: the only RAW the LibRaw paths (DNG saves, merges) take, as they're
-    /// tuned for X-Trans.
-    public var isRAF: Bool { (fileName as NSString).pathExtension.uppercased() == "RAF" }
-
     /// The JPEG preview embedded in the RAW. A camera read also returns how its time was spent,
     /// for the slow-preview log.
     func previewJPEG(camera: CameraSession) async throws -> (jpeg: Data, read: CameraSession.EmbeddedPreview?) {

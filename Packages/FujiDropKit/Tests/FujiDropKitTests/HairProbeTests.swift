@@ -26,7 +26,7 @@ final class HairProbeTests: XCTestCase {
             func render(_ hair: Double) -> (CIImage, CIImage) {
                 s.faceHair = hair
                 return EditRenderer.finishWithGuide(decoded, settings: s, analysis: analysis, masks: masks,
-                                                    noiseISO: source.noiseISO, keepGuide: true)
+                                                    noise: source.frameNoise, keepGuide: true)
             }
             let (p0, guide) = render(0)
             let e = p0.extent.integral

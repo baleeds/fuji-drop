@@ -92,7 +92,8 @@ private struct RootContent: View {
         }
         .libraryExports()
         .sheet(isPresented: $showSettings) {
-            TuningView(grouper: $model.grouper, camera: model.fujiCamera, cacheUsage: model.cacheUsage, log: camera.log,
+            TuningView(grouper: $model.grouper, offersDNG: model.shots.isEmpty || model.canSaveDNG,
+                       camerasWithoutDNG: model.camerasWithoutDNG, cacheUsage: model.cacheUsage, log: camera.log,
                        clearCache: model.clearCache,
                        disconnectTitle: model.source == .camera ? "Disconnect camera" : "Close phone photos",
                        disconnect: inSession ? {

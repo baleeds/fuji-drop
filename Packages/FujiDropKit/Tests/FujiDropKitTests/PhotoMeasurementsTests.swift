@@ -130,7 +130,7 @@ final class PhotoMeasurementsTests: XCTestCase {
         let twice = try XCTUnwrap(again.masks(files: { againFiles[$0] }))
         let decoded = try reading.decoded, analysis = try reading.analysis
         func render(_ m: EditMasks) -> [UInt8] {
-            RenderCostProbeTests.draw(EditRenderer.finish(decoded, settings: s, analysis: analysis, masks: m, noiseISO: source.noiseISO),
+            RenderCostProbeTests.draw(EditRenderer.finish(decoded, settings: s, analysis: analysis, masks: m, noise: source.frameNoise),
                                       decoded.extent.integral)
         }
         XCTAssertEqual(render(restored), render(twice))

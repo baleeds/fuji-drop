@@ -38,7 +38,7 @@ final class DetailTests: XCTestCase {
         let plain = swing(EditRenderer.finish(picture, settings: s))
         s.texture = 1
         let crisp = swing(EditRenderer.finish(picture, settings: s))
-        let noisy = swing(EditRenderer.finish(picture, settings: s, noiseISO: 6400))
+        let noisy = swing(EditRenderer.finish(picture, settings: s, noise: FrameNoise(iso: 6400)))
         XCTAssertGreaterThan(crisp, plain * 1.3)
         XCTAssertLessThan(noisy, crisp)
     }
@@ -116,15 +116,23 @@ final class DetailTests: XCTestCase {
     }
 
     func testNoisyFramesGetLessDetail() {
-        let limit = DetailTuning.noiseLimit
+        let limit = { (iso: Double?, exposure: Double) in DetailTuning.noiseLimit(iso: iso, exposure: exposure) }
         XCTAssertEqual(limit(nil, 0), 1)
         XCTAssertEqual(limit(400, 0), 1)
         XCTAssertEqual(limit(800, 0), 1)
         XCTAssertEqual(limit(800, 1), limit(1600, 0), accuracy: 1e-9, "pushing a stop is a stop more ISO")
         XCTAssertEqual(limit(1600, -1), limit(1600, 0), "darkening doesn't clean it")
-        XCTAssertEqual(limit(6400, 0), DetailTuning.noisyShare, accuracy: 1e-9)
-        XCTAssertEqual(limit(25600, 0), DetailTuning.noisyShare, accuracy: 1e-9)
+        XCTAssertEqual(limit(6400, 0), DetailNoise.standard.noisyShare, accuracy: 1e-9)
+        XCTAssertEqual(limit(25600, 0), DetailNoise.standard.noisyShare, accuracy: 1e-9)
         XCTAssertLessThan(limit(3200, 0), limit(1600, 0))
+    }
+
+    /// A camera's own points move where detail is held back.
+    func testCameraDetailNoisePoints() {
+        let clean = DetailNoise(cleanISO: 1600, noisyISO: 12800, noisyShare: 0.3)
+        XCTAssertEqual(DetailTuning.noiseLimit(iso: 1600, exposure: 0, clean), 1)
+        XCTAssertEqual(DetailTuning.noiseLimit(iso: 12800, exposure: 0, clean), 0.3, accuracy: 1e-9)
+        XCTAssertLessThan(DetailTuning.noiseLimit(iso: 1600, exposure: 0), 1)
     }
 
     /// A strong edge (dark ridge against bright sky) with fine texture on the dark side.

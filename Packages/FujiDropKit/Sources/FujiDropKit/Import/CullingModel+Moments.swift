@@ -78,11 +78,16 @@ extension CullingModel {
 
     public func isMerged(_ ids: [String]) -> Bool { knownMerges.contains(mergeKey(ids)) }
 
-    /// Whether Merge is offered for a group: an X-Trans camera's RAFs (the merge is LibRaw with
-    /// X-Trans demosaicing; `XTransDecoder` refuses anything else). Not for a Nikon's NEFs.
+    /// Whether Merge is offered for a group: every frame's camera takes the LibRaw path (the
+    /// merge is LibRaw with X-Trans demosaicing; `XTransDecoder` refuses anything else).
     public func canMerge(_ ids: [String]) -> Bool {
-        fujiCamera.supportsXTransProcessing && !ids.isEmpty
-            && ids.allSatisfy { shots[$0].map { $0.mergedFrom != nil || $0.source.isRAF } ?? false }
+        !ids.isEmpty && ids.allSatisfy { shots[$0].map { $0.mergedFrom != nil || $0.camera.linearProcessing != nil } ?? false }
+    }
+
+    /// Whether a group's frames are large enough that merging them may run the phone out of
+    /// memory, and the camera to name in the warning.
+    public func largeFrames(_ ids: [String]) -> CameraProfile? {
+        ids.lazy.compactMap { self.shots[$0]?.camera }.first { $0.isHighResolution }
     }
 
     /// The reference frame of a bracket or group: the middle exposure of its bracket (the one
@@ -120,6 +125,7 @@ extension CullingModel {
         }
         let reference = referenceFrame(ids).flatMap { shots[$0] }
         var shot = Shot(id: id, source: first.source, size: first.size, date: first.date, key: key)
+        shot.camera = first.camera
         shot.mergedFrom = ids
         shot.previewURL = entry?.jpeg
         // The reference frame's thumbnail stands in until the merged one decodes (or while

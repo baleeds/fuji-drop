@@ -170,7 +170,7 @@ public final class PhotoEngine: @unchecked Sendable {
             let (finished, guide) = EditRenderer.$quality.withValue(request.quality) {
                 EditRenderer.$heldMaps.withValue(maps) {
                     EditRenderer.finishWithGuide(base, settings: s, analysis: analysis, masks: request.masks,
-                                                 noiseISO: source.noiseISO, keepGuide: request.overlay != nil)
+                                                 noise: source.frameNoise, keepGuide: request.overlay != nil)
                 }
             }
             var shown = finished
@@ -262,9 +262,9 @@ public final class PhotoEngine: @unchecked Sendable {
         let images = UnsafeMutableBufferPointer<CGImage?>.allocate(capacity: choices.count)
         images.initialize(repeating: nil)
         defer { images.deallocate() }
-        let noiseISO = source.noiseISO
+        let noise = source.frameNoise
         DispatchQueue.concurrentPerform(iterations: choices.count) { i in
-            images[i] = EditRenderer.cgImage(EditRenderer.finish(light, settings: choices[i].applied(to: s), noiseISO: noiseISO))
+            images[i] = EditRenderer.cgImage(EditRenderer.finish(light, settings: choices[i].applied(to: s), noise: noise))
         }
         var out: [String: CGImage] = [:]
         for (choice, cg) in zip(choices, images) {

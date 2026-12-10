@@ -59,13 +59,18 @@ public final class CullingModel: ObservableObject {
         /// A merged frame whose files were cleared from storage: shown dimmed with Merge again.
         /// Merges are never rebuilt without being asked.
         public var mergeMissing = false
+        /// The camera that made it: at first from the file name and the USB device's name, then
+        /// from the preview's metadata once it's read (`analyse`). Decides what the frame can
+        /// take (DNG saves, merges).
+        public var camera: CameraProfile
 
-        init(id: String, source: Source, size: Int64, date: Date?, key: String) {
+        init(id: String, source: Source, size: Int64, date: Date?, key: String, deviceName: String? = nil) {
             self.id = id
             self.source = source
             self.size = size
             self.date = date
             self.key = key
+            camera = Cameras.profile(make: nil, model: deviceName, hint: Cameras.make(forFileName: source.fileName))
         }
 
         public var isMerged: Bool { mergedFrom != nil }
@@ -153,8 +158,15 @@ public final class CullingModel: ObservableObject {
     /// The session's camera. Kept while unplugged; changes when the session ends (nil) or a
     /// different camera replaces it, which is when views return to the root.
     @Published public internal(set) var cameraID: String?
-    /// The session's body: decides whether DNG saves and Merge are offered.
-    public var fujiCamera: FujiCamera { FujiCamera(name: cameraID) }
+    /// Whether any shot in the session can be saved as a DNG (Settings › Save RAW as): its
+    /// camera takes the LibRaw path (`CameraProfile.linearProcessing`). With none, Settings
+    /// says the session's cameras save their own RAW.
+    public var canSaveDNG: Bool { shots.values.contains { $0.camera.linearProcessing != nil } }
+
+    /// The session's cameras that can't be saved as DNG, by name ("Nikon D7200"), for Settings.
+    public var camerasWithoutDNG: [String] {
+        Array(Set(shots.values.filter { $0.camera.linearProcessing == nil }.map(\.camera.displayName))).sorted()
+    }
     private var cameraObservation: AnyCancellable?
     /// Where the session's shots come from; nil without a session.
     @Published public internal(set) var source: SessionSource?
@@ -326,7 +338,7 @@ public final class CullingModel: ObservableObject {
         var fresh: [Shot] = pairs.compactMap { pair in
             pair.raw.map { file in
                 Shot(id: pair.basename, source: .camera(file), size: Int64(file.fileSize), date: file.creationDate,
-                     key: Shot.key(camera: id, name: pair.basename, size: Int64(file.fileSize)))
+                     key: Shot.key(camera: id, name: pair.basename, size: Int64(file.fileSize)), deviceName: id)
             }
         }
         var kept = 0

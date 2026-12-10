@@ -332,7 +332,7 @@ final class RenderPrototype: ObservableObject {
                     change(&v)
                     v.contrast += Double(i) * 0.001
                     let finished = EditRenderer.interactive {
-                        EditRenderer.finish(picture, settings: v, analysis: self.analysis, noiseISO: source.noiseISO)
+                        EditRenderer.finish(picture, settings: v, analysis: self.analysis, noise: source.frameNoise)
                     }
                     let e = finished.extent
                     let k = onScreen.width / e.width
@@ -377,7 +377,7 @@ final class RenderPrototype: ObservableObject {
             let picture = ratio < 0.97
                 ? level.image.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: ratio, kCIInputAspectRatioKey: 1])
                 : level.image
-            let build = { EditRenderer.finish(picture, settings: s, analysis: self.analysis, noiseISO: source.noiseISO) }
+            let build = { EditRenderer.finish(picture, settings: s, analysis: self.analysis, noise: source.frameNoise) }
             let finished = state.interactive ? EditRenderer.interactive(build) : build()
             let e = finished.extent
             let px = visible.denormalized(in: e).intersection(e)

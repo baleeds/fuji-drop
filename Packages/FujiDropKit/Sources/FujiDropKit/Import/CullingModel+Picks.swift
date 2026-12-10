@@ -194,7 +194,7 @@ extension CullingModel: KeepQueueHost {
                 Result { try RAWRenderer.renderJPEG(from: dngLink, image: decoded, metadataFrom: preview, into: folder) }
             }.get()
             (raw, format) = (dngLink, .merged)
-        } else if SaveFormat.current == .dng, fujiCamera.supportsXTransProcessing, shot.source.isRAF {
+        } else if SaveFormat.current == .dng, shot.camera.linearProcessing != nil {
             // LibRaw decode → linear DNG + a JPEG from the same pixels.
             let rafLink = try local(cached)
             let preview = shot.previewURL, name = shot.id

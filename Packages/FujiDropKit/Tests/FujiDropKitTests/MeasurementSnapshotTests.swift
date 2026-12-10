@@ -31,8 +31,8 @@ final class MeasurementSnapshotTests: XCTestCase {
         XCTAssertTrue(restored.matches(s))
 
         let decoded = try EditRenderer.decode(source, settings: s, scale: source.scale(forLongEdge: 1500))
-        let a = EditRenderer.finish(decoded, settings: s, analysis: analysis, noiseISO: source.noiseISO)
-        let b = EditRenderer.finish(decoded, settings: s, analysis: restored, noiseISO: source.noiseISO)
+        let a = EditRenderer.finish(decoded, settings: s, analysis: analysis, noise: source.frameNoise)
+        let b = EditRenderer.finish(decoded, settings: s, analysis: restored, noise: source.frameNoise)
         XCTAssertEqual(try maxLevels(a, b), 0)
 
         var key = try XCTUnwrap(analysis.snapshot).key

@@ -24,7 +24,7 @@ final class HighlightRecoveryProbeTests: XCTestCase {
             let decoded = try EditRenderer.decode(source, settings: s, scale: scale)
             let analysis = try EditAnalysis.analyze(source, settings: s)
             let (picture, guide) = EditRenderer.finishWithGuide(decoded, settings: s, analysis: analysis, masks: masks,
-                                                                noiseISO: source.noiseISO, keepGuide: true)
+                                                                noise: source.frameNoise, keepGuide: true)
             let e = picture.extent.integral
             let (w, h) = (Int(e.width), Int(e.height))
             var px = [UInt8](repeating: 0, count: w * h * 4)
@@ -45,7 +45,7 @@ final class HighlightRecoveryProbeTests: XCTestCase {
                 if label == "review-after", masks.has(.windows) {
                     let (pic, g) = EditRenderer.finishWithGuide(try EditRenderer.decode(source, settings: settings, scale: big), settings: settings,
                                                                 analysis: try EditAnalysis.analyze(source, settings: settings), masks: masks,
-                                                                noiseISO: source.noiseISO, keepGuide: true)
+                                                                noise: source.frameNoise, keepGuide: true)
                     if let mask = EditRenderer.maskImages([.windows], masks: masks, guide: g).first?.1 {
                         let tinted = EditRenderer.maskOverlay(mask, red: 1, green: 0.2, blue: 0.4, alpha: 0.6).composited(over: pic)
                         let tcg = try XCTUnwrap(EditRenderer.context.createCGImage(tinted, from: pic.extent, format: .RGBA8, colorSpace: SRGB.space))
@@ -64,7 +64,7 @@ final class HighlightRecoveryProbeTests: XCTestCase {
                 var v = s
                 change(&v)
                 let (vp, vg) = EditRenderer.finishWithGuide(decoded, settings: v, analysis: analysis, masks: masks,
-                                                            noiseISO: source.noiseISO, keepGuide: true)
+                                                            noise: source.frameNoise, keepGuide: true)
                 let vcg = try XCTUnwrap(EditRenderer.context.createCGImage(vp, from: e, format: .RGBA8, colorSpace: SRGB.space))
                 try AutoSheetTests.write(vcg, to: out.appendingPathComponent("\(name)-\(label).jpg"))
                 var vpx = [UInt8](repeating: 0, count: w * h * 4)

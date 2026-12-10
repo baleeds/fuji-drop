@@ -500,7 +500,7 @@ final class BakedMasksTests: XCTestCase {
         for group in found { if let region = MaskRegion.allCases.first(where: { $0.sceneGroup == group }) { s[region].warmth = 0.2 } }
         let analysis = try reading.analysis
         func render(_ m: EditMasks) -> [UInt8] {
-            RenderCostProbeTests.draw(EditRenderer.finish(decoded, settings: s, analysis: analysis, masks: m, noiseISO: source.noiseISO),
+            RenderCostProbeTests.draw(EditRenderer.finish(decoded, settings: s, analysis: analysis, masks: m, noise: source.frameNoise),
                                       decoded.extent.integral)
         }
         XCTAssertEqual(render(masks), render(restored), "rendered from the saved files")

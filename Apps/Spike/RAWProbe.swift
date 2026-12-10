@@ -277,7 +277,7 @@ final class RAWProbe: @unchecked Sendable {
         let crop = 480
         let flat = try busiestRegion(cropSize: crop, flattest: true)
         let busy = try busiestRegion(cropSize: crop)
-        let tuned = NoiseTuning.start(iso: iso.map(Double.init))
+        let tuned = NoiseTuning.xT1.start(iso: iso.map(Double.init)) ?? NoiseTuning.appleDefault
         var stronger = tuned
         stronger.luminance = min(1, tuned.luminance + 0.25)
         stronger.color = min(1, tuned.color + 0.15)
