@@ -31,16 +31,22 @@ public enum ModelGate {
     }
 
     /// Runs `body`, a load or prediction labelled `label`: a heavy one waits for any other heavy one.
+    /// One inside a heavy turn already (a removal's fill around its model call) is metered on its
+    /// own but doesn't wait again: the turn is its caller's.
     static func run<T>(_ label: String, _ weight: Weight, _ body: () throws -> T) rethrows -> T {
-        if weight == .heavy {
+        let takesTurn = weight == .heavy && !inHeavyTurn
+        if takesTurn {
             heavyTurn.lock()
             EditRenderer.context.clearCaches()
         }
-        defer { if weight == .heavy { heavyTurn.unlock() } }
+        defer { if takesTurn { heavyTurn.unlock() } }
         let meter = MemoryMeter.start()
         defer { record(label, weight, meter.stop()) }
-        return try body()
+        return try takesTurn ? $inHeavyTurn.withValue(true, operation: body) : body()
     }
+
+    /// Set while a heavy turn is held, for the calls made inside it.
+    @TaskLocal private static var inHeavyTurn = false
 
     /// Each model's calls since the last `resetStats`.
     public static var stats: [String: Stats] { lock.withLock { stats_ } }

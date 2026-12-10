@@ -78,7 +78,7 @@ final class MacEditorModel: ObservableObject {
             // The scopes' area is a place in the finished picture: re-framed, it's somewhere else.
             if scopeRegion != nil, settings.differs(in: .geometry, from: oldValue) { scopeRegion = nil }
             if settings.maskVersions != loadedMaskVersions { reloadMasksForVersions() }
-            if !DrawnMasks.shared.has(settings.drawnFiles) { loadDrawn() }
+            if !settings.drawnFilesMissing.isEmpty { loadDrawn() }
             pickedChanged()
             pictureChanged()
             // Mid-drag only marked: the save is scheduled when it ends (`setDragging`).
@@ -1100,15 +1100,15 @@ final class MacEditorModel: ObservableObject {
     /// Puts the edit's brushes' and smart selections' pixels that aren't here in `DrawnMasks`
     /// (docs/MASKS-PLAN.md M5 steps 3, 4), however the edit came (opened, undone, another device's), and renders again.
     private func loadDrawn() {
-        let missing = settings.drawnFiles.filter { !DrawnMasks.shared.has($0) && !drawnFilesAsked.contains($0.hash) }
+        let missing = settings.drawnFilesMissing.filter { !drawnFilesAsked.contains($0) }
         guard !missing.isEmpty, let key = photo?.key, let library = session.library else { return }
-        drawnFilesAsked.formUnion(missing.map(\.hash))
+        drawnFilesAsked.formUnion(missing)
         let settings = self.settings, generation = self.generation
         Task {
             await library.loadDrawn(settings, of: key)
             // Asked again at the next change (the library fetches again only now and then).
-            drawnFilesAsked.subtract(missing.map(\.hash))
-            if generation == self.generation, missing.contains(where: { DrawnMasks.shared.has($0) }) { requestRender() }
+            drawnFilesAsked.subtract(missing)
+            if generation == self.generation, !Set(missing).isSubset(of: settings.drawnFilesMissing) { requestRender() }
         }
     }
 

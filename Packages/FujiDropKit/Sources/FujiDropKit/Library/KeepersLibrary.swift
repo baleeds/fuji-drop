@@ -782,6 +782,15 @@ public actor KeepersLibrary {
         putMeasurementFile(file.fileName, data: png, of: key)
     }
 
+    /// Saves a removal's fill (docs/REMOVE-PLAN.md) as files of the keeper, as `saveDrawn` does:
+    /// its EXR and its hole, ahead of the variant that refers to them.
+    public func saveRemoval(_ made: RemovalFill.Made, of key: String) {
+        if let png = made.holePNG { saveDrawn(made.patch.hole, png: png, of: key) }
+        guard let item = entries[key]?.item, !item.isReadOnly,
+              !FileManager.default.fileExists(atPath: measurementFolder(key).appendingPathComponent(made.patch.fileName).path) else { return }
+        putMeasurementFile(made.patch.fileName, data: made.exr, of: key)
+    }
+
     /// A measurement file of the keeper kept here and queued to the store.
     private func putMeasurementFile(_ name: String, data: Data, of key: String) {
         let folder = measurementFolder(key)
@@ -790,20 +799,29 @@ public actor KeepersLibrary {
         enqueue(key, .putMeasurementFile(name: name, data: data))
     }
 
-    /// Puts the pixels of the brushes and smart selections `settings` renders (`drawnFiles`) in `DrawnMasks`, for
+    /// Puts the pixels of the brushes and smart selections `settings` renders (`drawnFiles`) in `DrawnMasks`, and its
+    /// removals' fills in `RemovalPatches`, for
     /// renders to read: this device's copies, else the store's. Those not to be had stay out
     /// (`hasDrawn`); one the store hadn't isn't asked of it again for a while
     /// (`drawnRetryInterval`), so the previews that wait for it don't ask at every pass.
     public func loadDrawn(_ settings: EditSettings, of key: String) async {
         guard let item = entries[key]?.item else { return }
         for file in settings.drawnFiles where !DrawnMasks.shared.has(file) {
-            let fetching = drawnMissing[file.hash].map { now().timeIntervalSince($0) > Self.drawnRetryInterval } ?? true
-            if let png = await measurementFile(file.fileName, of: item, fetching: fetching) {
-                DrawnMasks.shared.add(file, png: png)
-                drawnMissing[file.hash] = nil
-            } else if fetching {
-                drawnMissing[file.hash] = now()
-            }
+            await fetchDrawn(file.hash, file.fileName, of: item) { DrawnMasks.shared.add(file, png: $0); return true }
+        }
+        for patch in settings.removals.compactMap(\.patch) where !RemovalPatches.shared.has(patch.hash) {
+            await fetchDrawn(patch.hash, patch.fileName, of: item) { RemovalPatches.shared.add(patch.hash, exr: $0) }
+        }
+    }
+
+    /// One of `loadDrawn`'s files, put in by `add` (false: unreadable); asked of the store only
+    /// now and then while it hasn't it.
+    private func fetchDrawn(_ hash: String, _ name: String, of item: KeeperItem, add: (Data) -> Bool) async {
+        let fetching = drawnMissing[hash].map { now().timeIntervalSince($0) > Self.drawnRetryInterval } ?? true
+        if let data = await measurementFile(name, of: item, fetching: fetching), add(data) {
+            drawnMissing[hash] = nil
+        } else if fetching {
+            drawnMissing[hash] = now()
         }
     }
 
@@ -813,7 +831,10 @@ public actor KeepersLibrary {
 
     /// Whether the pixels of every brush and smart selection that changes `variant`'s picture are
     /// here (`loadDrawn`): what its previews and exports wait for.
-    public nonisolated func hasDrawn(_ variant: Variant) -> Bool { DrawnMasks.shared.has(variant.settings.activeDrawnFiles) }
+    public nonisolated func hasDrawn(_ variant: Variant) -> Bool {
+        let s = variant.settings
+        return DrawnMasks.shared.has(s.activeDrawnFiles) && s.renderedRemovals.compactMap(\.patch?.hash).allSatisfy(RemovalPatches.shared.has)
+    }
 
     /// An export's brushes' or smart selections' pixels aren't to be had (not on this device, nor
     /// in the store yet).

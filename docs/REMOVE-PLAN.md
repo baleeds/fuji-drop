@@ -50,13 +50,15 @@ Proposed by Claude, the owner said yes to it as a whole (Dec 9):
 - **The fill** (the spike's `remove.py`): a square crop round the area, its longer side × 1.8, at
   least 512 px; scaled to 512, filled, scaled back, composited with a 2 px (at 512) feather; pixels
   outside the area unchanged.
-- **The patch is light** (owner, Dec 9, from step 1's tests), kept with the decode round it as it was when filled (at least a ring
-  round the hole) and the noise reduction it was filled at. When exposure or white balance change,
-  each of its channels is scaled by the current decode over the kept one in that ring (step 1, more
-  tests). When noise reduction changes, it is filled again (same).
+- **The patch is light** (owner, Dec 9, from step 1's tests), kept with the ring's light when
+  filled and the noise reduction it was filled at. When exposure or white balance change, each of
+  its channels is scaled by the ring's light now over then (step 1, more tests). When noise
+  reduction changes, it is filled again (same).
 - **Saved as files of the keeper**, as a brush's pixels are (`saveDrawn`, content-addressed): the
-  filled patch at full resolution and its area. The edit refers to them; nothing is filled again
-  when the photo opens, and the phone and the Mac render the same patch.
+  fill at the model's size (512 px, half-float EXR), its feathered hole (8-bit, at most 1024 px)
+  and the area marked. The edit refers to them; nothing is filled again when the photo opens, and
+  the phone and the Mac render the same patch. (Built in step 3: at full resolution, the stump's
+  patch was a 30 MB file and its fill took 870 MB more; the fill has no more detail than 512 px.)
 
 ## Measured (from the spike, iPhone 16 unless said)
 
@@ -128,8 +130,7 @@ fountain's tiled floor and the fire alarm on a plain wall. Texture is measured a
 - How the ring gain does at the preview's size (the editor's 1500 px decode) against full size.
 - That the analysis maps (dehaze, local Highlights and Shadows) are measured from the picture
   without the patch: whether it shows.
-- Memory for the full-resolution crop and composite.
-- Where the 99 MB model lives (in the app, or fetched when Remove is first used).
+- The fill's time and memory on the phone.
 
 ## Steps
 
@@ -149,5 +150,38 @@ Mac first, then the phone; each tried by the owner before the next.
    whether shown; a new `Part`), the patch composited after decoding, the files saved and loaded
    with the keeper, the fill itself (LaMa, the spike's crop and composite) with tests on a made-up
    picture.
+   Built (Dec 9; version 22, as main had taken 21 for Upright):
+   - `Removal` (`Editor/Removal.swift`): kind (object, brushed), the area (`MaskFile`, reference
+     size), the patch (`RemovalPatch`: the EXR's hash, the hole's file, the crop's place and side
+     in full-resolution decode pixels, the decode's size, the ring's light, the noise reduction),
+     shown. `EditSettings.removals`, `Part.removals`; edits with removals save as 22. Hidden or
+     unfilled ones change nothing.
+   - **In the decode:** `EditRenderer.decode` puts the shown, filled removals in
+     (`RemovalPatches.apply`), so the analysis, the editors' previews, the zoomed view and exports
+     all have them. The masks' reference decode uses its own settings, without them (decided).
+     `sameDecode` and `MeasurementKey` include the removals' patches, so a decode or an analysis
+     made without a patch isn't reused with it.
+   - **The gain** (ring now over then) is measured once per decode's settings on a decode at the
+     analysis size (1500 px), the removals before it put in, and kept (8 settings); renders apply
+     it as numbers. Measured inside each render's graph instead, Core Image wrote the stump's crop
+     black in a full-resolution JPEG while the averages over it read right.
+   - **The fill** (`RemovalFill`): the RAW decoded only at the scale that gives the crop 512 px
+     (1.25× over, then scaled), the hole made at up to 1024 px, the model's input and output as in
+     step 1. The whole fill takes the model gate's heavy turn ("LaMa512 fill", metered in
+     render.log), the model's call inside it ("LaMa512", `GatedModel`, not kept, CPU and GPU);
+     a heavy call inside a heavy turn no longer waits for it (`ModelGate.run`).
+   - **The model** is in the kit's resources (`LaMa512.mlpackage`, 99 MB, Git LFS, as SceneLight
+     84 MB and SubjectMatte 80 MB are), with `LAMA_LICENSE.txt` (Apache-2.0).
+   - **The library:** `saveRemoval` (EXR and hole, ahead of the variant); `loadDrawn` loads the
+     removals' EXRs into `RemovalPatches` as it loads brushes; `hasDrawn` waits for them.
+   - Measured on this Mac (M2 Max), the spike's masks (`RemovalTests.testFillsOnPhotos`): about
+     1.0 s a fill; added to the footprint, the whole fill 199–433 MB (stump 433), the model's call
+     166–285 MB; EXR 0.7–1.0 MB.
+   - `RemovalTests` (10): saving and reading, what changes the decode, the noise check, the heavy
+     turn nesting, the fixture's bright square filled to match round it (0.94 / 0.49 / 1.15 against
+     0.90 / 0.39 / 1.14), gain 1 at the fill's settings, the patch following a white balance and
+     exposure change (within 3 % of the ring's change), a fill not loaded left out. The kit's
+     other tests pass but `testPartsCoverEveryToolValue`, failing on main as well (`focal35` in
+     no part). Both apps build.
 4. **Mac:** the Remove tool, its draw bar and its list.
 5. **Phone:** the same, the fill timed in render.log.

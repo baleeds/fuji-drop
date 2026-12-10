@@ -18,12 +18,15 @@ public struct MeasurementKey: Codable, Equatable, Sendable {
     public var system: String
     /// The bundled models' fingerprints (`BundledModel.fingerprint`).
     public var models: [String]
-    /// Total exposure (base + Exposure), white balance and noise reduction: what the decode
-    /// depends on.
+    /// Total exposure (base + Exposure), white balance, noise reduction and removals: what the
+    /// decode depends on.
     public var exposure: Double
     public var temperature: Double?
     public var tint: Double?
     public var noise: EditSettings.Noise?
+    /// The fills of the removals the decode had (`EditSettings.renderedRemovals`); nil for none,
+    /// so keys saved before removals still match.
+    public var removals: [String]?
 
     /// The key for measurements of a decode with `settings`, now.
     public init(decodedWith settings: EditSettings) {
@@ -34,6 +37,8 @@ public struct MeasurementKey: Codable, Equatable, Sendable {
         temperature = settings.temperature
         tint = settings.tint
         noise = settings.noise
+        let removed = settings.renderedRemovals.compactMap(\.patch?.hash)
+        removals = removed.isEmpty ? nil : removed
     }
 
     /// Whether a measurement saved under this key does for `settings` now.

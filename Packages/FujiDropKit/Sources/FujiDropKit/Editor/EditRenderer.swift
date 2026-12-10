@@ -153,11 +153,12 @@ extension EditRenderer.Source {
 extension EditRenderer {
     // MARK: Pipeline
 
-    /// Step 1: the RAW decode at `scale` (1 = full resolution), linear (`decodeLinear`).
-    /// Everything that measures a decode (the editor's preview, `EditAnalysis`) goes through
-    /// here, so it measures what the render uses.
+    /// Step 1: the RAW decode at `scale` (1 = full resolution), linear (`decodeLinear`), with the
+    /// edit's removals put in (`RemovalPatches.apply`). Everything that measures a decode (the
+    /// editor's preview, `EditAnalysis`) goes through here, so it measures what the render uses.
     public static func decode(_ source: Source, settings: EditSettings, scale: Double = 1) throws -> CIImage {
-        try decodeLinear(source, settings: settings, scale: scale)
+        let decoded = try decodeLinear(source, settings: settings, scale: scale)
+        return settings.renderedRemovals.isEmpty ? decoded : RemovalPatches.apply(decoded, source: source, settings: settings)
     }
 
     /// `CIRAWFilter` for `source` with the edit's exposure, white balance and noise reduction,

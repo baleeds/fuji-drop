@@ -1,0 +1,226 @@
+import CoreImage
+import CoreML
+import XCTest
+@testable import FujiDropKit
+
+/// Removals (docs/REMOVE-PLAN.md, step 3): stored in the edit, filled with LaMa through the
+/// model gate, put into the decode and matched to the light round them.
+final class RemovalTests: XCTestCase {
+    /// The zoomed-render fixture at 2400×1600: a bright square (8× round it) at x 1520–1760,
+    /// y 480–680 (top-left origin) on stripes.
+    private static func source() throws -> EditRenderer.Source {
+        try ZoomedRenderTests.fixture(width: 2400, height: 1600)
+    }
+
+    /// The bright square marked at the reference size (1500×1000), a little wider than it.
+    private static func area() -> MaskPlane {
+        let (w, h) = (1500, 1000)
+        var data = Data(count: w * h)
+        data.withUnsafeMutableBytes { b in
+            for y in 295..<430 { for x in 945..<1105 { b[y * w + x] = 255 } }
+        }
+        return MaskPlane(x: 0, y: 0, width: w, height: h, depth: .uint8, data: data)
+    }
+
+    /// The bright square's box in a full-resolution decode (Core Image's bottom-left origin).
+    private static let square = CGRect(x: 1540, y: 1600 - 660, width: 200, height: 160)
+
+    private func mean(_ image: CIImage, _ rect: CGRect) -> [Double] {
+        let p = image.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: rect)])
+        return EditRenderer.rgbaFloats(p, bounds: p.extent, colorSpace: EditRenderer.linearSRGB).prefix(3).map(Double.init)
+    }
+
+    /// A file named `hash` that isn't here.
+    private static func file(_ hash: String = "a", side: Int = 10) -> MaskFile {
+        MaskFile(hash: hash, x: 0, y: 0, width: side, height: side, left: 0, top: 0, boxWidth: 1, boxHeight: 1)
+    }
+
+    /// A patch whose EXR is `hash` (not here), over a 2400 px wide decode.
+    private static func patch(_ hash: String = "b", hole: MaskFile = file(), x: Int = 0, y: Int = 0,
+                              ring: [Double] = [1, 1, 1], noise: EditSettings.Noise? = nil) -> RemovalPatch {
+        RemovalPatch(hash: hash, hole: hole, x: x, y: y, side: 512, width: 2400, ring: ring, noise: noise)
+    }
+
+    private func filled(_ source: EditRenderer.Source) throws -> (EditSettings, RemovalFill.Made) {
+        var s = EditSettings.unedited(source)
+        let area = Self.area()
+        guard let (file, png) = MaskFile.make(area) else { throw XCTSkip("no area file") }
+        DrawnMasks.shared.add(file, png: png, plane: area)
+        let made: RemovalFill.Made
+        do { made = try RemovalFill.fill(source, settings: s, area: area) } catch is GatedModel.LoadFailed {
+            let why = Result { try MLModel(contentsOf: BundledModel.compiled("LaMa512")) }
+            throw XCTSkip("LaMa512 didn't load: \(why)")
+        }
+        s.removals = [Removal(kind: .brushed, area: file, patch: made.patch)]
+        return (s, made)
+    }
+
+    func testAnEditWithRemovalsSavesAsVersion22AndReadsBack() throws {
+        var s = EditSettings()
+        XCTAssertLessThan(s.forStorage.version, EditSettings.removalsVersion)
+        let file = Self.file()
+        let patch = Self.patch(x: 1, y: 2, ring: [0.1, 0.2, 0.3], noise: EditSettings.Noise(luminance: 0.1, color: 0.5, sharpness: 0.9))
+        s.removals = [Removal(kind: .object, area: file, patch: patch, shown: false)]
+        XCTAssertEqual(s.forStorage.version, EditSettings.removalsVersion)
+        let back = try XCTUnwrap(EditSettings.decode(try s.encoded()))
+        XCTAssertEqual(back.removals, s.removals)
+        XCTAssertTrue(back.differs(in: .removals, from: EditSettings()))
+        XCTAssertFalse(back.differs(in: .light, from: { var o = back; o.removals = []; return o }()))
+    }
+
+    func testOnlyShownFilledRemovalsChangeTheDecode() throws {
+        let file = Self.file()
+        let patch = Self.patch(x: 1, y: 2)
+        let plain = EditSettings()
+        var s = plain
+        s.removals = [Removal(kind: .object, area: file)]
+        XCTAssertTrue(s.sameDecode(as: plain), "not filled yet")
+        XCTAssertEqual(MeasurementKey(decodedWith: s), MeasurementKey(decodedWith: plain))
+        s.removals[0].patch = patch
+        XCTAssertFalse(s.sameDecode(as: plain))
+        XCTAssertFalse(MeasurementKey(decodedWith: plain).matches(s))
+        s.removals[0].shown = false
+        XCTAssertTrue(s.sameDecode(as: plain), "hidden")
+        XCTAssertEqual(s.activeDrawnFiles, [])
+        XCTAssertEqual(s.drawnFiles, [file, file])
+    }
+
+    func testANoiseChangeAsksForTheFillAgain() {
+        let file = Self.file()
+        let noise = EditSettings.Noise(luminance: 0.4, color: 0.76, sharpness: 0.69)
+        let r = Removal(kind: .brushed, area: file, patch: Self.patch(noise: noise))
+        XCTAssertFalse(r.needsFillAgain(noise: noise))
+        XCTAssertTrue(r.needsFillAgain(noise: EditSettings.Noise(luminance: 0, color: 0, sharpness: 0.9)))
+        XCTAssertFalse(Removal(kind: .brushed, area: file).needsFillAgain(noise: nil), "nothing filled yet")
+    }
+
+    /// A heavy call inside the fill's heavy turn is metered but doesn't wait for the turn again.
+    func testAHeavyTurnNests() {
+        let done = expectation(description: "nested heavy run returns")
+        DispatchQueue.global().async {
+            let v = ModelGate.run("outer test", .heavy) { ModelGate.run("inner test", .heavy) { 7 } }
+            XCTAssertEqual(v, 7)
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 5)
+    }
+
+    /// The fill takes the bright square out: in the decode it's then about as bright as round it.
+    /// It goes through the gate as one heavy call with the model's inside it.
+    func testTheFillTakesOutTheBrightSquare() throws {
+        let source = try Self.source()
+        ModelGate.resetStats()
+        let (s, made) = try filled(source)
+        XCTAssertEqual(made.patch.side, 512)
+        XCTAssertNotNil(ModelGate.stats["LaMa512 fill"])
+        XCTAssertNotNil(ModelGate.stats["LaMa512"])
+
+        let plain = try EditRenderer.decode(source, settings: EditSettings.unedited(source))
+        let removed = try EditRenderer.decode(source, settings: s)
+        // Beside it, at the same height (the fixture's tint changes with height), outside the crop's hole.
+        let round = mean(plain, Self.square.offsetBy(dx: -260, dy: 0))
+        let was = mean(plain, Self.square), now = mean(removed, Self.square)
+        for c in 0..<3 {
+            XCTAssertGreaterThan(was[c], 2 * round[c], "the square was bright")
+            XCTAssertLessThan(now[c], 1.5 * round[c], "the square's gone")
+            XCTAssertGreaterThan(now[c], 0.5 * round[c], "filled like round it, not dark")
+        }
+        // Outside the crop, nothing changed.
+        let far = CGRect(x: 100, y: 100, width: 300, height: 300)
+        XCTAssertEqual(mean(removed, far), mean(plain, far))
+        // The EXR reads back at the model's size.
+        let stored = try XCTUnwrap(RemovalPatches.shared.image(made.patch.hash))
+        XCTAssertEqual(stored.extent.size, CGSize(width: 512, height: 512))
+    }
+
+    /// At the settings it was filled at, the patch's gain is 1: the ring measured on the small
+    /// decode is the ring measured for the fill.
+    func testThePatchsGainIsOneAsFilled() throws {
+        let source = try Self.source()
+        let (s, _) = try filled(source)
+        let g = try XCTUnwrap(RemovalPatches.shared.gains(source, settings: s)[s.removals[0].id])
+        for c in 0..<3 { XCTAssertEqual(g[c], 1, accuracy: 0.02, "channel \(c)") }
+    }
+
+    /// After a white-balance change, the patch moves with the light round it: each channel's
+    /// ratio inside the square, now over before, is the ring's.
+    func testThePatchFollowsAWhiteBalanceChange() throws {
+        let source = try Self.source()
+        let (s0, _) = try filled(source)
+        var s1 = s0
+        s1.temperature = source.kelvin(miredOffset: 40)
+        s1.tint = source.asShotTint + 20
+        s1.exposure += 0.5
+        let d0 = try EditRenderer.decode(source, settings: s0), d1 = try EditRenderer.decode(source, settings: s1)
+        let ring = Self.square.insetBy(dx: -200, dy: -200)
+        let in0 = mean(d0, Self.square), in1 = mean(d1, Self.square)
+        let r0 = mean(d0, ring), r1 = mean(d1, ring)
+        for c in 0..<3 {
+            let inside = in1[c] / in0[c], round = r1[c] / r0[c]
+            XCTAssertEqual(inside, round, accuracy: 0.03 * round, "channel \(c): inside ×\(inside), round it ×\(round)")
+        }
+    }
+
+    /// On photos under FUJIDROP_RAF_DIR (FUJIDROP_ONLY, else the spike's three): each mask of
+    /// tools/migan/masks.json (polygons on the 1500 px reference picture) filled, timed and metered
+    /// through the gate. Writes the crop before and after to build/remove-kit/ to look at.
+    func testFillsOnPhotos() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../..").standardized
+        let masks = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("tools/migan/masks.json"))) as? [String: Any])
+        let env = ProcessInfo.processInfo.environment
+        let names = env["FUJIDROP_ONLY"]?.split(separator: ",").map(String.init) ?? ["DSCF4887", "DSCF3213", "DSCF4489", "DSCF2440", "DSCF2440-alarm"]
+        let rafs = try AutoReference.rafsUnderFolder()
+        let out = root.appendingPathComponent("build/remove-kit")
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        for name in names {
+            guard let spec = masks[name] as? [String: Any], let polygons = spec["polygons"] as? [[[Double]]],
+                  let url = rafs.first(where: { $0.deletingPathExtension().lastPathComponent == String(name.prefix(8)) }) else { continue }
+            let source = try EditRenderer.Source(url: url)
+            let picture = try PhotoReading(reference: source).picture
+            let (w, h) = (picture.width, picture.height)
+            let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(),
+                                bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+            ctx.setFillColor(gray: 1, alpha: 1)
+            for poly in polygons {
+                ctx.beginPath()
+                for (i, pt) in poly.enumerated() {
+                    let p = CGPoint(x: pt[0], y: Double(h) - pt[1])  // the context's origin is bottom-left
+                    if i == 0 { ctx.move(to: p) } else { ctx.addLine(to: p) }
+                }
+                ctx.closePath()
+                ctx.fillPath()
+            }
+            let area = MaskPlane(x: 0, y: 0, width: w, height: h, depth: .uint8,
+                                 data: Data(bytes: ctx.data!, count: w * h))
+            var s = EditSettings.unedited(source)
+            ModelGate.resetStats()
+            let t0 = Date()
+            let made = try RemovalFill.fill(source, settings: s, area: area)
+            let took = Date().timeIntervalSince(t0)
+            print(String(format: "\(name): crop %d px, fill %.2f s; ", made.patch.side, took)
+                  + "gate: fill \(ModelGate.stats["LaMa512 fill"].map(String.init(describing:)) ?? "-"); "
+                  + "model \(ModelGate.stats["LaMa512"].map(String.init(describing:)) ?? "-"); EXR \(made.exr.count / 1024) KB")
+            let plain = try EditRenderer.render(source, settings: s)
+            guard let file = MaskFile.make(area)?.0 else { continue }
+            s.removals = [Removal(kind: .brushed, area: file, patch: made.patch)]
+            let removed = try EditRenderer.render(source, settings: s)
+            let crop = made.patch.rect(in: plain.extent)
+            for c in 0..<3 { XCTAssertTrue(mean(removed, crop)[c].isFinite, "\(name): the render in the crop") }
+            for (image, tag) in [(plain, "before"), (removed, "after")] {
+                try EditRenderer.context.writeJPEGRepresentation(of: image.cropped(to: crop), to: out.appendingPathComponent("\(name)-\(tag).jpg"),
+                                                                 colorSpace: SRGB.space)
+            }
+        }
+    }
+
+    /// A removal whose fill isn't here (not loaded yet) is left out of the decode.
+    func testAFillNotHereIsLeftOut() throws {
+        let source = try Self.source()
+        let file = Self.file("nothing-here", side: 512)
+        var s = EditSettings.unedited(source)
+        s.removals = [Removal(kind: .object, area: file, patch: Self.patch("nothing-here", hole: file))]
+        let plain = try EditRenderer.decode(source, settings: EditSettings.unedited(source))
+        let r = CGRect(x: 0, y: 1600 - 512, width: 512, height: 512)
+        XCTAssertEqual(mean(try EditRenderer.decode(source, settings: s), r), mean(plain, r))
+    }
+}

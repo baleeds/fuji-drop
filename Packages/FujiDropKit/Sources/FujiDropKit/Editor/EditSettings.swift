@@ -78,8 +78,13 @@ import Foundation
 /// - 21: Vertical and Horizontal (`vertical`, `horizontal`, `focal35`; `Upright`): the picture
 ///   as the camera would have taken it turned level and square on. Only edits that use them are
 ///   saved as 21, so older apps, which would drop them, leave those alone.
+/// - 22: removals (`removals`, `Removal`; docs/REMOVE-PLAN.md): things taken out of the photo,
+///   filled in the decoded light. Only edits with removals are saved as 22, so older apps, which
+///   would drop them, leave those alone.
 public struct EditSettings: Codable, Equatable, Sendable {
-    public static let currentVersion = 21
+    public static let currentVersion = 22
+    /// The first version with removals; edits without them save as an earlier one.
+    static let removalsVersion = 22
     /// The first version with masks of several selections; edits without them save as an earlier one.
     static let maskSelectionsVersion = 20
     /// The first version with Vertical and Horizontal; edits without them save as an earlier one.
@@ -366,10 +371,20 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var usesMeasuredMasks: Bool { activeLayers.contains(where: \.isMeasured) }
     /// The brushes' and smart selections' files of every mask (Show Mask shows one without
     /// adjustments): what renders need besides the photo's masks (`DrawnMasks`).
-    public var drawnFiles: [MaskFile] { layers.flatMap(\.drawnFiles) }
-    /// Those of the masks that change the picture: what a render, a preview or an export can't
-    /// do without (one kept only for Show Mask doesn't hold them up).
-    public var activeDrawnFiles: [MaskFile] { activeLayers.flatMap(\.drawnFiles) }
+    /// With the removals' areas and holes (`Removal`).
+    public var drawnFiles: [MaskFile] {
+        layers.flatMap(\.drawnFiles) + removals.flatMap { [$0.area] + ($0.patch.map { [$0.hole] } ?? []) }
+    }
+    /// Those of the masks that change the picture, and the holes of the removals that do: what a
+    /// render, a preview or an export can't do without (one kept only for Show Mask doesn't hold
+    /// them up).
+    public var activeDrawnFiles: [MaskFile] { activeLayers.flatMap(\.drawnFiles) + renderedRemovals.compactMap(\.patch?.hole) }
+    /// The hashes of the files of `drawnFiles` and of the removals' fills that aren't here
+    /// (`DrawnMasks`, `RemovalPatches`): what the library's `loadDrawn` puts in.
+    public var drawnFilesMissing: [String] {
+        drawnFiles.filter { !DrawnMasks.shared.has($0) }.map(\.hash)
+            + removals.compactMap(\.patch?.hash).filter { !RemovalPatches.shared.has($0) }
+    }
     public var usesScene: Bool { activeSelections.contains { $0.kind.sceneGroup != nil } }
     public var usesSubject: Bool { activeSelections.contains { $0.kind == .subject } }
     public var usesPeople: Bool { activeSelections.contains { $0.kind.isPeople } }
@@ -500,6 +515,12 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// noise reduction or sharpening).
     public var noise: Noise?
 
+    /// Things taken out of the photo (docs/REMOVE-PLAN.md), in the order they were made: each
+    /// fill is made on the decode with the ones before it in.
+    public var removals: [Removal] = []
+    /// The removals that change the picture.
+    public var renderedRemovals: [Removal] { removals.filter(\.renders) }
+
     public init() {}
 
     /// A new edit of `source`: the default stock and Intensity (`StockLibrary.defaultID`, Classic
@@ -546,7 +567,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// anything. Not the base exposure, nor the stored Local shares and Clarity flag older
     /// edits carry (they follow their sliders, and at zero do nothing).
     public enum Part: CaseIterable, Sendable {
-        case stock, light, color, masks, detail, geometry
+        case stock, light, color, masks, detail, geometry, removals
     }
 
     /// Sets one part's values to `other`'s (with `other` a start, that part's reset).
@@ -566,6 +587,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
             (faceSkin, faceEyes, faceTeeth, faceLips, faceHair) = (o.faceSkin, o.faceEyes, o.faceTeeth, o.faceLips, o.faceHair)
         case .detail:
             (texture, clarity, sharpening, noise) = (o.texture, o.clarity, o.sharpening, o.noise)
+        case .removals:
+            removals = o.removals
         case .geometry:
             (crop, straighten, rotation, mirrored) = (o.crop, o.straighten, o.rotation, o.mirrored)
             (vertical, horizontal) = (o.vertical, o.horizontal)
@@ -594,6 +617,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         baseExposure + exposure == other.baseExposure + other.exposure
             && temperature == other.temperature && tint == other.tint
             && noise == other.noise
+            && renderedRemovals.map(\.patch) == other.renderedRemovals.map(\.patch)
     }
 
     // MARK: Coding
@@ -604,7 +628,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         case saturation, vibrance, look, lookAmount, grain, grainSize, halation, vignette, straighten, crop, dehaze
         case vertical, horizontal, focal35
         case rotation, mirrored
-        case layers
+        case layers, removals
         case noise, faceSkin, faceEyes, faceTeeth, faceLips, faceHair, texture, clarity, sharpening
         case stock, stockAmount
         case mixer, grading
@@ -670,6 +694,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
             migrated = true
         }
         noise = try c.decodeIfPresent(Noise.self, forKey: .noise)
+        removals = try c.decodeIfPresent([Removal].self, forKey: .removals) ?? []
         faceSkin = try c.decodeIfPresent(Double.self, forKey: .faceSkin) ?? 0
         faceEyes = try c.decodeIfPresent(Double.self, forKey: .faceEyes) ?? 0
         faceTeeth = try c.decodeIfPresent(Double.self, forKey: .faceTeeth) ?? 0
@@ -726,7 +751,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
     var forStorage: EditSettings {
         var s = self
         // The newest feature it uses, else the oldest version this format is still read as.
-        let uses = [(Self.uprightVersion, usesUpright), (Self.maskSelectionsVersion, layers.contains { $0.isCombined || $0.isDrawn }),
+        let uses = [(Self.removalsVersion, !removals.isEmpty), (Self.uprightVersion, usesUpright), (Self.maskSelectionsVersion, layers.contains { $0.isCombined || $0.isDrawn }),
                     (Self.backgroundHighlightsVersion, activeLayers.contains { $0.region == .background && $0.adjustments.usesHighlights }),
                     (Self.maskStepsVersion, activeSelections.contains { !$0.steps.isIdentity }), (Self.layersVersion, !layers.isEmpty), (Self.maskHighlightsVersion, usesVersion16Masks), (Self.colorToolsVersion, usesColorTools),
                     (Self.orientationVersion, rotation != 0 || mirrored)]
