@@ -21,6 +21,12 @@ struct CullView: View {
     /// The row of key hints under the buttons (the keyboard button), remembered.
     @AppStorage("cullShowsKeys") private var showsKeys = false
     @FocusState private var focused: Bool
+    /// The frame last on screen in each day, by the day's id: leaving culling (the Library,
+    /// another day) and coming back picks up there rather than at the first moment. Kept while
+    /// Keepers is open; the view itself goes each time.
+    @MainActor private static var lastShown: [String: String] = [:]
+    /// The frame `resume` just put back: the moment's best frame, once scored, doesn't replace it.
+    @State private var resumed: String?
 
     struct Compare: Equatable {
         var left: String
@@ -43,15 +49,18 @@ struct CullView: View {
         .focusable()
         .focusEffectDisabled()
         .focused($focused)
-        .onAppear { focused = true; showMoment(0) }
-        // A day picked in the sidebar: its first moment, with the keys back here.
-        .onChange(of: model.selectedDayID) { showMoment(0); focused = true }
-        // Moments regroup as previews arrive: keep the frame on screen if it's still there.
+        .onAppear { focused = true; resume(else: 0) }
+        // A day picked in the sidebar: where it was left (or its first moment), with the keys
+        // back here.
+        .onChange(of: model.selectedDayID) { resume(else: 0); focused = true }
+        // Moments regroup as previews arrive: keep the frame on screen if it's still there,
+        // else the one this day was left on, once its moment is known.
         .onChange(of: moments) {
-            if let shown, let i = moments.firstIndex(where: { $0.contains(shown) }) { momentIndex = i } else { showMoment(momentIndex) }
+            if let shown, let i = moments.firstIndex(where: { $0.contains(shown) }) { momentIndex = i } else { resume(else: momentIndex) }
         }
+        .onChange(of: shown) { if let shown, let day = model.selectedDayID { Self.lastShown[day] = shown } }
         // A moment's best frame is known once it's scored: open on it, unless one was picked.
-        .onChange(of: ranking?.suggested) { if let best = ranking?.suggested, !moment.contains(where: model.isSelected) { shown = best } }
+        .onChange(of: ranking?.suggested) { if let best = ranking?.suggested, shown != resumed, !moment.contains(where: model.isSelected) { shown = best } }
         .onKeyPress(phases: .down) { press in
             comparing.map { handleCompare(press, $0) } ?? handleFrame(press)
         }
@@ -236,9 +245,20 @@ struct CullView: View {
         return model.merging[model.mergeKey(group)]
     }
 
+    /// Shows the day's frame last on screen, in its moment, if the day has one and it's among
+    /// the moments yet; otherwise moment `fallback`.
+    private func resume(else fallback: Int) {
+        guard let day = model.selectedDayID, let last = Self.lastShown[day],
+              let i = moments.firstIndex(where: { $0.contains(last) }) else { showMoment(fallback); return }
+        showMoment(i)
+        shown = last
+        resumed = last
+    }
+
     /// Opens moment `i` on its frame to show: one already kept, else the best, else the
     /// middle one. The model scores it first, and copies it and the next three first.
     private func showMoment(_ i: Int) {
+        resumed = nil
         guard !moments.isEmpty else { momentIndex = 0; shown = nil; return }
         momentIndex = min(max(i, 0), moments.count - 1)
         let ids = moment
