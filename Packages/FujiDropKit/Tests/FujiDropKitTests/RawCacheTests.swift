@@ -13,9 +13,9 @@ final class RawCacheTests: XCTestCase {
         cache.clear()
     }
 
-    private func download(_ name: String) throws -> URL {
+    private func download(_ name: String, ext: String = "RAF") throws -> URL {
         try FileManager.default.createDirectory(at: cache.incoming, withIntermediateDirectories: true)
-        let u = cache.incoming.appendingPathComponent("\(name).RAF")
+        let u = cache.incoming.appendingPathComponent("\(name).\(ext)")
         try Data(name.utf8).write(to: u)
         return u
     }
@@ -26,6 +26,14 @@ final class RawCacheTests: XCTestCase {
         XCTAssertEqual(u.deletingLastPathComponent().lastPathComponent, "DSCF0001-42")
         XCTAssertEqual(cache.cachedURL(name: "DSCF0001", size: 42), u)
         XCTAssertNil(cache.cachedURL(name: "DSCF0001", size: 43), "a different file reusing the number")
+    }
+
+    /// Core Image picks the decoder from the extension, so a NEF stays a NEF.
+    func testAdoptKeepsTheRAWsExtension() throws {
+        let u = try cache.adopt(try download("DSC_0089", ext: "NEF"), name: "DSC_0089", size: 7)
+        XCTAssertEqual(u.lastPathComponent, "DSC_0089.NEF")
+        XCTAssertEqual(cache.cachedURL(name: "DSC_0089", size: 7), u)
+        XCTAssertTrue(cache.contains(name: "DSC_0089", size: 7))
     }
 
     /// Clearing renames the folder away at once: a download right after gets a fresh folder,

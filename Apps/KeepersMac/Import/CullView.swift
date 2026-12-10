@@ -126,7 +126,7 @@ struct CullView: View {
             }
             .disabled(moment.count < 2)
             .help("Two frames side by side, zoomed together (C). Or right-click a frame below.")
-            if let group, !model.isMerged(group) {
+            if let group, model.canMerge(group), !model.isMerged(group) {
                 Button("Merge…", systemImage: "square.stack.3d.down.right") { confirmMerge = group }
                     .help("Merge the bracket or burst into one frame (M)")
             }
@@ -306,7 +306,7 @@ struct CullView: View {
                 if let right = model.challenger(for: shown, in: moment, ranking: model.ranking(of: moment)) {
                     comparing = Compare(left: shown, right: right)
                 }
-            case "m": if let group, !model.isMerged(group) { confirmMerge = group }
+            case "m": if let group, model.canMerge(group), !model.isMerged(group) { confirmMerge = group }
             case let c where c.count == 1 && ("1"..."9").contains(c):
                 let n = Int(c)! - 1
                 if moment.indices.contains(n) { self.shown = moment[n] }

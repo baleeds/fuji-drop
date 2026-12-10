@@ -170,7 +170,8 @@ final class SpikeModel: ObservableObject {
                 camera.record("""
                 RAF preview \(raf.name ?? basename): model \(preview.header.cameraModel), \
                 offset \(preview.header.jpegOffset), \(preview.jpeg.count / 1024) KB of \(Int(raf.fileSize) / 1_048_576) MB RAF, \
-                \(Int(size.width))×\(Int(size.height)), \(ms) ms
+                \(Int(size.width))×\(Int(size.height)), \(ms) ms \
+                (header \(Int(preview.headerSeconds * 1000)) ms, JPEG \(Int(preview.jpegSeconds * 1000)) ms)
                 """)
             } catch {
                 rafPreviews.append(Thumb(basename: basename, source: raf.name ?? basename, image: nil,

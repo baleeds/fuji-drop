@@ -758,7 +758,7 @@ public enum LibraryKeeping {
     public static func keep(_ frame: KeptFrame, into library: KeepersLibrary) async throws -> String {
         let kind: Original.Kind
         switch frame.format {
-        case .raf: kind = .raf
+        case .raf: kind = .cameraRAW(frame.raw)
         case .dng: kind = .dng
         case .merged: kind = .merged
         }

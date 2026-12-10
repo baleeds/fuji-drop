@@ -104,12 +104,12 @@ final class LocalFilesTests: XCTestCase {
     func testEmbeddedPreviewReadsExactSlice() throws {
         let jpeg = Data([0xFF, 0xD8, 9, 8, 7, 0xFF, 0xD9])
         try write("A.RAF", raf(jpeg: jpeg))
-        XCTAssertEqual(try LocalFiles.embeddedPreview(ofRAF: root.appendingPathComponent("A.RAF")), jpeg)
+        XCTAssertEqual(try LocalFiles.embeddedPreview(of: root.appendingPathComponent("A.RAF")), jpeg)
     }
 
     func testEmbeddedPreviewRejectsNonRAF() throws {
         try write("B.RAF", Data(repeating: 0, count: 0x200))
-        XCTAssertThrowsError(try LocalFiles.embeddedPreview(ofRAF: root.appendingPathComponent("B.RAF")))
+        XCTAssertThrowsError(try LocalFiles.embeddedPreview(of: root.appendingPathComponent("B.RAF")))
     }
 
     func testParsesExifDateInLocalTime() {

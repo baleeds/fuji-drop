@@ -43,10 +43,20 @@ public struct FujiCamera: Equatable, Sendable {
     }
 
     /// Fujifilm's Bayer-sensor bodies; every other X body (from the X-Pro1 on) is X-Trans.
+    /// Other makers' bodies (a Nikon D7200, named "NIKON D7200" or just "D7200") are Bayer.
     static func sensor(of model: String) -> Sensor {
         guard !model.isEmpty else { return .unknown }
+        if otherMakers.contains(model) || isNikonModel(model) { return .bayer }
         if model.hasPrefix("GFX") || model.hasPrefix("X-A") || bayerModels.contains(model) { return .bayer }
         return model.hasPrefix("X") ? .xTrans : .unknown
+    }
+
+    /// What `modelName` leaves of another maker's name ("NIKON D7200" → "NIKON").
+    static let otherMakers: Set<String> = ["NIKON", "CANON", "SONY", "OLYMPUS", "OM", "PANASONIC", "LEICA", "PENTAX", "RICOH"]
+
+    /// A Nikon body as iOS may name it without the maker: "D7200", "D850", "Z6_3".
+    static func isNikonModel(_ model: String) -> Bool {
+        model.range(of: #"^(D\d{1,4}[A-Z]?|Z\d*[A-Z_0-9]*|DF)$"#, options: .regularExpression) != nil
     }
 
     static let bayerModels: Set<String> = ["X-T100", "X-T200", "X100", "X-S1", "X10", "XF1", "XF10"]

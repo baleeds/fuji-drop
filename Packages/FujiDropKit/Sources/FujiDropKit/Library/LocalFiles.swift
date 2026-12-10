@@ -29,13 +29,15 @@ public enum LocalFiles {
             self.isDownloaded = isDownloaded
         }
 
-        public var isRAF: Bool { url.pathExtension.uppercased() == "RAF" }
         public var isRAW: Bool { LocalFiles.rawExtensions.contains(url.pathExtension.uppercased()) }
+        /// A RAW whose embedded preview the app reads itself (`RAWHeader`): a RAF or a NEF.
+        public var hasReadablePreview: Bool { ShotPairing.rawExtensions.contains(url.pathExtension.uppercased()) }
     }
 
     static let rawExtensions: Set<String> = ["RAF", "DNG", "ARW", "CR2", "CR3", "NEF", "ORF", "RW2"]
 
-    /// Extensions treated as photos. RAF is read directly; the rest go through ImageIO.
+    /// Extensions treated as photos. RAF and NEF previews are read directly; the rest go
+    /// through ImageIO.
     static let imageExtensions: Set<String> = rawExtensions.union(
         ["JPG", "JPEG", "HEIC", "HEIF", "PNG", "TIF", "TIFF"])
 
@@ -43,7 +45,7 @@ public enum LocalFiles {
         imageExtensions.contains(url.pathExtension.uppercased())
     }
 
-    /// The file to import for one shot: a RAW (RAF first, then other RAW formats), else the
+    /// The file to import for one shot: a RAW (RAF or NEF first, then other RAW formats), else the
     /// JPEG, else whatever image is there.
     public static func preferred(_ pair: ShotPair<File>) -> File? {
         pair.raw ?? pair.others.first(where: \.isRAW) ?? pair.jpeg ?? pair.others.first
@@ -236,14 +238,14 @@ public enum LocalFiles {
     // MARK: Previews
 
     public enum LocalFileError: LocalizedError {
-        case notRAF(URL)
+        case noPreview(URL)
         case shortRead(URL)
         case undecodable(URL)
         case unreadable(URL)
 
         public var errorDescription: String? {
             switch self {
-            case .notRAF(let u): return "\(u.lastPathComponent) is not a Fujifilm RAF"
+            case .noPreview(let u): return "Found no preview in \(u.lastPathComponent)"
             case .shortRead(let u): return "\(u.lastPathComponent) ended early"
             case .undecodable(let u): return "Could not read an image from \(u.lastPathComponent)"
             case .unreadable(let u): return "Could not open \(u.lastPathComponent)"
@@ -251,27 +253,33 @@ public enum LocalFiles {
         }
     }
 
-    /// A JPEG preview for the file: the RAF's embedded preview (two small reads, like the
-    /// camera path), or for other formats a ~1920 px JPEG rendered with ImageIO. iCloud files
-    /// are downloaded first.
+    /// A JPEG preview for the file: the RAW's embedded preview for a RAF or NEF (a few small
+    /// reads, like the camera path), or for other formats a ~1920 px JPEG rendered with
+    /// ImageIO. iCloud files are downloaded first.
     public static func previewJPEG(of file: File, maxPixelSize: Int = 1920) throws -> Data {
         try reading(file) { url in
-            if file.isRAF { return try embeddedPreview(ofRAF: url) }
+            if file.hasReadablePreview { return try embeddedPreview(of: url) }
             guard let image = ImageLoading.thumbnail(at: url, maxPixelSize: maxPixelSize),
                   let data = jpegData(image) else { throw LocalFileError.undecodable(url) }
             return data
         }
     }
 
-    public static func embeddedPreview(ofRAF url: URL) throws -> Data {
+    /// The JPEG embedded in a RAF or NEF, as the camera path stores it (`RAWHeader.preview`).
+    public static func embeddedPreview(of url: URL) throws -> Data {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
-        let head = try handle.read(upToCount: RAFHeader.readLength) ?? Data()
-        guard let header = RAFHeader(head) else { throw LocalFileError.notRAF(url) }
-        try handle.seek(toOffset: UInt64(header.jpegOffset))
-        let jpeg = try handle.read(upToCount: header.jpegLength) ?? Data()
+        func read(_ offset: Int, _ length: Int) throws -> Data {
+            try handle.seek(toOffset: UInt64(offset))
+            return try handle.read(upToCount: length) ?? Data()
+        }
+        let header: RAWHeader
+        do { header = try RAWHeader.read(head: try read(0, RAWHeader.readLength), read) } catch {
+            throw LocalFileError.noPreview(url)
+        }
+        let jpeg = try read(header.jpegOffset, header.jpegLength)
         guard jpeg.count == header.jpegLength else { throw LocalFileError.shortRead(url) }
-        return jpeg
+        return header.preview(from: jpeg)
     }
 
     static func jpegData(_ image: CGImage, quality: Double = 0.85) -> Data? {

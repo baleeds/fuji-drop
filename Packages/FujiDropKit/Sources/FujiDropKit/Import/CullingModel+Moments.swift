@@ -78,6 +78,13 @@ extension CullingModel {
 
     public func isMerged(_ ids: [String]) -> Bool { knownMerges.contains(mergeKey(ids)) }
 
+    /// Whether Merge is offered for a group: an X-Trans camera's RAFs (the merge is LibRaw with
+    /// X-Trans demosaicing; `XTransDecoder` refuses anything else). Not for a Nikon's NEFs.
+    public func canMerge(_ ids: [String]) -> Bool {
+        fujiCamera.supportsXTransProcessing && !ids.isEmpty
+            && ids.allSatisfy { shots[$0].map { $0.mergedFrom != nil || $0.source.isRAF } ?? false }
+    }
+
     /// The reference frame of a bracket or group: the middle exposure of its bracket (the one
     /// around the group's middle frame, for a burst of brackets), else the middle frame in time
     /// (a burst). The others are aligned to it, and it shows wherever something moved.

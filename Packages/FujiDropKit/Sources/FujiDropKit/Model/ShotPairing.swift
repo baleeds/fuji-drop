@@ -1,7 +1,7 @@
 import Foundation
 
-/// One exposure on the card: the in-camera JPEG and/or the RAF that share a basename
-/// (e.g. DSCF1234.JPG + DSCF1234.RAF).
+/// One exposure on the card: the in-camera JPEG and/or the RAW (RAF or NEF) that share a
+/// basename (e.g. DSCF1234.JPG + DSCF1234.RAF, DSC_0089.JPG + DSC_0089.NEF).
 public struct ShotPair<File> {
     public var basename: String
     public var jpeg: File?
@@ -18,7 +18,8 @@ extension ShotPair: Identifiable {
 
 public enum ShotPairing {
     static let jpegExtensions: Set<String> = ["JPG", "JPEG"]
-    static let rawExtensions: Set<String> = ["RAF"]
+    /// The RAWs the app imports: those whose previews `RAWHeader` reads.
+    static let rawExtensions: Set<String> = ["RAF", "NEF"]
 
     /// Groups files into shots by basename (case-insensitive), sorted by basename.
     public static func pair<File>(_ files: [File], name: (File) -> String) -> [ShotPair<File>] {

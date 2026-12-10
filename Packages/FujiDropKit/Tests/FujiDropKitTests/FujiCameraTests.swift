@@ -26,6 +26,15 @@ final class FujiCameraTests: XCTestCase {
         }
     }
 
+    /// Nikon bodies, named with or without the maker: no DNG saves or merges.
+    func testOtherMakersAreNotXTrans() {
+        for name in ["NIKON D7200", "D7200", "D5200", "NIKON Z 6", "Z6_3", "D850", "Df", "Canon EOS R5", "SONY ILCE-7M4"] {
+            let camera = FujiCamera(name: name)
+            XCTAssertEqual(camera.sensor, .bayer, name)
+            XCTAssertFalse(camera.supportsXTransProcessing, name)
+        }
+    }
+
     func testUnknownStillOffersXTransProcessing() {
         let camera = FujiCamera(name: "")
         XCTAssertEqual(camera.sensor, .unknown)

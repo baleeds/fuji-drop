@@ -212,24 +212,25 @@ public final class CameraSession: NSObject, ObservableObject {
     }
 
     public struct EmbeddedPreview: Sendable {
-        public var header: RAFHeader
+        public var header: RAWHeader
         public var jpeg: Data
-        /// How long each of the two reads took, for diagnosing slow previews.
+        /// How long the header reads (one for a RAF, three for a NEF) and the JPEG read took,
+        /// for diagnosing slow previews.
         public var headerSeconds: TimeInterval = 0
         public var jpegSeconds: TimeInterval = 0
     }
 
-    /// Fetches the JPEG preview embedded in a RAF with two partial reads:
-    /// the header, then exactly the preview's byte range.
-    public func embeddedPreview(of raf: ICCameraFile) async throws -> EmbeddedPreview {
+    /// Fetches the JPEG preview embedded in a RAW with partial reads: the header (a RAF's in
+    /// one read; a NEF's IFDs in about three), then exactly the preview's byte range.
+    public func embeddedPreview(of raw: ICCameraFile) async throws -> EmbeddedPreview {
         let t0 = Date()
-        let head = try await readData(raf, offset: 0, length: RAFHeader.readLength)
-        guard let header = RAFHeader(head) else {
-            throw CameraError.notRAF(PTP.hex(head, limit: 16))
+        let head = try await readData(raw, offset: 0, length: RAWHeader.readLength)
+        let header = try await RAWHeader.read(head: head) { offset, length in
+            try await self.readData(raw, offset: offset, length: length)
         }
         let t1 = Date()
-        let jpeg = try await readData(raf, offset: header.jpegOffset, length: header.jpegLength)
-        return EmbeddedPreview(header: header, jpeg: jpeg, headerSeconds: t1.timeIntervalSince(t0),
+        let jpeg = try await readData(raw, offset: header.jpegOffset, length: header.jpegLength)
+        return EmbeddedPreview(header: header, jpeg: header.preview(from: jpeg), headerSeconds: t1.timeIntervalSince(t0),
                                jpegSeconds: Date().timeIntervalSince(t1))
     }
 
@@ -305,13 +306,11 @@ public final class CameraSession: NSObject, ObservableObject {
 
     public enum CameraError: LocalizedError {
         case empty(String)
-        case notRAF(String)
         case timeout(String, Double)
         public var errorDescription: String? {
             switch self {
             case .timeout(let what, let secs): return "No answer to \(what) after \(Int(secs)) s"
             case .empty(let what): return "Camera returned no \(what) and no error"
-            case .notRAF(let head): return "Not a RAF header: \(head)"
             }
         }
     }

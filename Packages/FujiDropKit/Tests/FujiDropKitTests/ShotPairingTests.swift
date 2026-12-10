@@ -12,4 +12,12 @@ final class ShotPairingTests: XCTestCase {
         XCTAssertFalse(shots[2].isComplete)
         XCTAssertEqual(shots[3].others, ["DSCF0004.MOV"])
     }
+
+    func testPairsNikonRAW() {
+        let shots = ShotPairing.pair(["DSC_0089.NEF", "DSC_0089.JPG", "DSC_0090.nef", "DSC_0091.CR2"]) { $0 }
+        XCTAssertEqual(shots[0].raw, "DSC_0089.NEF")
+        XCTAssertTrue(shots[0].isComplete)
+        XCTAssertEqual(shots[1].raw, "DSC_0090.nef")
+        XCTAssertNil(shots[2].raw, "only RAWs whose previews the app reads")
+    }
 }

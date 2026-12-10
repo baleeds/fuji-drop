@@ -245,7 +245,7 @@ final class FilmPathProbeTests: XCTestCase {
             let source = try EditRenderer.Source(url: url)
             var film = EditSettings()
             film.noise = source.tunedNoise
-            let jpeg = try XCTUnwrap(ImageLoading.embeddedJPEG(inRAF: url, maxPixelSize: 256), "\(url.lastPathComponent): no embedded JPEG")
+            let jpeg = try XCTUnwrap(ImageLoading.embeddedJPEG(inRAW: url, maxPixelSize: 256), "\(url.lastPathComponent): no embedded JPEG")
             let match = try XCTUnwrap(CIRAWFilter(imageURL: url))
             match.extendedDynamicRangeAmount = 1
             film.baseExposure = Double(RAWRenderer.matchExposure(match, to: jpeg, passes: 3)) + brighter
@@ -283,7 +283,7 @@ final class FilmPathProbeTests: XCTestCase {
         struct Frame { let name: String, dr: Double, start: Double, linear: CIImage, target: GrayImage }
         let frames = try urls.map { url -> Frame in
             let source = try EditRenderer.Source(url: url)
-            let jpeg = try XCTUnwrap(ImageLoading.embeddedJPEG(inRAF: url, maxPixelSize: 256))
+            let jpeg = try XCTUnwrap(ImageLoading.embeddedJPEG(inRAW: url, maxPixelSize: 256))
             return Frame(name: url.lastPathComponent, dr: source.dynamicRangeStops, start: source.filmBaseExposure,
                          linear: try EditRenderer.decodeLinear(source, settings: EditSettings(), scale: source.scale(forLongEdge: 256)),
                          target: try XCTUnwrap(GrayImage(jpeg, maxSide: 256)))

@@ -89,7 +89,7 @@ final class AutoSheetTests: XCTestCase {
             let scale = source.scale(forLongEdge: Self.longEdge)
 
             var images: [[String: String]] = []
-            if let camera = ImageLoading.embeddedJPEG(inRAF: url, maxPixelSize: Int(Self.longEdge)) {
+            if let camera = ImageLoading.embeddedJPEG(inRAW: url, maxPixelSize: Int(Self.longEdge)) {
                 try Self.write(camera, to: folder.appendingPathComponent("camera.jpg"))
                 images.append(["file": "\(sample)/camera.jpg", "label": "Camera JPEG"])
             }

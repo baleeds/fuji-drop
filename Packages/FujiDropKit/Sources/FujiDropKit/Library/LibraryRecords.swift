@@ -83,9 +83,17 @@ public struct Original: Codable, Hashable, Sendable {
         }
 
         public static let raf = Kind(rawValue: "raf")
+        public static let nef = Kind(rawValue: "nef")
         public static let dng = Kind(rawValue: "dng")
         public static let merged = Kind(rawValue: "merged")
         public static let jpeg = Kind(rawValue: "jpeg")
+
+        /// A camera's own RAW, by its file: "raf" for a RAF, "nef" for a NEF (and the lowercase
+        /// extension for any other).
+        public static func cameraRAW(_ url: URL) -> Kind {
+            let ext = url.pathExtension.lowercased()
+            return ext.isEmpty ? .raf : Kind(rawValue: ext)
+        }
     }
 
     public var fileName: String

@@ -1,12 +1,13 @@
 import Foundation
 
-/// Full RAF files downloaded for 100 % comparison and for saving picks. On the phone, small:
+/// Full RAW files (RAF, NEF) downloaded for 100 % comparison and for saving picks. On the phone, small:
 /// only the most recent few files are kept (about 33 MB each), and it's cleared when a session
 /// ends. On the Mac it holds the open day for a week (`Policy`).
 ///
 /// Each file lives in a folder named by its key (name plus size, like `PreviewCache`, so a
 /// reused DSCF number on another card is a different entry) under its own camera file name:
-/// `RAF/DSCF1234-33512448/DSCF1234.RAF`. So anything made from it (a rendered JPEG, the
+/// `RAF/DSCF1234-33512448/DSCF1234.RAF` (the folder keeps its old name; a NEF goes in it too).
+/// So anything made from it (a rendered JPEG, the
 /// resources saved to Photos) gets the real name without renaming.
 public struct RawCache: Sendable {
     public static let defaultKeep = 6
@@ -35,32 +36,36 @@ public struct RawCache: Sendable {
         directory.appendingPathComponent("\(name)-\(size)", isDirectory: true)
     }
 
-    /// Keeps the .RAF extension: Core Image picks the RAW decoder from it.
-    public func url(name: String, size: Int64) -> URL {
-        folder(name: name, size: size).appendingPathComponent("\(name).RAF")
+    /// The cached file, whatever its extension (.RAF, .NEF): the one file in its folder.
+    private func file(name: String, size: Int64) -> URL? {
+        let dir = folder(name: name, size: size)
+        let found = (try? FileManager.default.contentsOfDirectory(atPath: dir.path))?
+            .first { ($0 as NSString).deletingPathExtension == name && !($0 as NSString).pathExtension.isEmpty }
+        return found.map { dir.appendingPathComponent($0) }
     }
 
-    /// Whether the RAF is here, without marking it as used.
+    /// Whether the RAW is here, without marking it as used.
     public func contains(name: String, size: Int64) -> Bool {
-        FileManager.default.fileExists(atPath: url(name: name, size: size).path)
+        file(name: name, size: size) != nil
     }
 
-    /// Returns the cached RAF, marking it as recently used.
+    /// Returns the cached RAW, marking it as recently used.
     public func cachedURL(name: String, size: Int64, now: Date = Date()) -> URL? {
-        let u = url(name: name, size: size)
-        guard FileManager.default.fileExists(atPath: u.path) else { return nil }
+        guard let u = file(name: name, size: size) else { return nil }
         try? FileManager.default.setAttributes([.modificationDate: now],
                                                ofItemAtPath: folder(name: name, size: size).path)
         return u
     }
 
-    /// Moves a downloaded file into the cache under its key.
+    /// Moves a downloaded file into the cache under its key, keeping its extension: Core Image
+    /// picks the RAW decoder from it (a NEF named .RAF doesn't decode).
     @discardableResult
     public func adopt(_ downloaded: URL, name: String, size: Int64, now: Date = Date()) throws -> URL {
         let dir = folder(name: name, size: size)
         try? FileManager.default.removeItem(at: dir)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let u = url(name: name, size: size)
+        let ext = downloaded.pathExtension.isEmpty ? "RAF" : downloaded.pathExtension
+        let u = dir.appendingPathComponent(name).appendingPathExtension(ext)
         try FileManager.default.moveItem(at: downloaded, to: u)
         try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: dir.path)
         return u

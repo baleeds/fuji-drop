@@ -119,9 +119,8 @@ struct MomentViewer: View {
     @ViewBuilder
     private func actionBar(_ ids: [String], shown: String, other: String?, ranking: CullingModel.Ranking?) -> some View {
         let asset = other == nil ? model.assetID(shown) : nil
-        let mergeable = model.fujiCamera.supportsXTransProcessing
-            ? group(ids, shown: shown).flatMap { !model.isMerged($0) && model.merging[model.mergeKey($0)] == nil ? $0 : nil }
-            : nil
+        let mergeable = group(ids, shown: shown)
+            .flatMap { model.canMerge($0) && !model.isMerged($0) && model.merging[model.mergeKey($0)] == nil ? $0 : nil }
         if ids.count > 1 || mergeable != nil || asset != nil {
             PhotoActionBar {
                 if ids.count > 1 {

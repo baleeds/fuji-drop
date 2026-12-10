@@ -8,6 +8,18 @@ public enum ShotSource {
     case camera(ICCameraFile)
     case file(LocalFiles.File)
 
+    /// The RAW's file name, e.g. DSCF1234.RAF or DSC_0089.NEF.
+    public var fileName: String {
+        switch self {
+        case .camera(let file): return file.name ?? ""
+        case .file(let file): return file.url.lastPathComponent
+        }
+    }
+
+    /// A Fujifilm RAF: the only RAW the LibRaw paths (DNG saves, merges) take, as they're
+    /// tuned for X-Trans.
+    public var isRAF: Bool { (fileName as NSString).pathExtension.uppercased() == "RAF" }
+
     /// The JPEG preview embedded in the RAW. A camera read also returns how its time was spent,
     /// for the slow-preview log.
     func previewJPEG(camera: CameraSession) async throws -> (jpeg: Data, read: CameraSession.EmbeddedPreview?) {

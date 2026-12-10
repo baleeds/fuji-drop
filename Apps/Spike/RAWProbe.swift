@@ -391,7 +391,7 @@ final class RAWProbe: @unchecked Sendable {
 
     private func embeddedCGImage() throws -> CGImage {
         // Upright (EXIF orientation), to line up with CIRAWFilter's output.
-        guard let cg = ImageLoading.embeddedJPEG(inRAF: raw, maxPixelSize: 4096) else { throw ProbeError.cannotRender("embedded JPEG") }
+        guard let cg = ImageLoading.embeddedJPEG(inRAW: raw, maxPixelSize: 4096) else { throw ProbeError.cannotRender("embedded JPEG") }
         return cg
     }
 
