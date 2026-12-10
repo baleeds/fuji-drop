@@ -11,8 +11,9 @@ layer (`docs/MASKS-PLAN.md`) and the removal fill (`docs/REMOVE-PLAN.md`).
   other region keep it (a stranger in the background is a fair thing to blur).
 - **v1 ships without depth**, with the fade from the subject's base; depth comes in v2.
 - **Round discs only** to start; no blade count.
-- Not yet: whether v1.5 fills behind the subject always for strong blurs or only when the edge
-  looks thin. To decide from the prototype's contact sheet (step 1).
+- **No fill behind the subject, for now** (Dec 10, after the prototype found no difference):
+  v1.5 is dropped. Back on the table only if a real photo shows thin or smeared discs at the
+  subject's edge.
 
 ## The goal
 
@@ -92,12 +93,15 @@ layers at 0.5 don't make 1). The steps below then run once, on that map:
    only, so the background doesn't go plastic. (The film grain slider is separate, later, over
    everything, and needs no change.)
 
-### Strong blurs: fill behind the subject (v1.5)
+### Strong blurs: fill behind the subject (v1.5, dropped for now)
 
 For large radii the weighted average in step 3 has too little background near the edge and the
 discs near the subject come out thin or smeared. Fill behind the subject first with LaMa
 (the remove fill, the Subject mask widened as its area) and blur the filled picture. The fill is
 saved as a removal's is, as files of the keeper, and is never shown itself.
+
+Dropped for now (owner, Dec 10): the prototype showed no difference at Lens Blur 2 (step 1
+below). The prototype's `--lama` sheet stays, to check again if a photo needs it.
 
 ### Depth (v2)
 
@@ -131,7 +135,7 @@ the phone at step 1, against the 47–57 ms mask renders in `MASKS-PLAN.md`.
 2. **v1 in the kit:** the strength map and slice render, steps 1–6, Lens Blur on every mask layer
    (an edit version bump for the new adjustment), tests that the editor and export
    render alike (as `MaskLayerTests.testEditorAndExportRenderLayersAlike`).
-3. **v1.5:** the LaMa fill behind the subject for strong blurs.
+3. ~~**v1.5:** the LaMa fill behind the subject for strong blurs.~~ Dropped for now.
 4. **v2:** the depth model, its conversion and the layered render.
 
 ## Step 1: the prototype (Dec 10)
@@ -152,11 +156,9 @@ backlit portrait with curly hair against the sky. Lens Blur 1 (disc radius 45 px
 
 **Fill behind the subject (v1.5), at Lens Blur 2:** no visible difference from v1 on any of the
 three: the background-only average already gives the edge enough. So far the fill isn't worth its
-LaMa run. Still open, to be checked on wider subjects and stronger blurs.
+LaMa run. Dropped for now (owner, Dec 10).
 
 ## Open questions
 
-1. **The fill in v1.5:** the prototype found no difference (above). Drop it, or check it on
-   wider subjects first?
-2. **Run the sheet on the owner's RAFs** with the app's Subject matte, for the highlight lift and
+1. **Run the sheet on the owner's RAFs** with the app's Subject matte, for the highlight lift and
    the noise, which the JPEGs can't settle.
