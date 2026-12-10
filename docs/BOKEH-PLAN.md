@@ -1,11 +1,19 @@
 # Lens Blur: more bokeh behind the subject
 
-Dec 10, 2026. A proposal, nothing decided yet. Builds on the Subject matte and the Background
+Dec 10, 2026. Proposed by Claude; the owner's answers are under "Decided". Builds on the Subject matte and the Background
 layer (`docs/MASKS-PLAN.md`) and the removal fill (`docs/REMOVE-PLAN.md`).
+
+## Decided (owner, Dec 10)
+
+- **Any mask can carry Lens Blur**, not only the Background ("One blur, many masks" below).
+- **v1 ships without depth**, with the fade from the subject's base; depth comes in v2.
+- **Round discs only** to start; no blade count.
+- Not yet: whether v1.5 fills behind the subject always for strong blurs or only when the edge
+  looks thin. To decide from the prototype's contact sheet (step 1).
 
 ## The goal
 
-A **Lens Blur** slider on the Background layer that makes the background look as a wider aperture
+A **Lens Blur** slider on a mask layer (the Background first of all) that makes the background look as a wider aperture
 would have left it, not as a blur filter does. The test: next to a real f/1.4 shot, nobody should
 point at the edit.
 
@@ -36,25 +44,42 @@ noticeable:
 Colour, the stock and the other masks. Defocus is optical: it happens before the sensor, so
 everything after (exposure, the stock's curve, halation, grain) should see the blurred light as
 it sees any other light. This is also where highlights still have their headroom, which the
-discs need (point 2). The slider sits on the Background layer for the person editing; underneath
-it's a property of the edit, not one of `MaskAdjustments`' after-the-light adjustments.
+discs need (point 2). The slider sits on a mask layer for the person editing (`MaskAdjustments.lensBlur`), but
+unlike the other adjustments it isn't applied with the layer, after the light: all layers'
+Lens Blur is gathered into one blur at this point (below).
+
+### One blur, many masks
+
+Each layer with Lens Blur contributes `amount × its mask` to a **strength map**:
+`strength(x) = max over the layers of amount_i · mask_i(x)` (max, not sum, so two overlapping
+layers at 0.5 don't make 1). The steps below then run once, on that map:
+
+- The gather's weights are the strength map itself (choked), so sharp areas (the subject, or
+  whatever no layer blurs) never bleed into blurred ones.
+- The render is in a few strength slices, each blurred with one fixed disc and composited back
+  to front: the same machinery v2 uses for depth, so v1 builds it and v2 only changes what feeds
+  the map.
+- The fade from the subject's base (step 4) applies only to layers that are the Subject inverted
+  (the Background); a Sky or a brushed area blurs by its mask alone.
+- The composite (step 5) uses each layer's own mask; the matte matters for the Subject's and
+  Person's edges, the Edge blend for Sky's.
 
 ### The steps
 
-1. **Weights.** `w` = the Background mask (inverted Subject, from its matte), choked a little so
-   no subject edge leaks in.
+1. **Weights.** `w` = the strength map (for the Background alone: the inverted Subject, from its
+   matte), choked a little so no sharp edge leaks in.
 2. **Highlights lifted.** Before blurring, light above about the clip point is boosted (a curve
    like `FilmOptics.glowCurve`, on light). The RAF's highlights clip; a streetlamp clipped at 1.0
    blurred as 1.0 makes a dim disc. The lift gives it back some of the energy it really had.
 3. **The disc blur, background only.** `blur(img · w) / blur(w)`, the weighted average already
    used for skin (`EditRenderer.swift:927`), with a disc kernel instead of a Gaussian. Where the
    subject was, the gather uses only background, so no halo.
-   - Kernel: a flat disc, `CIBokehBlur` to start (radius, `ringAmount` ≈ 0.1–0.2 for the slightly
+   - Kernel: a flat round disc (decided: no blade shapes for now), `CIBokehBlur` to start (radius, `ringAmount` ≈ 0.1–0.2 for the slightly
      brighter rim, `softness` low). A Metal kernel (`tools/build-kernels.sh`) if it's too slow or
      to add cat's-eye discs toward the corners.
    - At ½ or ¼ size, then enlarged guided by the picture (as baked masks are, `upsample`).
      Bokeh carries no fine detail, so nothing is lost and the radius is 2–4 × cheaper per side.
-4. **Strength across the frame.** Without depth (v1), the blur fades in from the bottom of the
+4. **Strength across the frame.** Without depth (v1, decided), the Background's blur fades in from the bottom of the
    Subject's box upward and outward: the ground at the feet stays near sharp, the far background
    gets the full amount. With depth (v2), below.
 5. **Composite through the matte.** Sharp subject over the blurred background, using the Subject's
@@ -79,10 +104,8 @@ V2 small to start) converted to Core ML with the tools in `tools/scene-segmentat
 maps.
 
 - Focus depth = the Subject's median depth.
-- Each pixel's disc radius ∝ |disparity − focus disparity|, times the slider.
-- Rendered in 4–8 depth slices, each blurred with one fixed disc and composited back to front with
-  the weights from step 3. That's the standard layered approach and avoids a per-pixel gather of
-  changing size.
+- The strength map becomes `amount · mask · |disparity − focus disparity|` (normalized), replacing
+  the v1 fade from the subject's base; the slice render is unchanged.
 - Things in front of the subject blur too (a foreground branch), which the mask alone can't do.
 
 ## The slider
@@ -102,17 +125,15 @@ the phone at step 1, against the 47–57 ms mask renders in `MASKS-PLAN.md`.
 
 1. **Prototype** (Python, `tools/bokeh`): on the sample RAFs, a plain Gaussian, then each of
    steps 1–6 added, as a contact sheet; the owner picks what's worth it.
-2. **v1 in the kit:** steps 1–6, slider on the Background layer, tests that the editor and export
+2. **v1 in the kit:** the strength map and slice render, steps 1–6, Lens Blur on every mask layer
+   (an edit version bump for the new adjustment), tests that the editor and export
    render alike (as `MaskLayerTests.testEditorAndExportRenderLayersAlike`).
 3. **v1.5:** the LaMa fill behind the subject for strong blurs.
 4. **v2:** the depth model, its conversion and the layered render.
 
-## Open questions for the owner
+## Open questions
 
-1. **Background only, or any mask?** The render point above means one Lens Blur per photo. Allowing
-   it on other masks (Sky, a brushed area) means one blur with the union of their weights; a
-   Subject layer's Lens Blur makes no sense.
-2. **Does v1 ship without depth?** The ground-plane fade covers people standing on ground; it's
-   wrong for a subject against a wall or a portrait cut off at the waist.
-3. **Aperture shape:** round only, or a blade count to choose (7 for most XF lenses)?
-4. **The fill in v1.5:** always for strong blurs, or only when the edge looks thin?
+1. **The fill in v1.5:** always for strong blurs, or only when the edge looks thin? From the
+   prototype.
+2. **A Subject layer's own Lens Blur** blurs the subject (any mask, as decided). Worth a hint
+   ("blurs the subject itself") or left as it is?
