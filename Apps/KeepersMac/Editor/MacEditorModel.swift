@@ -21,34 +21,7 @@ final class MacEditorModel: ObservableObject {
         case failed(String)
     }
 
-    /// The panel's tabs: the iPhone's tools, in its order.
-    enum Tool: String, CaseIterable, Identifiable {
-        case stock = "Stock", light = "Light", color = "Color", masks = "Masks", detail = "Detail", crop = "Crop"
-        var id: String { rawValue }
-
-        /// The edit values this tool sets.
-        var part: EditSettings.Part {
-            switch self {
-            case .stock: return .stock
-            case .light: return .light
-            case .color: return .color
-            case .masks: return .masks
-            case .detail: return .detail
-            case .crop: return .geometry
-            }
-        }
-
-        var systemImage: String {
-            switch self {
-            case .stock: return "film"
-            case .light: return "sun.max"
-            case .color: return "paintpalette"
-            case .masks: return "circle.dashed.inset.filled"
-            case .detail: return "triangle.lefthalf.filled"
-            case .crop: return "crop.rotate"
-            }
-        }
-    }
+    typealias Tool = EditorTool
 
     /// The Color tool's pages, as on the iPhone.
     enum ColorPage: String, CaseIterable, Identifiable {
@@ -1219,13 +1192,13 @@ final class MacEditorModel: ObservableObject {
     }
     @Published private var selectingObject: Selecting? {
         // Each selecting starts with Add.
-        didSet { if selectingObject?.id != oldValue?.id { selectRemoves = false } }
+        didSet { if selectingObject?.id != oldValue?.id { selectSubtracts = false } }
     }
     /// Whether an object's being selected over the picture: the bar over it shows, clicks and
     /// strokes select.
     var isSelectingObject: Bool { selectingObject != nil }
-    /// Clicks and strokes leave out of the selection (Remove), rather than add (Add).
-    @Published var selectRemoves = false
+    /// Clicks and strokes leave out of the selection (Subtract), rather than add (Add).
+    @Published var selectSubtracts = false
 
     /// The smart selection selected over the picture: the one being selected, while it's still
     /// `drawnTarget`.
@@ -1289,25 +1262,25 @@ final class MacEditorModel: ObservableObject {
     }
 
     /// A click on the picture at `point` (normalized in the decoded picture): the first selects
-    /// what's there; then it adds to the last object, or with Remove (or ⌥) leaves out what's
+    /// what's there; then it adds to the last object, or with Subtract (or ⌥) leaves out what's
     /// there.
-    func selectTap(at point: CGPoint, removing: Bool) {
-        guard let target = selectTarget, !(removing && target.selected.isEmpty) else { return }
-        select(target.selected.adding(.init(point, included: !removing)), layer: target.layer, selection: target.selection)
+    func selectTap(at point: CGPoint, subtracting: Bool) {
+        guard let target = selectTarget, !(subtracting && target.selected.isEmpty) else { return }
+        select(target.selected.adding(.init(point, included: !subtracting)), layer: target.layer, selection: target.selection)
     }
 
     /// A stroke painted on the picture (normalized in the decoded picture), over an object or
-    /// around it: the object added, or with Remove (or ⌥) what it's over left out.
-    func selectStroke(_ stroke: MaskSelected.Stroke, removing: Bool) {
-        guard let target = selectTarget, !(removing && target.selected.isEmpty) else { return }
-        select(target.selected.adding(stroke, included: !removing), layer: target.layer, selection: target.selection)
+    /// around it: the object added, or with Subtract (or ⌥) what it's over left out.
+    func selectStroke(_ stroke: MaskSelected.Stroke, subtracting: Bool) {
+        guard let target = selectTarget, !(subtracting && target.selected.isEmpty) else { return }
+        select(target.selected.adding(stroke, included: !subtracting), layer: target.layer, selection: target.selection)
     }
 
     /// The selection being made emptied (one step): the next click or stroke starts it again.
     func startSelectionOver() {
         guard let target = selectTarget, !target.selected.isEmpty, !selecting else { return }
         settings[selected: target.layer, selection: target.selection] = MaskSelected()
-        selectRemoves = false
+        selectSubtracts = false
     }
 
     /// Asks Vision for `next` (`SmartSelector`, made at the first click from the photo's reference

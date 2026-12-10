@@ -26,34 +26,7 @@ final class EditorModel: ObservableObject {
         case failed(String)
     }
 
-    /// Picking the stock is an edit's first step.
-    enum Tool: String, CaseIterable, Identifiable {
-        case stock = "Stock", light = "Light", color = "Color", masks = "Masks", detail = "Detail", crop = "Crop"
-        var id: String { rawValue }
-
-        /// The edit values this tool sets.
-        var part: EditSettings.Part {
-            switch self {
-            case .stock: return .stock
-            case .light: return .light
-            case .color: return .color
-            case .masks: return .masks
-            case .detail: return .detail
-            case .crop: return .geometry
-            }
-        }
-
-        var systemImage: String {
-            switch self {
-            case .stock: return "film"
-            case .light: return "sun.max"
-            case .color: return "paintpalette"
-            case .masks: return "circle.dashed.inset.filled"
-            case .detail: return "triangle.lefthalf.filled"
-            case .crop: return "crop.rotate"
-            }
-        }
-    }
+    typealias Tool = EditorTool
 
     /// The Color tool's pages: white balance, vibrance and saturation; the colour mixer; the wheels.
     enum ColorPage: String, CaseIterable, Identifiable {
@@ -245,7 +218,7 @@ final class EditorModel: ObservableObject {
         selectedMask = layer
         selectedSelection = selection
         drawing = Drawing(layer: layer, selection: selection, start: start)
-        selectRemoves = false
+        selectSubtracts = false
         showMask = true
         if drawnObject != nil { prepareSelectModel() }
     }
@@ -367,8 +340,8 @@ final class EditorModel: ObservableObject {
 
     // MARK: Select Object
 
-    /// Taps and strokes leave out of the object (the draw bar's Remove) rather than add to it.
-    @Published var selectRemoves = false
+    /// Taps and strokes leave out of the object (the draw bar's Subtract) rather than add to it.
+    @Published var selectSubtracts = false
     /// Vision asked: the next tap or stroke waits.
     @Published private(set) var selecting = false
     /// Vision's selection model on this iPhone (`SmartSelector.prepare`): got when an object's
@@ -394,31 +367,31 @@ final class EditorModel: ObservableObject {
     static let mattingCeiling: TimeInterval = 30
 
     /// A tap on the picture at `point` (normalized in the picture as shown) while an object's
-    /// drawn: the first selects what's there; then it adds to the last object, or with Remove
+    /// drawn: the first selects what's there; then it adds to the last object, or with Subtract
     /// leaves out what's there.
     func selectTap(at point: CGPoint) {
-        selectAdding { object, decode, removes in object.adding(.init(decode(point), included: !removes)) }
+        selectAdding { object, decode, subtracts in object.adding(.init(decode(point), included: !subtracts)) }
     }
 
     /// A stroke painted on the picture (normalized in the picture as shown; `width` a share of
-    /// its width as shown), over an object or around it: the object added, or with Remove what
+    /// its width as shown), over an object or around it: the object added, or with Subtract what
     /// it's over left out.
     func selectStroke(_ points: [CGPoint], width: Double) {
         guard let first = points.first, let size = source?.size else { return }
-        selectAdding { object, decode, removes in
+        selectAdding { object, decode, subtracts in
             // The width measured in the decode, through the crop, straighten and turns.
             let a = decode(first), b = decode(CGPoint(x: first.x + width, y: first.y))
             let w = hypot((b.x - a.x) * size.width, (b.y - a.y) * size.height) / max(size.width, size.height)
-            return object.adding(MaskSelected.Stroke(points.map(decode), width: w), included: !removes)
+            return object.adding(MaskSelected.Stroke(points.map(decode), width: w), included: !subtracts)
         }
     }
 
     /// The object being drawn with what `make` adds (given it, how a point as shown goes to the
-    /// decode, and whether it's Remove), selected; Remove on nothing selected does nothing.
+    /// decode, and whether it's Subtract), selected; Subtract on nothing selected does nothing.
     private func selectAdding(_ make: (MaskSelected, (CGPoint) -> CGPoint, Bool) -> MaskSelected) {
-        guard let d = drawing, let object = drawnObject, let source, !(selectRemoves && object.isEmpty) else { return }
+        guard let d = drawing, let object = drawnObject, let source, !(selectSubtracts && object.isEmpty) else { return }
         let settings = self.settings, size = source.size
-        select(make(object, { EditRenderer.decodedPoint($0, settings: settings, size: size, cropShown: true) }, selectRemoves), in: d)
+        select(make(object, { EditRenderer.decodedPoint($0, settings: settings, size: size, cropShown: true) }, selectSubtracts), in: d)
     }
 
     /// The object being selected emptied: the next tap or stroke starts it again.
@@ -426,7 +399,7 @@ final class EditorModel: ObservableObject {
         guard let d = drawing, let object = drawnObject, !object.isEmpty, !selecting else { return }
         Haptics.reset()
         settings[selected: d.layer, selection: d.selection] = MaskSelected()
-        selectRemoves = false
+        selectSubtracts = false
     }
 
     /// Gets Vision's selection model, unless it's here or being got: the draw bar says so, and

@@ -138,6 +138,13 @@ Mac first, then the phone; each tried by the owner before the next.
 1. **Spike: the fill on the decoded light.** Done (Dec 9, above).
 2. **Add / Subtract** in both draw bars (the rename), and the tool row's divider and order, Remove
    not yet in it.
+   Built (Dec 9, not yet tried): the draw bars' picker reads Add / Subtract on both, the mask strip's
+   titles (`MaskSelection.Mode`) (the hints and help with it; the model's `selectRemoves` is `selectSubtracts`). The tools in the order Stock,
+   Light, Color, Detail, Masks, Crop (Detail and Masks swapped, so on the Mac Detail is ⌘4 and Masks
+   ⌘5), a divider before Crop (`EditorTool.changesFrame`; the tool list now one enum for both
+   apps, in `Apps/Shared/EditorTool.swift`): on the phone a thin line, on the Mac a
+   divider between the tabs. A part's Remove (trash) in its menu stays: it deletes the part.
+   Both apps build.
 3. **Kit:** removals in the edit (`EditSettings`, version 21: each one's area, patch file and
    whether shown; a new `Part`), the patch composited after decoding, the files saved and loaded
    with the keeper, the fill itself (LaMa, the spike's crop and composite) with tests on a made-up

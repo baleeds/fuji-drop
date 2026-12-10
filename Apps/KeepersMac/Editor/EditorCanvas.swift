@@ -415,7 +415,7 @@ private struct BrushPainter: View, DrawnOverPicture {
 
 /// Selecting an object over the picture (docs/MASKS-PLAN.md M5 step 4): a click selects what's
 /// there, a stroke painted over something or around it selects that; then, with Add, a click adds
-/// to the last object and a stroke adds another; with Remove (or ⌥ held), each leaves out what it's
+/// to the last object and a stroke adds another; with Subtract (or ⌥ held), each leaves out what it's
 /// over. The stroke shows while it's painted, then only what it selected. Points go to the
 /// decode's coordinates through the crop, straighten and turns, as the brush's do.
 private struct SmartSelectStrokes: View, DrawnOverPicture {
@@ -428,20 +428,20 @@ private struct SmartSelectStrokes: View, DrawnOverPicture {
     let shown: CGSize
     /// The stroke being painted, on screen.
     @State private var painted: [CGPoint] = []
-    /// Whether ⌥ is held: Remove while it is.
+    /// Whether ⌥ is held: Subtract while it is.
     @State private var option = false
 
     /// The stroke's width on screen, points.
     private static let width: CGFloat = 14
 
-    private var removing: Bool { model.selectRemoves != option }
+    private var subtracting: Bool { model.selectSubtracts != option }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color.clear.contentShape(Rectangle())
             if painted.count > 1 {
                 Path { $0.addLines(painted) }
-                    .stroke((removing ? Color.red : Color.white).opacity(0.55),
+                    .stroke((subtracting ? Color.red : Color.white).opacity(0.55),
                             style: StrokeStyle(lineWidth: Self.width, lineCap: .round, lineJoin: .round))
                     .allowsHitTesting(false)
             }
@@ -457,10 +457,10 @@ private struct SmartSelectStrokes: View, DrawnOverPicture {
                 painted = []
                 let travelled = zip(points, points.dropFirst()).reduce(0) { $0 + hypot($1.1.x - $1.0.x, $1.1.y - $1.0.y) }
                 guard travelled > 6 else {
-                    model.selectTap(at: inDecode(g.location), removing: removing)
+                    model.selectTap(at: inDecode(g.location), subtracting: subtracting)
                     return
                 }
-                model.selectStroke(MaskSelected.Stroke(points.map(inDecode), width: decodeWidth(at: points[0])), removing: removing)
+                model.selectStroke(MaskSelected.Stroke(points.map(inDecode), width: decodeWidth(at: points[0])), subtracting: subtracting)
             })
         .onModifierKeysChanged { _, keys in option = keys.contains(.option) }
         .pointerStyle(.rectSelection)
@@ -473,7 +473,7 @@ private struct SmartSelectStrokes: View, DrawnOverPicture {
     }
 }
 
-/// The bar over the picture while an object's selected: what to do, Add or Remove, Start Over,
+/// The bar over the picture while an object's selected: what to do, Add or Subtract, Start Over,
 /// Cancel (Esc) and Done (Return); and while its edge is refined after, that.
 private struct SelectObjectBar: View {
     @ObservedObject var model: MacEditorModel
@@ -483,15 +483,15 @@ private struct SelectObjectBar: View {
             if model.selecting || model.matting { ProgressView().controlSize(.small) }
             Text(hint).font(.callout).lineLimit(1)
             if model.isSelectingObject {
-                Picker("", selection: $model.selectRemoves) {
-                    Text("Add").tag(false)
-                    Text("Remove").tag(true)
+                Picker("", selection: $model.selectSubtracts) {
+                    Text(MaskSelection.Mode.add.title).tag(false)
+                    Text(MaskSelection.Mode.subtract.title).tag(true)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
                 .disabled(isEmpty)
-                .help("Add: click or paint to select more. Remove: click or paint over what to leave out. Hold ⌥ to switch for a moment.")
+                .help("Add: click or paint to select more. Subtract: click or paint over what to leave out. Hold ⌥ to switch for a moment.")
                 Button("Start Over") { model.startSelectionOver() }
                     .disabled(isEmpty || model.selecting)
                 Button("Cancel") { model.cancelSelecting() }
@@ -513,6 +513,6 @@ private struct SelectObjectBar: View {
         if !model.isSelectingObject { return "Refining the edge…" }
         if model.selecting { return model.selectModelLoaded ? "Selecting…" : "Loading the selection model…" }
         if isEmpty { return "Click the thing to select, paint over it, or circle it" }
-        return model.selectRemoves ? "Click or paint over what to leave out" : "Click or paint over more to add it"
+        return model.selectSubtracts ? "Click or paint over what to leave out" : "Click or paint over more to add it"
     }
 }

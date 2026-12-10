@@ -266,13 +266,14 @@ private struct AutoDetails: View {
 }
 
 /// The tools, one tab each (⌘1–⌘6): an icon over its name, green when chosen, a dot when the
-/// tool's values differ from a new edit's.
+/// tool's values differ from a new edit's. A divider before those that change what's in the frame.
 private struct ToolTabs: View {
     @ObservedObject var model: MacEditorModel
 
     var body: some View {
         HStack(spacing: 2) {
             ForEach(Array(MacEditorModel.Tool.allCases.enumerated()), id: \.element) { index, tool in
+                if tool.startsFrameTools { Divider().frame(height: 30).padding(.horizontal, 3) }
                 let selected = model.tool == tool
                 Button { model.tool = tool } label: {
                     VStack(spacing: 3) {

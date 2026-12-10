@@ -441,7 +441,7 @@ private struct DrawnOverlay: View, DrawnOverPicture {
                     .offset(x: r.minX, y: r.minY)
             } else if model.drawnObject != nil, frame.painted.count > 1 {
                 Path { $0.addLines(frame.painted.map { CGPoint(x: $0.x * r.width, y: $0.y * r.height) }) }
-                    .stroke((model.selectRemoves ? Color.red : Color.white).opacity(0.55),
+                    .stroke((model.selectSubtracts ? Color.red : Color.white).opacity(0.55),
                             style: StrokeStyle(lineWidth: EditorCanvas.selectWidth, lineCap: .round, lineJoin: .round))
                     .frame(width: r.width, height: r.height)
                     .offset(x: r.minX, y: r.minY)
@@ -469,13 +469,14 @@ private struct DrawnOverlay: View, DrawnOverPicture {
 // MARK: Tools
 
 /// The tools, as icons; the selected one in the accent colour, and a dot on any whose
-/// values the edit changes.
+/// values the edit changes. A divider before those that change what's in the frame.
 private struct ToolBar: View {
     @ObservedObject var model: EditorModel
 
     var body: some View {
         HStack(spacing: 0) {
             ForEach(EditorModel.Tool.allCases) { tool in
+                if tool.startsFrameTools { Divider().frame(height: 22) }
                 let selected = model.tool == tool
                 let adjusted = model.adjustedTools.contains(tool)
                 Button { model.tool = tool } label: {
@@ -1524,7 +1525,7 @@ private struct DrawBar: View {
     }
 }
 
-/// The draw bar's controls for selecting an object (the Mac's bar): Add or Remove, Start Over,
+/// The draw bar's controls for selecting an object (the Mac's bar): Add or Subtract, Start Over,
 /// and what to do next (or that Vision's working).
 private struct ObjectControls: View {
     @ObservedObject var model: EditorModel
@@ -1532,9 +1533,9 @@ private struct ObjectControls: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Picker("Taps", selection: $model.selectRemoves) {
-                Text("Add").tag(false)
-                Text("Remove").tag(true)
+            Picker("Taps", selection: $model.selectSubtracts) {
+                Text(MaskSelection.Mode.add.title).tag(false)
+                Text(MaskSelection.Mode.subtract.title).tag(true)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -1560,7 +1561,7 @@ private struct ObjectControls: View {
         }
         if model.selecting { return "Selecting…" }
         if object.isEmpty { return "Tap the thing to select, paint over it, or circle it. Two fingers zoom." }
-        return model.selectRemoves ? "Tap or paint over what to leave out." : "Tap or paint over more to add it."
+        return model.selectSubtracts ? "Tap or paint over what to leave out." : "Tap or paint over more to add it."
     }
 }
 
