@@ -40,6 +40,23 @@ final class CameraProfileTests: XCTestCase {
         XCTAssertEqual(p.linearProcessing, .xTrans)
     }
 
+    /// A device name that isn't a model ("camera") with a RAF: X-Trans, as before.
+    func testFujifilmDeviceWithoutModelIsXTrans() {
+        let p = profile("camera", file: "DSCF0001.RAF")
+        XCTAssertEqual(p.make?.id, "fujifilm")
+        XCTAssertEqual(p.linearProcessing, .xTrans)
+    }
+
+    /// Another maker's camera named like an X body or a Nikon stays generic.
+    func testOtherMakersAreNotPlacedByModelShape() {
+        for (make, model) in [("Hasselblad", "X2D 100C"), ("LEICA CAMERA AG", "X2"), ("Panasonic", "DC-S5")] {
+            let p = profile(model, make: make)
+            XCTAssertNil(p.make, "\(make) \(model)")
+            XCTAssertNil(p.linearProcessing)
+            XCTAssertEqual(p.startExposure, 0)
+        }
+    }
+
     func testHighResolution() {
         XCTAssertTrue(profile("X-T5").isHighResolution)
         XCTAssertTrue(profile("FUJIFILM X-H2").isHighResolution)

@@ -242,7 +242,7 @@ final class LibraryMigration: ObservableObject {
         let record = model.keepers[key]
         let kind: Original.Kind
         switch SaveFormat(rawValue: model.savedFormats[key] ?? "") ?? .raf {
-        case .raf: kind = .raf
+        case .raf: kind = .cameraRAW(session.raw)
         case .dng: kind = .dng
         case .merged: kind = .merged
         }

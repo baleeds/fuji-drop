@@ -36,12 +36,13 @@ public struct RawCache: Sendable {
         directory.appendingPathComponent("\(name)-\(size)", isDirectory: true)
     }
 
-    /// The cached file, whatever its extension (.RAF, .NEF): the one file in its folder.
+    /// The cached file, whatever RAW it is: `adopt` names it with its extension in capitals
+    /// (DSC_0089.NEF), so this checks each RAW the app imports (`ShotPairing.rawExtensions`).
     private func file(name: String, size: Int64) -> URL? {
         let dir = folder(name: name, size: size)
-        let found = (try? FileManager.default.contentsOfDirectory(atPath: dir.path))?
-            .first { ($0 as NSString).deletingPathExtension == name && !($0 as NSString).pathExtension.isEmpty }
-        return found.map { dir.appendingPathComponent($0) }
+        return ShotPairing.rawExtensions.sorted().lazy
+            .map { dir.appendingPathComponent(name).appendingPathExtension($0) }
+            .first { FileManager.default.fileExists(atPath: $0.path) }
     }
 
     /// Whether the RAW is here, without marking it as used.
@@ -64,7 +65,7 @@ public struct RawCache: Sendable {
         let dir = folder(name: name, size: size)
         try? FileManager.default.removeItem(at: dir)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let ext = downloaded.pathExtension.isEmpty ? "RAF" : downloaded.pathExtension
+        let ext = downloaded.pathExtension.isEmpty ? "RAF" : downloaded.pathExtension.uppercased()
         let u = dir.appendingPathComponent(name).appendingPathExtension(ext)
         try FileManager.default.moveItem(at: downloaded, to: u)
         try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: dir.path)

@@ -29,6 +29,11 @@ struct TuningView: View {
     @ObservedObject private var appLibrary = AppLibrary.shared
     @Environment(\.dismiss) private var dismiss
 
+    /// "the Nikon D7200", "the Nikon D5200 and Nikon D7200", or "these cameras" outside a session.
+    private var withoutDNG: String {
+        camerasWithoutDNG.isEmpty ? "these cameras" : "the " + ListFormatter.localizedString(byJoining: camerasWithoutDNG)
+    }
+
     /// Not while an export runs, and only with edits to read (Photos' or the library's).
     private var canExport: Bool { !exporting && !(saved.isEmpty && appLibrary.library == nil) }
 
@@ -57,7 +62,7 @@ struct TuningView: View {
                     } header: {
                         Text("Saving")
                     } footer: {
-                        Text("Saves the camera's RAF with a JPEG. DNG saving and Merge need an X-Trans sensor, which the \(ListFormatter.localizedString(byJoining: camerasWithoutDNG)) doesn't have.")
+                        Text("Saves the camera's own RAW with a JPEG. DNG saving and Merge need an X-Trans sensor, which \(withoutDNG) \(camerasWithoutDNG.count == 1 ? "doesn't" : "don't") have.")
                     }
                 }
                 Section {
@@ -153,7 +158,7 @@ struct TuningView: View {
             Text(saveFormat == .raf
                  ? "Saves the camera's RAF with a JPEG, as Photos imports from a camera."
                  : "Converts each photo on the phone (a few seconds): sharper fine detail and less false colour than Apple's RAW engine, with a JPEG from the same conversion. Photos keeps one RAW per photo, so the RAF isn't in Photos; turn on Also keep RAF files to copy originals to Keepers' folder in the Files app. Fujifilm camera profiles in Lightroom may not apply to the DNG."
-                   + (camerasWithoutDNG.isEmpty ? "" : " Photos from the \(ListFormatter.localizedString(byJoining: camerasWithoutDNG)) save their own RAW: DNG needs an X-Trans sensor."))
+                   + (camerasWithoutDNG.isEmpty ? "" : " Photos from \(withoutDNG) save their own RAW: DNG needs an X-Trans sensor."))
         }
     }
 

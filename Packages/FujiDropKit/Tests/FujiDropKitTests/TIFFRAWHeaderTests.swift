@@ -82,6 +82,24 @@ final class TIFFRAWHeaderTests: XCTestCase {
         XCTAssertEqual(h.preview?.offset, 3, "only thumbnails: the largest")
     }
 
+    /// A bulb exposure and a long APP0 before existing EXIF.
+    func testLongExposureAndExistingEXIFBehindLongAPP0() throws {
+        var h = TIFFRAWHeader(make: "NIKON CORPORATION", cameraModel: "NIKON D7200", previews: [])
+        h.exposureTime = 7200
+        h.iso = 100
+        let jpeg = try XCTUnwrap(Self.jpeg(width: 20, height: 20))
+        let out = h.preview(from: jpeg)
+        let p = try XCTUnwrap(CGImageSourceCreateWithData(out as CFData, nil)
+            .flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [String: Any] })
+        XCTAssertEqual(Exposure(properties: p)?.time ?? 0, 7200, accuracy: 1e-6)
+
+        // EXIF after a 200-byte APP0: found, so nothing is added.
+        var b = [UInt8](out)
+        let app0 = [UInt8]([0xFF, 0xE0, 0x00, 0xCA]) + Array("JFIF".utf8) + [UInt8](repeating: 0, count: 0xCA - 6)
+        b.insert(contentsOf: app0, at: 2)
+        XCTAssertEqual(h.preview(from: Data(b)), Data(b))
+    }
+
     func testRejectsWhatIsntATIFFRAW() {
         XCTAssertThrowsError(try RAWHeader.read(head: Data(repeating: 0x41, count: 256)) { _, _ in Data() })
         var noPreview = Self.nef()
@@ -115,7 +133,8 @@ final class TIFFRAWHeaderTests: XCTestCase {
         XCTAssertNotNil(exposure.date)
         let upright = try XCTUnwrap(ImageLoading.thumbnail(of: out))
         XCTAssertEqual([upright.width, upright.height], [40, 60], "turned by its orientation")
-        XCTAssertEqual(out.suffix(jpeg.count - 2), jpeg.dropFirst(2), "the image data untouched")
+        XCTAssertEqual(Self.withoutAPP1(out), jpeg, "only the EXIF block added")
+        XCTAssertEqual(Array(out[2..<4]), [0xFF, 0xE0], "after JFIF's APP0, which comes first")
         XCTAssertEqual(h.preview(from: out), out, "EXIF already there: left alone")
     }
 
@@ -158,7 +177,7 @@ final class TIFFRAWHeaderTests: XCTestCase {
     }
 
     /// The JPEG without its APP1 (EXIF) segments, as a NEF's previews are.
-    private static func withoutAPP1(_ jpeg: Data) -> Data {
+    static func withoutAPP1(_ jpeg: Data) -> Data {
         let b = [UInt8](jpeg)
         var out: [UInt8] = [0xFF, 0xD8], i = 2
         while i + 4 <= b.count, b[i] == 0xFF, b[i + 1] != 0xDA {

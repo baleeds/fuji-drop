@@ -220,21 +220,26 @@ public struct TIFFRAWHeader: Equatable, Sendable {
     /// The preview JPEG with the header's orientation, make, model and exposure written into
     /// it as an EXIF block (the image data untouched), so it reads like a RAF's: thumbnails
     /// come out upright and bracket finding (`Exposure`) sees the settings. As is if it isn't a
-    /// JPEG or already has EXIF. (ImageIO's metadata API would round the exposure values to
+    /// JPEG or already has EXIF anywhere before its image data. (ImageIO's metadata API would round the exposure values to
     /// whole numbers.)
     public func preview(from jpeg: Data) -> Data {
-        let b = [UInt8](jpeg.prefix(64))
+        let b = [UInt8](jpeg)
         guard b.count >= 4, b[0] == 0xFF, b[1] == 0xD8 else { return jpeg }
-        // Already has EXIF: an APP1 "Exif" segment right after SOI or after a JFIF APP0.
-        var at = 2
-        if b[2] == 0xFF, b[3] == 0xE0, b.count >= 6 { at = 4 + (Int(b[4]) << 8 | Int(b[5])) }
-        if at + 10 <= b.count, b[at] == 0xFF, b[at + 1] == 0xE1, Array(b[(at + 4)..<(at + 8)]) == Array("Exif".utf8) {
-            return jpeg
+        // The segments before the image data: leave EXIF that's there; put ours after a JFIF
+        // APP0, which must come first.
+        var i = 2, insertAt = 2
+        while i + 4 <= b.count, b[i] == 0xFF, b[i + 1] != 0xDA, b[i + 1] != 0xD9 {
+            let marker = b[i + 1], length = Int(b[i + 2]) << 8 | Int(b[i + 3])
+            guard length >= 2, i + 2 + length <= b.count else { break }
+            if marker == 0xE1, length >= 8, Array(b[(i + 4)..<(i + 8)]) == Array("Exif".utf8) { return jpeg }
+            if marker == 0xE0, insertAt == i { insertAt = i + 2 + length }
+            i += 2 + length
         }
         let exif = exifBlock()
-        var out = Data([0xFF, 0xD8, 0xFF, 0xE1, UInt8((exif.count + 2) >> 8), UInt8((exif.count + 2) & 0xFF)])
+        var out = Data(b[0..<insertAt])
+        out.append(contentsOf: [0xFF, 0xE1, UInt8((exif.count + 2) >> 8), UInt8((exif.count + 2) & 0xFF)])
         out.append(exif)
-        out.append(jpeg.dropFirst(2))
+        out.append(contentsOf: b[insertAt...])
         return out
     }
 
@@ -255,9 +260,11 @@ public struct TIFFRAWHeader: Equatable, Sendable {
 
         var tiff = Data([0x49, 0x49, 0x2A, 0x00, 8, 0, 0, 0])
         func le(_ v: Int, _ n: Int) -> Data { Data((0..<n).map { UInt8(truncatingIfNeeded: v >> (8 * $0)) }) }
+        /// Six significant places under 1 (1/8000 s), three to 1000, whole above (a bulb
+        /// exposure), clamped to what 32 bits hold.
         func fraction(_ v: Double) -> (Int, Int) {
-            let den = 1_000_000
-            return (Int((v * Double(den)).rounded()), den)
+            let den = abs(v) < 1 ? 1_000_000 : abs(v) < 1000 ? 1000 : 1
+            return (Int(min(max((v * Double(den)).rounded(), -2_147_483_647), 2_147_483_647)), den)
         }
         /// Writes an IFD at the end of `tiff`, its out-of-line values after it. Returns where
         /// each entry's value field is.

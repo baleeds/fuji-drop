@@ -15,10 +15,10 @@ extension Cameras {
         traits: CameraTraits(startExposure: Fujifilm.startExposure, noise: NoiseTuning.xT1))
 
     enum Fujifilm {
-        /// Standard's exposure constant: the median over the X-T1 samples of the exposure that
-        /// puts a photo where the camera's JPEG has it (`FilmPathProbeTests`; the same number as
-        /// `standard.stock`'s `exposureConstant`, `StockLibrary.startExposure`).
-        static let startExposure = 1.13
+        /// Standard's exposure constant (`standard.stock`'s `exposureConstant`, 1.13): the median
+        /// over the X-T1 samples of the exposure that puts a photo where the camera's JPEG has it
+        /// (`FilmPathProbeTests`). Read from the stock so a re-bake moves it.
+        static var startExposure: Double { StockLibrary.startExposure }
 
         static let xTransII = Sensor(id: "x-trans-ii-16", pattern: .xTrans, megapixels: 16)
         /// The 40 MP X-Trans 5 HR: an X-T1 frame decodes to ~96 MB, these to ~240 MB.
@@ -33,10 +33,11 @@ extension Cameras {
         /// Fujifilm's Bayer-sensor bodies (with GFX and X-A).
         static let bayerModels: Set<String> = ["X-T100", "X-T200", "X100", "X-S1", "X10", "XF1", "XF10"]
 
+        /// Any body not known to be Bayer is X-Trans: every other X body, a RAF whose model
+        /// isn't known, and a device whose name isn't a model ("camera").
         static func sensor(of model: String) -> Sensor? {
             if model.hasPrefix("GFX") || model.hasPrefix("X-A") || bayerModels.contains(model) { return bayer }
-            // Any other X body, and a RAF whose model isn't known: X-Trans.
-            return model.isEmpty || model.hasPrefix("X") ? xTrans : nil
+            return xTrans
         }
 
         /// "FUJIFILM X-T1" → "X-T1"; "GFX 50S II" stays whole.

@@ -36,6 +36,13 @@ final class RawCacheTests: XCTestCase {
         XCTAssertTrue(cache.contains(name: "DSC_0089", size: 7))
     }
 
+    /// A lower-case extension from a folder comes out in capitals, and is found.
+    func testAdoptCapitalisesTheExtension() throws {
+        let u = try cache.adopt(try download("DSC_0090", ext: "nef"), name: "DSC_0090", size: 8)
+        XCTAssertEqual(u.lastPathComponent, "DSC_0090.NEF")
+        XCTAssertEqual(cache.cachedURL(name: "DSC_0090", size: 8), u)
+    }
+
     /// Clearing renames the folder away at once: a download right after gets a fresh folder,
     /// untouched by deleting the old files.
     func testDetachEmptiesAtOnceAndKeepsOldFilesForDeletion() throws {

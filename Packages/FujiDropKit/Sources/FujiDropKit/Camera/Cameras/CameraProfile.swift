@@ -179,10 +179,12 @@ public enum Cameras {
     public static func profile(make: String?, model: String?, hint: Make? = nil) -> CameraProfile {
         let model = (model ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let upperMake = (make ?? "").uppercased(), upperModel = model.uppercased()
-        let found = makes.first { m in m.names.contains { upperMake.hasPrefix($0) } }
+        let named = makes.first { m in m.names.contains { upperMake.hasPrefix($0) } }
             ?? makes.first { m in m.names.contains { upperModel.hasPrefix($0) } }
-            ?? makes.first { $0.recognizes(upperModel) }
-            ?? hint
+        // A Make the registry doesn't know is another maker's camera, whatever its model looks
+        // like (a Hasselblad "X2D", a Leica "X2"). Only a bare name (a USB device, a RAF's
+        // header) is placed by its shape, or by the file's container.
+        let found = named ?? (upperMake.isEmpty ? makes.first { $0.recognizes(upperModel) } ?? hint : nil)
         guard let found else { return CameraProfile(make: nil, model: model, body: nil, sensor: nil) }
         return found.profile(model: found.normalize(model))
     }

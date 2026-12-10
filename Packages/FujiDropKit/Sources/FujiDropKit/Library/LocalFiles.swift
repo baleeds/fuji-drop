@@ -274,9 +274,9 @@ public enum LocalFiles {
             return try handle.read(upToCount: length) ?? Data()
         }
         let header: RAWHeader
-        do { header = try RAWHeader.read(head: try read(0, RAWHeader.readLength), read) } catch {
-            throw LocalFileError.noPreview(url)
-        }
+        do { header = try RAWHeader.read(head: try read(0, RAWHeader.readLength), read) }
+        catch is RAWHeader.ReadError { throw LocalFileError.noPreview(url) }
+        catch is TIFFRAWHeader.ReadError { throw LocalFileError.noPreview(url) }
         let jpeg = try read(header.jpegOffset, header.jpegLength)
         guard jpeg.count == header.jpegLength else { throw LocalFileError.shortRead(url) }
         return header.preview(from: jpeg)
