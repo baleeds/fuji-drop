@@ -134,7 +134,29 @@ the phone at step 1, against the 47–57 ms mask renders in `MASKS-PLAN.md`.
 3. **v1.5:** the LaMa fill behind the subject for strong blurs.
 4. **v2:** the depth model, its conversion and the layered render.
 
+## Step 1: the prototype (Dec 10)
+
+`tools/bokeh/contact_sheet.py`. Run on three stand-in photos, not RAFs: portraits from the PPM-100
+matting set (JPEGs with hand-made mattes, so better edges than the app's matte will give; kept out
+of the repo). A street portrait with a busy background, a full-length performer on paving and a
+backlit portrait with curly hair against the sky. Lens Blur 1 (disc radius 45 px at 1500 px).
+
+| Step | What it did on the samples | Verdict |
+| --- | --- | --- |
+| 3 Background only | Removes the halo: a light ring round white hair and a dark one round dark hair against the sky with the plain Gaussian, none with it | Must have |
+| 4 Round disc | Subtle on these; disc edges show on bright spots. Costs nothing extra | Keep |
+| 5 Linear, lifted | The biggest "lens" change: lights in the background become bright discs instead of grey smudges. First try lifted every bright area and blew out a white shirt and a white ledge; now only clipped areas small next to the disc are lifted (`lift`). A clipped white ledge in a JPEG still blooms: a RAF's headroom should tell paint from lamps better | Keep; tune on RAFs |
+| 6 Hair unmixed | Takes the sharp background out of the hair (the striped pillar showed through white wisps). Plain unmixing makes colour fringes where the matte is thin, so the colour is kept near the subject's own and only the see-through edge changes | Keep |
+| 7 Fade from the feet | Paving at the feet stays sharp, which reads right. Crude for upright things at the same height in the frame (a speaker, people's legs behind): they get as little blur as the ground there. Depth fixes it | Keep for v1 |
+| 8 Noise back | Without it the blurred area looks plastic next to the subject in the 2× crops. Strength measured from the photo; chroma kept low | Keep; tune on RAFs |
+
+**Fill behind the subject (v1.5), at Lens Blur 2:** no visible difference from v1 on any of the
+three: the background-only average already gives the edge enough. So far the fill isn't worth its
+LaMa run. Still open, to be checked on wider subjects and stronger blurs.
+
 ## Open questions
 
-1. **The fill in v1.5:** always for strong blurs, or only when the edge looks thin? From the
-   prototype.
+1. **The fill in v1.5:** the prototype found no difference (above). Drop it, or check it on
+   wider subjects first?
+2. **Run the sheet on the owner's RAFs** with the app's Subject matte, for the highlight lift and
+   the noise, which the JPEGs can't settle.
