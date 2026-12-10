@@ -55,12 +55,12 @@ public enum MaskRegion: String, CaseIterable, Sendable {
     /// (sky, foliage, flowers, water, paintwork, skin). Windows' Exposure and Highlights, on the
     /// light before the stock, bring back a bright view outside; Skin's Highlights, glare and sun
     /// on the skin. People have tone only and skin Highlights and colour only: their keys are the
-    /// People tool's, kept for saved edits. Lens Blur (`LensBlur`) on every region but the Subject
-    /// (it would only blur the subject; its inverse, the Background, has it) and Skin (People has
-    /// it, on the person).
+    /// People tool's, kept for saved edits. Lens Blur (`LensBlur`, added to the Detail tool's) on
+    /// every region but Skin (People has it, on the person): it only ever smooths what's already
+    /// out of focus, so on the Subject it reaches only its soft parts.
     public var sliders: [MaskSlider] {
         let own = ownSliders
-        return self == .subject || self == .skin ? own : own + [.lensBlur]
+        return self == .skin ? own : own + [.lensBlur]
     }
 
     private var ownSliders: [MaskSlider] {

@@ -280,9 +280,11 @@ extension EditRenderer {
         let masks = masks ?? .unmeasured
         let layers = s.usesMasks ? MaskResolver(masks: masks, guide: guide) : nil
         // Lens Blur first of all: defocus is optical, so everything after sees the smoothed light
-        // as any other (docs/BOKEH-PLAN.md). The masks and the guide stay the sharp decode's.
-        if let layers, s.usesLensBlur {
-            light = LensBlur.apply(light, settings: s, layers: layers, masks: masks, guide: guide, noiseISO: noiseISO)
+        // as any other (docs/BOKEH-PLAN.md). The masks and the guide stay the sharp decode's. It
+        // needs the Subject (depth order) even with no masks.
+        if s.usesLensBlur {
+            light = LensBlur.apply(light, settings: s, layers: layers ?? MaskResolver(masks: masks, guide: guide),
+                                   masks: masks, guide: guide, noiseISO: noiseISO)
         }
         if let analysis, abs(s.dehaze) > 0.001 {
             light = dehaze(light, amount: s.dehaze, analysis: analysis)

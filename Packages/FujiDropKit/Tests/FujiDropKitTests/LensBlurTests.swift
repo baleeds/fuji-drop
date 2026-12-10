@@ -4,7 +4,8 @@ import XCTest
 
 /// Lens Blur (docs/BOKEH-PLAN.md v1): the blur already there measured (`DefocusMap`), and the
 /// bokeh smoothed in proportion to it (`LensBlur`): more where it's out of focus, nothing where
-/// it's in focus or on the subject.
+/// it's in focus; over the whole frame (the Detail tool's), each mask adding or taking away, and
+/// the subject and the rest gathered apart (depth order).
 final class LensBlurTests: XCTestCase {
     // MARK: The setting
 
@@ -20,24 +21,31 @@ final class LensBlurTests: XCTestCase {
         XCTAssertEqual(opened[.background].lensBlur, 0.6)
         s[.background].lensBlur = 0
         XCTAssertLessThan(s.forStorage.version, EditSettings.lensBlurVersion, "back at none")
+        s.lensBlur = 0.5
+        XCTAssertEqual(s.forStorage.version, EditSettings.lensBlurVersion, "the whole frame's")
+        XCTAssertEqual(try XCTUnwrap(EditSettings.decode(try s.encoded())).lensBlur, 0.5)
+        XCTAssertTrue(s.usesLensBlur)
+        XCTAssertTrue(s.needsMasks, "it needs the Subject, for depth order")
     }
 
-    /// On every mask but the Subject's own (it would only blur the subject) and Skin (People has
-    /// it); the Background, the Subject inverted, has it. A Subject layer that holds some anyway
-    /// doesn't render it.
-    func testLensBlurIsOnEveryMaskButTheSubject() {
-        XCTAssertFalse(MaskRegion.subject.sliders.contains(.lensBlur))
+    /// On every mask but Skin (People has it), the Subject's included (it reaches only its soft
+    /// parts). A mask's adds to the whole frame's: one that only takes away, with none on the
+    /// whole frame, does nothing.
+    func testLensBlurIsOnEveryMaskButSkin() {
         XCTAssertFalse(MaskRegion.skin.sliders.contains(.lensBlur))
-        for region in MaskRegion.allCases + MaskRegion.drawn where region != .subject && region != .skin {
+        for region in MaskRegion.allCases + MaskRegion.drawn where region != .skin {
             XCTAssertTrue(region.sliders.contains(.lensBlur), "\(region)")
         }
         XCTAssertEqual(MaskRegion.background.sliderSections.last?.title, "Lens")
         var s = EditSettings()
         s.layers = [Mask(mask: AutoMaskRef(.subject), adjustments: .init())]
+        s.layers[0].adjustments.lensBlur = -0.5
+        XCTAssertFalse(s.usesLensBlur, "only taking away, from none")
+        s.lensBlur = 0.3
+        XCTAssertTrue(s.usesLensBlur)
+        XCTAssertEqual(s.lensBlurMost, 0.3, accuracy: 1e-9)
         s.layers[0].adjustments.lensBlur = 1
-        XCTAssertFalse(s.usesLensBlur, "the Subject's own")
-        s.layers[0].inverted = true
-        XCTAssertTrue(s.usesLensBlur, "inverted: the Background")
+        XCTAssertEqual(s.lensBlurMost, 1, accuracy: 1e-9, "clamped")
     }
 
     // MARK: The blur already there
@@ -84,7 +92,12 @@ final class LensBlurTests: XCTestCase {
 
     /// A subject on the left quarter (a sharp checkerboard), then stripes out of focus (σ 5 px),
     /// a flat gap, and stripes in focus beside the subject's plane.
-    private var scene: (light: CIImage, masks: EditMasks) {
+    private var scene: (light: CIImage, masks: EditMasks) { makeScene() }
+
+    /// `scene`; with `softSubject`, its subject stripes out of focus (σ 3 px, a far shoulder)
+    /// rather than a sharp checkerboard.
+    private func makeScene(softSubject: Bool = false) -> (light: CIImage, masks: EditMasks) {
+        let shoulder = blurred(squareWave(width: 96, period: 24, low: 0.20, high: 0.45), sigma: 3)
         var row = [Float](repeating: 0.18, count: w)
         let soft = blurred(squareWave(width: 144, period: 40, low: 0.06, high: 0.30), sigma: 5)
         let crisp = squareWave(width: w - 288, period: 12, low: 0.06, high: 0.30)
@@ -93,7 +106,7 @@ final class LensBlurTests: XCTestCase {
         var values = [Float](), matte = [Float]()
         for y in 0..<h {
             for x in 0..<w {
-                values.append(x < 96 ? ((x / 4 + y / 4) % 2 == 0 ? 0.06 : 0.30) : row[x])
+                values.append(x < 96 ? softSubject ? shoulder[x] : ((x / 4 + y / 4) % 2 == 0 ? 0.06 : 0.30) : row[x])
                 matte.append(x < 96 ? 1 : 0)
             }
         }
@@ -104,9 +117,13 @@ final class LensBlurTests: XCTestCase {
     }
 
     private func lensBlurred(_ amount: Double) -> (before: CIImage, after: CIImage) {
-        let (light, masks) = scene
         var s = EditSettings()
         s[.background].lensBlur = amount
+        return lensBlurred(s, scene)
+    }
+
+    private func lensBlurred(_ s: EditSettings, _ scene: (light: CIImage, masks: EditMasks)) -> (before: CIImage, after: CIImage) {
+        let (light, masks) = scene
         let guide = EditRenderer.maskGuide(light)
         let layers = EditRenderer.MaskResolver(masks: masks, guide: guide)
         return (light, LensBlur.apply(light, settings: s, layers: layers, masks: masks, guide: guide, noiseISO: nil))
@@ -127,10 +144,46 @@ final class LensBlurTests: XCTestCase {
         XCTAssertLessThan(meanDifference(before, after, x: 8..<88), 0.002, "the subject untouched")
     }
 
-    /// Nothing at 0; no change outside the layers' masks.
+    /// Nothing at 0.
     func testNothingWithoutLensBlur() {
         let (before, after) = lensBlurred(0)
         XCTAssertLessThan(meanDifference(before, after, x: 0..<w), 1e-6)
+    }
+
+    /// The whole frame's, with no mask: what's out of focus smoothed, what's in focus (the sharp
+    /// subject included) as it was.
+    func testTheWholeFrameSmoothsWhatsOutOfFocusOnly() {
+        var s = EditSettings()
+        s.lensBlur = 1
+        let (before, after) = lensBlurred(s, scene)
+        let soft = (before: deviation(before, x: 120..<216), after: deviation(after, x: 120..<216))
+        let crisp = (before: deviation(before, x: 300..<372), after: deviation(after, x: 300..<372))
+        print("LENS BLUR whole frame: out of focus \(soft), in focus \(crisp)")
+        XCTAssertLessThan(soft.after, 0.85 * soft.before, "out of focus: smoothed")
+        XCTAssertEqual(crisp.after / crisp.before, 1, accuracy: 0.05, "in focus: as it was")
+        XCTAssertLessThan(meanDifference(before, after, x: 8..<88), 0.002, "the sharp subject as it was")
+    }
+
+    /// A mask takes it away where it is: the whole frame's 1 and the Background's −1 leave the
+    /// background as it was.
+    func testAMaskTakesItAway() {
+        var s = EditSettings()
+        s.lensBlur = 1
+        s[.background].lensBlur = -1
+        let (before, after) = lensBlurred(s, scene)
+        XCTAssertLessThan(meanDifference(before, after, x: 104..<w), 1e-4)
+    }
+
+    /// Depth order: a subject that's itself out of focus (its far shoulder) is smoothed from its
+    /// own light only, so it keeps its brightness up to its edge rather than taking on the dark
+    /// background beside it.
+    func testASoftSubjectTakesNoBackgroundColour() {
+        var s = EditSettings()
+        s.lensBlur = 1
+        let (before, after) = lensBlurred(s, makeScene(softSubject: true))
+        let edge = (before: mean(before, x: 72..<96), after: mean(after, x: 72..<96))
+        print("LENS BLUR soft subject by the edge: \(edge)")
+        XCTAssertEqual(edge.after, edge.before, accuracy: 0.015, "no background on the subject")
     }
 
     // MARK: Helpers
@@ -165,6 +218,11 @@ final class LensBlurTests: XCTestCase {
         let v = greens(image, x: x)
         let mean = v.reduce(0, +) / Float(v.count)
         return (v.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Float(v.count)).squareRoot()
+    }
+
+    private func mean(_ image: CIImage, x: Range<Int>) -> Float {
+        let v = greens(image, x: x)
+        return v.reduce(0, +) / Float(v.count)
     }
 
     private func meanDifference(_ a: CIImage, _ b: CIImage, x: Range<Int>) -> Float {

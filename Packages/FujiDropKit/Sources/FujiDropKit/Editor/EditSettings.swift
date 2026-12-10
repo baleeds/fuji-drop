@@ -81,9 +81,10 @@ import Foundation
 /// - 22: removals (`removals`, `Removal`; docs/REMOVE-PLAN.md): things taken out of the photo,
 ///   filled in the decoded light. Only edits with removals are saved as 22, so older apps, which
 ///   would drop them, leave those alone.
-/// - 23: Lens Blur in a mask (`MaskAdjustments.lensBlur`; docs/BOKEH-PLAN.md): the masked area
-///   defocused as a wider aperture would have left it, on the decoded light. Only edits that use
-///   it are saved as 23, so older apps, which would drop it, leave those alone.
+/// - 23: Lens Blur (`lensBlur` in the Detail tool, each mask's `MaskAdjustments.lensBlur` added
+///   where it is; docs/BOKEH-PLAN.md): the bokeh already there smoothed as a faster lens would
+///   have left it, on the decoded light. Only edits that use it are saved as 23, so older apps,
+///   which would drop it, leave those alone.
 public struct EditSettings: Codable, Equatable, Sendable {
     public static let currentVersion = 23
     /// The first version with Lens Blur; edits without it save as an earlier one.
@@ -140,9 +141,10 @@ public struct EditSettings: Codable, Equatable, Sendable {
         /// not a tint on the finished picture as Warmth is.
         public var temperature: Double = 0
         public var tint: Double = 0
-        /// Lens Blur, 0…1 (`LensBlur`): the area out of focus as a wider aperture would have left
-        /// it, its discs at 1 about 3 % of the frame's long edge. Not applied with the layer's other
-        /// sliders: every layer's is gathered into one blur on the decoded light, first of all.
+        /// Lens Blur, −1…1 (`LensBlur`): added to the Detail tool's where the mask is (more behind
+        /// the subject, none on a lamppost; the sum clamped to 0…1). Not applied with the layer's
+        /// other sliders: it's gathered with the whole frame's into one blur on the decoded light,
+        /// first of all.
         public var lensBlur: Double = 0
 
         public init(exposure: Double = 0, highlights: Double = 0, contrast: Double = 0, dehaze: Double = 0, clarity: Double = 0,
@@ -154,7 +156,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         }
 
         public var isIdentity: Bool { !usesTone && !usesDehaze && !usesDetail && !usesColour && !usesBalance && !usesLensBlur }
-        var usesLensBlur: Bool { lensBlur > 0.001 }
+        var usesLensBlur: Bool { abs(lensBlur) > 0.001 }
         var usesBalance: Bool { abs(temperature) > 0.001 || abs(tint) > 0.001 }
         /// Exposure, Contrast or Highlights: on the light before the stock.
         var usesTone: Bool { abs(exposure) > 0.001 || abs(contrast) > 0.001 || usesHighlights }
@@ -305,6 +307,9 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var texture: Double = 0
     public var clarity: Double = 0
     public var sharpening: Double = 0
+    /// Lens Blur over the whole frame, 0…1 (`LensBlur`): the bokeh already there smoothed, as a
+    /// faster lens would have left it; what's in focus stays as it is. Each mask's adds to it.
+    public var lensBlur: Double = 0
     /// The three as one set of detail sliders.
     var detail: MaskAdjustments {
         get { MaskAdjustments(clarity: clarity, texture: texture, sharpening: sharpening) }
@@ -380,7 +385,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var usesMasks: Bool { !activeLayers.isEmpty }
     /// Whether a mask that changes the picture uses one of the photo's measured masks (not only
     /// drawn ones).
-    public var usesMeasuredMasks: Bool { activeLayers.contains(where: \.isMeasured) }
+    /// Lens Blur needs the Subject too (its depth order, `LensBlur`), mask or not.
+    public var usesMeasuredMasks: Bool { activeLayers.contains(where: \.isMeasured) || usesLensBlur }
     /// The brushes' and smart selections' files of every mask (Show Mask shows one without
     /// adjustments): what renders need besides the photo's masks (`DrawnMasks`).
     /// With the removals' areas and holes (`Removal`).
@@ -418,12 +424,15 @@ public struct EditSettings: Codable, Equatable, Sendable {
     }
     /// Whether a mask uses Highlights (which needs the analysis's base layer).
     public var usesMaskHighlights: Bool { activeLayers.contains { $0.adjustments.usesHighlights } }
-    /// The layers whose Lens Blur renders (`LensBlur`): those with it whose region offers it (not
-    /// the Subject's own, which would only blur the subject).
+    /// The layers whose Lens Blur renders (`LensBlur`): those with it whose region offers it.
     var lensBlurLayers: [Mask] {
         activeLayers.filter { $0.adjustments.usesLensBlur && $0.region.sliders.contains(.lensBlur) }
     }
-    public var usesLensBlur: Bool { !lensBlurLayers.isEmpty }
+    /// The most Lens Blur anywhere could be: the whole frame's with every mask's that adds.
+    var lensBlurMost: Double {
+        min(1, max(lensBlur, 0) + lensBlurLayers.reduce(0) { $0 + max($1.adjustments.lensBlur, 0) })
+    }
+    public var usesLensBlur: Bool { lensBlurMost > 0.001 }
     /// Whether a mask uses Dehaze (which needs the analysis's haze map).
     public var usesMaskDehaze: Bool { activeLayers.contains { $0.adjustments.usesDehaze } }
 
@@ -619,6 +628,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
             (faceSkin, faceEyes, faceTeeth, faceLips, faceHair) = (o.faceSkin, o.faceEyes, o.faceTeeth, o.faceLips, o.faceHair)
         case .detail:
             (texture, clarity, sharpening, noise) = (o.texture, o.clarity, o.sharpening, o.noise)
+            lensBlur = o.lensBlur
         case .removals:
             removals = o.removals
         case .geometry:
@@ -661,7 +671,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         case vertical, horizontal, focal35
         case rotation, mirrored
         case layers, removals
-        case noise, faceSkin, faceEyes, faceTeeth, faceLips, faceHair, texture, clarity, sharpening
+        case noise, faceSkin, faceEyes, faceTeeth, faceLips, faceHair, texture, clarity, sharpening, lensBlur
         case stock, stockAmount
         case mixer, grading
     }
@@ -735,6 +745,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         texture = try c.decodeIfPresent(Double.self, forKey: .texture) ?? 0
         clarity = try c.decodeIfPresent(Double.self, forKey: .clarity) ?? 0
         sharpening = try c.decodeIfPresent(Double.self, forKey: .sharpening) ?? 0
+        lensBlur = try c.decodeIfPresent(Double.self, forKey: .lensBlur) ?? 0
         stock = try c.decodeIfPresent(String.self, forKey: .stock) ?? StockLibrary.standardID
         stockAmount = try c.decodeIfPresent(Double.self, forKey: .stockAmount) ?? 1
         colorMixer = try c.decodeIfPresent(ColorMixer.self, forKey: .mixer) ?? ColorMixer()
@@ -783,7 +794,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
     var forStorage: EditSettings {
         var s = self
         // The newest feature it uses, else the oldest version this format is still read as.
-        let uses = [(Self.lensBlurVersion, activeLayers.contains { $0.adjustments.usesLensBlur }), (Self.removalsVersion, !removals.isEmpty), (Self.uprightVersion, usesUpright), (Self.maskSelectionsVersion, layers.contains { $0.isCombined || $0.isDrawn }),
+        let uses = [(Self.lensBlurVersion, abs(lensBlur) > 0.001 || activeLayers.contains { $0.adjustments.usesLensBlur }), (Self.removalsVersion, !removals.isEmpty), (Self.uprightVersion, usesUpright), (Self.maskSelectionsVersion, layers.contains { $0.isCombined || $0.isDrawn }),
                     (Self.backgroundHighlightsVersion, activeLayers.contains { $0.region == .background && $0.adjustments.usesHighlights }),
                     (Self.maskStepsVersion, activeSelections.contains { !$0.steps.isIdentity }), (Self.layersVersion, !layers.isEmpty), (Self.maskHighlightsVersion, usesVersion16Masks), (Self.colorToolsVersion, usesColorTools),
                     (Self.orientationVersion, rotation != 0 || mirrored)]

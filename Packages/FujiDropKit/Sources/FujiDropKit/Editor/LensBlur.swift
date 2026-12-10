@@ -1,17 +1,20 @@
 import CoreImage
 import Foundation
 
-/// Lens Blur (docs/BOKEH-PLAN.md v1, `EditSettings.MaskAdjustments.lensBlur`): the bokeh already
-/// in a photo made smoother, as a faster lens would have left it. On the decoded light, first of
-/// all (defocus is optical), every layer's Lens Blur in one blur:
+/// Lens Blur (docs/BOKEH-PLAN.md v1; `EditSettings.lensBlur`, each mask's `lensBlur`): the bokeh
+/// already in a photo made smoother, as a faster lens would have left it. On the decoded light,
+/// first of all (defocus is optical), in one blur:
 ///
-/// - Each layer adds its amount where its mask is (`strength`, the most of any layer) and its mask
-///   to where the blur is laid in (`cover`, likewise).
+/// - How much (`strength`, 0…1): the Detail tool's Lens Blur over the whole frame, each mask's
+///   added where its mask is (−1…1: more behind the subject, none on a lamppost).
 /// - The blur added at each point follows the blur already there (`DefocusMap`): its radius is
-///   strength × `stretch` × σ, so what's in focus stays as it is, mask or not, and the far
-///   background gets the most. At Lens Blur 1 the blur there is about doubled (two stops faster).
-/// - Gathered only from what's covered and already out of focus (`blur(light · w) / blur(w)`), so
-///   the subject, or anything sharp, never bleeds into it (no halo).
+///   strength × `stretch` × σ, so what's in focus stays as it is, mask or not, the subject's own
+///   falloff (a far shoulder) is smoothed as the background is, and the far background gets the
+///   most. At Lens Blur 1 the blur there is about doubled (two stops faster).
+/// - Gathered only from what's already out of focus (`blur(light · w) / blur(w)`), so anything
+///   sharp never bleeds into it (no halo); and, with a Subject, in depth order: the subject's soft
+///   parts only from the subject, the rest only from the rest, so no background colour on a soft
+///   shoulder and no subject on the background behind it.
 /// - A soft round kernel (a disc with its edge rolled off, no bright rim), in four radius slices
 ///   at no more than `workLongEdge`, blended per pixel by its radius.
 /// - Noise like the photo's put back on what's smoothed, so it doesn't go plastic.
@@ -23,7 +26,8 @@ enum LensBlur {
     static let stretch = 3.0.squareRoot() / 0.39
     /// What's gathered from: out of focus from σ 0.6 px (at the defocus map's 1500 px), fully from 1.6.
     static let focusRamp: (lo: Double, hi: Double) = (0.6, 1.6)
-    /// The gather's weights shrunk by this (px at 1500), so no sharp edge is gathered.
+    /// The gather's weights shrunk by this (px at 1500), so no sharp edge, and nothing across the
+    /// subject's edge, is gathered.
     static let choke = 2.0
     /// The slices are blurred at no more than this long edge (`interactive` renders: less).
     static let workLongEdge = 1024.0, interactiveWorkLongEdge = 640.0
@@ -39,27 +43,27 @@ enum LensBlur {
     static func apply(_ light: CIImage, settings s: EditSettings, layers: EditRenderer.MaskResolver,
                       masks: EditMasks, guide: CIImage, noiseISO: Double?) -> CIImage {
         let e = light.extent
-        guard !e.isInfinite, e.width >= 16, e.height >= 16,
-              let weigh = kernels["lbWeigh"], let weight = kernels["lbWeight"], let gather = kernels["lbGather"],
-              let composite = kernels["lbComposite"] else { return light }
-        // Each layer's amount where its mask has anything, and its mask.
-        var strength: CIImage?, cover: CIImage?
-        var most = 0.0
+        let most = s.lensBlurMost
+        guard !e.isInfinite, e.width >= 16, e.height >= 16, most > 0.001,
+              let weight = kernels["lbWeight"], let part = kernels["lbPart"], let weigh = kernels["lbWeigh"],
+              let gather = kernels["lbGather"], let gatherDepth = kernels["lbGatherDepth"],
+              let add = kernels["lbAdd"], let composite = kernels["lbComposite"] else { return light }
+        // How much at each point: the whole frame's, then each mask's added where its mask is
+        // (clamped to 0…1 in the composite).
+        let whole = min(max(s.lensBlur, 0), 1)
+        var strength = CIImage(color: CIColor(red: whole, green: whole, blue: whole)).cropped(to: e)
         for layer in s.lensBlurLayers {
             guard let m = layers.mask(layer) else { continue }
-            let a = min(max(layer.adjustments.lensBlur, 0), 1)
-            let own = EditRenderer.channelMatrix(m, scale: SIMD3(repeating: 10 * a))
-                .applyingFilter("CIColorClamp", parameters: ["inputMaxComponents": CIVector(x: a, y: a, z: a, w: 1)])
-            strength = strength.map { larger($0, own, e) } ?? own
-            cover = cover.map { larger($0, m, e) } ?? m
-            most = max(most, a)
+            let a = min(max(layer.adjustments.lensBlur, -1), 1)
+            strength = add.apply(extent: e, arguments: [strength, m, a]) ?? strength
         }
-        guard let strength, let cover, most > 0.001 else { return light }
         // The blur already there: measured once per decode (it follows the guide, not a slider).
         let matte = masks.mattedSubject ?? masks.subject?.subject
         let sigma = EditRenderer.held("lens blur defocus", from: [matte], precise: true) {
             DefocusMap.image(guide: guide, matte: matte) ?? CIImage(color: .black).cropped(to: e)
         }
+        // In front: the Subject, laid over the picture (nil without one: one gather).
+        let front = layers.mask(.subject)
 
         let long = Double(max(e.width, e.height))
         // Picture pixels per pixel of the defocus map's unit (1500 px).
@@ -69,20 +73,36 @@ enum LensBlur {
         let gain = Double(DefocusMap.sigmaMax) * unit * stretch / widest
         let sigmaMax = Double(DefocusMap.sigmaMax)
 
-        // The light and the weights at the working size.
+        // The light and the weights at the working size: what's out of focus, and with a Subject,
+        // split into it and the rest, each choked so nothing is gathered across its edge.
         let k = min(1, (EditRenderer.quality == .interactive ? interactiveWorkLongEdge : workLongEdge) / long)
-        let w = weight.apply(extent: e, arguments: [cover, sigma, focusRamp.lo / sigmaMax, focusRamp.hi / sigmaMax]) ?? cover
-        var small = shrunk(w, by: k)
+        let focus = weight.apply(extent: e, arguments: [sigma, focusRamp.lo / sigmaMax, focusRamp.hi / sigmaMax]) ?? sigma
         let chokePx = choke * unit * k
-        if chokePx >= 0.5 { small = EditRenderer.morphed(small, by: -chokePx) }
         let own = shrunk(light, by: k)
-        let num = weigh.apply(extent: own.extent, arguments: [own, small]) ?? own
+        func weights(_ w: CIImage) -> (num: CIImage, den: CIImage) {
+            var small = shrunk(w, by: k)
+            if chokePx >= 0.5 { small = EditRenderer.morphed(small, by: -chokePx) }
+            return (weigh.apply(extent: own.extent, arguments: [own, small]) ?? own, small)
+        }
+        let parts = front.map { f in
+            [false, true].map { near in weights(part.apply(extent: e, arguments: [focus, f, near ? 1 : 0]) ?? focus) }
+        } ?? [weights(focus)]
+        let smallFront = front.map { shrunk($0, by: k) }
         let slices: [CIImage] = (1...4).map { i in
             let r = widest * k * Double(i) / 4
-            let gathered = gather.apply(extent: own.extent, arguments: [
-                soft(num, radius: r), soft(small, radius: r), own, reach.lo, reach.hi,
-            ]) ?? own
-            return enlarged(gathered, to: e)
+            let g: CIImage?
+            if let smallFront, parts.count == 2 {
+                let (rest, near) = (parts[0], parts[1])
+                g = gatherDepth.apply(extent: own.extent, arguments: [
+                    soft(rest.num, radius: r), soft(rest.den, radius: r), soft(near.num, radius: r), soft(near.den, radius: r),
+                    own, smallFront, reach.lo, reach.hi,
+                ])
+            } else {
+                g = gather.apply(extent: own.extent, arguments: [
+                    soft(parts[0].num, radius: r), soft(parts[0].den, radius: r), own, reach.lo, reach.hi,
+                ])
+            }
+            return enlarged(g ?? own, to: e)
         }
 
         // Noise like the photo's: shot noise, its variance ∝ light, scaled to this render's pixels
@@ -97,13 +117,8 @@ enum LensBlur {
         let noiseRamp = widest / unit / noiseFull
 
         return composite.apply(extent: e, arguments: [
-            light, slices[0], slices[1], slices[2], slices[3], strength, sigma, cover, grain, gain, noiseRamp, noise,
+            light, slices[0], slices[1], slices[2], slices[3], strength, sigma, grain, gain, noiseRamp, noise,
         ])?.cropped(to: e) ?? light
-    }
-
-    /// The larger of two masks, each pixel.
-    private static func larger(_ a: CIImage, _ b: CIImage, _ e: CGRect) -> CIImage {
-        a.applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: b]).cropped(to: e)
     }
 
     /// The soft kernel: a disc of 0.7 `radius` then a Gaussian of 0.18 (about tools/bokeh's cos²
@@ -143,11 +158,24 @@ enum LensBlur {
         #include <CoreImage/CoreImage.h>
         using namespace metal;
 
-        // What's gathered from: the layers' cover where the blur already there (the defocus map,
-        // σ / its most) is past the focus ramp.
-        [[stitchable]] float4 lbWeight(coreimage::sample_t cover, coreimage::sample_t sigma, float lo, float hi) {
-            float w = clamp(cover.r, 0.0, 1.0) * smoothstep(lo, hi, sigma.r);
+        // What's gathered from: where the blur already there (the defocus map, σ / its most) is
+        // past the focus ramp.
+        [[stitchable]] float4 lbWeight(coreimage::sample_t sigma, float lo, float hi) {
+            float w = smoothstep(lo, hi, sigma.r);
             return float4(w, w, w, 1.0);
+        }
+
+        // The weights split by depth: the subject's part (near 1) or the rest's.
+        [[stitchable]] float4 lbPart(coreimage::sample_t w, coreimage::sample_t front, float near) {
+            float f = clamp(front.r, 0.0, 1.0);
+            float p = w.r * (near > 0.5 ? f : 1.0 - f);
+            return float4(p, p, p, 1.0);
+        }
+
+        // A mask's Lens Blur added to the strength where its mask is.
+        [[stitchable]] float4 lbAdd(coreimage::sample_t strength, coreimage::sample_t mask, float amount) {
+            float s = strength.r + amount * clamp(mask.r, 0.0, 1.0);
+            return float4(s, s, s, 1.0);
         }
 
         // The light counted by its weight.
@@ -163,23 +191,32 @@ enum LensBlur {
             return float4(mix(own.rgb, g, smoothstep(lo, hi, d)), 1.0);
         }
 
+        // In depth order: the subject's gather on the subject, the rest's on the rest, each the
+        // pixel's own light where too little of its part is in reach.
+        [[stitchable]] float4 lbGatherDepth(coreimage::sample_t numRest, coreimage::sample_t denRest,
+                                            coreimage::sample_t numNear, coreimage::sample_t denNear,
+                                            coreimage::sample_t own, coreimage::sample_t front, float lo, float hi) {
+            float3 rest = mix(own.rgb, numRest.rgb / max(denRest.r, 1e-5), smoothstep(lo, hi, denRest.r));
+            float3 near = mix(own.rgb, numNear.rgb / max(denNear.r, 1e-5), smoothstep(lo, hi, denNear.r));
+            return float4(mix(rest, near, clamp(front.r, 0.0, 1.0)), 1.0);
+        }
+
         // Each pixel's radius (strength × the blur already there × gain, 0…1 of the widest) picks
-        // between the sharp light and the four slices (¼, ½, ¾ and all of the widest); laid in by
-        // the cover, with noise (grain about ½) as the photo's, ∝ √light, where it's smoothed.
+        // between the sharp light and the four slices (¼, ½, ¾ and all of the widest); with noise
+        // (grain about ½) as the photo's, ∝ √light, where it's smoothed. Strength 0: the sharp light.
         [[stitchable]] float4 lbComposite(coreimage::sample_t sharp, coreimage::sample_t q1, coreimage::sample_t q2,
                                           coreimage::sample_t q3, coreimage::sample_t q4, coreimage::sample_t strength,
-                                          coreimage::sample_t sigma, coreimage::sample_t cover, coreimage::sample_t grain,
+                                          coreimage::sample_t sigma, coreimage::sample_t grain,
                                           float gain, float noiseRamp, float noise) {
-            float r = clamp(strength.r * sigma.r * gain, 0.0, 1.0);
+            float r = clamp(clamp(strength.r, 0.0, 1.0) * sigma.r * gain, 0.0, 1.0);
             float s = r * 4.0;
             float3 b = s < 1.0 ? mix(sharp.rgb, q1.rgb, s)
                      : s < 2.0 ? mix(q1.rgb, q2.rgb, s - 1.0)
                      : s < 3.0 ? mix(q2.rgb, q3.rgb, s - 2.0)
                      : mix(q3.rgb, q4.rgb, min(s - 3.0, 1.0));
-            float c = clamp(cover.r, 0.0, 1.0);
             float l = max(dot(b, float3(0.2126, 0.7152, 0.0722)), 0.0);
-            float3 n = (grain.rgb - 0.5) * (sqrt(noise * l) * c * smoothstep(0.0, 1.0, r * noiseRamp));
-            return float4(mix(sharp.rgb, b, c) + n, 1.0);
+            float3 n = (grain.rgb - 0.5) * (sqrt(noise * l) * smoothstep(0.0, 1.0, r * noiseRamp));
+            return float4(b + n, 1.0);
         }
         """
 }

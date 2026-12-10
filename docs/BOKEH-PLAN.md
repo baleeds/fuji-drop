@@ -9,16 +9,24 @@ layer (`docs/MASKS-PLAN.md`) and the removal fill (`docs/REMOVE-PLAN.md`).
   X-T1's photos shot open already have real defocus; Lens Blur makes it creamier and a little
   stronger, as a faster lens would have. (This replaces the first plan, which blurred the masked
   area by one amount with a fade from the subject's feet: see "What changed" below.)
-- **Any mask can carry Lens Blur**, **except the Subject**: the slider is hidden on a Subject layer
-  that isn't inverted (it would only blur the subject itself). Inverted, it's the Background and
-  shows it. Person and every other region keep it; Skin doesn't (People has it, on the person).
+- **A whole-frame Lens Blur in the Detail tool is the main control** (owner, Dec 10, after
+  trying v1): the defocus map already decides what's out of focus, so the slider needn't be tied
+  to the Background. A subject close to the camera gets its own falloff (a far shoulder)
+  smoothed too; its sharp face stays as it is.
+- **Each mask's Lens Blur adds to it**, −1…1, as a mask's Texture does: more behind the subject,
+  none on a lamppost. The sum is clamped to 0…1. With the whole frame's at 0 a mask's works on its
+  own, as in v1. Every region has it, the Subject included; Skin doesn't (People has it).
+- **The Subject orders depth, without limiting where the blur goes**: the subject's soft parts
+  are gathered only from the subject, the rest only from the rest, so a soft shoulder takes on no
+  background colour and the background no halo. Lens Blur needs the masks measured for this,
+  mask or not.
 - **Round only** to start; no blade shapes.
 - **No fill behind the subject, for now**: the prototype found no difference. Back on the table
   only if a real photo shows thin or smeared discs at the subject's edge.
 
 ## The goal
 
-A **Lens Blur** slider on a mask layer (the Background first of all) that takes a photo shot
+A **Lens Blur** slider (the Detail tool's, each mask adding to it) that takes a photo shot
 with shallow depth of field and leaves its out-of-focus areas as a faster lens would have: the
 same picture, the same depth, but smoother bokeh. Busy, nervous bokeh (hard-edged discs, the
 double edges foliage gets from some lenses, harsh outlines) melts; what's in focus stays as it
@@ -36,9 +44,9 @@ wrong way round: the photo itself says how far out of focus each part is. So:
 | What stays sharp | The subject, and the ground at the feet by the fade | Whatever is in focus, by measurement |
 | Kernel | Flat disc, a brighter rim | Soft round kernel, no rim (a rim is what makes bokeh nervous) |
 | Highlights | Lifted, to make bright discs | Kept: they're discs already; tuned only so smoothing doesn't grey them |
-| Gather from | The masked area | The masked area that's already out of focus |
+| Gather from | The masked area | What's already out of focus, the subject and the rest apart |
 
-Kept from the first plan: the gather from the background only (no halo), the layered render, the
+Kept from the first plan: no gather across the subject's edge (no halo), the layered render, the
 noise put back, the hair seen through, every layer's Lens Blur in one blur.
 
 ## Why smoothing with a plain blur looks wrong
@@ -98,28 +106,31 @@ prototype found it needs:
 
 ### One blur, many masks
 
-Each layer with Lens Blur contributes `amount × its mask` to a **strength map**:
-`strength(x) = max over the layers of amount_i · mask_i(x)` (max, so two overlapping layers at
-0.5 don't make 1). The added blur at each pixel is
+The whole frame's Lens Blur and each layer's make a **strength map**:
+`strength(x) = clamp(whole + Σ over the layers of amount_i · mask_i(x), 0, 1)` (each layer's
+−1…1). The added blur at each pixel is
 
     r(x) = strength(x) · k · σ(x),   capped at about 3 % of the long edge
 
 with `k` set so Lens Blur 1 is roughly two stops faster (the blur already there doubled: blur grows with the aperture's width, √2 a stop). In
 focus (σ ≈ 0) nothing changes, whatever the mask.
 
-- The gather's weights are the strength map times "already out of focus" (a ramp on σ), choked,
-  so sharp things (the subject, a sign in the focus plane) never bleed into what's smoothed.
+- The gather's weights are "already out of focus" (a ramp on σ), choked, so sharp things (a
+  sign in the focus plane, a sharp face) never bleed into what's smoothed. With a Subject they're
+  split by its matte into two gathers, the subject's and the rest's, each laid on its own part
+  (depth order). This doubles the blurs when there's a subject: time it on the phone.
 - The render is in a few radius slices, each blurred with one fixed kernel at a reduced size and
   blended by `r(x)`: the same machinery v2 uses for depth.
 
 ### The steps
 
 1. **Defocus map** σ(x), as above.
-2. **Weights** `w` = strength × ramp(σ), choked a little.
-3. **Smoothing, background only:** `blur(img · w) / blur(w)` with a soft round kernel, in radius
-   slices, at ½ or ¼ size then enlarged. Where the subject was, the gather uses only what's
-   out of focus, so no halo.
-4. **Composite through the masks**, sharp where `r` is 0. Part-transparent hair keeps the
+2. **Weights** `w` = ramp(σ), split by the Subject's matte into its part and the rest's, each
+   choked a little.
+3. **Smoothing:** `blur(img · w) / blur(w)` per part with a soft round kernel, in radius
+   slices, at ½ or ¼ size then enlarged, each part's laid on its own part. The gather uses only
+   what's out of focus, so no halo.
+4. **Composite by the radius**, sharp where `r` is 0. Part-transparent hair keeps the
    background seen through it; it's already defocused, so unmixing it (the first plan's step) is
    to check on the prototype, not assumed.
 5. **Noise put back**, matched to the photo's at its ISO, on the smoothed area only.
@@ -151,7 +162,11 @@ phone against the 47–57 ms mask renders in `MASKS-PLAN.md`.
    measured on the CPU once per decode, held) and the render (`LensBlur.swift`), steps 1–5; tests
    (`LensBlurTests`, and Lens Blur in `MaskTests.testEditorAndExportRenderLayersAlike`).
    Written Dec 10 without a Swift toolchain: to build, run `tools/build-kernels.sh` for its kernels,
-   run the tests, and time the defocus map and a render on the phone.
+   run the tests, and time the defocus map and a render on the phone. Then (Dec 10, after the
+   owner tried it) the whole frame's slider in Detail, each mask's adding −1…1, and the depth
+   order (`LensBlurTests.testTheWholeFrameSmoothsWhatsOutOfFocusOnly`, `testAMaskTakesItAway`,
+   `testASoftSubjectTakesNoBackgroundColour`). Version 23 was never released, so its masks'
+   values keep their meaning on their own; how they mix with each other changed (they add).
 3. **v2:** the depth model, if the defocus map falls short.
 
 ## Step 1: the prototype, first plan (Dec 10)
