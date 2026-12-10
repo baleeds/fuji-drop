@@ -18,14 +18,19 @@ public struct MaskBrush: Codable, Hashable, Sendable {
     /// Feather, at first.
     public static let sizes: ClosedRange<Double> = 0.003...0.25
     public static let sizeDefault = 0.04, featherDefault = 0.6
-    /// Where a dab of `radius` with `feather` (0…1) is full and where it's gone: the fade is
-    /// `feather` × 2 radii wide, centred on the radius (half strength there, whatever the
-    /// feather), so Size keeps the edge where the ring is and Feather widens it both ways. At
-    /// full Feather it fades from the centre to twice the radius: wide enough that a stroke's
-    /// edge still looks soft once its middle is full.
+    /// Where a dab of `radius` with `feather` (0…1) is full and where it's gone: Feather's share
+    /// of the radius fades, out to the radius (the ring), whatever the Feather.
     public static func fade(radius: Double, feather: Double) -> (inner: Double, outer: Double) {
-        let f = min(max(feather, 0), 1)
-        return (radius * (1 - f), radius * (1 + f))
+        (radius * (1 - min(max(feather, 0), 1)), radius)
+    }
+
+    /// A dab's strength `t` of the way in from its edge to where it's full (0…1): a smoothstep
+    /// raised to 2.2. Masks are blended in linear light, where a half-strength mask looks well
+    /// over half done; the power undoes that, so the fade looks even on screen rather than full
+    /// most of the way out with a thin soft rim.
+    public static func falloff(_ t: Double) -> Double {
+        let t = min(max(t, 0), 1)
+        return pow(t * t * (3 - 2 * t), 2.2)
     }
 
     /// A Size as the editors show it: "4.0%".
@@ -206,7 +211,7 @@ public final class BrushCanvas {
     }
 
     /// Starts a stroke: `size` the brush's radius as a share of the long edge; `feather` 0…1 how
-    /// wide its edge fades, centred on the radius (`MaskBrush.fade`); `erase` takes away.
+    /// much of it fades out (`MaskBrush.fade`); `erase` takes away.
     public func begin(size: Double, feather: Double, erase: Bool) {
         base = out
         stroke = [UInt8](repeating: 0, count: width * height)
@@ -216,7 +221,7 @@ public final class BrushCanvas {
     }
 
     /// The stroke on to `point` (normalized in the decoded picture, top-left origin): dabs a tenth
-    /// of their reach apart. False if it's too near the last to place one (nothing changed).
+    /// of the radius apart. False if it's too near the last to place one (nothing changed).
     @discardableResult
     public func paint(to point: CGPoint) -> Bool {
         let p = CGPoint(x: point.x * Double(width), y: point.y * Double(height))
@@ -251,14 +256,22 @@ public final class BrushCanvas {
         return (MaskBrush(file: file), png)
     }
 
-    /// One dab at `c` (pixels): full inside the hard part, easing out (smoothstep) through the
-    /// radius, where it's half, to the fade's outer edge (`MaskBrush.fade`).
+    /// `MaskBrush.falloff` as 8-bit levels, `falloffSteps` + 1 of them from the edge in: looked up
+    /// per pixel rather than a `pow` each.
+    private static let falloffSteps = 1024
+    private static let falloffLevels: [UInt8] = (0...falloffSteps).map {
+        UInt8((MaskBrush.falloff(Double($0) / Double(falloffSteps)) * 255).rounded())
+    }
+
+    /// One dab at `c` (pixels): full inside the hard part, easing out (`MaskBrush.falloff`) to
+    /// the radius.
     private func dab(_ c: CGPoint) {
         let outer = self.outer, inner = self.inner
         let x0 = max(Int((c.x - outer).rounded(.down)), 0), x1 = min(Int((c.x + outer).rounded(.up)), width - 1)
         let y0 = max(Int((c.y - outer).rounded(.down)), 0), y1 = min(Int((c.y + outer).rounded(.up)), height - 1)
         guard x0 <= x1, y0 <= y1 else { return }
         let w = width, soft = max(outer - inner, 0.001), erase = erase
+        let levels = Self.falloffLevels, steps = Double(Self.falloffSteps)
         stroke.withUnsafeMutableBufferPointer { s in
             base.withUnsafeBufferPointer { b in
                 out.withUnsafeMutableBufferPointer { o in
@@ -273,12 +286,7 @@ public final class BrushCanvas {
                             let dx = Double(x) + 0.5 - c.x
                             let d = (dx * dx + dy * dy).squareRoot()
                             guard d < outer else { continue }
-                            var v = 1.0
-                            if d > inner {
-                                let t = 1 - (d - inner) / soft
-                                v = t * t * (3 - 2 * t)
-                            }
-                            let level = UInt8((v * 255).rounded())
+                            let level = d > inner ? levels[Int((1 - (d - inner) / soft) * steps)] : 255
                             let i = y * w + x
                             guard level > s[i] else { continue }
                             s[i] = level

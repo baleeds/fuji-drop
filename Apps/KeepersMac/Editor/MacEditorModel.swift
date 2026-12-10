@@ -1091,8 +1091,8 @@ final class MacEditorModel: ObservableObject {
         drawnTarget.flatMap { t in t.selection.brush.map { (t.layer, t.selection.id, $0) } }
     }
 
-    /// The brush's radius, a share of the picture's long edge, and how wide its edge fades (0…1,
-    /// `MaskBrush.fade`); remembered on this Mac.
+    /// The brush's radius, a share of the picture's long edge, and how much of it fades out
+    /// (0…1, `MaskBrush.fade`); remembered on this Mac.
     @Published var brushSize = UserDefaults.standard.object(forKey: "brushSize") as? Double ?? MaskBrush.sizeDefault {
         didSet { UserDefaults.standard.set(brushSize, forKey: "brushSize") }
     }

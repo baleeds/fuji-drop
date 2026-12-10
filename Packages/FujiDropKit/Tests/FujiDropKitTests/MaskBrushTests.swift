@@ -32,35 +32,38 @@ final class MaskBrushTests: XCTestCase {
 
     func testStrokeIsFullAlongItsPathAndSoftAtItsEdge() throws {
         let c = try canvas()
-        // Radius 0.02 of the long edge: 30 px; Feather 0.5 fades it from 15 px to 45 px.
+        // Radius 0.02 of the long edge: 30 px; half of it feathered.
         c.begin(size: 0.02, feather: 0.5, erase: false)
         c.paint(to: CGPoint(x: 0.2, y: 0.5))
         c.paint(to: CGPoint(x: 0.6, y: 0.5))
         XCTAssertEqual(level(c, 600, 500), 1, "on the path")
         XCTAssertEqual(level(c, 600, 500 + 10), 1, "inside the hard part")
-        XCTAssertEqual(level(c, 600, 500 + 29), 0.5, accuracy: 0.05, "half at the radius")
-        let edge = level(c, 600, 500 + 38)
-        XCTAssertGreaterThan(edge, 0.05)
-        XCTAssertLessThan(edge, 0.4, "the feather, past the radius")
-        XCTAssertEqual(level(c, 600, 500 + 46), 0, "past the fade")
+        let edge = level(c, 600, 500 + 20)
+        XCTAssertGreaterThan(edge, 0.1)
+        XCTAssertLessThan(edge, 0.9, "the feather")
+        XCTAssertEqual(level(c, 600, 500 + 31), 0, "past the radius")
         XCTAssertEqual(level(c, 1200, 500), 0, "past the end")
         XCTAssertEqual(level(c, 300, 500), 1, "the start")
     }
 
-    /// The fade's width is a share of the brush's radius: at full Feather a large brush's edge
-    /// is as soft, for its size, as a small one's, half strength at the radius, gone at twice it.
+    /// The fade is a share of the brush's radius: at full Feather a stroke's edge follows
+    /// `MaskBrush.falloff` from its path out to the radius, a large brush as a small one; already
+    /// under a quarter strength halfway out, so it looks even once blended in linear light.
     func testFeatherScalesWithSize() throws {
-        for size in [0.01, 0.1] {
+        XCTAssertEqual(MaskBrush.falloff(0.5), 0.218, accuracy: 0.001)
+        for size in [0.02, 0.1] {
             let c = try canvas()
             let r = size * 1500
             c.begin(size: size, feather: 1, erase: false)
             c.paint(to: CGPoint(x: 0.2, y: 0.5))
             c.paint(to: CGPoint(x: 0.8, y: 0.5))
-            func at(_ share: Double) -> Double { level(c, 750, 500 + Int((share * r).rounded())) }
-            XCTAssertEqual(at(0.5), 0.84, accuracy: 0.06, "size \(size)")
-            XCTAssertEqual(at(1), 0.5, accuracy: 0.06, "size \(size)")
-            XCTAssertEqual(at(1.5), 0.16, accuracy: 0.06, "size \(size)")
-            XCTAssertEqual(at(2.05), 0, "size \(size)")
+            for share in [0.25, 0.5, 0.75] {
+                let k = Int(share * r)
+                // The pixel's centre is half a pixel past `k`.
+                XCTAssertEqual(level(c, 750, 500 + k), MaskBrush.falloff(1 - (Double(k) + 0.5) / r), accuracy: 0.02,
+                               "size \(size), \(share) of the way out")
+            }
+            XCTAssertEqual(level(c, 750, 500 + Int(r) + 1), 0, "past the radius, size \(size)")
         }
     }
 
@@ -68,8 +71,8 @@ final class MaskBrushTests: XCTestCase {
     /// fills it in; erasing takes it away.
     func testStrokesBuildUpButNotWithinOne() throws {
         let c = try canvas()
-        // At the radius (30 px from the dab): half.
-        let edge = 750 + 30
+        // A third of the way out (10 px from the dab): about half.
+        let edge = 750 + 10
         c.begin(size: 0.02, feather: 1, erase: false)
         c.paint(to: CGPoint(x: 0.5, y: 0.5))
         let once = level(c, edge, 500)
