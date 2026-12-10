@@ -1982,6 +1982,7 @@ private struct MaskSliders: View {
                 model.source?.regionTemperatureLabel(slider: v, edit: model.settings.temperature) ?? EditRenderer.Source.tintLabel(v)
             })
         case .tint: EditSlider("Tint", value: value, model: model, display: EditRenderer.Source.tintLabel)
+        case .lensBlur: EditSlider("Lens Blur", value: value, range: 0...1, model: model)
         case .saturation: EditSlider("Saturation", value: value, model: model)
         case .hue:
             EditSlider("Hue", value: value, model: model,

@@ -81,8 +81,13 @@ import Foundation
 /// - 22: removals (`removals`, `Removal`; docs/REMOVE-PLAN.md): things taken out of the photo,
 ///   filled in the decoded light. Only edits with removals are saved as 22, so older apps, which
 ///   would drop them, leave those alone.
+/// - 23: Lens Blur in a mask (`MaskAdjustments.lensBlur`; docs/BOKEH-PLAN.md): the masked area
+///   defocused as a wider aperture would have left it, on the decoded light. Only edits that use
+///   it are saved as 23, so older apps, which would drop it, leave those alone.
 public struct EditSettings: Codable, Equatable, Sendable {
-    public static let currentVersion = 22
+    public static let currentVersion = 23
+    /// The first version with Lens Blur; edits without it save as an earlier one.
+    static let lensBlurVersion = 23
     /// The first version with removals; edits without them save as an earlier one.
     static let removalsVersion = 22
     /// The first version with masks of several selections; edits without them save as an earlier one.
@@ -135,6 +140,10 @@ public struct EditSettings: Codable, Equatable, Sendable {
         /// not a tint on the finished picture as Warmth is.
         public var temperature: Double = 0
         public var tint: Double = 0
+        /// Lens Blur, 0…1 (`LensBlur`): the area out of focus as a wider aperture would have left
+        /// it, its discs at 1 about 3 % of the frame's long edge. Not applied with the layer's other
+        /// sliders: every layer's is gathered into one blur on the decoded light, first of all.
+        public var lensBlur: Double = 0
 
         public init(exposure: Double = 0, highlights: Double = 0, contrast: Double = 0, dehaze: Double = 0, clarity: Double = 0,
                     texture: Double = 0, sharpening: Double = 0,
@@ -144,7 +153,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
             (self.warmth, self.saturation, self.hue) = (warmth, saturation, hue)
         }
 
-        public var isIdentity: Bool { !usesTone && !usesDehaze && !usesDetail && !usesColour && !usesBalance }
+        public var isIdentity: Bool { !usesTone && !usesDehaze && !usesDetail && !usesColour && !usesBalance && !usesLensBlur }
+        var usesLensBlur: Bool { lensBlur > 0.001 }
         var usesBalance: Bool { abs(temperature) > 0.001 || abs(tint) > 0.001 }
         /// Exposure, Contrast or Highlights: on the light before the stock.
         var usesTone: Bool { abs(exposure) > 0.001 || abs(contrast) > 0.001 || usesHighlights }
@@ -156,6 +166,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
 
         private enum CodingKeys: String, CodingKey {
             case exposure, highlights, contrast, dehaze, clarity, texture, sharpening, warmth, saturation, hue, temperature, tint
+            case lensBlur
         }
 
 
@@ -173,6 +184,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
             hue = try c.decodeIfPresent(Double.self, forKey: .hue) ?? 0
             temperature = try c.decodeIfPresent(Double.self, forKey: .temperature) ?? 0
             tint = try c.decodeIfPresent(Double.self, forKey: .tint) ?? 0
+            lensBlur = try c.decodeIfPresent(Double.self, forKey: .lensBlur) ?? 0
         }
     }
 
@@ -406,6 +418,12 @@ public struct EditSettings: Codable, Equatable, Sendable {
     }
     /// Whether a mask uses Highlights (which needs the analysis's base layer).
     public var usesMaskHighlights: Bool { activeLayers.contains { $0.adjustments.usesHighlights } }
+    /// The layers whose Lens Blur renders (`LensBlur`): those with it whose region offers it (not
+    /// the Subject's own, which would only blur the subject).
+    var lensBlurLayers: [Mask] {
+        activeLayers.filter { $0.adjustments.usesLensBlur && $0.region.sliders.contains(.lensBlur) }
+    }
+    public var usesLensBlur: Bool { !lensBlurLayers.isEmpty }
     /// Whether a mask uses Dehaze (which needs the analysis's haze map).
     public var usesMaskDehaze: Bool { activeLayers.contains { $0.adjustments.usesDehaze } }
 
@@ -765,7 +783,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
     var forStorage: EditSettings {
         var s = self
         // The newest feature it uses, else the oldest version this format is still read as.
-        let uses = [(Self.removalsVersion, !removals.isEmpty), (Self.uprightVersion, usesUpright), (Self.maskSelectionsVersion, layers.contains { $0.isCombined || $0.isDrawn }),
+        let uses = [(Self.lensBlurVersion, activeLayers.contains { $0.adjustments.usesLensBlur }), (Self.removalsVersion, !removals.isEmpty), (Self.uprightVersion, usesUpright), (Self.maskSelectionsVersion, layers.contains { $0.isCombined || $0.isDrawn }),
                     (Self.backgroundHighlightsVersion, activeLayers.contains { $0.region == .background && $0.adjustments.usesHighlights }),
                     (Self.maskStepsVersion, activeSelections.contains { !$0.steps.isIdentity }), (Self.layersVersion, !layers.isEmpty), (Self.maskHighlightsVersion, usesVersion16Masks), (Self.colorToolsVersion, usesColorTools),
                     (Self.orientationVersion, rotation != 0 || mirrored)]

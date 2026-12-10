@@ -55,8 +55,15 @@ public enum MaskRegion: String, CaseIterable, Sendable {
     /// (sky, foliage, flowers, water, paintwork, skin). Windows' Exposure and Highlights, on the
     /// light before the stock, bring back a bright view outside; Skin's Highlights, glare and sun
     /// on the skin. People have tone only and skin Highlights and colour only: their keys are the
-    /// People tool's, kept for saved edits.
+    /// People tool's, kept for saved edits. Lens Blur (`LensBlur`) on every region but the Subject
+    /// (it would only blur the subject; its inverse, the Background, has it) and Skin (People has
+    /// it, on the person).
     public var sliders: [MaskSlider] {
+        let own = ownSliders
+        return self == .subject || self == .skin ? own : own + [.lensBlur]
+    }
+
+    private var ownSliders: [MaskSlider] {
         switch self {
         case .sky: return [.exposure, .contrast, .dehaze, .clarity, .texture, .sharpening, .warmth, .saturation, .hue]
         case .mountains: return [.exposure, .contrast, .dehaze, .clarity, .texture, .sharpening, .warmth, .saturation]
@@ -101,26 +108,29 @@ public enum MaskRegion: String, CaseIterable, Sendable {
     }
 
     /// The editors' sections of its sliders, in order: its light (Exposure, Highlights,
-    /// Contrast, Dehaze), its colour (Warmth, Saturation, Hue), then its detail (Texture,
-    /// Clarity, Sharpening). Skin's are one Skin section (Highlights, then its colour), so the
-    /// People mask doesn't show two Light sections in a row.
+    /// Contrast, Dehaze), its colour (Warmth, Saturation, Hue), its detail (Texture,
+    /// Clarity, Sharpening), then Lens Blur. Skin's are one Skin section (Highlights, then its
+    /// colour), so the People mask doesn't show two Light sections in a row.
     public var sliderSections: [(title: String, sliders: [MaskSlider])] {
         if self == .skin { return [("Skin", sliders)] }
         let light: [MaskSlider] = [.exposure, .highlights, .contrast, .dehaze], detail: [MaskSlider] = [.texture, .clarity, .sharpening]
+        let lens: [MaskSlider] = [.lensBlur]
         let sections = [("Light", sliders.filter(light.contains)),
-                        ("Color", sliders.filter { !light.contains($0) && !detail.contains($0) }),
-                        ("Detail", detail.filter(sliders.contains))]
+                        ("Color", sliders.filter { !light.contains($0) && !detail.contains($0) && !lens.contains($0) }),
+                        ("Detail", detail.filter(sliders.contains)),
+                        ("Lens", lens.filter(sliders.contains))]
         return sections.filter { !$0.1.isEmpty }
     }
 
     static let sceneGroups = allCases.compactMap(\.sceneGroup)
 }
 
-/// One slider of a mask region (`MaskRegion.sliders`), and when it acts: Exposure, Highlights,
-/// Contrast, Dehaze, Temperature and Tint on the light before the stock, the rest on the stock's
-/// picture.
+/// One slider of a mask region (`MaskRegion.sliders`), and when it acts: Lens Blur on the decoded
+/// light first of all (every layer's together, `LensBlur`); Exposure, Highlights, Contrast,
+/// Dehaze, Temperature and Tint on the light before the stock; the rest on the stock's picture.
 public enum MaskSlider: String, CaseIterable, Sendable {
     case exposure, highlights, contrast, dehaze, clarity, texture, sharpening, warmth, saturation, hue, temperature, tint
+    case lensBlur
 
     public var keyPath: WritableKeyPath<EditSettings.MaskAdjustments, Double> {
         switch self {
@@ -136,6 +146,7 @@ public enum MaskSlider: String, CaseIterable, Sendable {
         case .hue: return \.hue
         case .temperature: return \.temperature
         case .tint: return \.tint
+        case .lensBlur: return \.lensBlur
         }
     }
 }
