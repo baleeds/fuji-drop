@@ -43,8 +43,8 @@ targets:
     templates: [PhotoApp]
     # Apps/Shared: SwiftUI pieces both apps' editors use.
     sources: [Apps/FujiDrop, Apps/Shared]
-    # Merged with the generated Info.plist. "Also keep RAF files" (Settings › Saving) puts
-    # originals in Documents/RAF; these show that folder in the Files app.
+    # Merged with the generated Info.plist. "Also keep RAW files" (Settings › Saving) puts
+    # originals in Documents/RAW; these show that folder in the Files app.
     info:
       path: Config/FujiDrop-Info.plist
       properties:

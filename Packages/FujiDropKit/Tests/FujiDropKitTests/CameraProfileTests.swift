@@ -16,6 +16,7 @@ final class CameraProfileTests: XCTestCase {
         XCTAssertEqual(profile("FUJIFILM X-T5").model, "X-T5")
         XCTAssertEqual(profile("Fujifilm X100V").model, "X100V")
         XCTAssertEqual(profile("FUJIFILM GFX 50S II").model, "GFX 50S II")
+        XCTAssertEqual(profile("FinePix X100", make: "FUJIFILM").model, "X100")
         XCTAssertEqual(profile("X-T1", make: "FUJIFILM").make?.id, "fujifilm")
     }
 

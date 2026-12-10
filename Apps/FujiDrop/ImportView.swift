@@ -404,11 +404,11 @@ private struct MomentsFeed: View {
 // MARK: - Connect
 
 /// The Connect sheet: what the app does, how to plug the camera in, and the connect button,
-/// or RAFs already on the phone. While connecting it shows where things are up to; on failure,
+/// or RAWs already on the phone. While connecting it shows where things are up to; on failure,
 /// what to do next.
 private struct ConnectView: View {
     @ObservedObject var camera: CameraSession
-    /// Progress while finding RAFs on the phone; nil when not scanning.
+    /// Progress while finding RAWs on the phone; nil when not scanning.
     let phoneStatus: String?
     /// Why the last phone pick didn't open.
     let phoneMessage: String?

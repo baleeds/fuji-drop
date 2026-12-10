@@ -227,9 +227,11 @@ public enum Cameras {
         return makes.first { $0.rawExtensions.contains(ext) }
     }
 
-    /// The makes the app imports, for text: "Fujifilm and Nikon".
+    /// The makes the app imports, for the app's English text: "Fujifilm and Nikon".
     public static var makeNames: String {
-        ListFormatter.localizedString(byJoining: makes.map(\.displayName))
+        let names = makes.map(\.displayName)
+        guard names.count > 1 else { return names.first ?? "" }
+        return names.dropLast().joined(separator: ", ") + " and " + names.last!
     }
 
     /// Their RAW types, for text: "RAF or NEF".
@@ -240,7 +242,7 @@ public enum Cameras {
     }
 
     /// Each make's USB setting, for the Connect steps: "Fujifilm: set its USB mode to … Nikon:
-    /// nothing to set."
+    /// no USB setting needed."
     public static var usbSetup: String {
         makes.filter { !$0.usbSetup.isEmpty }.map { "\($0.displayName): \($0.usbSetup)" }.joined(separator: " ")
     }

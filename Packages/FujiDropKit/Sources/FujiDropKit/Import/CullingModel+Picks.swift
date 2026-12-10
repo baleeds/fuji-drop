@@ -236,13 +236,7 @@ extension CullingModel: KeepQueueHost {
         let error = await Background.decode { () -> String? in
             let fm = FileManager.default
             try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
-            var target = folder.appendingPathComponent(raw.lastPathComponent)
-            if let existing = (try? fm.attributesOfItem(atPath: target.path))?[.size] as? Int64 {
-                if existing == size { return nil }
-                let base = raw.deletingPathExtension().lastPathComponent
-                target = folder.appendingPathComponent("\(base)-\(size).\(raw.pathExtension)")
-                if fm.fileExists(atPath: target.path) { return nil }
-            }
+            guard let target = ImportConfiguration.keptName(for: raw.lastPathComponent, size: size, in: folder) else { return nil }
             do {
                 try fm.linkOrCopy(raw, to: target)
                 return nil

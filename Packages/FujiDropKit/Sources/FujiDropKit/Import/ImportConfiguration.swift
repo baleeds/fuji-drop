@@ -85,8 +85,9 @@ public struct ImportConfiguration: Sendable {
 
     /// Moves the kept originals from the folder's name before Nikon (Dec 2026: "RAF" on the
     /// phone, "Kept RAF" on the Mac, beside the new one) to `keptRAWFolder`, once (at launch).
-    /// A file already in the new folder stays; the old folder goes when emptied. Returns what
-    /// couldn't move, which is logged.
+    /// A file whose name is taken is named as `keptName` names it, or dropped if the new folder
+    /// already holds it; the old folder goes when emptied. Returns what couldn't move, which is
+    /// logged.
     @discardableResult
     public func moveOldKeptFolder(named oldName: String) -> [String] {
         let old = keptRAWFolder.deletingLastPathComponent().appendingPathComponent(oldName, isDirectory: true)
@@ -99,12 +100,30 @@ public struct ImportConfiguration: Sendable {
             return failed
         }
         for name in (try? fm.contentsOfDirectory(atPath: old.path)) ?? [] {
-            let target = keptRAWFolder.appendingPathComponent(name)
-            if fm.fileExists(atPath: target.path) { continue }
-            do { try fm.moveItem(at: old.appendingPathComponent(name), to: target) } catch { failed.append("\(name): \(error.localizedDescription)") }
+            let source = old.appendingPathComponent(name)
+            let size = (try? fm.attributesOfItem(atPath: source.path))?[.size] as? Int64 ?? -1
+            do {
+                if let target = Self.keptName(for: name, size: size, in: keptRAWFolder) {
+                    try fm.moveItem(at: source, to: target)
+                } else {
+                    try fm.removeItem(at: source)
+                }
+            } catch { failed.append("\(name): \(error.localizedDescription)") }
         }
         if ((try? fm.contentsOfDirectory(atPath: old.path)) ?? []).isEmpty { try? fm.removeItem(at: old) }
         return failed
+    }
+
+    /// Where a RAW named `name` of `size` bytes goes in `folder`: under its own name, or, when
+    /// another card's file has that name, with its size appended ("DSCF0002-51234567.RAF");
+    /// nil when the folder already holds it (same name and size).
+    static func keptName(for name: String, size: Int64, in folder: URL) -> URL? {
+        let fm = FileManager.default
+        let target = folder.appendingPathComponent(name)
+        guard let existing = (try? fm.attributesOfItem(atPath: target.path))?[.size] as? Int64 else { return target }
+        if existing == size { return nil }
+        let sized = folder.appendingPathComponent("\((name as NSString).deletingPathExtension)-\(size).\((name as NSString).pathExtension)")
+        return fm.fileExists(atPath: sized.path) ? nil : sized
     }
 
     private static let log = Logger(subsystem: "FujiDropKit", category: "ImportConfiguration")

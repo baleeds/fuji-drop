@@ -2,7 +2,7 @@ import AppKit
 import FujiDropKit
 import SwiftUI
 
-/// Import on the Mac (docs/DESKTOP-PLAN.md › Import and culling): connect the X-T1 or open a
+/// Import on the Mac (docs/DESKTOP-PLAN.md › Import and culling): connect a camera or open a
 /// card or folder, then pick a day in the sidebar to cull it. Culling is the import: what you
 /// keep goes into the library as you go.
 struct ImportScreen: View {
@@ -142,7 +142,7 @@ extension CullingModel {
 /// Opening and ejecting, shared by the sidebar, the import screen and the toolbar.
 @MainActor
 enum ImportActions {
-    /// Opens a card (in a card reader) or any folder of RAFs, with its subfolders.
+    /// Opens a card (in a card reader) or any folder of RAWs, with its subfolders.
     static func openFolder(_ model: CullingModel) {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true

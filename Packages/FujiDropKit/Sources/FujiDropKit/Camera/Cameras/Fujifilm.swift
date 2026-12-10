@@ -56,9 +56,9 @@ extension Cameras {
             return xTrans
         }
 
-        /// "FUJIFILM X-T1" → "X-T1"; "GFX 50S II" stays whole.
+        /// "FUJIFILM X-T1" → "X-T1"; "FinePix X100" → "X100"; "GFX 50S II" stays whole.
         @Sendable static func modelName(_ name: String) -> String {
-            let s = Cameras.dropping(["FUJIFILM", "FUJI"], from: name)
+            let s = Cameras.dropping(["FUJIFILM", "FUJI", "FINEPIX"], from: name)
             if s.hasPrefix("GFX") { return s }
             return s.split(separator: " ").first.map(String.init) ?? ""
         }

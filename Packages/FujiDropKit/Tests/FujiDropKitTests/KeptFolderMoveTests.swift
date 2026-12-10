@@ -37,20 +37,31 @@ final class KeptFolderMoveTests: XCTestCase {
     /// own file kept, the old folder left only with what didn't move.
     func testMergesIntoAnExistingFolder() throws {
         try write("DSCF0001.RAF", in: "Kept RAF")
-        try write("DSCF0002.RAF", in: "Kept RAF", "old")
+        try write("DSCF0002.RAF", in: "Kept RAF", "older")
         try write("DSCF0002.RAF", in: "Kept RAW", "new")
         try write("DSC_0089.NEF", in: "Kept RAW")
         let config = ImportConfiguration(keptRAWFolder: root.appendingPathComponent("Kept RAW"))
         config.moveOldKeptFolder(named: "Kept RAF")
-        XCTAssertEqual(names("Kept RAW"), ["DSCF0001.RAF", "DSCF0002.RAF", "DSC_0089.NEF"])
+        XCTAssertEqual(names("Kept RAW"), ["DSCF0001.RAF", "DSCF0002-5.RAF", "DSCF0002.RAF", "DSC_0089.NEF"])
         XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("Kept RAW/DSCF0002.RAF"), encoding: .utf8), "new")
-        XCTAssertEqual(names("Kept RAF"), ["DSCF0002.RAF"])
+        XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("Kept RAW/DSCF0002-5.RAF"), encoding: .utf8), "older")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Kept RAF").path))
+    }
+
+    /// A file the new folder already holds (same name and size) isn't kept twice.
+    func testDropsACopyAlreadyMoved() throws {
+        try write("DSCF0003.RAF", in: "Kept RAF", "same")
+        try write("DSCF0003.RAF", in: "Kept RAW", "same")
+        let config = ImportConfiguration(keptRAWFolder: root.appendingPathComponent("Kept RAW"))
+        XCTAssertEqual(config.moveOldKeptFolder(named: "Kept RAF"), [])
+        XCTAssertEqual(names("Kept RAW"), ["DSCF0003.RAF"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Kept RAF").path))
     }
 
     func testMakesInText() {
         XCTAssertEqual(Cameras.makeNames, "Fujifilm and Nikon")
         XCTAssertEqual(Cameras.rawTypes, "RAF or NEF")
         XCTAssertTrue(Cameras.usbSetup.hasPrefix("Fujifilm: set its USB mode to USB CARD READER"))
-        XCTAssertTrue(Cameras.usbSetup.contains("Nikon: nothing to set"))
+        XCTAssertTrue(Cameras.usbSetup.contains("Nikon: no USB setting needed."))
     }
 }
