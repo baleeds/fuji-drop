@@ -116,7 +116,7 @@ final class CameraProfileTests: XCTestCase {
         let sensor = Sensor(id: "s", pattern: .bayer, traits: CameraTraits(startExposure: 0.5, detailNoise: DetailNoise(cleanISO: 1600, noisyISO: 12800, noisyShare: 0.3)))
         let body = Body("B1", sensor: sensor, traits: CameraTraits(startExposure: 0.25))
         let make = Make(id: "m", displayName: "M", names: ["M"], showsNameWithModel: true, rawExtensions: [],
-                        normalize: { $0 }, recognizes: { _ in false }, bodies: [body], sensorFor: { _ in nil },
+                        normalize: { $0 }, recognizes: { _ in false }, bodies: [body], sensorFor: { _ in Sensor(id: "plain", pattern: .bayer) },
                         traits: CameraTraits(startExposure: 1, noise: NoiseTuning.xT1))
         let p = make.profile(model: "B1")
         XCTAssertEqual(p.startExposure, 0.25, "body")

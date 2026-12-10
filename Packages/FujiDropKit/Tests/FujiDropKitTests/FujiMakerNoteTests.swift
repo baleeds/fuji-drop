@@ -65,7 +65,7 @@ final class FujiMakerNoteTests: XCTestCase {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).RAF")
         try Data(raf + [UInt8](jpeg) + [1, 2, 3]).write(to: url)
         defer { try? FileManager.default.removeItem(at: url) }
-        XCTAssertEqual(RAFHeader.embeddedJPEG(in: url), jpeg)
+        XCTAssertEqual(RAWHeader.embeddedJPEG(in: url), jpeg)
         XCTAssertEqual(FujiMakerNote(raf: url)?.dynamicRangeStops, 1)
         // EXIF behind 200 KB of other segments: past the first read, found by reading it all.
         let filler = [UInt8](repeating: 0, count: 0xFFF0)

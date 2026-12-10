@@ -29,10 +29,8 @@ struct TuningView: View {
     @ObservedObject private var appLibrary = AppLibrary.shared
     @Environment(\.dismiss) private var dismiss
 
-    /// "the Nikon D7200", "the Nikon D5200 and Nikon D7200", or "these cameras" outside a session.
-    private var withoutDNG: String {
-        camerasWithoutDNG.isEmpty ? "these cameras" : "the " + ListFormatter.localizedString(byJoining: camerasWithoutDNG)
-    }
+    /// "the Nikon D7200", "the Nikon D5200 and Nikon D7200".
+    private var withoutDNG: String { "the " + ListFormatter.localizedString(byJoining: camerasWithoutDNG) }
 
     /// Not while an export runs, and only with edits to read (Photos' or the library's).
     private var canExport: Bool { !exporting && !(saved.isEmpty && appLibrary.library == nil) }

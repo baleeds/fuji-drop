@@ -36,10 +36,10 @@ enum LinearOutput {
 
         // The same linear data as the RAF, so the RAF's own BaselineExposure, read without
         // decoding it (a RAF decode, even a 256 px draft, keeps ~370 MB), plus the DR stops the
-        // editor adds to a RAF (`EditRenderer.Source.dynamicRangeStops`) and can't read from a DNG.
+        // editor adds to a RAF (`EditRenderer.Source.exposurePushStops`) and can't read from a DNG.
         var baseline = stops, from = "fallback"
         if let rafBaseline = CIRAWFilter(imageURL: raw)?.baselineExposure {
-            let dr = FujiMakerNote(raf: raw)?.dynamicRangeStops ?? 0
+            let dr = Cameras.profile(of: raw).makerNotes(of: raw)?.exposurePushStops ?? 0
             baseline = Double(rafBaseline) + dr + stops
             from = String(format: "RAF %+.2f%@%@", rafBaseline, dr > 0 ? String(format: ", DR +%.0f", dr) : "",
                           stops != 0 ? String(format: ", storage %+.0f", stops) : "")

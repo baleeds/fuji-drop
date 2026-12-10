@@ -30,7 +30,7 @@ final class MeterDataTests: XCTestCase {
                 "skin": grid.average(masks.faces?.mask(.skin)), "sky": masks.scene?.maps[.sky].map { grid.average(map: $0) } ?? grid.average(nil),
                 "labels": labels, "ownerExposure": owner.exposure,
                 "ownerHighlights": owner.highlights, "ownerShadows": owner.shadows,
-                "dr": source.dynamicRangeStops, "iso": source.iso ?? 0,
+                "dr": source.exposurePushStops, "iso": source.iso ?? 0,
             ])
             print("\(url.lastPathComponent): \(grid.width)×\(grid.height), subject \(masks.subject != nil), sky \(masks.scene?.maps[.sky] != nil)")
         }

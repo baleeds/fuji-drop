@@ -24,6 +24,8 @@ public struct TIFFRAWHeader: Equatable, Sendable {
     public var dateTimeOriginal: String?
     /// The JPEGs found, in file order.
     public var previews: [Preview]
+    /// Where the Exif MakerNote's bytes are in the file (`NikonMakerNote`).
+    public var makerNote: Range<Int>?
 
     public struct Preview: Equatable, Sendable {
         public var offset: Int
@@ -133,6 +135,9 @@ public struct TIFFRAWHeader: Equatable, Sendable {
             header.iso = try r.integers(exif[0x8827]).first
             header.exposureBias = try r.rationals(exif[0x9204]).first
             header.dateTimeOriginal = try r.string(exif[0x9003])
+            if let note = exif[0x927C], note.count > 12, note.count < 1 << 20 {
+                header.makerNote = note.valueOffset..<(note.valueOffset + note.count)
+            }
         }
         for offset in try r.integers(ifd0[0x014A]) {
             if let p = try r.preview(try r.entries(at: offset)) { header.previews.append(p) }

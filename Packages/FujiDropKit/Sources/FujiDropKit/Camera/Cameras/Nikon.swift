@@ -2,7 +2,7 @@ import Foundation
 
 extension Cameras {
     /// Nikon: Bayer bodies. No traits of its own yet: the D5200 and D7200 start at Core Image's
-    /// own brightness and noise defaults (`Cameras.generic`), which put the sample NEFs within
+    /// own brightness and noise defaults (the generic camera's), which put the sample NEFs within
     /// ±0.16 EV of the camera's JPEG (docs/CAMERAS-PLAN.md), until more frames calibrate them.
     public static let nikon = Make(
         id: "nikon", displayName: "Nikon", names: ["NIKON"], showsNameWithModel: true,
@@ -11,9 +11,18 @@ extension Cameras {
         recognizes: Nikon.isModel,
         bodies: Nikon.bodies,
         sensorFor: { _ in Nikon.bayer },
-        traits: CameraTraits())
+        traits: CameraTraits(),
+        makerNotes: Nikon.makerNotes)
 
     enum Nikon {
+        /// A NEF's Picture Control and Active D-Lighting, for Info only: both shape the camera's
+        /// JPEG, not the RAW, so nothing to push (agreed Dec 9, 2026; docs/CAMERAS-PLAN.md).
+        @Sendable static func makerNotes(_ bytes: Data) -> MakerNotes? {
+            guard let note = NikonMakerNote(makerNote: bytes) else { return nil }
+            return MakerNotes(settings: [note.pictureControlDisplayName.map { CameraSetting("Picture Control", $0) },
+                                         note.activeDLightingName.map { CameraSetting("Active D-Lighting", $0) }].compactMap { $0 })
+        }
+
         static let bayer = Sensor(id: "nikon-bayer", pattern: .bayer)
         static let apsC24 = Sensor(id: "nikon-dx-24", pattern: .bayer, megapixels: 24)
 

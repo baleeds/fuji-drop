@@ -35,7 +35,7 @@ final class StockSheetTests: XCTestCase {
                 CGImageDestinationAddImage(dest, cg, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
                 XCTAssertTrue(CGImageDestinationFinalize(dest))
             }
-            index.append(["sample": sample, "dr": source.dynamicRangeStops, "start": start.baseExposure])
+            index.append(["sample": sample, "dr": source.exposurePushStops, "start": start.baseExposure])
         }
         let stocks = StockLibrary.all.map { ["id": $0.id, "name": $0.name, "description": $0.header.description,
                                              "slide": $0.header.isSlide, "paper": $0.header.print ?? ""] as [String: Any] }

@@ -12,13 +12,28 @@ extension Cameras {
         recognizes: { $0.hasPrefix("X") || $0.hasPrefix("GFX") },
         bodies: Fujifilm.bodies,
         sensorFor: Fujifilm.sensor(of:),
-        traits: CameraTraits(startExposure: Fujifilm.startExposure, noise: NoiseTuning.xT1))
+        traits: CameraTraits(startExposure: Fujifilm.startExposure, noise: NoiseTuning.xT1),
+        makerNotes: Fujifilm.makerNotes)
 
     enum Fujifilm {
         /// Standard's exposure constant (`standard.stock`'s `exposureConstant`, 1.13): the median
         /// over the X-T1 samples of the exposure that puts a photo where the camera's JPEG has it
         /// (`FilmPathProbeTests`). Read from the stock so a re-bake moves it.
         static var startExposure: Double { StockLibrary.startExposure }
+
+        /// A RAF's film simulation and DR, and the DR's push: DR200/DR400 hold the RAW 1/2 stops
+        /// down and brighten the camera's JPEG to match.
+        @Sendable static func makerNotes(_ bytes: Data) -> MakerNotes? {
+            guard let note = FujiMakerNote(makerNote: bytes) else { return nil }
+            return MakerNotes(settings: settings(film: note.filmSimulation, dynamicRange: note.effectiveDynamicRange),
+                              exposurePushStops: note.dynamicRangeStops ?? 0)
+        }
+
+        /// Info's rows for a film simulation and a DR (100, 200, 400).
+        static func settings(film: String?, dynamicRange: Int?) -> [CameraSetting] {
+            [film.map { CameraSetting("Film simulation", $0) },
+             dynamicRange.map { CameraSetting("Dynamic range", "DR\($0)") }].compactMap { $0 }
+        }
 
         static let xTransII = Sensor(id: "x-trans-ii-16", pattern: .xTrans, megapixels: 16)
         /// The 40 MP X-Trans 5 HR: an X-T1 frame decodes to ~96 MB, these to ~240 MB.
@@ -35,7 +50,7 @@ extension Cameras {
 
         /// Any body not known to be Bayer is X-Trans: every other X body, a RAF whose model
         /// isn't known, and a device whose name isn't a model ("camera").
-        static func sensor(of model: String) -> Sensor? {
+        static func sensor(of model: String) -> Sensor {
             if model.hasPrefix("GFX") || model.hasPrefix("X-A") || bayerModels.contains(model) { return bayer }
             return xTrans
         }

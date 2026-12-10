@@ -224,7 +224,7 @@ final class MergeOutputProbeTests: XCTestCase {
 
     private func embeddedJPEG(_ raw: URL, into out: URL) throws -> URL {
         let url = out.appendingPathComponent("camera.jpg")
-        try XCTUnwrap(RAFHeader.embeddedJPEG(in: raw)).write(to: url)
+        try XCTUnwrap(RAWHeader.embeddedJPEG(in: raw)).write(to: url)
         return url
     }
 

@@ -91,21 +91,22 @@ public enum EditRenderer {
             exposureCompensation = exif?.bias ?? 0
             let exifDictionary = properties[kCGImagePropertyExifDictionary as String] as? [String: Any]
             focal35 = Exposure.number(exifDictionary?[kCGImagePropertyExifFocalLenIn35mmFilm as String]).map { max($0, 0) } ?? 0
-            camera = Cameras.profile(properties: properties, hint: Cameras.make(forFileName: url.lastPathComponent))
+            camera = Cameras.profile(of: url, properties: properties)
+            exposurePushStops = camera.makerNotes(of: url)?.exposurePushStops ?? 0
             appleNoise = EditSettings.Noise(luminance: Double(f.luminanceNoiseReductionAmount),
                                             color: Double(f.colorNoiseReductionAmount), sharpness: Double(f.sharpnessAmount))
         }
 
-        /// Stops the camera underexposed the RAW for its DR mode (DR100/200/400: 0/1/2), from a
-        /// RAF's MakerNote (read from the file each time); 0 for our DNGs (merges normalise
-        /// brightness) and unknown files.
-        public var dynamicRangeStops: Double { FujiMakerNote(raf: url)?.dynamicRangeStops ?? 0 }
+        /// Stops the camera held the RAW down, from its maker note (`MakerNotes`: a Fujifilm
+        /// RAF's DR100/200/400 is 0/1/2); 0 for our DNGs (merges normalise brightness), other
+        /// makes and unknown files.
+        public let exposurePushStops: Double
 
         /// A new film edit's base exposure (`docs/FILM-PLAN.md` M3): its camera's starting
         /// exposure (`CameraProfile.startExposure`: Standard's constant for a Fujifilm) plus the
         /// frame's DR stops, whatever the stock (each stock's header makes it as bright as
         /// Standard at the same exposure). Deterministic: no image matching.
-        public var filmBaseExposure: Double { camera.startExposure + dynamicRangeStops }
+        public var filmBaseExposure: Double { camera.startExposure + exposurePushStops }
     }
 
 }
@@ -350,7 +351,7 @@ extension EditRenderer {
         // two added (a mask's sliders are offsets on the whole frame's) and applied once, all from
         // the same picture: sky −0.05 under a whole-frame +0.05 is exactly none, not a boost and
         // then a cut.
-        let noiseLimit = noise.map { DetailTuning.noiseLimit(iso: $0.iso, exposure: s.exposure, $0.points) } ?? 1
+        let noiseLimit = DetailTuning.noiseLimit(noise, exposure: s.exposure)
         let whole = s.detail
         // A mask's own detail; an edit from version 12 or earlier keeps its masks' Clarity as it
         // made it (below), the rest goes through the bands like any edit's.

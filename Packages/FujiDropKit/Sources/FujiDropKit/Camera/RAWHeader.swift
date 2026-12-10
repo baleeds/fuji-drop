@@ -65,19 +65,53 @@ public enum RAWHeader: Equatable, Sendable {
         return .tiff(try await TIFFRAWHeader.read(head: head, read))
     }
 
-    /// The preview JPEG of a RAW on disk, ready to store (`preview(from:)`), or only the first
-    /// `maxBytes` of the JPEG as it is in the file (enough for a RAF's EXIF).
-    public static func embeddedJPEG(in url: URL, maxBytes: Int = .max) -> Data? {
-        guard let file = try? FileHandle(forReadingFrom: url) else { return nil }
+    /// Reads `length` bytes at `offset` of a file (fewer at its end).
+    public typealias FileRead = (_ offset: Int, _ length: Int) throws -> Data
+
+    /// Opens a file on disk for partial reads while `body` runs.
+    public static func reading<T>(_ url: URL, _ body: (@escaping FileRead) throws -> T) throws -> T {
+        let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
-        func read(_ offset: Int, _ length: Int) throws -> Data {
+        return try body { offset, length in
             try file.seek(toOffset: UInt64(offset))
             return try file.read(upToCount: length) ?? Data()
         }
-        guard let head = try? read(0, readLength), let header = try? Self.read(head: head, read),
-              let jpeg = try? read(header.jpegOffset, min(header.jpegLength, maxBytes)),
-              jpeg.count == min(header.jpegLength, maxBytes)
-        else { return nil }
-        return maxBytes < header.jpegLength ? jpeg : header.preview(from: jpeg)
+    }
+
+    /// The header of a RAW on disk, and the file open for more reads while `body` runs.
+    public static func reading<T>(_ url: URL, _ body: (RAWHeader, FileRead) throws -> T) throws -> T {
+        try reading(url) { read in try body(try Self.read(head: try read(0, readLength), read), read) }
+    }
+
+    /// The preview JPEG of a RAW on disk, ready to store (`preview(from:)`), or only the first
+    /// `maxBytes` of the JPEG as it is in the file (enough for a RAF's EXIF).
+    public static func embeddedJPEG(in url: URL, maxBytes: Int = .max) -> Data? {
+        try? reading(url) { header, read -> Data? in
+            let length = min(header.jpegLength, maxBytes)
+            let jpeg = try read(header.jpegOffset, length)
+            guard jpeg.count == length else { return nil }
+            return maxBytes < header.jpegLength ? jpeg : header.preview(from: jpeg)
+        } ?? nil
+    }
+
+    /// The Exif MakerNote's bytes of a RAW on disk, for its make to parse (`Make.makerNotes`):
+    /// a TIFF RAW's from its Exif IFD; a RAF's from its preview's EXIF, read from the JPEG's
+    /// start (an EXIF segment is at most 64 KB and comes first) and only if needed all of it.
+    public static func makerNote(in url: URL) -> Data? {
+        try? reading(url) { header, read -> Data? in
+            switch header {
+            case .tiff(let h):
+                guard let range = h.makerNote else { return nil }
+                let note = try read(range.lowerBound, range.count)
+                return note.count == range.count ? note : nil
+            case .raf(let h):
+                for length in Set([min(h.jpegLength, 0x20000), h.jpegLength]).sorted() {
+                    let jpeg = try read(h.jpegOffset, length)
+                    guard jpeg.count == length else { return nil }
+                    if let tiff = EXIF.tiff(inJPEG: [UInt8](jpeg)), let note = EXIF.makerNote(inTIFF: tiff) { return Data(note) }
+                }
+                return nil
+            }
+        } ?? nil
     }
 }

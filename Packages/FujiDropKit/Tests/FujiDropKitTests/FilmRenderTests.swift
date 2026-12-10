@@ -85,7 +85,7 @@ final class FilmRenderTests: XCTestCase {
     /// starts at Standard's constant plus the DR stops (none for our DNGs).
     func testStocksMatchStandardsBrightness() throws {
         let src = try fixture()
-        XCTAssertEqual(src.dynamicRangeStops, 0, "a DNG has no DR push")
+        XCTAssertEqual(src.exposurePushStops, 0, "a DNG has no DR push")
         XCTAssertEqual(src.filmBaseExposure, StockLibrary.startExposure)
         XCTAssertEqual(StockLibrary.startExposure, 1.13, accuracy: 0.3)
         let portraInput = try XCTUnwrap(StockLibrary.stock("portra400")).header.input

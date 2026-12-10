@@ -69,8 +69,10 @@ enum Cameras { static func profile(make: String?, model: String?) -> CameraProfi
   original file the same way.
 - **Swift tables in the kit, not JSON.** Makes, bodies and sensors are compile-checked and sit
   beside the tests that measure them.
-- **Calibration lives on the body.** The X-T1's starting exposure (+1.13) and black offset move
-  from `standard.stock` to its body entry; the stock stays a pure look.
+- **Calibration lives on the profile.** Fujifilm's starting exposure (+1.13, read from
+  `standard.stock`'s constant) is on the Fujifilm make, so every RAF starts as today; a body
+  that measures differently overrides it (agreed Dec 9, 2026). The black offset stays in
+  `standard.stock` until a body has a measured value of its own.
 - **The X-T1 is unchanged.** Same starting exposure, noise, gates and output, checked by the
   existing tests plus fall-through tests.
 

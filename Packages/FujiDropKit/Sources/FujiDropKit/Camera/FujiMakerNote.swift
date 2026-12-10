@@ -60,25 +60,15 @@ public struct FujiMakerNote: Equatable, Sendable {
 
     /// Parses the MakerNote out of a JPEG file's EXIF block.
     public init?(jpeg: Data) {
-        guard let tiff = Self.exifTIFF(inJPEG: [UInt8](jpeg)),
-              let makerNote = Self.makerNote(inTIFF: tiff)
-        else { return nil }
+        guard let tiff = EXIF.tiff(inJPEG: [UInt8](jpeg)), let makerNote = EXIF.makerNote(inTIFF: tiff) else { return nil }
         self.init(makerNote: makerNote)
     }
 
-    /// Parses the MakerNote of a RAF file, from its embedded JPEG: first its start (an EXIF
-    /// segment is at most 64 KB, and usually comes first), then all of it. Nil for anything that
-    /// isn't a RAF.
+    /// Parses the MakerNote of a RAF file, from its embedded JPEG (`RAWHeader.makerNote`).
+    /// Nil for anything that isn't a Fujifilm RAW.
     public init?(raf url: URL) {
-        let start = 0x20000
-        guard let head = RAFHeader.embeddedJPEG(in: url, maxBytes: start) else { return nil }
-        if let note = FujiMakerNote(jpeg: head) {
-            self = note
-        } else if head.count == start, let whole = RAFHeader.embeddedJPEG(in: url), let note = FujiMakerNote(jpeg: whole) {
-            self = note
-        } else {
-            return nil
-        }
+        guard let note = RAWHeader.makerNote(in: url) else { return nil }
+        self.init(makerNote: note)
     }
 
     /// Parses the raw MakerNote bytes (starting with "FUJIFILM").
@@ -144,10 +134,12 @@ public struct FujiMakerNote: Equatable, Sendable {
         return (known + ["\(others) other tags"]).joined(separator: ", ")
     }
 
-    // MARK: Locating the MakerNote
+}
 
+/// Finding an Exif MakerNote, whichever make wrote it.
+enum EXIF {
     /// Returns the TIFF block inside the first APP1 "Exif" segment.
-    static func exifTIFF(inJPEG b: [UInt8]) -> [UInt8]? {
+    static func tiff(inJPEG b: [UInt8]) -> [UInt8]? {
         guard b.count >= 4, b[0] == 0xFF, b[1] == 0xD8 else { return nil }
         var i = 2
         while i + 4 <= b.count {
@@ -169,16 +161,7 @@ public struct FujiMakerNote: Equatable, Sendable {
 
     /// Follows IFD0 → Exif IFD → MakerNote and returns the MakerNote bytes.
     static func makerNote(inTIFF t: [UInt8]) -> [UInt8]? {
-        guard t.count >= 8 else { return nil }
-        let little: Bool
-        switch (t[0], t[1]) {
-        case (0x49, 0x49): little = true
-        case (0x4D, 0x4D): little = false
-        default: return nil
-        }
-        let reader = TIFFReader(bytes: t, littleEndian: little)
-        guard reader.u16(2) == 42,
-              let ifd0 = reader.u32(4),
+        guard let reader = TIFFReader(tiff: t), let ifd0 = reader.u32(4),
               let exifPointer = reader.entries(at: Int(ifd0))?.first(where: { $0.tag == 0x8769 }),
               let exifOffset = reader.u32(exifPointer.valueField),
               let makerEntry = reader.entries(at: Int(exifOffset))?.first(where: { $0.tag == 0x927C }),
@@ -200,6 +183,24 @@ struct TIFFReader {
 
     let bytes: [UInt8]
     let littleEndian: Bool
+
+    init(bytes: [UInt8], littleEndian: Bool) {
+        self.bytes = bytes
+        self.littleEndian = littleEndian
+    }
+
+    /// A reader of a whole TIFF block ("II*\0" or "MM\0*"), its byte order from its header;
+    /// its IFD0 is at `u32(4)`.
+    init?(tiff t: [UInt8]) {
+        guard t.count >= 8 else { return nil }
+        switch (t[0], t[1]) {
+        case (0x49, 0x49): littleEndian = true
+        case (0x4D, 0x4D): littleEndian = false
+        default: return nil
+        }
+        bytes = t
+        guard u16(2) == 42 else { return nil }
+    }
 
     static let typeSizes: [UInt16: Int] = [1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8]
 

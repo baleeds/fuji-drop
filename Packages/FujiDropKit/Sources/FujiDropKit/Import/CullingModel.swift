@@ -158,14 +158,14 @@ public final class CullingModel: ObservableObject {
     /// The session's camera. Kept while unplugged; changes when the session ends (nil) or a
     /// different camera replaces it, which is when views return to the root.
     @Published public internal(set) var cameraID: String?
-    /// Whether any shot in the session can be saved as a DNG (Settings › Save RAW as): its
-    /// camera takes the LibRaw path (`CameraProfile.linearProcessing`). With none, Settings
-    /// says the session's cameras save their own RAW.
-    public var canSaveDNG: Bool { shots.values.contains { $0.camera.linearProcessing != nil } }
+    /// Whether Settings offers Save RAW as DNG: without shots yet, or when any shot's camera
+    /// takes the LibRaw path (`CameraProfile.linearProcessing`). Otherwise Settings says the
+    /// session's cameras save their own RAW.
+    public var offersDNG: Bool { shots.isEmpty || shots.values.contains { $0.camera.linearProcessing != nil } }
 
     /// The session's cameras that can't be saved as DNG, by name ("Nikon D7200"), for Settings.
     public var camerasWithoutDNG: [String] {
-        Array(Set(shots.values.filter { $0.camera.linearProcessing == nil }.map(\.camera.displayName))).sorted()
+        Set(shots.values.filter { $0.camera.linearProcessing == nil }.map(\.camera.displayName)).sorted()
     }
     private var cameraObservation: AnyCancellable?
     /// Where the session's shots come from; nil without a session.

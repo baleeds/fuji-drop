@@ -52,11 +52,12 @@ public enum DetailTuning {
     /// darker hair down by more than 3, its light hair up).
     public static let hairDarkShare = 0.35
 
-    /// The share of positive Texture and Sharpening a frame shot at `iso` and brightened by
-    /// `exposure` stops gets (1 if the ISO is unknown), by its camera's `DetailNoise`.
-    public static func noiseLimit(iso: Double?, exposure: Double, _ points: DetailNoise = .standard) -> Double {
-        guard let iso, iso > 0 else { return 1 }
-        let effective = iso * pow(2, max(exposure, 0))
+    /// The share of positive Texture and Sharpening a frame (its ISO, by its camera's
+    /// `DetailNoise`) brightened by `exposure` stops gets; 1 if the ISO is unknown.
+    public static func noiseLimit(_ noise: FrameNoise?, exposure: Double) -> Double {
+        guard let noise, noise.iso > 0 else { return 1 }
+        let points = noise.points
+        let effective = noise.iso * pow(2, max(exposure, 0))
         let t = min(max(log2(effective / points.cleanISO) / log2(points.noisyISO / points.cleanISO), 0), 1)
         return 1 - (1 - points.noisyShare) * t
     }
@@ -256,7 +257,7 @@ public struct FrameNoise: Sendable, Equatable {
     public let iso: Double
     public let points: DetailNoise
 
-    public init(iso: Double, points: DetailNoise = .standard) {
+    public init(iso: Double, points: DetailNoise) {
         self.iso = iso
         self.points = points
     }

@@ -284,7 +284,7 @@ final class FilmPathProbeTests: XCTestCase {
         let frames = try urls.map { url -> Frame in
             let source = try EditRenderer.Source(url: url)
             let jpeg = try XCTUnwrap(ImageLoading.embeddedJPEG(inRAW: url, maxPixelSize: 256))
-            return Frame(name: url.lastPathComponent, dr: source.dynamicRangeStops, start: source.filmBaseExposure,
+            return Frame(name: url.lastPathComponent, dr: source.exposurePushStops, start: source.filmBaseExposure,
                          linear: try EditRenderer.decodeLinear(source, settings: EditSettings(), scale: source.scale(forLongEdge: 256)),
                          target: try XCTUnwrap(GrayImage(jpeg, maxSide: 256)))
         }

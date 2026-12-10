@@ -267,19 +267,15 @@ public enum LocalFiles {
 
     /// The JPEG embedded in a RAF or NEF, as the camera path stores it (`RAWHeader.preview`).
     public static func embeddedPreview(of url: URL) throws -> Data {
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        func read(_ offset: Int, _ length: Int) throws -> Data {
-            try handle.seek(toOffset: UInt64(offset))
-            return try handle.read(upToCount: length) ?? Data()
+        do {
+            return try RAWHeader.reading(url) { header, read in
+                let jpeg = try read(header.jpegOffset, header.jpegLength)
+                guard jpeg.count == header.jpegLength else { throw LocalFileError.shortRead(url) }
+                return header.preview(from: jpeg)
+            }
+        } catch is RAWHeader.ReadError, is TIFFRAWHeader.ReadError {
+            throw LocalFileError.noPreview(url)
         }
-        let header: RAWHeader
-        do { header = try RAWHeader.read(head: try read(0, RAWHeader.readLength), read) }
-        catch is RAWHeader.ReadError { throw LocalFileError.noPreview(url) }
-        catch is TIFFRAWHeader.ReadError { throw LocalFileError.noPreview(url) }
-        let jpeg = try read(header.jpegOffset, header.jpegLength)
-        guard jpeg.count == header.jpegLength else { throw LocalFileError.shortRead(url) }
-        return header.preview(from: jpeg)
     }
 
     static func jpegData(_ image: CGImage, quality: Double = 0.85) -> Data? {

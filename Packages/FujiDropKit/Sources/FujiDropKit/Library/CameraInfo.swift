@@ -20,16 +20,25 @@ public struct CameraInfo: Codable, Hashable, Sendable {
     public var exposureBias: Double?
     public var width: Int?
     public var height: Int?
-    /// Fujifilm's name for the film simulation set in the camera ("Classic Chrome").
+    /// The in-camera settings the make's maker note records, labelled (`MakerNotes`): "Film
+    /// simulation: Classic Chrome", "Active D-Lighting: Auto".
+    public var settings: [CameraSetting]?
+    /// Records from before `settings`: a RAF's film simulation ("Classic Chrome"). Read only,
+    /// through `cameraSettings`.
     public var filmSimulation: String?
-    /// 100, 200 or 400 (Fujifilm DR).
+    /// Records from before `settings`: a RAF's DR (100, 200 or 400).
     public var dynamicRange: Int?
     public var latitude: Double?
     public var longitude: Double?
 
     public init() {}
 
-    /// Reads a RAF, DNG or JPEG's metadata (and a RAF's Fujifilm maker note). Nil if the file
+    /// The settings to show: `settings`, or a record's from before them.
+    public var cameraSettings: [CameraSetting] {
+        settings ?? Cameras.Fujifilm.settings(film: filmSimulation, dynamicRange: dynamicRange)
+    }
+
+    /// Reads a RAW, DNG or JPEG's metadata (and the make's maker note). Nil if the file
     /// can't be read or says nothing. Reads only the headers: fast, but blocking.
     public static func read(from url: URL) -> CameraInfo? {
         let p = ImageLoading.properties(at: url) as [CFString: Any]
@@ -58,10 +67,7 @@ public struct CameraInfo: Codable, Hashable, Sendable {
             info.latitude = (gps[kCGImagePropertyGPSLatitudeRef] as? String) == "S" ? -lat : lat
             info.longitude = (gps[kCGImagePropertyGPSLongitudeRef] as? String) == "W" ? -lon : lon
         }
-        if url.pathExtension.lowercased() == "raf", let note = FujiMakerNote(raf: url) {
-            info.filmSimulation = note.filmSimulation
-            info.dynamicRange = note.effectiveDynamicRange
-        }
+        if let notes = Cameras.profile(of: url, properties: p as [String: Any]).makerNotes(of: url), !notes.settings.isEmpty { info.settings = notes.settings }
         return info == CameraInfo() ? nil : info
     }
 }

@@ -70,12 +70,11 @@ struct KeeperInfoSheet: View {
 
     @ViewBuilder private func cameraSection(_ c: CameraInfo) -> some View {
         Section("Camera") {
-            let camera = [c.make?.capitalized(with: nil), c.model].compactMap { $0 }.joined(separator: " ")
+            let camera = Self.cameraName(c)
             if !camera.isEmpty { row("Camera", camera) }
             if let lens = c.lens { row("Lens", lens) }
             if let exposure = exposureLine(c) { row("Exposure", exposure) }
-            if let film = c.filmSimulation { row("Film simulation", film) }
-            if let dr = c.dynamicRange { row("Dynamic range", "DR\(dr)") }
+            ForEach(c.cameraSettings, id: \.self) { row($0.label, $0.value) }
             if let w = c.width, let h = c.height {
                 row("Size", "\(w) × \(h) · \(String(format: "%.1f", Double(w * h) / 1_000_000)) MP")
             }
@@ -83,6 +82,13 @@ struct KeeperInfoSheet: View {
                 locationRow(CLLocationCoordinate2D(latitude: lat, longitude: lon))
             }
         }
+    }
+
+    /// "Fujifilm X-T1", "Nikon D7200" (EXIF says "NIKON CORPORATION", "NIKON D7200"); a make
+    /// the app doesn't know as its file says.
+    static func cameraName(_ c: CameraInfo) -> String {
+        Cameras.profile(make: c.make, model: c.model).fullName
+            ?? [c.make?.capitalized(with: nil), c.model].compactMap { $0 }.joined(separator: " ")
     }
 
     /// No camera details in the record: read them from the original if it's here, or say how.

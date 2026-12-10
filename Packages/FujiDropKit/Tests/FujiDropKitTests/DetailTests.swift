@@ -38,7 +38,7 @@ final class DetailTests: XCTestCase {
         let plain = swing(EditRenderer.finish(picture, settings: s))
         s.texture = 1
         let crisp = swing(EditRenderer.finish(picture, settings: s))
-        let noisy = swing(EditRenderer.finish(picture, settings: s, noise: FrameNoise(iso: 6400)))
+        let noisy = swing(EditRenderer.finish(picture, settings: s, noise: FrameNoise(iso: 6400, points: .standard)))
         XCTAssertGreaterThan(crisp, plain * 1.3)
         XCTAssertLessThan(noisy, crisp)
     }
@@ -116,7 +116,7 @@ final class DetailTests: XCTestCase {
     }
 
     func testNoisyFramesGetLessDetail() {
-        let limit = { (iso: Double?, exposure: Double) in DetailTuning.noiseLimit(iso: iso, exposure: exposure) }
+        let limit = { (iso: Double?, exposure: Double) in DetailTuning.noiseLimit(iso.map { FrameNoise(iso: $0, points: .standard) }, exposure: exposure) }
         XCTAssertEqual(limit(nil, 0), 1)
         XCTAssertEqual(limit(400, 0), 1)
         XCTAssertEqual(limit(800, 0), 1)
@@ -130,9 +130,9 @@ final class DetailTests: XCTestCase {
     /// A camera's own points move where detail is held back.
     func testCameraDetailNoisePoints() {
         let clean = DetailNoise(cleanISO: 1600, noisyISO: 12800, noisyShare: 0.3)
-        XCTAssertEqual(DetailTuning.noiseLimit(iso: 1600, exposure: 0, clean), 1)
-        XCTAssertEqual(DetailTuning.noiseLimit(iso: 12800, exposure: 0, clean), 0.3, accuracy: 1e-9)
-        XCTAssertLessThan(DetailTuning.noiseLimit(iso: 1600, exposure: 0), 1)
+        XCTAssertEqual(DetailTuning.noiseLimit(FrameNoise(iso: 1600, points: clean), exposure: 0), 1)
+        XCTAssertEqual(DetailTuning.noiseLimit(FrameNoise(iso: 12800, points: clean), exposure: 0), 0.3, accuracy: 1e-9)
+        XCTAssertLessThan(DetailTuning.noiseLimit(FrameNoise(iso: 1600, points: .standard), exposure: 0), 1)
     }
 
     /// A strong edge (dark ridge against bright sky) with fine texture on the dark side.
@@ -161,7 +161,7 @@ final class DetailTests: XCTestCase {
     }
 
     private func bands(_ picture: CIImage, _ a: EditSettings.MaskAdjustments, iso: Double? = nil) throws -> EditRenderer.DetailBands {
-        try XCTUnwrap(EditRenderer.DetailBands(picture, using: [a], noiseLimit: DetailTuning.noiseLimit(iso: iso, exposure: 0)))
+        try XCTUnwrap(EditRenderer.DetailBands(picture, using: [a], noiseLimit: DetailTuning.noiseLimit(iso.map { FrameNoise(iso: $0, points: .standard) }, exposure: 0)))
     }
 
     /// The bright side next to the edge: the unsharp Clarity lifts it (a halo), the edge-aware
@@ -290,7 +290,7 @@ final class DetailSheetTests: XCTestCase {
             let source = try EditRenderer.Source(url: url)
             let start = AutoReference.edit(for: url) ?? EditSettings.unedited(source)
             let masks = try EditMasks.measure(source)
-            print("\(url.lastPathComponent): ISO \(source.iso ?? 0), noise limit \(DetailTuning.noiseLimit(iso: source.iso, exposure: start.exposure))")
+            print("\(url.lastPathComponent): ISO \(source.iso ?? 0), noise limit \(DetailTuning.noiseLimit(source.frameNoise, exposure: start.exposure))")
             var renders: [CIImage] = []
             for (name, change) in variants {
                 var s = start

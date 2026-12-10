@@ -125,7 +125,7 @@ final class AutoSheetTests: XCTestCase {
             Self.checkCaps(auto.values, source: source, sample)
             try sheet(opened, "opened", "Opened")
             try sheet(auto.settings, "auto", "Auto")
-            var row: [String: Any] = ["sample": sample, "iso": source.iso ?? 0, "dr": source.dynamicRangeStops,
+            var row: [String: Any] = ["sample": sample, "iso": source.iso ?? 0, "dr": source.exposurePushStops,
                                       "asShot": ["temperature": source.asShotTemperature, "tint": source.asShotTint],
                                       "auto": Self.json(auto.values), "notes": auto.notes, "seconds": seconds]
 
@@ -256,7 +256,7 @@ final class AutoFitDataTests: XCTestCase {
                 var styled = AutoAdjust.Values(owner); styled.exposure = e
                 grid.append(["exposure": e, "plain": json(scene.stats(plain)), "owners": json(scene.stats(styled))])
             }
-            rows.append(["sample": url.deletingPathExtension().lastPathComponent, "dr": source.dynamicRangeStops,
+            rows.append(["sample": url.deletingPathExtension().lastPathComponent, "dr": source.exposurePushStops,
                          "iso": source.iso ?? 0, "blackStops": scene.analysis.blackStops,
                          "bias": source.exposureCompensation,
                          "owner": ["exposure": owner.exposure, "highlights": owner.highlights, "shadows": owner.shadows,
