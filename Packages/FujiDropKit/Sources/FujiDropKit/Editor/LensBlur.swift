@@ -51,7 +51,7 @@ enum LensBlur {
         // How much at each point: the whole frame's, then each mask's added where its mask is
         // (clamped to 0…1 in the composite).
         let whole = min(max(s.lensBlur, 0), 1)
-        var strength = CIImage(color: CIColor(red: whole, green: whole, blue: whole)).cropped(to: e)
+        var strength = CIImage(color: CIColor(red: CGFloat(whole), green: CGFloat(whole), blue: CGFloat(whole))).cropped(to: e)
         for layer in s.lensBlurLayers {
             guard let m = layers.mask(layer) else { continue }
             let a = min(max(layer.adjustments.lensBlur, -1), 1)
@@ -85,7 +85,7 @@ enum LensBlur {
             return (weigh.apply(extent: own.extent, arguments: [own, small]) ?? own, small)
         }
         let parts = front.map { f in
-            [false, true].map { near in weights(part.apply(extent: e, arguments: [focus, f, near ? 1 : 0]) ?? focus) }
+            [false, true].map { near in weights(part.apply(extent: e, arguments: [focus, f, near ? 1.0 : 0.0]) ?? focus) }
         } ?? [weights(focus)]
         let smallFront = front.map { shrunk($0, by: k) }
         let slices: [CIImage] = (1...4).map { i in
