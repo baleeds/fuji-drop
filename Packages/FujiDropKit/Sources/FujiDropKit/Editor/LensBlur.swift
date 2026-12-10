@@ -182,21 +182,24 @@ enum LensBlur {
         }
     }
 
-    /// Show Blur Map's tint (`MaskOverlay.blurMap`): what Lens Blur would smooth, the more out of
-    /// focus the stronger; what's in focus dimmed, as outside a shown mask. Full at σ `shownFull`
-    /// px (at 1500).
+    /// Show Blur Map's tint (`MaskOverlay.blurMap`): what Lens Blur would smooth coloured, its hue
+    /// how far out of focus (`shownFull`); what's in focus dimmed, as outside a shown mask.
     static func blurMapTint(masks: EditMasks, guide: CIImage) -> CIImage? {
         guard let kernel = kernels["lbShowMap"] else { return nil }
         let e = guide.extent
         let sigmaMax = Double(DefocusMap.sigmaMax)
         return kernel.apply(extent: e, arguments: [
             guide, defocus(masks: masks, guide: guide), focusRamp.lo / sigmaMax, shownFull / sigmaMax,
-            MaskOverlay.outsideDim, MaskOverlay.strength,
+            MaskOverlay.outsideDim, shownStrength,
         ])?.cropped(to: e)
     }
 
-    /// Show Blur Map's colour is full at this σ (px at 1500): a far background, about.
-    static let shownFull = 8.0
+    /// Show Blur Map's hue runs from cyan (just out of focus, σ `focusRamp.lo`) through blue and
+    /// violet to magenta at this σ (px at 1500), on a log scale: the depth's backgrounds are
+    /// 1–6 px (0934 about 1, 3478 and 2821 5–6), and a colour full only at 8 left them faint.
+    static let shownFull = 10.0
+    /// How much of the colour is laid over the picture (a shown mask's is `MaskOverlay.strength`).
+    static let shownStrength = 0.9
 
     /// The soft kernel: a disc of 0.7 `radius` then a Gaussian of 0.18 (about tools/bokeh's cos²
     /// over `radius`: σ ≈ 0.39 of it, its edge rolled off, no rim). The edges extended.
@@ -284,10 +287,16 @@ enum LensBlur {
                                         float dim, float strength) {
             float grey = dot(guide.rgb, float3(0.2126, 0.7152, 0.0722));
             grey = clamp((grey - 0.5) * 0.8 + 0.5 - 0.15, 0.0, 1.0) * 1.5;
-            float t = smoothstep(lo, full, sigma.r);
-            float3 tint = float3(0.25, 0.55, 1.0) * min(grey, 1.0);
+            float s = max(sigma.r, 1e-6);
+            // Coloured as soon as it's out of focus; the hue, how far (log σ, lo … full).
+            float a = smoothstep(lo, 1.5 * lo, s);
+            float t = clamp(log(s / lo) / log(full / lo), 0.0, 1.0) * 3.0;
+            float3 c0 = float3(0.10, 0.85, 0.95), c1 = float3(0.15, 0.40, 1.00);
+            float3 c2 = float3(0.55, 0.20, 1.00), c3 = float3(0.95, 0.15, 0.75);
+            float3 hue = t < 1.0 ? mix(c0, c1, t) : t < 2.0 ? mix(c1, c2, t - 1.0) : mix(c2, c3, t - 2.0);
+            float3 tint = hue * clamp(0.45 + 0.75 * grey, 0.0, 1.2);
             float3 g = float3(grey * (1.0 - dim));
-            float3 c = mix(g, mix(float3(min(grey, 1.0)), tint, strength), t);
+            float3 c = mix(g, mix(float3(min(grey, 1.0)), tint, strength), a);
             return float4(c, 1.0);
         }
 

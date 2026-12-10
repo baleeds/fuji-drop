@@ -221,20 +221,21 @@ final class LensBlurTests: XCTestCase {
         XCTAssertEqual(read(noisy, 0), 0)
     }
 
-    /// Show Blur Map: what's out of focus tinted blue, what's in focus (the sharp subject, the
+    /// Show Blur Map: what's out of focus coloured, what's in focus (the sharp subject, the
     /// sharp stripes) not, and dimmed.
     func testTheBlurMapTintsWhatsOutOfFocus() throws {
         let (light, masks) = scene
         let guide = EditRenderer.maskGuide(light)
         let shown = try XCTUnwrap(MaskOverlay.blurMap.tint(masks, guide: guide))
-        func blueness(_ x: Range<Int>) -> Float {
+        // How coloured: each pixel's most channel less its least.
+        func colour(_ x: Range<Int>) -> Float {
             let px = EditRenderer.rgbaFloats(shown, bounds: CGRect(x: x.lowerBound, y: 8, width: x.count, height: h - 16), colorSpace: nil)
-            let r = stride(from: 0, to: px.count, by: 4).map { px[$0] }, b = stride(from: 2, to: px.count, by: 4).map { px[$0] }
-            return (b.reduce(0, +) - r.reduce(0, +)) / Float(r.count)
+            let spread = stride(from: 0, to: px.count, by: 4).map { max(px[$0], px[$0 + 1], px[$0 + 2]) - min(px[$0], px[$0 + 1], px[$0 + 2]) }
+            return spread.reduce(0, +) / Float(spread.count)
         }
-        let soft = blueness(120..<216), sharp = blueness(300..<372), subject = blueness(8..<88)
-        print("BLUR MAP blueness: out of focus \(soft), in focus \(sharp), the subject \(subject)")
-        XCTAssertGreaterThan(soft, 0.1, "out of focus: tinted")
+        let soft = colour(120..<216), sharp = colour(300..<372), subject = colour(8..<88)
+        print("BLUR MAP colour: out of focus \(soft), in focus \(sharp), the subject \(subject)")
+        XCTAssertGreaterThan(soft, 0.3, "out of focus: coloured")
         XCTAssertLessThan(abs(sharp), 0.02, "in focus: grey")
         XCTAssertLessThan(abs(subject), 0.02, "the sharp subject: grey")
     }
