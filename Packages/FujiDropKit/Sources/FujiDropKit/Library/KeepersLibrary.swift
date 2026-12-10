@@ -233,11 +233,14 @@ public actor KeepersLibrary {
     }
 
     /// The original to read: the staged copy while it's uploading, else the store's.
-    public func originalURL(of key: String) async -> URL? {
+    public func originalURL(of key: String) async -> URL? { await originalLocation(of: key)?.url }
+
+    /// `originalURL`, and whether it's the staged copy (removed once its upload is done).
+    public func originalLocation(of key: String) async -> (url: URL, staged: Bool)? {
         guard let entry = entries[key] else { return nil }
         let name = entry.item.original.fileName
-        if staging.has(key: key, fileName: name) { return staging.url(key: key, fileName: name) }
-        return await store.originalURL(named: name, of: entry.item)
+        if staging.has(key: key, fileName: name) { return (staging.url(key: key, fileName: name), true) }
+        return await store.originalURL(named: name, of: entry.item).map { ($0, false) }
     }
 
     public func originalStatus(of key: String) async -> OriginalStatus {

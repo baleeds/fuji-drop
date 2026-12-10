@@ -973,7 +973,7 @@ final class EditorModel: ObservableObject {
                 variantName = variant.name
                 watchOtherDevices(key: key)
                 // Fetched from Google Drive if it isn't on this iPhone (cache cleared, or kept elsewhere).
-                raw = try await AppLibrary.shared.originalFile(for: key) { fraction in
+                raw = try await AppLibrary.shared.originalFile(for: key, holding: true) { fraction in
                     Task { @MainActor [weak self] in self?.downloadProgress = fraction }
                 }
                 downloadProgress = nil

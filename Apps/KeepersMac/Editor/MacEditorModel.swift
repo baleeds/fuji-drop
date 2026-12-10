@@ -357,7 +357,7 @@ final class MacEditorModel: ObservableObject {
                 photo = VariantRef(key: key, id: variant.id)
                 variantName = variant.name
                 name = await library.item(key)?.original.fileName ?? key
-                let raw = try await session.originalFile(for: key, progress: downloading)
+                let raw = try await session.originalFile(for: key, holding: true, progress: downloading)
                 guard generation == self.generation else { return }
                 downloadProgress = nil
                 let engines = self.engines, edge = previewLongEdge
@@ -1986,7 +1986,7 @@ final class MacEditorModel: ObservableObject {
             let downloads = keys.map { key in
                 Task { () -> (String, Variant, URL)? in
                     guard let variant = await library.mainVariant(of: key), !variant.deleted,
-                          let raw = try? await session.originalFile(for: key, asked: false) else { return nil }
+                          let raw = try? await session.originalFile(for: key, asked: false, holding: true) else { return nil }
                     return (key, variant, raw)
                 }
             }

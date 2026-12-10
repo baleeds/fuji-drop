@@ -183,6 +183,7 @@ public final class LibrarySession: ObservableObject {
 
     public init(host: LibrarySessionHost) {
         self.host = host
+        try? FileManager.default.removeItem(at: Self.heldOriginalsURL)
         storeKind = StoreKind(rawValue: UserDefaults.standard.string(forKey: Self.storeKey) ?? "") ?? .local
         // Pasted in Settings, else built in (GOOGLE_CLIENT_ID in Config/Local.xcconfig).
         let pasted = UserDefaults.standard.string(forKey: Self.clientIDKey) ?? ""
@@ -633,13 +634,14 @@ public final class LibrarySession: ObservableObject {
     /// downloaded copy, else fetched from Google Drive now (`progress` 0…1). A download cut
     /// short continues from what arrived next time.
     /// `asked`: the owner is waiting for it; otherwise (a missing preview) the download follows
-    /// "Use Cellular Data".
-    public func originalFile(for key: String, asked: Bool = true,
+    /// "Use Cellular Data". `holding`: read for as long as an editor is open, so a staged copy
+    /// comes as a link that outlives it (`held`).
+    public func originalFile(for key: String, asked: Bool = true, holding: Bool = false,
                              progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> URL {
         guard let library, let item = await library.item(key) else { throw LibraryOriginalError.notInLibrary }
-        if let url = await library.originalURL(of: key), FileManager.default.fileExists(atPath: url.path) {
+        if let (url, staged) = await library.originalLocation(of: key), FileManager.default.fileExists(atPath: url.path) {
             recordCamera(item, from: url, in: library)
-            return url
+            return staged && holding ? Self.held(url, key: key) : url
         }
         guard let driveStore else { throw LibraryOriginalError.originalMissing }
         let url = try await driveStore.downloadOriginal(named: item.original.fileName, of: item, asked: asked, progress: progress)
@@ -655,6 +657,32 @@ public final class LibrarySession: ObservableObject {
         Task {
             if await library.recordCamera(of: item.key, from: original) != nil { changed() }
         }
+    }
+
+    /// A staged original is removed once its upload is done (`KeepersLibrary.cleanStaging`),
+    /// which would pull it from under an editor that opened it (every decode after failing):
+    /// handed out instead as a hard link in `heldOriginalsURL`, which outlives it (no copy, no
+    /// extra space until the staged one goes). The link already there is kept if it's to this
+    /// very file. The staged file itself if the link fails.
+    nonisolated static func held(_ url: URL, key: String) -> URL {
+        let fm = FileManager.default
+        let folder = heldOriginalsURL.appendingPathComponent(LibraryCoding.digest(key), isDirectory: true)
+        let target = folder.appendingPathComponent(url.lastPathComponent)
+        func file(_ u: URL) -> Int? { (try? fm.attributesOfItem(atPath: u.path))?[.systemFileNumber] as? Int }
+        if let held = file(target), held == file(url) { return target }
+        do {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? fm.removeItem(at: target)
+            try fm.linkOrCopy(url, to: target)
+            return target
+        } catch {
+            return url
+        }
+    }
+
+    /// Where `held` links go: temporary, emptied at each launch.
+    nonisolated static var heldOriginalsURL: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("HeldOriginals", isDirectory: true)
     }
 
     /// Where the Drive store keeps downloaded originals (Caches: the system may clear it).
