@@ -22,7 +22,7 @@ A **Lens Blur** slider on a mask layer (the Background first of all) that takes 
 with shallow depth of field and leaves its out-of-focus areas as a faster lens would have: the
 same picture, the same depth, but smoother bokeh. Busy, nervous bokeh (hard-edged discs, the
 double edges foliage gets from some lenses, harsh outlines) melts; what's in focus stays as it
-is. The test: next to a real shot one stop faster, nobody should point at the edit.
+is. The test: next to a real shot two stops faster, nobody should point at the edit.
 
 ## What changed (Dec 10)
 
@@ -52,7 +52,7 @@ noise put back, the hair seen through, every layer's Lens Blur in one blur.
    is sharp in the photo and must stay so, mask or not.
 4. **Plastic.** Blurring removes the sensor noise; the background goes smooth next to a textured
    subject.
-5. **Too much.** Past what a lens one or two stops faster could do, it reads as an effect.
+5. **Too much.** Past what a lens two stops faster could do, it reads as an effect.
 
 ## How it works underneath
 
@@ -74,9 +74,20 @@ picture again by a known σ₀ and comparing gradients gives the blur that was t
 
 measured at edges only (where the gradient is strong enough to trust), then spread over the
 rest of the picture along its edges (a weighted average of the edge readings, confidence by
-gradient strength, then the edge-following upsample the masks use). Flat areas (sky, a plain
-wall) have no edges and get their neighbours' values. Measured on the light sRGB-encoded (the
-guide), at a fixed size, so the preview and the save agree.
+gradient strength, then the edge-following upsample the masks use). Measured on the light
+sRGB-encoded (the guide), at a fixed size, so the preview and the save agree. Three things the
+prototype found it needs:
+
+- **Several scales.** At full size a soft edge is too faint to be found, and only grain is
+  read: the first try measured σ ≈ 1 px on backgrounds plainly ten times that. Read at the
+  picture shrunk 1, 2, 4 and 8 times, each reading kept where its blur is in the range that
+  scale measures well.
+- **Crisp edges win.** At the coarse scales fine sharp texture (bark, leaves, fabric) averages
+  into soft-looking edges and reads as blurred: an in-focus log under the subject was smeared.
+  Defocus can't make a strong crisp edge, so where those are dense at full size the area is in
+  focus, whatever the coarser scales say.
+- **Wide fill for flat areas.** Calm water or a plain wall has no edges: filled from ever wider
+  rings of readings, then the area's own mean.
 
 ### One blur, many masks
 
@@ -86,7 +97,7 @@ Each layer with Lens Blur contributes `amount × its mask` to a **strength map**
 
     r(x) = strength(x) · k · σ(x),   capped at about 3 % of the long edge
 
-with `k` set so Lens Blur 1 is roughly one stop faster (the blur already there doubled). In
+with `k` set so Lens Blur 1 is roughly two stops faster (the blur already there doubled: blur grows with the aperture's width, √2 a stop). In
 focus (σ ≈ 0) nothing changes, whatever the mask.
 
 - The gather's weights are the strength map times "already out of focus" (a ramp on σ), choked,
@@ -115,7 +126,7 @@ that has little. Later, and only if the defocus map falls short.
 
 ## The slider
 
-- 0…1: at 1 the blur already there about doubled (one stop faster), capped at about 3 % of the
+- 0…1: at 1 the blur already there about doubled (two stops faster), capped at about 3 % of the
   long edge; sized as a fraction of the frame like `FilmGrain`, so the preview and the save match.
 - Possibly later, labelled as an aperture ("f/2.8 → f/1.4") from the RAF's f-number.
 
@@ -152,6 +163,21 @@ backlit portrait with curly hair against the sky. Lens Blur 1 (disc radius 45 px
 **Fill behind the subject (v1.5), at Lens Blur 2:** no visible difference from v1 on any of the
 three: the background-only average already gives the edge enough. So far the fill isn't worth its
 LaMa run. Dropped for now (owner, Dec 10).
+
+## Step 1b: the prototype, smoothing (Dec 10)
+
+`tools/bokeh/smooth_sheet.py`, on four stand-ins with real bokeh from the same matting set: a
+full-length portrait before willows and water, an autumn forest receding behind a woman on a log,
+a night street with lights, a head before bar lights. Lens Blur 1.
+
+| Column | What it did on the samples | Verdict |
+| --- | --- | --- |
+| Defocus map | Reads the backgrounds at σ 3–12 px (at 1500 px), the subjects near 0. Patchy at full size (readings from different scales disagree) but smooth enough once spread | Keep; smooth it more in the kit |
+| First plan's v1 | Turns the street lights' discs to mush and the forest to a flat wash: wrong for photos with bokeh | Dropped |
+| Uniform, soft | Smooth, but blurs whatever the mask holds: the in-focus log under the subject, the leaves at her feet | No |
+| Scaled, flat disc | The log and the leaves stay sharp, the background smoother. Disc edges show faintly on the lights | Close |
+| Scaled, soft | The same, creamier: lights grow into soft discs, the willows melt | **v1** |
+| + noise | Measured from the JPEGs it's too strong; tune on RAFs | Keep; tune |
 
 ## Open questions
 

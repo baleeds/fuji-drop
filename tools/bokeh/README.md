@@ -18,3 +18,11 @@ python3 tools/bokeh/contact_sheet.py PHOTO MATTE [--strength 1]
 
 Takes about 20 s a photo on a laptop CPU at the reference size (1500 px); speed here says nothing
 about the app's.
+
+## Smoothing (the plan since Dec 10)
+
+    python3 tools/bokeh/smooth_sheet.py PHOTO MATTE [--strength 1] [--out build/bokeh] [--name N]
+
+The bokeh already in a photo smoothed, the added blur following the blur already there (the
+defocus map, column 2). Uses `contact_sheet.py`'s loading and layout (run from any directory;
+it imports it from beside itself). About 40 s per photo on CPU.
