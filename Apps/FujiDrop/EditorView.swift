@@ -1372,7 +1372,7 @@ private struct MaskControls: View {
         }
         // Said only when there's no mask to show, or something's wrong with it; the spinner
         // while masks are found or regenerated.
-        let note = note(selected), working = model.masks.isFinding || model.regeneratingMasks
+        let note = note(selected), working = model.masks.isFinding || model.regeneratingMasks || model.measuringRemovalMasks
         if note != nil || working {
             HStack(spacing: 8) {
                 if working { ProgressView().controlSize(.mini) }
@@ -1553,8 +1553,8 @@ private struct RemoveDrawControls: View {
         DrawHint(model: model, selects: model.removeMarking == .object && model.filling == nil, text: hint)
             .fadesWhileSliding()
         HStack(spacing: 10) {
-            IconButton("arrow.uturn.backward", label: "Undo Removal") { model.undoRemoval() }
-                .disabled(!model.canUndoRemoval)
+            IconButton("arrow.uturn.backward", label: "Undo") { model.undo() }
+                .disabled(!model.canUndo)
             Spacer(minLength: 0)
             Button("Remove", role: .destructive) { model.removeMarked() }
                 .buttonStyle(.borderedProminent)
@@ -1566,7 +1566,8 @@ private struct RemoveDrawControls: View {
         .fadesWhileSliding()
     }
 
-    private var busy: Bool { model.selecting || model.filling != nil }
+    /// Selecting, filling, or measuring masks (never alongside a fill on the iPhone).
+    private var busy: Bool { model.selecting || model.filling != nil || model.measuringRemovalMasks }
 
     /// Add or Subtract: the object's, or the brush's Erase.
     private var subtracts: Binding<Bool> {
@@ -1616,7 +1617,7 @@ private struct RemoveControls: View {
                         Button("Fill Again") { model.fillAgain(removal) }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
-                            .disabled(model.filling != nil || model.readOnly)
+                            .disabled(model.filling != nil || model.measuringRemovalMasks || model.readOnly)
                     }
                     IconButton("xmark", label: "Delete") { model.deleteRemoval(removal) }
                         .disabled(model.readOnly)

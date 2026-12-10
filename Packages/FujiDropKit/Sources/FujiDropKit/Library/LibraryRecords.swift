@@ -127,6 +127,12 @@ public struct KeeperItem: Codable, Hashable, Sendable {
     /// Regenerate; not an edit (`filled(from:)`). An older app drops it when it writes the item
     /// back, and the next device to open the photo measures again.
     public var measurements: PhotoMeasurements.Ref?
+    /// The masks measured again with removals in (docs/REMOVE-PLAN.md, "Masks after a removal"),
+    /// so a removed person is out of People and the Subject: each a `PhotoMeasurements` record's
+    /// file, by "<generation> <removals>" (`measurements`' generation, so Regenerate measures them
+    /// again; `EditSettings.removalMasksKey`), shared by every variant with those removals. Measured once per set, never again; not an edit (`filled(from:)`). Nil
+    /// when there are none.
+    public var removalMeasurements: [String: String]?
 
     public init(key: String, name: String, captureDate: Date?, moment: String?,
                 original: Original, mainVariant: UUID, modified: Stamp, camera: CameraInfo? = nil) {
@@ -152,6 +158,10 @@ public struct KeeperItem: Codable, Hashable, Sendable {
         if item.camera == nil { item.camera = others.lazy.compactMap(\.camera).first }
         item.measurements = ([measurements] + others.map(\.measurements)).compactMap { $0 }
             .reduce(nil) { kept, next in kept.map { PhotoMeasurements.Ref.preferred($0, next) } ?? next }
+        // Every copy's; two devices' records of one set: the same one everywhere (the first by name).
+        let removed = ([removalMeasurements] + others.map(\.removalMeasurements)).compactMap { $0 }
+            .reduce(into: [String: String]()) { all, next in all.merge(next) { min($0, $1) } }
+        item.removalMeasurements = removed.isEmpty ? nil : removed
         return item
     }
 }

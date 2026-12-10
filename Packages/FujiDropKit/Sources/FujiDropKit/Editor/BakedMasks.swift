@@ -29,8 +29,9 @@ extension EditMasks {
     /// (linear, as `PhotoReading.decoded` holds it), and the bright areas and the Subject matted
     /// over the reference decode at half the long edge (`ReferenceDecode.mattingDecode` of
     /// `source`, made only when one needs matting); what's already baked or matted is kept.
-    public func baking(reference decoded: CIImage, source: EditRenderer.Source) -> EditMasks {
-        baking(reference: decoded, half: { try? ReferenceDecode.mattingDecode(source) })
+    /// `removals`: those `decoded` has in (masks measured after removals), put in the half-size one too.
+    public func baking(reference decoded: CIImage, source: EditRenderer.Source, removals: [Removal] = []) -> EditMasks {
+        baking(reference: decoded, half: { try? ReferenceDecode.mattingDecode(source, removals: removals) })
     }
 
     /// `baking(reference:source:)` with the half-size decode from `half` (nil: nothing matted),

@@ -24,16 +24,19 @@ public enum ReferenceDecode {
     /// decoder left non-finite zeroed (one full-size X-T1 portrait held a few: blurred, they
     /// spread over Edge blend's sides; docs/MASKS-PLAN.md M4b measurement 2). Made for baking, and
     /// let go after.
-    public static func mattingDecode(_ source: EditRenderer.Source) throws -> CIImage {
-        let decoded = try EditRenderer.decode(source, settings: settings(for: source), scale: mattingScale(for: source))
+    /// `removals`: put in, for masks measured with them (`EditMasks.measure`).
+    public static func mattingDecode(_ source: EditRenderer.Source, removals: [Removal] = []) throws -> CIImage {
+        let decoded = try EditRenderer.decode(source, settings: settings(for: source, removals: removals), scale: mattingScale(for: source))
         return AutoAdjust.Scene.held(EdgeBlend.finite(decoded))
     }
 
-    /// The decode's settings for `source`.
-    public static func settings(for source: EditRenderer.Source) -> EditSettings {
+    /// The decode's settings for `source`; with `removals` (an edit's) put in, for masks
+    /// measured after them (docs/REMOVE-PLAN.md, "Masks after a removal").
+    public static func settings(for source: EditRenderer.Source, removals: [Removal] = []) -> EditSettings {
         var s = EditSettings()
         s.baseExposure = source.filmBaseExposure
         s.noise = source.tunedNoise
+        s.removals = removals
         return s
     }
 }

@@ -184,6 +184,31 @@ public final class RemovalPatches: @unchecked Sendable {
         return settings.renderedPatches.reduce(decoded) { out, p in gains[p.hash].map { place(p, over: out, gain: $0) } ?? out }
     }
 
+    /// `image` (a picture of the photo in other light than a decode's, as the scene model's input)
+    /// with `patches` put in, each scaled to the ring's light in `image` itself, the ones before
+    /// it in. One whose files aren't here is left out.
+    static func applyMatched(_ image: CIImage, patches: [RemovalPatch]) -> CIImage {
+        var out = AutoAdjust.Scene.held(image)
+        for (n, p) in patches.enumerated() {
+            guard let g = gain(of: p, in: out) else { continue }
+            let placed = place(p, over: out, gain: g)
+            // Held while a later ring reads it; the last is the caller's to render.
+            out = n < patches.count - 1 ? AutoAdjust.Scene.held(placed) : placed
+        }
+        return out
+    }
+
+    /// `p`'s gain per channel in `image` (held: its ring is read): the ring's light there over
+    /// when filled. Nil if its hole isn't here or the light doesn't measure.
+    private static func gain(of p: RemovalPatch, in image: CIImage) -> [Double]? {
+        guard let mask = holeMask(p, in: image.extent) else { return nil }
+        let average = ringLight(image, ring: ring(mask), over: p.rect(in: image.extent))
+        let px = EditRenderer.rgbaFloats(average, bounds: average.extent, colorSpace: EditRenderer.linearSRGB)
+        guard px.count >= 3 else { return nil }
+        let g = (0..<3).map { c in Double(px[c]) / max(p.ring[c], 1e-6) }
+        return g.allSatisfy({ $0.isFinite && $0 > 0 }) ? g : nil
+    }
+
     /// `p`'s fill laid over `decoded`, scaled per channel by `gain`; `decoded` if its files aren't here.
     private static func place(_ p: RemovalPatch, over decoded: CIImage, gain g: [Double]) -> CIImage {
         let extent = decoded.extent
@@ -231,11 +256,7 @@ public final class RemovalPatches: @unchecked Sendable {
         // Held: each ring below reads it.
         small = AutoAdjust.Scene.held(small)
         for (n, p) in rendered.enumerated() where here[n] {
-            guard let mask = Self.holeMask(p, in: small.extent) else { continue }
-            let average = Self.ringLight(small, ring: Self.ring(mask), over: p.rect(in: small.extent))
-            let px = EditRenderer.rgbaFloats(average, bounds: average.extent, colorSpace: EditRenderer.linearSRGB)
-            let g = (0..<3).map { c in Double(px[c]) / max(p.ring[c], 1e-6) }
-            guard g.allSatisfy({ $0.isFinite && $0 > 0 }) else { continue }
+            guard let g = Self.gain(of: p, in: small) else { continue }
             gains[p.hash] = g
             // The ones after it are measured with it in, as they were filled.
             if n < rendered.count - 1 { small = AutoAdjust.Scene.held(Self.place(p, over: small, gain: g)) }

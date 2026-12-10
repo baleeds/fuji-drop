@@ -21,8 +21,9 @@ branch with `tools/lama` and `tools/migan`) and uses the object selecting built 
   non-commercial only; there are no plans to sell the app.
 - **As early as possible in the render:** the fill is applied to the decoded light, before Light,
   Color, Stock, Detail and the masks, so later edits apply over the patch as over the rest.
-- **Masks found in the photo are left as they are** after a removal (a removed person stays in
-  People). Ideally finding masks again would leave a removed person out; not in this plan.
+- ~~Masks found in the photo are left as they are after a removal.~~ Changed (owner, Dec 9,
+  after trying it: a removed person still showed through People and the Subject): **the masks are
+  measured again with the removals in** ("Masks after a removal" below).
 
 ## How it works for the person editing
 
@@ -59,6 +60,30 @@ Proposed by Claude, the owner said yes to it as a whole (Dec 9):
   and the area marked. The edit refers to them; nothing is filled again when the photo opens, and
   the phone and the Mac render the same patch. (Built in step 3: at full resolution, the stump's
   patch was a 30 MB file and its fill took 870 MB more; the fill has no more detail than 512 px.)
+
+### Masks after a removal
+
+Decided by the owner (Dec 9), over cutting the removed areas out of the masks at render time:
+measure again.
+
+- **What's measured:** everything the keeper's masks have (people, skin, faces, the Subject, the
+  scene, the classes, baked and matted), from the reference decode with the edit's shown, filled
+  removals put in (`ReferenceDecode.settings(for:removals:)`; the half-size matting decode too).
+  The scene model's own input (a metered RAW render, not the decode) gets the patches scaled to
+  its ring's light there (`RemovalPatches.applyMatched`).
+- **Saved** as a `PhotoMeasurements` record of the keeper, by "<the keeper's masks' generation>
+  <the fills' hashes, in order>" (`KeeperItem.removalMeasurements`), so variants with the same
+  removals share it, the eye and Undo switch back without measuring, and Regenerate measures them
+  again. Every device keeps every set; of two devices' records for one set, the first by name.
+  Never pruned yet.
+- **The editors** use the saved record at once when the removals change; else the keeper's masks
+  until measured. The phone measures only once the fills are done and Remove's draw mode has
+  ended (never alongside LaMa), and holds Remove and Fill Again while it measures; the Mac
+  measures as soon as no fill is under way. The mask list's spinner shows meanwhile.
+- **Previews and exports** (`KeepersLibrary.masks(for:)`) measure and save them if they aren't
+  saved, as for the keeper's own masks; with the fills' files missing, the keeper's masks.
+- An edit's mask versions (from undoing a Regenerate) don't apply to them: always the latest.
+- Auto still reads the photo without removals.
 
 ## Measured (from the spike, iPhone 16 unless said)
 
@@ -124,6 +149,19 @@ fountain's tiled floor and the fire alarm on a plain wall. Texture is measured a
   spike's "soft" large fills, measured.
 - A full-resolution decode written to half floats and read back renders within 2 of 255 of a direct
   render.
+
+### After trying it (owner, Dec 9)
+
+- **Undo while marking** steps back one tap, stroke or brush stroke at a time (the phone's draw
+  bar Undo, ⌘Z on the Mac); with nothing left to step back, it takes back the last removal.
+  Built: both apps build.
+- **The red stays Vision's selection as it is**: no edge refinement for Remove, and the widened
+  area the fill takes isn't shown (asked, and decided it's fine).
+- **Masks after a removal** measured again (above). Built: both apps build; kit tests pass.
+  DSCF0934 (M2 Max, `RemovalTests.testARemovedPersonIsOutOfTheMasks`): its people (Vision's
+  person widened 8 px) removed, the person mask 4.04 % of the frame before, 0.00 % after; every mask
+  measured again in 1.26 s; the Subject went from 4.36 % (the people) to 74.30 % (Vision picked
+  something else). Not yet timed on the iPhone.
 
 ## Not known yet
 
@@ -211,7 +249,7 @@ Mac first, then the phone; each tried by the owner before the next.
    - While something's marked the zoomed-in sharp render isn't drawn (as with Show Mask).
    - A test more in `RemovalTests`: a draft's area (object and brush together, one alone, none). Both apps build.
 5. **Phone:** the same, the fill timed in render.log.
-   Built (Dec 9, not yet tried):
+   Built (Dec 9); tried by the owner on the iPhone 16 the same day: "it works!"
    - **The tool row:** seven icons, Remove (the eraser) after Crop.
    - **Draw mode**, as the masks' on the phone: the Remove tool (or the panel's Remove Something)
      fills the screen with the picture; one finger marks, two zoom and pan. The draw bar: Object /

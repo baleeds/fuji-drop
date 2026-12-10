@@ -549,9 +549,12 @@ public actor KeepersLibrary {
     /// the keeper's saved masks too (`KeeperItem.measurements`), so a preview made with older
     /// masks (before Regenerate) is never fetched for the new ones.
     func previewVersion(_ variant: Variant, of key: String) -> String {
-        guard !variant.isUnedited, variant.settings.needsMasks, let ref = entries[key]?.item.measurements else {
-            return variant.settingsHash
+        guard !variant.isUnedited, variant.settings.needsMasks else { return variant.settingsHash }
+        // With removals, the masks measured with them (`removalMasks`), once they are.
+        if let removed = variant.settings.removalMasksKey, let file = entries[key]?.item.removalMeasurements?[removalSlot(removed, of: key)] {
+            return "\(variant.settingsHash)+\(file.prefix(16))"
         }
+        guard let ref = entries[key]?.item.measurements else { return variant.settingsHash }
         return "\(variant.settingsHash)+\(ref.file.prefix(16))"
     }
 
@@ -562,10 +565,12 @@ public actor KeepersLibrary {
 
     /// The keeper's saved masks changed (Regenerate, here or on another device): previews of the
     /// variants that use them are made again.
-    private func masksChanged(_ key: String) {
+    /// `removed`: only those with these removals (`EditSettings.removalMasksKey`) use the masks that changed.
+    private func masksChanged(_ key: String, removed: String? = nil) {
         guard let entry = entries[key] else { return }
         let main = mainVariant(of: key)?.id
-        for (id, variant) in entry.variants where !variant.deleted && !variant.isUnedited && variant.settings.needsMasks {
+        for (id, variant) in entry.variants where !variant.deleted && !variant.isUnedited && variant.settings.needsMasks
+            && (removed == nil || variant.settings.removalMasksKey == removed) {
             previewsDue.insert(VariantRef(key: key, id: id))
             if id == main { sharedPreviewsDue.insert(key) }
         }
@@ -759,18 +764,33 @@ public actor KeepersLibrary {
     public func savedMasks(of key: String, fetching: Bool = true,
                            versions: [String: Int] = [:]) async -> (masks: EditMasks, measurements: PhotoMeasurements)? {
         guard let measurements = await savedMeasurements(of: key, fetching: fetching),
-              let item = entries[key]?.item else { return nil }
+              let item = entries[key]?.item,
+              let masks = await masks(of: measurements, item: item, versions: versions, fetching: fetching) else { return nil }
+        return (masks, measurements)
+    }
+
+    /// `record`'s masks from their files (`measurementFile`), each group at the version
+    /// `versions` names when kept. Nil if a file isn't to be had or doesn't read back.
+    private func masks(of record: PhotoMeasurements, item: KeeperItem, versions: [String: Int] = [:],
+                       fetching: Bool) async -> EditMasks? {
         var files: [String: Data] = [:]
-        for name in measurements.files(for: versions) {
+        for name in record.files(for: versions) {
             guard let data = await measurementFile(name, of: item, fetching: fetching) else { return nil }
             files[name] = data
         }
         // A few small PNGs: milliseconds.
-        guard let masks = measurements.masks(for: versions, files: { files[$0] }) else {
-            Self.log.error("Saved masks of \(key, privacy: .public) didn't read back")
+        guard let masks = record.masks(for: versions, files: { files[$0] }) else {
+            Self.log.error("Saved masks of \(item.key, privacy: .public) didn't read back")
             return nil
         }
-        return (masks, measurements)
+        return masks
+    }
+
+    /// The measurements record in the keeper's file `name`, if here (or `fetching`) and readable.
+    private func measurementRecord(_ name: String, of item: KeeperItem, fetching: Bool) async -> PhotoMeasurements? {
+        guard let data = await measurementFile(name, of: item, fetching: fetching),
+              let record = try? decoder.decode(PhotoMeasurements.self, from: data), record.isReadable else { return nil }
+        return record
     }
 
     /// Saves a brush's or smart selection's pixels (docs/MASKS-PLAN.md M5 steps 3, 4) as a measurement file of the keeper,
@@ -850,10 +870,8 @@ public actor KeepersLibrary {
 
     /// The keeper's measurements record, without its masks.
     public func savedMeasurements(of key: String, fetching: Bool = true) async -> PhotoMeasurements? {
-        guard let item = entries[key]?.item, let ref = item.measurements,
-              let record = await measurementFile(ref.file, of: item, fetching: fetching),
-              let measurements = try? decoder.decode(PhotoMeasurements.self, from: record), measurements.isReadable else { return nil }
-        return measurements
+        guard let item = entries[key]?.item, let ref = item.measurements else { return nil }
+        return await measurementRecord(ref.file, of: item, fetching: fetching)
     }
 
     /// The masks to render `variant` with from `original`: none if its recipe doesn't use them
@@ -865,7 +883,105 @@ public actor KeepersLibrary {
     public func masks(for variant: Variant, of key: String, original: URL?, background: Bool = false) async -> EditMasks? {
         if !variant.isUnedited { await loadDrawn(variant.settings, of: key) }
         guard let original, !variant.isUnedited, variant.settings.needsMasks else { return nil }
+        // With removals: the masks measured with them in, else (they can't be measured) the keeper's.
+        if variant.settings.removalMasksKey != nil, !(background && previewRendersHeld) {
+            let removed = await removalMasks(of: key, settings: variant.settings, measuring: true,
+                                             source: { try EditRenderer.Source(url: original) },
+                                             on: { background ? await Background.preview($0) : await Background.raw($0) })
+            if let removed { return removed }
+        }
         return await masks(of: key, original: original, background: background, versions: variant.settings.maskVersions)
+    }
+
+    // MARK: Masks after removals
+
+    /// The masks an editor renders `settings` with: with removals, those measured with them in
+    /// (`removalMasks`), else the keeper's saved ones at the edit's mask versions. `removals` says
+    /// which: the removals they were measured with (`EditSettings.removalMasksKey`), nil for the
+    /// keeper's. Nil when neither is to be had.
+    public func editMasks(of key: String, settings: EditSettings, measuring: Bool,
+                          source: EditRenderer.Source) async -> (masks: EditMasks, removals: String?)? {
+        if let removals = settings.removalMasksKey,
+           let removed = await removalMasks(of: key, settings: settings, measuring: measuring,
+                                            source: { source }, on: { await Background.editor($0) }) {
+            return (removed, removals)
+        }
+        return await savedMasks(of: key, versions: settings.maskVersions).map { ($0.masks, nil) }
+    }
+
+    /// The keeper's masks measured again with `settings`' removals in (docs/REMOVE-PLAN.md, "Masks
+    /// after a removal"), so a removed person is out of People, the Subject and the faces, and the
+    /// scene masks cover where it was: saved ones (`KeeperItem.removalMeasurements`, fetched when
+    /// this device has no copies), else, `measuring`, measured now from the photo (`source`, by
+    /// work run `on` a background queue) and saved, shared by every variant with the same removals.
+    /// Nil without removals, when none are saved and not `measuring`, or when they can't be
+    /// measured (the fills' files aren't here). Every group at its current version: an edit's mask
+    /// versions (`maskVersions`) don't apply.
+    public func removalMasks(of key: String, settings: EditSettings, measuring: Bool,
+                             source: @escaping @Sendable () throws -> EditRenderer.Source,
+                             on run: @escaping @Sendable (@escaping @Sendable () -> RemovalMeasured?) async -> RemovalMeasured?)
+        async -> EditMasks? {
+        guard let removals = settings.removalMasksKey, let item = entries[key]?.item else { return nil }
+        let slot = removalSlot(removals, of: key)
+        if let name = item.removalMeasurements?[slot], let record = await measurementRecord(name, of: item, fetching: true),
+           let saved = await masks(of: record, item: item, fetching: true) {
+            return saved
+        }
+        guard measuring else { return nil }
+        // Cheap when they're in already (opening a photo may not have them yet).
+        await loadDrawn(settings, of: key)
+        guard settings.removalFilesHere else { return nil }
+        let measuringSlot = "\(key) \(slot)"
+        if let under = removalMeasuring[measuringSlot] { return await under.value }
+        let task = Task { () -> EditMasks? in
+            let removed = settings.renderedRemovals, device = self.device.id.uuidString
+            let t0 = Date()
+            guard let (masks, made) = await run({
+                guard let source = try? source(), let masks = try? EditMasks.measure(source, removals: removed) else { return nil }
+                return (masks, PhotoMeasurements.make(masks, of: source, device: device, removals: removed))
+            }) else { return nil }
+            Self.log.info("Masks with \(removed.count) removals of \(key, privacy: .public) measured in \(Date().timeIntervalSince(t0), format: .fixed(precision: 2)) s")
+            guard let (record, files) = made else { return masks }
+            recordRemovalMeasurements(record, files: files, slot: slot, removals: removals, of: key)
+            // As saved: from the files just written.
+            return record.masks(files: { files[$0] }) ?? masks
+        }
+        removalMeasuring[measuringSlot] = task
+        defer { removalMeasuring[measuringSlot] = nil }
+        return await task.value
+    }
+
+    /// What masks measured with `removals` (`EditSettings.removalMasksKey`) are kept under in the
+    /// keeper's `removalMeasurements`: "<generation> <removals>", with the generation of its own
+    /// masks, so Regenerate measures them again too.
+    private func removalSlot(_ removals: String, of key: String) -> String {
+        "\(entries[key]?.item.measurements?.generation ?? 0) \(removals)"
+    }
+
+    /// The removals of a `removalSlot`.
+    private static func removals(inSlot slot: String) -> String { String(slot.drop { $0 != " " }.dropFirst()) }
+
+    /// Masks measured with removals, and their record and files to save.
+    public typealias RemovalMeasured = (EditMasks, (PhotoMeasurements, [String: Data])?)
+
+    /// Masks with removals being measured, by keeper and slot: a second caller waits for them.
+    private var removalMeasuring: [String: Task<EditMasks?, Never>] = [:]
+
+    /// Saves masks measured with `removals`: the record and its files as measurement files of the
+    /// keeper, then the item's reference to them under `slot`. One saved already (another
+    /// device's) is kept.
+    private func recordRemovalMeasurements(_ record: PhotoMeasurements, files: [String: Data], slot: String,
+                                           removals: String, of key: String) {
+        guard var item = entries[key]?.item, !item.isReadOnly, item.removalMeasurements?[slot] == nil,
+              let (ref, data) = record.stored() else { return }
+        for (name, png) in files.filter({ record.allFiles.contains($0.key) }).sorted(by: { $0.key < $1.key }) {
+            saveNamedByContent(name, data: png, of: key)
+        }
+        saveNamedByContent(ref.file, data: data, of: key)
+        item.removalMeasurements = (item.removalMeasurements ?? [:]).merging([slot: ref.file]) { $1 }
+        try? storeItem(item)
+        masksChanged(key, removed: removals)
+        Task { await self.flushOutbox() }
     }
 
     /// The keeper's saved masks, else measured from `original` now and saved. The masks returned
@@ -1456,6 +1572,13 @@ public actor KeepersLibrary {
                           firstSeen: old?.firstSeen ?? now(), variantPreviews: stored.variantPreviews)
         entries[key] = entry
         if let old, old.item.measurements != entry.item.measurements { masksChanged(key) }
+        if let old {
+            // Only the variants with the removals whose masks came.
+            let was = old.item.removalMeasurements ?? [:]
+            for (slot, file) in entry.item.removalMeasurements ?? [:] where was[slot] != file {
+                masksChanged(key, removed: Self.removals(inSlot: slot))
+            }
+        }
 
         var changed = false
         for (id, variant) in entry.variants where old?.variants[id] != variant {

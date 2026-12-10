@@ -50,7 +50,7 @@ final class EditorModel: ObservableObject {
             guard settings != oldValue else { return }
             // The tool bar's dots are hidden mid-drag: worked out when it ends.
             if !dragging { updateAdjustedTools() }
-            if settings.maskVersions != loadedMaskVersions { reloadMasksForVersions() }
+            if settings.maskVersions != loadedMaskVersions || settings.removalMasksKey != loadedRemovals { reloadMasks() }
             if settings.noise != oldValue.noise { fills.noiseChanged() }
             loadDrawn()
             pictureChanged()
@@ -234,7 +234,7 @@ final class EditorModel: ObservableObject {
 
     /// An object's selection changed: the part drawn's, or Remove's.
     private func setSelected(_ selected: MaskSelected, layer: UUID, selection: UUID) {
-        if removing?.id == layer { removing?.selected = selected } else { settings[selected: layer, selection: selection] = selected }
+        if removing?.id == layer { markStep(); removing?.selected = selected } else { settings[selected: layer, selection: selection] = selected }
     }
 
     /// Adds a mask or part of `region` (`add` returns its layer's and its own id): a drawn one
@@ -296,8 +296,8 @@ final class EditorModel: ObservableObject {
     @Published private(set) var removing: RemovalDraft? {
         didSet {
             guard removing != oldValue else { return }
-            // Each area marked starts with Add.
-            if removing?.id != oldValue?.id { selectSubtracts = false; brushErases = false }
+            // Each area marked starts with Add, and with no steps to undo.
+            if removing?.id != oldValue?.id { selectSubtracts = false; brushErases = false; markSteps = [] }
             overlayChanged()
         }
     }
@@ -314,7 +314,7 @@ final class EditorModel: ObservableObject {
     private lazy var fills: RemovalFills = {
         let fills = RemovalFills()
         fills.willChange = { [weak self] in self?.objectWillChange.send() }
-        fills.ended = { [weak self] in self?.fillStale() }
+        fills.ended = { [weak self] in self?.fillStale(); self?.measureRemovalMasksIfDue() }
         fills.log = { RenderLog.write($0) }
         return fills
     }()
@@ -344,6 +344,35 @@ final class EditorModel: ObservableObject {
         strokes.forget()
         removing = nil
         selector = nil
+        measureRemovalMasksIfDue()
+    }
+
+    /// What was marked before each tap, stroke or brush stroke since the area began, the last
+    /// last: Undo steps back through them.
+    private var markSteps: [RemovalDraft] = []
+
+    /// What's marked now kept as a step to come back to (before a selection or stroke changes it).
+    private func markStep() {
+        if let r = removing { markSteps.append(r) }
+    }
+
+    /// Whether Undo would take back a step of the marking.
+    var canUndoMark: Bool { !markSteps.isEmpty && !selecting }
+
+    /// The marking's last step taken back. False if there's none.
+    @discardableResult
+    func undoMark() -> Bool {
+        guard canUndoMark, let previous = markSteps.popLast() else { return false }
+        endStroke()
+        removing = previous
+        return true
+    }
+
+    /// The draw bar's Undo: the marking's last step, or with none, the last removal made here.
+    var canUndo: Bool { canUndoMark || canUndoRemoval }
+
+    func undo() {
+        if undoMark() { Haptics.reset() } else { undoRemoval() }
     }
 
     /// What's marked cleared, to mark again.
@@ -358,7 +387,8 @@ final class EditorModel: ObservableObject {
     /// Remove: what's marked filled (`RemovalFills`), then a removal in the edit; marking starts
     /// again.
     func removeMarked() {
-        guard let draft = removing, !draft.isEmpty, !selecting, let source, case .library(let key, _) = target else { return }
+        guard let draft = removing, !draft.isEmpty, !selecting, !measuringRemovalMasks, let source,
+              case .library(let key, _) = target else { return }
         fills.fillNew(draft, source: source, settings: settings, done: { [weak self] filled in
             guard let self, let area = filled.area else { return }
             if let png = area.png { saveDrawn(area.file, png: png, of: key) }
@@ -395,12 +425,12 @@ final class EditorModel: ObservableObject {
     /// Removals filled at noise reduction other than the edit's filled again, one at a time, once
     /// nothing's dragged.
     private func fillStale() {
-        guard phase == .ready, !readOnly, !dragging, let stale = fills.stale(in: settings) else { return }
+        guard phase == .ready, !readOnly, !dragging, !measuringRemovalMasks, let stale = fills.stale(in: settings) else { return }
         refill(stale, .noise)
     }
 
     private func refill(_ removal: Removal, _ why: RemovalFills.Why) {
-        guard let source, case .library(let key, _) = target else { return }
+        guard !measuringRemovalMasks, let source, case .library(let key, _) = target else { return }
         let noise = settings.noise
         fills.fillAgain(removal, why, source: source, settings: settings, done: { [weak self] filled in
             guard let self, why != .noise || settings.noise == noise else { return }
@@ -451,6 +481,7 @@ final class EditorModel: ObservableObject {
             return
         }
         beforeStroke = t
+        if removing?.id == t.layer { markStep() }
         setDragging(UUID())
         paintStroke(to: point)
     }
@@ -495,6 +526,8 @@ final class EditorModel: ObservableObject {
         guard strokes.isPainting else { return }
         strokes.cancel()
         putBackStroke()
+        // Taken back: not a step.
+        if removing != nil { _ = markSteps.popLast() }
         beforeStroke = nil
         setDragging(nil)
     }
@@ -1424,6 +1457,8 @@ final class EditorModel: ObservableObject {
             }
             masks = .found(result)
             loadedMaskVersions = versions
+            loadedRemovals = nil
+            inHand = (versions, nil)
             let cover = MaskRegion.allCases
                 .map { String(format: "%@ %.0f%%", $0.rawValue, (result.coverage($0) ?? 0) * 100) }
                 .joined(separator: ", ")
@@ -1431,8 +1466,9 @@ final class EditorModel: ObservableObject {
                        result.sceneError.map { " (scene masks failed: \($0))" } ?? ""))
             log("Edit \(name): mask timings: \(result.timings)")
             pictureChanged()
-            // An undo or redo while they loaded named other versions: those, now.
-            if settings.maskVersions != versions { reloadMasksForVersions() }
+            // An undo or redo while they loaded named other versions, or the edit has removals:
+            // those masks, now.
+            if settings.maskVersions != versions || settings.removalMasksKey != nil { reloadMasks() }
             return result
         }
         masksTask = task
@@ -1454,24 +1490,56 @@ final class EditorModel: ObservableObject {
     /// (`EditSettings.maskVersions`).
     private var loadedMaskVersions: [String: Int] = [:]
 
-    /// The edit names other mask versions than the masks in hand (an undo back to before a
-    /// Regenerate, or back again): the keeper's masks at those versions. While the masks are
-    /// still loading, they check when they're in (`masksFound`).
-    private func reloadMasksForVersions() {
-        guard masks.masks != nil, case .library(let key, _) = target, let library = AppLibrary.shared.library else { return }
-        let versions = settings.maskVersions
+    /// The removals the masks were last asked for with (`EditSettings.removalMasksKey`).
+    private var loadedRemovals: String?
+    /// What the masks in hand are: the keeper's at these mask versions, or measured with these
+    /// removals (nil: none).
+    private var inHand: (versions: [String: Int], removals: String?)?
+    /// Masks being measured again with the edit's removals in: the mask list shows it's working.
+    @Published private(set) var measuringRemovalMasks = false
+
+    /// The edit names other masks than those asked for: other mask versions (an undo back to
+    /// before a Regenerate, or back again), or other removals (docs/REMOVE-PLAN.md, "Masks after a
+    /// removal": a removed person out of People and the Subject). Saved ones at once; masks with
+    /// removals not saved yet are measured only once no fill is under way and draw mode has ended
+    /// (never alongside LaMa), the keeper's until then. While the masks are still loading, they
+    /// check when they're in (`masksFound`).
+    private func reloadMasks() {
+        guard masks.masks != nil, case .library(let key, _) = target, let library = AppLibrary.shared.library,
+              let source else { return }
+        let s = settings, versions = s.maskVersions, removed = s.removalMasksKey
         loadedMaskVersions = versions
+        loadedRemovals = removed
+        let measuring = removed != nil && removing == nil && filling == nil && !readOnly
         Task {
-            guard let saved = await library.savedMasks(of: key, versions: versions) else {
+            if measuring { measuringRemovalMasks = true }
+            let t0 = Date()
+            let found = await library.editMasks(of: key, settings: s, measuring: measuring, source: source)
+            if measuring {
+                measuringRemovalMasks = false
+                // A fill that waited for them.
+                fillStale()
+                maskLog(String(format: "Edit %@: masks with %d removals %@ (%.2f s)", name, s.renderedPatches.count,
+                               found?.removals == nil ? "couldn't be measured" : "measured", Date().timeIntervalSince(t0)))
+            }
+            guard let found else {
                 maskLog("Edit \(name): masks at \(versions) couldn't be read; the ones in hand stay")
                 say("Couldn't load the masks this edit was made on.", .error)
                 return
             }
-            guard settings.maskVersions == versions else { return }
-            masksTask = Task { saved.masks }
-            masks = .found(saved.masks)
+            guard settings.maskVersions == versions, settings.removalMasksKey == removed,
+                  !(inHand?.versions == versions && inHand?.removals == found.removals) else { return }
+            inHand = (versions, found.removals)
+            masksTask = Task { found.masks }
+            masks = .found(found.masks)
             pictureChanged()
         }
+    }
+
+    /// Masks with the edit's removals that waited for the fills and draw mode: measured now.
+    private func measureRemovalMasksIfDue() {
+        guard settings.removalMasksKey != nil, inHand?.removals != settings.removalMasksKey, removing == nil, filling == nil else { return }
+        reloadMasks()
     }
 
     /// Regenerate Masks (docs/MASKS-PLAN.md M3, R6): the keeper's auto masks measured again and
@@ -1513,7 +1581,12 @@ final class EditorModel: ObservableObject {
                 masks = .found(result)
                 let moved = settings.unpinningMasks(Set(before.keys))
                 loadedMaskVersions = moved.maskVersions
+                loadedRemovals = nil
+                inHand = (moved.maskVersions, nil)
                 settings = moved
+                // With removals: theirs, measured again from the regenerated photo's (unless
+                // setting `moved` asked for them already).
+                if settings.removalMasksKey != loadedRemovals { reloadMasks() }
                 maskLog(String(format: "Edit %@: masks regenerated (%@) in %.2f s", name,
                                groups.map { $0.sorted().joined(separator: ", ") } ?? "all", Date().timeIntervalSince(t0)))
                 pictureChanged()

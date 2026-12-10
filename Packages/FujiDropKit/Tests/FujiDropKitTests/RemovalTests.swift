@@ -213,6 +213,66 @@ final class RemovalTests: XCTestCase {
         }
     }
 
+    /// Masks after a removal are kept by its shown fills, in order; none without; and every
+    /// device's copy of the keeper keeps every set measured, the same record for a set.
+    func testMasksAfterRemovalsAreKeptByTheirFills() {
+        var s = EditSettings()
+        XCTAssertNil(s.removalMasksKey)
+        s.removals = [Removal(kind: .object, area: Self.file(), patch: Self.patch("p1")),
+                      Removal(kind: .brushed, area: Self.file(), patch: nil),
+                      Removal(kind: .object, area: Self.file(), patch: Self.patch("p2"))]
+        XCTAssertEqual(s.removalMasksKey, "p1+p2")
+        s.toggleRemovalShown(id: s.removals[0].id)
+        XCTAssertEqual(s.removalMasksKey, "p2")
+
+        let base = KeeperItem(key: "k", name: "DSCF1", captureDate: nil, moment: nil,
+                              original: Original(fileName: "DSCF1.RAF", kind: .raf, size: 1), mainVariant: UUID(),
+                              modified: Stamp(date: Date(timeIntervalSince1970: 5), device: DeviceID(name: "x")))
+        var a = base, b = base
+        a.removalMeasurements = ["1 p1": "b.json", "1 p2": "c.json"]
+        b.removalMeasurements = ["1 p1": "a.json"]
+        XCTAssertEqual(a.filled(from: [b]).removalMeasurements, ["1 p1": "a.json", "1 p2": "c.json"])
+        XCTAssertEqual(b.filled(from: [a]).removalMeasurements, ["1 p1": "a.json", "1 p2": "c.json"])
+        XCTAssertNil(base.filled(from: [base]).removalMeasurements)
+    }
+
+    /// A person removed (docs/REMOVE-PLAN.md, "Masks after a removal"): the masks measured again
+    /// with the fill in no longer find them. Vision's person, widened as an object's area is,
+    /// filled. RAF from FUJIDROP_TEST_RAF, with people that aren't most of the frame (DSCF0934).
+    func testARemovedPersonIsOutOfTheMasks() throws {
+        guard let url = AutoReference.selectedRAFs.first else { throw XCTSkip("Set FUJIDROP_TEST_RAF.") }
+        let source = try EditRenderer.Source(url: url)
+        let before = try EditMasks.measure(source)
+        let people = try XCTUnwrap(before.people, "no person in the photo")
+        let widened = people.person.clampedToExtent()
+            .applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: 8]).cropped(to: people.person.extent)
+        var area = try XCTUnwrap(MaskPlane.eightBit(widened))
+        area.data = Data(area.data.map { $0 > 20 ? 255 : 0 })
+        let (file, png) = try XCTUnwrap(MaskFile.make(area))
+        DrawnMasks.shared.add(file, png: png, plane: area)
+        var s = EditSettings.unedited(source)
+        let made: RemovalFill.Made
+        do { made = try RemovalFill.fill(source, settings: s, area: area) } catch is GatedModel.LoadFailed {
+            throw XCTSkip("LaMa512 didn't load")
+        }
+        s.removals = [Removal(kind: .object, area: file, patch: made.patch)]
+        XCTAssertTrue(s.removalFilesHere)
+
+        let t0 = Date()
+        let after = try EditMasks.measure(source, removals: s.renderedRemovals)
+        let was = people.personCoverage, now = after.people?.personCoverage ?? 0
+        print(String(format: "\(url.lastPathComponent): person %.2f%% before, %.2f%% after (measured in %.2f s); subject %.2f%% → %.2f%%; faces %d → %d",
+                     was * 100, now * 100, Date().timeIntervalSince(t0), (before.subject?.coverage ?? 0) * 100,
+                     (after.subject?.coverage ?? 0) * 100, before.faces?.faces.count ?? 0, after.faces?.faces.count ?? 0))
+        XCTAssertLessThan(now, was * 0.25, "the person is still found")
+        XCTAssertNil(after.sceneError)
+        // Saved with the removals' decode as its key, and read back as measured.
+        let (record, files) = try XCTUnwrap(PhotoMeasurements.make(after, of: source, device: "d", removals: s.renderedRemovals))
+        XCTAssertEqual(record.measured.key.removals, [made.patch.hash])
+        let back = try XCTUnwrap(record.masks(files: { files[$0] }))
+        XCTAssertEqual(back.people?.personCoverage, after.people?.personCoverage)
+    }
+
     /// A removal whose fill isn't here (not loaded yet) is left out of the decode.
     func testAFillNotHereIsLeftOut() throws {
         let source = try Self.source()

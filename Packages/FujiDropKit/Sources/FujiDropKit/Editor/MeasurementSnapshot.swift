@@ -270,10 +270,10 @@ extension EditMasks {
     }
 
     /// The masks as plain data, measured from `source`'s reference decode (`ReferenceDecode`).
-    /// Nil if a mask can't be read back.
-    public func snapshot(of source: EditRenderer.Source) -> Snapshot? {
+    /// Nil if a mask can't be read back. `removals`: those the decode had (`measure`).
+    public func snapshot(of source: EditRenderer.Source, removals: [Removal] = []) -> Snapshot? {
         typealias S = Snapshot
-        var out = Snapshot(key: MeasurementKey(decodedWith: ReferenceDecode.settings(for: source)),
+        var out = Snapshot(key: MeasurementKey(decodedWith: ReferenceDecode.settings(for: source, removals: removals)),
                            referenceVersion: ReferenceDecode.version, sceneError: sceneError)
         out.classes = Dictionary(uniqueKeysWithValues: classes.map { ($0.key.rawValue, $0.value) })
         out.asShot = [asShot.kelvin, asShot.tint]

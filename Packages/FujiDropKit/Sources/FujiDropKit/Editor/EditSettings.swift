@@ -386,9 +386,11 @@ public struct EditSettings: Codable, Equatable, Sendable {
             + removals.compactMap(\.patch?.hash).filter { !RemovalPatches.shared.has($0) }
     }
     /// Whether the files a render needs are here: `activeDrawnFiles` and the rendered fills.
-    public var activeFilesHere: Bool {
-        DrawnMasks.shared.has(activeDrawnFiles) && renderedPatches.allSatisfy { RemovalPatches.shared.has($0.hash) }
-    }
+    public var activeFilesHere: Bool { DrawnMasks.shared.has(activeDrawnFiles) && patchesHere }
+    /// Whether the rendered removals' fills are here (`RemovalPatches`).
+    private var patchesHere: Bool { renderedPatches.allSatisfy { RemovalPatches.shared.has($0.hash) } }
+    /// Whether the rendered removals' fills and holes are here: what measuring masks with them needs.
+    public var removalFilesHere: Bool { DrawnMasks.shared.has(renderedPatches.map(\.hole)) && patchesHere }
     public var usesScene: Bool { activeSelections.contains { $0.kind.sceneGroup != nil } }
     public var usesSubject: Bool { activeSelections.contains { $0.kind == .subject } }
     public var usesPeople: Bool { activeSelections.contains { $0.kind.isPeople } }
@@ -526,6 +528,12 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var renderedRemovals: [Removal] { removals.filter(\.renders) }
     /// Their fills, in order.
     public var renderedPatches: [RemovalPatch] { removals.filter(\.shown).compactMap(\.patch) }
+    /// What the masks measured with the removals in are kept under (`KeeperItem.removalMeasurements`):
+    /// their fills' hashes, in order; nil when none renders (the keeper's own masks then).
+    public var removalMasksKey: String? {
+        let hashes = renderedPatches.map(\.hash)
+        return hashes.isEmpty ? nil : hashes.joined(separator: "+")
+    }
 
     public init() {}
 

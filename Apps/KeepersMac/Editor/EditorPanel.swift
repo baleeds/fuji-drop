@@ -694,7 +694,7 @@ private struct MaskControls: View {
         let selected = model.selectedItem
         HStack(spacing: 6) {
             Text("Masks").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            if model.masks.isFinding || model.regeneratingMasks {
+            if model.masks.isFinding || model.regeneratingMasks || model.measuringRemovalMasks {
                 ProgressView().controlSize(.mini)
                 Text("Finding masks…").font(.caption).foregroundStyle(.secondary)
             }
