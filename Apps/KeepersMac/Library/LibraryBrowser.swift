@@ -21,7 +21,9 @@ struct LibraryBrowser: View {
     let editor: MacEditorModel
     @State private var exporting: [ExportTarget]?
     @State private var confirmEject = false
-    @State private var item = SidebarItem.library(.all)
+    /// Import or one of its days, while one's picked; otherwise the library's own scope shows.
+    @State private var importItem: SidebarItem?
+    private var item: SidebarItem { importItem ?? .library(model.scope) }
 
     var body: some View {
         NavigationSplitView {
@@ -44,7 +46,7 @@ struct LibraryBrowser: View {
                                      exportDisabled: exports.isRunning)
                     } else {
                         // A grid of its own for each scope, so each comes back scrolled where it was.
-                        MomentGrid(model: model, scope: model.scope, open: { model.openKeeper($0) }, export: { exporting = $0 },
+                        MomentGrid(model: model, open: { model.openKeeper($0) }, export: { exporting = $0 },
                                    exportDisabled: exports.isRunning)
                             .id(model.scope)
                     }
@@ -54,11 +56,6 @@ struct LibraryBrowser: View {
             }
             .navigationTitle(title)
             .navigationSubtitle(subtitle)
-            // The model's scope put back from the last launch (or All Keepers, its day gone):
-            // the sidebar follows, unless Import is showing.
-            .onChange(of: model.scope, initial: true) {
-                if case .library(let shown) = item, shown != model.scope { item = .library(model.scope) }
-            }
             // The grid's and Import's own buttons. The viewer and the editor set their own, the
             // same ones in the same places (Export…, then Edit or Done last).
             .toolbar {
@@ -109,11 +106,10 @@ struct LibraryBrowser: View {
     /// starts copying it).
     private func select(_ new: SidebarItem) {
         guard new != item else { return }
-        item = new
         switch new {
-        case .library(let scope): model.choose(scope)
-        case .importDay(let id): culling.select(dayID: id)
-        case .importing: break
+        case .library(let scope): importItem = nil; model.choose(scope)
+        case .importDay(let id): importItem = new; culling.select(dayID: id)
+        case .importing: importItem = new
         }
     }
 
@@ -237,16 +233,12 @@ private struct LibrarySidebar: View {
 /// ⌘A selects all; double-click or ↵ opens the viewer.
 private struct MomentGrid: View {
     @ObservedObject var model: MacLibraryModel
-    /// The scope this grid shows, fixed for its life: where it's scrolled is noted against it.
-    let scope: MacLibraryModel.Scope
     let open: (String) -> Void
     let export: ([ExportTarget]) -> Void
     /// An export is running: another waits for it.
     let exportDisabled: Bool
     @FocusState private var focused: Bool
     @State private var anchor: String?
-    /// Scrolling is noted only once the grid is back where it was: until then it reports the top.
-    @State private var settled = false
 
     /// How tall a row aims to be before it's stretched to fill the width.
     private let rowHeight: CGFloat = 230
@@ -270,53 +262,41 @@ private struct MomentGrid: View {
                 // The width is read outside the scroll view, so nothing inside it can change it.
                 GeometryReader { geo in
                     let width = max(geo.size.width - 2 * margin, 200)
-                    ScrollViewReader { proxy in
-                        ScrollView {
-                            // Headers scroll with their day: pinned, the bar behind them was a grey
-                            // slab over the photos scrolling under it.
-                            LazyVStack(alignment: .leading, spacing: gap) {
-                                ForEach(days) { day in
-                                    Section {
-                                        ForEach(rows(day, width: width)) { row in
-                                            HStack(spacing: gap) {
-                                                ForEach(row.tiles, id: \.id) { tile in
-                                                    MomentTile(keepers: tile.moment.compactMap { model.listing.keepers[$0] },
-                                                               selected: model.selection.contains(tile.id),
-                                                               pixels: max(tile.width, row.height) > 300 ? 1024 : 512)
-                                                        .equatable()
-                                                        .frame(width: tile.width, height: row.height)
-                                                        .onTapGesture { click(tile.id, in: days) }
-                                                        .contextMenu { tileMenu(tile) }
-                                                }
+                    ScrollView {
+                        // Headers scroll with their day: pinned, the bar behind them was a grey
+                        // slab over the photos scrolling under it.
+                        LazyVStack(alignment: .leading, spacing: gap) {
+                            ForEach(days) { day in
+                                Section {
+                                    ForEach(rows(day, width: width)) { row in
+                                        HStack(spacing: gap) {
+                                            ForEach(row.tiles, id: \.id) { tile in
+                                                MomentTile(keepers: tile.moment.compactMap { model.listing.keepers[$0] },
+                                                           selected: model.selection.contains(tile.id),
+                                                           pixels: max(tile.width, row.height) > 300 ? 1024 : 512)
+                                                    .equatable()
+                                                    .frame(width: tile.width, height: row.height)
+                                                    .onTapGesture { click(tile.id, in: days) }
+                                                    .contextMenu { tileMenu(tile) }
                                             }
                                         }
-                                    } header: {
-                                        DayHeader(day: day).frame(width: width)
                                     }
+                                } header: {
+                                    DayHeader(day: day).frame(width: width)
                                 }
                             }
-                            .scrollTargetLayout()
-                            .padding(.horizontal, margin)
-                            .padding(.bottom, margin)
                         }
-                        .onScrollTargetVisibilityChange(idType: String.self) { rows in
-                            guard settled,
-                                  let top = rows.min(by: { (model.position(of: $0) ?? .max) < (model.position(of: $1) ?? .max) })
-                            else { return }
-                            model.noteGridTop(top, in: scope)
-                        }
-                        .background(Color(nsColor: .textBackgroundColor).opacity(0.001).onTapGesture { model.selection = [] })
-                        // Back from the viewer: the grid where that photo is. Otherwise where this
-                        // scope was last scrolled to (this launch or the last).
-                        .onAppear {
-                            if model.takeRevealSelection(), let target = row(holding: model.selection, in: days, width: width) {
-                                proxy.scrollTo(target, anchor: .center)
-                            } else if let top = model.gridTop(in: scope), let target = row(holding: [top], in: days, width: width) {
-                                proxy.scrollTo(target, anchor: .top)
-                            }
-                            DispatchQueue.main.async { settled = true }
-                        }
+                        .scrollTargetLayout()
+                        .padding(.horizontal, margin)
+                        .padding(.bottom, margin)
                     }
+                    // Opens where this scope was last scrolled to (or on the photo just
+                    // viewed, after Back), and keeps that up to date as it scrolls. The row
+                    // holding it is looked up, as rows regroup with the width.
+                    .scrollPosition(id: Binding(get: { model.gridTop.flatMap { row(holding: $0, in: days, width: width) } },
+                                                set: { if let row = $0 { model.gridTop = row } }),
+                                    anchor: .top)
+                    .background(Color(nsColor: .textBackgroundColor).opacity(0.001).onTapGesture { model.selection = [] })
                 }
             }
         }
@@ -389,11 +369,10 @@ private struct MomentGrid: View {
         return rows
     }
 
-    /// The row showing the first of `selection`'s moments, by its id.
-    private func row(holding selection: Set<String>, in days: [LibraryListing.Day], width: CGFloat) -> String? {
-        guard !selection.isEmpty,
-              let day = days.first(where: { $0.moments.contains { selection.contains($0.first ?? "") } }) else { return nil }
-        return rows(day, width: width).first { $0.tiles.contains { selection.contains($0.id) } }?.id
+    /// The id of the row showing the moment `id` heads.
+    private func row(holding id: String, in days: [LibraryListing.Day], width: CGFloat) -> String? {
+        guard let day = days.first(where: { $0.moments.contains { $0.first == id } }) else { return nil }
+        return rows(day, width: width).first { $0.tiles.contains { $0.id == id } }?.id
     }
 
     /// Reads the click itself, so a single click selects at once (no wait to see whether a

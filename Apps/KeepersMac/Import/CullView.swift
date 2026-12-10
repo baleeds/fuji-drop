@@ -47,14 +47,14 @@ struct CullView: View {
         .focusable()
         .focusEffectDisabled()
         .focused($focused)
-        .onAppear { focused = true; if !resume() { showMoment(0) } }
+        .onAppear { focused = true; resume(else: 0) }
         // A day picked in the sidebar: where it was left (or its first moment), with the keys
         // back here.
-        .onChange(of: model.selectedDayID) { if !resume() { showMoment(0) }; focused = true }
+        .onChange(of: model.selectedDayID) { resume(else: 0); focused = true }
         // Moments regroup as previews arrive: keep the frame on screen if it's still there,
         // else the one this day was left on, once its moment is known.
         .onChange(of: moments) {
-            if let shown, let i = moments.firstIndex(where: { $0.contains(shown) }) { momentIndex = i } else if !resume() { showMoment(momentIndex) }
+            if let shown, let i = moments.firstIndex(where: { $0.contains(shown) }) { momentIndex = i } else { resume(else: momentIndex) }
         }
         .onChange(of: shown) { if let shown, let day = model.selectedDayID { Self.lastShown[day] = shown } }
         // A moment's best frame is known once it's scored: open on it, unless one was picked.
@@ -244,13 +244,12 @@ struct CullView: View {
     }
 
     /// Shows the day's frame last on screen, in its moment, if the day has one and it's among
-    /// the moments yet. Returns whether it did.
-    private func resume() -> Bool {
+    /// the moments yet; otherwise moment `fallback`.
+    private func resume(else fallback: Int) {
         guard let day = model.selectedDayID, let last = Self.lastShown[day],
-              let i = moments.firstIndex(where: { $0.contains(last) }) else { return false }
+              let i = moments.firstIndex(where: { $0.contains(last) }) else { showMoment(fallback); return }
         showMoment(i)
         shown = last
-        return true
     }
 
     /// Opens moment `i` on its frame to show: one already kept, else the best, else the
