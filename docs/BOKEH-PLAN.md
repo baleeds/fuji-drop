@@ -1,144 +1,139 @@
-# Lens Blur: more bokeh behind the subject
+# Lens Blur: smoother bokeh
 
 Dec 10, 2026. Proposed by Claude; the owner's answers are under "Decided". Builds on the Subject matte and the Background
 layer (`docs/MASKS-PLAN.md`) and the removal fill (`docs/REMOVE-PLAN.md`).
 
 ## Decided (owner, Dec 10)
 
-- **Any mask can carry Lens Blur**, not only the Background ("One blur, many masks" below),
-  **except the Subject**: the slider is hidden on a Subject layer that isn't inverted (it would
-  only blur the subject itself). Inverted, it's the Background and shows it. Person and every
-  other region keep it (a stranger in the background is a fair thing to blur).
-- **v1 ships without depth**, with the fade from the subject's base; depth comes in v2.
-- **Round discs only** to start; no blade count.
-- **No fill behind the subject, for now** (Dec 10, after the prototype found no difference):
-  v1.5 is dropped. Back on the table only if a real photo shows thin or smeared discs at the
-  subject's edge.
+- **The goal is smoothing bokeh that's already there**, not adding bokeh to a sharp photo. The
+  X-T1's photos shot open already have real defocus; Lens Blur makes it creamier and a little
+  stronger, as a faster lens would have. (This replaces the first plan, which blurred the masked
+  area by one amount with a fade from the subject's feet: see "What changed" below.)
+- **Any mask can carry Lens Blur**, **except the Subject**: the slider is hidden on a Subject layer
+  that isn't inverted (it would only blur the subject itself). Inverted, it's the Background and
+  shows it. Person and every other region keep it; Skin doesn't (People has it, on the person).
+- **Round only** to start; no blade shapes.
+- **No fill behind the subject, for now**: the prototype found no difference. Back on the table
+  only if a real photo shows thin or smeared discs at the subject's edge.
 
 ## The goal
 
-A **Lens Blur** slider on a mask layer (the Background first of all) that makes the background look as a wider aperture
-would have left it, not as a blur filter does. The test: next to a real f/1.4 shot, nobody should
-point at the edit.
+A **Lens Blur** slider on a mask layer (the Background first of all) that takes a photo shot
+with shallow depth of field and leaves its out-of-focus areas as a faster lens would have: the
+same picture, the same depth, but smoother bokeh. Busy, nervous bokeh (hard-edged discs, the
+double edges foliage gets from some lenses, harsh outlines) melts; what's in focus stays as it
+is. The test: next to a real shot one stop faster, nobody should point at the edit.
 
-## Why a plain blur looks fake
+## What changed (Dec 10)
 
-Gaussian-blurring the inverted Subject gives itself away in six ways, roughly from most to least
-noticeable:
+The first plan treated the background as sharp and blurred it by the slider's amount, faded in
+from the subject's feet as a stand-in for depth. For photos that already have bokeh that's the
+wrong way round: the photo itself says how far out of focus each part is. So:
+
+| | First plan | Now |
+| --- | --- | --- |
+| How much each part blurs | The slider, faded from the feet | The slider × the blur already there (measured) |
+| What stays sharp | The subject, and the ground at the feet by the fade | Whatever is in focus, by measurement |
+| Kernel | Flat disc, a brighter rim | Soft round kernel, no rim (a rim is what makes bokeh nervous) |
+| Highlights | Lifted, to make bright discs | Kept: they're discs already; tuned only so smoothing doesn't grey them |
+| Gather from | The masked area | The masked area that's already out of focus |
+
+Kept from the first plan: the gather from the background only (no halo), the layered render, the
+noise put back, the hair seen through, every layer's Lens Blur in one blur.
+
+## Why smoothing with a plain blur looks wrong
 
 1. **A halo round the subject.** The blur gathers the subject's own pixels, so a soft ghost of the
-   subject bleeds out over the background. A lens never smears what's in front onto what's behind.
-2. **Grey smudges instead of discs.** An out-of-focus point of light spreads into a flat disc with a
-   fairly hard edge (the aperture's shape). A Gaussian spreads it into fog, and in display-referred
-   values a bright point averages down to grey.
-3. **A cardboard cutout.** Real blur grows with distance from the plane of focus
-   (blur ∝ |1/z_focus − 1/z|). One amount everywhere outside the mask puts sharp feet on
-   equally blurred ground right beside them.
-4. **Sharp background through the hair.** Where the matte is part-transparent, the original sharp
-   background still shows through between strands unless it's replaced too.
-5. **Plastic.** Blurring removes the sensor noise; the background goes smooth next to a textured
+   subject bleeds out over the background. A lens never smears what's in focus onto what's behind.
+2. **Flattened depth.** One amount everywhere makes the slightly soft middle distance as mushy
+   as the far background, and the ground at the subject's feet goes soft beside sharp shoes. The
+   blur already there grows with distance from focus; the added blur has to follow it.
+3. **In-focus things outside the subject blurred.** A sign in the focus plane beside the subject
+   is sharp in the photo and must stay so, mask or not.
+4. **Plastic.** Blurring removes the sensor noise; the background goes smooth next to a textured
    subject.
-6. **Too much.** Past what any lens on this camera could do, it reads as an effect.
+5. **Too much.** Past what a lens one or two stops faster could do, it reads as an effect.
 
 ## How it works underneath
 
 ### Where in the render
 
-**On the decoded light, right after the removals** (`EditRenderer.swift:161`), before Light,
-Colour, the stock and the other masks. Defocus is optical: it happens before the sensor, so
-everything after (exposure, the stock's curve, halation, grain) should see the blurred light as
-it sees any other light. This is also where highlights still have their headroom, which the
-discs need (point 2). The slider sits on a mask layer for the person editing (`MaskAdjustments.lensBlur`), but
-unlike the other adjustments it isn't applied with the layer, after the light: all layers'
-Lens Blur is gathered into one blur at this point (below).
+**On the decoded light, first of all** (the start of `EditRenderer.filmFinish`, right after the
+removals put in at decode), before Light, Colour, the stock and the other masks. Defocus is
+optical: it happens before the sensor, so everything after (exposure, the stock's curve,
+halation, grain) sees the smoothed light as any other light. The slider sits on a mask layer
+(`MaskAdjustments.lensBlur`), but all layers' Lens Blur is gathered into one blur here.
+
+### The blur already there: the defocus map
+
+At edges a defocused picture's gradient is that of a step blurred by the lens. Blurring the
+picture again by a known σ₀ and comparing gradients gives the blur that was there (Zhuo & Sim,
+"Defocus map estimation from a single image", 2011):
+
+    R = |∇I| / |∇(I ∗ g_σ₀)|,   σ = σ₀ / √(R² − 1)
+
+measured at edges only (where the gradient is strong enough to trust), then spread over the
+rest of the picture along its edges (a weighted average of the edge readings, confidence by
+gradient strength, then the edge-following upsample the masks use). Flat areas (sky, a plain
+wall) have no edges and get their neighbours' values. Measured on the light sRGB-encoded (the
+guide), at a fixed size, so the preview and the save agree.
 
 ### One blur, many masks
 
 Each layer with Lens Blur contributes `amount × its mask` to a **strength map**:
-`strength(x) = max over the layers of amount_i · mask_i(x)` (max, not sum, so two overlapping
-layers at 0.5 don't make 1). The steps below then run once, on that map:
+`strength(x) = max over the layers of amount_i · mask_i(x)` (max, so two overlapping layers at
+0.5 don't make 1). The added blur at each pixel is
 
-- The gather's weights are the strength map itself (choked), so sharp areas (the subject, or
-  whatever no layer blurs) never bleed into blurred ones.
-- The render is in a few strength slices, each blurred with one fixed disc and composited back
-  to front: the same machinery v2 uses for depth, so v1 builds it and v2 only changes what feeds
-  the map.
-- The fade from the subject's base (step 4) applies only to layers that are the Subject inverted
-  (the Background); a Sky or a brushed area blurs by its mask alone.
-- The composite (step 5) uses each layer's own mask; the matte matters for the Subject's and
-  Person's edges, the Edge blend for Sky's.
+    r(x) = strength(x) · k · σ(x),   capped at about 3 % of the long edge
+
+with `k` set so Lens Blur 1 is roughly one stop faster (the blur already there doubled). In
+focus (σ ≈ 0) nothing changes, whatever the mask.
+
+- The gather's weights are the strength map times "already out of focus" (a ramp on σ), choked,
+  so sharp things (the subject, a sign in the focus plane) never bleed into what's smoothed.
+- The render is in a few radius slices, each blurred with one fixed kernel at a reduced size and
+  blended by `r(x)`: the same machinery v2 uses for depth.
 
 ### The steps
 
-1. **Weights.** `w` = the strength map (for the Background alone: the inverted Subject, from its
-   matte), choked a little so no sharp edge leaks in.
-2. **Highlights lifted.** Before blurring, light above about the clip point is boosted (a curve
-   like `FilmOptics.glowCurve`, on light). The RAF's highlights clip; a streetlamp clipped at 1.0
-   blurred as 1.0 makes a dim disc. The lift gives it back some of the energy it really had.
-3. **The disc blur, background only.** `blur(img · w) / blur(w)`, the weighted average already
-   used for skin (`EditRenderer.swift:927`), with a disc kernel instead of a Gaussian. Where the
-   subject was, the gather uses only background, so no halo.
-   - Kernel: a flat round disc (decided: no blade shapes for now), `CIBokehBlur` to start (radius, `ringAmount` ≈ 0.1–0.2 for the slightly
-     brighter rim, `softness` low). A Metal kernel (`tools/build-kernels.sh`) if it's too slow or
-     to add cat's-eye discs toward the corners.
-   - At ½ or ¼ size, then enlarged guided by the picture (as baked masks are, `upsample`).
-     Bokeh carries no fine detail, so nothing is lost and the radius is 2–4 × cheaper per side.
-4. **Strength across the frame.** Without depth (v1, decided), the Background's blur fades in from the bottom of the
-   Subject's box upward and outward: the ground at the feet stays near sharp, the far background
-   gets the full amount. With depth (v2), below.
-5. **Composite through the matte.** Sharp subject over the blurred background, using the Subject's
-   matted alpha at full quality. Part-transparent hair now has blurred background behind it
-   (point 4). Edge quality is the matte's quality: this is where a bad matte shows most.
-6. **Noise put back.** A fine grain matched to the photo's noise at its ISO, on the blurred area
-   only, so the background doesn't go plastic. (The film grain slider is separate, later, over
-   everything, and needs no change.)
-
-### Strong blurs: fill behind the subject (v1.5, dropped for now)
-
-For large radii the weighted average in step 3 has too little background near the edge and the
-discs near the subject come out thin or smeared. Fill behind the subject first with LaMa
-(the remove fill, the Subject mask widened as its area) and blur the filled picture. The fill is
-saved as a removal's is, as files of the keeper, and is never shown itself.
-
-Dropped for now (owner, Dec 10): the prototype showed no difference at Lens Blur 2 (step 1
-below). The prototype's `--lama` sheet stays, to check again if a photo needs it.
+1. **Defocus map** σ(x), as above.
+2. **Weights** `w` = strength × ramp(σ), choked a little.
+3. **Smoothing, background only:** `blur(img · w) / blur(w)` with a soft round kernel, in radius
+   slices, at ½ or ¼ size then enlarged. Where the subject was, the gather uses only what's
+   out of focus, so no halo.
+4. **Composite through the masks**, sharp where `r` is 0. Part-transparent hair keeps the
+   background seen through it; it's already defocused, so unmixing it (the first plan's step) is
+   to check on the prototype, not assumed.
+5. **Noise put back**, matched to the photo's at its ISO, on the smoothed area only.
 
 ### Depth (v2)
 
-The X-T1's RAFs carry no depth, so it has to be estimated: a monocular depth model (Depth Anything
-V2 small to start) converted to Core ML with the tools in `tools/scene-segmentation` and
-`tools/subject-matte`, run at the reference size (1500 px) and stored like the other measured
-maps.
-
-- Focus depth = the Subject's median depth.
-- The strength map becomes `amount · mask · |disparity − focus disparity|` (normalized), replacing
-  the v1 fade from the subject's base; the slice render is unchanged.
-- Things in front of the subject blur too (a foreground branch), which the mask alone can't do.
+The defocus map can't read flat areas and can't tell in front of the focus plane from behind it
+(a wider aperture blurs both, so that mostly doesn't matter). A monocular depth model (Depth
+Anything V2 small, Core ML) would fill the flat areas and let Lens Blur add depth blur to a photo
+that has little. Later, and only if the defocus map falls short.
 
 ## The slider
 
-- 0…1, the disc's radius at 1 about **3 % of the frame's long edge**, sized as a fraction of the
-  frame like `FilmGrain` so the preview and the saved photo match at every scale.
-- The photo's own blur is already there; the boost adds to it. Kept short of effect territory
-  (point 6); to be tuned on samples.
+- 0…1: at 1 the blur already there about doubled (one stop faster), capped at about 3 % of the
+  long edge; sized as a fraction of the frame like `FilmGrain`, so the preview and the save match.
+- Possibly later, labelled as an aperture ("f/2.8 → f/1.4") from the RAF's f-number.
 
 ## Performance
 
-At export (16 MP, radius ~150 px at full size) a disc gather is heavy. At ¼ size the radius is
-~37 px on a 1240 × 830 image, about what `CIBokehBlur` does in tens of milliseconds. To measure on
-the phone at step 1, against the 47–57 ms mask renders in `MASKS-PLAN.md`.
+The defocus map is measured once per photo at a fixed size and held (it doesn't change with the
+sliders). The smoothing runs on every render, at ≤ 1024 px with a few slices; to measure on the
+phone against the 47–57 ms mask renders in `MASKS-PLAN.md`.
 
 ## Steps
 
-1. **Prototype** (Python, `tools/bokeh`): on the sample RAFs, a plain Gaussian, then each of
-   steps 1–6 added, as a contact sheet; the owner picks what's worth it.
-2. **v1 in the kit:** the strength map and slice render, steps 1–6, Lens Blur on every mask layer
-   (an edit version bump for the new adjustment), tests that the editor and export
-   render alike (as `MaskLayerTests.testEditorAndExportRenderLayersAlike`).
-3. ~~**v1.5:** the LaMa fill behind the subject for strong blurs.~~ Dropped for now.
-4. **v2:** the depth model, its conversion and the layered render.
+1. **Prototype** (Python, `tools/bokeh`): the first plan's steps (done, below), then the
+   defocus map and the smoothing scaled by it, on stand-ins with real bokeh.
+2. **v1 in the kit:** the setting, slider and version 23 (done, Dec 10); the defocus map, the
+   strength map and slice render, steps 1–5; tests that the editor and export render alike.
+3. **v2:** the depth model, if the defocus map falls short.
 
-## Step 1: the prototype (Dec 10)
+## Step 1: the prototype, first plan (Dec 10)
 
 `tools/bokeh/contact_sheet.py`. Run on three stand-in photos, not RAFs: portraits from the PPM-100
 matting set (JPEGs with hand-made mattes, so better edges than the app's matte will give; kept out
@@ -160,5 +155,5 @@ LaMa run. Dropped for now (owner, Dec 10).
 
 ## Open questions
 
-1. **Run the sheet on the owner's RAFs** with the app's Subject matte, for the highlight lift and
+1. **Run the sheets on the owner's RAFs** with the app's Subject matte, for the defocus map and
    the noise, which the JPEGs can't settle.
