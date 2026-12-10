@@ -45,7 +45,7 @@ private struct RootContent: View {
     @ObservedObject var camera: CameraSession
     @Environment(\.scenePhase) private var scenePhase
     @State private var mode = BrowseMode.library
-    @State private var libraryPath = NavigationPath()
+    @State private var libraryPath: [LibraryRoute] = []
     @State private var cameraPath = NavigationPath()
     @State private var showSettings = false
     @State private var showConnect = false
@@ -77,11 +77,11 @@ private struct RootContent: View {
                                     connect: { showConnect = true },
                                     showCard: { mode = .camera })
                         .toolbar { toolbar }
-                        .navigationDestination(for: LibraryDayRef.self) { ref in
-                            LibraryMomentsFeed(library: library, dayID: ref.id)
-                        }
-                        .navigationDestination(for: LibraryMomentRef.self) { ref in
-                            LibraryViewer(library: library, ids: ref.ids, start: ref.start)
+                        .navigationDestination(for: LibraryRoute.self) { route in
+                            switch route {
+                            case .day(let ref): LibraryMomentsFeed(library: library, dayID: ref.id)
+                            case .moment(let ref): LibraryViewer(library: library, ids: ref.ids, start: ref.start)
+                            }
                         }
                 }
             }
@@ -125,19 +125,12 @@ private struct RootContent: View {
         .task {
             camera.startIfAllowed()
             await library.start()
-            // Back where the Library was at the last launch (iOS closes apps in the background
-            // freely), once it has days to show, unless the owner has gone in already.
-            for await days in library.$days.values where !days.isEmpty {
-                if libraryPath.isEmpty, let place = library.savedPlace() {
-                    libraryPath.append(LibraryDayRef(id: place.day))
-                    if let keeper = place.keeper {
-                        libraryPath.append(LibraryMomentRef(ids: library.liveMoment([keeper]), start: keeper))
-                    }
-                }
-                break
-            }
+            // Back where the Library was at the last launch, once it has days to show, unless
+            // the owner has gone in already.
+            _ = await library.$days.values.first { !$0.isEmpty }
+            if libraryPath.isEmpty { libraryPath = library.restorePlace() }
         }
-        .onChange(of: scenePhase) { if scenePhase == .background { library.savePlace(depth: libraryPath.count) } }
+        .onChange(of: scenePhase) { if scenePhase == .background { library.savePlace(libraryPath) } }
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
