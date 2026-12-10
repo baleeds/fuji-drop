@@ -1,0 +1,12 @@
+Running…
+footprint at start: 9 MB
+F16 ANE: load 115 ms, first 35 ms, median 25.2 ms, max 30.0 ms; footprint 9 → 97 MB
+F16 GPU: load 105 ms, first 265 ms, median 85.1 ms, max 86.1 ms; footprint 92 → 191 MB
+F16 CPU: load 10 ms, first 126 ms, median 57.3 ms, max 59.3 ms; footprint 51 → 73 MB
+F16P6 ANE: load 79 ms, first 34 ms, median 22.5 ms, max 23.0 ms; footprint 51 → 87 MB
+F16P6 GPU: load 69 ms, first 196 ms, median 82.7 ms, max 86.0 ms; footprint 66 → 170 MB
+F16P6 CPU: load 6 ms, first 122 ms, median 59.8 ms, max 61.5 ms; footprint 36 → 58 MB
+F16INT8 ANE: load 84 ms, first 35 ms, median 24.5 ms, max 24.6 ms; footprint 36 → 71 MB
+F16INT8 GPU: load 46 ms, first 636 ms, median 334.1 ms, max 335.4 ms; footprint 67 → 173 MB
+F16INT8 CPU: load 12 ms, first 114 ms, median 63.5 ms, max 65.0 ms; footprint 38 → 43 MB
+done
