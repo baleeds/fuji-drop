@@ -48,11 +48,26 @@ final class MacLibraryModel: ObservableObject {
             savePlace()
         }
     }
-    @Published var openVariant: UUID? { didSet { savePlace() } }
+    @Published var openVariant: UUID? {
+        didSet {
+            if let open, let openVariant { lastVariant[open] = openVariant }
+            savePlace()
+        }
+    }
     /// The keeper open is in the editor rather than the viewer.
     @Published var editing = false { didSet { savePlace() } }
     /// The keeper last open in each scope, so coming back to a day while viewing picks up there.
     private var lastOpen: [Scope: String] = [:]
+    /// Each other scope's selection, put back when it's picked again.
+    private var selections: [Scope: Set<String>] = [:]
+    /// The variant last shown of each keeper, shown again when paging back to it.
+    private var lastVariant: [String: UUID] = [:]
+    /// The moment at the top of the grid in each scope (its first keeper), as the grid last
+    /// reported it: picking the scope again scrolls back there. Not published: it changes as
+    /// the grid scrolls, and nothing redraws for it.
+    private var gridTops: [Scope: String] = [:]
+    /// Back from the viewer: the grid shows the photo just viewed rather than where it was.
+    private var revealSelection = false
     /// Where Keepers was when it last closed, until the first listing that can show it.
     private var restoring: Place?
     /// Something asked for that failed (rename, delete…), shown once.
@@ -90,6 +105,8 @@ final class MacLibraryModel: ObservableObject {
             let burstGap = UserDefaultsCullingStore().grouper.burstGap
             let listing = await LibraryListing.load(library, burstGap: burstGap)
             guard !Task.isCancelled, session.library === library else { return }
+            // Where the photo open sat, to land on a neighbour if a sync takes it away.
+            let before = pageOrder, at = open.flatMap { pageIndex[$0] }
             self.listing = listing
             months = Self.months(listing.days)
             // Culling shows these as kept, wherever they were kept ("kept anywhere counts").
@@ -98,8 +115,17 @@ final class MacLibraryModel: ObservableObject {
             loaded = true
             // Back where it was at the last quit, once there's something to show.
             if let place = restoring, !listing.keepers.isEmpty { restoring = nil; restore(place) }
-            // Gone in a sync or deleted: let go of it.
-            if let open, listing.keepers[open] == nil { self.open = nil; editing = false }
+            // Gone in a sync or deleted: the nearest keeper still here, after it first, as
+            // deleting one here does; the grid if none is.
+            if let open, listing.keepers[open] == nil {
+                if let at, let next = Self.nearest(to: at, in: before, where: { self.pageIndex[$0] != nil }) {
+                    openKeeper(next)
+                } else {
+                    self.open = nil
+                    openVariant = nil
+                    editing = false
+                }
+            }
             // A selected moment is known by its first keeper, which a sync can change (an earlier
             // frame kept elsewhere): follow each selected keeper to its moment's first one now.
             let head = Dictionary(listing.days.flatMap(\.moments).flatMap { m in m.map { ($0, m[0]) } },
@@ -129,8 +155,11 @@ final class MacLibraryModel: ObservableObject {
         guard new != scope else { return }
         restoring = nil
         let shown = open
+        selections[scope] = selection
         scope = new
-        if !selection.isEmpty { selection = [] }
+        // The new scope's own selection, as far as it still shows those moments.
+        let kept = (selections[new] ?? []).filter { pageIndex[$0] != nil }
+        if selection != kept { selection = kept }
         guard let shown else { return }
         if let next = [shown, lastOpen[new]].compactMap({ $0 }).first(where: { pageIndex[$0] != nil }) ?? pageOrder.first {
             if next != shown { openKeeper(next) }
@@ -149,6 +178,8 @@ final class MacLibraryModel: ObservableObject {
         var open: String?
         var variant: UUID?
         var editing: Bool
+        /// The moment at the top of the grid.
+        var top: String?
     }
     private static let placeKey = "library.mac.place"
 
@@ -156,7 +187,7 @@ final class MacLibraryModel: ObservableObject {
     /// launch has been put back): a library closing (signed out) leaves the last place as it was.
     private func savePlace() {
         guard loaded, restoring == nil else { return }
-        let place = Place(scope: scope, open: open, variant: openVariant, editing: editing)
+        let place = Place(scope: scope, open: open, variant: openVariant, editing: editing, top: gridTops[scope])
         UserDefaults.standard.set(try? JSONEncoder().encode(place), forKey: Self.placeKey)
     }
 
@@ -168,6 +199,7 @@ final class MacLibraryModel: ObservableObject {
         } else {
             scope = place.scope
         }
+        if let top = place.top { gridTops[scope] = top }
         guard let key = place.open, pageIndex[key] != nil, let keeper = listing.keepers[key] else { return }
         open = key
         openVariant = keeper.variants.contains { $0.id == place.variant } ? place.variant : keeper.mainVariant
@@ -192,6 +224,31 @@ final class MacLibraryModel: ObservableObject {
         }
     }
 
+    // MARK: The grid's place
+
+    /// The grid scrolled: `top` is the moment now at its top in `scope`.
+    func noteGridTop(_ top: String, in scope: Scope) {
+        guard gridTops[scope] != top else { return }
+        gridTops[scope] = top
+        if scope == self.scope { savePlace() }
+    }
+
+    func gridTop(in scope: Scope) -> String? { gridTops[scope] }
+
+    /// Whether the grid should bring the selection into view as it appears (once, after Back).
+    func takeRevealSelection() -> Bool {
+        defer { revealSelection = false }
+        return revealSelection
+    }
+
+    /// The item of `order` nearest `index` (after it first) that passes `test`.
+    private static func nearest(to index: Int, in order: [String], where test: (String) -> Bool) -> String? {
+        for distance in 1..<max(order.count, 1) {
+            for i in [index + distance, index - distance] where order.indices.contains(i) && test(order[i]) { return order[i] }
+        }
+        return nil
+    }
+
     // MARK: Moments and paging
 
     /// The moment a keeper belongs to.
@@ -208,9 +265,15 @@ final class MacLibraryModel: ObservableObject {
     /// A keeper's place in `pageOrder`.
     func position(of key: String) -> Int? { pageIndex[key] }
 
+    /// Shows `key` on the variant last shown of it, if it still has it, else its main one.
     func openKeeper(_ key: String) {
         open = key
-        openVariant = listing.keepers[key]?.mainVariant
+        let keeper = listing.keepers[key]
+        if let last = lastVariant[key], keeper?.variants.contains(where: { $0.id == last }) == true {
+            openVariant = last
+        } else {
+            openVariant = keeper?.mainVariant
+        }
     }
 
     /// The viewer's ← →: the previous or next keeper of everything the sidebar shows.
@@ -229,6 +292,7 @@ final class MacLibraryModel: ObservableObject {
         open = nil
         openVariant = nil
         editing = false
+        revealSelection = true
     }
 
     // MARK: Editing

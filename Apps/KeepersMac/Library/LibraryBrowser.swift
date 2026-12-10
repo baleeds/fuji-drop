@@ -43,8 +43,10 @@ struct LibraryBrowser: View {
                                      export: { targets in Task { await editor.saveNow(); exporting = targets } },
                                      exportDisabled: exports.isRunning)
                     } else {
-                        MomentGrid(model: model, open: { model.openKeeper($0) }, export: { exporting = $0 },
+                        // A grid of its own for each scope, so each comes back scrolled where it was.
+                        MomentGrid(model: model, scope: model.scope, open: { model.openKeeper($0) }, export: { exporting = $0 },
                                    exportDisabled: exports.isRunning)
+                            .id(model.scope)
                     }
                 }
                 Divider()
@@ -153,35 +155,43 @@ private struct LibrarySidebar: View {
     let eject: () -> Void
 
     var body: some View {
-        List(selection: Binding(get: { item }, set: { if let new = $0 { select(new) } })) {
-            Section("Library") {
-                HStack {
-                    Label("All Keepers", systemImage: "photo.on.rectangle")
-                    Spacer()
-                    Text("\(model.listing.keepers.count)").foregroundStyle(.secondary).monospacedDigit()
+        ScrollViewReader { proxy in
+            List(selection: Binding(get: { item }, set: { if let new = $0 { select(new) } })) {
+                Section("Library") {
+                    HStack {
+                        Label("All Keepers", systemImage: "photo.on.rectangle")
+                        Spacer()
+                        Text("\(model.listing.keepers.count)").foregroundStyle(.secondary).monospacedDigit()
+                    }
+                    .tag(SidebarItem.library(.all))
                 }
-                .tag(SidebarItem.library(.all))
-            }
-            Section("Import") { importRows }
-            ForEach(model.months) { month in
-                Section(month.title) {
-                    ForEach(month.days) { day in
-                        collageRow(.library(.day(day.id))) {
-                            DayCollage(title: day.title, subtitle: day.count == 1 ? "1 kept" : "\(day.count) kept", samples: day.sampleIDs,
-                                       selected: item == .library(.day(day.id))) { id in
-                                PreviewImage(entry: id.flatMap { model.listing.keepers[$0]?.main }, pixels: 400)
+                Section("Import") { importRows }
+                ForEach(model.months) { month in
+                    Section(month.title) {
+                        ForEach(month.days) { day in
+                            collageRow(.library(.day(day.id))) {
+                                DayCollage(title: day.title, subtitle: day.count == 1 ? "1 kept" : "\(day.count) kept", samples: day.sampleIDs,
+                                           selected: item == .library(.day(day.id))) { id in
+                                    PreviewImage(entry: id.flatMap { model.listing.keepers[$0]?.main }, pixels: 400)
+                                }
                             }
                         }
                     }
                 }
             }
+            .listStyle(.sidebar)
+            // The day put back at launch, in view: it can be far down the list. Only then, so a
+            // day clicked doesn't move under the pointer.
+            .onChange(of: model.loaded) {
+                if model.loaded, case .day = model.scope { proxy.scrollTo(SidebarItem.library(model.scope), anchor: .center) }
+            }
         }
-        .listStyle(.sidebar)
     }
 
     /// A day's collage: outlined when chosen, rather than the list's selection bar behind it.
     private func collageRow(_ tag: SidebarItem, @ViewBuilder _ collage: () -> some View) -> some View {
         collage()
+            .id(tag)
             .padding(.vertical, 3)
             .selectionDisabled()
             .onTapGesture { select(tag) }
@@ -227,12 +237,16 @@ private struct LibrarySidebar: View {
 /// ⌘A selects all; double-click or ↵ opens the viewer.
 private struct MomentGrid: View {
     @ObservedObject var model: MacLibraryModel
+    /// The scope this grid shows, fixed for its life: where it's scrolled is noted against it.
+    let scope: MacLibraryModel.Scope
     let open: (String) -> Void
     let export: ([ExportTarget]) -> Void
     /// An export is running: another waits for it.
     let exportDisabled: Bool
     @FocusState private var focused: Bool
     @State private var anchor: String?
+    /// Scrolling is noted only once the grid is back where it was: until then it reports the top.
+    @State private var settled = false
 
     /// How tall a row aims to be before it's stretched to fill the width.
     private let rowHeight: CGFloat = 230
@@ -281,13 +295,26 @@ private struct MomentGrid: View {
                                     }
                                 }
                             }
+                            .scrollTargetLayout()
                             .padding(.horizontal, margin)
                             .padding(.bottom, margin)
                         }
+                        .onScrollTargetVisibilityChange(idType: String.self) { rows in
+                            guard settled,
+                                  let top = rows.min(by: { (model.position(of: $0) ?? .max) < (model.position(of: $1) ?? .max) })
+                            else { return }
+                            model.noteGridTop(top, in: scope)
+                        }
                         .background(Color(nsColor: .textBackgroundColor).opacity(0.001).onTapGesture { model.selection = [] })
-                        // Back from the viewer: the grid where that photo is, not at the top.
+                        // Back from the viewer: the grid where that photo is. Otherwise where this
+                        // scope was last scrolled to (this launch or the last).
                         .onAppear {
-                            if let target = row(holding: model.selection, in: days, width: width) { proxy.scrollTo(target, anchor: .center) }
+                            if model.takeRevealSelection(), let target = row(holding: model.selection, in: days, width: width) {
+                                proxy.scrollTo(target, anchor: .center)
+                            } else if let top = model.gridTop(in: scope), let target = row(holding: [top], in: days, width: width) {
+                                proxy.scrollTo(target, anchor: .top)
+                            }
+                            DispatchQueue.main.async { settled = true }
                         }
                     }
                 }

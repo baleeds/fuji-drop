@@ -22,8 +22,9 @@ struct EditorCanvas: View {
     /// cancelled.
     @GestureState private var areaDrag: CGRect?
     @State private var cropControl = UUID()
-    /// Where the split's divider sits, across the canvas (0…1), kept from photo to photo.
-    @State private var split: CGFloat = 0.5
+    /// Where the split's divider sits, across the canvas (0…1), kept from photo to photo, and
+    /// while the editor's out (this view goes with it) and between launches.
+    @AppStorage("editorSplit") private var split = 0.5
 
     /// Round the picture; the viewer keeps the same, so the photo stays put between them.
     static let margin: CGFloat = 12
@@ -123,7 +124,7 @@ struct EditorCanvas: View {
     /// picture that's on screen.
     private func dividerX(frame: CGRect, view: CGSize) -> CGFloat {
         let lo = max(frame.minX, 0), hi = min(frame.maxX, view.width)
-        return min(max(split * view.width, lo), hi)
+        return min(max(CGFloat(split) * view.width, lo), hi)
     }
 
     /// The line between Before and the edit, with a grip; dragged anywhere along it. A
@@ -159,7 +160,7 @@ struct EditorCanvas: View {
         .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named(Self.space))
             .onChanged { g in
                 // Kept on the picture by `dividerX`.
-                if view.width > 0 { split = min(max(g.location.x / view.width, 0), 1) }
+                if view.width > 0 { split = Double(min(max(g.location.x / view.width, 0), 1)) }
             })
         .onTapGesture(count: 2) { split = 0.5 }
         .position(x: x, y: (top + bottom) / 2)
