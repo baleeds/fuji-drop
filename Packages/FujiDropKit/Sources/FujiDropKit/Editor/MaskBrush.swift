@@ -177,7 +177,8 @@ public final class BrushCanvas {
     private var out: [UInt8]
     /// This stroke's cover.
     private var stroke: [UInt8]
-    private var radius = 0.0, feather = 0.0, erase = false
+    /// Where this stroke's dabs are full and where they're gone (`MaskBrush.fade`), pixels.
+    private var inner = 0.0, outer = 0.0, erase = false
     /// The last dab's centre (pixels), nil before the stroke's first.
     private var last: CGPoint?
 
@@ -209,14 +210,13 @@ public final class BrushCanvas {
     public func begin(size: Double, feather: Double, erase: Bool) {
         base = out
         stroke = [UInt8](repeating: 0, count: width * height)
-        radius = max(size * Double(max(width, height)), 0.5)
-        self.feather = min(max(feather, 0), 1)
+        (inner, outer) = MaskBrush.fade(radius: max(size * Double(max(width, height)), 0.5), feather: feather)
         self.erase = erase
         last = nil
     }
 
     /// The stroke on to `point` (normalized in the decoded picture, top-left origin): dabs a tenth
-    /// of the radius apart. False if it's too near the last to place one (nothing changed).
+    /// of their reach apart. False if it's too near the last to place one (nothing changed).
     @discardableResult
     public func paint(to point: CGPoint) -> Bool {
         let p = CGPoint(x: point.x * Double(width), y: point.y * Double(height))
@@ -225,7 +225,7 @@ public final class BrushCanvas {
             last = p
             return true
         }
-        let d = hypot(p.x - from.x, p.y - from.y), step = max(radius * 0.1, 0.5)
+        let d = hypot(p.x - from.x, p.y - from.y), step = max(outer * 0.1, 0.5)
         guard d >= step else { return false }
         let n = Int(d / step)
         for i in 1...n {
@@ -254,25 +254,25 @@ public final class BrushCanvas {
     /// One dab at `c` (pixels): full inside the hard part, easing out (smoothstep) through the
     /// radius, where it's half, to the fade's outer edge (`MaskBrush.fade`).
     private func dab(_ c: CGPoint) {
-        let (inner, r) = MaskBrush.fade(radius: radius, feather: feather)
-        let x0 = max(Int((c.x - r).rounded(.down)), 0), x1 = min(Int((c.x + r).rounded(.up)), width - 1)
-        let y0 = max(Int((c.y - r).rounded(.down)), 0), y1 = min(Int((c.y + r).rounded(.up)), height - 1)
+        let outer = self.outer, inner = self.inner
+        let x0 = max(Int((c.x - outer).rounded(.down)), 0), x1 = min(Int((c.x + outer).rounded(.up)), width - 1)
+        let y0 = max(Int((c.y - outer).rounded(.down)), 0), y1 = min(Int((c.y + outer).rounded(.up)), height - 1)
         guard x0 <= x1, y0 <= y1 else { return }
-        let w = width, soft = max(r - inner, 0.001), erase = erase
+        let w = width, soft = max(outer - inner, 0.001), erase = erase
         stroke.withUnsafeMutableBufferPointer { s in
             base.withUnsafeBufferPointer { b in
                 out.withUnsafeMutableBufferPointer { o in
                     for y in y0...y1 {
                         let dy = Double(y) + 0.5 - c.y
                         // Only the row's span inside the circle, not the box's corners.
-                        let half = (r * r - dy * dy).squareRoot()
+                        let half = (outer * outer - dy * dy).squareRoot()
                         guard half > 0 else { continue }
                         let xa = max(x0, Int((c.x - half).rounded(.down))), xb = min(x1, Int((c.x + half).rounded(.up)))
                         guard xa <= xb else { continue }
                         for x in xa...xb {
                             let dx = Double(x) + 0.5 - c.x
                             let d = (dx * dx + dy * dy).squareRoot()
-                            guard d < r else { continue }
+                            guard d < outer else { continue }
                             var v = 1.0
                             if d > inner {
                                 let t = 1 - (d - inner) / soft

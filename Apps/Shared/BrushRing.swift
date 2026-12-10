@@ -18,7 +18,8 @@ struct BrushRing: View {
                 .shadow(color: .black.opacity(0.6), radius: 1.5)
                 .frame(width: 2 * radius, height: 2 * radius)
                 .position(center)
-            ForEach([inner, outer].filter { $0 > 2 && abs($0 - radius) > 2 }, id: \.self) { r in
+            // Inner and outer are as far from the radius as each other: both, or neither.
+            ForEach(outer - radius > 2 ? [inner, outer].filter { $0 > 2 } : [], id: \.self) { r in
                 Circle()
                     .stroke(.white.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
                     .frame(width: 2 * r, height: 2 * r)

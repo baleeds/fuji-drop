@@ -367,8 +367,8 @@ private struct WorkingIndicator: View {
 }
 
 /// Painting a brush selection (docs/MASKS-PLAN.md M5 step 3): a drag over the picture paints
-/// (⌥: the opposite of the panel's Paint or Erase), and a circle the brush's size, its feather
-/// dashed inside, follows the pointer. Points go to the decode's coordinates through the crop,
+/// (⌥: the opposite of the panel's Paint or Erase), and the brush's ring (`BrushRing`) follows
+/// the pointer. Points go to the decode's coordinates through the crop,
 /// straighten and turns (`EditRenderer.decodedPoint`), as the gradients' do. One undo step per
 /// stroke.
 private struct BrushPainter: View, DrawnOverPicture {

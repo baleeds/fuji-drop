@@ -281,8 +281,8 @@ final class EditorModel: ObservableObject {
 
     // MARK: Brush
 
-    /// The brush's radius, a share of the picture's long edge, and how much of it fades out
-    /// (0…1); remembered on this iPhone.
+    /// The brush's radius, a share of the picture's long edge, and how wide its edge fades (0…1,
+    /// `MaskBrush.fade`); remembered on this iPhone.
     @Published var brushSize = UserDefaults.standard.object(forKey: "brushSize") as? Double ?? MaskBrush.sizeDefault {
         didSet { UserDefaults.standard.set(brushSize, forKey: "brushSize") }
     }

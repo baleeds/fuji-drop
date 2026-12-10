@@ -68,9 +68,11 @@ final class MaskBrushTests: XCTestCase {
     /// fills it in; erasing takes it away.
     func testStrokesBuildUpButNotWithinOne() throws {
         let c = try canvas()
+        // At the radius (30 px from the dab): half.
+        let edge = 750 + 30
         c.begin(size: 0.02, feather: 1, erase: false)
         c.paint(to: CGPoint(x: 0.5, y: 0.5))
-        let once = level(c, 750 + 30, 500)
+        let once = level(c, edge, 500)
         XCTAssertGreaterThan(once, 0.2)
         XCTAssertLessThan(once, 0.8)
         // Back and forth over the same spot, the same stroke.
@@ -78,15 +80,15 @@ final class MaskBrushTests: XCTestCase {
             c.paint(to: CGPoint(x: 0.5, y: 0.52))
             c.paint(to: CGPoint(x: 0.5, y: 0.5))
         }
-        XCTAssertEqual(level(c, 750 + 30, 500), once, accuracy: 0.01, "one stroke covers once")
+        XCTAssertEqual(level(c, edge, 500), once, accuracy: 0.01, "one stroke covers once")
         c.begin(size: 0.02, feather: 1, erase: false)
         c.paint(to: CGPoint(x: 0.5, y: 0.5))
-        let twice = level(c, 750 + 30, 500)
+        let twice = level(c, edge, 500)
         XCTAssertEqual(twice, once + (1 - once) * once, accuracy: 0.01, "a second stroke adds as a screen does")
         c.begin(size: 0.05, feather: 0, erase: true)
         c.paint(to: CGPoint(x: 0.5, y: 0.5))
         XCTAssertEqual(level(c, 750, 500), 0, "erased")
-        XCTAssertEqual(level(c, 750 + 30, 500), 0)
+        XCTAssertEqual(level(c, edge, 500), 0)
     }
 
     /// Finished, its pixels are a file named by their content, which reads back the same on
