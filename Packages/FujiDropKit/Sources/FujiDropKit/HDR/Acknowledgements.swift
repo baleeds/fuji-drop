@@ -19,6 +19,11 @@ public enum Acknowledgements {
             .flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "Licence: Apache 2.0, https://www.apache.org/licenses/LICENSE-2.0"
     }
 
+    static var depthAnythingLicence: String {
+        Bundle.module.url(forResource: "DEPTH_ANYTHING_LICENSE", withExtension: "txt")
+            .flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "Licence: Apache 2.0, https://www.apache.org/licenses/LICENSE-2.0"
+    }
+
     public struct Notice: Identifiable, Sendable {
         public var id: String { title }
         public var title: String
@@ -116,6 +121,14 @@ public enum Acknowledgements {
                 upsampling is bilinear. Code and weights are under the Apache License 2.0.
 
                 \(efficientViTLicence)
+                """),
+            Notice(title: "Depth Anything V2 (Lens Blur)", text: """
+                Lens Blur's depth is Depth Anything V2 Small by Lihe Yang, Bingyi Kang, Zilong \
+                Huang, Zhen Zhao, Xiaogang Xu, Jiashi Feng and Hengshuang Zhao \
+                (https://github.com/DepthAnything/Depth-Anything-V2), in Apple's Core ML \
+                conversion, unchanged. Code and weights are under the Apache License 2.0.
+
+                \(depthAnythingLicence)
                 """),
         ]
     }

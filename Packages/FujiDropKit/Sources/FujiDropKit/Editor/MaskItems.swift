@@ -254,6 +254,16 @@ public struct MaskOverlay: Equatable, Sendable {
     public var faces: Bool
     /// A removal being marked (`RemovalDraft`): red, nothing dimmed round it.
     public var removing = false
+    /// Show Blur Map (the Detail tool's Lens Blur): what's out of focus, not a mask
+    /// (`LensBlur.blurMapTint`).
+    public var showsBlurMap = false
+
+    /// The blur already there, as Lens Blur reads it.
+    public static let blurMap: MaskOverlay = { var o = MaskOverlay(layers: [], faces: false); o.showsBlurMap = true; return o }()
+
+    private init(layers: [Mask], faces: Bool) {
+        (self.layers, self.faces) = (layers, faces)
+    }
 
     public init(_ item: MaskItem) {
         layers = item.layers
@@ -268,6 +278,7 @@ public struct MaskOverlay: Equatable, Sendable {
     static let removalTint = (red: 1.0, green: 0.12, blue: 0.08)
 
     public func tint(_ masks: EditMasks, guide: CIImage) -> CIImage? {
+        if showsBlurMap { return LensBlur.blurMapTint(masks: masks, guide: guide) }
         let resolver = EditRenderer.MaskResolver(masks: masks, guide: guide)
         let found = layers.compactMap { layer in resolver.mask(layer).map { (layer.region, $0) } }
         let extent = guide.extent

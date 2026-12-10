@@ -53,6 +53,7 @@ public struct PhotoMeasurements: Codable, Sendable, Equatable {
     /// area Edge blend refines in the photo's light its matted one, and a found Subject its matted one.
     var madeAll: Bool {
         typealias S = EditMasks.Snapshot
+        if masks[S.baked(S.depth)] == nil { return false }
         if measured.subject != nil {
             if masks[S.matted(S.subject)] == nil || (measured.people != nil && masks[S.matted(S.person)] == nil) { return false }
         }
@@ -99,7 +100,7 @@ public struct PhotoMeasurements: Codable, Sendable, Equatable {
         // An earlier bake: read as the current one's without the files it changed, so they're
         // made again where needed. Before 2, version 1's Sky (it had `SkyRange`'s refine) and any
         // matted file (an app from before them regenerating a group keeps its matted file as it
-        // was); 3 and 4 only add the Subject's and the people's matted files.
+        // was); 3, 4 and 5 only add the Subject's and the people's matted files and the depth.
         typealias S = EditMasks.Snapshot
         let bake = bakeVersion ?? 1
         if bake < EditMasks.bakeVersion {
@@ -220,6 +221,7 @@ public struct PhotoMeasurements: Codable, Sendable, Equatable {
         var made = masks.baked.map { (S.baked(S.scene($0.key.rawValue)), $0.value) } + masks.matted.map { (S.matted(S.scene($0.key.rawValue)), $0.value) }
         if let subject = masks.mattedSubject { made.append((S.matted(S.subject), subject)) }
         if let person = masks.mattedPerson { made.append((S.matted(S.person), person)) }
+        if let depth = masks.depth { made.append((S.baked(S.depth), depth)) }
         for (kind, image) in made where out.masks[kind] == nil {
             guard let plane = MaskPlane(image, depth: .uint8), let (file, png) = MaskFile.make(plane) else { return nil }
             out.masks[kind] = file

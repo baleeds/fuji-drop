@@ -158,7 +158,7 @@ extension EditMasks {
         /// Every mask, by kind: "person", "skin", "subject", "scene.<SceneGroup>" (the model's
         /// grid), "baked.scene.<SceneGroup>" (`EditMasks.baked`), "matted.scene.<SceneGroup>"
         /// (`EditMasks.matted`), "matted.subject" (`EditMasks.mattedSubject`), "matted.person"
-        /// (`EditMasks.mattedPerson`), "face.<FaceParts.Part>".
+        /// (`EditMasks.mattedPerson`), "baked.depth" (`EditMasks.depth`), "face.<FaceParts.Part>".
         /// `PhotoMeasurements` keeps these as files instead.
         public var planes: [String: MaskPlane] = [:]
         public var people: People?
@@ -209,6 +209,8 @@ extension EditMasks {
         }
 
         static let person = "person", skin = "skin", subject = "subject"
+        /// The photo's depth (`EditMasks.depth`): made in the bake, its own group.
+        static let depth = "depth"
         /// The mask group of the person, skin and face parts (`MaskRegion.maskGroup`).
         static let people = "people"
         static func scene(_ group: String) -> String { "scene.\(group)" }
@@ -303,6 +305,7 @@ extension EditMasks {
                               midtones: Dictionary(uniqueKeysWithValues: scene.tones.map { ($0.key.rawValue, $0.value.midtone) }),
                               inferenceSeconds: scene.inferenceSeconds)
         }
+        if let depth { guard add(S.baked(S.depth), depth) else { return nil } }
         if let faces {
             for (part, mask) in faces.masks { guard add(S.face(part.rawValue), mask) else { return nil } }
             out.faces = .init(faces: faces.faces.map { .init(bounds: $0.bounds, roll: $0.roll, eyesOpen: $0.eyesOpen,
@@ -353,6 +356,7 @@ extension EditMasks {
             })
         }
         baked = made(S.bakedPrefix)
+        depth = planes[S.baked(S.depth)]?.image
         if people != nil { mattedPerson = planes[S.matted(S.person)]?.image }
         matted = made(S.mattedPrefix)
         if let s = snapshot.subject {
