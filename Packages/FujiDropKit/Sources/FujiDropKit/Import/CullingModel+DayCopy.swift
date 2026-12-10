@@ -79,7 +79,7 @@ extension CullingModel {
             }
             guard let self, self.workerGeneration == generation else { return }
             if fetched > 0 {
-                self.camera.record(String(format: "Day copy: %d RAFs in %.0f s, %d left.", fetched,
+                self.camera.record(String(format: "Day copy: %d RAWs in %.0f s, %d left.", fetched,
                                           Date().timeIntervalSince(started), self.copyQueue.count))
             }
             self.copyWorker = nil

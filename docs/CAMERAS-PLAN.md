@@ -1,6 +1,6 @@
 # Cameras: one pattern for N camera systems (Dec 9, 2026)
 
-**Status: agreed Dec 9, 2026; not built.** Keepers was built for the X-T1, and its Fujifilm
+**Status: agreed and built Dec 9, 2026; not yet checked over USB with the D5200 or D7200, and the Nikons not yet calibrated.** Keepers was built for the X-T1, and its Fujifilm
 assumptions are spread through the code as type checks (`FujiCamera`, `isRAF`, `.raf`
 extension tests). Adding Nikon (D5200, D7200) that way would add a second branch at each of
 those places, and a third for the next make. This plan replaces those checks with adapters:

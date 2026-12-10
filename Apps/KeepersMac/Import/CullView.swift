@@ -158,12 +158,12 @@ struct CullView: View {
             Spacer()
             let copy = model.dayCopy
             if copy.total > 0, !copy.isFinished {
-                Label("Copying RAFs \(copy.copied) of \(copy.total)", systemImage: "arrow.down.circle")
+                Label("Copying RAWs \(copy.copied) of \(copy.total)", systemImage: "arrow.down.circle")
                     .foregroundStyle(.secondary)
-                    .help("The day's RAFs come off the card while you cull, the moment on screen first. Culling never waits for them.")
+                    .help("The day's RAWs come off the card while you cull, the moment on screen first. Culling never waits for them.")
             }
             if copy.failed > 0 {
-                Label("\(copy.failed) RAF\(copy.failed == 1 ? "" : "s") couldn't be copied", systemImage: "exclamationmark.triangle")
+                Label("\(copy.failed) RAW\(copy.failed == 1 ? "" : "s") couldn't be copied", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.orange)
                     .help("They couldn't be read from the card. Keeping one tries again.")
             }

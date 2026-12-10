@@ -33,7 +33,7 @@ extension CullingModel {
                 }
                 let waited = Date().timeIntervalSince(waitStart)
                 if waited > 2 {
-                    self.camera.record(String(format: "Preview queue: waited %.1f s for RAF downloads before %@", waited, id))
+                    self.camera.record(String(format: "Preview queue: waited %.1f s for RAW downloads before %@", waited, id))
                 }
                 let started = Date()
                 switch await self.loadPreview(id) {
@@ -350,12 +350,12 @@ extension CullingModel {
                     cache.trim(policy)
                     return url
                 }.value
-                self.camera.record(String(format: "RAF %@: %.1f MB in %.2f s", shot.id,
+                self.camera.record(String(format: "RAW %@: %.1f MB in %.2f s", shot.id,
                                           Double(shot.size) / 1_000_000, Date().timeIntervalSince(started)))
                 return url
             } catch {
                 if !Task.isCancelled {
-                    self.camera.record("RAF \(shot.id) failed: \(error.localizedDescription)")
+                    self.camera.record("RAW \(shot.id) failed: \(error.localizedDescription)")
                 }
                 return nil
             }

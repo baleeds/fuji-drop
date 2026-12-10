@@ -13,7 +13,8 @@ extension Cameras {
         bodies: Fujifilm.bodies,
         sensorFor: Fujifilm.sensor(of:),
         traits: CameraTraits(startExposure: Fujifilm.startExposure, noise: NoiseTuning.xT1),
-        makerNotes: Fujifilm.makerNotes)
+        makerNotes: Fujifilm.makerNotes,
+        usbSetup: "set its USB mode to USB CARD READER (MTP(PTP) on older bodies like the X-T1).")
 
     enum Fujifilm {
         /// Standard's exposure constant (`standard.stock`'s `exposureConstant`, 1.13): the median

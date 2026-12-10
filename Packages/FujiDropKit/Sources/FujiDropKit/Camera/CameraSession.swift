@@ -88,7 +88,7 @@ public final class CameraSession: NSObject, ObservableObject {
         #endif
         phase = .searching
         browser.start()
-        record("Browsing for cameras. Connect a Fujifilm camera (USB mode: USB CARD READER, or MTP(PTP) on older bodies) and turn it on.")
+        record("Browsing for cameras. Connect one and turn it on. \(Cameras.usbSetup)")
     }
 
     /// Starts looking for the camera if iOS has already allowed reading it, so plugging it in
@@ -364,7 +364,7 @@ public final class CameraSession: NSObject, ObservableObject {
         cameraID = device.name ?? "camera"
         catalogComplete = true
         phase = .ready(device.name ?? "camera")
-        record("Catalog complete: \(files.count) files, \(shots.count) shots, \(shots.filter(\.isComplete).count) RAF+JPEG pairs.")
+        record("Catalog complete: \(files.count) files, \(shots.count) shots, \(shots.filter(\.isComplete).count) RAW+JPEG pairs.")
         if files.isEmpty {
             record("Empty file list. Known iOS issue with some bodies; check camera USB mode and card.")
         }

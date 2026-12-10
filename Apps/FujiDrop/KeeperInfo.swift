@@ -197,8 +197,9 @@ struct KeeperInfoSheet: View {
 
     private func kindText(_ kind: Original.Kind) -> String {
         switch kind {
-        case .raf: return "Fujifilm RAW (RAF)"
-        case .nef: return "Nikon RAW (NEF)"
+        case .raf, .nef:
+            let ext = kind.rawValue.uppercased()
+            return "\(Cameras.make(forFileName: "x." + ext)?.displayName ?? "Camera") RAW (\(ext))"
         case .dng: return "DNG"
         case .merged: return "Merged DNG"
         default: return kind.rawValue.uppercased()

@@ -263,7 +263,7 @@ private struct DaysFeed: View {
     var body: some View {
         ScrollView {
             if model.days.isEmpty, model.connection == .connected {
-                ContentUnavailableView("No Fujifilm RAW files",
+                ContentUnavailableView("No RAW files",
                                        systemImage: "photo.badge.exclamationmark",
                                        description: Text(emptyMessage))
                     .padding(.top, 80)
@@ -286,11 +286,11 @@ private struct DaysFeed: View {
         let skipped = model.skippedNonRAW
         if case .files(let name) = model.source {
             let other = skipped == 0 ? "" : " It has \(skipped) other \(skipped == 1 ? "photo" : "photos")."
-            return "Keepers works with the RAW (RAF) files Fujifilm cameras make, and \(name) has none.\(other)"
+            return "Keepers works with the RAW files \(Cameras.makeNames) cameras make (\(Cameras.rawTypes)), and \(name) has none.\(other)"
         }
         let other = skipped == 0 ? "The card has no photos." :
             "The card has \(skipped) other \(skipped == 1 ? "photo" : "photos")."
-        return "Keepers works with the RAW (RAF) files Fujifilm cameras make. \(other) Set the camera's image quality to include RAW, and shoot a few."
+        return "Keepers works with the RAW files \(Cameras.makeNames) cameras make (\(Cameras.rawTypes)). \(other) Set the camera's image quality to include RAW, and shoot a few."
     }
 }
 
@@ -444,14 +444,14 @@ private struct ConnectView: View {
         }
     }
 
-    /// RAFs already on the phone (Files: On My iPhone, iCloud Drive, a card reader or USB
+    /// RAWs already on the phone (Files: On My iPhone, iCloud Drive, a card reader or USB
     /// drive): a whole folder with its subfolders, or individual files.
     private var phoneMenu: some View {
         Menu {
             Button("Folder (with subfolders)", systemImage: "folder") { pick(folder: true) }
             Button("Individual files", systemImage: "doc.on.doc") { pick(folder: false) }
         } label: {
-            Text("Choose RAFs on this iPhone").font(.subheadline)
+            Text("Choose RAWs on this iPhone").font(.subheadline)
         }
     }
 
@@ -471,8 +471,7 @@ private struct ConnectView: View {
 
     private var steps: some View {
         VStack(alignment: .leading, spacing: 14) {
-            ConnectStep(number: 1, title: "Set the camera's USB mode to USB CARD READER",
-                        detail: "It's called MTP(PTP) on older bodies like the X-T1.")
+            ConnectStep(number: 1, title: "Check the camera's USB setting", detail: Cameras.usbSetup)
             ConnectStep(number: 2, title: "Plug it into your iPhone",
                         detail: "Use a cable that carries data, not just charge.")
             ConnectStep(number: 3, title: "Turn the camera on", detail: nil)
@@ -486,7 +485,7 @@ private struct ConnectView: View {
         if let phoneStatus {
             VStack(spacing: 10) {
                 ProgressView()
-                Text("Finding RAFs on this iPhone…").font(.headline)
+                Text("Finding RAWs on this iPhone…").font(.headline)
                 if !phoneStatus.isEmpty {
                     Text(phoneStatus).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                 }

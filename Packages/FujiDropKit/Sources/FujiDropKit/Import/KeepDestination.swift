@@ -13,7 +13,7 @@ public struct KeptFrame: Sendable {
     public var jpeg: URL
     public var raw: URL
     public var format: SaveFormat
-    /// With DNG saves and "Also keep RAF files", the original RAF.
+    /// With DNG saves and "Also keep RAW files", the original RAW.
     public var keptRAF: URL?
 
     public init(key: String, name: String, date: Date?, moment: String?, jpeg: URL, raw: URL,

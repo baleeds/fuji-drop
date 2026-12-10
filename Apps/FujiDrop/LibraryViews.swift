@@ -204,7 +204,7 @@ struct KeepersIntro: View {
             Text("Keepers")
                 .font(.largeTitle.weight(.bold))
                 .padding(.top, 8)
-            Text("Bring a day's shots over from your Fujifilm, keep the best of each moment, and edit them in your Keepers Library.")
+            Text("Bring a day's shots over from your camera, keep the best of each moment, and edit them in your Keepers Library.")
                 .font(.body)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

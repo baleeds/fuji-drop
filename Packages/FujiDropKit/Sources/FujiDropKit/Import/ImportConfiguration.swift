@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 /// The limits import and culling work within. Today's numbers are the iPhone's: a phone has
 /// little memory and few cores to spare. The Mac app picks its own (larger thumbnails, more
@@ -10,9 +11,11 @@ public struct ImportConfiguration: Sendable {
     public var featurePrintPixels: Int
     /// Long side of the image best-shot scoring measures: the whole 1920 px preview.
     public var scorePixels: Int
-    /// How long downloaded RAFs stay (compare, saves, merges; about 33 MB each on the X-T1).
+    /// How long downloaded RAWs stay (compare, saves, merges; about 33 MB each on the X-T1, 25–30
+    /// MB on the D7200).
     public var rawCache: RawCache.Policy
-    /// Bytes of full-resolution renders kept (`FullResolutionCache`, ~64 MB each): compare's,
+    /// Bytes of full-resolution renders kept (`FullResolutionCache`, each counted at its size:
+    /// ~64 MB for the X-T1's 16 MP, ~96 MB for a 24 MP Nikon): compare's,
     /// reused when keeping. Process-wide, like `visionRequestsAtOnce`.
     public var fullResolutionCacheBytes: Int
     /// Vision requests allowed at once across the app (`VisionGate`). Process-wide: the model
@@ -20,14 +23,14 @@ public struct ImportConfiguration: Sendable {
     public var visionRequestsAtOnce: Int
     /// Spread-out photos read first for each day's collage in the days list.
     public var daySamples: Int
-    /// Where "Also keep RAF files" puts originals. On the phone, Documents/RAF, which the
+    /// Where "Also keep RAW files" puts originals. On the phone, Documents/RAW, which the
     /// Files app shows.
-    public var keptRAFFolder: URL
-    /// Copy the open day's RAFs ahead of culling (`startDayCopy`), as the Mac does.
+    public var keptRAWFolder: URL
+    /// Copy the open day's RAWs ahead of culling (`startDayCopy`), as the Mac does.
     public var copiesOpenDay: Bool
     /// Bytes of embedded previews kept on disk, all cameras (about 0.8 MB each).
     public var previewCacheBytes: Int64
-    /// A camera plugged in replaces RAFs opened from files. On the iPhone, the camera takes over
+    /// A camera plugged in replaces RAWs opened from files. On the iPhone, the camera takes over
     /// from photos picked in Files. Not on the Mac: a card in a card reader shows up both as
     /// a folder and as a camera device, and the device's catalog arriving mid-cull dropped the day.
     public var cameraReplacesFiles: Bool
@@ -39,7 +42,7 @@ public struct ImportConfiguration: Sendable {
                 fullResolutionCacheBytes: Int = 300_000_000,
                 visionRequestsAtOnce: Int = 2,
                 daySamples: Int = 3,
-                keptRAFFolder: URL = ImportConfiguration.documentsRAFFolder,
+                keptRAWFolder: URL = ImportConfiguration.documentsRAWFolder,
                 copiesOpenDay: Bool = false,
                 previewCacheBytes: Int64 = PreviewCache.defaultMaxBytes,
                 cameraReplacesFiles: Bool = true) {
@@ -50,7 +53,7 @@ public struct ImportConfiguration: Sendable {
         self.fullResolutionCacheBytes = fullResolutionCacheBytes
         self.visionRequestsAtOnce = visionRequestsAtOnce
         self.daySamples = daySamples
-        self.keptRAFFolder = keptRAFFolder
+        self.keptRAWFolder = keptRAWFolder
         self.copiesOpenDay = copiesOpenDay
         self.previewCacheBytes = previewCacheBytes
         self.cameraReplacesFiles = cameraReplacesFiles
@@ -60,7 +63,7 @@ public struct ImportConfiguration: Sendable {
     public static let iPhone = ImportConfiguration()
 
     /// The Mac's (docs/DESKTOP-PLAN.md › Import and culling): bigger thumbnails, twice the
-    /// Vision requests, the open day's RAFs copied ahead and kept for a week (no count limit:
+    /// Vision requests, the open day's RAWs copied ahead and kept for a week (no count limit:
     /// a 212-frame day is about 7 GB), about fifteen full-resolution renders, previews of a
     /// few whole cards (4 GB), and a card opened as a folder stays open when its device appears.
     public static let mac = ImportConfiguration(thumbnailPixels: 512,
@@ -68,15 +71,41 @@ public struct ImportConfiguration: Sendable {
                                                 fullResolutionCacheBytes: 1_000_000_000,
                                                 visionRequestsAtOnce: 4,
                                                 daySamples: 4,
-                                                keptRAFFolder: URL.applicationSupportDirectory
-                                                    .appendingPathComponent("Kept RAF", isDirectory: true),
+                                                keptRAWFolder: URL.applicationSupportDirectory
+                                                    .appendingPathComponent("Kept RAW", isDirectory: true),
                                                 copiesOpenDay: true,
                                                 previewCacheBytes: 4_000_000_000,
                                                 cameraReplacesFiles: false)
 
-    /// Documents/RAF, the phone's "Also keep RAF files" folder.
-    public static var documentsRAFFolder: URL {
+    /// Documents/RAW, the phone's "Also keep RAW files" folder.
+    public static var documentsRAWFolder: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("RAF", isDirectory: true)
+            .appendingPathComponent("RAW", isDirectory: true)
     }
+
+    /// Moves the kept originals from the folder's name before Nikon (Dec 2026: "RAF" on the
+    /// phone, "Kept RAF" on the Mac, beside the new one) to `keptRAWFolder`, once (at launch).
+    /// A file already in the new folder stays; the old folder goes when emptied. Returns what
+    /// couldn't move, which is logged.
+    @discardableResult
+    public func moveOldKeptFolder(named oldName: String) -> [String] {
+        let old = keptRAWFolder.deletingLastPathComponent().appendingPathComponent(oldName, isDirectory: true)
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: old.path) else { return [] }
+        var failed: [String] = []
+        defer { if !failed.isEmpty { Self.log.error("Kept RAW folder: couldn't move \(failed.joined(separator: "; "), privacy: .public)") } }
+        if !fm.fileExists(atPath: keptRAWFolder.path) {
+            do { try fm.moveItem(at: old, to: keptRAWFolder) } catch { failed.append(error.localizedDescription) }
+            return failed
+        }
+        for name in (try? fm.contentsOfDirectory(atPath: old.path)) ?? [] {
+            let target = keptRAWFolder.appendingPathComponent(name)
+            if fm.fileExists(atPath: target.path) { continue }
+            do { try fm.moveItem(at: old.appendingPathComponent(name), to: target) } catch { failed.append("\(name): \(error.localizedDescription)") }
+        }
+        if ((try? fm.contentsOfDirectory(atPath: old.path)) ?? []).isEmpty { try? fm.removeItem(at: old) }
+        return failed
+    }
+
+    private static let log = Logger(subsystem: "FujiDropKit", category: "ImportConfiguration")
 }

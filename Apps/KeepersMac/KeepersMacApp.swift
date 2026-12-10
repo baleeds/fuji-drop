@@ -17,6 +17,10 @@ struct KeepersMacApp: App {
     @StateObject private var exports = MacExportQueue(session: .shared)
     @StateObject private var editor = MacEditorModel(session: .shared)
 
+    init() {
+        ImportConfiguration.mac.moveOldKeptFolder(named: "Kept RAF")   // → "Kept RAW", once
+    }
+
     var body: some Scene {
         WindowGroup("Keepers") {
             RootView(session: .shared, library: library, exports: exports, editor: editor)

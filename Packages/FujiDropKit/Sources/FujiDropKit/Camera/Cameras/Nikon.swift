@@ -12,7 +12,8 @@ extension Cameras {
         bodies: Nikon.bodies,
         sensorFor: { _ in Nikon.bayer },
         traits: CameraTraits(),
-        makerNotes: Nikon.makerNotes)
+        makerNotes: Nikon.makerNotes,
+        usbSetup: "nothing to set: the D5200 and D7200 connect as they are.")
 
     enum Nikon {
         /// A NEF's Picture Control and Active D-Lighting, for Info only: both shape the camera's

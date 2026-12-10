@@ -3,7 +3,8 @@ import Foundation
 
 /// RAFs (or merged DNGs) rendered at full resolution, as the editor opens them (`RAWRenderer`:
 /// Standard stock, DR200/DR400 brightened by their DR stops), for compare at 100 % and reused
-/// when keeping. About 64 MB each for the X-T1's 16 MP, so the cache is bounded by bytes;
+/// when keeping. Each counted at its size (about 64 MB for the X-T1's 16 MP, 96 MB for a 24 MP
+/// Nikon), so the cache is bounded by bytes, whatever the camera;
 /// two callers asking for the same file share one render. Not an `ImagePipeline`: keeping
 /// looks a render up synchronously (`cached`), which the pipeline's actor can't offer.
 public final class FullResolutionCache: @unchecked Sendable {

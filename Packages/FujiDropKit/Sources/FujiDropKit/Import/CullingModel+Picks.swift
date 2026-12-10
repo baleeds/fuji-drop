@@ -135,7 +135,7 @@ enum KeepError: LocalizedError {
 ///
 /// With Settings › Save RAW as › DNG, a camera frame is converted instead (`DNGConverter`:
 /// LibRaw decode, linear DNG, JPEG from the same decode) and the DNG becomes the editing base;
-/// "Also keep RAF files" copies the original into `ImportConfiguration.keptRAFFolder`.
+/// "Also keep RAW files" copies the original into `ImportConfiguration.keptRAWFolder`.
 extension CullingModel: KeepQueueHost {
     public func keepKey(of id: String) -> String? { shots[id]?.key }
     public func isKept(_ id: String) -> Bool { isSaved(id) }
@@ -227,12 +227,12 @@ extension CullingModel: KeepQueueHost {
                              Date().timeIntervalSince(started)))
     }
 
-    /// Copies the RAF into the kept-RAF folder (Documents/RAF on the phone, which the Files
+    /// Copies the RAW into the kept-RAW folder (Documents/RAW on the phone, which the Files
     /// app shows), off the main actor. A Photos asset holds one RAW, so with DNG saves this is
     /// the only place the original survives. A different file with the same name (another
     /// card) gets its size appended. Best effort: a failure doesn't stop the save.
     private func keepOriginal(_ raw: URL, size: Int64) async {
-        let folder = configuration.keptRAFFolder
+        let folder = configuration.keptRAWFolder
         let error = await Background.decode { () -> String? in
             let fm = FileManager.default
             try? fm.createDirectory(at: folder, withIntermediateDirectories: true)

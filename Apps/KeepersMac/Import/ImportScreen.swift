@@ -27,7 +27,7 @@ struct ImportScreen: View {
             Text("Import").font(.title2.weight(.semibold))
             Text(cameraStatus).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420)
             if let status = model.fileStatus {
-                ProgressView(status.isEmpty ? "Finding RAFs…" : status)
+                ProgressView(status.isEmpty ? "Finding RAWs…" : status)
                 Button("Stop") { model.cancelFileImport() }
             } else {
                 Button("Open Card or Folder…") { ImportActions.openFolder(model) }
@@ -39,10 +39,12 @@ struct ImportScreen: View {
         .onAppear { camera.startIfAllowed() }
     }
 
+    private var connectHelp: String { "or open a card in a card reader. \(Cameras.usbSetup)" }
+
     private var cameraStatus: String {
         switch camera.phase {
-        case .idle, .waitingForAuthorization: return "Connect the X-T1 with its cable and turn it on, or open a card in a card reader."
-        case .searching: return "Looking for the X-T1… Connect it with its cable and turn it on (USB mode: USB card reader). Or open a card in a card reader."
+        case .idle, .waitingForAuthorization: return "Connect the camera with its cable and turn it on, " + connectHelp
+        case .searching: return "Looking for the camera… Connect it with its cable and turn it on, " + connectHelp
         case .opening(let name): return "Opening \(name)…"
         case .loadingCatalog(let name): return "Reading what's on \(name)…"
         case .ready(let name): return "\(name) is connected."
@@ -70,7 +72,7 @@ struct ImportScreen: View {
                         .help("Opens the newest day you haven't kept anything from yet.")
                     }
                 }
-                Text("Pick a day to cull. Keep the frames you want: they go into your library as you go. Opening a day copies its RAFs to this Mac, the moment on screen first; days you don't open aren't copied.")
+                Text("Pick a day to cull. Keep the frames you want: they go into your library as you go. Opening a day copies its RAWs to this Mac, the moment on screen first; days you don't open aren't copied.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 280, maximum: 420), spacing: 14)], spacing: 14) {
@@ -147,7 +149,7 @@ enum ImportActions {
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.prompt = "Open"
-        panel.message = "Choose the card (or its DCIM folder), or any folder of RAFs."
+        panel.message = "Choose the card (or its DCIM folder), or any folder of RAWs."
         panel.directoryURL = URL(fileURLWithPath: "/Volumes", isDirectory: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }
         model.importFiles([url], folder: true)

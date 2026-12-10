@@ -110,11 +110,14 @@ public final class Make: Sendable {
     public let traits: CameraTraits
     /// Parses the make's Exif MakerNote bytes (`MakerNotes`).
     public let makerNotes: (@Sendable (Data) -> MakerNotes?)?
+    /// What to set on the camera before plugging it in, for the Connect steps ("Set its USB mode
+    /// to USB CARD READER…").
+    public let usbSetup: String
 
     public init(id: String, displayName: String, names: [String], showsNameWithModel: Bool, rawExtensions: Set<String>,
                 normalize: @escaping @Sendable (String) -> String, recognizes: @escaping @Sendable (String) -> Bool,
                 bodies: [Body], sensorFor: @escaping @Sendable (String) -> Sensor, traits: CameraTraits,
-                makerNotes: (@Sendable (Data) -> MakerNotes?)? = nil) {
+                makerNotes: (@Sendable (Data) -> MakerNotes?)? = nil, usbSetup: String = "") {
         self.id = id
         self.displayName = displayName
         self.names = names
@@ -126,6 +129,7 @@ public final class Make: Sendable {
         self.sensorFor = sensorFor
         self.traits = traits
         self.makerNotes = makerNotes
+        self.usbSetup = usbSetup
     }
 
     /// The profile for a normalized model of this make.
@@ -221,6 +225,24 @@ public enum Cameras {
     public static func make(forFileName name: String) -> Make? {
         let ext = (name as NSString).pathExtension.uppercased()
         return makes.first { $0.rawExtensions.contains(ext) }
+    }
+
+    /// The makes the app imports, for text: "Fujifilm and Nikon".
+    public static var makeNames: String {
+        ListFormatter.localizedString(byJoining: makes.map(\.displayName))
+    }
+
+    /// Their RAW types, for text: "RAF or NEF".
+    public static var rawTypes: String {
+        let types = makes.flatMap { $0.rawExtensions.sorted() }
+        guard types.count > 1 else { return types.first ?? "" }
+        return types.dropLast().joined(separator: ", ") + " or " + types.last!
+    }
+
+    /// Each make's USB setting, for the Connect steps: "Fujifilm: set its USB mode to … Nikon:
+    /// nothing to set."
+    public static var usbSetup: String {
+        makes.filter { !$0.usbSetup.isEmpty }.map { "\($0.displayName): \($0.usbSetup)" }.joined(separator: " ")
     }
 
     /// Drops a leading maker name ("FUJIFILM X-T1" → "X-T1") and spaces.

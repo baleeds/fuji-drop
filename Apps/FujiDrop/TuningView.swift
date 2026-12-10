@@ -56,7 +56,7 @@ struct TuningView: View {
                     savingSection
                 } else {
                     Section {
-                        LabeledContent("Save RAW as", value: "RAF (original)")
+                        LabeledContent("Save RAW as", value: "Original")
                     } header: {
                         Text("Saving")
                     } footer: {
@@ -144,18 +144,18 @@ struct TuningView: View {
     private var savingSection: some View {
         Section {
             Picker("Save RAW as", selection: $saveFormat) {
-                Text("RAF (original)").tag(SaveFormat.raf)
+                Text("Original").tag(SaveFormat.raf)
                 Text("DNG (sharper detail)").tag(SaveFormat.dng)
             }
             if saveFormat == .dng {
-                Toggle("Also keep RAF files", isOn: $keepRAF)
+                Toggle("Also keep RAW files", isOn: $keepRAF)
             }
         } header: {
             Text("Saving")
         } footer: {
             Text(saveFormat == .raf
-                 ? "Saves the camera's RAF with a JPEG, as Photos imports from a camera."
-                 : "Converts each photo on the phone (a few seconds): sharper fine detail and less false colour than Apple's RAW engine, with a JPEG from the same conversion. Photos keeps one RAW per photo, so the RAF isn't in Photos; turn on Also keep RAF files to copy originals to Keepers' folder in the Files app. Fujifilm camera profiles in Lightroom may not apply to the DNG."
+                 ? "Saves the camera's own RAW with a JPEG, as Photos imports from a camera."
+                 : "Converts each photo on the phone (a few seconds): sharper fine detail and less false colour than Apple's RAW engine, with a JPEG from the same conversion. Photos keeps one RAW per photo, so the camera's RAW isn't in Photos; turn on Also keep RAW files to copy originals to Keepers' folder in the Files app. Fujifilm camera profiles in Lightroom may not apply to the DNG."
                    + (camerasWithoutDNG.isEmpty ? "" : " Photos from \(withoutDNG) save their own RAW: DNG needs an X-Trans sensor."))
         }
     }

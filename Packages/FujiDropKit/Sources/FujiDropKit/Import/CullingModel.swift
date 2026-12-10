@@ -437,9 +437,9 @@ public final class CullingModel: ObservableObject {
                 // empty session.
                 let other = found.count == 0 ? "no photos"
                     : (found.count == 1 ? "1 other file" : "\(found.count) other files")
-                self.camera.record("Phone import: no RAFs in \(name) (\(found.count) files).")
+                self.camera.record("Phone import: no RAWs in \(name) (\(found.count) files).")
                 self.clearSession()
-                self.fileMessage = "No RAF files in \(name), only \(other)."
+                self.fileMessage = "No RAW files in \(name), only \(other)."
                 return
             }
             self.fileScan = nil
@@ -449,7 +449,7 @@ public final class CullingModel: ObservableObject {
             self.skippedNonRAW = pairs.count - rafs.count
             self.load(fresh)
             let remote = rafs.filter { !$0.file.isDownloaded }.count
-            self.camera.record("Phone import: \(fresh.count) RAFs (\(remote) still in iCloud) over \(self.days.count) days from \(found.count) files; \(self.skippedNonRAW) non-RAW skipped.")
+            self.camera.record("Phone import: \(fresh.count) RAWs (\(remote) still in iCloud) over \(self.days.count) days from \(found.count) files; \(self.skippedNonRAW) non-RAW skipped.")
             self.resume()
         }
         fileScan = (task, stop)

@@ -315,10 +315,10 @@ struct KeeperViewer: View {
         }
     }
 
-    /// "X-T1 · 35 mm · f/2 · 1/250 s · ISO 400".
+    /// "X-T1 · 35 mm · f/2 · 1/250 s · ISO 400", "Nikon D7200 · …".
     static func cameraLine(_ c: CameraInfo) -> String {
         var parts: [String] = []
-        if let model = c.model { parts.append(model) }
+        if c.model != nil { parts.append(Cameras.profile(make: c.make, model: c.model).displayName) }
         if let f = c.focalLength { parts.append("\(Int(f.rounded())) mm") }
         if let a = c.aperture { parts.append("f/" + a.formatted(.number.precision(.fractionLength(0...1)))) }
         if let t = c.exposureTime {
