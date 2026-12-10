@@ -14,11 +14,20 @@ public enum ReferenceDecode {
     /// version they were measured from (`EditMasks.Snapshot.referenceVersion`).
     public static let version = 1
 
-    /// The scale of the decode the bright areas are matted over (docs/MASKS-PLAN.md M4b): half
-    /// the photo's long edge (2448 px on the X-T1), never under the reference decode's.
+    /// The scale of the decode the bright areas and the Subject are matted over
+    /// (docs/MASKS-PLAN.md M4b): half the photo's long edge (2448 px on the X-T1), at most what
+    /// fits the matting model's input as it is (`mattingFit`), never under the reference decode's.
+    /// A larger one (a D7200's half, 3000 px) was shrunk for the model and enlarged back, which
+    /// left a faint seam round the Subject where the model's band met its sure middle (on four
+    /// NEFs, 3–4.5 pixels a thousand of the solid Subject; matted at 2448, under 0.02, as the X-T1).
     static func mattingScale(for source: EditRenderer.Source) -> Double {
-        max(0.5, source.scale(forLongEdge: EditAnalysis.decodeLongEdge))
+        let long = max(source.size.width, source.size.height), short = min(source.size.width, source.size.height)
+        let fits = min(mattingFit.long / long, mattingFit.short / short)
+        return max(min(0.5, fits), source.scale(forLongEdge: EditAnalysis.decodeLongEdge))
     }
+
+    /// The matting model's input (`SubjectMatting.functions`), long edge by short.
+    static let mattingFit = (long: 2464.0, short: 1632.0)
 
     /// The reference decode at the matting scale, held (linear half floats), any pixel the
     /// decoder left non-finite zeroed (one full-size X-T1 portrait held a few: blurred, they

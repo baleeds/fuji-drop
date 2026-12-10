@@ -52,4 +52,19 @@ final class ReferenceDecodeTests: XCTestCase {
             XCTAssertGreaterThan(leftLift, 1.2, "\(s)")
         }
     }
+
+    /// The matting decode fits the matting model's input as it is: an X-T1's half (2448×1632),
+    /// and a D7200's (6000×4000, half 3000 px) brought down to 2448×1632, landscape or portrait.
+    func testTheMattingDecodeFitsTheModel() throws {
+        XCTAssertEqual(ReferenceDecode.mattingFit.long, Double(SubjectMatting.functions[0].width))
+        XCTAssertEqual(ReferenceDecode.mattingFit.short, Double(SubjectMatting.functions[0].height))
+        for (w, h) in [(4896, 3264), (6000, 4000), (4000, 6000)] {
+            let source = try ZoomedRenderTests.fixture(width: w, height: h)
+            let decoded = try ReferenceDecode.mattingDecode(source)
+            let (long, short) = (max(decoded.extent.width, decoded.extent.height), min(decoded.extent.width, decoded.extent.height))
+            XCTAssertLessThanOrEqual(long, 2464, "\(w)×\(h)")
+            XCTAssertLessThanOrEqual(short, 1632, "\(w)×\(h)")
+            XCTAssertEqual(long, 2448, accuracy: 1, "\(w)×\(h)")
+        }
+    }
 }
