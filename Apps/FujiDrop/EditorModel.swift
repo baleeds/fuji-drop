@@ -52,6 +52,8 @@ final class EditorModel: ObservableObject {
             if !dragging { updateAdjustedTools() }
             if settings.maskVersions != loadedMaskVersions || settings.removalMasksKey != loadedRemovals { reloadMasks() }
             if settings.noise != oldValue.noise { fills.noiseChanged() }
+            // Lens Blur needs the Subject (`EditSettings.usesMeasuredMasks`), from any tool.
+            if settings.usesLensBlur, !oldValue.usesLensBlur { findMasks() }
             loadDrawn()
             pictureChanged()
             scheduleAutosave()
@@ -100,6 +102,7 @@ final class EditorModel: ObservableObject {
             // white balance.
             pickingNeutral = false
             if tool != .masks { selectionOpen = false; showMask = false }
+            if tool != .detail { showBlurMap = false }
             if tool == .remove { beginRemoving() } else { doneRemoving() }
             pictureChanged()
         }
@@ -136,6 +139,15 @@ final class EditorModel: ObservableObject {
     @Published var showMask = false {
         didSet {
             guard showMask != oldValue else { return }
+            overlayChanged()
+        }
+    }
+    /// The Detail tool's Lens Blur eye: the blur already there shown over the picture
+    /// (`MaskOverlay.blurMap`), what's out of focus tinted, what's in focus dimmed.
+    @Published var showBlurMap = false {
+        didSet {
+            guard showBlurMap != oldValue else { return }
+            if showBlurMap { findMasks() }
             overlayChanged()
         }
     }
@@ -787,6 +799,7 @@ final class EditorModel: ObservableObject {
     /// The mask tint shown now, if any.
     private var overlay: MaskOverlay? {
         if tool == .remove { return removing?.overlay }
+        if tool == .detail { return showBlurMap ? .blurMap : nil }
         guard showMask, tool == .masks, let item = selectedItem else { return nil }
         return MaskOverlay(item)
     }

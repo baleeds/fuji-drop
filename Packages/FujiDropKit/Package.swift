@@ -39,11 +39,14 @@ let package = Package(
                 .copy("Resources/SceneLight.mlpackage"),
                 .copy("Resources/SubjectMatte.mlpackage"),
                 .copy("Resources/LaMa512.mlpackage"),
+                // Depth Anything V2 Small (tools/depth; Apache-2.0, licence alongside).
+                .copy("Resources/DepthAnything.mlpackage"),
                 .copy("Resources/Stocks"),
                 // Core Image kernels compiled at build time (tools/build-kernels.sh, MetalKernels).
                 .copy("Resources/Kernels"),
                 .copy("Resources/EFFICIENTVIT_LICENSE.txt"),
                 .copy("Resources/LAMA_LICENSE.txt"),
+                .copy("Resources/DEPTH_ANYTHING_LICENSE.txt"),
             ]
         ),
         .testTarget(

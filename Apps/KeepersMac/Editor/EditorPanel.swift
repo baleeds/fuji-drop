@@ -645,8 +645,8 @@ private struct WheelControls: View {
     }
 }
 
-/// Detail: Texture, Clarity and Sharpening on the whole frame (each mask has its own), then
-/// noise reduction and RAW sharpening (RAFs, starting from values tuned for the ISO).
+/// Detail: Texture, Clarity and Sharpening on the whole frame (each mask has its own), Lens
+/// Blur (each mask adds to it), then noise reduction and RAW sharpening (RAFs, starting from values tuned for the ISO).
 private struct DetailControls: View {
     @ObservedObject var model: MacEditorModel
 
@@ -655,6 +655,16 @@ private struct DetailControls: View {
         EditSlider("Texture", value: $model.settings.texture, model: model)
         EditSlider("Clarity", value: $model.settings.clarity, model: model)
         EditSlider("Sharpening", value: $model.settings.sharpening, model: model)
+        SectionHeader("Lens")
+        HStack(spacing: 6) {
+            EditSlider("Lens Blur", value: $model.settings.lensBlur, range: 0...1, model: model)
+            Button { model.showBlurMap.toggle() } label: {
+                Image(systemName: model.showBlurMap ? "eye.fill" : "eye")
+                    .foregroundStyle(model.showBlurMap ? Color.accentColor : .secondary)
+            }
+            .buttonStyle(.borderless)
+            .help(model.showBlurMap ? "Hide the blur map" : "Show the blur map: what Lens Blur smooths, the more out of focus the bluer")
+        }
         SectionHeader("Noise")
         if let tuned = model.source?.tunedNoise {
             slider("Noise Reduction", \.luminance, tuned)
@@ -1063,6 +1073,7 @@ private struct MaskSliders: View {
                 model.source?.regionTemperatureLabel(slider: v, edit: model.settings.temperature) ?? EditRenderer.Source.tintLabel(v)
             })
         case .tint: EditSlider("Tint", value: value, model: model, display: EditRenderer.Source.tintLabel)
+        case .lensBlur: EditSlider("Lens Blur", value: value, model: model)
         default: EditSlider(kind.rawValue.capitalized, value: value, model: model)
         }
     }

@@ -1,0 +1,28 @@
+# Depth spike's phone benchmark (docs/depth-spike.md): xcodegen generate, then build for the phone.
+# The models come from ../.cache (see ../README.md).
+name: DepthBench
+options:
+  deploymentTarget:
+    iOS: "26.0"
+configFiles:
+  Debug: ../../../Config/Signing.xcconfig
+  Release: ../../../Config/Signing.xcconfig
+targets:
+  DepthBench:
+    type: application
+    platform: iOS
+    sources:
+      - DepthBench
+      - path: ../.cache/DepthAnythingV2SmallF16.mlpackage
+      - path: ../.cache/DepthAnythingV2SmallF16P6.mlpackage
+      - path: ../.cache/DepthAnythingV2SmallF16INT8.mlpackage
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).fujidrop.spike
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Depth Bench
+        CODE_SIGN_STYLE: Automatic
+        SWIFT_VERSION: "6.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        COREML_CODEGEN_LANGUAGE: None

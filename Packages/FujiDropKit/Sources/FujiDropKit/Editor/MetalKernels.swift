@@ -26,7 +26,7 @@ enum MetalKernels {
          ("Edge blend", EdgeBlend.source), ("Window mask", WindowMask.source),
          ("Film light", FilmLight.source), ("Color tools", ColorTools.source),
          ("Detail", EditRenderer.DetailBands.source), ("Dehaze", EditRenderer.dehazeSource),
-         ("Scene model input", SceneModelInput.logLumaSource)]
+         ("Scene model input", SceneModelInput.logLumaSource), ("Lens blur", LensBlur.source)]
     }
 
     /// The source's kernel names, in order: its `[[stitchable]]` functions.

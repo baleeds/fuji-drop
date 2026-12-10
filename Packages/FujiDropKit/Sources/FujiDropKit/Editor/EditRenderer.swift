@@ -268,9 +268,6 @@ extension EditRenderer {
     static func filmFinish(_ decoded: CIImage, settings s: EditSettings, analysis: EditAnalysis?,
                            masks: EditMasks?, noiseISO: Double? = nil, keepGuide: Bool = false) -> (picture: CIImage, guide: CIImage) {
         var light = decoded
-        if let analysis, abs(s.dehaze) > 0.001 {
-            light = dehaze(light, amount: s.dehaze, analysis: analysis)
-        }
         let localTone = abs(s.highlights) > 0.001 || abs(s.shadows) > 0.001
         let fixed = abs(s.exposure) > 0.001
             ? decoded.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: -s.exposure]) : decoded
@@ -278,6 +275,20 @@ extension EditRenderer {
         // the decode, which they're kept with.
         var guide = maskGuide(fixed)
         if keepGuide || s.needsMasks || s.usesMasks || (localTone && analysis != nil) { guide = guide.insertingIntermediate(cache: false) }
+        // Without the photo's masks (not needed, or not come yet), gradients still draw; masks
+        // found in the photo are left out until they come.
+        let masks = masks ?? .unmeasured
+        let layers = s.usesMasks ? MaskResolver(masks: masks, guide: guide) : nil
+        // Lens Blur first of all: defocus is optical, so everything after sees the smoothed light
+        // as any other (docs/BOKEH-PLAN.md). The masks and the guide stay the sharp decode's. It
+        // needs the Subject (depth order) even with no masks.
+        if s.usesLensBlur {
+            light = LensBlur.apply(light, settings: s, layers: layers ?? MaskResolver(masks: masks, guide: guide),
+                                   masks: masks, guide: guide)
+        }
+        if let analysis, abs(s.dehaze) > 0.001 {
+            light = dehaze(light, amount: s.dehaze, analysis: analysis)
+        }
 
         let standard = StockLibrary.standard
         guard let stock = StockLibrary.stock(s.stock) ?? standard else {
@@ -292,10 +303,6 @@ extension EditRenderer {
         if localTone {
             light = FilmLight.shadowsHighlights(light, settings: s, middleGrey: middleGrey, base: base, analysis: analysis)
         }
-        // Without the photo's masks (not needed, or not come yet), gradients still draw; masks
-        // found in the photo are left out until they come.
-        let masks = masks ?? .unmeasured
-        let layers = s.usesMasks ? MaskResolver(masks: masks, guide: guide) : nil
         if let layers {
             // Each layer's own white balance, then its haze removed, then its tone.
             let balanced = s.activeLayers.filter(\.adjustments.usesBalance)
