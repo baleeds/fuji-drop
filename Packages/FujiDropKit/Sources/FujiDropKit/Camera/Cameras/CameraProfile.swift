@@ -39,11 +39,13 @@ public struct CameraProfile: Sendable {
     /// Starting noise reduction for a frame at `iso`; nil (generic) to keep Core Image's own.
     public func noise(iso: Double?) -> EditSettings.Noise? { trait(\.noise)?.start(iso: iso) }
 
-    /// What the make's maker note in the file says (settings for Info, a DR push): the file's
-    /// container finds the bytes (`RAWHeader.makerNote`), the make parses them. Nil if the
-    /// make reads none or the file has none. Reads the file: blocking.
+    /// What the make's maker note in one of its own RAWs says (settings for Info, a DR push):
+    /// the file's container finds the bytes (`RAWHeader.makerNote`), the make parses them. Nil
+    /// for the make's other files (our DNGs, its JPEGs), a make that reads none, or a RAW
+    /// without one. Reads the file: blocking.
     public func makerNotes(of url: URL) -> MakerNotes? {
-        guard let parse = make?.makerNotes, let bytes = RAWHeader.makerNote(in: url) else { return nil }
+        guard let make, let parse = make.makerNotes, make.rawExtensions.contains(url.pathExtension.uppercased()),
+              let bytes = RAWHeader.makerNote(in: url) else { return nil }
         return parse(bytes)
     }
 
@@ -60,13 +62,6 @@ public struct CameraProfile: Sendable {
         guard let make else { return model.isEmpty ? "This camera" : model }
         if model.isEmpty { return make.displayName }
         return make.showsNameWithModel ? "\(make.displayName) \(model)" : model
-    }
-
-    /// "Fujifilm X-T1", "Nikon D7200": the make always named, for Info. Nil without a known
-    /// make and model.
-    public var fullName: String? {
-        guard let make, !model.isEmpty else { return nil }
-        return "\(make.displayName) \(model)"
     }
 }
 
@@ -199,6 +194,14 @@ public enum Cameras {
         if found == nil, upperMake.isEmpty { found = makes.first { $0.recognizes(upperModel) } ?? hint }
         guard let found else { return CameraProfile(make: nil, model: model, body: nil, sensor: nil) }
         return found.profile(model: found.normalize(model))
+    }
+
+    /// A camera named with its make, for Info: "Fujifilm X-T1", "Nikon D7200" from EXIF's
+    /// "NIKON CORPORATION", "NIKON D7200"; a make the app doesn't know as the file says.
+    public static func fullName(make: String?, model: String?) -> String {
+        let p = profile(make: make, model: model)
+        if let known = p.make, !p.model.isEmpty { return "\(known.displayName) \(p.model)" }
+        return [make?.capitalized(with: nil), model].compactMap { $0 }.joined(separator: " ")
     }
 
     /// The profile of an image's ImageIO properties (TIFF Make and Model).

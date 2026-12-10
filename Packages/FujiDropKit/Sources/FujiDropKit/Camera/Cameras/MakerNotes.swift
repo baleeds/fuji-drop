@@ -25,4 +25,10 @@ public struct CameraSetting: Codable, Hashable, Sendable {
         self.label = label
         self.value = value
     }
+
+    /// Nil when the file doesn't say.
+    public init?(_ label: String, _ value: String?) {
+        guard let value else { return nil }
+        self.init(label, value)
+    }
 }

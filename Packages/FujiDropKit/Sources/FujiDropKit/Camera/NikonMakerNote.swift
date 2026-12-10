@@ -10,13 +10,13 @@ import Foundation
 /// both used here are unencrypted.
 public struct NikonMakerNote: Equatable, Sendable {
     /// "STANDARD", "NEUTRAL", or a custom Picture Control's name, as the camera wrote it.
-    public var pictureControl: String?
+    var pictureControl: String?
     /// The Active D-Lighting code (0 Off … 0xFFFF Auto).
-    public var activeDLighting: Int?
+    var activeDLighting: Int?
 
-    public enum Tag {
-        public static let activeDLighting: UInt16 = 0x0022
-        public static let pictureControlData: UInt16 = 0x0023
+    private enum Tag {
+        static let activeDLighting: UInt16 = 0x0022
+        static let pictureControlData: UInt16 = 0x0023
     }
 
     /// Parses the MakerNote bytes (starting with "Nikon\0").

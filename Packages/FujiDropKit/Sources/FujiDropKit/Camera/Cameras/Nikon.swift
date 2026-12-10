@@ -19,8 +19,8 @@ extension Cameras {
         /// JPEG, not the RAW, so nothing to push (agreed Dec 9, 2026; docs/CAMERAS-PLAN.md).
         @Sendable static func makerNotes(_ bytes: Data) -> MakerNotes? {
             guard let note = NikonMakerNote(makerNote: bytes) else { return nil }
-            return MakerNotes(settings: [note.pictureControlDisplayName.map { CameraSetting("Picture Control", $0) },
-                                         note.activeDLightingName.map { CameraSetting("Active D-Lighting", $0) }].compactMap { $0 })
+            return MakerNotes(settings: [CameraSetting("Picture Control", note.pictureControlDisplayName),
+                                         CameraSetting("Active D-Lighting", note.activeDLightingName)].compactMap { $0 })
         }
 
         static let bayer = Sensor(id: "nikon-bayer", pattern: .bayer)

@@ -35,6 +35,17 @@ public struct RAFHeader: Equatable, Sendable {
         guard jpegOffset > 0, jpegLength > 0 else { return nil }
     }
 
+    /// The Exif MakerNote of the preview's EXIF: from the JPEG's start (an EXIF segment is at
+    /// most 64 KB and comes first), and only if it isn't there all of it.
+    func makerNote(_ read: RAWHeader.FileRead) throws -> Data? {
+        for length in Set([min(jpegLength, 0x20000), jpegLength]).sorted() {
+            let jpeg = try read(jpegOffset, length)
+            guard jpeg.count == length else { return nil }
+            if let tiff = EXIF.tiff(inJPEG: [UInt8](jpeg)), let note = EXIF.makerNote(inTIFF: tiff) { return Data(note) }
+        }
+        return nil
+    }
+
     private static func readBE(_ b: [UInt8], at i: Int) -> UInt32 {
         UInt32(b[i]) << 24 | UInt32(b[i + 1]) << 16 | UInt32(b[i + 2]) << 8 | UInt32(b[i + 3])
     }

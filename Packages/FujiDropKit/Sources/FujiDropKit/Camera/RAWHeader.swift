@@ -66,21 +66,17 @@ public enum RAWHeader: Equatable, Sendable {
     }
 
     /// Reads `length` bytes at `offset` of a file (fewer at its end).
-    public typealias FileRead = (_ offset: Int, _ length: Int) throws -> Data
+    typealias FileRead = (_ offset: Int, _ length: Int) throws -> Data
 
-    /// Opens a file on disk for partial reads while `body` runs.
-    public static func reading<T>(_ url: URL, _ body: (@escaping FileRead) throws -> T) throws -> T {
+    /// The header of a RAW on disk, and the file open for more reads while `body` runs.
+    static func reading<T>(_ url: URL, _ body: (RAWHeader, FileRead) throws -> T) throws -> T {
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
-        return try body { offset, length in
+        func read(_ offset: Int, _ length: Int) throws -> Data {
             try file.seek(toOffset: UInt64(offset))
             return try file.read(upToCount: length) ?? Data()
         }
-    }
-
-    /// The header of a RAW on disk, and the file open for more reads while `body` runs.
-    public static func reading<T>(_ url: URL, _ body: (RAWHeader, FileRead) throws -> T) throws -> T {
-        try reading(url) { read in try body(try Self.read(head: try read(0, readLength), read), read) }
+        return try body(try Self.read(head: try read(0, readLength), read), read)
     }
 
     /// The preview JPEG of a RAW on disk, ready to store (`preview(from:)`), or only the first
@@ -94,23 +90,12 @@ public enum RAWHeader: Equatable, Sendable {
         } ?? nil
     }
 
-    /// The Exif MakerNote's bytes of a RAW on disk, for its make to parse (`Make.makerNotes`):
-    /// a TIFF RAW's from its Exif IFD; a RAF's from its preview's EXIF, read from the JPEG's
-    /// start (an EXIF segment is at most 64 KB and comes first) and only if needed all of it.
+    /// The Exif MakerNote's bytes of a RAW on disk, for its make to parse (`Make.makerNotes`).
     public static func makerNote(in url: URL) -> Data? {
         try? reading(url) { header, read -> Data? in
             switch header {
-            case .tiff(let h):
-                guard let range = h.makerNote else { return nil }
-                let note = try read(range.lowerBound, range.count)
-                return note.count == range.count ? note : nil
-            case .raf(let h):
-                for length in Set([min(h.jpegLength, 0x20000), h.jpegLength]).sorted() {
-                    let jpeg = try read(h.jpegOffset, length)
-                    guard jpeg.count == length else { return nil }
-                    if let tiff = EXIF.tiff(inJPEG: [UInt8](jpeg)), let note = EXIF.makerNote(inTIFF: tiff) { return Data(note) }
-                }
-                return nil
+            case .raf(let h): return try h.makerNote(read)
+            case .tiff(let h): return try h.makerNote(read)
             }
         } ?? nil
     }

@@ -31,8 +31,8 @@ extension Cameras {
 
         /// Info's rows for a film simulation and a DR (100, 200, 400).
         static func settings(film: String?, dynamicRange: Int?) -> [CameraSetting] {
-            [film.map { CameraSetting("Film simulation", $0) },
-             dynamicRange.map { CameraSetting("Dynamic range", "DR\($0)") }].compactMap { $0 }
+            [CameraSetting("Film simulation", film),
+             CameraSetting("Dynamic range", dynamicRange.map { "DR\($0)" })].compactMap { $0 }
         }
 
         static let xTransII = Sensor(id: "x-trans-ii-16", pattern: .xTrans, megapixels: 16)

@@ -24,7 +24,7 @@ public struct TIFFRAWHeader: Equatable, Sendable {
     public var dateTimeOriginal: String?
     /// The JPEGs found, in file order.
     public var previews: [Preview]
-    /// Where the Exif MakerNote's bytes are in the file (`NikonMakerNote`).
+    /// Where the Exif MakerNote's bytes are in the file.
     public var makerNote: Range<Int>?
 
     public struct Preview: Equatable, Sendable {
@@ -218,6 +218,13 @@ public struct TIFFRAWHeader: Equatable, Sendable {
                   offset > 0, length > 0 else { return nil }
             return Preview(offset: offset, length: length)
         }
+    }
+
+    /// The Exif MakerNote's bytes, if the header found one.
+    func makerNote(_ read: RAWHeader.FileRead) throws -> Data? {
+        guard let makerNote else { return nil }
+        let note = try read(makerNote.lowerBound, makerNote.count)
+        return note.count == makerNote.count ? note : nil
     }
 
     // MARK: The preview
