@@ -409,6 +409,13 @@ public struct EditSettings: Codable, Equatable, Sendable {
     private var patchesHere: Bool { renderedPatches.allSatisfy { RemovalPatches.shared.has($0.hash) } }
     /// Whether the rendered removals' fills and holes are here: what measuring masks with them needs.
     public var removalFilesHere: Bool { DrawnMasks.shared.has(renderedPatches.map(\.hole)) && patchesHere }
+    /// The hashes of the rendered removals whose fill and hole are here now: the ones a decode
+    /// made now puts in (`RemovalPatches.apply` leaves out the others). A held decode is reused
+    /// only while this is what it was made with, so one made before a fill came (fetched from
+    /// the store) isn't shown without it once it's here.
+    public var placedPatches: [String] {
+        renderedPatches.filter { RemovalPatches.shared.has($0.hash) && DrawnMasks.shared.has($0.hole) }.map(\.hash)
+    }
     public var usesScene: Bool { activeSelections.contains { $0.kind.sceneGroup != nil } }
     public var usesSubject: Bool { activeSelections.contains { $0.kind == .subject } }
     public var usesPeople: Bool { activeSelections.contains { $0.kind.isPeople } }

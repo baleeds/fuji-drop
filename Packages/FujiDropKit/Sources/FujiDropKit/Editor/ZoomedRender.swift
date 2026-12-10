@@ -13,8 +13,9 @@ import Foundation
 public final class ZoomedRender: @unchecked Sendable {
     /// A decode around an area, in memory, placed in the whole decode's extent, with the masks
     /// over it (`HeldMaps`).
+    /// `placed`: the removals' fills it has in (`EditSettings.placedPatches`, when decoded).
     private struct Held {
-        let settings: EditSettings, scale: Double, extent: CGRect, rect: CGRect, image: CIImage, maps: HeldMaps
+        let settings: EditSettings, scale: Double, extent: CGRect, rect: CGRect, image: CIImage, placed: [String], maps: HeldMaps
     }
     /// The decodes held, the last used first.
     private var held: [Held] = []
@@ -48,8 +49,11 @@ public final class ZoomedRender: @unchecked Sendable {
     /// stretched from its edges beyond it; with the masks held over it.
     private func decode(_ source: EditRenderer.Source, settings s: EditSettings, scale: Double,
                         region: CGRect, note: (String) -> Void) throws -> Held {
+        // Before decoding: a fill that comes meanwhile is put in again at the next render. One
+        // decoded before a removal's fill was here (fetched from the store) isn't reused.
+        let placed = s.placedPatches
         if let i = held.firstIndex(where: { h in
-            h.scale == scale && h.settings.sameDecode(as: s) && h.rect.contains(Self.needed(region, settings: s, extent: h.extent))
+            h.scale == scale && h.settings.sameDecode(as: s) && h.placed == placed && h.rect.contains(Self.needed(region, settings: s, extent: h.extent))
         }) {
             let hit = held.remove(at: i)
             held.insert(hit, at: 0)
@@ -76,7 +80,7 @@ public final class ZoomedRender: @unchecked Sendable {
         guard let (extent, rect, cg) = made else { throw EditRenderer.RenderError.cannotDecode(source.url.lastPathComponent) }
         let image = CIImage(cgImage: cg).transformed(by: CGAffineTransform(translationX: rect.minX, y: rect.minY))
             .clampedToExtent().cropped(to: extent)
-        let new = Held(settings: s, scale: scale, extent: extent, rect: rect, image: image, maps: HeldMaps(rect: rect))
+        let new = Held(settings: s, scale: scale, extent: extent, rect: rect, image: image, placed: placed, maps: HeldMaps(rect: rect))
         // Replaces the same decode of another area (panned away from), else the least used.
         held = [new] + held.filter { !($0.scale == scale && $0.settings.sameDecode(as: s)) }.prefix(max(capacity, 1) - 1)
         return new

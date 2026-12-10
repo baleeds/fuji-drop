@@ -284,6 +284,31 @@ final class RemovalTests: XCTestCase {
         XCTAssertEqual(mean(try EditRenderer.decode(source, settings: s), r), mean(plain, r))
     }
 
+    /// A fill that comes after the editor's preview was decoded without it (fetched from the
+    /// store: not on this device) is in the next render: the held decode isn't reused.
+    func testAFillThatComesLaterIsInTheNextRender() throws {
+        let source = try Self.source()
+        var (s, made) = try filled(source)
+        // The same fill under a name not here yet, as one whose file is still being fetched.
+        let late = "late-\(UUID().uuidString)"
+        s.removals[0].patch?.hash = late
+        let engine = PhotoEngine(reading: PhotoReading(reference: source), previewLongEdge: 2400)
+        let request = PhotoEngine.RenderRequest(settings: s, scopes: false)
+        let before = try XCTUnwrap(engine.render(request))
+        XCTAssertEqual(engine.decodes, 1)
+        let beside = Self.square.offsetBy(dx: -260, dy: 0)
+        func green(_ r: PhotoEngine.RenderResult, _ rect: CGRect) -> Double { mean(CIImage(cgImage: r.image), rect)[1] }
+        XCTAssertGreaterThan(green(before, Self.square), 1.2 * green(before, beside), "the square, the fill not here")
+
+        XCTAssertTrue(RemovalPatches.shared.add(late, exr: made.exr))
+        let after = try XCTUnwrap(engine.render(request))
+        XCTAssertEqual(engine.decodes, 2, "decoded again with the fill")
+        XCTAssertLessThan(abs(green(after, Self.square) - green(after, beside)),
+                          abs(green(before, Self.square) - green(before, beside)) / 2, "the square taken out")
+        _ = try XCTUnwrap(engine.render(request))
+        XCTAssertEqual(engine.decodes, 2, "and held again")
+    }
+
     /// What's marked: the object's selection and the brush's pixels together, a new file; one
     /// alone is its own file; nothing, no area and no tint.
     func testADraftsAreaIsTheObjectAndTheBrushTogether() throws {

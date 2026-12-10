@@ -1162,7 +1162,8 @@ final class MacEditorModel: ObservableObject {
             // Asked again at the next change (the library fetches again only now and then).
             drawnFilesAsked.subtract(missing)
             if generation == self.generation, !Set(missing).isSubset(of: settings.drawnFilesMissing) {
-                requestRender()
+                // The picture changed: the zoomed area and thumbnails too.
+                pictureChanged()
                 // A removal's area that came: it may be waiting to be filled again.
                 fillStale()
             }

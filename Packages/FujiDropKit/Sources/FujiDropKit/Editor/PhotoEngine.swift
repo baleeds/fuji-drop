@@ -399,8 +399,9 @@ public final class PhotoEngine: @unchecked Sendable {
     private var _previewLongEdge: Double
     /// A preview decode in memory (linear half floats), what it was decoded with, the long edge
     /// it was decoded for, and the masks over it, made by the first render that needs each.
+    /// `placed`: the removals' fills it has in (`EditSettings.placedPatches`, when decoded).
     private struct HeldPreview {
-        let image: CIImage, settings: EditSettings, longEdge: Double, maps: HeldMaps
+        let image: CIImage, settings: EditSettings, longEdge: Double, placed: [String], maps: HeldMaps
     }
     /// The preview decodes held (up to `heldDecodes`), the last used first.
     private var held: [HeldPreview] = []
@@ -435,6 +436,15 @@ public final class PhotoEngine: @unchecked Sendable {
     /// resampled to it. Lock held.
     private func previewDecode(for s: EditSettings, allowDecode: Bool) -> (CIImage, EditSettings)? {
         let target = _previewLongEdge
+        // Before decoding: a fill that comes meanwhile is put in again at the next render.
+        let placed = s.placedPatches
+        if allowDecode, held.contains(where: { $0.settings.sameDecode(as: s) && $0.placed != placed }) {
+            // Decoded before a removal's fill was here (or after it was let go): not that
+            // decode any more, nor what was measured or rendered from it.
+            held.removeAll { $0.settings.sameDecode(as: s) && $0.placed != placed }
+            if heldAnalysis?.matches(s) == true { heldAnalysis = nil }
+            recent = []
+        }
         if let i = held.firstIndex(where: { $0.longEdge == target && $0.settings.sameDecode(as: s) }) {
             let hit = held.remove(at: i)
             held.insert(hit, at: 0)
@@ -452,7 +462,7 @@ public final class PhotoEngine: @unchecked Sendable {
         }
         if target == EditAnalysis.decodeLongEdge, reading.settings.sameDecode(as: s), let image = try? reading.decoded {
             // Already held in memory; measured by (and for) everyone sharing the reading.
-            replaceHeld((image, reading.settings, target))
+            replaceHeld((image, reading.settings, target), placed: placed)
             return (image, reading.settings)
         }
         guard let image = try? EditRenderer.decode(source, settings: s, scale: source.scale(forLongEdge: target)),
@@ -461,7 +471,7 @@ public final class PhotoEngine: @unchecked Sendable {
         // Rendered into memory once, so later passes don't re-decode the RAW; held the way the
         // reading holds its decode, so either gives the same pixels (and analysis).
         let decoded = AutoAdjust.Scene.held(image)
-        replaceHeld((decoded, s, target))
+        replaceHeld((decoded, s, target), placed: placed)
         return (decoded, s)
     }
 
@@ -472,8 +482,8 @@ public final class PhotoEngine: @unchecked Sendable {
             + (a.baseExposure + a.exposure == b.baseExposure + b.exposure ? 0 : 1)
     }
 
-    private func replaceHeld(_ new: (image: CIImage, settings: EditSettings, longEdge: Double)) {
-        let entry = HeldPreview(image: new.image, settings: new.settings, longEdge: new.longEdge,
+    private func replaceHeld(_ new: (image: CIImage, settings: EditSettings, longEdge: Double), placed: [String]) {
+        let entry = HeldPreview(image: new.image, settings: new.settings, longEdge: new.longEdge, placed: placed,
                                 maps: HeldMaps(rect: new.image.extent))
         // The least used goes, and any held at another size (it's never used again as it is).
         held = [entry] + held.filter { $0.longEdge == new.longEdge }.prefix(heldDecodes - 1)
