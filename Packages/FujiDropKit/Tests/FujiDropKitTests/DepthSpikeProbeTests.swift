@@ -74,7 +74,18 @@ final class DepthSpikeProbeTests: XCTestCase {
             let model = try MLModel(contentsOf: compiled[variants[0]]!, configuration: config)
             let result = try model.prediction(from: MLDictionaryFeatureProvider(dictionary: ["image": MLFeatureValue(pixelBuffer: input)]))
             let depthBuffer = try XCTUnwrap(result.featureValue(for: "depth")?.imageBufferValue)
-            let depth = placed(CIImage(cvPixelBuffer: depthBuffer, options: [.colorSpace: NSNull()]), over: guide.extent)
+            let small = CIImage(cvPixelBuffer: depthBuffer, options: [.colorSpace: NSNull()])
+            let depth = placed(small, over: guide.extent)
+            // The same depth laid over the guide along its edges, as the masks are (`upsample`).
+            if env["DEPTH_EDGES"] != nil {
+                var turned = small
+                if guide.extent.height > guide.extent.width { turned = turned.oriented(.left) }
+                let t = turned.extent
+                turned = turned.transformed(by: CGAffineTransform(translationX: -t.minX, y: -t.minY))
+                let followed = EditRenderer.upsample(turned, guide: guide)
+                try write(followed, dir.appendingPathComponent("\(name)-5-depth-followed.png"))
+                try write(depth, dir.appendingPathComponent("\(name)-5-depth-plain.png"))
+            }
             let e = guide.extent
             let w = Int(e.width), h = Int(e.height)
             func values(_ i: CIImage) -> [Float] {

@@ -47,6 +47,14 @@ depth, outside the subject, where the depth is well away).
   far in depth as things behind, so they get blur too.
 - Mean difference between the two maps outside the subject: 0.03–0.10 of the map's range.
 
+## Edges
+
+The depth is 518 × 392: about 3 × stretched at 1500 px, 9.5 × at full size. Stretched plainly at
+1500 px (DSCF2821's shoulder, DSCF1660's beard and hat), its outlines sit where the photo's do,
+with small stair-steps. Laid over the guide along its edges instead (`EditRenderer.upsample`, the
+masks' default sigmas; `DEPTH_EDGES=1`), the outlines come out softer and no closer to the hair or
+beard. Neither follows hair; the Subject's matte does.
+
 ## Not measured
 
 - The scale: whether the defocus map's readings set it well enough, or the RAF's aperture and focal
