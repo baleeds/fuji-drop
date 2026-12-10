@@ -2004,7 +2004,11 @@ private struct DetailControls: View {
             EditSlider("Clarity", value: $model.settings.clarity, model: model)
             EditSlider("Sharpening", value: $model.settings.sharpening, model: model)
             SectionHeader("Lens")
-            EditSlider("Lens Blur", value: $model.settings.lensBlur, range: 0...1, model: model)
+            HStack(spacing: 8) {
+                EditSlider("Lens Blur", value: $model.settings.lensBlur, range: 0...1, model: model)
+                IconButton(model.showBlurMap ? "eye.fill" : "eye", on: model.showBlurMap,
+                           label: model.showBlurMap ? "Hide Blur Map" : "Show Blur Map") { model.showBlurMap.toggle() }
+            }
             SectionHeader("Noise")
             if let tuned = model.tunedNoise {
                 slider("Noise Reduction", \.luminance, tuned)

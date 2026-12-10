@@ -57,11 +57,7 @@ enum LensBlur {
             let a = min(max(layer.adjustments.lensBlur, -1), 1)
             strength = add.apply(extent: e, arguments: [strength, m, a]) ?? strength
         }
-        // The blur already there: measured once per decode (it follows the guide, not a slider).
-        let matte = masks.mattedSubject ?? masks.subject?.subject
-        let sigma = EditRenderer.held("lens blur defocus", from: [matte], precise: true) {
-            DefocusMap.image(guide: guide, matte: matte) ?? CIImage(color: .black).cropped(to: e)
-        }
+        let sigma = defocus(masks: masks, guide: guide)
         // In front: the Subject, laid over the picture (nil without one: one gather).
         let front = layers.mask(.subject)
 
@@ -120,6 +116,31 @@ enum LensBlur {
             light, slices[0], slices[1], slices[2], slices[3], strength, sigma, grain, gain, noiseRamp, noise,
         ])?.cropped(to: e) ?? light
     }
+
+    /// The blur already there (`DefocusMap`, σ / its most), over the guide: measured once per
+    /// decode (it follows the guide, not a slider), and held, so Show Blur Map shares it.
+    static func defocus(masks: EditMasks, guide: CIImage) -> CIImage {
+        let matte = masks.mattedSubject ?? masks.subject?.subject
+        return EditRenderer.held("lens blur defocus", from: [matte], precise: true) {
+            DefocusMap.image(guide: guide, matte: matte) ?? CIImage(color: .black).cropped(to: guide.extent)
+        }
+    }
+
+    /// Show Blur Map's tint (`MaskOverlay.blurMap`): what Lens Blur would smooth, the more out of
+    /// focus the stronger; what's in focus dimmed, as outside a shown mask. Full at σ `shownFull`
+    /// px (at 1500).
+    static func blurMapTint(masks: EditMasks, guide: CIImage) -> CIImage? {
+        guard let kernel = kernels["lbShowMap"] else { return nil }
+        let e = guide.extent
+        let sigmaMax = Double(DefocusMap.sigmaMax)
+        return kernel.apply(extent: e, arguments: [
+            guide, defocus(masks: masks, guide: guide), focusRamp.lo / sigmaMax, shownFull / sigmaMax,
+            MaskOverlay.outsideDim, MaskOverlay.strength,
+        ])?.cropped(to: e)
+    }
+
+    /// Show Blur Map's colour is full at this σ (px at 1500): a far background, about.
+    static let shownFull = 8.0
 
     /// The soft kernel: a disc of 0.7 `radius` then a Gaussian of 0.18 (about tools/bokeh's cos²
     /// over `radius`: σ ≈ 0.39 of it, its edge rolled off, no rim). The edges extended.
@@ -199,6 +220,19 @@ enum LensBlur {
             float3 rest = mix(own.rgb, numRest.rgb / max(denRest.r, 1e-5), smoothstep(lo, hi, denRest.r));
             float3 near = mix(own.rgb, numNear.rgb / max(denNear.r, 1e-5), smoothstep(lo, hi, denNear.r));
             return float4(mix(rest, near, clamp(front.r, 0.0, 1.0)), 1.0);
+        }
+
+        // Show Blur Map: the picture grey, tinted blue the more it's out of focus (to `full`),
+        // dimmed where it's in focus. Opaque: laid over the picture.
+        [[stitchable]] float4 lbShowMap(coreimage::sample_t guide, coreimage::sample_t sigma, float lo, float full,
+                                        float dim, float strength) {
+            float grey = dot(guide.rgb, float3(0.2126, 0.7152, 0.0722));
+            grey = clamp((grey - 0.5) * 0.8 + 0.5 - 0.15, 0.0, 1.0) * 1.5;
+            float t = smoothstep(lo, full, sigma.r);
+            float3 tint = float3(0.25, 0.55, 1.0) * min(grey, 1.0);
+            float3 g = float3(grey * (1.0 - dim));
+            float3 c = mix(g, mix(float3(min(grey, 1.0)), tint, strength), t);
+            return float4(c, 1.0);
         }
 
         // Each pixel's radius (strength × the blur already there × gain, 0…1 of the widest) picks

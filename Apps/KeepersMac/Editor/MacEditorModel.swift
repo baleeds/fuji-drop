@@ -79,6 +79,8 @@ final class MacEditorModel: ObservableObject {
             if scopeRegion != nil, settings.differs(in: .geometry, from: oldValue) { scopeRegion = nil }
             if settings.maskVersions != loadedMaskVersions || settings.removalMasksKey != loadedRemovals { reloadMasks() }
             if settings.noise != oldValue.noise { fills.noiseChanged() }
+            // Lens Blur needs the Subject (`EditSettings.usesMeasuredMasks`), from any tool.
+            if settings.usesLensBlur, !oldValue.usesLensBlur { findMasks() }
             loadDrawn()
             pickedChanged()
             pictureChanged()
@@ -169,6 +171,7 @@ final class MacEditorModel: ObservableObject {
             if tool == .masks { findMasks() }
             if tool == .stock { scheduleThumbnails() }
             if tool != .masks { selectionOpen = false; showMask = false }
+            if tool != .detail { showBlurMap = false }
             if tool != .color { pickingNeutral = false }
             if tool == .remove { beginRemoving() } else { endRemoving() }
             pickedChanged()
@@ -263,6 +266,15 @@ final class MacEditorModel: ObservableObject {
     /// The selected mask shown over the picture (the Selection strip's eye).
     @Published var showMask = false {
         didSet { if showMask != oldValue { overlayChanged() } }
+    }
+    /// The Detail tool's Lens Blur eye: the blur already there shown over the picture
+    /// (`MaskOverlay.blurMap`), what's out of focus tinted, what's in focus dimmed.
+    @Published var showBlurMap = false {
+        didSet {
+            guard showBlurMap != oldValue else { return }
+            if showBlurMap { findMasks() }
+            overlayChanged()
+        }
     }
     /// The Selection strip under the list of masks is open (docs/MASKS-PLAN.md, Masks panel):
     /// its parts and their edges show, and the mask with them. Brush painting and selecting an
@@ -1017,6 +1029,7 @@ final class MacEditorModel: ObservableObject {
 
     private var overlay: MaskOverlay? {
         if tool == .remove { return canMarkRemoval ? removing?.overlay : nil }
+        if tool == .detail { return showBlurMap ? .blurMap : nil }
         guard showMask, tool == .masks, let item = selectedItem else { return nil }
         return MaskOverlay(item)
     }

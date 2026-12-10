@@ -20,6 +20,9 @@ layer (`docs/MASKS-PLAN.md`) and the removal fill (`docs/REMOVE-PLAN.md`).
   are gathered only from the subject, the rest only from the rest, so a soft shoulder takes on no
   background colour and the background no halo. Lens Blur needs the masks measured for this,
   mask or not.
+- **Show Blur Map**: an eye by the Detail tool's Lens Blur, as a mask's, shows the defocus map
+  over the picture: what's out of focus tinted blue, more the further out, what's in focus
+  dimmed (`MaskOverlay.blurMap`, `LensBlur.blurMapTint`).
 - **Round only** to start; no blade shapes.
 - **No fill behind the subject, for now**: the prototype found no difference. Back on the table
   only if a real photo shows thin or smeared discs at the subject's edge.

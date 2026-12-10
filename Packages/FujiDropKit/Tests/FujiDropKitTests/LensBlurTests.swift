@@ -186,6 +186,24 @@ final class LensBlurTests: XCTestCase {
         XCTAssertEqual(edge.after, edge.before, accuracy: 0.015, "no background on the subject")
     }
 
+    /// Show Blur Map: what's out of focus tinted blue, what's in focus (the sharp subject, the
+    /// sharp stripes) not, and dimmed.
+    func testTheBlurMapTintsWhatsOutOfFocus() throws {
+        let (light, masks) = scene
+        let guide = EditRenderer.maskGuide(light)
+        let shown = try XCTUnwrap(MaskOverlay.blurMap.tint(masks, guide: guide))
+        func blueness(_ x: Range<Int>) -> Float {
+            let px = EditRenderer.rgbaFloats(shown, bounds: CGRect(x: x.lowerBound, y: 8, width: x.count, height: h - 16), colorSpace: nil)
+            let r = stride(from: 0, to: px.count, by: 4).map { px[$0] }, b = stride(from: 2, to: px.count, by: 4).map { px[$0] }
+            return (b.reduce(0, +) - r.reduce(0, +)) / Float(r.count)
+        }
+        let soft = blueness(120..<216), sharp = blueness(300..<372), subject = blueness(8..<88)
+        print("BLUR MAP blueness: out of focus \(soft), in focus \(sharp), the subject \(subject)")
+        XCTAssertGreaterThan(soft, 0.1, "out of focus: tinted")
+        XCTAssertLessThan(abs(sharp), 0.02, "in focus: grey")
+        XCTAssertLessThan(abs(subject), 0.02, "the sharp subject: grey")
+    }
+
     // MARK: Helpers
 
     private func squareWave(width: Int, period: Int, low: Float, high: Float) -> [Float] {

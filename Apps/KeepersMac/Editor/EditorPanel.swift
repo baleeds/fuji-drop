@@ -656,7 +656,15 @@ private struct DetailControls: View {
         EditSlider("Clarity", value: $model.settings.clarity, model: model)
         EditSlider("Sharpening", value: $model.settings.sharpening, model: model)
         SectionHeader("Lens")
-        EditSlider("Lens Blur", value: $model.settings.lensBlur, range: 0...1, model: model)
+        HStack(spacing: 6) {
+            EditSlider("Lens Blur", value: $model.settings.lensBlur, range: 0...1, model: model)
+            Button { model.showBlurMap.toggle() } label: {
+                Image(systemName: model.showBlurMap ? "eye.fill" : "eye")
+                    .foregroundStyle(model.showBlurMap ? Color.accentColor : .secondary)
+            }
+            .buttonStyle(.borderless)
+            .help(model.showBlurMap ? "Hide the blur map" : "Show the blur map: what Lens Blur smooths, the more out of focus the bluer")
+        }
         SectionHeader("Noise")
         if let tuned = model.source?.tunedNoise {
             slider("Noise Reduction", \.luminance, tuned)
