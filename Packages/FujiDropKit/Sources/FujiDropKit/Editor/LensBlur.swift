@@ -40,15 +40,26 @@ enum LensBlur {
     static let noiseDarkest = 0.005, noiseBrightest = 0.9
     /// The measurement's values are scaled by this, so half floats hold them.
     static let noiseScale = 1e4
+    /// It's read in tiles of this many px, each the mean of its pixels; tiles at least
+    /// `noiseTileShare` out of focus (or, with fewer than `noiseLeastTiles` of those, any out of
+    /// focus at all) count, and the photo's noise is the `noisePercentile`th of them: the picture's
+    /// own detail only adds to a tile's, so the quietest tiles are the noise. A plain mean read the
+    /// detail as noise more the smaller the render (2821's: 1.0 × at full size, as its noise shrunk
+    /// should read, 3.2 × at 3000 px, 12 × at 2048, 37 × at 1500, 180 × at 1024: the preview and
+    /// the zoomed-out view put back far too much grain); this, 1.0, 2.1, 4.3, 7.5, 13 × white
+    /// noise's (the photo's noise is coarser than one pixel, so it shrinks less).
+    static let noiseTile = 32.0, noiseTileShare = 0.8, noiseLeastTiles = 8, noisePercentile = 0.25
     /// `FilmGrain.noise`'s (texel 1, colour `noiseColour`) luma, less ½, read as `measuredNoise`
     /// reads the photo (its finest detail's variance), measured (`LensBlurTests`).
     static let grainDetail = 0.00464
     /// The grain's variance put back, of the photo's measured. Its detail at 2 px against the
     /// photo's own, out of focus, at Lens Blur 1, on five RAFs at ISO 200–800 (2821, 0934, 3478,
-    /// 0176, 4840): at 1, 1.0–1.6 × (the grain's coarse octave reads as more); at this, 2821
-    /// 0.9–1.1 ×, the others 1.3–1.5 × in the deep shadows, 0.6–0.9 × in the brights. The model
-    /// it replaced (ISO and exposure, untuned) put back 2.5–10 ×.
-    static let noiseMatch = 0.7
+    /// 0176, 4840), measured by a plain mean (0.7 then): at 1, 1.0–1.6 × (the grain's coarse octave
+    /// reads as more); at 0.7, 2821 0.9–1.1 ×, the others 1.3–1.5 × in the deep shadows, 0.6–0.9 ×
+    /// in the brights. This puts back on 2821 at full size what 0.7 of the mean did (its tiles'
+    /// 25th percentile is 0.66 of the mean). The model before (ISO and exposure, untuned) put back
+    /// 2.5–10 ×.
+    static let noiseMatch = 1.06
     /// How much of the grain put back is each channel's own (the photo's noise, after the decode's
     /// colour noise reduction, is mostly in the luma).
     static let noiseColour = 0.1
@@ -117,36 +128,43 @@ enum LensBlur {
         }
 
         // Noise like the photo's, measured from it at this render's pixels (so it follows the ISO,
-        // the exposure, the decode's noise reduction and the render's size): shot noise, its
-        // variance ∝ light.
-        let measured = (putsNoiseBack ? measuredNoise(light, focus: focus) : nil)
-            ?? CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: 1, height: 1))
+        // the decode's noise reduction and the render's size): shot noise, its variance ∝ light.
+        // Read once per decode, from the decode at the base exposure (the guide's light), so per
+        // unit of light it's 2^Exposure × that.
+        let noise = putsNoiseBack ? EditRenderer.heldValue("lens blur noise", from: [sigma]) {
+            measuredNoise(guide.applyingFilter("CISRGBToneCurveToLinear"), focus: focus)
+        } * pow(2, s.exposure) : 0
         let grain = FilmGrain.noise(texel: 1, extent: e, colour: noiseColour)
         let noiseRamp = widest / unit / noiseFull
 
         return composite.apply(extent: e, arguments: [
             light, slices[0], slices[1], slices[2], slices[3], strength, sigma, grain, gain, noiseRamp,
-            measured.clampedToExtent(), noiseMatch / (noiseScale * grainDetail),
+            noise * noiseMatch / grainDetail,
         ])?.cropped(to: e) ?? light
     }
 
-    /// The photo's own noise (×`noiseScale`), 1 × 1: in red, its luma's finest detail (less a
-    /// Gaussian of 1 px) squared per unit of light, weighted by `focus` (out of focus, where that
-    /// detail is noise rather than the picture's); in green, the weight. Read twice, the second
-    /// time each pixel's capped at 9 × the first's mean (3 deviations), so a bright disc's edge
-    /// doesn't count.
-    static func measuredNoise(_ light: CIImage, focus: CIImage) -> CIImage? {
-        guard let kernel = kernels["lbNoiseSample"] else { return nil }
+    /// The photo's own noise: its luma's finest detail (less a Gaussian of 1 px) squared per unit
+    /// of light, out of focus (`focus`: where that detail is noise rather than the picture's), read
+    /// in tiles (`noiseTile`). 0 where nothing is out of focus.
+    static func measuredNoise(_ light: CIImage, focus: CIImage) -> Double {
         let e = light.extent
+        guard let kernel = kernels["lbNoiseSample"], !e.isInfinite, e.width >= noiseTile, e.height >= noiseTile else { return 0 }
         let fine = light.clampedToExtent().applyingGaussianBlur(sigma: 1).cropped(to: e)
-        func mean(capped first: CIImage?) -> CIImage {
-            let sample = kernel.apply(extent: e, arguments: [
-                light, fine, focus, first?.clampedToExtent() ?? light, first == nil ? 0.0 : 1.0,
-                noiseDarkest, noiseBrightest, noiseScale,
-            ]) ?? CIImage(color: .black).cropped(to: e)
-            return sample.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: e)])
+        guard let sample = kernel.apply(extent: e, arguments: [light, fine, focus, noiseDarkest, noiseBrightest, noiseScale])
+        else { return 0 }
+        // Each tile's mean: the sample shrunk by a tile (from the origin, whole tiles only).
+        let w = Int(e.width / noiseTile), h = Int(e.height / noiseTile)
+        let tiles = sample.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY)).clampedToExtent()
+            .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: 1 / noiseTile, kCIInputAspectRatioKey: 1])
+        let px = EditRenderer.rgbaFloats(tiles, bounds: CGRect(x: 0, y: 0, width: w, height: h), colorSpace: nil)
+        let read = stride(from: 0, to: px.count, by: 4).map { (noise: Double(px[$0]), weight: Double(px[$0 + 1])) }
+        func noises(over share: Double) -> [Double] {
+            read.filter { $0.weight >= share }.map { max($0.noise, 0) / $0.weight / noiseScale }.sorted()
         }
-        return mean(capped: mean(capped: nil))
+        var counted = noises(over: noiseTileShare)
+        if counted.count < noiseLeastTiles { counted = noises(over: 0.1) }
+        guard !counted.isEmpty else { return 0 }
+        return counted[min(counted.count - 1, Int(noisePercentile * Double(counted.count)))]
     }
 
     /// The blur already there (σ / `DefocusMap.sigmaMax`), over the guide: from the photo's
@@ -274,16 +292,14 @@ enum LensBlur {
         }
 
         // The photo's noise, one pixel's worth (`measuredNoise`): its luma's finest detail squared
-        // per unit of light (× scale, capped at 1000 for half floats; the second time at 9 × the
-        // first's mean), and its weight: out of focus, light enough to read, not clipped.
+        // per unit of light (× scale, capped at 1000 for half floats), and its weight: out of
+        // focus, light enough to read, not clipped.
         [[stitchable]] float4 lbNoiseSample(coreimage::sample_t light, coreimage::sample_t fine, coreimage::sample_t focus,
-                                            coreimage::sample_t first, float capped, float darkest, float brightest,
-                                            float scale) {
+                                            float darkest, float brightest, float scale) {
             float3 k = float3(0.2126, 0.7152, 0.0722);
             float l = dot(light.rgb, k);
             float d = l - dot(fine.rgb, k);
             float r = min(d * d / max(l, darkest) * scale, 1000.0);
-            if (capped > 0.5) { r = min(r, 9.0 * first.r / max(first.g, 1e-4)); }
             float w = focus.r * smoothstep(0.5 * darkest, darkest, l) * (1.0 - smoothstep(0.8 * brightest, brightest, l));
             return float4(r * w, w, 0.0, 1.0);
         }
@@ -294,8 +310,7 @@ enum LensBlur {
         [[stitchable]] float4 lbComposite(coreimage::sample_t sharp, coreimage::sample_t q1, coreimage::sample_t q2,
                                           coreimage::sample_t q3, coreimage::sample_t q4, coreimage::sample_t strength,
                                           coreimage::sample_t sigma, coreimage::sample_t grain,
-                                          float gain, float noiseRamp, coreimage::sample_t measured, float perGrain) {
-            float noise = measured.g > 1e-4 ? measured.r / measured.g * perGrain : 0.0;
+                                          float gain, float noiseRamp, float noise) {
             float r = clamp(clamp(strength.r, 0.0, 1.0) * sigma.r * gain, 0.0, 1.0);
             float s = r * 4.0;
             float3 b = s < 1.0 ? mix(sharp.rgb, q1.rgb, s)

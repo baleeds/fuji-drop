@@ -16,6 +16,8 @@ final class HeldMaps: @unchecked Sendable {
     /// the decode does.
     let rect: CGRect
     private var entries: [String: (sources: [CIImage], tag: String, image: CIImage, bytes: Int)] = [:]
+    /// Numbers measured from the picture (`value`), as the maps are.
+    private var values: [String: (sources: [CIImage], value: Double)] = [:]
     /// Maps made (tests).
     private(set) var made = 0
     /// Bytes held.
@@ -41,6 +43,20 @@ final class HeldMaps: @unchecked Sendable {
         guard let entry = entries[name], entry.tag == tag, entry.sources.count == sources.count,
               zip(entry.sources, sources).allSatisfy({ $0 === $1 }) else { return nil }
         return entry.image
+    }
+
+    private func storedValue(_ name: String, _ sources: [CIImage]) -> Double? {
+        guard let held = values[name], held.sources.count == sources.count,
+              zip(held.sources, sources).allSatisfy({ $0 === $1 }) else { return nil }
+        return held.value
+    }
+
+    /// The number called `name`, measured from `sources` by `make`: held as `map` holds a map.
+    func value(_ name: String, from sources: [CIImage], _ make: () -> Double) -> Double {
+        if let v = lookup?.storedValue(name, sources) ?? storedValue(name, sources) { return v }
+        let v = EditRenderer.$quality.withValue(.exact) { make() }
+        values[name] = (sources, v)
+        return v
     }
 
     /// The map called `name`, made from `sources` by `make`: held from an earlier render when made
@@ -79,6 +95,12 @@ extension EditRenderer {
                      _ make: () -> CIImage) -> CIImage {
         guard let maps = heldMaps else { return make() }
         return maps.map(name, from: sources.compactMap { $0 }, tag: tag, precise: precise, make)
+    }
+
+    /// `make()`, held in `heldMaps` when there are any (see `HeldMaps.value`).
+    static func heldValue(_ name: String, from sources: [CIImage?], _ make: () -> Double) -> Double {
+        guard let maps = heldMaps else { return make() }
+        return maps.value(name, from: sources.compactMap { $0 }, make)
     }
 
     /// `map` laid over `guide` along its edges (`upsample`), held, keyed on `map` itself.

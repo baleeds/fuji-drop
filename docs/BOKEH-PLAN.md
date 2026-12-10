@@ -230,3 +230,12 @@ a night street with lights, a head before bar lights. Lens Blur 1.
      2821 explained about a fifth of it. Now measured from the photo per render (its finest luma
      detail per unit of light, out of focus): 2821 0.9–1.1 ×; 3478 and 4840 1.3–1.5 × in the deep
      shadows, 0.6–0.9 × in the brights (`LensBlur.noiseMatch`). Not yet seen on the phone.
+   - **Noise at small renders, Dec 10:** on the phone (with the depth's blur) the owner saw heavy
+     grain zoomed out to 90 % and below, and in the JPEG preview; full size looked right. The
+     per-render mean read the picture's detail as noise more the smaller the render: on 2821,
+     against its full-size reading shrunk as white noise would be, 3.2 × at 3000 px, 12 × at
+     2048, 37 × at 1500, 180 × at 1024 (the defocus map's weights the same: 3.5, 12, 33, 119 ×).
+     Now read in 32 px tiles, the 25th percentile of the out-of-focus ones, once per decode
+     from the decode at the base exposure: 2.1, 4.3, 7.5, 12 × (the photo's noise is coarser
+     than a pixel, so it shrinks less than white noise). At 1024 px that's 1/22 of the
+     variance put back before.

@@ -201,20 +201,24 @@ final class LensBlurTests: XCTestCase {
     }
 
     /// The photo's noise is read where it's out of focus: grain of a known strength on grey reads
-    /// as that, and nothing where nothing is out of focus.
+    /// as that, even with fine detail over a third of it, and nothing where nothing is out of focus.
     func testThePhotosNoiseIsMeasured() throws {
         let e = CGRect(x: 0, y: 0, width: 512, height: 512)
         let k = 0.5, grey = 0.25
         let noisy = EditRenderer.channelMatrix(FilmGrain.noise(texel: 1, extent: e, colour: LensBlur.noiseColour),
                                                scale: SIMD3(repeating: k), bias: SIMD3(repeating: grey - 0.5 * k))
-        func read(_ focus: Double) throws -> Double {
-            let f = CIImage(color: CIColor(red: focus, green: focus, blue: focus)).cropped(to: e)
-            let m = try XCTUnwrap(LensBlur.measuredNoise(noisy, focus: f))
-            let px = EditRenderer.rgbaFloats(m, bounds: CGRect(x: m.extent.minX, y: m.extent.minY, width: 1, height: 1), colorSpace: nil)
-            return px[1] > 1e-4 ? Double(px[0] / px[1]) / LensBlur.noiseScale : 0
+        // 2 px stripes, ±0.05, over the left third.
+        let stripes = try XCTUnwrap(CIFilter(name: "CIStripesGenerator", parameters: [
+            "inputColor0": CIColor(red: 0.05, green: 0.05, blue: 0.05), "inputColor1": CIColor(red: 0, green: 0, blue: 0),
+            "inputWidth": 1.0, "inputSharpness": 1.0])?.outputImage).cropped(to: CGRect(x: 0, y: 0, width: 171, height: 512))
+        let detailed = stripes.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: noisy])
+        func read(_ light: CIImage, _ focus: Double) -> Double {
+            LensBlur.measuredNoise(light, focus: CIImage(color: CIColor(red: focus, green: focus, blue: focus)).cropped(to: e))
         }
-        XCTAssertEqual(try read(1) / (k * k * LensBlur.grainDetail / grey), 1, accuracy: 0.15)
-        XCTAssertEqual(try read(0), 0)
+        let expected = k * k * LensBlur.grainDetail / grey
+        XCTAssertEqual(read(noisy, 1) / expected, 1, accuracy: 0.15)
+        XCTAssertEqual(read(detailed, 1) / expected, 1, accuracy: 0.15, "the detail isn't read as noise")
+        XCTAssertEqual(read(noisy, 0), 0)
     }
 
     /// Show Blur Map: what's out of focus tinted blue, what's in focus (the sharp subject, the
