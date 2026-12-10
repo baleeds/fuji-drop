@@ -300,6 +300,12 @@ struct EditorCanvas: View {
                 SelectObjectBar(model: model)
             }
             .padding(16)
+        } else if model.isRemoving {
+            VStack {
+                Spacer()
+                RemoveBar(model: model)
+            }
+            .padding(16)
         }
         switch model.phase {
         case .loading:
@@ -514,5 +520,60 @@ private struct SelectObjectBar: View {
         if model.selecting { return model.selectModelLoaded ? "Selecting…" : "Loading the selection model…" }
         if isEmpty { return "Click the thing to select, paint over it, or circle it" }
         return model.selectSubtracts ? "Click or paint over what to leave out" : "Click or paint over more to add it"
+    }
+}
+
+/// The Remove tool's bar over the picture while its tab is open (docs/REMOVE-PLAN.md): what to
+/// do; Object or Brush, Add or Subtract; Remove (↵) what's marked. Esc or ⌘Z clears what's
+/// marked; ⌘Z then takes back removals, each whole.
+private struct RemoveBar: View {
+    @ObservedObject var model: MacEditorModel
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if model.selecting || model.filling != nil { ProgressView().controlSize(.small) }
+            Text(hint).font(.callout).lineLimit(1)
+            Picker("", selection: $model.removeMarking) {
+                ForEach(RemoveMarking.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            .disabled(!model.canSmartSelect)
+            .help("Object: click, paint over or circle a thing and it's selected. Brush: exactly what's painted, for wires, dust and spots.")
+            Picker("", selection: subtracts) {
+                Text(MaskSelection.Mode.add.title).tag(false)
+                Text(MaskSelection.Mode.subtract.title).tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            .disabled(!model.hasMarked)
+            .help("Add: mark more. Subtract: take back what's marked. Hold ⌥ to switch for a moment.")
+            Button("Remove") { model.removeMarked() }
+                .buttonStyle(.borderedProminent)
+                .tint(.red)
+                .disabled(!model.hasMarked || busy)
+                .help("Fill what's marked from what's round it (Return)")
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .background(.regularMaterial, in: Capsule())
+        .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
+    }
+
+    private var busy: Bool { model.selecting || model.filling != nil }
+
+    /// Add or Subtract: the selection's for an object, the brush's Erase for brushing.
+    private var subtracts: Binding<Bool> {
+        model.removeMarking == .object ? $model.selectSubtracts : $model.brushErases
+    }
+
+    private var hint: String {
+        if model.filling != nil { return "Removing…" }
+        if model.selecting { return model.selectModelLoaded ? "Selecting…" : "Loading the selection model…" }
+        if !model.hasMarked {
+            return model.removeMarking == .object ? "Click the thing to remove, paint over it, or circle it" : "Paint over what to remove"
+        }
+        return "Remove fills what's marked in red"
     }
 }

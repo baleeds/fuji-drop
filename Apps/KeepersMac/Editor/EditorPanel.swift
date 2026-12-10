@@ -265,7 +265,7 @@ private struct AutoDetails: View {
     }
 }
 
-/// The tools, one tab each (⌘1–⌘6): an icon over its name, green when chosen, a dot when the
+/// The tools, one tab each (⌘1–⌘7): an icon over its name, green when chosen, a dot when the
 /// tool's values differ from a new edit's. A divider before those that change what's in the frame.
 private struct ToolTabs: View {
     @ObservedObject var model: MacEditorModel
@@ -314,6 +314,7 @@ private struct ToolPanel: View {
             case .masks: MaskControls(model: model)
             case .detail: DetailControls(model: model)
             case .crop: CropControls(model: model)
+            case .remove: RemoveControls(model: model)
             }
             // Not while the masks are being found: there's nothing to reset yet.
             if !(model.tool == .masks && model.masks.isFinding) {
@@ -1100,6 +1101,61 @@ private struct CropControls: View {
         EditSlider("Horizontal", value: $model.settings.shownHorizontal, range: -30...30, format: "%+.1f°", model: model,
                    onEditing: { model.straightening = $0 })
         Note(model.cropping ? "Drag the frame's corners or inside it. ↵ or Done shows the crop." : "C or Show Crop Frame shows the whole picture with the crop frame.")
+    }
+}
+
+/// Remove (docs/REMOVE-PLAN.md): the brush's Size and Feather when brushing;
+/// the removals in the edit, each with its eye (shown or not, to compare), Fill Again and ✕.
+private struct RemoveControls: View {
+    @ObservedObject var model: MacEditorModel
+
+    var body: some View {
+        if model.isRemoving, model.removeMarking == .brush {
+            EditSlider("Size", value: $model.brushSize, range: MaskBrush.sizes, defaultValue: MaskBrush.sizeDefault, model: model, display: MaskBrush.sizeText)
+            EditSlider("Feather", value: $model.brushFeather, range: 0...1, defaultValue: MaskBrush.featherDefault, model: model)
+            Note("Paint over what to remove; hold ⌥ to do the opposite. [ and ] change the size, ⇧[ and ⇧] the feather.")
+        } else if model.isRemoving {
+            Note("Click the thing to remove, paint over it, or circle it. Add takes in more (its shadow); Subtract leaves out.")
+        }
+        SectionHeader("Removals")
+        let removals = model.settings.removals
+        if removals.isEmpty {
+            Note("None yet.")
+        } else {
+            ForEach(Array(removals.enumerated()), id: \.element.id) { index, removal in
+                row(removal, number: index + 1)
+            }
+        }
+    }
+
+    private func row(_ removal: Removal, number: Int) -> some View {
+        HStack(spacing: 8) {
+            Button { model.toggleShown(removal) } label: {
+                Image(systemName: removal.shown ? "eye" : "eye.slash").frame(width: 18)
+            }
+            .buttonStyle(.borderless)
+            .help(removal.shown ? "Hide it, to compare" : "Show it")
+            Image(systemName: removal.kind.systemImage)
+                .foregroundStyle(.secondary)
+            Text("\(removal.kind.title) \(number)")
+                .foregroundStyle(removal.shown ? .primary : .secondary)
+            if removal.patch == nil {
+                Text("Not filled").font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if model.filling == removal.id {
+                ProgressView().controlSize(.small)
+            } else {
+                Button("Fill Again") { model.fillAgain(removal) }
+                    .controlSize(.small)
+                    .disabled(model.filling != nil || model.readOnly)
+                    .help("Fill it anew over the picture as it is now")
+            }
+            Button { model.deleteRemoval(removal) } label: { Image(systemName: "xmark") }
+                .buttonStyle(.borderless)
+                .disabled(model.readOnly)
+                .help("Delete this removal")
+        }
     }
 }
 

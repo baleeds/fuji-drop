@@ -184,4 +184,46 @@ Mac first, then the phone; each tried by the owner before the next.
      other tests pass but `testPartsCoverEveryToolValue`, failing on main as well (`focal35` in
      no part). Both apps build.
 4. **Mac:** the Remove tool, its draw bar and its list.
+   Built (Dec 9); tried by the owner the same day: "works really well".
+   - **The tool row:** Remove after Crop (⌘7, `EditorTool.remove`, the eraser icon). Not in the
+     phone's row yet (`onPhone`).
+   - **No draw mode on the Mac** (owner, Dec 9, after trying the first build: the bar had too many
+     buttons): while the Remove tab is open, clicks and strokes on the picture mark; another tab
+     drops what's marked and not removed. No Done, Cancel or Undo Removal.
+   - **Marking** (`RemovalDraft` in the kit): an object selected by Vision (as Select Object: the
+     same clicks, strokes and circling) and what's brushed (the masks' brush, its Size and Feather
+     in the panel, [ and ]); the area is the two together (a new file when both are used). Shown
+     red over the picture, nothing dimmed (`MaskOverlay`'s `removing`). Marking pauses while a fill
+     is under way.
+   - **The bar over the picture:** Object / Brush, Add / Subtract (an object's selecting, the
+     brush's erase; ⌥ switches for a moment), Remove (↵).
+   - **⌘Z** (owner, Dec 9): takes back a removal whole, as any step. With something marked and
+     not yet removed, ⌘Z (and Esc) clears that first.
+   - **The panel:** the list of removals ("Object 1", "Brushed 2"), each with an eye, Fill Again
+     (the removals before it in) and ✕. Reset Remove deletes them all.
+   - **Fills** run off the main thread (`Background.editor`), one at a time; each is an undo step,
+     its files saved ahead of the edit (the brushes' queue). After noise reduction changes and
+     nothing's dragged, removals filled at other noise reduction are filled again one at a time,
+     as part of that step (undo brings back the old fill with the old noise reduction); a fill
+     that fails isn't tried again until noise reduction changes.
+   - Each stroke and selection is saved with the keeper as it's made, as the masks' are, also
+     when it's then cleared or cancelled.
+   - While something's marked the zoomed-in sharp render isn't drawn (as with Show Mask).
+   - A test more in `RemovalTests`: a draft's area (object and brush together, one alone, none). Both apps build.
 5. **Phone:** the same, the fill timed in render.log.
+   Built (Dec 9, not yet tried):
+   - **The tool row:** seven icons, Remove (the eraser) after Crop.
+   - **Draw mode**, as the masks' on the phone: the Remove tool (or the panel's Remove Something)
+     fills the screen with the picture; one finger marks, two zoom and pan. The draw bar: Object /
+     Brush, Add / Subtract, the brush's Size and Feather when brushing, a line on what to do,
+     Undo (the last removal made in this draw mode, whole: the phone has no undo of its own),
+     Remove, Done. What's marked shows red (the Mac's `RemovalDraft`).
+   - **The panel:** Remove Something, then the removals ("Object 1", "Brushed 2"), each with an
+     eye, Fill Again and ✕.
+   - **Fills** as on the Mac, by the same code (`RemovalFills` in the kit, used by both apps:
+     one at a time; what's marked made into the area off the main thread; removals filled at
+     other noise reduction filled again once nothing's dragged; a fill under way when the photo
+     closes is dropped). Each fill is written to render.log:
+     "removal filled (new | again | for noise reduction) in N s, crop N px, EXR N KB", or why it
+     failed.
+   - Both apps build.

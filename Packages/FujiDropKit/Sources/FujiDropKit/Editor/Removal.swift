@@ -35,6 +35,53 @@ public struct Removal: Codable, Equatable, Sendable, Identifiable {
     public func needsFillAgain(noise: EditSettings.Noise?) -> Bool {
         patch.map { $0.noise != noise } ?? false
     }
+
+    /// Its area's pixels, to fill again; nil if they aren't here (`DrawnMasks`).
+    public var areaPlane: MaskPlane? { DrawnMasks.shared.plane(area) }
+}
+
+/// A removal being marked in the editors' draw mode (docs/REMOVE-PLAN.md): an object selected
+/// (Vision, as Select Object does) and what's brushed, both at the reference size; its area is
+/// the two together. Shown tinted red (`overlay`), not in a mask's colour.
+public struct RemovalDraft: Equatable, Sendable {
+    /// The object's selection's id (Vision's selecting and the strokes follow it), and the
+    /// brush's: kept, so the overlay is the same from render to render.
+    public let id: UUID
+    public let brushID: UUID
+    public var selected = MaskSelected()
+    public var brush = MaskBrush()
+
+    public init() { (id, brushID) = (UUID(), UUID()) }
+
+    private var files: [MaskFile] { [selected.file, brush.file].compactMap { $0 }.filter { !$0.isEmpty } }
+
+    public var isEmpty: Bool { files.isEmpty }
+
+    /// An object if one's selected (brushing may add its shadow), else brushed.
+    public var kind: Removal.Kind { selected.file.map { !$0.isEmpty } == true ? .object : .brushed }
+
+    /// The area marked: its file (the selection's or the brush's, or a new one of the two
+    /// together, kept in `DrawnMasks`, with its PNG to save) and its pixels. Nil when nothing's
+    /// marked or its pixels aren't here.
+    public func area() -> (file: MaskFile, png: Data?, plane: MaskPlane)? {
+        let files = self.files
+        let planes = files.compactMap { DrawnMasks.shared.plane($0) }
+        guard planes.count == files.count, let first = planes.first else { return nil }
+        guard planes.count > 1 else { return (files[0], nil, first) }
+        guard planes.allSatisfy({ $0.depth == .uint8 && $0.width == first.width && $0.height == first.height }) else { return nil }
+        var union = first
+        union.data = planes.dropFirst().reduce(first.data) { Data(zip($0, $1.data).map(max)) }
+        guard let (file, png) = DrawnMasks.shared.keep(union) else { return nil }
+        return (file, png, union)
+    }
+
+    /// The area tinted over the picture; nil while nothing's marked.
+    public var overlay: MaskOverlay? {
+        guard !isEmpty else { return nil }
+        var layer = Mask(MaskSelection(id: id, source: .selected(selected)))
+        layer.selections.append(MaskSelection(id: brushID, source: .brush(brush)))
+        return MaskOverlay(removing: layer)
+    }
 }
 
 /// A removal's fill: LaMa's fill of a square crop round the area, in the decode's light at the

@@ -108,6 +108,11 @@ struct KeeperViewer: View {
                 if !editor.selecting { editor.doneSelecting() }
                 return .handled
             }
+            if editor.isRemoving {
+                // As its Remove.
+                editor.removeMarked()
+                return .handled
+            }
             guard editor.cropping else { return .ignored }
             editor.cropping = false
             return .handled

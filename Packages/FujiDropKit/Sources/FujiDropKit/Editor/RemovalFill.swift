@@ -32,10 +32,11 @@ public enum RemovalFill {
     static let holeSide = 1024
 
     public enum FillError: LocalizedError {
-        case emptyArea, cannotRender, badOutput
+        case emptyArea, areaMissing, cannotRender, badOutput
         public var errorDescription: String? {
             switch self {
             case .emptyArea: return "Nothing is marked to remove."
+            case .areaMissing: return "The area marked isn't on this device yet."
             case .cannotRender: return "The photo couldn't be read for the fill."
             case .badOutput: return "The fill came back unreadable."
             }

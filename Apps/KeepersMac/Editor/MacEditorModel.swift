@@ -78,11 +78,12 @@ final class MacEditorModel: ObservableObject {
             // The scopes' area is a place in the finished picture: re-framed, it's somewhere else.
             if scopeRegion != nil, settings.differs(in: .geometry, from: oldValue) { scopeRegion = nil }
             if settings.maskVersions != loadedMaskVersions { reloadMasksForVersions() }
+            if settings.noise != oldValue.noise { fills.noiseChanged() }
             loadDrawn()
             pickedChanged()
             pictureChanged()
             // Mid-drag only marked: the save is scheduled when it ends (`setDragging`).
-            if dragging { unsaved = true } else { scheduleAutosave() }
+            if dragging { unsaved = true } else { scheduleAutosave(); fillStale() }
         }
     }
     /// What Auto set when it last ran on this variant (`Variant.auto`); nil if it never ran or
@@ -169,6 +170,7 @@ final class MacEditorModel: ObservableObject {
             if tool == .stock { scheduleThumbnails() }
             if tool != .masks { selectionOpen = false; showMask = false }
             if tool != .color { pickingNeutral = false }
+            if tool == .remove { beginRemoving() } else { endRemoving() }
             pickedChanged()
         }
     }
@@ -290,7 +292,7 @@ final class MacEditorModel: ObservableObject {
     @Published private(set) var readOnly = false
 
     /// Undo and redo for the photo open: a stack of edits, kept per variant while Keepers runs.
-    var canUndo: Bool { !undoStack.isEmpty || (phase == .ready && current != committed) }
+    var canUndo: Bool { hasMarked || !undoStack.isEmpty || (phase == .ready && current != committed) }
     var canRedo: Bool { !redoStack.isEmpty }
 
     private(set) var source: EditRenderer.Source?
@@ -372,6 +374,7 @@ final class MacEditorModel: ObservableObject {
                 // A read-only variant says so in its "View only" pill (`EditorCanvas`), not here.
                 if !notes.isEmpty { say(notes.joined(separator: " ")) }
                 if tool == .masks { findMasks() }
+                if tool == .remove { beginRemoving() }
                 requestRender()
             } catch {
                 guard generation == self.generation else { return }
@@ -454,6 +457,8 @@ final class MacEditorModel: ObservableObject {
         unmattable = []
         matteWaiting = []
         finishedSelecting = nil
+        removing = nil
+        fills.reset()
     }
 
     /// Leaving the photo (another opened, or the editor closed), as the iPhone's editor closes:
@@ -495,11 +500,12 @@ final class MacEditorModel: ObservableObject {
         }
     }
 
-    /// Esc: ends crop mode, the white-balance dropper or marking the scopes' area. False if none
-    /// was on.
+    /// Esc: ends crop mode, the white-balance dropper or marking the scopes' area, or clears
+    /// what's marked to remove. False if none was on.
     func cancelMode() -> Bool {
         if cropping { cropping = false; return true }
         if isSelectingObject { cancelSelecting(); return true }
+        if clearMarked() { return true }
         if pickingNeutral { pickingNeutral = false; return true }
         if selectingScopeRegion { selectingScopeRegion = false; return true }
         return false
@@ -609,7 +615,10 @@ final class MacEditorModel: ObservableObject {
         replaceEdit(edit, saves: true)
     }
 
+    /// ⌘Z: with something marked to remove, that cleared (it isn't in the edit yet); else the
+    /// last step, a removal taken back whole.
     func undo() {
+        if clearMarked() { return }
         endStroke()
         commit()
         guard let previous = undoStack.popLast() else { return }
@@ -663,6 +672,7 @@ final class MacEditorModel: ObservableObject {
         guard control == nil else { return }
         commit()
         if unsaved { scheduleAutosave() }
+        fillStale()
         requestRender()
         scheduleDetail(settle: .zero)
         scheduleThumbnails()
@@ -981,6 +991,7 @@ final class MacEditorModel: ObservableObject {
     }
 
     private var overlay: MaskOverlay? {
+        if tool == .remove { return canMarkRemoval ? removing?.overlay : nil }
         guard showMask, tool == .masks, let item = selectedItem else { return nil }
         return MaskOverlay(item)
     }
@@ -1061,7 +1072,11 @@ final class MacEditorModel: ObservableObject {
     /// The brush painted with over the picture (docs/MASKS-PLAN.md M5 step 3): `drawnTarget`
     /// when it's a brush.
     var brushTarget: (layer: UUID, selection: UUID, brush: MaskBrush)? {
-        drawnTarget.flatMap { t in t.selection.brush.map { (t.layer, t.selection.id, $0) } }
+        if tool == .remove {
+            guard canMarkRemoval, filling == nil, removeMarking == .brush, let d = removing else { return nil }
+            return (d.id, d.brushID, d.brush)
+        }
+        return drawnTarget.flatMap { t in t.selection.brush.map { (t.layer, t.selection.id, $0) } }
     }
 
     /// The brush's radius, a share of the picture's long edge, and how much of it fades out
@@ -1108,7 +1123,11 @@ final class MacEditorModel: ObservableObject {
             await library.loadDrawn(settings, of: key)
             // Asked again at the next change (the library fetches again only now and then).
             drawnFilesAsked.subtract(missing)
-            if generation == self.generation, !Set(missing).isSubset(of: settings.drawnFilesMissing) { requestRender() }
+            if generation == self.generation, !Set(missing).isSubset(of: settings.drawnFilesMissing) {
+                requestRender()
+                // A removal's area that came: it may be waiting to be filled again.
+                fillStale()
+            }
         }
     }
 
@@ -1136,13 +1155,22 @@ final class MacEditorModel: ObservableObject {
 
     private func stepStroke(_ step: (MaskBrush?, UUID, UUID) -> MaskBrush?) {
         guard let t = brushTarget, let brush = step(t.brush, t.layer, t.selection) else { return }
-        settings[brush: t.layer, selection: t.selection] = brush
+        setBrush(brush, layer: t.layer, selection: t.selection)
     }
 
     /// The stroke on to `point`.
     func paintStroke(to point: CGPoint) {
         guard let p = strokes.paint(to: point) else { return }
-        settings[brush: p.layer, selection: p.selection] = p.brush
+        setBrush(p.brush, layer: p.layer, selection: p.selection)
+    }
+
+    /// A brush's pixels changed: a mask's part's, or the removal being marked's.
+    private func setBrush(_ brush: MaskBrush, layer: UUID, selection: UUID) {
+        if removing?.id == layer {
+            removing?.brush = brush
+        } else {
+            settings[brush: layer, selection: selection] = brush
+        }
     }
 
     /// The stroke ends (the pointer's up, or the brush is going away: another tool, undo, the
@@ -1152,7 +1180,7 @@ final class MacEditorModel: ObservableObject {
         guard let ended = strokes.end() else { return }
         if let (brush, png) = ended.kept {
             if let png, let file = brush.file { saveDrawn(file, png: png, of: ended.key) }
-            settings[brush: ended.layer, selection: ended.selection] = brush
+            setBrush(brush, layer: ended.layer, selection: ended.selection)
         } else {
             say("Couldn't keep the stroke.", error: true)
             settings = committed.settings
@@ -1163,11 +1191,17 @@ final class MacEditorModel: ObservableObject {
     /// A brush's or smart selection's new file, kept with the photo it was made on and sent to the
     /// store ahead of the edit that refers to it (`drawnSaving`).
     private func saveDrawn(_ file: MaskFile, png: Data, of key: String) {
+        queueSave { await $0.saveDrawn(file, png: png, of: key) }
+    }
+
+    /// Files of the keeper sent to the store in order, ahead of the edits that refer to them
+    /// (`drawnSaving`).
+    private func queueSave(_ save: @escaping @Sendable (KeepersLibrary) async -> Void) {
         guard let library = session.library else { return }
         let before = drawnSaving
         drawnSaving = Task {
             await before?.value
-            await library.saveDrawn(file, png: png, of: key)
+            await save(library)
         }
     }
 
@@ -1203,6 +1237,10 @@ final class MacEditorModel: ObservableObject {
     /// The smart selection selected over the picture: the one being selected, while it's still
     /// `drawnTarget`.
     var selectTarget: (layer: UUID, selection: UUID, selected: MaskSelected)? {
+        if tool == .remove {
+            guard canMarkRemoval, filling == nil, removeMarking == .object, let d = removing else { return nil }
+            return (d.id, d.id, d.selected)
+        }
         guard let s = selectingObject, let t = drawnTarget, t.layer == s.layer, t.selection.id == s.selection,
               let selected = t.selection.selected else { return nil }
         return (t.layer, t.selection.id, selected)
@@ -1279,7 +1317,7 @@ final class MacEditorModel: ObservableObject {
     /// The selection being made emptied (one step): the next click or stroke starts it again.
     func startSelectionOver() {
         guard let target = selectTarget, !target.selected.isEmpty, !selecting else { return }
-        settings[selected: target.layer, selection: target.selection] = MaskSelected()
+        setSelected(MaskSelected(), layer: target.layer, selection: target.selection)
         selectSubtracts = false
     }
 
@@ -1287,7 +1325,7 @@ final class MacEditorModel: ObservableObject {
     /// decode) and puts what it selected in the edit as one undo step, its file kept with the
     /// photo. Kept if selecting finished meanwhile (then matted), dropped if it was given up.
     private func select(_ next: MaskSelected, layer: UUID, selection: UUID) {
-        guard #available(macOS 27, *), !selecting, let session = selectingObject?.id, let reading = engine?.reading,
+        guard #available(macOS 27, *), !selecting, let session = selectingObject?.id ?? removing?.id, let reading = engine?.reading,
               let key = photo?.key else { return }
         selecting = true
         let generation = self.generation
@@ -1304,7 +1342,7 @@ final class MacEditorModel: ObservableObject {
                 }
                 let plane = try await selector.select(next)
                 selectModelLoaded = true
-                let live = selectingObject?.id == session
+                let live = selectingObject?.id == session || removing?.id == session
                 guard generation == self.generation, live || finishedSelecting == session else { return }
                 var made = next
                 // Encoded off the main thread.
@@ -1312,7 +1350,7 @@ final class MacEditorModel: ObservableObject {
                     made.file = file
                     if let png { saveDrawn(file, png: png, of: key) }
                 }
-                settings[selected: layer, selection: selection] = made
+                setSelected(made, layer: layer, selection: selection)
                 if !live { matte(layer, selection) }
             } catch {
                 Self.log.error("Smart select failed: \(error.localizedDescription, privacy: .public)")
@@ -1369,6 +1407,15 @@ final class MacEditorModel: ObservableObject {
         }
     }
 
+    /// A smart selection changed: a mask's part's, or the removal being marked's object.
+    private func setSelected(_ selected: MaskSelected, layer: UUID, selection: UUID) {
+        if removing?.id == layer {
+            removing?.selected = selected
+        } else {
+            settings[selected: layer, selection: selection] = selected
+        }
+    }
+
     func invertMask(_ item: MaskItem) { settings.toggleInverted(id: item.id) }
 
     func duplicateMask(_ item: MaskItem) {
@@ -1405,6 +1452,119 @@ final class MacEditorModel: ObservableObject {
 
     func invertSelection(_ selection: MaskSelection, in item: MaskItem) {
         settings.toggleSelectionInverted(id: selection.id, inLayer: item.id)
+    }
+
+    // MARK: Remove
+
+    /// What the Remove tool is marking: while its tab is open on an editable photo, clicks and
+    /// strokes on the picture mark (no draw mode to enter or leave).
+    @Published private var removing: RemovalDraft? {
+        didSet {
+            guard removing != oldValue else { return }
+            // Each area marked starts with Add.
+            if removing?.id != oldValue?.id { selectSubtracts = false; brushErases = false }
+            overlayChanged()
+        }
+    }
+    /// Whether the Remove tool is marking: its bar over the picture.
+    var isRemoving: Bool { removing != nil }
+    @Published var removeMarking = RemoveMarking.object {
+        didSet { if removeMarking != oldValue { endStroke(); overlayChanged() } }
+    }
+    /// The removals' fills, one at a time (`RemovalFills`).
+    private lazy var fills: RemovalFills = {
+        let fills = RemovalFills()
+        fills.willChange = { [weak self] in self?.objectWillChange.send() }
+        fills.ended = { [weak self] in self?.fillStale() }
+        fills.log = { Self.log.info("\($0, privacy: .public)") }
+        return fills
+    }()
+    /// The removal being filled (a new one: its draft's id).
+    var filling: UUID? { fills.filling }
+
+    /// Whether marking shows over the picture: not cropping, comparing or showing the original.
+    private var canMarkRemoval: Bool { removing != nil && !cropping && !comparing && !showingOriginal }
+
+    /// Whether anything's marked to remove.
+    var hasMarked: Bool { !(removing?.isEmpty ?? true) }
+
+    /// The Remove tab opened (or the photo opened on it): marking, Object first where this Mac
+    /// can select.
+    private func beginRemoving() {
+        guard removing == nil, phase == .ready, !readOnly else { return }
+        removeMarking = canSmartSelect ? .object : .brush
+        removing = RemovalDraft()
+    }
+
+    /// Another tab: marking ends, what's marked and not removed dropped.
+    private func endRemoving() {
+        guard removing != nil else { return }
+        endStroke()
+        strokes.forget()
+        removing = nil
+    }
+
+    /// What's marked cleared (Esc, ⌘Z), to mark again. False if nothing was.
+    @discardableResult
+    func clearMarked() -> Bool {
+        guard hasMarked, !selecting else { return false }
+        endStroke()
+        strokes.forget()
+        removing = RemovalDraft()
+        return true
+    }
+
+    /// Remove (the bar's, ↵): what's marked filled (`RemovalFills`), then a removal in the edit,
+    /// one undo step; marking starts again.
+    func removeMarked() {
+        guard let draft = removing, !draft.isEmpty, !selecting, let source, let key = photo?.key else { return }
+        fills.fillNew(draft, source: source, settings: settings, done: { [weak self] filled in
+            guard let self, let area = filled.area else { return }
+            if let png = area.png { saveDrawn(area.file, png: png, of: key) }
+            queueSave { await $0.saveRemoval(filled.made, of: key) }
+            settings.removals.append(Removal(kind: draft.kind, area: area.file, patch: filled.made.patch))
+            if removing == draft { removing = RemovalDraft() }
+        }, failed: fillFailed)
+    }
+
+    /// The list's eye: shown, or kept but not rendered.
+    func toggleShown(_ removal: Removal) { settings.toggleRemovalShown(id: removal.id) }
+
+    /// The list's ✕.
+    func deleteRemoval(_ removal: Removal) { settings.deleteRemoval(id: removal.id) }
+
+    /// Fill Again: its area filled anew over the picture as it is now (the removals before it
+    /// in), one undo step.
+    func fillAgain(_ removal: Removal) { refill(removal, .again) }
+
+    /// Removals filled at noise reduction other than the edit's (docs/REMOVE-PLAN.md: the fill
+    /// keeps the noise it was made with) filled again, one at a time, once nothing's dragged.
+    private func fillStale() {
+        guard phase == .ready, !readOnly, !dragging, let stale = fills.stale(in: settings) else { return }
+        refill(stale, .noise)
+    }
+
+    /// `removal` filled again. For noise reduction, part of the step that changed it, not one of
+    /// its own, so undoing that brings back the fill made for it.
+    private func refill(_ removal: Removal, _ why: RemovalFills.Why) {
+        guard let source, let key = photo?.key else { return }
+        let noise = settings.noise
+        fills.fillAgain(removal, why, source: source, settings: settings, done: { [weak self] filled in
+            guard let self, why != .noise || settings.noise == noise else { return }
+            queueSave { await $0.saveRemoval(filled.made, of: key) }
+            var s = settings
+            s.setRemovalPatch(filled.made.patch, id: removal.id)
+            if why == .noise, !dragging {
+                replaceEdit(Snapshot(settings: s, auto: autoBaseline), saves: true)
+            } else {
+                settings = s
+            }
+        }, failed: fillFailed)
+    }
+
+    private func fillFailed(_ error: Error) {
+        Self.log.error("Removal fill failed: \(error.localizedDescription, privacy: .public)")
+        say("Couldn't remove it: \(error.localizedDescription)", error: true)
     }
 
     // MARK: Preview size and zoom

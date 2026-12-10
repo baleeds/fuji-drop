@@ -223,4 +223,39 @@ final class RemovalTests: XCTestCase {
         let r = CGRect(x: 0, y: 1600 - 512, width: 512, height: 512)
         XCTAssertEqual(mean(try EditRenderer.decode(source, settings: s), r), mean(plain, r))
     }
+
+    /// What's marked: the object's selection and the brush's pixels together, a new file; one
+    /// alone is its own file; nothing, no area and no tint.
+    func testADraftsAreaIsTheObjectAndTheBrushTogether() throws {
+        func plane(_ value: (Int, Int) -> UInt8) -> MaskPlane {
+            MaskPlane(x: 0, y: 0, width: 20, height: 10, depth: .uint8,
+                      data: Data((0..<200).map { value($0 % 20, $0 / 20) }))
+        }
+        let object = try XCTUnwrap(DrawnMasks.shared.keep(plane { x, _ in x < 8 ? 255 : 0 })).file
+        let brushed = try XCTUnwrap(DrawnMasks.shared.keep(plane { x, y in x >= 6 && y < 4 ? 200 : 0 })).file
+
+        var draft = RemovalDraft()
+        XCTAssertTrue(draft.isEmpty)
+        XCTAssertNil(draft.area())
+        XCTAssertNil(draft.overlay)
+
+        draft.brush = MaskBrush(file: brushed)
+        let alone = try XCTUnwrap(draft.area())
+        XCTAssertEqual(alone.file, brushed)
+        XCTAssertNil(alone.png)
+        XCTAssertEqual(draft.kind, .brushed)
+
+        draft.selected.file = object
+        let both = try XCTUnwrap(draft.area())
+        XCTAssertEqual(draft.kind, .object)
+        XCTAssertNotNil(both.png)
+        XCTAssertNotEqual(both.file, object)
+        XCTAssertEqual(both.plane.data[0], 255)          // the object's
+        XCTAssertEqual(both.plane.data[7], 255)          // both: the larger
+        XCTAssertEqual(both.plane.data[10], 200)         // the brush's
+        XCTAssertEqual(both.plane.data[5 * 20 + 10], 0)  // neither
+        XCTAssertEqual(DrawnMasks.shared.plane(both.file)?.data, both.plane.data)
+        XCTAssertEqual(draft.overlay, draft.overlay, "the same overlay from render to render")
+        XCTAssertEqual(draft.overlay?.removing, true)
+    }
 }

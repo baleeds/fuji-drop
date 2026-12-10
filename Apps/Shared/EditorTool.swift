@@ -3,12 +3,12 @@ import FujiDropKit
 /// The editors' tools, in the tool row's order (both apps; the Mac's ⌘1… follow it). Picking the
 /// stock is an edit's first step.
 enum EditorTool: String, CaseIterable, Identifiable {
-    case stock = "Stock", light = "Light", color = "Color", detail = "Detail", masks = "Masks", crop = "Crop"
+    case stock = "Stock", light = "Light", color = "Color", detail = "Detail", masks = "Masks", crop = "Crop", remove = "Remove"
     var id: String { rawValue }
 
     /// Changes what's in the frame, not how it looks (docs/REMOVE-PLAN.md): after the tool row's
     /// divider, the panels of sliders before it.
-    var changesFrame: Bool { self == .crop }
+    var changesFrame: Bool { self == .crop || self == .remove }
 
     /// The first tool after the divider: the row draws the divider before it.
     var startsFrameTools: Bool { self == Self.allCases.first(where: \.changesFrame) }
@@ -22,6 +22,7 @@ enum EditorTool: String, CaseIterable, Identifiable {
         case .masks: return .masks
         case .detail: return .detail
         case .crop: return .geometry
+        case .remove: return .removals
         }
     }
 
@@ -33,6 +34,14 @@ enum EditorTool: String, CaseIterable, Identifiable {
         case .masks: return "circle.dashed.inset.filled"
         case .detail: return "triangle.lefthalf.filled"
         case .crop: return "crop.rotate"
+        case .remove: return "eraser"
         }
     }
+}
+
+/// How the Remove tool marks (docs/REMOVE-PLAN.md): an object Vision selects, or exactly what's
+/// painted.
+enum RemoveMarking: String, CaseIterable, Identifiable {
+    case object = "Object", brush = "Brush"
+    var id: String { rawValue }
 }
