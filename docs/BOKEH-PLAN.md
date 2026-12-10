@@ -5,7 +5,10 @@ layer (`docs/MASKS-PLAN.md`) and the removal fill (`docs/REMOVE-PLAN.md`).
 
 ## Decided (owner, Dec 10)
 
-- **Any mask can carry Lens Blur**, not only the Background ("One blur, many masks" below).
+- **Any mask can carry Lens Blur**, not only the Background ("One blur, many masks" below),
+  **except the Subject**: the slider is hidden on a Subject layer that isn't inverted (it would
+  only blur the subject itself). Inverted, it's the Background and shows it. Person and every
+  other region keep it (a stranger in the background is a fair thing to blur).
 - **v1 ships without depth**, with the fade from the subject's base; depth comes in v2.
 - **Round discs only** to start; no blade count.
 - Not yet: whether v1.5 fills behind the subject always for strong blurs or only when the edge
@@ -135,5 +138,3 @@ the phone at step 1, against the 47–57 ms mask renders in `MASKS-PLAN.md`.
 
 1. **The fill in v1.5:** always for strong blurs, or only when the edge looks thin? From the
    prototype.
-2. **A Subject layer's own Lens Blur** blurs the subject (any mask, as decided). Worth a hint
-   ("blurs the subject itself") or left as it is?
