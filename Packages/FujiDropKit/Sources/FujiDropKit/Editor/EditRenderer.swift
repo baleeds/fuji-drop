@@ -284,7 +284,7 @@ extension EditRenderer {
         // needs the Subject (depth order) even with no masks.
         if s.usesLensBlur {
             light = LensBlur.apply(light, settings: s, layers: layers ?? MaskResolver(masks: masks, guide: guide),
-                                   masks: masks, guide: guide, noiseISO: noiseISO)
+                                   masks: masks, guide: guide)
         }
         if let analysis, abs(s.dehaze) > 0.001 {
             light = dehaze(light, amount: s.dehaze, analysis: analysis)

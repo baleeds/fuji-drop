@@ -126,7 +126,7 @@ final class LensBlurTests: XCTestCase {
         let (light, masks) = scene
         let guide = EditRenderer.maskGuide(light)
         let layers = EditRenderer.MaskResolver(masks: masks, guide: guide)
-        return (light, LensBlur.apply(light, settings: s, layers: layers, masks: masks, guide: guide, noiseISO: nil))
+        return (light, LensBlur.apply(light, settings: s, layers: layers, masks: masks, guide: guide, noise: false))
     }
 
     /// The out-of-focus stripes smoothed (less contrast), the in-focus ones and the subject as
@@ -184,6 +184,37 @@ final class LensBlurTests: XCTestCase {
         let edge = (before: mean(before, x: 72..<96), after: mean(after, x: 72..<96))
         print("LENS BLUR soft subject by the edge: \(edge)")
         XCTAssertEqual(edge.after, edge.before, accuracy: 0.015, "no background on the subject")
+    }
+
+    // MARK: The noise put back
+
+    /// `grainDetail` is the grain's, read as the photo's noise is read.
+    func testTheGrainsDetailIsAsMeasured() {
+        let e = CGRect(x: 0, y: 0, width: 512, height: 512)
+        let g = FilmGrain.noise(texel: 1, extent: e, colour: LensBlur.noiseColour)
+        let fine = g.clampedToExtent().applyingGaussianBlur(sigma: 1).cropped(to: e)
+        let a = EditRenderer.rgbaFloats(g, bounds: e, colorSpace: nil), b = EditRenderer.rgbaFloats(fine, bounds: e, colorSpace: nil)
+        func luma(_ p: [Float], _ i: Int) -> Double { Double(0.2126 * p[i] + 0.7152 * p[i + 1] + 0.0722 * p[i + 2]) }
+        let d = stride(from: 0, to: a.count, by: 4).map { luma(a, $0) - luma(b, $0) }
+        let variance = d.map { $0 * $0 }.reduce(0, +) / Double(d.count)
+        XCTAssertEqual(variance / LensBlur.grainDetail, 1, accuracy: 0.1)
+    }
+
+    /// The photo's noise is read where it's out of focus: grain of a known strength on grey reads
+    /// as that, and nothing where nothing is out of focus.
+    func testThePhotosNoiseIsMeasured() throws {
+        let e = CGRect(x: 0, y: 0, width: 512, height: 512)
+        let k = 0.5, grey = 0.25
+        let noisy = EditRenderer.channelMatrix(FilmGrain.noise(texel: 1, extent: e, colour: LensBlur.noiseColour),
+                                               scale: SIMD3(repeating: k), bias: SIMD3(repeating: grey - 0.5 * k))
+        func read(_ focus: Double) throws -> Double {
+            let f = CIImage(color: CIColor(red: focus, green: focus, blue: focus)).cropped(to: e)
+            let m = try XCTUnwrap(LensBlur.measuredNoise(noisy, focus: f))
+            let px = EditRenderer.rgbaFloats(m, bounds: CGRect(x: m.extent.minX, y: m.extent.minY, width: 1, height: 1), colorSpace: nil)
+            return px[1] > 1e-4 ? Double(px[0] / px[1]) / LensBlur.noiseScale : 0
+        }
+        XCTAssertEqual(try read(1) / (k * k * LensBlur.grainDetail / grey), 1, accuracy: 0.15)
+        XCTAssertEqual(try read(0), 0)
     }
 
     /// Show Blur Map: what's out of focus tinted blue, what's in focus (the sharp subject, the

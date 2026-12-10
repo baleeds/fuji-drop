@@ -136,7 +136,8 @@ focus (σ ≈ 0) nothing changes, whatever the mask.
 4. **Composite by the radius**, sharp where `r` is 0. Part-transparent hair keeps the
    background seen through it; it's already defocused, so unmixing it (the first plan's step) is
    to check on the prototype, not assumed.
-5. **Noise put back**, matched to the photo's at its ISO, on the smoothed area only.
+5. **Noise put back**, matched to the photo's, on the smoothed area only. Measured from the photo
+   itself where it's out of focus (`LensBlur.measuredNoise`), not modelled from ISO and exposure.
 
 ### Depth (v2)
 
@@ -211,3 +212,10 @@ a night street with lights, a head before bar lights. Lens Blur 1.
 
 1. **Run the sheets on the owner's RAFs** with the app's Subject matte, for the defocus map and
    the noise, which the JPEGs can't settle.
+   - **Noise, Dec 10:** the owner saw heavy grain on DSCF2821 (ISO 800, +3.9 EV) with the
+     Background's Lens Blur up. The first model (variance ∝ ISO × exposure, guessed constant)
+     put back, at Lens Blur 1 and against the photo's own noise out of focus (detail at 2 px):
+     2821 6–10 ×; 0934 about 3 ×; 4840 about 2.5 ×; 3478 1.3–3 ×. The owner's luminance NR on
+     2821 explained about a fifth of it. Now measured from the photo per render (its finest luma
+     detail per unit of light, out of focus): 2821 0.9–1.1 ×; 3478 and 4840 1.3–1.5 × in the deep
+     shadows, 0.6–0.9 × in the brights (`LensBlur.noiseMatch`). Not yet seen on the phone.
