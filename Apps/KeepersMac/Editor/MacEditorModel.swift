@@ -78,7 +78,7 @@ final class MacEditorModel: ObservableObject {
             // The scopes' area is a place in the finished picture: re-framed, it's somewhere else.
             if scopeRegion != nil, settings.differs(in: .geometry, from: oldValue) { scopeRegion = nil }
             if settings.maskVersions != loadedMaskVersions { reloadMasksForVersions() }
-            if !settings.drawnFilesMissing.isEmpty { loadDrawn() }
+            loadDrawn()
             pickedChanged()
             pictureChanged()
             // Mid-drag only marked: the save is scheduled when it ends (`setDragging`).

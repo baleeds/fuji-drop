@@ -777,18 +777,22 @@ public actor KeepersLibrary {
     /// named by content: kept here, and sent to the store ahead of the variant that refers to it
     /// (the outbox goes in order; the keeper's writes wait while a file of it isn't there).
     public func saveDrawn(_ file: MaskFile, png: Data, of key: String) {
-        guard let item = entries[key]?.item, !item.isReadOnly,
-              !FileManager.default.fileExists(atPath: measurementFolder(key).appendingPathComponent(file.fileName).path) else { return }
-        putMeasurementFile(file.fileName, data: png, of: key)
+        saveNamedByContent(file.fileName, data: png, of: key)
     }
 
     /// Saves a removal's fill (docs/REMOVE-PLAN.md) as files of the keeper, as `saveDrawn` does:
     /// its EXR and its hole, ahead of the variant that refers to them.
     public func saveRemoval(_ made: RemovalFill.Made, of key: String) {
         if let png = made.holePNG { saveDrawn(made.patch.hole, png: png, of: key) }
+        saveNamedByContent(made.patch.fileName, data: made.exr, of: key)
+    }
+
+    /// A measurement file named by its content, put (`putMeasurementFile`) unless the keeper is
+    /// read-only or already has it.
+    private func saveNamedByContent(_ name: String, data: Data, of key: String) {
         guard let item = entries[key]?.item, !item.isReadOnly,
-              !FileManager.default.fileExists(atPath: measurementFolder(key).appendingPathComponent(made.patch.fileName).path) else { return }
-        putMeasurementFile(made.patch.fileName, data: made.exr, of: key)
+              !FileManager.default.fileExists(atPath: measurementFolder(key).appendingPathComponent(name).path) else { return }
+        putMeasurementFile(name, data: data, of: key)
     }
 
     /// A measurement file of the keeper kept here and queued to the store.
@@ -832,8 +836,7 @@ public actor KeepersLibrary {
     /// Whether the pixels of every brush and smart selection that changes `variant`'s picture are
     /// here (`loadDrawn`): what its previews and exports wait for.
     public nonisolated func hasDrawn(_ variant: Variant) -> Bool {
-        let s = variant.settings
-        return DrawnMasks.shared.has(s.activeDrawnFiles) && s.renderedRemovals.compactMap(\.patch?.hash).allSatisfy(RemovalPatches.shared.has)
+        variant.settings.activeFilesHere
     }
 
     /// An export's brushes' or smart selections' pixels aren't to be had (not on this device, nor

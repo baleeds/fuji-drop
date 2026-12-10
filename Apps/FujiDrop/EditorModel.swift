@@ -51,7 +51,7 @@ final class EditorModel: ObservableObject {
             // The tool bar's dots are hidden mid-drag: worked out when it ends.
             if !dragging { updateAdjustedTools() }
             if settings.maskVersions != loadedMaskVersions { reloadMasksForVersions() }
-            if !settings.drawnFilesMissing.isEmpty { loadDrawn() }
+            loadDrawn()
             pictureChanged()
             scheduleAutosave()
         }

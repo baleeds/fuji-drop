@@ -138,7 +138,7 @@ final class RemovalTests: XCTestCase {
     func testThePatchsGainIsOneAsFilled() throws {
         let source = try Self.source()
         let (s, _) = try filled(source)
-        let g = try XCTUnwrap(RemovalPatches.shared.gains(source, settings: s)[s.removals[0].id])
+        let g = try XCTUnwrap(RemovalPatches.shared.gains(source, settings: s)[XCTUnwrap(s.removals[0].patch).hash])
         for c in 0..<3 { XCTAssertEqual(g[c], 1, accuracy: 0.02, "channel \(c)") }
     }
 

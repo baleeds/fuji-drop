@@ -68,7 +68,7 @@ public enum RemovalFill {
         // The crop, top-left origin in the full-resolution decode.
         let longer = max(box.width, box.height) * k
         let side = min(max(Int((longer * cropScale).rounded()), size), W, H)
-        let cx = (box.midX) * k, cy = (box.midY) * k
+        let cx = box.midX * k, cy = box.midY * k
         let left = min(max(Int((cx - Double(side) / 2).rounded()), 0), W - side)
         let top = min(max(Int((cy - Double(side) / 2).rounded()), 0), H - side)
         let model512 = CGRect(x: 0, y: 0, width: size, height: size)
@@ -89,24 +89,21 @@ public enum RemovalFill {
         // The hole over the crop, widened; and feathered: the patch's edge. At most `holeSide`
         // across (its feather is 2 px of the model's size, so it's soft at any size); full
         // resolution took 870 MB more on the stump's 2926 px crop.
-        let holeSide = min(side, Self.holeSide)
-        let q = Double(holeSide) / Double(side)
-        let holeSquare = CGRect(x: 0, y: 0, width: holeSide, height: holeSide)
-        let atHole = Double(holeSide) / Double(size)
-        let hole = area.image.transformed(by: CGAffineTransform(translationX: -Double(left) / k, y: -Double(H - top - side) / k))
-            .transformed(by: CGAffineTransform(scaleX: k * q, y: k * q))
+        let holeSize = min(side, holeSide)
+        let holeSquare = CGRect(x: 0, y: 0, width: holeSize, height: holeSize)
+        let atHole = Double(holeSize) / Double(size)
+        let toHole = k * Double(holeSize) / Double(side)
+        let hole = EditRenderer.morphed(area.image
+            .transformed(by: CGAffineTransform(translationX: -Double(left) / k, y: -Double(H - top - side) / k)
+                .concatenating(CGAffineTransform(scaleX: toHole, y: toHole)))
             .cropped(to: holeSquare)
             .applyingFilter("CIColorThreshold", parameters: ["inputThreshold": 0.5])
-            .applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: max(1, (widen * atHole).rounded())])
-            .cropped(to: holeSquare)
+            .cropped(to: holeSquare), by: max(1, (widen * atHole).rounded()))
         let feathered = hole.clampedToExtent().applyingGaussianBlur(sigma: feather * atHole)
             .applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: hole])
             .cropped(to: holeSquare)
         guard let alpha = MaskPlane.eightBit(feathered), let (holeFile, holePNG) = MaskFile.make(alpha) else { throw FillError.cannotRender }
-        let down = Double(size) / Double(holeSide)
-        let smallAlpha = alpha.image.clampedToExtent()
-            .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: down, kCIInputAspectRatioKey: 1])
-            .cropped(to: model512)
+        let smallAlpha = EditRenderer.scaled(alpha.image, longEdge: size)
         let smallHole = try pixels(smallAlpha)
 
         // What the model sees.
@@ -120,11 +117,10 @@ public enum RemovalFill {
         for i in 0..<n {
             let kept = smallHole[i * 4] <= 20 / 255
             mp[i] = kept ? 1 : 0
-            if kept { outside.append(small[i * 4]); outside.append(small[i * 4 + 1]); outside.append(small[i * 4 + 2]) }
+            if kept { outside += small[i * 4 ..< i * 4 + 3] }
         }
         guard !outside.isEmpty else { throw FillError.emptyArea }
-        outside.sort()
-        let scale = 1 / max(Double(outside[min(Int(Double(outside.count) * 0.995), outside.count - 1)]), 1e-6)
+        let scale = 1 / max(Double(percentile(outside, 0.995)), 1e-6)
         for i in 0..<n {
             for c in 0..<3 { ip[c * n + i] = encode(Double(small[i * 4 + c]) * scale) }
         }
@@ -145,11 +141,11 @@ public enum RemovalFill {
         // The ring's light, as renders measure it (`RemovalPatches.apply`).
         let ring = try pixels(RemovalPatches.ringLight(before, ring: RemovalPatches.ring(smallAlpha), over: model512), size: 1)
         let hash = SHA256.hash(data: exr).map { String(format: "%02x", $0) }.joined()
-        let made = RemovalPatch(hash: hash, hole: holeFile, x: left, y: top, side: side, width: W,
+        let patch = RemovalPatch(hash: hash, hole: holeFile, x: left, y: top, side: side, width: W,
                                 ring: ring.prefix(3).map(Double.init), noise: settings.noise)
         RemovalPatches.shared.add(hash, exr: exr)
         DrawnMasks.shared.add(holeFile, png: holePNG, plane: alpha)
-        return Made(patch: made, exr: exr, holePNG: holePNG)
+        return Made(patch: patch, exr: exr, holePNG: holePNG)
     }
 
     /// The box of `plane`'s pixels over 127 (pixels, top-left origin), or nil if there are none.

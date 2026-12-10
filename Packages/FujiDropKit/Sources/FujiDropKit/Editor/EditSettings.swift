@@ -373,17 +373,21 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// adjustments): what renders need besides the photo's masks (`DrawnMasks`).
     /// With the removals' areas and holes (`Removal`).
     public var drawnFiles: [MaskFile] {
-        layers.flatMap(\.drawnFiles) + removals.flatMap { [$0.area] + ($0.patch.map { [$0.hole] } ?? []) }
+        layers.flatMap(\.drawnFiles) + removals.flatMap { [$0.area, $0.patch?.hole].compactMap { $0 } }
     }
     /// Those of the masks that change the picture, and the holes of the removals that do: what a
     /// render, a preview or an export can't do without (one kept only for Show Mask doesn't hold
     /// them up).
-    public var activeDrawnFiles: [MaskFile] { activeLayers.flatMap(\.drawnFiles) + renderedRemovals.compactMap(\.patch?.hole) }
+    public var activeDrawnFiles: [MaskFile] { activeLayers.flatMap(\.drawnFiles) + renderedPatches.map(\.hole) }
     /// The hashes of the files of `drawnFiles` and of the removals' fills that aren't here
     /// (`DrawnMasks`, `RemovalPatches`): what the library's `loadDrawn` puts in.
     public var drawnFilesMissing: [String] {
         drawnFiles.filter { !DrawnMasks.shared.has($0) }.map(\.hash)
             + removals.compactMap(\.patch?.hash).filter { !RemovalPatches.shared.has($0) }
+    }
+    /// Whether the files a render needs are here: `activeDrawnFiles` and the rendered fills.
+    public var activeFilesHere: Bool {
+        DrawnMasks.shared.has(activeDrawnFiles) && renderedPatches.allSatisfy { RemovalPatches.shared.has($0.hash) }
     }
     public var usesScene: Bool { activeSelections.contains { $0.kind.sceneGroup != nil } }
     public var usesSubject: Bool { activeSelections.contains { $0.kind == .subject } }
@@ -520,6 +524,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var removals: [Removal] = []
     /// The removals that change the picture.
     public var renderedRemovals: [Removal] { removals.filter(\.renders) }
+    /// Their fills, in order.
+    public var renderedPatches: [RemovalPatch] { removals.filter(\.shown).compactMap(\.patch) }
 
     public init() {}
 
@@ -617,7 +623,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         baseExposure + exposure == other.baseExposure + other.exposure
             && temperature == other.temperature && tint == other.tint
             && noise == other.noise
-            && renderedRemovals.map(\.patch) == other.renderedRemovals.map(\.patch)
+            && renderedPatches == other.renderedPatches
     }
 
     // MARK: Coding

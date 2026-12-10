@@ -37,7 +37,7 @@ public struct MeasurementKey: Codable, Equatable, Sendable {
         temperature = settings.temperature
         tint = settings.tint
         noise = settings.noise
-        let removed = settings.renderedRemovals.compactMap(\.patch?.hash)
+        let removed = settings.renderedPatches.map(\.hash)
         removals = removed.isEmpty ? nil : removed
     }
 

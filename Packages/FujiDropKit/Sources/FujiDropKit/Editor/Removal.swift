@@ -33,8 +33,7 @@ public struct Removal: Codable, Equatable, Sendable, Identifiable {
     /// Its fill was made at noise reduction other than `noise`: it keeps the noise it was filled
     /// with (step 1: plain on a wall at ISO 2500), so it's filled again.
     public func needsFillAgain(noise: EditSettings.Noise?) -> Bool {
-        guard let patch else { return false }
-        return patch.noise != noise
+        patch.map { $0.noise != noise } ?? false
     }
 }
 
@@ -134,10 +133,8 @@ public final class RemovalPatches: @unchecked Sendable {
     /// patches put in, each matched to the light round it (`gains`). One whose files aren't here
     /// is left out.
     static func apply(_ decoded: CIImage, source: EditRenderer.Source, settings: EditSettings) -> CIImage {
-        let gains = shared.gains(source, settings: settings)
-        return settings.renderedRemovals.reduce(decoded) { out, removal in
-            gains[removal.id].map { place(removal.patch!, over: out, gain: $0) } ?? out
-        }
+        let gains = shared.gains(source, settings: settings, plain: decoded)
+        return settings.renderedPatches.reduce(decoded) { out, p in gains[p.hash].map { place(p, over: out, gain: $0) } ?? out }
     }
 
     /// `p`'s fill laid over `decoded`, scaled per channel by `gain`; `decoded` if its files aren't here.
@@ -161,35 +158,43 @@ public final class RemovalPatches: @unchecked Sendable {
         return hole.transformed(by: CGAffineTransform(scaleX: k, y: k).concatenating(CGAffineTransform(translationX: rect.minX, y: rect.minY)))
     }
 
-    /// Each rendered removal's gain per channel for a decode with `settings`: the ring's light
-    /// now over then. Measured once per decode's settings (exposure, white balance, noise, the
-    /// removals) on a decode at the analysis size, the removals before it put in, and kept: as
-    /// plain numbers, not a reduction in every render's graph (Core Image gave back black for a
-    /// 2926 px crop's ring averaged inside a full-resolution JPEG's render).
-    func gains(_ source: EditRenderer.Source, settings: EditSettings) -> [UUID: [Double]] {
+    /// Each rendered patch's gain per channel (by its hash) for a decode with `settings`: the
+    /// ring's light now over then. Measured once per decode's settings (exposure, white balance,
+    /// noise, the removals) on a decode at the analysis size, the patches before it put in, and
+    /// kept: as plain numbers, not a reduction in every render's graph (Core Image gave back black
+    /// for a 2926 px crop's ring averaged inside a full-resolution JPEG's render). `plain`, the
+    /// decode without them, is measured on when it's at that size.
+    func gains(_ source: EditRenderer.Source, settings: EditSettings, plain: CIImage? = nil) -> [String: [Double]] {
         let key = MeasurementKey(decodedWith: settings)
         if let kept = lock.withLock({ gainsKept.first { $0.key == key && $0.url == source.url }?.gains }) { return kept }
-        var gains: [UUID: [Double]] = [:]
-        var plain = settings
-        plain.removals = []
-        guard var small = try? EditRenderer.decodeLinear(source, settings: plain, scale: source.scale(forLongEdge: EditAnalysis.decodeLongEdge))
-        else { return gains }
+        let rendered = settings.renderedPatches
+        let here = rendered.map { image($0.hash) != nil && DrawnMasks.shared.has($0.hole) }
+        var gains: [String: [Double]] = [:]
+        guard here.contains(true) else { return gains }
+        let scale = source.scale(forLongEdge: EditAnalysis.decodeLongEdge)
+        var small: CIImage
+        if let plain, abs(max(plain.extent.width, plain.extent.height) - max(source.size.width, source.size.height) * scale) < 1 {
+            small = plain
+        } else {
+            var s = settings
+            s.removals = []
+            guard let decoded = try? EditRenderer.decodeLinear(source, settings: s, scale: scale) else { return gains }
+            small = decoded
+        }
         // Held: each ring below reads it.
         small = AutoAdjust.Scene.held(small)
-        let rendered = settings.renderedRemovals
-        var allHere = true
-        for (n, removal) in rendered.enumerated() {
-            guard let p = removal.patch, image(p.hash) != nil, let mask = Self.holeMask(p, in: small.extent) else { allHere = false; continue }
+        for (n, p) in rendered.enumerated() where here[n] {
+            guard let mask = Self.holeMask(p, in: small.extent) else { continue }
             let average = Self.ringLight(small, ring: Self.ring(mask), over: p.rect(in: small.extent))
             let px = EditRenderer.rgbaFloats(average, bounds: average.extent, colorSpace: EditRenderer.linearSRGB)
             let g = (0..<3).map { c in Double(px[c]) / max(p.ring[c], 1e-6) }
             guard g.allSatisfy({ $0.isFinite && $0 > 0 }) else { continue }
-            gains[removal.id] = g
+            gains[p.hash] = g
             // The ones after it are measured with it in, as they were filled.
             if n < rendered.count - 1 { small = AutoAdjust.Scene.held(Self.place(p, over: small, gain: g)) }
         }
         // Not kept while a file is missing: measured again once it's here.
-        guard allHere else { return gains }
+        guard !here.contains(false) else { return gains }
         lock.withLock {
             gainsKept.removeAll { $0.key == key && $0.url == source.url }
             gainsKept.append((source.url, key, gains))
@@ -199,5 +204,5 @@ public final class RemovalPatches: @unchecked Sendable {
     }
 
     /// Gains measured (`gains`), the latest last.
-    private var gainsKept: [(url: URL, key: MeasurementKey, gains: [UUID: [Double]])] = []
+    private var gainsKept: [(url: URL, key: MeasurementKey, gains: [String: [Double]])] = []
 }

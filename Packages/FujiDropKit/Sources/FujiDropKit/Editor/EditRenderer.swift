@@ -158,7 +158,7 @@ extension EditRenderer {
     /// editor's preview, `EditAnalysis`) goes through here, so it measures what the render uses.
     public static func decode(_ source: Source, settings: EditSettings, scale: Double = 1) throws -> CIImage {
         let decoded = try decodeLinear(source, settings: settings, scale: scale)
-        return settings.renderedRemovals.isEmpty ? decoded : RemovalPatches.apply(decoded, source: source, settings: settings)
+        return settings.renderedPatches.isEmpty ? decoded : RemovalPatches.apply(decoded, source: source, settings: settings)
     }
 
     /// `CIRAWFilter` for `source` with the edit's exposure, white balance and noise reduction,
