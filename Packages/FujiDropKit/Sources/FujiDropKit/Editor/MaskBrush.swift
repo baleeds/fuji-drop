@@ -18,6 +18,16 @@ public struct MaskBrush: Codable, Hashable, Sendable {
     /// Feather, at first.
     public static let sizes: ClosedRange<Double> = 0.003...0.25
     public static let sizeDefault = 0.04, featherDefault = 0.6
+    /// Where a dab of `radius` with `feather` (0…1) is full and where it's gone: the fade is
+    /// `feather` × 2 radii wide, centred on the radius (half strength there, whatever the
+    /// feather), so Size keeps the edge where the ring is and Feather widens it both ways. At
+    /// full Feather it fades from the centre to twice the radius: wide enough that a stroke's
+    /// edge still looks soft once its middle is full.
+    public static func fade(radius: Double, feather: Double) -> (inner: Double, outer: Double) {
+        let f = min(max(feather, 0), 1)
+        return (radius * (1 - f), radius * (1 + f))
+    }
+
     /// A Size as the editors show it: "4.0%".
     public static func sizeText(_ size: Double) -> String { String(format: "%.1f%%", size * 100) }
 
@@ -167,7 +177,7 @@ public final class BrushCanvas {
     private var out: [UInt8]
     /// This stroke's cover.
     private var stroke: [UInt8]
-    private var radius = 0.0, hardness = 0.0, erase = false
+    private var radius = 0.0, feather = 0.0, erase = false
     /// The last dab's centre (pixels), nil before the stroke's first.
     private var last: CGPoint?
 
@@ -195,12 +205,12 @@ public final class BrushCanvas {
     }
 
     /// Starts a stroke: `size` the brush's radius as a share of the long edge; `feather` 0…1 how
-    /// much of it fades out; `erase` takes away.
+    /// wide its edge fades, centred on the radius (`MaskBrush.fade`); `erase` takes away.
     public func begin(size: Double, feather: Double, erase: Bool) {
         base = out
         stroke = [UInt8](repeating: 0, count: width * height)
         radius = max(size * Double(max(width, height)), 0.5)
-        hardness = 1 - min(max(feather, 0), 1)
+        self.feather = min(max(feather, 0), 1)
         self.erase = erase
         last = nil
     }
@@ -241,9 +251,10 @@ public final class BrushCanvas {
         return (MaskBrush(file: file), png)
     }
 
-    /// One dab at `c` (pixels): full inside the hard part, easing out (smoothstep) to the radius.
+    /// One dab at `c` (pixels): full inside the hard part, easing out (smoothstep) through the
+    /// radius, where it's half, to the fade's outer edge (`MaskBrush.fade`).
     private func dab(_ c: CGPoint) {
-        let r = radius, inner = r * hardness
+        let (inner, r) = MaskBrush.fade(radius: radius, feather: feather)
         let x0 = max(Int((c.x - r).rounded(.down)), 0), x1 = min(Int((c.x + r).rounded(.up)), width - 1)
         let y0 = max(Int((c.y - r).rounded(.down)), 0), y1 = min(Int((c.y + r).rounded(.up)), height - 1)
         guard x0 <= x1, y0 <= y1 else { return }

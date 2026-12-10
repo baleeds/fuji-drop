@@ -879,8 +879,10 @@ over 8 levels (6 masks); hair strands and branches stay, a little softer
   isn't: a new one comes with every move). Without its pixels a brush is no mask
   as a mask's own selection and empty as a later one. A brush needs nothing measured.
 - **Mac:** Brush under the + menus' Draw. The picked brush selection shows a circle the brush's
-  size (its feather dashed inside) over the picture; a drag paints, ⌥ does the opposite. In place
-  of Edge: Paint or Erase, Size (0.3–25 % of the long edge, default 4 %), Feather (default 0.6),
+  size (where it's half strength; dashed, where its feather starts and ends) over the picture; a
+  drag paints, ⌥ does the opposite. In place of Edge: Paint or Erase, Size (0.3–25 % of the long
+  edge, default 4 %), Feather (default 0.6: the edge fades over Feather × 2 radii, centred on the
+  radius, so at full Feather from the centre to twice the radius, `MaskBrush.fade`),
   both remembered on the Mac. Adding a brush turns Show Mask on. While a stroke is painted the
   edit holds a stand-in file (`DrawnMasks.isLive`); the Mac's autosave waits while anything is
   dragged (a slider, a handle, a stroke). One undo step per stroke; the next stroke on the same
