@@ -43,6 +43,7 @@ private struct RootContent: View {
     /// Not observed here: the Library screens observe it themselves.
     let library: LibraryModel
     @ObservedObject var camera: CameraSession
+    @Environment(\.scenePhase) private var scenePhase
     @State private var mode = BrowseMode.library
     @State private var libraryPath = NavigationPath()
     @State private var cameraPath = NavigationPath()
@@ -80,7 +81,7 @@ private struct RootContent: View {
                             LibraryMomentsFeed(library: library, dayID: ref.id)
                         }
                         .navigationDestination(for: LibraryMomentRef.self) { ref in
-                            LibraryViewer(library: library, ids: ref.ids)
+                            LibraryViewer(library: library, ids: ref.ids, start: ref.start)
                         }
                 }
             }
@@ -124,7 +125,19 @@ private struct RootContent: View {
         .task {
             camera.startIfAllowed()
             await library.start()
+            // Back where the Library was at the last launch (iOS closes apps in the background
+            // freely), once it has days to show, unless the owner has gone in already.
+            for await days in library.$days.values where !days.isEmpty {
+                if libraryPath.isEmpty, let place = library.savedPlace() {
+                    libraryPath.append(LibraryDayRef(id: place.day))
+                    if let keeper = place.keeper {
+                        libraryPath.append(LibraryMomentRef(ids: library.liveMoment([keeper]), start: keeper))
+                    }
+                }
+                break
+            }
         }
+        .onChange(of: scenePhase) { if scenePhase == .background { library.savePlace(depth: libraryPath.count) } }
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {

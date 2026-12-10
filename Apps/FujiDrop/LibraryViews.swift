@@ -6,7 +6,11 @@ import UIKit
 
 /// Navigation values for the Library side.
 struct LibraryDayRef: Hashable { let id: String }
-struct LibraryMomentRef: Hashable { let ids: [String] }
+/// `start`: the keeper to open on, when not the moment's first (put back at launch).
+struct LibraryMomentRef: Hashable {
+    let ids: [String]
+    var start: String?
+}
 
 // MARK: - Days
 
@@ -226,59 +230,69 @@ struct LibraryMomentsFeed: View {
 
     var body: some View {
         if let day = library.day(dayID) {
-            ScrollView {
-                // Edit and export depend on the store: say when it can't be used.
-                LibraryStoreBanner(showsWaiting: false)
-                LazyVStack(spacing: 3) {
-                    ForEach(day.moments, id: \.first) { ids in
-                        let keys = library.selectable(ids)
-                        if selecting, !keys.isEmpty {
-                            let count = keys.filter(selected.contains).count
-                            Button { selected.toggleAll(keys) } label: { tile(ids) }
-                                .buttonStyle(.plain)
-                                .overlay(alignment: .topLeading) {
-                                    SelectCheck(selected: count > 0, count: count).padding(10)
-                                }
-                                .accessibilityAddTraits(count > 0 ? .isSelected : [])
-                        } else if selecting {
-                            // Nothing here can be exported (still in Photos): dimmed, and it
-                            // doesn't open the viewer mid-selection.
-                            tile(ids).opacity(0.4).accessibilityHint("Can't be exported: it's in Photos")
-                        } else {
-                            NavigationLink(value: LibraryMomentRef(ids: ids)) { tile(ids) }
-                                .buttonStyle(.plain)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    // Edit and export depend on the store: say when it can't be used.
+                    LibraryStoreBanner(showsWaiting: false)
+                    LazyVStack(spacing: 3) {
+                        ForEach(day.moments, id: \.first) { ids in
+                            let keys = library.selectable(ids)
+                            if selecting, !keys.isEmpty {
+                                let count = keys.filter(selected.contains).count
+                                Button { selected.toggleAll(keys) } label: { tile(ids) }
+                                    .buttonStyle(.plain)
+                                    .overlay(alignment: .topLeading) {
+                                        SelectCheck(selected: count > 0, count: count).padding(10)
+                                    }
+                                    .accessibilityAddTraits(count > 0 ? .isSelected : [])
+                            } else if selecting {
+                                // Nothing here can be exported (still in Photos): dimmed, and it
+                                // doesn't open the viewer mid-selection.
+                                tile(ids).opacity(0.4).accessibilityHint("Can't be exported: it's in Photos")
+                            } else {
+                                NavigationLink(value: LibraryMomentRef(ids: ids)) { tile(ids) }
+                                    .buttonStyle(.plain)
+                            }
                         }
                     }
                 }
-            }
-            .navigationTitle(selecting ? selectionTitle : day.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                if !library.selectable(day.moments.flatMap { $0 }).isEmpty {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button(selecting ? "Cancel" : "Select") {
-                            selecting.toggle()
-                            selected = []
+                .navigationTitle(selecting ? selectionTitle : day.title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    if !library.selectable(day.moments.flatMap { $0 }).isEmpty {
+                        ToolbarItem(placement: .primaryAction) {
+                            Button(selecting ? "Cancel" : "Select") {
+                                selecting.toggle()
+                                selected = []
+                            }
+                        }
+                    }
+                    if selecting {
+                        // In place of Back while selecting, like Photos.
+                        ToolbarItem(placement: .topBarLeading) {
+                            let all = library.selectable(day.moments.flatMap { $0 })
+                            Button(selected.containsAll(all) ? "Deselect All" : "Select All") { selected.toggleAll(all) }
                         }
                     }
                 }
-                if selecting {
-                    // In place of Back while selecting, like Photos.
-                    ToolbarItem(placement: .topBarLeading) {
-                        let all = library.selectable(day.moments.flatMap { $0 })
-                        Button(selected.containsAll(all) ? "Deselect All" : "Select All") { selected.toggleAll(all) }
+                .navigationBarBackButtonHidden(selecting)
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if selecting {
+                        SelectionBar(count: selected.count) {
+                            exporting = ExportRequest(keys: orderedSelection(day), variant: nil)
+                        }
+                    }
+                }
+                .exportSheet(item: $exporting) { selecting = false; selected = [] }
+                .onAppear {
+                    library.openDay = dayID
+                    // Back from the viewer: the photo last shown, which swiping may have taken far
+                    // from the one opened.
+                    if let last = library.lastViewed, let moment = day.moments.first(where: { $0.contains(last) }) {
+                        proxy.scrollTo(moment.first, anchor: .center)
                     }
                 }
             }
-            .navigationBarBackButtonHidden(selecting)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if selecting {
-                    SelectionBar(count: selected.count) {
-                        exporting = ExportRequest(keys: orderedSelection(day), variant: nil)
-                    }
-                }
-            }
-            .exportSheet(item: $exporting) { selecting = false; selected = [] }
         } else {
             ContentUnavailableView("Nothing kept from this day", systemImage: "photo.on.rectangle")
         }
@@ -340,8 +354,6 @@ struct LibraryViewer: View {
     /// Select mode: keepers picked in the strip, to export together.
     @State private var selecting = false
     @State private var selected: Set<String> = []
-    /// The variant shown per keeper, when it isn't the main one.
-    @State private var shownVariants: [String: UUID] = [:]
     @State private var renaming: VariantAction?
     @State private var newName = ""
     @State private var confirmDeleteVariant: VariantAction?
@@ -351,6 +363,13 @@ struct LibraryViewer: View {
     @State private var cantEdit: String?
     @State private var relinkError: String?
     @Environment(\.dismiss) private var dismiss
+
+    /// `start`: the keeper to open on, rather than the first of `ids`.
+    init(library: LibraryModel, ids: [String], start: String? = nil) {
+        _library = ObservedObject(wrappedValue: library)
+        self.ids = ids
+        _current = State(initialValue: start)
+    }
 
     var body: some View {
         // The whole day, for swiping and for the strip (moment by moment).
@@ -425,7 +444,7 @@ struct LibraryViewer: View {
             Text("The original and all its variants leave the Keepers Library on every device. Photos you exported stay where they are.")
         }
         .modifier(VariantDialogs(renaming: $renaming, newName: $newName, confirmDelete: $confirmDeleteVariant,
-                                 shownVariants: $shownVariants, change: variantChange))
+                                 shownVariants: $library.shownVariants, change: variantChange))
         .modifier(FindOriginal(library: library, findingOriginal: $findingOriginal, cantEdit: $cantEdit))
         .exportSheet(item: $exporting) { selecting = false; selected = [] }
         .alert(library.failure?.title ?? "", isPresented: failureShown, presenting: library.failure) { _ in
@@ -438,6 +457,8 @@ struct LibraryViewer: View {
         .photoEditor(item: $editing) { library.model.camera.record($0) }
         // A failure reported after this viewer has gone shouldn't surface in the next one.
         .onDisappear { library.failure = nil }
+        // Where Back to the day scrolls to, and the place saved for the next launch.
+        .onChange(of: shown, initial: true) { library.lastViewed = shown }
         // The day's last photo went: nothing left to show.
         .onChange(of: day.isEmpty) { if day.isEmpty { dismiss() } }
     }
@@ -518,7 +539,7 @@ struct LibraryViewer: View {
                      if selecting { selected.toggleAll(library.selectable([id])) }
                      current = id
                  },
-                 selectVariant: { shownVariants[shown] = $0 },
+                 selectVariant: { library.shownVariants[shown] = $0 },
                  rename: { v in
                      newName = v.name
                      renaming = VariantAction(key: shown, id: v.id, name: v.name)
@@ -529,7 +550,7 @@ struct LibraryViewer: View {
 
     /// The variant chosen in the strip if it's still there, else the main one.
     private func shownVariant(of keeper: LibraryModel.Keeper) -> LibraryModel.VariantInfo? {
-        keeper.variants.first { $0.id == shownVariants[keeper.id] } ?? keeper.variants.first(where: \.isMain)
+        keeper.variants.first { $0.id == library.shownVariants[keeper.id] } ?? keeper.variants.first(where: \.isMain)
     }
 
     /// Runs a change to the library's variants, then refreshes.

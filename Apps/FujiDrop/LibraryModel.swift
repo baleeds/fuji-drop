@@ -254,6 +254,44 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
 
     func day(_ id: String) -> Day? { days.first { $0.id == id } }
 
+    // MARK: Where it was
+
+    /// The variant shown of each keeper, when it isn't the main one: picked in the viewer's
+    /// strip, and shown again when the keeper is opened again.
+    @Published var shownVariants: [String: UUID] = [:]
+    /// The day last opened, and the keeper last shown in the viewer: Back to the day scrolls
+    /// to that keeper, and both are saved as the Library's place for the next launch.
+    var openDay: String?
+    var lastViewed: String?
+
+    /// Where the Library was: a day, and the keeper open in the viewer over it.
+    struct Place: Codable {
+        var day: String
+        var keeper: String?
+        var variant: UUID?
+    }
+    private static let placeKey = "library.place"
+
+    /// Saved going to the background. `depth`: how many screens into the Library the owner
+    /// is (1 a day, 2 the viewer over it); 0 saves no place.
+    func savePlace(depth: Int) {
+        let keeper = depth >= 2 ? lastViewed : nil
+        let place = depth >= 1 ? openDay.map { Place(day: $0, keeper: keeper, variant: keeper.flatMap { shownVariants[$0] }) } : nil
+        UserDefaults.standard.set(place.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.placeKey)
+    }
+
+    /// The place saved at the last launch, as far as the Library still has it: a keeper that's
+    /// gone leaves its day, a day that's gone nothing. Its variant is shown again.
+    func savedPlace() -> Place? {
+        guard let data = UserDefaults.standard.data(forKey: Self.placeKey),
+              var place = try? JSONDecoder().decode(Place.self, from: data), day(place.day) != nil else { return nil }
+        if let keeper = place.keeper, momentOf[keeper] == nil { place.keeper = nil }
+        if let keeper = place.keeper, let variant = place.variant { shownVariants[keeper] = variant }
+        openDay = place.day
+        lastViewed = place.keeper
+        return place
+    }
+
     /// The ones select mode can pick (in the library, so they can be exported).
     func selectable(_ ids: [String]) -> [String] {
         ids.filter { keepers[$0]?.isInLibrary == true }
