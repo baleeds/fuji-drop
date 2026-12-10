@@ -9,7 +9,7 @@ import Foundation
 @MainActor
 final class MacLibraryModel: ObservableObject {
     /// What the sidebar shows.
-    enum Scope: Hashable {
+    enum Scope: Hashable, Codable {
         case all
         case day(String)
     }
@@ -31,7 +31,7 @@ final class MacLibraryModel: ObservableObject {
     @Published private(set) var months: [Month] = []
     @Published private(set) var loaded = false
     /// What the sidebar picked; change it with `choose(_:)`.
-    @Published private(set) var scope: Scope = .all { didSet { refreshShown() } }
+    @Published private(set) var scope: Scope = .all { didSet { refreshShown(); savePlace() } }
     /// The days `scope` covers, newest first, and every keeper in them moment by moment: what
     /// the grid shows, the viewer pages through and its film strip holds. Kept here, not worked
     /// out on each redraw.
@@ -42,10 +42,19 @@ final class MacLibraryModel: ObservableObject {
     /// Selected moments, by their first keeper's id.
     @Published var selection: Set<String> = []
     /// The keeper open in the viewer, and the variant shown.
-    @Published var open: String?
-    @Published var openVariant: UUID?
+    @Published var open: String? {
+        didSet {
+            if let open { lastOpen[scope] = open }
+            savePlace()
+        }
+    }
+    @Published var openVariant: UUID? { didSet { savePlace() } }
     /// The keeper open is in the editor rather than the viewer.
-    @Published var editing = false
+    @Published var editing = false { didSet { savePlace() } }
+    /// The keeper last open in each scope, so coming back to a day while viewing picks up there.
+    private var lastOpen: [Scope: String] = [:]
+    /// Where Keepers was when it last closed, until the first listing that can show it.
+    private var restoring: Place?
     /// Something asked for that failed (rename, delete…), shown once.
     @Published var failure: String?
 
@@ -58,6 +67,7 @@ final class MacLibraryModel: ObservableObject {
     init(session: LibrarySession, culling: CullingModel) {
         self.session = session
         self.culling = culling
+        restoring = UserDefaults.standard.data(forKey: Self.placeKey).flatMap { try? JSONDecoder().decode(Place.self, from: $0) }
         watch = session.$revision.removeDuplicates().sink { [weak self] _ in
             MainActor.assumeIsolated { self?.reload() }
         }
@@ -86,6 +96,8 @@ final class MacLibraryModel: ObservableObject {
             let keys = Set(listing.keepers.keys)
             if culling.keptElsewhere != keys { culling.keptElsewhere = keys }
             loaded = true
+            // Back where it was at the last quit, once there's something to show.
+            if let place = restoring, !listing.keepers.isEmpty { restoring = nil; restore(place) }
             // Gone in a sync or deleted: let go of it.
             if let open, listing.keepers[open] == nil { self.open = nil; editing = false }
             // A selected moment is known by its first keeper, which a sync can change (an earlier
@@ -109,14 +121,57 @@ final class MacLibraryModel: ObservableObject {
     }
 
     /// The sidebar's choice. The same choice again changes nothing (writing it back would
-    /// redraw everything); a new one closes the viewer and clears the selection, which may
-    /// hold moments the new scope doesn't show (Export… is enabled by the selection alone).
+    /// redraw everything). A new one clears the selection, which may hold moments the new scope
+    /// doesn't show (Export… is enabled by the selection alone), and keeps the screen as it was:
+    /// the grid stays the grid; the viewer, and the editor, stay in, on the photo shown if the
+    /// new scope has it, else the one last open there, else its first.
     func choose(_ new: Scope) {
         guard new != scope else { return }
+        restoring = nil
+        let shown = open
         scope = new
-        if open != nil { open = nil }
         if !selection.isEmpty { selection = [] }
-        editing = false
+        guard let shown else { return }
+        if let next = [shown, lastOpen[new]].compactMap({ $0 }).first(where: { pageIndex[$0] != nil }) ?? pageOrder.first {
+            if next != shown { openKeeper(next) }
+        } else {
+            open = nil
+            openVariant = nil
+            editing = false
+        }
+    }
+
+    // MARK: Where it was
+
+    /// The sidebar's scope and the photo open (viewing or editing), kept between launches.
+    private struct Place: Codable {
+        var scope: Scope
+        var open: String?
+        var variant: UUID?
+        var editing: Bool
+    }
+    private static let placeKey = "library.mac.place"
+
+    /// Written on each change once the library has loaded (and anything saved from the last
+    /// launch has been put back): a library closing (signed out) leaves the last place as it was.
+    private func savePlace() {
+        guard loaded, restoring == nil else { return }
+        let place = Place(scope: scope, open: open, variant: openVariant, editing: editing)
+        UserDefaults.standard.set(try? JSONEncoder().encode(place), forKey: Self.placeKey)
+    }
+
+    /// Puts back the saved place, as far as the library still has it: a day that's gone shows
+    /// All Keepers, a keeper that's gone the grid, a variant that's gone the keeper's main.
+    private func restore(_ place: Place) {
+        if case .day(let id) = place.scope, !listing.days.contains(where: { $0.id == id }) {
+            scope = .all
+        } else {
+            scope = place.scope
+        }
+        guard let key = place.open, pageIndex[key] != nil, let keeper = listing.keepers[key] else { return }
+        open = key
+        openVariant = keeper.variants.contains { $0.id == place.variant } ? place.variant : keeper.mainVariant
+        editing = place.editing
     }
 
     private func refreshShown() {
