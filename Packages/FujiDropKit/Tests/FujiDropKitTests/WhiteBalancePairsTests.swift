@@ -13,6 +13,8 @@ import XCTest
 ///   ±`tint`, and Auto's skin tint halved (against Auto and against the camera).
 /// - `camera`: how steady the eye is and how often it leaves the camera's white balance. The
 ///   camera against Auto, ±`mireds`, ±`smallMireds` and ±`tint`.
+/// - `exposure`: is Auto's brightness where the owner would keep it? Auto against Auto ±`stops`
+///   and ±`smallStops`, its Highlights, Shadows and the rest as Auto set them.
 ///
 /// Photos: `samples/` (RAF, NEF, DNG) and `samples/edits/`, each name once; FUJIDROP_ONLY (names,
 /// comma-separated) keeps only those. Needs FUJIDROP_SAMPLES=1:
@@ -27,17 +29,20 @@ final class WhiteBalancePairsTests: XCTestCase {
     static let mireds = 15.0
     static let smallMireds = 8.0
     static let tint = 6.0
+    /// Exposure shifts (EV): about Auto's error on the owner's 33 edits (0.30), and half that.
+    static let stops = 1.0 / 3, smallStops = 1.0 / 6
     /// Auto under this far from the camera (mireds, tint) isn't paired against it: no difference.
     static let autoMinMireds = 3.0, autoMinTint = 2.0
     /// Auto's tint at least this far from as shot (the skin rule's) is shown halved.
     static let halfTintMin = 4.0
-    static let repeats = 10
+    static func repeats(_ session: String) -> Int { session == "exposure" ? 8 : 10 }
 
-    /// A white balance from as shot: mireds warmer, tint units.
+    /// A white balance from as shot (mireds warmer, tint units), and exposure from Auto's (EV).
     struct Variant {
         let name: String
         let mireds: Double
         let tint: Double
+        var stops = 0.0
     }
 
     /// One kind of pair: on up to `count` of the photos `on` keeps, `ref` against one of `others`.
@@ -64,6 +69,11 @@ final class WhiteBalancePairsTests: XCTestCase {
                 Recipe(kind: "temperature", ref: "camera", others: ["warmer", "cooler"], count: 14),
                 Recipe(kind: "temperature-small", ref: "camera", others: ["warmer-small", "cooler-small"], count: 21),
                 Recipe(kind: "tint", ref: "camera", others: ["magenta", "green"], count: 8),
+            ]
+        case "exposure":
+            return [
+                Recipe(kind: "exposure", ref: "auto", others: ["auto-brighter", "auto-darker"], count: 40),
+                Recipe(kind: "exposure-small", ref: "auto", others: ["auto-brighter-small", "auto-darker-small"], count: 15),
             ]
         default:
             return [
@@ -92,6 +102,10 @@ final class WhiteBalancePairsTests: XCTestCase {
             Variant(name: "auto-magenta", mireds: m, tint: t + tint),
             Variant(name: "auto-green", mireds: m, tint: t - tint),
             Variant(name: "auto-halftint", mireds: m, tint: t / 2),
+            Variant(name: "auto-brighter", mireds: m, tint: t, stops: stops),
+            Variant(name: "auto-darker", mireds: m, tint: t, stops: -stops),
+            Variant(name: "auto-brighter-small", mireds: m, tint: t, stops: smallStops),
+            Variant(name: "auto-darker-small", mireds: m, tint: t, stops: -smallStops),
         ]
     }
 
@@ -135,6 +149,7 @@ final class WhiteBalancePairsTests: XCTestCase {
                 var s = auto.settings
                 s.temperature = abs(v.mireds) < 0.01 ? nil : source.kelvin(miredOffset: v.mireds)
                 s.tint = abs(v.tint) < 0.01 ? nil : source.asShotTint + v.tint
+                s.exposure += v.stops
                 var analysis = analyses.first { $0.matches(s) }
                 if analysis == nil, EditAnalysis.isNeeded(for: s) {
                     let a = try EditAnalysis.analyze(source, settings: s)
@@ -151,22 +166,23 @@ final class WhiteBalancePairsTests: XCTestCase {
                     "ownerEdited": AutoReference.edit(for: url) != nil]
         }
 
-        let pairs = Self.pairs(photos, recipes: recipes)
+        let pairs = Self.pairs(photos, recipes: recipes, repeats: Self.repeats(session))
         let data = try JSONSerialization.data(withJSONObject: [
             "created": ISO8601DateFormatter().string(from: Date()), "session": session,
-            "shifts": ["mireds": Self.mireds, "smallMireds": Self.smallMireds, "tint": Self.tint],
+            "shifts": ["mireds": Self.mireds, "smallMireds": Self.smallMireds, "tint": Self.tint,
+                       "stops": Self.stops, "smallStops": Self.smallStops],
             "photos": photos, "pairs": pairs,
         ], options: [.sortedKeys])
         try data.write(to: out.appendingPathComponent("pairs.json"))
         let json = String(decoding: data, as: UTF8.self).replacingOccurrences(of: "</", with: "<\\/")
         try Self.page(json: json).write(to: out.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
-        print("White balance pairs (\(session)): \(out.path)/index.html (\(photos.count) photos, \(pairs.count) pairs)")
+        print("Pairs (\(session)): \(out.path)/index.html (\(photos.count) photos, \(pairs.count) pairs)")
     }
 
     /// The pairs in the order shown, the same on every run for the same photos (seeded): each
     /// recipe on its photos, shuffled together; then `repeats` of them, sides swapped, each placed
     /// in the second half at least five pairs after its first showing.
-    static func pairs(_ photos: [[String: Any]], recipes: [Recipe]) -> [[String: Any]] {
+    static func pairs(_ photos: [[String: Any]], recipes: [Recipe], repeats: Int) -> [[String: Any]] {
         var rng = SplitMix64(seed: 20261210)
         var list: [(sample: String, kind: String, ref: String, other: String)] = []
         for r in recipes {
@@ -200,7 +216,7 @@ final class WhiteBalancePairsTests: XCTestCase {
     static func page(json: String) -> String {
         """
         <!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1">
-        <title>White balance check</title><style>
+        <title>Which would you keep?</title><style>
         html, body { margin: 0; height: 100%; background: #777; color: #eee; font: 15px -apple-system, system-ui, sans-serif; }
         #app { display: flex; flex-direction: column; height: 100%; }
         header { display: flex; justify-content: space-between; padding: 8px 14px; color: #ddd; }
@@ -231,7 +247,7 @@ final class WhiteBalancePairsTests: XCTestCase {
           if (i >= data.pairs.length) return finish();
           const p = data.pairs[i];
           app.innerHTML = `<header><span>${i + 1} of ${data.pairs.length}</span>
-            <span class=hint>Pick the white balance you'd keep. ← left · → right · ↓ looks the same to me · ⌫ undo</span></header>
+            <span class=hint>Pick the one you'd keep. ← left · → right · ↓ looks the same to me · ⌫ undo</span></header>
             <div id=pair><img id=L src="${p.sample}/${p.left}.jpg"><img id=R src="${p.sample}/${p.right}.jpg"></div>
             <footer><button id=bl>Left</button><button id=bs>Looks the same to me</button><button id=br>Right</button></footer>`;
           document.getElementById('L').onclick = document.getElementById('bl').onclick = () => answer('left');
@@ -263,7 +279,9 @@ final class WhiteBalancePairsTests: XCTestCase {
         const names = { camera: 'Camera', auto: 'Auto', 'auto-halftint': 'Auto, half tint',
           'auto-warmer': 'Auto warmer', 'auto-cooler': 'Auto cooler', 'auto-magenta': 'Auto more magenta', 'auto-green': 'Auto more green',
           warmer: 'Warmer', cooler: 'Cooler', 'warmer-small': 'A little warmer', 'cooler-small': 'A little cooler',
-          magenta: 'More magenta', green: 'More green' };
+          magenta: 'More magenta', green: 'More green',
+          'auto-brighter': 'Auto ⅓ EV brighter', 'auto-darker': 'Auto ⅓ EV darker',
+          'auto-brighter-small': 'Auto ⅙ EV brighter', 'auto-darker-small': 'Auto ⅙ EV darker' };
         const qmt = c => `${c.quick + c.medium + c.thoughtful} <span class=hint>(${c.quick} / ${c.medium} / ${c.thoughtful})</span>`;
 
         function finish() {
