@@ -138,6 +138,16 @@ What changes in the plan:
    slider −6) Auto gives 5841 K / −7 with it, 5921 K / −18 without. Tried and dropped: frame
    estimates (bright neutrals 18.0 mireds / 7.13 tint, grey-edge 39.3 / 25.2, against as shot
    10.7 / 2.36); holding chroma whenever the edge moves (tint 3.53).
+   Dec 10, blind pairs (`WhiteBalancePairsTests`, `build/wb-results/`; pick the one you'd keep,
+   sides shuffled, repeats swapped): against the camera, the owner chose the same way on 12 of
+   13 repeats at 15 mireds / 6 tint, 1 of 6 at 8 mireds; Auto preferred to the camera 12 to 5 on
+   the samples and 10 to 4 on 21 photos Auto wasn't fitted on. Against Auto (68 photos), Auto ±15
+   mireds kept 22 of 30, repeats 3 of 10 the same, right side chosen 54 of 81. The skin rules'
+   tint halved against full: 6 to 8, 1 "looks the same", both repeats flipped; halved against
+   the camera 13 to 2. Owner, Dec 10: the skin rules' tint toward green is 80 % of what they
+   solve for, at most 12 (`AutoTuning.skinGreenShare`, `skinGreenCap`); the chroma rule left
+   as it is. On the 33 edits: tint error 2.20 → 2.01, temperature 6.5 mireds unchanged, skin
+   edge 2.1° → 2.2° (DSCF4840: tint −18 → −12, owner −8).
 4. **Keep the mood for natural low light and fire**: golden, dusk and fire skip or soften the
    skin solve. **Indoor goes 70 % of the way** (owner, Dec 1: "I might have overdone it a bit;
    tone back my correction by 30 % so we keep some of that tungsten tonality"): Auto makes 70 %
