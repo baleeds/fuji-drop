@@ -759,4 +759,51 @@ final class SkinSmoothingTests: XCTestCase {
         func texture(_ p: [Float]) -> Float { abs(p[(160 * 200 + 160) * 4 + 1] - p[(160 * 200 + 161) * 4 + 1]) }
         XCTAssertGreaterThan(texture(b), texture(a) * 0.9, "fine texture kept")
     }
+
+    /// Skin's Uniformity: a redder patch wider than Smooth Skin reaches (a red hand, a ruddy
+    /// cheek) brought near the skin round it, its light and its fine texture kept.
+    func testUniformityEvensWidePatch() {
+        let n = 400, e = CGRect(x: 0, y: 0, width: n, height: n)
+        var px = [Float](repeating: 0, count: n * n * 4)
+        for y in 0..<n { for x in 0..<n {
+            let i = (y * n + x) * 4, texture: Float = (x + y) % 2 == 0 ? 1.03 : 0.97
+            let patch: Float = hypot(Float(x - 200), Float(y - 200)) < 25 ? 1 : 0
+            px[i] = 0.30 * texture * (1 + 0.25 * patch); px[i + 1] = 0.20 * texture; px[i + 2] = 0.16 * texture; px[i + 3] = 1
+        } }
+        let image = CIImage(bitmapData: px.withUnsafeBufferPointer { Data(buffer: $0) }, bytesPerRow: n * 16, size: e.size,
+                            format: .RGBAf, colorSpace: EditRenderer.linearSRGB)
+        let out = EditRenderer.evenSkin(image, amount: 1, skin: solid(e, 1, 1, 1))
+        let a = EditRenderer.rgbaFloats(image, bounds: e, colorSpace: EditRenderer.linearSRGB)
+        let b = EditRenderer.rgbaFloats(out, bounds: e, colorSpace: EditRenderer.linearSRGB)
+        func at(_ p: [Float], _ x: Int, _ y: Int) -> SIMD3<Float> { let i = (y * n + x) * 4; return SIMD3(p[i], p[i + 1], p[i + 2]) }
+        func redShare(_ p: [Float], _ x: Int, _ y: Int) -> Float { let c = at(p, x, y); return c.x / (c.x + c.y + c.z) }
+        let before = redShare(a, 200, 200) - redShare(a, 340, 340), after = redShare(b, 200, 200) - redShare(b, 340, 340)
+        XCTAssertLessThan(after, before * 0.4, "the patch's redness mostly gone")
+        XCTAssertGreaterThan(after, 0, "toward the skin round it, not past it")
+        func stops(_ c: SIMD3<Float>) -> Float { (log2(c.x) + log2(c.y) + log2(c.z)) / 3 }
+        XCTAssertEqual(stops(at(b, 200, 200)), stops(at(a, 200, 200)), accuracy: 0.02, "its light kept")
+        func texture(_ p: [Float]) -> Float { abs(p[(340 * n + 340) * 4 + 1] - p[(340 * n + 341) * 4 + 1]) }
+        XCTAssertGreaterThan(texture(b), texture(a) * 0.9, "fine texture kept")
+        let none = EditRenderer.rgbaFloats(EditRenderer.evenSkin(image, amount: 0, skin: solid(e, 1, 1, 1)), bounds: e,
+                                           colorSpace: EditRenderer.linearSRGB)
+        XCTAssertEqual(redShare(none, 200, 200), redShare(a, 200, 200), accuracy: 1e-4, "none at 0")
+    }
+
+    /// Version 26: Skin's Uniformity, on Skin only, saved as 26 only when used, and read back.
+    func testUniformityStored() throws {
+        XCTAssertEqual(MaskRegion.skin.sliders, [.highlights, .uniformity, .warmth, .hue, .saturation])
+        XCTAssertFalse(MaskRegion.allCases.contains { $0 != .skin && $0.sliders.contains(.uniformity) })
+        XCTAssertFalse(MaskRegion.brush.sliders.contains(.uniformity))
+        var s = EditSettings()
+        let id = s.addMaskItem(.skin)
+        s[layer: id].warmth = 0.2
+        XCTAssertLessThan(s.forStorage.version, 26, "without it, as before")
+        s[layer: id].uniformity = 0.6
+        XCTAssertEqual(s.forStorage.version, 26)
+        let back = try XCTUnwrap(EditSettings.decode(s.encoded()))
+        XCTAssertEqual(back[layer: id].uniformity, 0.6)
+        var only = EditSettings.MaskAdjustments()
+        only.uniformity = 0.5
+        XCTAssertFalse(only.isIdentity)
+    }
 }

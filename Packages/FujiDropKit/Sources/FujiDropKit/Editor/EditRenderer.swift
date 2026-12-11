@@ -386,6 +386,11 @@ extension EditRenderer {
                     clarity(image, amount: a.clarity)
                 }
             }
+            // Skin's Uniformity first, so its Warmth, Saturation and Hue move the evened tone.
+            for layer in s.activeLayers where layer.adjustments.usesUniformity {
+                guard let mask = layers.mask(layer) else { continue }
+                picture = blend(evenSkin(picture, amount: layer.adjustments.uniformity, skin: mask), over: picture, mask: mask)
+            }
             let colour = s.activeLayers.filter(\.adjustments.usesColour)
             picture = maskAdjust(picture, layers: layers, of: colour) { image, a in
                 Self.colour(image, warmth: a.warmth, saturation: a.saturation, hue: a.hue)
@@ -969,6 +974,58 @@ extension EditRenderer {
                                                           scale: SIMD3(repeating: 0.75 * a)),
             ])
         return applyCurve(fromLog, to: difference(log, cut), domain: 1.2, colorSpace: linearSRGB)
+    }
+
+    /// Skin's Uniformity's reach, as shares of the picture's long edge (so the preview and the
+    /// full-size save agree): colour finer than `uniformityFine` (pores, freckles) is kept;
+    /// the average it's pulled toward is the skin's round it at `uniformityWide`, wide enough to
+    /// take in a face and the hands or neck beside it, not so wide that two people stood apart
+    /// share one tone. Starting values, to tune on the samples.
+    static let uniformityFine = 0.004, uniformityWide = 0.1
+
+    /// Skin's Uniformity, `amount` 0…1: each pixel's colour (its channels' departure from their
+    /// mean, in stops: no light in it, so shape and shading stay) pulled toward the skin's own
+    /// average round it, blur(log · skin) / blur(skin) at `uniformityWide`, so the background
+    /// and clothes never pull it. Unlike Smooth Skin (`smoothSkin`), which takes away only the
+    /// small patches that stand out on faces, it moves every departure by the same share, on all
+    /// the skin. The average is smooth, so it's worked out small.
+    static func evenSkin(_ image: CIImage, amount a: Double, skin: CIImage) -> CIImage {
+        let a = min(max(a, 0), 1), e = image.extent
+        let long = Double(max(e.width, e.height))
+        guard a > 0.001, long > 0 else { return image }
+        let log = applyCurve(toLog, to: image, domain: ToneCurve.maxValue, colorSpace: linearSRGB)
+        let clamped = log.clampedToExtent()
+        let fine = long * uniformityFine, wide = long * uniformityWide
+        let detail = fine >= 0.5 ? clamped.applyingGaussianBlur(sigma: fine) : clamped
+        // Blurred at `wide` on a copy shrunk so the blur is about 8 pixels, then enlarged back.
+        let k = min(1, 8 / wide)
+        let origin = CGAffineTransform(translationX: -e.minX, y: -e.minY)
+        func wideBlur(_ x: CIImage) -> CIImage {
+            let small = x.cropped(to: e).transformed(by: origin)
+                .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: k, kCIInputAspectRatioKey: 1])
+            return small.clampedToExtent().applyingGaussianBlur(sigma: wide * k)
+                .transformed(by: CGAffineTransform(scaleX: 1 / k, y: 1 / k).concatenating(origin.inverted()))
+        }
+        // Core Image's divide clips at 1, so the quotient (encoded stops, 0…~1) is taken at 0.9
+        // and scaled back, as in `smoothSkin`.
+        let m = skin.clampedToExtent()
+        let num = wideBlur(channelMatrix(clamped.applyingFilter("CIMultiplyCompositing", parameters: [kCIInputBackgroundImageKey: m]),
+                                         scale: SIMD3(repeating: 0.9)))
+        let den = channelMatrix(wideBlur(m), scale: SIMD3(repeating: 1), bias: SIMD3(repeating: 0.001))
+        let average = channelMatrix(den.applyingFilter("CIDivideBlendMode", parameters: [kCIInputBackgroundImageKey: num]),
+                                    scale: SIMD3(repeating: 1 / 0.9))
+        // (detail − average), less its mean over the channels (I − J/3), times the amount: the
+        // colour to take away.
+        let third = 1 / 3.0
+        let pull = detail.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: channelMatrix(average, scale: SIMD3(repeating: -1))])
+            .applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": CIVector(x: 2 * third * a, y: -third * a, z: -third * a, w: 0),
+                "inputGVector": CIVector(x: -third * a, y: 2 * third * a, z: -third * a, w: 0),
+                "inputBVector": CIVector(x: -third * a, y: -third * a, z: 2 * third * a, w: 0),
+            ])
+        let evened = log.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: channelMatrix(pull, scale: SIMD3(repeating: -1))])
+            .cropped(to: e).settingAlphaOne(in: e)
+        return applyCurve(fromLog, to: evened, domain: 1.2, colorSpace: linearSRGB)
     }
 
     /// Where skin smoothing may act: the skin mask (any resolution; `reach` in its pixels) shrunk

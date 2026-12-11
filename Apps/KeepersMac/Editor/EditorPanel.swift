@@ -736,6 +736,8 @@ private struct MaskControls: View {
                         EditSlider(title, value: $model.settings[dynamicMember: path], range: 0...1, model: model)
                     }
                 }
+                // Lens Blur at the bottom of every mask.
+                ForEach(selected.layers) { layer in MaskSliders(model: model, layer: layer, lens: true) }
             }
             .disabled(!model.isAvailable(selected))
         }
@@ -1041,6 +1043,9 @@ private extension MaskSelection.Mode {
 private struct MaskSliders: View {
     @ObservedObject var model: MacEditorModel
     let layer: Mask
+    /// Its Lens section alone (true), shown last of all, under the Color Tools and People's
+    /// Face; or everything else (false).
+    var lens = false
     private var region: MaskRegion { layer.region }
     /// The mask's colour page open, if any.
     @State private var colorPage: MaskColorPage?
@@ -1051,11 +1056,11 @@ private struct MaskSliders: View {
     }
 
     var body: some View {
-        ForEach(region.sliderSections, id: \.title) { section in
+        ForEach(region.sliderSections.filter { $0.sliders.contains(.lensBlur) == lens }, id: \.title) { section in
             SectionHeader(section.title)
             ForEach(section.sliders, id: \.self, content: slider)
         }
-        if region.hasColorTools {
+        if !lens, region.hasColorTools {
             let adjustments = $model.settings[layer: layer.id]
             SectionHeader("Color Tools")
             HStack(spacing: 6) {
@@ -1088,6 +1093,7 @@ private struct MaskSliders: View {
             })
         case .tint: EditSlider("Tint", value: value, model: model, display: EditRenderer.Source.tintLabel)
         case .lensBlur: EditSlider("Lens Blur", value: value, model: model)
+        case .uniformity: EditSlider("Uniformity", value: value, range: 0...1, model: model)
         default: EditSlider(kind.rawValue.capitalized, value: value, model: model)
         }
     }
