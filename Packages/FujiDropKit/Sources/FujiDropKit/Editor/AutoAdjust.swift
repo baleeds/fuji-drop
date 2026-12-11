@@ -45,6 +45,13 @@ public enum AutoTuning {
     /// portraits moved about 16° and stopped short (DSCF3757 97° → 114°, DSCF2828 101° → 118°,
     /// DSCF4489 96° → 112°), with tint toward green holding the chroma.
     public static let skinEdgeMaxMove = 16.0
+    /// The skin rules' tint toward green is this share of what they solve for, and at most
+    /// `skinGreenCap` (tint units from as shot). Owner, Dec 10, from blind pairs on 68 photos:
+    /// full and half the green told apart no better than chance (6 to 8, both repeats flipped),
+    /// both preferred to the camera (half 13 to 2); at the far end (−16 to −19: DSCF1168, 1817,
+    /// 4840) half won 3 of 3, DSCF7376's −21 the exception.
+    public static let skinGreenShare = 0.8
+    public static let skinGreenCap = 12.0
     /// What counts as skin colour (`Scene.skinHue`): luma (0–100) away from black and clipping,
     /// and hues between red and yellow (past those it's lips, eyes or noise), degrees from +Cb.
     static let skinHueLuma = 15.0...90.0
@@ -804,20 +811,27 @@ public enum AutoAdjust {
             }
             if let aim, let solved {
                 mireds += t.skinShare * (solved.mireds - mireds)
-                let tint = shotTint + t.skinShare * (solved.tint - shotTint)
+                let tint = shotTint + Self.skinGreen(t.skinShare * (solved.tint - shotTint))
                 if abs(tint - shotTint) >= 0.5 { v.tint = tint }
                 why += String(format: "; %@: tint %+.0f%@", aim, tint - shotTint,
                               t.skinShare < 1 ? String(format: ", %.0f%% of the way (the light)", 100 * t.skinShare) : "")
             } else if let aim {
                 why += "; \(aim): no move found"
             } else if t.warmth > 0.5, let held = holdSkinWithTint(u, edge: hue.edge, shotEdge: skinHue(v)?.edge) {
-                v.tint = held.tint
-                why += String(format: "; tint %+.0f holds the skin's edge at %.0f°", held.tint - shotTint, held.edge)
+                let tint = shotTint + Self.skinGreen(held.tint - shotTint)
+                if abs(tint - shotTint) >= 0.5 { v.tint = tint }
+                why += String(format: "; tint %+.0f holds the skin's edge toward %.0f°", tint - shotTint, held.edge)
             }
             return note(mireds, why)
         }
 
         private var asShotMireds: Double { 1e6 / source.asShotTemperature }
+
+        /// A skin rule's tint shift (from as shot): toward green, `AutoTuning.skinGreenShare` of
+        /// it and at most `AutoTuning.skinGreenCap`; toward magenta as it is.
+        static func skinGreen(_ shift: Double) -> Double {
+            shift < 0 ? max(AutoTuning.skinGreenShare * shift, -AutoTuning.skinGreenCap) : shift
+        }
 
         /// `v` at `m` mireds (the solvers' unit: more is cooler).
         private func with(_ v: Values, mireds m: Double) -> Values {
