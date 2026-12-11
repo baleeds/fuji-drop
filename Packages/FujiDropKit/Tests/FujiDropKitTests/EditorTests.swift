@@ -453,6 +453,30 @@ final class EditRendererTests: XCTestCase {
         XCTAssertLessThan(pulled(knee * 4), knee * 4 * 0.6, "the bright end down")
     }
 
+    /// Version 24: Highlights on drawn masks (gradients, the brush, smart selections): shown,
+    /// saved as 24 only when used, read back, and pulling only the bright end.
+    func testDrawnMaskHighlights() throws {
+        for region in [MaskRegion.linearGradient, .radialGradient, .brush, .selected] {
+            XCTAssertTrue(region.sliders.contains(.highlights), "\(region)")
+            XCTAssertNotNil(region.highlightsTuning, "\(region)")
+        }
+        var s = EditSettings()
+        let id = s.addMaskItem(.brush)
+        s[layer: id].exposure = 0.3
+        XCTAssertEqual(s.forStorage.version, EditSettings.maskSelectionsVersion, "without Highlights, as before")
+        s[layer: id].highlights = -0.5
+        XCTAssertTrue(EditAnalysis.isNeeded(for: s), "Highlights read the base layer")
+        XCTAssertEqual(s.forStorage.version, 24)
+        let back = try XCTUnwrap(EditSettings.decode(s.encoded()))
+        XCTAssertEqual(back[layer: id].highlights, -0.5)
+
+        let stock = try XCTUnwrap(StockLibrary.standard)
+        let knee = FilmLight.light(rendering: FilmTuning.drawnHighlights.knee, stock: stock, exposure: 0)
+        func pulled(_ y: Double) -> Double { Self.masked(y, .init(highlights: -1), region: .brush, stock: stock) }
+        XCTAssertEqual(pulled(knee / 2), knee / 2, accuracy: knee * 0.01, "mid-tones kept")
+        XCTAssertLessThan(pulled(knee * 4), knee * 4 * 0.6, "the bright end down")
+    }
+
     func testFinishedSizeIsGeometrys() {
         let image = CIImage(color: .gray).cropped(to: CGRect(x: 0, y: 0, width: 600, height: 400))
         var s = EditSettings()

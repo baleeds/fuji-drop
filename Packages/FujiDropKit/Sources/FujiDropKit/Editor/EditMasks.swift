@@ -54,7 +54,8 @@ public enum MaskRegion: String, CaseIterable, Sendable {
     /// crisp (foliage, fabric, stone) or soften (sky, walls); Hue where a colour is the point
     /// (sky, foliage, flowers, water, paintwork, skin). Windows' Exposure and Highlights, on the
     /// light before the stock, bring back a bright view outside; Skin's Highlights, glare and sun
-    /// on the skin. People have tone only and skin Highlights and colour only: their keys are the
+    /// on the skin; a drawn mask's (gradients, the brush, smart selections), the bright end of what it's
+    /// over. People have tone only and skin Highlights and colour only: their keys are the
     /// People tool's, kept for saved edits. Lens Blur (`LensBlur`, added to the Detail tool's) on
     /// every region but Skin (People has it, on the person): it only ever smooths what's already
     /// out of focus, so on the Subject it reaches only its soft parts.
@@ -82,9 +83,10 @@ public enum MaskRegion: String, CaseIterable, Sendable {
         case .person: return [.exposure, .contrast]
         case .skin: return [.highlights, .warmth, .saturation, .hue]
         // A graduated filter's: the sky's, as a gradient is mostly over sky or light. A brush's and
-        // a smart selection's the same: they can be over anything.
+        // a smart selection's the same: they can be over anything. Highlights too: the bright end
+        // of whatever was drawn over (sheen on a face, a sunlit patch, a bright sky's edge).
         case .linearGradient, .radialGradient, .brush, .selected:
-            return [.exposure, .contrast, .dehaze, .clarity, .texture, .sharpening, .warmth, .saturation, .hue]
+            return [.exposure, .highlights, .contrast, .dehaze, .clarity, .texture, .sharpening, .warmth, .saturation, .hue]
         }
     }
 
@@ -103,6 +105,7 @@ public enum MaskRegion: String, CaseIterable, Sendable {
         case .skin: return FilmTuning.skinHighlights
         case .windows: return FilmTuning.windowHighlights
         case .background: return FilmTuning.backgroundHighlights
+        case .linearGradient, .radialGradient, .brush, .selected: return FilmTuning.drawnHighlights
         default: return nil
         }
     }

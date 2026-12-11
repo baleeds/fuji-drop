@@ -85,8 +85,13 @@ import Foundation
 ///   where it is; docs/BOKEH-PLAN.md): the bokeh already there smoothed as a faster lens would
 ///   have left it, on the decoded light. Only edits that use it are saved as 23, so older apps,
 ///   which would drop it, leave those alone.
+/// - 24: Highlights on drawn masks (gradients, the brush, smart selections; `MaskRegion.sliders`,
+///   `FilmTuning.drawnHighlights`). Only edits that use them are saved as 24, so older apps, which
+///   would drop them, leave those alone.
 public struct EditSettings: Codable, Equatable, Sendable {
-    public static let currentVersion = 23
+    public static let currentVersion = 24
+    /// The first version with Highlights on drawn masks; edits without them save as an earlier one.
+    static let drawnHighlightsVersion = 24
     /// The first version with Lens Blur; edits without it save as an earlier one.
     static let lensBlurVersion = 23
     /// The first version with removals; edits without them save as an earlier one.
@@ -801,7 +806,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
     var forStorage: EditSettings {
         var s = self
         // The newest feature it uses, else the oldest version this format is still read as.
-        let uses = [(Self.lensBlurVersion, abs(lensBlur) > 0.001 || activeLayers.contains { $0.adjustments.usesLensBlur }), (Self.removalsVersion, !removals.isEmpty), (Self.uprightVersion, usesUpright), (Self.maskSelectionsVersion, layers.contains { $0.isCombined || $0.isDrawn }),
+        let uses = [(Self.drawnHighlightsVersion, activeLayers.contains { $0.region.isDrawn && $0.adjustments.usesHighlights }),
+                    (Self.lensBlurVersion, abs(lensBlur) > 0.001 || activeLayers.contains { $0.adjustments.usesLensBlur }), (Self.removalsVersion, !removals.isEmpty), (Self.uprightVersion, usesUpright), (Self.maskSelectionsVersion, layers.contains { $0.isCombined || $0.isDrawn }),
                     (Self.backgroundHighlightsVersion, activeLayers.contains { $0.region == .background && $0.adjustments.usesHighlights }),
                     (Self.maskStepsVersion, activeSelections.contains { !$0.steps.isIdentity }), (Self.layersVersion, !layers.isEmpty), (Self.maskHighlightsVersion, usesVersion16Masks), (Self.colorToolsVersion, usesColorTools),
                     (Self.orientationVersion, rotation != 0 || mirrored)]

@@ -69,6 +69,9 @@ public enum FilmTuning {
     static let skinHighlights: Shoulder = (knee: 68.0, width: 1.0, slope: 1.0)
     static let windowHighlights: Shoulder = (knee: 55.0, width: 1.5, slope: 0.8)
     static let backgroundHighlights: Shoulder = (knee: 62.0, width: 1.5, slope: 0.8)
+    /// Gradients, the brush and smart selections: Background's to start with, as they can be over
+    /// anything; its own so it can be tuned apart.
+    static let drawnHighlights: Shoulder = (knee: 62.0, width: 1.5, slope: 0.8)
     /// The share of a pixel's stops measured from its region (`highlightsRegionShare`).
     static let highlightsRegionShare = 0.5
 }
