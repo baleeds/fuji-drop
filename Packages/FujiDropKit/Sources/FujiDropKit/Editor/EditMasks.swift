@@ -110,6 +110,10 @@ public enum MaskRegion: String, CaseIterable, Sendable {
         }
     }
 
+    /// Whether it has the Color tool's mixer and wheels of its own (`MaskAdjustments.colorMixer`):
+    /// every region but the Person, whose colour is People's Skin, so People shows them once.
+    public var hasColorTools: Bool { self != .person }
+
     /// The editors' sections of its sliders, in order: its light (Exposure, Highlights,
     /// Contrast, Dehaze), its colour (Warmth, Saturation, Hue), its detail (Texture,
     /// Clarity, Sharpening), then Lens Blur. Skin's are one Skin section (Highlights, then its

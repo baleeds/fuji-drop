@@ -477,6 +477,45 @@ final class EditRendererTests: XCTestCase {
         XCTAssertLessThan(pulled(knee * 4), knee * 4 * 0.6, "the bright end down")
     }
 
+    /// Version 25: a mask's own mixer and wheels: on every region but the Person, kept only when
+    /// used, saved as 25 only then, read back, and enough to make a layer active.
+    func testMaskColorTools() throws {
+        XCTAssertFalse(MaskRegion.person.hasColorTools, "People's colour is its Skin's")
+        XCTAssertTrue(MaskRegion.skin.hasColorTools)
+        XCTAssertTrue(MaskRegion.brush.hasColorTools)
+
+        var s = EditSettings()
+        let id = s.addMaskItem(.brush)
+        s[layer: id].exposure = 0.3
+        XCTAssertEqual(s.forStorage.version, EditSettings.maskSelectionsVersion, "without them, as before")
+
+        var a = EditSettings.MaskAdjustments()
+        a.colorGrading.balance = 0.4
+        XCTAssertTrue(a.isIdentity, "Balance alone changes nothing")
+        a.colorMixer[.red] = .init(hue: 0.3, saturation: -0.2)
+        XCTAssertFalse(a.isIdentity)
+        a.colorMixer[.red] = .init()
+        XCTAssertNil(a.mixer, "an untouched mixer isn't kept")
+
+        s[layer: id].colorMixer[.red] = .init(hue: 0.3, saturation: -0.2)
+        s[layer: id].colorGrading.shadows = .init(hue: 200, saturation: 0.3)
+        XCTAssertEqual(s.forStorage.version, 25)
+        let back = try XCTUnwrap(EditSettings.decode(s.encoded()))
+        XCTAssertEqual(back[layer: id].colorMixer[.red].hue, 0.3)
+        XCTAssertEqual(back[layer: id].colorGrading.shadows.saturation, 0.3)
+
+        // Only the mask's: the whole frame's are untouched.
+        XCTAssertTrue(back.colorMixer.isIdentity)
+        XCTAssertTrue(back.colorGrading.isIdentity)
+
+        // A layer with only its mixer set is active (rendered, its masks measured).
+        var only = EditSettings()
+        let lone = only.addMaskItem(.brush)
+        only[layer: lone].colorMixer[.orange] = .init(saturation: -0.3)
+        XCTAssertEqual(only.forStorage.version, 25)
+        XCTAssertTrue(try XCTUnwrap(only.layers.first { $0.id == lone }).isActive)
+    }
+
     func testFinishedSizeIsGeometrys() {
         let image = CIImage(color: .gray).cropped(to: CGRect(x: 0, y: 0, width: 600, height: 400))
         var s = EditSettings()

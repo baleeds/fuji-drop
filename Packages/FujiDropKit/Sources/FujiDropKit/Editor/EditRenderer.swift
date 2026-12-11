@@ -390,6 +390,11 @@ extension EditRenderer {
             picture = maskAdjust(picture, layers: layers, of: colour) { image, a in
                 Self.colour(image, warmth: a.warmth, saturation: a.saturation, hue: a.hue)
             }
+            // Each mask's own mixer and wheels, on its colour, before the whole frame's.
+            let tools = s.activeLayers.filter { $0.adjustments.usesColorTools }
+            picture = maskAdjust(picture, layers: layers, of: tools) { image, a in
+                ColorTools.apply(image, mixer: a.colorMixer, grading: a.colorGrading)
+            }
         }
         if let faces = masks.faces, s.usesFaces {
             picture = faceEnhance(picture, guide: guide, skin: s.faceSkin, eyes: s.faceEyes, teeth: s.faceTeeth,
