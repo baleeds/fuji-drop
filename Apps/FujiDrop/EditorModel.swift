@@ -830,6 +830,11 @@ final class EditorModel: ObservableObject {
     @Published var scopeZoom: Double = 1 {
         didSet { if scopeZoom != oldValue { requestRender(); scheduleDetail() } }
     }
+    /// Whether the scopes are on screen (the editor sets it): measured only then. Turned back on,
+    /// they're measured at once rather than at the next change.
+    var measuresScopes = true {
+        didSet { if measuresScopes, !oldValue { requestRender(); scheduleDetail() } }
+    }
     /// White-balance dropper armed: the next tap on the picture sets white balance.
     @Published var pickingNeutral = false
 
@@ -1679,7 +1684,7 @@ final class EditorModel: ObservableObject {
         detailTask = Task { [weak self] in
             if settle > .zero { try? await Task.sleep(for: settle) }
             guard let self, !Task.isCancelled, !self.dragging, generation == self.detailGeneration else { return }
-            let analysis = self.analysis, masks = self.masks.masks, zoom = self.scopeZoom
+            let analysis = self.analysis, masks = self.masks.masks, zoom = self.scopeZoom, measure = self.measuresScopes
             // Measured by the preview's render, or by the masks being found: wait for them
             // rather than measure again on the queue every zoomed render shares (seconds).
             let masksFinding = if case .finding = self.masks { true } else { false }
@@ -1696,7 +1701,7 @@ final class EditorModel: ObservableObject {
                 var result: PhotoEngine.DetailResult?
                 let took = clock.measure {
                     result = engine.renderDetail(settings: s, region: region, analysis: analysis, masks: masks, scopeZoom: zoom,
-                                                 isCurrent: { latest.get() == generation },
+                                                 scopes: measure, isCurrent: { latest.get() == generation },
                                                  note: { RenderLog.write($0) })
                 }
                 // For the intermittent black frames (`RenderLog`): the sharp zoomed area, from the
@@ -1716,7 +1721,7 @@ final class EditorModel: ObservableObject {
             self.detail = (UIImage(cgImage: rendered.image), rendered.rect)
             // Scopes from the full-resolution pixels on screen, while the view stays put.
             if region == self.visible, zoom == self.scopeZoom, rendered.vectorTrace != nil || rendered.waveformTrace != nil {
-                scopes.set(vector: rendered.vectorTrace, waveform: rendered.waveformTrace)
+                scopes.set(vector: rendered.vectorTrace, waveform: rendered.waveformTrace, histogram: rendered.histogram)
             }
         }
     }
@@ -1754,7 +1759,7 @@ final class EditorModel: ObservableObject {
         let request = PhotoEngine.RenderRequest(
             settings: s, quality: allowDecode ? .exact : .interactive, allowDecode: allowDecode,
             masks: masks.masks, overlay: overlay, scopeRegion: tool == .crop ? Self.wholePicture : visible,
-            scopeZoom: scopeZoom)
+            scopeZoom: scopeZoom, scopes: measuresScopes)
         return {
             let clock = ContinuousClock()
             var result: PhotoEngine.RenderResult?
@@ -1774,7 +1779,7 @@ final class EditorModel: ObservableObject {
         analysis = result.analysis
         // Same picture (only the scopes moved, e.g. panning): keep the image view as is.
         if preview?.cgImage !== result.image { preview = UIImage(cgImage: result.image) }
-        scopes.set(vector: result.vectorTrace, waveform: result.waveformTrace)
+        scopes.set(vector: result.vectorTrace, waveform: result.waveformTrace, histogram: result.histogram)
         // The zoomed render was waiting for this picture's measurements.
         if detailWaiting, Self.analysisFits(result.analysis, settings) {
             detailWaiting = false
@@ -2100,15 +2105,6 @@ enum EditorError: LocalizedError {
         case .originalMissing: return "Its original isn't on this iPhone."
         }
     }
-}
-
-/// The scopes' latest traces (`EditorModel.scopes`), watched only by the scopes.
-@MainActor
-final class ScopeTraces: ObservableObject {
-    /// Both at once: one change, not one each.
-    @Published private(set) var current: (vector: CGImage?, waveform: CGImage?) = (nil, nil)
-
-    func set(vector: CGImage?, waveform: CGImage?) { current = (vector, waveform) }
 }
 
 extension EditorModel: MaskPartEditing {}

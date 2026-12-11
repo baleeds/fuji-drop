@@ -11,7 +11,7 @@ import UniformTypeIdentifiers
 struct EditorView: View {
     @StateObject private var model: EditorModel
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("editorShowsScopes") private var showScopes = true
+    @AppStorage("editorScopeView") private var scopeView = EditorScopeView.stored
     @State private var confirmDiscard = false
     @State private var confirmRevert = false
 
@@ -95,7 +95,7 @@ struct EditorView: View {
                 // Draw mode: the picture and the draw bar alone (one canvas either way, so the
                 // picture keeps its zoom going in and out).
                 let drawing = model.inDrawMode
-                let scopes = showScopes && model.tool != .crop && !drawing
+                let scopes = scopeView != .off && model.tool != .crop && !drawing
                 VStack(spacing: 0) {
                     EditorCanvas(model: model)
                         .frame(maxWidth: .infinity)
@@ -107,7 +107,7 @@ struct EditorView: View {
                             .padding(.bottom, 4)
                     } else {
                         if scopes {
-                            ScopesPanel(model: model, traces: model.scopes).frame(height: Self.scopesHeight).padding(.horizontal, 8)
+                            ScopesPanel(model: model, traces: model.scopes, showing: scopeView).frame(height: Self.scopesHeight).padding(.horizontal, 8)
                                 .padding(.top, Self.scopesTopPadding)
                         }
                         // Whatever the picture doesn't need goes to the sliders.
@@ -128,6 +128,8 @@ struct EditorView: View {
                             }
                     }
                 }
+                // Measured only while they show (not with them off, in crop, or drawing).
+                .onChange(of: scopes, initial: true) { model.measuresScopes = scopes }
             }
             .overlay(alignment: .top) {
                 if let conflict = model.conflict {
@@ -216,11 +218,12 @@ struct EditorView: View {
         ToolbarItemGroup(placement: .primaryAction) {
             if model.phase == .ready {
                 Button {
-                    showScopes.toggle()
+                    scopeView = scopeView.next
                 } label: {
-                    Image(systemName: showScopes ? "scope" : "circle.dashed")
+                    Image(systemName: scopeView.symbol)
                 }
-                .accessibilityLabel(showScopes ? "Hide scopes" : "Show scopes")
+                .accessibilityLabel(scopeView.accessibilityLabel)
+                .accessibilityHint("Switches between the scopes, the histogram and none")
                 .fadesWhileSliding()
                 Menu {
                     Button(model.autosaves ? "Reset to Original" : "Reset All", systemImage: "arrow.counterclockwise") { model.reset() }

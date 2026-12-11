@@ -97,7 +97,7 @@ final class MacEditorModel: ObservableObject {
     /// The picture: its own object, watched only by the canvas, so a new render doesn't redraw
     /// the panel.
     let picture = MacEditorPicture()
-    let scopes = MacScopeTraces()
+    let scopes = ScopeTraces()
     /// The scopes shown above the panel, each turned on or off there; remembered on this Mac.
     /// None shown: none are measured.
     @Published var shownScopes: Set<ScopeKind> = MacEditorModel.savedScopes {
@@ -1779,7 +1779,7 @@ final class MacEditorModel: ObservableObject {
         let sharper = picture.detail != nil && sharpScopes.map {
             $0.area == request.scopeRegion && $0.settings == request.settings && $0.zoom == request.scopeZoom
         } == true
-        if request.scopes, !sharper { scopes.set(result.vectorTrace, result.waveformTrace, result.histogram) }
+        if request.scopes, !sharper { scopes.set(vector: result.vectorTrace, waveform: result.waveformTrace, histogram: result.histogram) }
         if request.quality == .exact, request.settings == settings, showsEditAsIs {
             lastExact = (result.image, settings)
         }
@@ -1840,7 +1840,7 @@ final class MacEditorModel: ObservableObject {
             // the area isn't within the zoomed view (the preview's measure stands).
             if region == self.visible, scopeRegion == self.scopeRegion, zoom == self.scopeZoom, scopes,
                rendered.histogram != nil {
-                self.scopes.set(rendered.vectorTrace, rendered.waveformTrace, rendered.histogram)
+                self.scopes.set(vector: rendered.vectorTrace, waveform: rendered.waveformTrace, histogram: rendered.histogram)
                 self.sharpScopes = (scopeRegion ?? region, s, zoom)
             }
         }
@@ -2190,13 +2190,5 @@ final class MacEditorPicture: ObservableObject {
     func clear() { preview = nil; clearDetail(); clearBefore() }
 }
 
-/// The scopes' latest traces, watched only by the scopes (they change on every pan step).
-@MainActor
-final class MacScopeTraces: ObservableObject {
-    @Published private(set) var current: (vector: CGImage?, waveform: CGImage?, histogram: Scopes.Histogram?) = (nil, nil, nil)
-
-    func set(_ vector: CGImage?, _ waveform: CGImage?, _ histogram: Scopes.Histogram?) { current = (vector, waveform, histogram) }
-    func clear() { if current.vector != nil || current.waveform != nil || current.histogram != nil { current = (nil, nil, nil) } }
-}
 
 extension MacEditorModel: MaskPartEditing {}

@@ -140,6 +140,21 @@ final class ScopesTests: XCTestCase {
         XCTAssertTrue(hit)
     }
 
+    func testVectorTintIsTheColourAtEachBin() {
+        let n = Scopes.vectorSize
+        // The centre is white; red's bin is red, at either zoom.
+        let centre = Scopes.vectorTint(zoom: 1)[(n / 2) * n + n / 2]
+        XCTAssertEqual(centre.r, 1, accuracy: 0.02); XCTAssertEqual(centre.g, 1, accuracy: 0.02); XCTAssertEqual(centre.b, 1, accuracy: 0.02)
+        for zoom in [1.0, 2.0] {
+            let red = Scopes(rgba: pixels([(120, 20, 20)]), width: 1, height: 1, zoom: zoom)
+            let tint = Scopes.vectorTint(zoom: zoom)[red.vector.firstIndex { $0 > 0 }!]
+            // Red, about halfway out: a light red.
+            XCTAssertEqual(tint.r, 1)
+            XCTAssertLessThan(tint.g, 0.6)
+            XCTAssertEqual(tint.g, tint.b, accuracy: 0.05)
+        }
+    }
+
     func testRedTargetSitsAtTheUsualAngle() {
         let r = Scopes.targets.first { $0.label == "R" }!.position
         XCTAssertEqual(atan2(r.y, r.x) * 180 / .pi, 103, accuracy: 3)

@@ -126,16 +126,47 @@ public struct Scopes: Sendable {
 
     // MARK: Drawing
 
-    /// The vectorscope trace: white, alpha from log density, transparent elsewhere.
+    /// The vectorscope trace: each bin in the colour that sits there (`vectorTint`), alpha from
+    /// log density, transparent elsewhere.
     public func vectorImage() -> CGImage? {
-        Self.densityImage(vector, width: Self.vectorSize, height: Self.vectorSize)
+        let tint = Self.vectorTint(zoom: zoom)
+        return Self.densityImage(vector, width: Self.vectorSize, height: Self.vectorSize) { tint[$0] }
     }
+
+    /// Per vectorscope bin at `zoom`, the colour its Cb and Cr make at mid luma, brightened so its
+    /// strongest channel is full: white at the centre, saturated hues at the rim. A bin's position
+    /// is its hue and chroma, so nothing needs counting per pixel.
+    static func vectorTint(zoom: Double) -> [(r: Double, g: Double, b: Double)] {
+        tintLock.lock()
+        defer { tintLock.unlock() }
+        if let cached = tints[zoom] { return cached }
+        let n = vectorSize, half = Double(n) / 2
+        var out = [(r: Double, g: Double, b: Double)](repeating: (1, 1, 1), count: n * n)
+        for y in 0..<n {
+            for x in 0..<n {
+                let cb = (Double(x) - half) / half * 0.5 / zoom, cr = (half - Double(y)) / half * 0.5 / zoom
+                // Rec.709 Y′CbCr back to R′G′B′, at Y′ 0.5.
+                let r = 0.5 + 1.5748 * cr, b = 0.5 + 1.8556 * cb
+                let g = (0.5 - 0.2126 * r - 0.0722 * b) / 0.7152
+                let c = (r: min(1, max(0, r)), g: min(1, max(0, g)), b: min(1, max(0, b)))
+                let top = max(c.r, c.g, c.b, 0.01)
+                out[y * n + x] = (c.r / top, c.g / top, c.b / top)
+            }
+        }
+        tints[zoom] = out
+        return out
+    }
+
+    private static let tintLock = NSLock()
+    nonisolated(unsafe) private static var tints: [Double: [(r: Double, g: Double, b: Double)]] = [:]
 
     public func waveformImage() -> CGImage? {
         Self.densityImage(waveform, width: waveformWidth, height: Self.waveformHeight)
     }
 
-    static func densityImage(_ counts: [UInt32], width: Int, height: Int) -> CGImage? {
+    /// White, or each bin in `tint`'s colour for it.
+    static func densityImage(_ counts: [UInt32], width: Int, height: Int,
+                             tint: ((Int) -> (r: Double, g: Double, b: Double))? = nil) -> CGImage? {
         guard width > 0, height > 0 else { return nil }
         // Normalise to a high percentile rather than the peak, so one flat area (a white wall)
         // doesn't make everything else invisible.
@@ -144,12 +175,13 @@ public struct Scopes: Sendable {
         let scale = 1 / log(1 + max(ref, 1))
         var out = [UInt8](repeating: 0, count: width * height * 4)
         for i in 0..<counts.count where counts[i] > 0 {
-            // At least faintly visible for a single pixel; premultiplied white.
-            let a = UInt8(min(255, 40 + 215 * min(1, log(1 + Double(counts[i])) * scale)))
-            out[i * 4] = a
-            out[i * 4 + 1] = a
-            out[i * 4 + 2] = a
-            out[i * 4 + 3] = a
+            // At least faintly visible for a single pixel; premultiplied.
+            let alpha = min(255, 40 + 215 * min(1, log(1 + Double(counts[i])) * scale))
+            let c = tint?(i) ?? (r: 1, g: 1, b: 1)
+            out[i * 4] = UInt8(alpha * c.r)
+            out[i * 4 + 1] = UInt8(alpha * c.g)
+            out[i * 4 + 2] = UInt8(alpha * c.b)
+            out[i * 4 + 3] = UInt8(alpha)
         }
         guard let provider = CGDataProvider(data: Data(out) as CFData) else { return nil }
         return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
