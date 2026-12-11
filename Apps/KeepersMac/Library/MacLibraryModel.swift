@@ -319,9 +319,14 @@ final class MacLibraryModel: ObservableObject {
     /// What the grid's Edit opens: the first selected keeper.
     var keeperToEdit: String? { selectedKeepers.first }
 
+    /// Each keeper's main variant, as the grid exports and pastes onto keepers.
+    func mainVariants(_ keys: [String]) -> [VariantRef] {
+        keys.compactMap { key in listing.keepers[key].map { VariantRef(key: key, id: $0.mainVariant) } }
+    }
+
     /// Each keeper's main variant, as Export… exports keepers from the grid.
     func mainTargets(_ keys: [String]) -> [ExportTarget] {
-        keys.compactMap { key in listing.keepers[key].map { ExportTarget(key: key, variant: $0.mainVariant) } }
+        mainVariants(keys).map { ExportTarget(key: $0.key, variant: $0.id) }
     }
 
     // MARK: Variants

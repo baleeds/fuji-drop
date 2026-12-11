@@ -15,15 +15,19 @@ struct KeepersMacApp: App {
     @State private var foreground = false
     @StateObject private var library = MacLibraryModel(session: .shared, culling: .mac)
     @StateObject private var exports = MacExportQueue(session: .shared)
-    @StateObject private var editor = MacEditorModel(session: .shared)
+    @StateObject private var editor: MacEditorModel
+    @StateObject private var paste: MacPasteModel
 
     init() {
         ImportConfiguration.mac.moveOldKeptFolder(named: "Kept RAF")   // → "Kept RAW", once
+        let editor = MacEditorModel(session: .shared)
+        _editor = StateObject(wrappedValue: editor)
+        _paste = StateObject(wrappedValue: MacPasteModel(session: .shared, editor: editor))
     }
 
     var body: some Scene {
         WindowGroup("Keepers") {
-            RootView(session: .shared, library: library, exports: exports, editor: editor)
+            RootView(session: .shared, library: library, exports: exports, editor: editor, paste: paste)
                 .frame(minWidth: 820, minHeight: 520)
                 .tint(.keepers)
                 .background(WindowFrameMemory(name: "Keepers Main Window"))
@@ -101,10 +105,11 @@ private struct RootView: View {
     @ObservedObject var library: MacLibraryModel
     @ObservedObject var exports: MacExportQueue
     let editor: MacEditorModel
+    let paste: MacPasteModel
 
     var body: some View {
         if session.isEnabled {
-            LibraryBrowser(model: library, session: session, exports: exports, culling: .mac, editor: editor)
+            LibraryBrowser(model: library, session: session, exports: exports, culling: .mac, editor: editor, paste: paste)
                 // Plugging the X-T1 in shows it under Import, wherever you are.
                 .onAppear { CullingModel.mac.camera.startIfAllowed() }
         } else {

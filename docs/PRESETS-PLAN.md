@@ -248,6 +248,44 @@ None at the moment.
      is a target, the editor reloads its edit.
    - One ⌘Z undoes the whole paste (B2). The paste queue shows progress while B3 runs.
    - Owner checks it on a real day.
+   - **Built (Dec 11), not yet checked in the app:** `Apps/KeepersMac/Library/MacPaste.swift`
+     (`MacPasteModel`, `PasteSheet`, the footer line) on the kit's:
+     - `KeepersLibrary.paste`: reads every target, runs Auto where needed, works out each
+       edit, writes them in one go, and returns the batch for undo plus what wasn't pasted.
+       Presets (B6) and the phone (B7) use the same call.
+     - `PasteReading.copy`: a variant as copied, from its original's header.
+     - `CopiedEdit.summary`: the sheet's numbers, as the editor's sliders show them (Kelvin
+       to 50, Tint from as shot, the angles shown). `offersAuto` and `mixesCameras` hold the
+       sheet's rules. `PasteChoices.remembered`/`remember` hold the per-device choices.
+
+     Downloads during a paste don't refresh the Library one by one
+     (`originalFile(refreshing: false)`); it refreshes once at the end. As built:
+     - ⌘C, ⌘V and ⇧⌘V are key handlers on the grid and the photo screen, as ⌘A is, so a
+       text field keeps its own. The same three are in the grid's right-click menu, the
+       photo's, and the ⋯ menu as Copy Edit, Paste Edit and Paste Edit….
+     - Copy: in the grid, the main variant of the one selected moment's first keeper (with
+       several selected, nothing). In the viewer, the variant shown. In the editor, the edit as it is that
+       moment. The original's header gives the as-shot white balance and size; it's
+       downloaded if it isn't on the Mac. Paste waits for a copy still reading; a later copy
+       wins over an earlier one.
+     - Paste: onto the main variants of every keeper of the grid's selected moments (or the
+       right-clicked moment), as Export, or the photo shown or open.
+       Choices are remembered in `UserDefaults` (`mac.paste.choices`). The sheet's choices
+       become the remembered ones; Cancel leaves them.
+     - The sheet only offers Auto when the copied photo has a baseline (Geometry always). A
+       remembered Auto shows as Fixed and stays remembered.
+     - The mixed-camera warning compares camera models. Targets without camera details don't
+       count.
+     - Progress, Stop, then "Pasted to N", what wasn't pasted, and Undo appear in the footer.
+       ⌘Z in the grid and the viewer undoes the last paste. In the editor ⌘Z is the editor's,
+       and a paste onto the open photo comes in as one of its steps (`takeFromLibrary`).
+     - A paste onto the open photo saves the editor's unsaved change first. A target changed
+       after the paste read it is skipped ("changed while pasting"). Targets a stopped paste
+       didn't reach are listed as stopped.
+     - In the editor, a paste that lands mid-drag comes in when the drag ends. It drops the
+       editor's pending autosave; that edit stays one ⌘Z back.
+     - A paste that writes nothing keeps the last paste's Undo. Pasting waits while an undo
+       runs.
 5. **B5: syncing presets.**
    - A library-wide record kind in `LibraryStore`: Folder, Drive and Memory stores, plus
      contract tests.

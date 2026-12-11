@@ -87,6 +87,26 @@ final class PasteReadingTests: XCTestCase {
             XCTAssertEqual(based[key]?.target.auto, warm[key]?.newAuto)
             XCTAssertEqual(based[key]?.target.regions, cold[key]?.target.regions, "regions from the record, as from the masks")
         }
+        // The whole paste (`KeepersLibrary.paste`): Light on Auto from the first photo onto the rest.
+        let firstVariant = await library.mainVariant(of: keys[0])
+        let first = try XCTUnwrap(firstVariant)
+        var source = try XCTUnwrap(first.auto)
+        source.exposure += 0.3
+        let copied = CopiedEdit(settings: source, auto: first.auto)
+        var choices = PasteChoices.defaults
+        choices[.light] = .auto
+        let rest = await targets().dropFirst().map { VariantRef(key: $0.key, id: $0.variant.id) }
+        let t0 = Date()
+        let outcome = await library.paste(copied, choices: choices, onto: rest, original: original)
+        report.append(String(format: "4. paste, Light on Auto, onto %d: %.1f s", rest.count, Date().timeIntervalSince(t0)))
+        XCTAssertTrue(outcome.failures.isEmpty, "\(outcome.failures)")
+        XCTAssertEqual(outcome.edit.writes.count, rest.count)
+        for ref in rest {
+            let pasted = await library.variant(ref.id, of: ref.key)
+            let v = try XCTUnwrap(pasted)
+            let auto = try XCTUnwrap(v.auto)
+            XCTAssertEqual(v.settings.exposure, min(max(auto.exposure + 0.3, -3), 3), accuracy: 1e-9, "its Auto plus the offset")
+        }
         print(report.joined(separator: "\n"))
     }
 }

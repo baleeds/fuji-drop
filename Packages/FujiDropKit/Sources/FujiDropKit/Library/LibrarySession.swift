@@ -635,8 +635,9 @@ public final class LibrarySession: ObservableObject {
     /// short continues from what arrived next time.
     /// `asked`: the owner is waiting for it; otherwise (a missing preview) the download follows
     /// "Use Cellular Data". `holding`: read for as long as an editor is open, so a staged copy
-    /// comes as a link that outlives it (`held`).
-    public func originalFile(for key: String, asked: Bool = true, holding: Bool = false,
+    /// comes as a link that outlives it (`held`). `refreshing` false: a download doesn't refresh
+    /// the Library (a paste or preset fetching many, which refreshes once when done).
+    public func originalFile(for key: String, asked: Bool = true, holding: Bool = false, refreshing: Bool = true,
                              progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> URL {
         guard let library, let item = await library.item(key) else { throw LibraryOriginalError.notInLibrary }
         if let (url, staged) = await library.originalLocation(of: key), FileManager.default.fileExists(atPath: url.path) {
@@ -646,7 +647,7 @@ public final class LibrarySession: ObservableObject {
         guard let driveStore else { throw LibraryOriginalError.originalMissing }
         let url = try await driveStore.downloadOriginal(named: item.original.fileName, of: item, asked: asked, progress: progress)
         recordCamera(item, from: url, in: library)
-        revision += 1
+        if refreshing { revision += 1 }
         return url
     }
 

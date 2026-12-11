@@ -19,6 +19,8 @@ struct LibraryBrowser: View {
     @ObservedObject var culling: CullingModel
     /// Passed on to the editor, which watches it itself.
     let editor: MacEditorModel
+    /// Copy and paste of edits; its own views watch it.
+    let paste: MacPasteModel
     @State private var exporting: [ExportTarget]?
     @State private var confirmEject = false
     /// Import or one of its days, while one's picked; otherwise the library's own scope shows.
@@ -41,18 +43,18 @@ struct LibraryBrowser: View {
                     if let open = model.open, let keeper = model.listing.keepers[open] {
                         // Viewing and editing alike: editing slides the editor's panel in.
                         // Every export from here writes the edit's latest change first.
-                        KeeperViewer(model: model, editor: editor, keeper: keeper,
+                        KeeperViewer(model: model, editor: editor, paste: paste, keeper: keeper,
                                      export: { targets in Task { await editor.saveNow(); exporting = targets } },
                                      exportDisabled: exports.isRunning)
                     } else {
                         // A grid of its own for each scope, so each comes back scrolled where it was.
-                        MomentGrid(model: model, open: { model.openKeeper($0) }, export: { exporting = $0 },
+                        MomentGrid(model: model, paste: paste, open: { model.openKeeper($0) }, export: { exporting = $0 },
                                    exportDisabled: exports.isRunning)
                             .id(model.scope)
                     }
                 }
                 Divider()
-                LibraryFooter(session: session, exports: exports, saves: culling.saves)
+                LibraryFooter(session: session, exports: exports, paste: paste, saves: culling.saves)
             }
             .navigationTitle(title)
             .navigationSubtitle(subtitle)
@@ -87,6 +89,7 @@ struct LibraryBrowser: View {
                 }
             }
         }
+        .pasteSheet(paste) { [model] refs in Set(refs.compactMap { model.listing.keepers[$0.key]?.camera?.model }) }
         .sheet(item: Binding(get: { exporting.map(ExportRequest.init) }, set: { if $0 == nil { exporting = nil } })) { request in
             ExportSheet(targets: request.targets, queue: exports, model: model)
         }
@@ -233,6 +236,7 @@ private struct LibrarySidebar: View {
 /// ⌘A selects all; double-click or ↵ opens the viewer.
 private struct MomentGrid: View {
     @ObservedObject var model: MacLibraryModel
+    let paste: MacPasteModel
     let open: (String) -> Void
     let export: ([ExportTarget]) -> Void
     /// An export is running: another waits for it.
@@ -320,6 +324,8 @@ private struct MomentGrid: View {
             model.selection = Set(days.flatMap(\.moments).compactMap(\.first))
             return .handled
         }
+        // ⌘C copies the one selected keeper's edit; ⌘V pastes onto every selected one.
+        .pasteKeys(paste, source: { copySource }, targets: { model.mainVariants(model.selectedKeepers) }, undo: true)
     }
 
     /// Right-click on a moment: the same actions, in the same order, as the toolbar and the
@@ -333,6 +339,20 @@ private struct MomentGrid: View {
             export(model.mainTargets(inSelection ? model.selectedKeepers : tile.moment))
         }
         .disabled(exportDisabled)
+        Divider()
+        // As Export: a paste lands on every keeper of the moments; a copy is of the moment's
+        // first keeper, the one its tile shows.
+        PasteMenuItems(paste: paste, source: inSelection ? nil : model.mainVariants([tile.id]).first,
+                       count: inSelection ? model.selection.count : tile.moment.count, selected: inSelection) { [model] in
+            model.mainVariants(inSelection ? model.selectedKeepers : tile.moment)
+        }
+    }
+
+    /// What ⌘C copies: the main variant of the one moment selected's first keeper (several
+    /// moments: nothing).
+    private var copySource: VariantRef? {
+        guard model.selection.count == 1, let first = model.selection.first else { return nil }
+        return model.mainVariants([first]).first
     }
 
     struct Tile {
@@ -471,6 +491,7 @@ private struct MomentTile: View, Equatable {
 struct LibraryFooter: View {
     @ObservedObject var session: LibrarySession
     @ObservedObject var exports: MacExportQueue
+    let paste: MacPasteModel
     /// Keeps from culling on their way into the library.
     @ObservedObject var saves: KeepQueue
 
@@ -485,6 +506,7 @@ struct LibraryFooter: View {
                 Divider().frame(height: 12)
                 ExportProgressLine(queue: exports, progress: progress)
             }
+            PasteFooterItem(paste: paste)
             Spacer()
             Text("● changed since export   ✓ exported").foregroundStyle(.secondary)
         }

@@ -90,4 +90,78 @@ public enum PasteReading {
         }
         return out
     }
+
+    /// `variant` as copied (⌘C): the settings it opens with on its original `raw`, its baseline,
+    /// the original's as shot and size. Nothing measured.
+    public static func copy(_ variant: Variant, of key: String, raw: URL, library: KeepersLibrary,
+                            camera: String?) async throws -> CopiedEdit {
+        let target = try await read(variant, of: key, raw: raw, library: library, auto: false, regions: false).target
+        return CopiedEdit(settings: target.settings, auto: target.auto, asShot: target.asShot, size: target.size, camera: camera)
+    }
+
+    /// Where a paste has got to: targets read so far, of how many, and how many Auto runs on
+    /// first (no baseline yet).
+    public struct Progress: Sendable {
+        public var done: Int
+        public var total: Int
+        public var autoFirst: Int
+    }
+
+    /// What a paste did: its `BatchEdit` (for undo), and the keepers it couldn't paste onto,
+    /// with why.
+    public struct Outcome: Sendable {
+        public var edit: BatchEdit
+        public var failures: [(key: String, reason: String)]
+    }
+}
+
+extension KeepersLibrary {
+    /// Pastes `copied` onto each of `refs` with `choices` (docs/PRESETS-PLAN.md, B4): each
+    /// variant read (`PasteReading.readAll`, Auto run first where an Auto-based group needs a
+    /// baseline it hasn't got), the edit worked out (`CopiedEdit.applied`), then all written
+    /// in one go (`apply`). Onto a new variant when `choices.newVariant`, which starts with the
+    /// photo's baseline; the main one keeps its own unless Auto made one for the paste. One
+    /// keeper failing doesn't stop the rest. A paste and a preset both go through here.
+    public func paste(_ copied: CopiedEdit, choices: PasteChoices, onto refs: [VariantRef],
+                      original: @escaping @Sendable (String) async throws -> URL,
+                      progress: @escaping @Sendable (PasteReading.Progress) -> Void = { _ in }) async -> PasteReading.Outcome {
+        let auto = copied.needsTargetAuto(choices)
+        var failures: [(key: String, reason: String)] = []
+        var targets: [(key: String, variant: Variant)] = []
+        for ref in refs {
+            guard let v = variant(ref.id, of: ref.key), !v.deleted else {
+                failures.append((ref.key, "not in the library any more"))
+                continue
+            }
+            guard !v.isReadOnly else {
+                failures.append((ref.key, "edited in a newer Keepers"))
+                continue
+            }
+            targets.append((ref.key, v))
+        }
+        let autoFirst = auto ? targets.filter { $0.variant.auto == nil }.count : 0
+        progress(.init(done: 0, total: targets.count, autoFirst: autoFirst))
+        let reads = await PasteReading.readAll(targets, library: self, auto: auto, regions: copied.needsTargetRegions(choices),
+                                               original: original) { done, total in
+            progress(.init(done: done, total: total, autoFirst: autoFirst))
+        }
+        var changes: [VariantChange] = []
+        for ((key, v), result) in zip(targets, reads) {
+            do {
+                let read = try result.get()
+                let settings = try copied.applied(onto: read.target, choices: choices)
+                changes.append(VariantChange(key: key, variant: choices.newVariant ? nil : v.id, settings: settings,
+                                             auto: choices.newVariant ? .some(read.target.auto) : read.newAuto.map { .some($0) },
+                                             expected: .init(v)))
+            } catch is CancellationError {
+                failures.append((key, "stopped"))
+            } catch {
+                failures.append((key, error.localizedDescription))
+            }
+        }
+        // Stopped before these were read.
+        failures += targets.dropFirst(reads.count).map { ($0.key, "stopped") }
+        let edit = await apply(changes)
+        return .init(edit: edit, failures: failures + edit.skipped)
+    }
 }

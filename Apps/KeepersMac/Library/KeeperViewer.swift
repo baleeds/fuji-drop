@@ -22,6 +22,8 @@ struct KeeperViewer: View {
     /// Not watched here (each change while editing would redraw the whole screen): the editor's
     /// own views watch it.
     let editor: MacEditorModel
+    /// Copy and paste: ⌘C and ⌘V on the photo shown (or open in the editor).
+    let paste: MacPasteModel
     let keeper: LibraryListing.Keeper
     /// Writes the edit's latest change first, while editing.
     let export: ([ExportTarget]) -> Void
@@ -140,6 +142,8 @@ struct KeeperViewer: View {
             let c = press.characters
             return editor.stepBrush(larger: c == "]" || c == "}", feather: c == "{" || c == "}") ? .handled : .ignored
         }
+        // In the editor ⌘Z is the editor's: a paste there is one of its steps.
+        .pasteKeys(paste, source: { pasteRef }, targets: { pasteTargets }, undo: !editing)
         .onKeyPress(.delete, phases: .down) { press in
             guard !editing, press.modifiers == .command else { return .ignored }
             confirmDelete = .keeper
@@ -172,6 +176,8 @@ struct KeeperViewer: View {
                         EditorMenuItems(editor: editor)
                         Divider()
                     }
+                    PasteMenuItems(paste: paste, source: pasteRef, count: pasteTargets.count) { pasteTargets }
+                    Divider()
                     if let shown { moreMenu(shown) }
                 } label: {
                     Label("More", systemImage: "ellipsis.circle")
@@ -259,8 +265,19 @@ struct KeeperViewer: View {
         }
         Button("Export…") { export([ExportTarget(key: keeper.id, variant: variant.id)]) }.disabled(exportDisabled)
         Divider()
+        let ref = VariantRef(key: keeper.id, id: variant.id)
+        PasteMenuItems(paste: paste, source: ref, count: 1) { [ref] }
+        Divider()
         moreMenu(variant)
     }
+
+    /// The variant ⌘C and ⌘V work on: the one open in the editor, else the one shown.
+    private var pasteRef: VariantRef? {
+        if editing { return editor.photo }
+        return shown.map { VariantRef(key: keeper.id, id: $0.id) }
+    }
+
+    private var pasteTargets: [VariantRef] { pasteRef.map { [$0] } ?? [] }
 
     /// The toolbar's ⋯: what else can be done to the variant shown and its keeper. Deleting
     /// waits until the editor is out (it holds the variant open).

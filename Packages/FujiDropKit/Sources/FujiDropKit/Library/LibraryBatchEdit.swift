@@ -10,9 +10,14 @@ public struct VariantChange: Sendable {
     public var settings: EditSettings
     /// The Auto baseline: nil leaves it as it is, `.some(nil)` clears it.
     public var auto: EditSettings??
+    /// The variant as the change was worked out from: if it's changed since (in the editor, on
+    /// another device), the change is skipped rather than overwrite that edit.
+    public var expected: BatchEdit.Recipe?
 
-    public init(key: String, variant: UUID?, name: String? = nil, settings: EditSettings, auto: EditSettings?? = nil) {
+    public init(key: String, variant: UUID?, name: String? = nil, settings: EditSettings, auto: EditSettings?? = nil,
+                expected: BatchEdit.Recipe? = nil) {
         (self.key, self.variant, self.name, self.settings, self.auto) = (key, variant, name, settings, auto)
+        self.expected = expected
     }
 }
 
@@ -23,7 +28,7 @@ public struct BatchEdit: Sendable {
         public var settings: EditSettings
         public var auto: EditSettings?
 
-        init(_ variant: Variant) { (settings, auto) = (variant.settings, variant.auto) }
+        public init(_ variant: Variant) { (settings, auto) = (variant.settings, variant.auto) }
     }
 
     /// A variant the change wrote: as it was (nil: the change made it) and as it left it.
@@ -48,6 +53,10 @@ extension KeepersLibrary {
                 let written: Variant, before: Variant?
                 if let id = change.variant {
                     before = variant(id, of: change.key)
+                    if let expected = change.expected, let before, BatchEdit.Recipe(before) != expected {
+                        edit.skipped.append((change.key, "changed while pasting"))
+                        continue
+                    }
                     written = try await updateVariant(id, of: change.key, settings: change.settings,
                                                       auto: change.auto, flush: false)
                 } else {

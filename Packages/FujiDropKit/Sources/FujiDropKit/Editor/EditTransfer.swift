@@ -91,6 +91,16 @@ public struct PasteChoices: Codable, Equatable, Sendable {
     /// The choices before any paste, and what the sheet's Defaults button goes back to.
     public static let defaults = PasteChoices([:])
 
+    /// The choices remembered under `key` (per device: only presets sync), else the defaults.
+    public static func remembered(_ key: String, in defaults: UserDefaults = .standard) -> PasteChoices {
+        defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(PasteChoices.self, from: $0) } ?? .defaults
+    }
+
+    /// Remembers these choices under `key`.
+    public func remember(_ key: String, in defaults: UserDefaults = .standard) {
+        defaults.set(try? JSONEncoder().encode(self), forKey: key)
+    }
+
     public subscript(group: EditSettings.Group) -> GroupMode {
         get {
             let mode = modes[group.rawValue] ?? group.defaultMode
@@ -147,7 +157,26 @@ public struct CopiedEdit: Codable, Equatable, Sendable {
         (self.settings, self.auto, self.asShot, self.size, self.camera) = (settings, auto, asShot, size, camera)
     }
 
+    /// `settings` and `auto` of a photo whose original is `source` (its as shot and size).
+    public init(settings: EditSettings, auto: EditSettings?, source: EditRenderer.Source, camera: String?) {
+        self.init(settings: settings, auto: auto, asShot: .init(kelvin: source.asShotTemperature, tint: source.asShotTint),
+                  size: source.size, camera: camera)
+    }
+
     public var hasAuto: Bool { auto != nil }
+
+    /// Whether a sheet offers Auto for `group`: not Look; the rest only with a baseline to
+    /// compare with, but Geometry's Auto is each photo's own (`mode`).
+    public func offersAuto(_ group: EditSettings.Group) -> Bool {
+        group.takesAuto && (hasAuto || group == .geometry)
+    }
+
+    /// Whether pasting onto photos from `cameras` mixes cameras (the sheet's warning: base
+    /// exposures differ, so Fixed Light lands differently). Unknown cameras don't count.
+    public func mixesCameras(_ cameras: Set<String>) -> Bool {
+        guard let camera else { return false }
+        return cameras.contains { $0 != camera }
+    }
 
     /// The mode `group` is pasted with: Auto falls back to Fixed when the source has no baseline.
     /// Not Geometry: its Auto is the target's own upright, which doesn't need the source's.

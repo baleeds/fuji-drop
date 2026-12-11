@@ -63,6 +63,24 @@ extension LibraryOutboxTests {
         XCTAssertEqual(edit.writes.map(\.ref.key), [a.key])
     }
 
+    /// Edited in the editor while the paste was reading it: that edit stays.
+    func testAVariantChangedWhilePastingIsLeft() async throws {
+        let (phone, _) = try library("iPhone")
+        let a = try await phone.keep(try keepRequest(1)), b = try await phone.keep(try keepRequest(2))
+        let liveA = await phone.variant(a.mainVariant, of: a.key), liveB = await phone.variant(b.mainVariant, of: b.key)
+        let readA = try XCTUnwrap(liveA), readB = try XCTUnwrap(liveB)
+        try await phone.updateVariant(a.mainVariant, of: a.key, settings: exposure(-0.3))
+
+        let edit = await phone.apply([(a, readA), (b, readB)].map {
+            VariantChange(key: $0.0.key, variant: $0.0.mainVariant, settings: exposure(0.9), expected: .init($0.1))
+        })
+        XCTAssertEqual(edit.skipped.map(\.key), [a.key])
+        XCTAssertEqual(edit.skipped.first?.reason, "changed while pasting")
+        XCTAssertEqual(edit.writes.map(\.ref.key), [b.key])
+        let stored = try await storedVariant(a.mainVariant, of: a)
+        XCTAssertEqual(stored?.settings, exposure(-0.3))
+    }
+
     /// Pasted on the phone while the Mac edits one of the same photos: undo leaves the Mac's
     /// edit, puts the other photo back, and both devices end up agreeing.
     func testUndoLeavesAnEditMadeElsewhere() async throws {
@@ -102,5 +120,43 @@ extension LibraryOutboxTests {
         try await phone.deleteVariant(made.ref.id, of: a.key)
         let left = await phone.undo(edit)
         XCTAssertEqual(left, [VariantRef(key: a.key, id: second.id)], "the rewritten one can't come back; the made one is just gone")
+    }
+
+    /// A keeper gone, and one whose original won't read: both reported, nothing written.
+    func testPasteReportsWhatItCouldNotPasteOnto() async throws {
+        let (phone, _) = try library("iPhone")
+        let a = try await phone.keep(try keepRequest(1))
+        var edit = EditSettings()
+        edit.exposure = 0.5
+        let outcome = await phone.paste(CopiedEdit(settings: edit), choices: .defaults,
+                                        onto: [VariantRef(key: a.key, id: a.mainVariant), VariantRef(key: "gone", id: UUID())],
+                                        original: { _ in throw CocoaError(.fileReadCorruptFile) })
+        XCTAssertTrue(outcome.edit.writes.isEmpty)
+        XCTAssertEqual(Set(outcome.failures.map(\.key)), [a.key, "gone"])
+        let main = await phone.mainVariant(of: a.key)
+        XCTAssertEqual(main?.settings, EditSettings())
+    }
+
+    /// Stopped part way: the keepers it never reached are reported as stopped.
+    func testAStoppedPasteReportsTheRestAsStopped() async throws {
+        let (phone, _) = try library("iPhone")
+        var items: [KeeperItem] = []
+        for n in 1...3 { items.append(try await phone.keep(try keepRequest(n))) }
+        var edit = EditSettings()
+        edit.exposure = 0.5
+        let paste = Task {
+            await phone.paste(CopiedEdit(settings: edit), choices: .defaults,
+                              onto: items.map { VariantRef(key: $0.key, id: $0.mainVariant) },
+                              original: { _ in
+                                  try await Task.sleep(for: .seconds(30))
+                                  throw CocoaError(.fileReadCorruptFile)
+                              })
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        paste.cancel()
+        let outcome = await paste.value
+        XCTAssertTrue(outcome.edit.writes.isEmpty)
+        XCTAssertEqual(outcome.failures.map(\.key), items.map(\.key))
+        XCTAssertEqual(Set(outcome.failures.map(\.reason)), ["stopped"])
     }
 }
