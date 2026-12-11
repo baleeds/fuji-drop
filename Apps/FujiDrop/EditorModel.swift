@@ -995,8 +995,8 @@ final class EditorModel: ObservableObject {
                 }
             }.get()
             self.source = source
-            var start = saved ?? .unedited(source)
-            for change in start.prepareForEditing(on: source) {
+            let (start, changes) = EditSettings.opening(saved, on: source)
+            for change in changes {
                 switch change {
                 case .beforeFilmStocks:
                     notes.append("Made before film stocks: it opens on Neutral, and Highlights, Shadows, Whites, Blacks and looks start again. Your saved photo stays as it is until you save.")
@@ -1242,9 +1242,7 @@ final class EditorModel: ObservableObject {
             let solved = await Background.editor {
                 Result { () throws -> AutoAdjust.Result in
                     progress("Analyzing…")
-                    let scene = try reading.autoScene
-                    return scene.solve(targets: AutoTuning.targets.adjusted(for: scene.classes), settings: before,
-                                       progress: progress)
+                    return try reading.solveAuto(from: before, progress: progress)
                 }
             }
             if case .finding = masks { autoStage = "Finding masks" }

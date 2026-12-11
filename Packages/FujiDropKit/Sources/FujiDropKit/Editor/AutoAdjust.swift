@@ -106,8 +106,9 @@ public enum AutoTuning {
 }
 
 /// Auto (`docs/AUTO-PLAN.md`): solves the editor's own sliders for a photo (Exposure,
-/// Highlights, Shadows, white balance, Vibrance), seen through the edit's stock. It writes slider
-/// values, so an Auto edit is an ordinary edit; everything else in the edit is kept.
+/// Highlights, Shadows, white balance, Vibrance), measured on Neutral whatever the edit's stock
+/// (`solve`). It writes slider values, so an Auto edit is an ordinary edit; everything else in
+/// the edit is kept.
 ///
 /// A1: Highlights and Shadows from the subject's dark end; Exposure from a subject meter (`Meter`):
 /// the camera's exposure compensation undone, corrected by Vision's subject (its brightness and

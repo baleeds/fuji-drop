@@ -28,6 +28,19 @@ public enum MaskRegion: String, CaseIterable, Sendable {
     /// Whether it's made by hand (a gradient, a brush, a smart selection), not found in the photo.
     public var isDrawn: Bool { isGradient || self == .brush || self == .selected }
 
+    /// Whether it was found, from what was measured: people, a subject, and which scene groups
+    /// (`SceneMask.has`). One rule for measured masks (`EditMasks.has`) and a saved record
+    /// (`PhotoMeasurements.regions`).
+    func found(people: Bool, subject: Bool, scene: (SceneGroup) -> Bool) -> Bool {
+        if let group = sceneGroup { return scene(group) }
+        switch self {
+        // Made by hand, not found.
+        case .linearGradient, .radialGradient, .brush, .selected: return false
+        case .subject, .background: return subject
+        default: return people
+        }
+    }
+
     /// The scene model's group; nil for the rest (Vision).
     public var sceneGroup: SceneGroup? {
         switch self {
@@ -221,15 +234,12 @@ public struct EditMasks: @unchecked Sendable {
     /// Whether People has anything to adjust: people or faces.
     public var hasPeople: Bool { people != nil || hasFaces }
 
+    /// The regions found (`has`).
+    public var regions: Set<MaskRegion> { Set(MaskRegion.allCases.filter(has)) }
+
     /// Whether the region was found in this photo.
     public func has(_ region: MaskRegion) -> Bool {
-        if let group = region.sceneGroup { return scene?.has(group) ?? false }
-        switch region {
-        // Made by hand, not found.
-        case .linearGradient, .radialGradient, .brush, .selected: return false
-        case .subject, .background: return subject != nil
-        default: return people != nil
-        }
+        region.found(people: people != nil, subject: subject != nil) { scene?.has($0) ?? false }
     }
 
     /// Share of the picture the region covers, if measured.
@@ -269,4 +279,14 @@ public struct EditMasks: @unchecked Sendable {
 
     /// The region's median sRGB-encoded luminance: its Contrast pivot.
     func midtone(_ region: MaskRegion) -> Double { tones(region).midtone }
+}
+
+extension MaskSlider {
+    /// The slider's range on a layer of `region`.
+    public func range(in region: MaskRegion) -> ClosedRange<Double> {
+        switch self {
+        case .exposure: return region.exposureRange
+        default: return SliderRange.standard
+        }
+    }
 }

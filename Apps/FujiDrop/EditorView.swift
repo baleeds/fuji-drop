@@ -529,7 +529,7 @@ private struct ToolPanel: View {
                 case .light:
                     // Tone changes the light reaching the stock (FilmLight).
                     SectionHeader("Exposure", first: true)
-                    EditSlider("Exposure", value: $model.settings.exposure, range: -3...3, format: "%+.2f EV", model: model)
+                    EditSlider("Exposure", value: $model.settings.exposure, range: SliderRange.exposure, format: "%+.2f EV", model: model)
                     EditSlider("Contrast", value: $model.settings.contrast, model: model)
                     // Their Local share follows their strength (FilmTuning.shadowsLocal(for:)).
                     SectionHeader("Tones")
@@ -699,7 +699,7 @@ private struct EditSlider: View {
     /// Hears the drag start and end.
     var onEditing: ((Bool) -> Void)?
 
-    init(_ title: String, value: Binding<Double>, range: ClosedRange<Double> = -1...1, format: String? = nil,
+    init(_ title: String, value: Binding<Double>, range: ClosedRange<Double> = SliderRange.standard, format: String? = nil,
          defaultValue: Double = 0, model: EditorModel, display: ((Double) -> String)? = nil,
          onEditing: ((Bool) -> Void)? = nil) {
         self.title = title
@@ -1395,11 +1395,11 @@ private struct MaskControls: View {
                 }
                 if selected.isPeople, model.hasFaces || model.settings.usesFaces {
                     SectionHeader("Face")
-                    EditSlider("Smooth Skin", value: $model.settings.faceSkin, range: 0...1, model: model, display: wholePercent)
-                    EditSlider("Eyes", value: $model.settings.faceEyes, range: 0...1, model: model, display: wholePercent)
-                    EditSlider("Teeth", value: $model.settings.faceTeeth, range: 0...1, model: model, display: wholePercent)
-                    EditSlider("Lips", value: $model.settings.faceLips, range: 0...1, model: model, display: wholePercent)
-                    EditSlider("Hair", value: $model.settings.faceHair, range: 0...1, model: model, display: wholePercent)
+                    EditSlider("Smooth Skin", value: $model.settings.faceSkin, range: SliderRange.unit, model: model, display: wholePercent)
+                    EditSlider("Eyes", value: $model.settings.faceEyes, range: SliderRange.unit, model: model, display: wholePercent)
+                    EditSlider("Teeth", value: $model.settings.faceTeeth, range: SliderRange.unit, model: model, display: wholePercent)
+                    EditSlider("Lips", value: $model.settings.faceLips, range: SliderRange.unit, model: model, display: wholePercent)
+                    EditSlider("Hair", value: $model.settings.faceHair, range: SliderRange.unit, model: model, display: wholePercent)
                 }
             }
             .disabled(!model.isAvailable(selected))
@@ -2074,11 +2074,11 @@ private struct CropControls: View {
             .chipStyle(selected: false)
             // As the picture shows: the same drag turns it the same way, flipped or not.
             // A fine grid over the picture while any of these drags (`CropGrid`).
-            EditSlider("Straighten", value: $model.settings.shownStraighten, range: -15...15, format: "%+.1f°", model: model,
+            EditSlider("Straighten", value: $model.settings.shownStraighten, range: SliderRange.straighten, format: "%+.1f°", model: model,
                        onEditing: { model.straightening = $0 })
-            EditSlider("Vertical", value: $model.settings.shownVertical, range: -30...30, format: "%+.1f°", model: model,
+            EditSlider("Vertical", value: $model.settings.shownVertical, range: SliderRange.upright, format: "%+.1f°", model: model,
                        onEditing: { model.straightening = $0 })
-            EditSlider("Horizontal", value: $model.settings.shownHorizontal, range: -30...30, format: "%+.1f°", model: model,
+            EditSlider("Horizontal", value: $model.settings.shownHorizontal, range: SliderRange.upright, format: "%+.1f°", model: model,
                        onEditing: { model.straightening = $0 })
         }
     }

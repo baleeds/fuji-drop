@@ -217,6 +217,11 @@ public struct Variant: Codable, Equatable, Sendable {
     /// start, sets at least the photo's base exposure).
     public var isUnedited: Bool { settings == EditSettings() }
 
+    /// The settings it opens with on `source` (`EditSettings.opening`).
+    public func opening(on source: EditRenderer.Source) -> (EditSettings, [EditSettings.OpeningChange]) {
+        EditSettings.opening(isUnedited ? nil : settings, on: source)
+    }
+
     /// The newest export from any device.
     public var lastExport: ExportRecord? { exports.max { $0.date < $1.date } }
 

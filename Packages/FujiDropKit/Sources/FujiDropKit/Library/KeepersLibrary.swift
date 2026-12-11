@@ -389,14 +389,14 @@ public actor KeepersLibrary {
 
     // MARK: Variants
 
-    /// A new variant (Duplicate as variant).
+    /// A new variant (Duplicate as variant). `flush` as in `updateVariant`.
     @discardableResult
     public func createVariant(of key: String, name: String, settings: EditSettings,
-                              auto: EditSettings? = nil) async throws -> Variant {
+                              auto: EditSettings? = nil, flush: Bool = true) async throws -> Variant {
         guard entries[key] != nil else { throw LibraryError.unknownItem(key) }
         let variant = Variant(name: name, settings: settings, auto: auto, modified: Stamp(date: now(), device: device))
         try storeVariant(variant, key: key)
-        await flushOutbox()
+        if flush { await flushOutbox() }
         return variant
     }
 
@@ -453,8 +453,8 @@ public actor KeepersLibrary {
 
     /// Deletes a variant, leaving a tombstone so a sync doesn't bring it back. The last live
     /// variant can't go (delete the keeper instead); deleting the main makes the first
-    /// remaining one main.
-    public func deleteVariant(_ id: UUID, of key: String) async throws {
+    /// remaining one main. `flush` as in `updateVariant`.
+    public func deleteVariant(_ id: UUID, of key: String, flush: Bool = true) async throws {
         guard let entry = entries[key], let variant = entry.variants[id], !variant.deleted else {
             throw LibraryError.unknownVariant(id)
         }
@@ -475,7 +475,7 @@ public actor KeepersLibrary {
             try storeItem(item)
             sharedPreviewsDue.insert(key)
         }
-        await flushOutbox()
+        if flush { await flushOutbox() }
     }
 
     /// Make main: the variant the feeds show and whose preview is the shared one.
@@ -1034,18 +1034,22 @@ public actor KeepersLibrary {
 
     /// The masks for an editor's Masks tool and Auto: the keeper's saved ones (fetched from the
     /// store if this device has no copies yet), else measured by `reading` and saved
-    /// (`saveMeasured`).
+    /// (`saveMeasured`). The work runs on the editor's queue, or `background` (a paste's, which
+    /// mustn't hold up an open editor's renders) on `Background.decode`.
     public func editorMasks(of key: String, reading: PhotoReading, saving: Bool,
-                            versions: [String: Int] = [:]) async throws -> EditMasks {
+                            versions: [String: Int] = [:], background: Bool = false) async throws -> EditMasks {
         let read = entries[key]?.item.measurements
+        let run: (@escaping @Sendable () -> EditMasks?) async -> EditMasks? = background
+            ? { await Background.decode($0) } : { await Background.editor($0) }
         if let saved = await savedMasks(of: key, fetching: true, versions: versions) {
             let masks = await baking(saved, read: read, of: key, versions: versions, saving: saving,
-                                     reference: { (try reading.referenceDecoded, reading.source) },
-                                     on: { await Background.editor($0) })
+                                     reference: { (try reading.referenceDecoded, reading.source) }, on: run)
             reading.use(savedMasks: masks)
             return masks
         }
-        let measured = try await Background.editor { Result { try reading.masks } }.get()
+        let measured = try await background
+            ? Background.decode { Result { try reading.masks } }.get()
+            : Background.editor { Result { try reading.masks } }.get()
         return saving ? await saveMeasured(measured, source: reading.source, of: key) : measured
     }
 

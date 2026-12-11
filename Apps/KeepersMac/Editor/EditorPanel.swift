@@ -343,7 +343,7 @@ struct EditSlider: View {
     /// leads, and the one being dragged stands out.
     private static let restingOpacity = 0.45
 
-    init(_ title: String, value: Binding<Double>, range: ClosedRange<Double> = -1...1, format: String? = nil,
+    init(_ title: String, value: Binding<Double>, range: ClosedRange<Double> = SliderRange.standard, format: String? = nil,
          defaultValue: Double = 0, model: MacEditorModel, display: ((Double) -> String)? = nil,
          onEditing: ((Bool) -> Void)? = nil) {
         self.title = title
@@ -514,7 +514,7 @@ private struct LightControls: View {
 
     var body: some View {
         SectionHeader("Exposure", first: true)
-        EditSlider("Exposure", value: $model.settings.exposure, range: -3...3, format: "%+.2f EV", model: model)
+        EditSlider("Exposure", value: $model.settings.exposure, range: SliderRange.exposure, format: "%+.2f EV", model: model)
         EditSlider("Contrast", value: $model.settings.contrast, model: model)
         SectionHeader("Tones")
         EditSlider("Highlights", value: $model.settings.highlights, model: model)
@@ -744,7 +744,7 @@ private struct MaskControls: View {
                 if selected.isPeople, model.hasFaces || model.settings.usesFaces {
                     SectionHeader("Face")
                     ForEach(Self.face, id: \.0) { title, path in
-                        EditSlider(title, value: $model.settings[dynamicMember: path], range: 0...1, model: model)
+                        EditSlider(title, value: $model.settings[dynamicMember: path], range: SliderRange.unit, model: model)
                     }
                 }
             }
@@ -1105,11 +1105,11 @@ private struct CropControls: View {
             Chip(title: "Flip", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") { model.mirror() }
         }
         // A fine grid over the picture while any of these drags (`CropGrid`).
-        EditSlider("Straighten", value: $model.settings.shownStraighten, range: -15...15, format: "%+.1f°", model: model,
+        EditSlider("Straighten", value: $model.settings.shownStraighten, range: SliderRange.straighten, format: "%+.1f°", model: model,
                    onEditing: { model.straightening = $0 })
-        EditSlider("Vertical", value: $model.settings.shownVertical, range: -30...30, format: "%+.1f°", model: model,
+        EditSlider("Vertical", value: $model.settings.shownVertical, range: SliderRange.upright, format: "%+.1f°", model: model,
                    onEditing: { model.straightening = $0 })
-        EditSlider("Horizontal", value: $model.settings.shownHorizontal, range: -30...30, format: "%+.1f°", model: model,
+        EditSlider("Horizontal", value: $model.settings.shownHorizontal, range: SliderRange.upright, format: "%+.1f°", model: model,
                    onEditing: { model.straightening = $0 })
         Note(model.cropping ? "Drag the frame's corners or inside it. ↵ or Done shows the crop." : "C or Show Crop Frame shows the whole picture with the crop frame.")
     }

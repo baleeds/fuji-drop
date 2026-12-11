@@ -858,6 +858,15 @@ extension EditSettings {
         case madeOnStack
     }
 
+    /// The settings an edit opens with on `source`: `saved`, or a new edit's (`unedited`) when
+    /// there's none, made ready (`prepareForEditing`); with what changed. Both editors and a
+    /// paste (`PasteReading`) start from it.
+    public static func opening(_ saved: EditSettings?, on source: EditRenderer.Source) -> (EditSettings, [OpeningChange]) {
+        var start = saved ?? .unedited(source)
+        let changes = start.prepareForEditing(on: source)
+        return (start, changes)
+    }
+
     /// Makes an edit ready to open on `source` (both editors, so an old recipe opens the same
     /// everywhere): the base exposure an edit from before the film stocks lacks, white balance
     /// and noise again for one made on a stack, and the lens one made before Vertical and
@@ -880,4 +889,16 @@ extension EditSettings {
         }
         return changes
     }
+}
+
+/// The editor's slider ranges, shared by the apps and the paste (which clamps to them).
+public enum SliderRange {
+    /// Most sliders.
+    public static let standard: ClosedRange<Double> = -1...1
+    public static let unit: ClosedRange<Double> = 0...1
+    public static let exposure: ClosedRange<Double> = -3...3
+    /// Straighten, in degrees.
+    public static let straighten: ClosedRange<Double> = -15...15
+    /// Vertical and Horizontal, in degrees.
+    public static let upright: ClosedRange<Double> = -30...30
 }

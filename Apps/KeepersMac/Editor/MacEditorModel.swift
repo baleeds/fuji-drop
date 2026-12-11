@@ -399,8 +399,8 @@ final class MacEditorModel: ObservableObject {
     /// The settings a variant opens with on `source` (`EditSettings.prepareForEditing`), with a
     /// note for each change made to an edit from long ago.
     nonisolated static func start(_ variant: Variant, source: EditRenderer.Source) -> (EditSettings, [String]) {
-        var start = variant.isUnedited ? .unedited(source) : variant.settings
-        let notes = start.prepareForEditing(on: source).map { change in
+        let (start, changes) = variant.opening(on: source)
+        let notes = changes.map { change in
             switch change {
             case .beforeFilmStocks:
                 return "Made before film stocks: it opens on Neutral, and Highlights, Shadows, Whites, Blacks and looks start again."
@@ -807,8 +807,7 @@ final class MacEditorModel: ObservableObject {
             let solved = await Background.editor {
                 Result { () throws -> AutoAdjust.Result in
                     progress("Analyzing…")
-                    let scene = try reading.autoScene
-                    return scene.solve(targets: AutoTuning.targets.adjusted(for: scene.classes), settings: before, progress: progress)
+                    return try reading.solveAuto(from: before, progress: progress)
                 }
             }
             let found = await finding?.value

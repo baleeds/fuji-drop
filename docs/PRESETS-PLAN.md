@@ -1,0 +1,264 @@
+# Copy, paste and presets
+
+Copy an edit from one photo and paste it onto others, and save edits as named presets. Mac
+first; presets sync to the phone later. Builds on the batch-paste decisions of Dec 3
+(`DESKTOP-PLAN.md`, Batch edits, on `claude/desktop-mockups`).
+
+## Decisions (owner, Dec 3 and Dec 10, 2026)
+
+- **Each group has its own switch: Fixed or Auto-based.** Fixed copies the source's values.
+  Auto-based copies the source's difference from its own Auto (the offset) and adds it to each
+  target's Auto.
+- **The look is always copied as is** (Auto never sets it, so an offset means nothing).
+- **Stored Auto baselines are used as they are** (`Variant.auto`). Nothing re-runs Auto to
+  refresh a baseline. A target with no baseline gets Auto run on it during the paste.
+- **A preset applies whole.** Off · Fixed · Auto per group is chosen when the preset is made
+  (or edited), not when it's applied: clicking a preset applies exactly that to the selected
+  photos, with no sheet (Dec 10; replaces "chosen at apply time").
+- **Presets have their own place in the UI**, not the Paste sheet (Dec 10).
+- **Presets sync between devices.** Mac first; the phone applies them later.
+- **A layer Auto made that the source deleted pastes as a deletion.**
+- **Geometry is off by default.** In Fixed mode the crop goes across as an aspect ratio
+  (centred), with straighten and rotation as values. In Auto-based mode, Geometry means each
+  target's own Auto upright.
+- **The groups are as in the table below.** Regions has its own switch. Settings Auto never
+  writes are copied as values in either mode. Noise reduction isn't pasted: each photo keeps
+  its own, set for its ISO (owner, Dec 11).
+- **Regions merge by region** (step 5 below).
+- **A source with no Auto baseline greys out Auto-based** ("No Auto to compare with").
+- **The sheet warns when a paste mixes cameras** (X-T1 and iPhone): their base exposures
+  differ, so Fixed Light lands differently on each.
+- A paste lands on each photo's main variant, or on a new variant if chosen. One undo
+  reverses the whole paste.
+- **The Paste sheet has one control per group: Off · Fixed · Auto** (Look: Off · As is), with
+  each group's numbers beside it (prototype option B, `docs/mockups/paste-options.html`).
+- **What you paste with becomes the default for the next paste**: the groups, their modes,
+  where it lands and gradients. ⇧⌘V opens the sheet with them; ⌘V pastes with them at once.
+  Cancel leaves them as they were. A "Defaults" button goes back to the original choices.
+  They're kept per device (presets are what syncs). When the source has no Auto, Auto shows
+  greyed out and stays the remembered choice for the next paste.
+
+## Groups
+
+| Group | Settings | Fixed | Auto-based |
+|---|---|---|---|
+| **Look** | stock and intensity, custom look, grain, halation, vignette | values | (no switch: values) |
+| **Light** | Exposure, Highlights, Shadows; Contrast, Whites, Blacks, Dehaze | values | target's Auto + offset for what Auto sets; values for the rest |
+| **White balance** | Temperature, Tint | values (Kelvin, tint); as shot pastes as as shot | target's Auto + offset (mireds; tint added) |
+| **Colour** | Vibrance, Saturation, mixer, grading | values | Vibrance and Saturation: target's Auto + offset; mixer and grading: values |
+| **Regions** | auto-mask layers (Sky, Background, Subject, Skin, …), their Choke and Feather | values per region | per region and slider: target's Auto + offset (a layer Auto didn't make counts as an offset from 0) |
+| **Faces** | Face Enhance (skin, eyes, teeth, lips, hair); the People and Skin layers | values | target's Auto + offset |
+| **Detail** | Texture, Clarity, Sharpening, Lens Blur (not Noise: each photo keeps its own) | values | offsets for what Auto sets; values for the rest |
+| **Geometry** | crop, straighten, rotation, mirror, Vertical, Horizontal | aspect ratio centred; values | target's Auto upright |
+
+Never copied: base exposure, focal35 (they belong to the photo), brush and smart selections,
+removals. Gradients: in Regions, off by default.
+
+## How a paste works out each target
+
+1. Start from the target's current settings.
+2. Apply Look and every Fixed group.
+3. If any group is Auto-based: take the target's `Variant.auto`; if it has none, run Auto on
+   the target and keep the result as its baseline. (Auto solves on Neutral, so the stock
+   doesn't affect it: `AutoAdjust.solve`.)
+4. For each Auto-based group, the target's Auto value plus the source's offset, clamped to
+   the slider's range.
+5. Regions: merge by region. A pasted region replaces the target's; the target's other layers
+   stay. A region the target doesn't have is skipped. A region the source deleted from its
+   Auto is removed.
+6. The result is ordinary values in the recipe; a later Auto doesn't move it. The target's
+   Auto button reads "Auto" afterwards.
+
+Offsets are measured at copy time (`source.settings − source.auto`), so editing the source
+after ⌘C doesn't change what's pasted.
+
+Known limits (accepted):
+- A baseline is what Auto gave when it ran. A later, changed Auto makes old baselines and
+  new ones disagree a little.
+- Auto leaves Dehaze, Saturation and detail alone where the edit already has them, so a
+  baseline depends slightly on what was in the edit before Auto ran.
+- Exposure added to make up for a stock is part of the offset (and of a Fixed value). Pasted
+  with the Look it's right; pasted without it onto a photo on another stock, it isn't.
+
+## Presets
+
+A preset is a library record next to the photos, synced like variants (newest `Stamp`
+wins, per preset). Proposed fields: `id`, `name`, `created`, `modified: Stamp`, each group's
+Off / Fixed / Auto, the source's `settings` and `auto` at save time, and the source camera.
+Keeping both `settings` and `auto` lets Edit switch a group between Fixed and Auto later
+without the original photo. A preset made from a photo with no Auto baseline can only hold
+Off or Fixed (Auto greyed out, as in a paste).
+
+Proposed (in the prototype, to confirm): a Presets panel in the editor's side panel; + makes a
+preset from the current photo (name, then Off · Fixed · Auto per group); clicking a preset
+applies it to the selected photos with one undo; Edit changes its name and groups, not its
+values; Delete removes it on every device.
+
+## Open questions
+
+None at the moment.
+
+## Build plan
+
+### What the code has today (Dec 10)
+
+- **Auto baselines** are saved by both editors (`Variant.auto`). Auto solves on Neutral, so a
+  baseline doesn't depend on the stock.
+- **No editor filmstrip on the Mac.** The editor shows one photo, paged with ← →. Choosing
+  several photos happens in the Library browser (`MacLibraryModel.selection`, used today by
+  Export…). So a multi-photo paste or preset targets the browser's selection; in the editor
+  it targets the open photo.
+- **Auto runs only inside the editor**, on the open photo and the neighbours it loads ahead.
+  Nothing yet runs Auto on a photo that isn't open, which a paste needs for targets with no
+  baseline.
+- **Undo is per photo**, inside the editor (`Snapshot`s). Nothing undoes a change across many
+  photos.
+- **The store only holds keepers' records** (`LibraryStore`: an item and its variants per
+  keeper). A preset belongs to no keeper, so syncing presets needs a library-wide record kind
+  in every store (Folder, Drive, Memory) and in `StoreContractTests`.
+- **Slider ranges live in the app** (`EditSlider(range:)` in `EditorPanel.swift`). Clamping
+  offsets in the kit needs those ranges in the kit.
+- **White balance nil means as shot.** An Auto-based white balance where the source or its
+  Auto is as shot needs the source's as-shot Kelvin and tint; onto a target whose Auto is as
+  shot, the target's (and the target's always, for clamping). A Fixed white balance left as
+  shot pastes as as shot, so it needs neither.
+
+### Milestones
+
+1. **B1: the transfer, in the kit** (`FujiDropKit/Editor`, no AppKit).
+   - `EditSettings.Group` (the plan's eight groups; not the editor's `Part`) and which fields
+     each one holds. Proposed: the People and Skin layers go with Faces, the other auto-mask
+     layers with Regions.
+   - `GroupMode` (Off, Fixed, Auto) and `PasteChoices` (a mode per group, where it lands,
+     gradients). Codable, for remembering the choices and for presets.
+   - `CopiedEdit` (settings, Auto baseline, as-shot white balance, camera), and
+     `applied(onto:targetAuto:targetAsShot:choices:)`: the per-target steps above.
+   - The slider ranges move into the kit, so the app and the transfer share them.
+   - Tests on made-up settings: each group in each mode, white balance in mireds including
+     as shot, clamping, a region missing on the target, a deleted Auto layer, drawn masks
+     left out, crop as an aspect across orientations, Geometry Auto taking the target's
+     upright.
+   - **Done (Dec 10, branch `presets`):** `Editor/EditTransfer.swift` (`EditSettings.Group`,
+     `GroupMode`, `PasteChoices`, `CopiedEdit`, `PasteTarget`, `SliderRange`) and
+     `EditTransferTests` (26 tests). As built:
+     - A target with no baseline gets Auto run on it during the paste (step 3), and its
+       result saved as the baseline. The kit's `applied(onto:choices:)` can't run Auto (that
+       needs the decoded photo and its masks), so the paste in B4 runs it first (B3) for every
+       target `needsTargetAuto` picks out, then calls `applied`. The errors `needsTargetAuto`
+       and `needsAsShot` only catch a caller that skipped that step. The person pasting never
+       sees them.
+     - People and Skin go with Faces.
+     - Regions skips a region not found in the target when the caller passes the target's
+       regions; without them every region counts as found.
+     - The gradients choice also covers masks combined from regions and gradients. They are
+       matched by layer id, so pasting again replaces them, and they use the target's own
+       masks.
+     - A Fixed crop needs both pixel sizes; without them the crop goes across as it is.
+     - A deletion is an Auto layer that's gone from the source altogether. One the source
+       inverted or combined is still there: the target's layer stays. With a Fixed paste
+       too, when the source has a baseline.
+     - Face Enhance is skipped on a target known to have no faces. The People layers follow
+       the person mask, like any region. A target with faces but no person mask gets Face
+       Enhance and no People layer.
+     - Detail leaves each target's own noise reduction alone, because it's set for that
+       photo's ISO.
+     - An Auto-based region layer shifts its sliders and keeps the source layer's other
+       values, the way Fixed does.
+     - A combined or inverted region layer keeps the region's id. With gradients on, it never
+       replaces the target's plain layer of that region: it is pasted on an id of its own,
+       the same every time, so pasting again still replaces it.
+     - Geometry Auto works without the source's baseline: it only takes the target's own
+       upright.
+     - Remembered choices and presets decode leniently: a mode a newer app added falls back to
+       the group's default.
+     - Region Choke is an offset in Auto mode (Auto sets the Background's); Feather is a value.
+     - `SliderRange` (in `EditSettings.swift`) gives both apps' sliders their ranges: the
+       `EditSlider` default, Exposure, Face Enhance, Straighten, Vertical and Horizontal.
+       `MaskSlider.range(in:)` gives a layer's.
+     - Which sliders Auto sets is one table in the paste (`autoSets`). If Auto starts setting
+       another slider, add it there.
+2. **B2: applying to many photos, in the library.** `KeepersLibrary` writes one edit to many
+   keepers (the main variant, or a new one) and returns what's needed to undo it: each
+   variant's settings and baseline before, and the variants it made. Undoing restores those
+   and removes the new variants. A two-device test on `MemoryStore`: a paste on one device
+   while the other edits one of the same photos.
+   - **Done (Dec 10):** `Library/LibraryBatchEdit.swift`: `KeepersLibrary.apply([VariantChange])`
+     returns a `BatchEdit`, and `undo(_:)` takes it back. `LibraryBatchEditTests` has 4 tests. As built:
+     - A change names a variant, or nil for a new one, named after its look. A new variant
+       isn't made main. A change can also set or clear the baseline, for one Auto made for the
+       paste.
+     - Every write is made locally, then all of them go to the store in one flush.
+       `createVariant` and `deleteVariant` have a `flush` option, as `updateVariant` already
+       had, so undo also sends everything in one flush.
+     - A keeper that can't be changed is listed in `skipped` with the reason, and the rest
+       go ahead. A change that leaves a variant as it was isn't counted.
+     - Undo puts back each variant's settings and baseline, a baseline Auto made for the
+       paste included, and deletes the variants the paste made. A variant changed since,
+       on this device or another, is left alone and returned, so undo never throws away a
+       later edit. A new variant that has since been made main is also left. So is a
+       rewritten variant deleted since: it can't be brought back.
+3. **B3: Auto outside the editor.** Run Auto on a keeper that isn't open: original (downloaded
+   if needed), decode, masks and scene, the same steps the editor uses for its neighbours.
+   Save the result as the variant's baseline. Runs as a queue with progress, under the Vision
+   limit. **Spike first:** seconds per photo on the Mac, RAF and iPhone, to know whether a
+   20-photo paste is quick or needs a progress bar.
+   - **Done (Dec 10):** `Library/PasteReading.swift`:
+     - `PasteReading.read` reads one variant into a `PasteTarget`, with the settings it would
+       open with, the as-shot white balance, the size and the regions found. When Auto is
+       asked for and the variant has no baseline, it runs Auto first, the editor's way:
+       saved masks, or measured and saved; then Auto's scene, the solve and the region recipe.
+       It returns the new baseline (`newAuto`) to save with the paste.
+     - Regions and faces are read only when the paste touches Regions or Faces
+       (`CopiedEdit.needsTargetRegions`). A keeper with no saved record has its masks
+       measured and saved, rather than every region counting as found.
+     - `readAll` returns one result per target, in order, so two variants of one keeper both
+       come back. When cancelled, it stops at once and cancels its downloads.
+     - Without Auto, regions come from the keeper's saved masks record alone
+       (`PhotoMeasurements.regions`). That's one small file; no mask image is fetched or
+       decoded. The record and measured masks share one rule (`MaskRegion.found`).
+     - `readAll` reads the targets one at a time, with the next 3 originals downloading
+       meanwhile. It reports done and total after each target, and one failing doesn't stop
+       the rest.
+   - **Spike (Dec 10, this Mac, optimised build, VisionGate 2):** `PasteReadingTests`, 8
+     samples (6 RAF, 2 NEF), read one after another:
+
+     | Case | Per photo | 8 photos |
+     |---|---|---|
+     | New keeper: masks measured and saved, then Auto | 3.1 s (2.6–4.5) | 24.6 s |
+     | Masks saved, no baseline: Auto alone | 1.3 s (1.1–1.7) | 10.7 s |
+     | Baseline already there: header and saved masks | 0.1 s | 1.0 s |
+
+     Auto from the saved masks gave the same baseline as the first run on all 8. A second run
+     after the clean-up (masks measured on the paste's queue, not the editor's) gave 2.9 s,
+     1.0 s and 0.1 s a photo. With regions read from the record: 2.6 s, 0.9 s and under
+     0.05 s; the regions matched the masks' on all 8.
+   - The settings a variant opens with (`Variant.opening(on:)`, `EditSettings.opening`) and
+     Auto on a reading (`PhotoReading.solveAuto`) are in the kit. Both editors and
+     `PasteReading` use them, so a pasted baseline is the one the editor's Auto gives. The phone
+     isn't measured yet: there are no iPhone samples on the Mac, and it needs a run on the
+     device.
+4. **B4: copy and paste on the Mac.**
+   - ⌘C in the editor copies the open photo's edit. In the browser it copies the single
+     selected photo's main variant.
+   - ⌘V pastes at once with the remembered choices. ⇧⌘V opens the sheet: one Off · Fixed ·
+     Auto control per group with its numbers, Defaults, the mixed-camera warning, Auto
+     greyed out when the source has no baseline.
+   - The choices are remembered in `UserDefaults` (per device).
+   - Targets: the browser's selection, or the open photo in the editor. When the open photo
+     is a target, the editor reloads its edit.
+   - One ⌘Z undoes the whole paste (B2). The paste queue shows progress while B3 runs.
+   - Owner checks it on a real day.
+5. **B5: syncing presets.**
+   - A library-wide record kind in `LibraryStore`: Folder, Drive and Memory stores, plus
+     contract tests.
+   - The `Preset` record: name, a mode per group, settings and baseline, camera, `Stamp`.
+     A preset from a newer app is read but never written back, as with variants.
+   - The newest edit wins. Deleting leaves a marker, so another device doesn't bring the
+     preset back.
+6. **B6: presets on the Mac.** The Presets panel in the editor's side panel: + makes a preset
+   from the open photo; a click applies it to the open photo; Edit and Delete. In the
+   browser, a Presets menu applies one to the selection. One undo, as with a paste.
+7. **B7: the phone.** Apply synced presets, then copy and paste.
+
+B1 and the B3 spike don't depend on anything and can start together. B4 needs B1 to B3. B5
+can run alongside B4. B6 needs B5.

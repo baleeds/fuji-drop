@@ -148,7 +148,7 @@ extension AutoAdjust {
             subject = masks.has(.subject)
             sky = masks.has(.sky) ? masks.coverage(.sky) ?? 0 : 0
             mountains = masks.has(.mountains) ? masks.coverage(.mountains) ?? 0 : 0
-            regions = Set(MaskRegion.allCases.filter(masks.has))
+            regions = masks.regions
             snow = masks.classes[.snow] ?? 0
         }
     }
