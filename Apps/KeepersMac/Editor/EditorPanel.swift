@@ -31,70 +31,108 @@ struct EditorPanel: View {
     }
 }
 
-/// The scopes in one black block across the top of the panel: the histogram, then the
-/// vectorscope and waveform side by side. Each turns on and off from the row of names; with none
+/// The scopes in one dark block across the top of the panel, each on its own tile: the
+/// histogram, then the vectorscope and waveform side by side. Each turns on and off from the row of names; with none
 /// on, nothing is measured. They measure what's on screen, or the area marked with Area (a patch
 /// of skin, say), until it's cleared.
 private struct ScopesBlock: View {
     @ObservedObject var model: MacEditorModel
-    @ObservedObject var traces: MacScopeTraces
+    @ObservedObject var traces: ScopeTraces
 
     var body: some View {
         VStack(spacing: 8) {
-            HStack(spacing: 4) {
-                ForEach(MacEditorModel.ScopeKind.allCases) { kind in
-                    let on = model.shownScopes.contains(kind)
-                    Button {
-                        if on { model.shownScopes.remove(kind) } else { model.shownScopes.insert(kind) }
-                    } label: {
-                        Text(kind.rawValue)
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 7).padding(.vertical, 3)
-                            .foregroundStyle(on ? Color.white : Color.white.opacity(0.4))
-                            .background(on ? Color.white.opacity(0.14) : .clear, in: Capsule())
-                            .contentShape(Capsule())
+            HStack(spacing: 8) {
+                // Several can be on at once: a segmented row of toggles, as wide as there's room.
+                HStack(spacing: 2) {
+                    ForEach(MacEditorModel.ScopeKind.allCases) { kind in
+                        let on = model.shownScopes.contains(kind)
+                        Button {
+                            if on { model.shownScopes.remove(kind) } else { model.shownScopes.insert(kind) }
+                        } label: {
+                            Text(kind.rawValue)
+                                .font(.caption2.weight(.medium))
+                                .lineLimit(1)
+                                .padding(.horizontal, 6).padding(.vertical, 3)
+                                .frame(maxWidth: .infinity)
+                                .foregroundStyle(on ? Color(white: 0.95) : Color(white: 0.55))
+                                .background {
+                                    if on {
+                                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                            .fill(Color(white: 0.23))
+                                            .shadow(color: .black.opacity(0.4), radius: 1, y: 1)
+                                    }
+                                }
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(on ? "Hide the \(kind.rawValue.lowercased())" : "Show the \(kind.rawValue.lowercased())")
                     }
-                    .buttonStyle(.plain)
-                    .help(on ? "Hide the \(kind.rawValue.lowercased())" : "Show the \(kind.rawValue.lowercased())")
                 }
-                Spacer()
+                .padding(2)
+                .background(Color(white: 0.07), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color(white: 0.17), lineWidth: 1))
                 ScopeAreaButtons(model: model)
             }
+            .padding(.bottom, 2)
             if model.shownScopes.contains(.histogram) {
-                HistogramView(histogram: traces.current.histogram)
+                HistogramGraph(histogram: traces.current.histogram)
                     .equatable()
-                    .frame(height: 70)
+                    .frame(height: 74)
                     .help("Red, green and blue, with luma in white")
             }
             let vector = model.shownScopes.contains(.vectorscope), wave = model.shownScopes.contains(.waveform)
             if vector || wave {
-                HStack(spacing: 6) {
-                    if vector {
-                        Vectorscope(trace: traces.current.vector, zoom: model.scopeZoom)
-                            .aspectRatio(1, contentMode: .fit)
-                            .onTapGesture { model.scopeZoom = model.scopeZoom == 1 ? 2 : 1 }
-                            .help("Vectorscope (click for 2×)")
-                    }
-                    if wave {
-                        Waveform(trace: traces.current.waveform)
-                            .help("Luma waveform")
+                // They span the block's width and grow with it, in the shape they have at the
+                // panel's default (120 tall there), up to a height, as the tools below them share
+                // what's left of the window: past it they stay that tall and the waveform widens.
+                // On its own, the vectorscope is a square as wide as the block. Either way the
+                // block stays as tall as what's in it.
+                let alone = vector && !wave
+                WidthScaled(ratio: alone ? 1 : 300 / 120, maxHeight: alone ? .infinity : 220) {
+                    HStack(spacing: 8) {
+                        if vector {
+                            Vectorscope(trace: traces.current.vector, zoom: model.scopeZoom)
+                                .aspectRatio(1, contentMode: .fit)
+                                .onTapGesture { model.scopeZoom = model.scopeZoom == 1 ? 2 : 1 }
+                                .help("Vectorscope (click for 2×)")
+                        }
+                        if wave {
+                            Waveform(trace: traces.current.waveform)
+                                .help("Luma waveform")
+                        }
                     }
                 }
-                // They grow with the panel's width, in the shape they have at its default (280
-                // and 120 tall there); on its own, the vectorscope takes the block's width. Up to
-                // a height, as the tools below them share what's left of the window.
-                .aspectRatio(vector && !wave ? 300 / 280 : 300 / 120, contentMode: .fit)
-                .frame(maxWidth: .infinity, maxHeight: vector && !wave ? 480 : 220)
             }
         }
-        .padding(10)
+        .padding(.horizontal, 10)
+        .padding(.top, 10)
+        .padding(.bottom, 12)
         .frame(maxWidth: .infinity)
-        .background(Color.black)
+        .background(Color(white: 0.11))
     }
 }
 
-/// Area: arms a drag over the picture to mark what the scopes measure; with an area marked, a
-/// cross clears it (back to what's on screen).
+/// Lays its content out across the whole width it's offered, `width / ratio` tall but no taller
+/// than `maxHeight`, whatever height is on offer: so the scopes take the block's width and the
+/// block hugs them.
+private struct WidthScaled: Layout {
+    let ratio: CGFloat, maxHeight: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 300
+        return CGSize(width: width, height: min(width / ratio, maxHeight))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for subview in subviews {
+            subview.place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center,
+                          proposal: ProposedViewSize(bounds.size))
+        }
+    }
+}
+
+/// Area, an icon (its name on hover): arms a drag over the picture to mark what the scopes
+/// measure; with an area marked, a cross clears it (back to what's on screen).
 private struct ScopeAreaButtons: View {
     @ObservedObject var model: MacEditorModel
 
@@ -104,10 +142,9 @@ private struct ScopeAreaButtons: View {
             Button {
                 model.selectingScopeRegion.toggle()
             } label: {
-                Label("Area", systemImage: "viewfinder")
-                    .labelStyle(.titleAndIcon)
-                    .font(.caption2.weight(.semibold))
-                    .padding(.horizontal, 7).padding(.vertical, 3)
+                Image(systemName: "viewfinder")
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 6).padding(.vertical, 4)
                     .foregroundStyle(armed || marked ? Color.white : Color.white.opacity(0.4))
                     .background(armed ? Color.accentColor.opacity(0.6) : marked ? Color.white.opacity(0.14) : .clear,
                                 in: Capsule())
@@ -115,9 +152,10 @@ private struct ScopeAreaButtons: View {
             }
             .buttonStyle(.plain)
             .disabled(model.cropping)
+            .accessibilityLabel("Area")
             .help(armed ? "Drag over the picture to mark the area (R; a click goes back to the whole view)"
-                  : marked ? "Measuring the marked area: mark another (R)"
-                  : "Measure only part of the picture: drag over it (R)")
+                  : marked ? "Area: measuring the marked area; mark another (R)"
+                  : "Area: measure only part of the picture by dragging over it (R)")
             if marked {
                 Button {
                     model.scopeRegion = nil
@@ -129,58 +167,6 @@ private struct ScopeAreaButtons: View {
                 }
                 .buttonStyle(.plain)
                 .help("Measure what's on screen again")
-            }
-        }
-    }
-}
-
-/// Red, green and blue as filled curves that add where they overlap (white where all three
-/// do), and luma as a white line over them. Scaled to the tallest hill short of the ends
-/// (`Scopes.Histogram.peak`: a narrow spike runs off the top); clipped ends (pure black or
-/// white) are marked along the edges.
-private struct HistogramView: View, Equatable {
-    let histogram: Scopes.Histogram?
-
-    var body: some View {
-        Canvas { ctx, size in
-            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.black))
-            // Quarter lines.
-            for i in 1..<4 {
-                let x = size.width * CGFloat(i) / 4
-                ctx.stroke(Path { $0.move(to: CGPoint(x: x, y: 0)); $0.addLine(to: CGPoint(x: x, y: size.height)) },
-                           with: .color(.white.opacity(0.08)), lineWidth: 1)
-            }
-            guard let h = histogram else { return }
-            // The ends hold every clipped pixel: left out of the scale.
-            let peak = h.peak
-            guard peak > 0 else { return }
-            func curve(_ bins: [UInt32], closed: Bool) -> Path {
-                var p = Path()
-                let n = bins.count
-                for (i, count) in bins.enumerated() {
-                    let x = size.width * CGFloat(i) / CGFloat(n - 1)
-                    let y = size.height * (1 - min(1, CGFloat(count) / CGFloat(peak)))
-                    if i == 0 { p.move(to: CGPoint(x: x, y: closed ? size.height : y)) }
-                    p.addLine(to: CGPoint(x: x, y: y))
-                }
-                if closed { p.addLine(to: CGPoint(x: size.width, y: size.height)); p.closeSubpath() }
-                return p
-            }
-            ctx.drawLayer { layer in
-                layer.blendMode = .plusLighter
-                layer.fill(curve(h.red, closed: true), with: .color(Color(red: 0.9, green: 0.2, blue: 0.2).opacity(0.75)))
-                layer.fill(curve(h.green, closed: true), with: .color(Color(red: 0.2, green: 0.85, blue: 0.3).opacity(0.75)))
-                layer.fill(curve(h.blue, closed: true), with: .color(Color(red: 0.25, green: 0.4, blue: 1).opacity(0.75)))
-            }
-            ctx.stroke(curve(h.luma, closed: false), with: .color(.white.opacity(0.9)), lineWidth: 1)
-            // Clipping: a mark at each end, as bright as the share of pixels there.
-            let total = Double(h.luma.reduce(0, +))
-            if total > 0 {
-                for (end, x) in [(h.luma[0], 0.0), (h.luma[255], size.width - 3)] where end > 0 {
-                    let share = min(1, Double(end) / total * 20)
-                    ctx.fill(Path(CGRect(x: x, y: 0, width: 3, height: size.height)),
-                             with: .color(.white.opacity(0.25 + 0.75 * share)))
-                }
             }
         }
     }

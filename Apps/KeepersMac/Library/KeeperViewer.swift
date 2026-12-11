@@ -69,7 +69,9 @@ struct KeeperViewer: View {
                     HStack(spacing: 0) {
                         PanelResizeHandle(width: $panelWidth)
                         EditorPanel(model: editor)
-                            .frame(width: panelWidth)
+                            // A width kept from when the panel could be narrower comes up to the least.
+                            .frame(width: min(max(panelWidth, PanelResizeHandle.range.lowerBound),
+                                              PanelResizeHandle.range.upperBound))
                     }
                     .transition(.move(edge: .trailing))
                 }

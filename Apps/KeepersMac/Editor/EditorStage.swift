@@ -136,8 +136,9 @@ private struct ConflictBar: View {
 /// double-click puts it back). Drawn as the divider it replaces, with a wider grip.
 struct PanelResizeHandle: View {
     @Binding var width: Double
-    static let defaultWidth = 320.0
-    static let range = 280.0...640.0
+    static let defaultWidth = 340.0
+    /// Narrower, the scope names and the tool tabs wrap.
+    static let range = 320.0...640.0
     @State private var startWidth: Double?
 
     var body: some View {
