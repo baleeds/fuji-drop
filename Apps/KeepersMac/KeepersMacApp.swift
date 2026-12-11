@@ -27,6 +27,7 @@ struct KeepersMacApp: App {
                 .frame(minWidth: 820, minHeight: 520)
                 .tint(.keepers)
                 .background(WindowFrameMemory(name: "Keepers Main Window"))
+                .background(NeutralWindow())
         }
         .onChange(of: scenePhase, initial: true) {
             switch scenePhase {
@@ -45,8 +46,26 @@ struct KeepersMacApp: App {
         }
 
         Settings {
-            LibraryStatusView(session: .shared)
-                .frame(width: 520, height: 460)
+            TabView {
+                GeneralSettings()
+                    .tabItem { Label("General", systemImage: "gearshape") }
+                LibraryStatusView(session: .shared)
+                    .tabItem { Label("Library", systemImage: "photo.on.rectangle") }
+            }
+            .frame(width: 520, height: 460)
+        }
+    }
+}
+
+/// The window's own background a fixed neutral grey (`Neutral`), not the system's tinted one.
+private struct NeutralWindow: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Hook() }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    private final class Hook: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.backgroundColor = Neutral.nsWindow
         }
     }
 }
@@ -127,5 +146,34 @@ final class KeepersMacDelegate: NSObject, NSApplicationDelegate {
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
+    }
+}
+
+/// How the photo is shown in the viewer and editor: the neutral grey round it, and how much.
+private struct GeneralSettings: View {
+    @AppStorage(PhotoSurround.backdropKey) private var backdrop = PhotoSurround.Backdrop.dark
+    @AppStorage(PhotoSurround.marginKey) private var margin = PhotoSurround.defaultMargin
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Background", selection: $backdrop) {
+                    ForEach(PhotoSurround.Backdrop.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                LabeledContent("Margin") {
+                    HStack {
+                        Slider(value: $margin, in: PhotoSurround.marginRange, step: 4)
+                        Text("\(Int(margin)) pt").monospacedDigit().frame(width: 48, alignment: .trailing)
+                    }
+                }
+            } header: {
+                Text("Photo")
+            } footer: {
+                Text("Behind and around the photo in the viewer and the editor. Neutral greys, so judging colour isn't thrown by the wallpaper's tint.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
     }
 }

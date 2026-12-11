@@ -27,7 +27,7 @@ struct EditorPanel: View {
             .scrollIndicators(.automatic)
         }
         .disabled(model.phase != .ready)
-        .background(.background.secondary)
+        .background(Neutral.raised)
     }
 }
 
