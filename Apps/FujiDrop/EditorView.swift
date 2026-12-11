@@ -828,17 +828,19 @@ private struct ColorControls: View {
             EditSlider("Vibrance", value: $model.settings.vibrance, model: model)
             EditSlider("Saturation", value: $model.settings.saturation, model: model)
         case .mixer:
-            MixerControls(model: model)
+            MixerControls(model: model, mixer: $model.settings.colorMixer)
         case .wheels:
-            WheelControls(model: model)
+            WheelControls(model: model, grading: $model.settings.colorGrading)
         }
     }
 }
 
 /// The colour mixer (`ColorMixer`): a swatch for each of the eight colours (a dot on those
-/// changed), and the selected one's Hue, Saturation and Luminance.
+/// changed), and the selected one's Hue, Saturation and Luminance. The whole frame's (the Color
+/// tool) or a mask's.
 private struct MixerControls: View {
     @ObservedObject var model: EditorModel
+    @Binding var mixer: ColorMixer
 
     var body: some View {
         let selected = model.mixerColor
@@ -855,7 +857,7 @@ private struct MixerControls: View {
                         .overlay {
                             if selected == color { Circle().strokeBorder(Color.primary, lineWidth: 2) }
                         }
-                        .editedDot(!model.settings.colorMixer[color].isIdentity, x: 0, y: 0)
+                        .editedDot(!mixer[color].isIdentity, x: 0, y: 0)
                         .frame(maxWidth: .infinity)
                         .contentShape(Rectangle())
                 }
@@ -867,12 +869,12 @@ private struct MixerControls: View {
         .padding(.vertical, 6)
         .fadesWhileSliding()
         SectionHeader(selected.name)
-        EditSlider("Hue", value: $model.settings.colorMixer[selected].hue, model: model, display: { v in
+        EditSlider("Hue", value: $mixer[selected].hue, model: model, display: { v in
             let n = Int((v * 100).rounded())
             return n == 0 ? "0" : String(format: "%+d %@", n, (v < 0 ? selected.previous : selected.next).name.lowercased())
         })
-        EditSlider("Saturation", value: $model.settings.colorMixer[selected].saturation, model: model)
-        EditSlider("Luminance", value: $model.settings.colorMixer[selected].luminance, model: model)
+        EditSlider("Saturation", value: $mixer[selected].saturation, model: model)
+        EditSlider("Luminance", value: $mixer[selected].luminance, model: model)
     }
 }
 
@@ -883,22 +885,24 @@ extension MixerColor {
 
 /// The colour wheels (`ColorGrading`): Shadows, Midtones and Highlights side by side, each a
 /// close-up of the wheel round its tint (`ColorWheel`); then each range's Luminance, and Balance.
+/// The whole frame's (the Color tool) or a mask's.
 private struct WheelControls: View {
     @ObservedObject var model: EditorModel
+    @Binding var grading: ColorGrading
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             ForEach(ColorGrading.Range.allCases) { range in
-                ColorWheel(title: range.name, wheel: $model.settings.colorGrading[range], model: model)
+                ColorWheel(title: range.name, wheel: $grading[range], model: model)
                     .frame(maxWidth: .infinity)
             }
         }
         .padding(.top, 8)
         SectionHeader("Luminance")
         ForEach(ColorGrading.Range.allCases) { range in
-            EditSlider(range.name, value: $model.settings.colorGrading[range].luminance, model: model)
+            EditSlider(range.name, value: $grading[range].luminance, model: model)
         }
-        EditSlider("Balance", value: $model.settings.colorGrading.balance, model: model, display: { v in
+        EditSlider("Balance", value: $grading.balance, model: model, display: { v in
             let n = Int((v * 100).rounded())
             return n == 0 ? "0" : String(format: "%+d", n)
         })
@@ -1403,6 +1407,10 @@ private struct MaskControls: View {
                     EditSlider("Teeth", value: $model.settings.faceTeeth, range: SliderRange.unit, model: model, display: wholePercent)
                     EditSlider("Lips", value: $model.settings.faceLips, range: SliderRange.unit, model: model, display: wholePercent)
                     EditSlider("Hair", value: $model.settings.faceHair, range: SliderRange.unit, model: model, display: wholePercent)
+                }
+                // Lens Blur at the bottom of every mask.
+                ForEach(selected.layers) { layer in
+                    MaskSliders(model: model, layer: layer, lens: true)
                 }
             }
             .disabled(!model.isAvailable(selected))
@@ -1955,16 +1963,44 @@ private struct SelectionStrip: View {
 }
 
 /// One layer's sliders, in its region's sections (`MaskRegion.sliderSections`, shared by both
-/// editors).
+/// editors), then its own mixer and wheels (`MaskRegion.hasColorTools`): a chip for each (a dot
+/// on one with edits), the chosen one's controls under it; tapped again, it closes.
 private struct MaskSliders: View {
     @ObservedObject var model: EditorModel
     let layer: Mask
+    /// Its Lens section alone (true), shown last of all, under the Color Tools and People's
+    /// Face; or everything else (false).
+    var lens = false
     private var region: MaskRegion { layer.region }
+    /// The mask's colour page open, if any.
+    @State private var colorPage: MaskColorPage?
 
     var body: some View {
-        ForEach(region.sliderSections, id: \.title) { section in
+        ForEach(region.sliderSections.filter { $0.sliders.contains(.lensBlur) == lens }, id: \.title) { section in
             SectionHeader(section.title)
             ForEach(section.sliders, id: \.self, content: slider)
+        }
+        if !lens, region.hasColorTools {
+            let adjustments = $model.settings[layer: layer.id]
+            SectionHeader("Color Tools")
+            ChipRow {
+                ForEach(MaskColorPage.allCases) { page in
+                    Button {
+                        Haptics.selection()
+                        colorPage = colorPage == page ? nil : page
+                    } label: {
+                        Text(page.rawValue)
+                            .editedDot(page == .mixer ? adjustments.wrappedValue.mixer != nil
+                                                      : adjustments.wrappedValue.grading != nil)
+                    }
+                    .chipStyle(selected: colorPage == page)
+                }
+            }
+            switch colorPage {
+            case .mixer: MixerControls(model: model, mixer: adjustments.colorMixer)
+            case .wheels: WheelControls(model: model, grading: adjustments.colorGrading)
+            case nil: EmptyView()
+            }
         }
     }
 
@@ -1986,12 +2022,19 @@ private struct MaskSliders: View {
             })
         case .tint: EditSlider("Tint", value: value, model: model, display: EditRenderer.Source.tintLabel)
         case .lensBlur: EditSlider("Lens Blur", value: value, model: model)
+        case .uniformity: EditSlider("Uniformity", value: value, range: 0...1, model: model, display: wholePercent)
         case .saturation: EditSlider("Saturation", value: value, model: model)
         case .hue:
             EditSlider("Hue", value: value, model: model,
                        display: { v in v == 0 ? "0" : String(format: "%+.0f %@", v * 100, v < 0 ? "red" : "yellow") })
         }
     }
+}
+
+/// A mask's colour pages (`MaskSliders`): its own mixer and wheels.
+private enum MaskColorPage: String, CaseIterable, Identifiable {
+    case mixer = "Mixer", wheels = "Wheels"
+    var id: String { rawValue }
 }
 
 /// The Detail tool: Texture, Clarity and Sharpening on the whole frame (`EditDetail.swift`;

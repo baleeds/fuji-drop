@@ -51,22 +51,31 @@ struct KeeperViewer: View {
     }
 
     private var editing: Bool { model.editing }
+    @AppStorage(PhotoSurround.backdropKey) private var backdrop = PhotoSurround.Backdrop.dark
+    @AppStorage(PhotoSurround.marginKey) private var margin = PhotoSurround.defaultMargin
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                // The window's own background, not black: black ran under the translucent sidebar.
-                // The same margin as the editor's picture, so the photo doesn't jump between them.
+                // A neutral grey (Settings › General), kept out of the safe area: black that
+                // filled it ran under the translucent sidebar. The same margin as the editor's
+                // picture, so the photo doesn't jump between them.
                 Group {
                     if editing {
                         EditorStage(library: model, editor: editor, keeper: keeper, placeholder: shown)
                     } else {
                         PreviewImage(entry: shown, pixels: Self.pixels, contentMode: .fit)
-                            .padding(EditorCanvas.margin)
-                            .contextMenu { if let shown { menu(shown) } }
+                            .padding(margin)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(backdrop.color, ignoresSafeAreaEdges: [])
+                // Anywhere on the photo or round it, in the viewer and the editor alike.
+                .contentShape(Rectangle())
+                .contextMenu {
+                    if !editing, let shown { menu(shown); Divider() }
+                    SurroundMenu()
+                }
                 if editing {
                     HStack(spacing: 0) {
                         PanelResizeHandle(width: $panelWidth)

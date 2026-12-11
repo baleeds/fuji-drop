@@ -56,6 +56,7 @@ struct LibraryBrowser: View {
                 Divider()
                 LibraryFooter(session: session, exports: exports, paste: paste, saves: culling.saves)
             }
+            .background(Neutral.window)
             .navigationTitle(title)
             .navigationSubtitle(subtitle)
             // The grid's and Import's own buttons. The viewer and the editor set their own, the
@@ -179,6 +180,8 @@ private struct LibrarySidebar: View {
                 }
             }
             .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
+            .background(Neutral.raised)
             // The day put back at launch, in view: it can be far down the list. Only then, so a
             // day clicked doesn't move under the pointer.
             .onChange(of: model.loaded) {

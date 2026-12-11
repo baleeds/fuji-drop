@@ -29,8 +29,9 @@ struct EditorCanvas: View {
     @State private var draggedSplit: Double?
     private var split: Double { draggedSplit ?? savedSplit }
 
-    /// Round the picture; the viewer keeps the same, so the photo stays put between them.
-    static let margin: CGFloat = 12
+    /// Round the picture (Settings › General); the viewer keeps the same, so the photo stays put
+    /// between them.
+    @AppStorage(PhotoSurround.marginKey) private var margin = PhotoSurround.defaultMargin
 
     var body: some View {
         GeometryReader { geo in
@@ -40,26 +41,30 @@ struct EditorCanvas: View {
                     picture(image, in: size)
                 } else {
                     PreviewImage(entry: placeholder, pixels: 1920, contentMode: .fit)
-                        .padding(Self.margin)
+                        .padding(margin)
                 }
                 overlays
             }
             .frame(width: size.width, height: size.height)
             .coordinateSpace(.named(Self.space))
             .clipped()
-            .onChange(of: size, initial: true) {
-                model.setViewPixels(CGSize(width: (size.width - 2 * Self.margin) * displayScale,
-                                           height: (size.height - 2 * Self.margin) * displayScale))
-            }
+            .onChange(of: size, initial: true) { viewPixels(size) }
+            .onChange(of: margin) { viewPixels(size) }
         }
         .onChange(of: model.photo) { zoomed = false; center = CGPoint(x: 0.5, y: 0.5) }
         .onChange(of: model.cropping) { if model.cropping { zoomed = false } }
     }
 
+    /// The picture's room in pixels, for the preview's size.
+    private func viewPixels(_ size: CGSize) {
+        model.setViewPixels(CGSize(width: max(size.width - 2 * margin, 1) * displayScale,
+                                   height: max(size.height - 2 * margin, 1) * displayScale))
+    }
+
     // MARK: Picture
 
     @ViewBuilder private func picture(_ image: CGImage, in size: CGSize) -> some View {
-        let space = CGSize(width: max(size.width - 2 * Self.margin, 1), height: max(size.height - 2 * Self.margin, 1))
+        let space = CGSize(width: max(size.width - 2 * margin, 1), height: max(size.height - 2 * margin, 1))
         let fitted = Self.fit(CGSize(width: image.width, height: image.height), in: space)
         let shown = zoomed && !model.cropping ? CGSize(width: fitted.width * zoomScale(fitted), height: fitted.height * zoomScale(fitted)) : fitted
         let origin = origin(shown: shown, view: size)

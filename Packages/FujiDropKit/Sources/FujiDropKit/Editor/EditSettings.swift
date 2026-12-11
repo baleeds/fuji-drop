@@ -85,8 +85,23 @@ import Foundation
 ///   where it is; docs/BOKEH-PLAN.md): the bokeh already there smoothed as a faster lens would
 ///   have left it, on the decoded light. Only edits that use it are saved as 23, so older apps,
 ///   which would drop it, leave those alone.
+/// - 24: Highlights on drawn masks (gradients, the brush, smart selections; `MaskRegion.sliders`,
+///   `FilmTuning.drawnHighlights`). Only edits that use them are saved as 24, so older apps, which
+///   would drop them, leave those alone.
+/// - 25: the Color tool's mixer and wheels in a mask (`MaskAdjustments.colorMixer`,
+///   `colorGrading`), every region but the Person. Only edits that use them are saved as 25, so
+///   older apps, which would drop them, leave those alone.
+/// - 26: Skin's Uniformity (`MaskAdjustments.uniformity`, `EditRenderer.evenSkin`): the skin's
+///   colour pulled toward its own average round it. Only edits that use it are saved as 26, so
+///   older apps, which would drop it, leave those alone.
 public struct EditSettings: Codable, Equatable, Sendable {
-    public static let currentVersion = 23
+    public static let currentVersion = 26
+    /// The first version with Skin's Uniformity; edits without it save as an earlier one.
+    static let skinUniformityVersion = 26
+    /// The first version with the mixer and wheels in a mask; edits without them save as an earlier one.
+    static let maskColorToolsVersion = 25
+    /// The first version with Highlights on drawn masks; edits without them save as an earlier one.
+    static let drawnHighlightsVersion = 24
     /// The first version with Lens Blur; edits without it save as an earlier one.
     static let lensBlurVersion = 23
     /// The first version with removals; edits without them save as an earlier one.
@@ -146,6 +161,24 @@ public struct EditSettings: Codable, Equatable, Sendable {
         /// other sliders: it's gathered with the whole frame's into one blur on the decoded light,
         /// first of all.
         public var lensBlur: Double = 0
+        /// Skin's Uniformity, 0…1 (`EditRenderer.evenSkin`): its colour (hue and saturation, not
+        /// its light) pulled toward the skin's own average round it, so red hands, a sunburnt neck
+        /// or a pale face come nearer the rest. Before its Warmth, Saturation and Hue.
+        public var uniformity: Double = 0
+        /// The region's own colour mixer and wheels (`ColorTools.swift`), on the finished picture
+        /// inside it, before the whole frame's. Nil when unused, so only edits that use them save
+        /// them: set through `colorMixer` and `colorGrading`. Every region but the Person (People's
+        /// colour is its Skin's).
+        public private(set) var mixer: ColorMixer?
+        public private(set) var grading: ColorGrading?
+        public var colorMixer: ColorMixer {
+            get { mixer ?? ColorMixer() }
+            set { mixer = newValue.isIdentity ? nil : newValue }
+        }
+        public var colorGrading: ColorGrading {
+            get { grading ?? ColorGrading() }
+            set { grading = newValue.isIdentity ? nil : newValue }
+        }
 
         public init(exposure: Double = 0, highlights: Double = 0, contrast: Double = 0, dehaze: Double = 0, clarity: Double = 0,
                     texture: Double = 0, sharpening: Double = 0,
@@ -155,8 +188,11 @@ public struct EditSettings: Codable, Equatable, Sendable {
             (self.warmth, self.saturation, self.hue) = (warmth, saturation, hue)
         }
 
-        public var isIdentity: Bool { !usesTone && !usesDehaze && !usesDetail && !usesColour && !usesBalance && !usesLensBlur }
+        public var isIdentity: Bool { !usesTone && !usesDehaze && !usesDetail && !usesColour && !usesBalance && !usesLensBlur && !usesColorTools && !usesUniformity }
+        /// The mixer or wheels change the picture (Balance alone doesn't).
+        var usesColorTools: Bool { mixer != nil || !(grading?.isNeutral ?? true) }
         var usesLensBlur: Bool { abs(lensBlur) > 0.001 }
+        var usesUniformity: Bool { uniformity > 0.001 }
         var usesBalance: Bool { abs(temperature) > 0.001 || abs(tint) > 0.001 }
         /// Exposure, Contrast or Highlights: on the light before the stock.
         var usesTone: Bool { abs(exposure) > 0.001 || abs(contrast) > 0.001 || usesHighlights }
@@ -168,7 +204,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
 
         private enum CodingKeys: String, CodingKey {
             case exposure, highlights, contrast, dehaze, clarity, texture, sharpening, warmth, saturation, hue, temperature, tint
-            case lensBlur
+            case lensBlur, uniformity
+            case mixer, grading
         }
 
 
@@ -187,6 +224,9 @@ public struct EditSettings: Codable, Equatable, Sendable {
             temperature = try c.decodeIfPresent(Double.self, forKey: .temperature) ?? 0
             tint = try c.decodeIfPresent(Double.self, forKey: .tint) ?? 0
             lensBlur = try c.decodeIfPresent(Double.self, forKey: .lensBlur) ?? 0
+            uniformity = try c.decodeIfPresent(Double.self, forKey: .uniformity) ?? 0
+            mixer = try c.decodeIfPresent(ColorMixer.self, forKey: .mixer)
+            grading = try c.decodeIfPresent(ColorGrading.self, forKey: .grading)
         }
     }
 
@@ -801,7 +841,10 @@ public struct EditSettings: Codable, Equatable, Sendable {
     var forStorage: EditSettings {
         var s = self
         // The newest feature it uses, else the oldest version this format is still read as.
-        let uses = [(Self.lensBlurVersion, abs(lensBlur) > 0.001 || activeLayers.contains { $0.adjustments.usesLensBlur }), (Self.removalsVersion, !removals.isEmpty), (Self.uprightVersion, usesUpright), (Self.maskSelectionsVersion, layers.contains { $0.isCombined || $0.isDrawn }),
+        let uses = [(Self.skinUniformityVersion, activeLayers.contains { $0.adjustments.usesUniformity }),
+                    (Self.maskColorToolsVersion, activeLayers.contains { $0.adjustments.usesColorTools }),
+                    (Self.drawnHighlightsVersion, activeLayers.contains { $0.region.isDrawn && $0.adjustments.usesHighlights }),
+                    (Self.lensBlurVersion, abs(lensBlur) > 0.001 || activeLayers.contains { $0.adjustments.usesLensBlur }), (Self.removalsVersion, !removals.isEmpty), (Self.uprightVersion, usesUpright), (Self.maskSelectionsVersion, layers.contains { $0.isCombined || $0.isDrawn }),
                     (Self.backgroundHighlightsVersion, activeLayers.contains { $0.region == .background && $0.adjustments.usesHighlights }),
                     (Self.maskStepsVersion, activeSelections.contains { !$0.steps.isIdentity }), (Self.layersVersion, !layers.isEmpty), (Self.maskHighlightsVersion, usesVersion16Masks), (Self.colorToolsVersion, usesColorTools),
                     (Self.orientationVersion, rotation != 0 || mirrored)]

@@ -453,6 +453,69 @@ final class EditRendererTests: XCTestCase {
         XCTAssertLessThan(pulled(knee * 4), knee * 4 * 0.6, "the bright end down")
     }
 
+    /// Version 24: Highlights on drawn masks (gradients, the brush, smart selections): shown,
+    /// saved as 24 only when used, read back, and pulling only the bright end.
+    func testDrawnMaskHighlights() throws {
+        for region in [MaskRegion.linearGradient, .radialGradient, .brush, .selected] {
+            XCTAssertTrue(region.sliders.contains(.highlights), "\(region)")
+            XCTAssertNotNil(region.highlightsTuning, "\(region)")
+        }
+        var s = EditSettings()
+        let id = s.addMaskItem(.brush)
+        s[layer: id].exposure = 0.3
+        XCTAssertEqual(s.forStorage.version, EditSettings.maskSelectionsVersion, "without Highlights, as before")
+        s[layer: id].highlights = -0.5
+        XCTAssertTrue(EditAnalysis.isNeeded(for: s), "Highlights read the base layer")
+        XCTAssertEqual(s.forStorage.version, 24)
+        let back = try XCTUnwrap(EditSettings.decode(s.encoded()))
+        XCTAssertEqual(back[layer: id].highlights, -0.5)
+
+        let stock = try XCTUnwrap(StockLibrary.standard)
+        let knee = FilmLight.light(rendering: FilmTuning.drawnHighlights.knee, stock: stock, exposure: 0)
+        func pulled(_ y: Double) -> Double { Self.masked(y, .init(highlights: -1), region: .brush, stock: stock) }
+        XCTAssertEqual(pulled(knee / 2), knee / 2, accuracy: knee * 0.01, "mid-tones kept")
+        XCTAssertLessThan(pulled(knee * 4), knee * 4 * 0.6, "the bright end down")
+    }
+
+    /// Version 25: a mask's own mixer and wheels: on every region but the Person, kept only when
+    /// used, saved as 25 only then, read back, and enough to make a layer active.
+    func testMaskColorTools() throws {
+        XCTAssertFalse(MaskRegion.person.hasColorTools, "People's colour is its Skin's")
+        XCTAssertTrue(MaskRegion.skin.hasColorTools)
+        XCTAssertTrue(MaskRegion.brush.hasColorTools)
+
+        var s = EditSettings()
+        let id = s.addMaskItem(.brush)
+        s[layer: id].exposure = 0.3
+        XCTAssertEqual(s.forStorage.version, EditSettings.maskSelectionsVersion, "without them, as before")
+
+        var a = EditSettings.MaskAdjustments()
+        a.colorGrading.balance = 0.4
+        XCTAssertTrue(a.isIdentity, "Balance alone changes nothing")
+        a.colorMixer[.red] = .init(hue: 0.3, saturation: -0.2)
+        XCTAssertFalse(a.isIdentity)
+        a.colorMixer[.red] = .init()
+        XCTAssertNil(a.mixer, "an untouched mixer isn't kept")
+
+        s[layer: id].colorMixer[.red] = .init(hue: 0.3, saturation: -0.2)
+        s[layer: id].colorGrading.shadows = .init(hue: 200, saturation: 0.3)
+        XCTAssertEqual(s.forStorage.version, 25)
+        let back = try XCTUnwrap(EditSettings.decode(s.encoded()))
+        XCTAssertEqual(back[layer: id].colorMixer[.red].hue, 0.3)
+        XCTAssertEqual(back[layer: id].colorGrading.shadows.saturation, 0.3)
+
+        // Only the mask's: the whole frame's are untouched.
+        XCTAssertTrue(back.colorMixer.isIdentity)
+        XCTAssertTrue(back.colorGrading.isIdentity)
+
+        // A layer with only its mixer set is active (rendered, its masks measured).
+        var only = EditSettings()
+        let lone = only.addMaskItem(.brush)
+        only[layer: lone].colorMixer[.orange] = .init(saturation: -0.3)
+        XCTAssertEqual(only.forStorage.version, 25)
+        XCTAssertTrue(try XCTUnwrap(only.layers.first { $0.id == lone }).isActive)
+    }
+
     func testFinishedSizeIsGeometrys() {
         let image = CIImage(color: .gray).cropped(to: CGRect(x: 0, y: 0, width: 600, height: 400))
         var s = EditSettings()
@@ -695,5 +758,52 @@ final class SkinSmoothingTests: XCTestCase {
         XCTAssertLessThan(after, before * 0.6, "blotch's redness reduced")
         func texture(_ p: [Float]) -> Float { abs(p[(160 * 200 + 160) * 4 + 1] - p[(160 * 200 + 161) * 4 + 1]) }
         XCTAssertGreaterThan(texture(b), texture(a) * 0.9, "fine texture kept")
+    }
+
+    /// Skin's Uniformity: a redder patch wider than Smooth Skin reaches (a red hand, a ruddy
+    /// cheek) brought near the skin round it, its light and its fine texture kept.
+    func testUniformityEvensWidePatch() {
+        let n = 400, e = CGRect(x: 0, y: 0, width: n, height: n)
+        var px = [Float](repeating: 0, count: n * n * 4)
+        for y in 0..<n { for x in 0..<n {
+            let i = (y * n + x) * 4, texture: Float = (x + y) % 2 == 0 ? 1.03 : 0.97
+            let patch: Float = hypot(Float(x - 200), Float(y - 200)) < 25 ? 1 : 0
+            px[i] = 0.30 * texture * (1 + 0.25 * patch); px[i + 1] = 0.20 * texture; px[i + 2] = 0.16 * texture; px[i + 3] = 1
+        } }
+        let image = CIImage(bitmapData: px.withUnsafeBufferPointer { Data(buffer: $0) }, bytesPerRow: n * 16, size: e.size,
+                            format: .RGBAf, colorSpace: EditRenderer.linearSRGB)
+        let out = EditRenderer.evenSkin(image, amount: 1, skin: solid(e, 1, 1, 1))
+        let a = EditRenderer.rgbaFloats(image, bounds: e, colorSpace: EditRenderer.linearSRGB)
+        let b = EditRenderer.rgbaFloats(out, bounds: e, colorSpace: EditRenderer.linearSRGB)
+        func at(_ p: [Float], _ x: Int, _ y: Int) -> SIMD3<Float> { let i = (y * n + x) * 4; return SIMD3(p[i], p[i + 1], p[i + 2]) }
+        func redShare(_ p: [Float], _ x: Int, _ y: Int) -> Float { let c = at(p, x, y); return c.x / (c.x + c.y + c.z) }
+        let before = redShare(a, 200, 200) - redShare(a, 340, 340), after = redShare(b, 200, 200) - redShare(b, 340, 340)
+        XCTAssertLessThan(after, before * 0.4, "the patch's redness mostly gone")
+        XCTAssertGreaterThan(after, 0, "toward the skin round it, not past it")
+        func stops(_ c: SIMD3<Float>) -> Float { (log2(c.x) + log2(c.y) + log2(c.z)) / 3 }
+        XCTAssertEqual(stops(at(b, 200, 200)), stops(at(a, 200, 200)), accuracy: 0.02, "its light kept")
+        func texture(_ p: [Float]) -> Float { abs(p[(340 * n + 340) * 4 + 1] - p[(340 * n + 341) * 4 + 1]) }
+        XCTAssertGreaterThan(texture(b), texture(a) * 0.9, "fine texture kept")
+        let none = EditRenderer.rgbaFloats(EditRenderer.evenSkin(image, amount: 0, skin: solid(e, 1, 1, 1)), bounds: e,
+                                           colorSpace: EditRenderer.linearSRGB)
+        XCTAssertEqual(redShare(none, 200, 200), redShare(a, 200, 200), accuracy: 1e-4, "none at 0")
+    }
+
+    /// Version 26: Skin's Uniformity, on Skin only, saved as 26 only when used, and read back.
+    func testUniformityStored() throws {
+        XCTAssertEqual(MaskRegion.skin.sliders, [.highlights, .uniformity, .warmth, .hue, .saturation])
+        XCTAssertFalse(MaskRegion.allCases.contains { $0 != .skin && $0.sliders.contains(.uniformity) })
+        XCTAssertFalse(MaskRegion.brush.sliders.contains(.uniformity))
+        var s = EditSettings()
+        let id = s.addMaskItem(.skin)
+        s[layer: id].warmth = 0.2
+        XCTAssertLessThan(s.forStorage.version, 26, "without it, as before")
+        s[layer: id].uniformity = 0.6
+        XCTAssertEqual(s.forStorage.version, 26)
+        let back = try XCTUnwrap(EditSettings.decode(s.encoded()))
+        XCTAssertEqual(back[layer: id].uniformity, 0.6)
+        var only = EditSettings.MaskAdjustments()
+        only.uniformity = 0.5
+        XCTAssertFalse(only.isIdentity)
     }
 }
