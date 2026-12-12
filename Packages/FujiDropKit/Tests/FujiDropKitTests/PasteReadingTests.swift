@@ -17,6 +17,100 @@ final class PasteReadingTests: XCTestCase {
         try? FileManager.default.removeItem(at: temp)
     }
 
+    /// The Mac's ⌘C then the sheet's Paste, on two sample keepers: an edited photo with no
+    /// Auto baseline copied from the library, pasted with the default choices (every group
+    /// Fixed, as there's no Auto to compare with) onto an unedited one.
+    func testACopiedEditWithNoBaselinePastesItsValues() async throws {
+        let folder = (("~/code/fuji-drop/samples") as NSString).expandingTildeInPath
+        let files = ((try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: folder), includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension.uppercased() == "RAF" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        guard files.count >= 2 else { throw XCTSkip("Needs two RAFs in \(folder).") }
+        let library = try KeepersLibrary(store: MemoryStore().device(), catalogDirectory: temp.appendingPathComponent("catalog"),
+                                         device: DeviceID(name: "Mac"))
+        var keys: [String] = []
+        for url in files.prefix(2) {
+            let size = (try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
+            let key = "\(url.lastPathComponent)-\(size)"
+            _ = try await library.keep(KeepRequest(key: key, name: url.deletingPathExtension().lastPathComponent,
+                                                   captureDate: nil, original: url, kind: .cameraRAW(url),
+                                                   settings: EditSettings(), variantName: "Main"))
+            keys.append(key)
+        }
+        let sourceVariant = await library.mainVariant(of: keys[0])
+        var edited = try XCTUnwrap(sourceVariant).settings
+        edited.exposure = 0.7
+        edited.shadows = 0.3
+        edited.vibrance = 0.25
+        try await library.updateVariant(try XCTUnwrap(sourceVariant).id, of: keys[0], settings: edited, flush: false)
+
+        let sourceNow = await library.mainVariant(of: keys[0]), rawURL = await library.originalURL(of: keys[0])
+        let source = try XCTUnwrap(sourceNow), raw = try XCTUnwrap(rawURL)
+        let copied = try await PasteReading.copy(source, of: keys[0], raw: raw, library: library, camera: "X-T1")
+        XCTAssertNil(copied.auto)
+        XCTAssertEqual(copied.settings.exposure, 0.7, accuracy: 1e-9)
+
+        let targetNow = await library.mainVariant(of: keys[1])
+        let target = try XCTUnwrap(targetNow)
+        let original: @Sendable (String) async throws -> URL = { key in
+            guard let url = await library.originalURL(of: key) else { throw LibraryOriginalError.originalMissing }
+            return url
+        }
+        let outcome = await library.paste(copied, choices: .defaults, onto: [VariantRef(key: keys[1], id: target.id)],
+                                          original: original)
+        XCTAssertTrue(outcome.failures.isEmpty, "\(outcome.failures)")
+        XCTAssertEqual(outcome.edit.writes.count, 1)
+        let pastedNow = await library.mainVariant(of: keys[1])
+        let pasted = try XCTUnwrap(pastedNow)
+        XCTAssertEqual(pasted.settings.exposure, 0.7, accuracy: 1e-9)
+        XCTAssertEqual(pasted.settings.vibrance, 0.25, accuracy: 1e-9)
+    }
+
+    /// Apply Auto on two sample keepers, one edited: each is set to its own Auto (settings and
+    /// baseline alike), in one undo.
+    func testApplyAutoSetsEachToItsOwnAuto() async throws {
+        let folder = (("~/code/fuji-drop/samples") as NSString).expandingTildeInPath
+        let files = ((try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: folder), includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension.uppercased() == "RAF" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        guard files.count >= 2 else { throw XCTSkip("Needs two RAFs in \(folder).") }
+        let library = try KeepersLibrary(store: MemoryStore().device(), catalogDirectory: temp.appendingPathComponent("catalog"),
+                                         device: DeviceID(name: "Mac"))
+        var refs: [VariantRef] = []
+        for url in files.prefix(2) {
+            let size = (try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
+            let key = "\(url.lastPathComponent)-\(size)"
+            _ = try await library.keep(KeepRequest(key: key, name: url.deletingPathExtension().lastPathComponent,
+                                                   captureDate: nil, original: url, kind: .cameraRAW(url),
+                                                   settings: EditSettings(), variantName: "Main"))
+            let v = await library.mainVariant(of: key)
+            refs.append(VariantRef(key: key, id: try XCTUnwrap(v).id))
+        }
+        var edited = EditSettings()
+        edited.exposure = 2
+        try await library.updateVariant(refs[0].id, of: refs[0].key, settings: edited, flush: false)
+        let original: @Sendable (String) async throws -> URL = { key in
+            guard let url = await library.originalURL(of: key) else { throw LibraryOriginalError.originalMissing }
+            return url
+        }
+
+        let outcome = await library.applyAuto(onto: refs, original: original)
+        XCTAssertTrue(outcome.failures.isEmpty, "\(outcome.failures)")
+        XCTAssertEqual(outcome.edit.writes.count, 2)
+        for ref in refs {
+            let now = await library.variant(ref.id, of: ref.key)
+            let v = try XCTUnwrap(now)
+            XCTAssertNotNil(v.auto)
+            XCTAssertEqual(v.settings, v.auto, "its own Auto, saved as its baseline")
+        }
+        let first = await library.variant(refs[0].id, of: refs[0].key)
+        XCTAssertNotEqual(try XCTUnwrap(first).settings.exposure, 2, "Auto set the exposure")
+
+        let left = await library.undo(outcome.edit)
+        XCTAssertTrue(left.isEmpty)
+        let back = await library.variant(refs[0].id, of: refs[0].key)
+        XCTAssertEqual(try XCTUnwrap(back).settings.exposure, 2)
+        XCTAssertNil(try XCTUnwrap(back).auto)
+    }
+
     /// Three passes over the same keepers, as a paste meets them:
     /// 1. new keepers: masks measured and saved, then Auto;
     /// 2. masks saved, no baseline (opened before, Auto never run): Auto alone;

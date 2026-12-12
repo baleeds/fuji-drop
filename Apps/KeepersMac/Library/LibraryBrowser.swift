@@ -10,18 +10,19 @@ enum SidebarItem: Hashable {
     case importDay(String)
 }
 
-/// The Library window (docs/DESKTOP-PLAN.md › Library): each day a collage in the sidebar, by month;
-/// one tile per moment in rows by day; the viewer over it; the store's state in one footer line.
+/// The Library window (docs/DESKTOP-PLAN.md › Library): each day a collage in the sidebar, by
+/// month; the photos as a grid (a tile per moment, in rows by day) or a gallery (one photo large,
+/// over the film strip), with the editor's panel sliding in over the gallery; the store's state
+/// in one footer line. The grid and the gallery are two ways of looking at the same photos: one
+/// selection (`MacLibraryModel`), one set of actions, one toolbar and one set of keys
+/// (`LibraryActions`).
 struct LibraryBrowser: View {
     @ObservedObject var model: MacLibraryModel
     @ObservedObject var session: LibrarySession
     @ObservedObject var exports: MacExportQueue
     @ObservedObject var culling: CullingModel
-    /// Passed on to the editor, which watches it itself.
-    let editor: MacEditorModel
-    /// Copy and paste of edits; its own views watch it.
-    let paste: MacPasteModel
-    @State private var exporting: [ExportTarget]?
+    /// Every action on photos, and its sheets; its own views watch it.
+    let actions: LibraryActions
     @State private var confirmEject = false
     /// Import or one of its days, while one's picked; otherwise the library's own scope shows.
     @State private var importItem: SidebarItem?
@@ -40,48 +41,24 @@ struct LibraryBrowser: View {
                     // Also when the day's session ended (ejected, another camera).
                     ImportScreen(model: culling, camera: culling.camera, openDay: { select(.importDay($0)) })
                 case .library:
-                    if let open = model.open, let keeper = model.listing.keepers[open] {
+                    if model.layout == .gallery, let key = model.current, let keeper = model.listing.keepers[key] {
                         // Viewing and editing alike: editing slides the editor's panel in.
-                        // Every export from here writes the edit's latest change first.
-                        KeeperViewer(model: model, editor: editor, paste: paste, keeper: keeper,
-                                     export: { targets in Task { await editor.saveNow(); exporting = targets } },
-                                     exportDisabled: exports.isRunning)
+                        KeeperViewer(model: model, actions: actions, keeper: keeper)
                     } else {
                         // A grid of its own for each scope, so each comes back scrolled where it was.
-                        MomentGrid(model: model, paste: paste, open: { model.openKeeper($0) }, export: { exporting = $0 },
-                                   exportDisabled: exports.isRunning)
+                        MomentGrid(model: model, actions: actions)
                             .id(model.scope)
                     }
                 }
                 Divider()
-                LibraryFooter(session: session, exports: exports, paste: paste, saves: culling.saves)
+                LibraryFooter(session: session, exports: exports, paste: actions.paste, saves: culling.saves)
             }
             .background(Neutral.window)
             .navigationTitle(title)
             .navigationSubtitle(subtitle)
-            // The grid's and Import's own buttons. The viewer and the editor set their own, the
-            // same ones in the same places (Export…, then Edit or Done last).
             .toolbar {
                 if case .library = item {
-                    if model.open == nil {
-                        ToolbarItem {
-                            // The selection is read only when clicked: building it scans every moment.
-                            Button("Export…", systemImage: "square.and.arrow.up") { exporting = model.mainTargets(model.selectedKeepers) }
-                                .disabled(model.selection.isEmpty || exports.isRunning)
-                                .keyboardShortcut("e", modifiers: .command)
-                                .help("Export the selected keepers (⌘E)")
-                        }
-                        // Edit stands on its own, as Done does in the editor.
-                        ToolbarSpacer(.fixed)
-                        ToolbarItem {
-                            let key = model.keeperToEdit
-                            EditModeButton(editing: false,
-                                           help: key.flatMap { model.listing.keepers[$0]?.editHelp } ?? "Select a photo to edit it (E)") {
-                                if let key { model.edit(key) }
-                            }
-                            .disabled(key == nil)
-                        }
-                    }
+                    LibraryToolbar(actions: actions, model: model)
                 } else if culling.connection != .none {
                     ToolbarItem {
                         Button("Eject", systemImage: "eject") { eject() }
@@ -90,19 +67,11 @@ struct LibraryBrowser: View {
                 }
             }
         }
-        .pasteSheet(paste) { [model] refs in Set(refs.compactMap { model.listing.keepers[$0.key]?.camera?.model }) }
-        .sheet(item: Binding(get: { exporting.map(ExportRequest.init) }, set: { if $0 == nil { exporting = nil } })) { request in
-            ExportSheet(targets: request.targets, queue: exports, model: model)
-        }
+        .libraryActionsHost(actions)
         .confirmationDialog("Eject while keeping?", isPresented: $confirmEject) {
             Button("Eject Anyway", role: .destructive) { ImportActions.eject(culling) }
         } message: {
             Text("Some frames you kept are still being copied into the library. Ejecting now stops them; they stay picked and finish next time this card is opened.")
-        }
-        .alert("Couldn't do that", isPresented: Binding(get: { model.failure != nil }, set: { if !$0 { model.failure = nil } })) {
-            Button("OK") { model.failure = nil }
-        } message: {
-            Text(model.failure ?? "")
         }
     }
 
@@ -117,19 +86,25 @@ struct LibraryBrowser: View {
         }
     }
 
-    /// The photo's name, editing or not.
+    /// The photo's name in the gallery, the scope's in the grid.
     private var title: String {
         switch item {
-        case .library: return model.open.flatMap { model.listing.keepers[$0]?.name } ?? model.scopeTitle
+        case .library:
+            guard model.layout == .gallery else { return model.scopeTitle }
+            return model.current.flatMap { model.listing.keepers[$0]?.name } ?? model.scopeTitle
         case .importing: return "Import"
         case .importDay(let id): return culling.days.first { $0.id == id }?.title ?? "Import"
         }
     }
 
-    /// "12 of 240", or "Editing · 12 of 240".
+    /// "12 of 240" or "Editing · 12 of 240" in the gallery; "3 selected" in the grid.
     private var subtitle: String {
-        guard case .library = item, let open = model.open, let i = model.position(of: open) else { return "" }
-        let place = "\(i + 1) of \(model.pageOrder.count)"
+        guard case .library = item else { return "" }
+        let selected = model.selection.count > 1 ? " · \(model.selection.count) selected" : ""
+        guard model.layout == .gallery, let current = model.current, let i = model.position(of: current) else {
+            return model.selection.isEmpty ? "" : "\(model.selection.count) selected"
+        }
+        let place = "\(i + 1) of \(model.pageOrder.count)" + selected
         return model.editing ? "Editing · \(place)" : place
     }
 
@@ -140,10 +115,6 @@ struct LibraryBrowser: View {
 
 }
 
-private struct ExportRequest: Identifiable {
-    let targets: [ExportTarget]
-    var id: String { targets.map { "\($0.key)/\($0.variant)" }.joined(separator: ",") }
-}
 
 // MARK: - Sidebar
 
@@ -234,18 +205,14 @@ private struct LibrarySidebar: View {
 
 // MARK: - Grid
 
-/// One tile per moment, in justified rows by day (as Photos does): each picture keeps its own
-/// shape, and each full row fills the width. Click selects, ⌘-click adds, ⇧-click extends,
-/// ⌘A selects all; double-click or ↵ opens the viewer.
+/// The grid: one tile per moment, in justified rows by day (as Photos does): each picture keeps
+/// its own shape, and each full row fills the width. Selecting, the menu and the keys are the
+/// gallery's too (`MacLibraryModel.select`, `PhotoActionsMenu`, `libraryKeys`); double-click
+/// shows the gallery on the photo.
 private struct MomentGrid: View {
     @ObservedObject var model: MacLibraryModel
-    let paste: MacPasteModel
-    let open: (String) -> Void
-    let export: ([ExportTarget]) -> Void
-    /// An export is running: another waits for it.
-    let exportDisabled: Bool
+    let actions: LibraryActions
     @FocusState private var focused: Bool
-    @State private var anchor: String?
 
     /// How tall a row aims to be before it's stretched to fill the width.
     private let rowHeight: CGFloat = 230
@@ -279,12 +246,12 @@ private struct MomentGrid: View {
                                         HStack(spacing: gap) {
                                             ForEach(row.tiles, id: \.id) { tile in
                                                 MomentTile(keepers: tile.moment.compactMap { model.listing.keepers[$0] },
-                                                           selected: model.selection.contains(tile.id),
+                                                           selected: model.isSelected(moment: tile.moment),
                                                            pixels: max(tile.width, row.height) > 300 ? 1024 : 512)
                                                     .equatable()
                                                     .frame(width: tile.width, height: row.height)
-                                                    .onTapGesture { click(tile.id, in: days) }
-                                                    .contextMenu { tileMenu(tile) }
+                                                    .onTapGesture { click(tile.id) }
+                                                    .contextMenu { PhotoActionsMenu(actions: actions, clicked: tile.id) }
                                             }
                                         }
                                     }
@@ -303,7 +270,7 @@ private struct MomentGrid: View {
                     .scrollPosition(id: Binding(get: { model.gridTop.flatMap { row(holding: $0, in: days, width: width) } },
                                                 set: { if let row = $0 { model.gridTop = row } }),
                                     anchor: .top)
-                    .background(Color(nsColor: .textBackgroundColor).opacity(0.001).onTapGesture { model.selection = [] })
+                    .background(Color(nsColor: .textBackgroundColor).opacity(0.001).onTapGesture { model.selectNone() })
                 }
             }
         }
@@ -311,51 +278,7 @@ private struct MomentGrid: View {
         .focusEffectDisabled()
         .focused($focused)
         .onAppear { focused = true }
-        .onKeyPress(.return) {
-            guard let first = model.selectedKeepers.first else { return .ignored }
-            open(first)
-            return .handled
-        }
-        .onKeyPress(characters: .init(charactersIn: "e"), phases: .down) { press in
-            guard press.modifiers.isDisjoint(with: [.command, .control, .option]),
-                  let first = model.selectedKeepers.first else { return .ignored }
-            model.edit(first)
-            return .handled
-        }
-        .onKeyPress(characters: .init(charactersIn: "a"), phases: .down) { press in
-            guard press.modifiers.contains(.command) else { return .ignored }
-            model.selection = Set(days.flatMap(\.moments).compactMap(\.first))
-            return .handled
-        }
-        // ⌘C copies the one selected keeper's edit; ⌘V pastes onto every selected one.
-        .pasteKeys(paste, source: { copySource }, targets: { model.mainVariants(model.selectedKeepers) }, undo: true)
-    }
-
-    /// Right-click on a moment: the same actions, in the same order, as the toolbar and the
-    /// viewer (Open, Edit, Export…). On a selected moment, Export… takes the whole selection.
-    @ViewBuilder private func tileMenu(_ tile: Tile) -> some View {
-        Button("Open") { open(tile.id) }
-        Button("Edit") { model.edit(tile.id) }
-        Divider()
-        let inSelection = model.selection.contains(tile.id) && model.selection.count > 1
-        Button(inSelection ? "Export Selected…" : "Export…") {
-            export(model.mainTargets(inSelection ? model.selectedKeepers : tile.moment))
-        }
-        .disabled(exportDisabled)
-        Divider()
-        // As Export: a paste lands on every keeper of the moments; a copy is of the moment's
-        // first keeper, the one its tile shows.
-        PasteMenuItems(paste: paste, source: inSelection ? nil : model.mainVariants([tile.id]).first,
-                       count: inSelection ? model.selection.count : tile.moment.count, selected: inSelection) { [model] in
-            model.mainVariants(inSelection ? model.selectedKeepers : tile.moment)
-        }
-    }
-
-    /// What ⌘C copies: the main variant of the one moment selected's first keeper (several
-    /// moments: nothing).
-    private var copySource: VariantRef? {
-        guard model.selection.count == 1, let first = model.selection.first else { return nil }
-        return model.mainVariants([first]).first
+        .libraryKeys(actions)
     }
 
     struct Tile {
@@ -400,22 +323,11 @@ private struct MomentGrid: View {
 
     /// Reads the click itself, so a single click selects at once (no wait to see whether a
     /// second one follows) and ⇧ and ⌘ are seen as pressed.
-    private func click(_ id: String, in days: [LibraryListing.Day]) {
+    private func click(_ id: String) {
         focused = true
         let event = NSApp.currentEvent
-        if (event?.clickCount ?? 1) >= 2 { open(id); return }
-        let flags = event?.modifierFlags ?? []
-        if flags.contains(.command) {
-            if model.selection.contains(id) { model.selection.remove(id) } else { model.selection.insert(id) }
-            anchor = id
-        } else if flags.contains(.shift), let anchor {
-            let order = days.flatMap(\.moments).compactMap(\.first)
-            guard let a = order.firstIndex(of: anchor), let b = order.firstIndex(of: id) else { return }
-            model.selection = Set(order[min(a, b)...max(a, b)])
-        } else {
-            model.selection = [id]
-            anchor = id
-        }
+        if (event?.clickCount ?? 1) >= 2 { model.showGallery(id); return }
+        model.select(id, LibraryClick.extend(event))
     }
 }
 

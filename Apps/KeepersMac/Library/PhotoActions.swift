@@ -1,9 +1,7 @@
 import FujiDropKit
 import SwiftUI
 
-/// What viewing and editing share (`KeeperViewer`), so crossing from one to the other keeps
-/// every button where it was: Back and ‹ › on the left, More, Export… and the mode button last,
-/// Edit when viewing and Done (prominent) when editing. Only the editor's own tools come and go.
+/// Pieces of the Library's toolbar (`LibraryToolbar`) and the gallery's bars.
 extension LibraryListing.Keeper {
     /// Why this keeper can only be viewed, not edited, right now: the editor works on the
     /// original RAW only. Nil when it can be edited (an original in the cloud is downloaded first).
@@ -25,20 +23,21 @@ extension LibraryListing.Keeper {
     }
 }
 
-/// ‹ › in the toolbar: through everything the sidebar shows, editing or not.
+/// ‹ › in the toolbar: through everything the sidebar shows, in the grid (a moment at a time),
+/// the gallery and the editor (a photo at a time).
 struct PagingButtons: View {
-    let index: Int
-    let count: Int
+    let canPrevious: Bool
+    let canNext: Bool
     let page: (Int) -> Void
 
     var body: some View {
         ControlGroup {
             Button("Previous", systemImage: "chevron.left") { page(-1) }
-                .disabled(index <= 0)
-                .help("Previous photo (←)")
+                .disabled(!canPrevious)
+                .help("Previous (←)")
             Button("Next", systemImage: "chevron.right") { page(1) }
-                .disabled(index >= count - 1)
-                .help("Next photo (→)")
+                .disabled(!canNext)
+                .help("Next (→)")
         }
         .controlGroupStyle(.navigation)
     }

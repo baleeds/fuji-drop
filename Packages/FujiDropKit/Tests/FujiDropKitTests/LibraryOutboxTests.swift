@@ -701,5 +701,14 @@ actor GatedStore: LibraryStore {
         try await base.remove(item)
     }
 
+    func readShared(_ record: SharedRecord) async throws -> Data? {
+        try await base.readShared(record)
+    }
+
+    func writeShared(_ data: Data, as record: SharedRecord) async throws {
+        try await gate()
+        try await base.writeShared(data, as: record)
+    }
+
     func saveState() async throws { try await base.saveState() }
 }

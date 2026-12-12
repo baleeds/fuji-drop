@@ -126,19 +126,7 @@ extension KeepersLibrary {
                       original: @escaping @Sendable (String) async throws -> URL,
                       progress: @escaping @Sendable (PasteReading.Progress) -> Void = { _ in }) async -> PasteReading.Outcome {
         let auto = copied.needsTargetAuto(choices)
-        var failures: [(key: String, reason: String)] = []
-        var targets: [(key: String, variant: Variant)] = []
-        for ref in refs {
-            guard let v = variant(ref.id, of: ref.key), !v.deleted else {
-                failures.append((ref.key, "not in the library any more"))
-                continue
-            }
-            guard !v.isReadOnly else {
-                failures.append((ref.key, "edited in a newer Keepers"))
-                continue
-            }
-            targets.append((ref.key, v))
-        }
+        var (targets, failures) = editable(refs)
         let autoFirst = auto ? targets.filter { $0.variant.auto == nil }.count : 0
         progress(.init(done: 0, total: targets.count, autoFirst: autoFirst))
         let reads = await PasteReading.readAll(targets, library: self, auto: auto, regions: copied.needsTargetRegions(choices),
@@ -163,5 +151,56 @@ extension KeepersLibrary {
         failures += targets.dropFirst(reads.count).map { ($0.key, "stopped") }
         let edit = await apply(changes)
         return .init(edit: edit, failures: failures + edit.skipped)
+    }
+
+    /// Sets each of `refs` to its own Auto, as the editor's Auto button does: Auto run afresh
+    /// from the variant's settings (a stored baseline isn't reused), and its result both the
+    /// settings and the new baseline. Written in one go, for one undo, as a paste is.
+    public func applyAuto(onto refs: [VariantRef], original: @escaping @Sendable (String) async throws -> URL,
+                          progress: @escaping @Sendable (PasteReading.Progress) -> Void = { _ in }) async -> PasteReading.Outcome {
+        var (targets, failures) = editable(refs)
+        progress(.init(done: 0, total: targets.count, autoFirst: 0))
+        // Read as having no baseline, so Auto runs on every one.
+        let fresh = targets.map { target -> (key: String, variant: Variant) in
+            var v = target.variant
+            v.auto = nil
+            return (target.key, v)
+        }
+        let reads = await PasteReading.readAll(fresh, library: self, auto: true, regions: false, original: original) { done, total in
+            progress(.init(done: done, total: total, autoFirst: 0))
+        }
+        var changes: [VariantChange] = []
+        for ((key, v), result) in zip(targets, reads) {
+            do {
+                guard let auto = try result.get().newAuto else { continue }
+                changes.append(VariantChange(key: key, variant: v.id, settings: auto, auto: .some(auto), expected: .init(v)))
+            } catch is CancellationError {
+                failures.append((key, "stopped"))
+            } catch {
+                failures.append((key, error.localizedDescription))
+            }
+        }
+        failures += targets.dropFirst(reads.count).map { ($0.key, "stopped") }
+        let edit = await apply(changes)
+        return .init(edit: edit, failures: failures + edit.skipped)
+    }
+
+    /// The variants of `refs` a paste can change, and why each of the others can't be.
+    private func editable(_ refs: [VariantRef]) -> (targets: [(key: String, variant: Variant)],
+                                                    failures: [(key: String, reason: String)]) {
+        var failures: [(key: String, reason: String)] = []
+        var targets: [(key: String, variant: Variant)] = []
+        for ref in refs {
+            guard let v = variant(ref.id, of: ref.key), !v.deleted else {
+                failures.append((ref.key, "not in the library any more"))
+                continue
+            }
+            guard !v.isReadOnly else {
+                failures.append((ref.key, "edited in a newer Keepers"))
+                continue
+            }
+            targets.append((ref.key, v))
+        }
+        return (targets, failures)
     }
 }

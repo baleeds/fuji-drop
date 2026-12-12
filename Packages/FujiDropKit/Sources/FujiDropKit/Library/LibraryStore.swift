@@ -42,6 +42,9 @@ public struct StoreChanges: Sendable {
     public var changed: [StoredKeeper] = []
     /// Keys gone from the store (deleted on another device).
     public var removed: [String] = []
+    /// Library-wide records (presets) new or changed since the last call, as the store has
+    /// them now. Never removed: a deleted one stays as a marker.
+    public var shared: [SharedRecord: Data] = [:]
     /// For the reconcile report: places looked at, records read, store-level conflicts settled
     /// and duplicate originals removed.
     public var looked = 0
@@ -92,6 +95,8 @@ public enum StoreClaim: Sendable {
 /// - Writing any record of a removed keeper brings the keeper back.
 /// - `changes()` may or may not report this device's own writes and removes back; the library
 ///   takes either. It never reports a keeper this device removed as changed.
+/// - `changes()` reports library-wide records (`shared`) another device wrote, and may report
+///   this device's own.
 /// - The change position moves in memory with each `changes()` and lasts across a relaunch
 ///   only once `saveState()` has run, so after a relaunch without it changes can come again.
 public protocol LibraryStore: Sendable {
@@ -142,6 +147,12 @@ public protocol LibraryStore: Sendable {
 
     /// Removes the keeper: records, previews, measurement files and originals.
     func remove(_ item: KeeperItem) async throws
+
+    /// A library-wide record's bytes as the store has them now; nil if it has none.
+    func readShared(_ record: SharedRecord) async throws -> Data?
+    /// Writes a library-wide record (a preset), replacing the store's copy. The library reads,
+    /// settles and writes, as with a keeper's records.
+    func writeShared(_ data: Data, as record: SharedRecord) async throws
 
     /// Saves the store's sync state (called when the library saves its catalog).
     func saveState() async throws

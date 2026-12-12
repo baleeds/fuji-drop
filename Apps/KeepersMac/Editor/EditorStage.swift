@@ -27,10 +27,10 @@ struct EditorStage: View {
             let library = self.library, editor = self.editor
             // Loaded ahead: the keepers ← → go to next, as the viewer pages.
             editor.neighbours = { [weak library, weak editor] in
-                guard let library, let key = editor?.photo?.key ?? library.open else { return [] }
+                guard let library, let key = editor?.photo?.key ?? library.current else { return [] }
                 return [1, -1, 2].compactMap { library.neighbour(of: key, step: $0) }
             }
-            editor.open(keeper.id, variant: library.openVariant)
+            editor.open(keeper.id, variant: library.currentVariant)
         }
         .onDisappear {
             editor.close()
@@ -38,11 +38,11 @@ struct EditorStage: View {
             // At once if no preview is being stored; otherwise once it is.
             library.session.catchUpPreviews()
         }
-        .onChange(of: VariantChoice(key: keeper.id, variant: library.openVariant)) { editor.open(keeper.id, variant: library.openVariant) }
+        .onChange(of: VariantChoice(key: keeper.id, variant: library.currentVariant)) { editor.open(keeper.id, variant: library.currentVariant) }
         // Its original found (Find Original…) or arrived from another device: open it for editing.
         .onChange(of: keeper.originalStatus) { if keeper.originalStatus.isAvailable { editor.retry(keeper.id) } }
         // A duplicate made here: the viewer follows to it.
-        .onChange(of: editor.photo) { if let p = editor.photo, p.key == keeper.id, library.openVariant != p.id { library.openVariant = p.id } }
+        .onChange(of: editor.photo) { if let p = editor.photo, p.key == keeper.id, library.currentVariant != p.id { library.currentVariant = p.id } }
     }
 
     /// The keeper and variant asked for: a change to either opens it in the editor.
@@ -78,7 +78,8 @@ struct EditorToolbarButton: View {
         case .before:
             Toggle(isOn: $editor.showingOriginal) { Label("Before", systemImage: "circle.lefthalf.filled") }
                 .disabled(editor.phase != .ready)
-                .help("Before: the photo without this edit (\\)")
+                // Verbatim: as Markdown, "\\)" is an escaped ")" and the key vanished.
+                .help(Text(verbatim: "Before: the photo without this edit (\\, or hold Space)"))
         case .split:
             Toggle(isOn: $editor.comparing) { Label("Split", systemImage: "square.split.2x1") }
                 .disabled(editor.phase != .ready)

@@ -11,6 +11,8 @@ import os
 ///   as `<name>-<file>`, each with `appProperties` key, file and kind "measurement"; looked up
 ///   by key and file anywhere in the library (two devices may each have made the folder), not
 ///   followed in the feed;
+/// - `Presets/`: the library's own records (`SharedRecord`), one JSON each, with
+///   `appProperties.record` its file name; followed in the feed, listed once on a first sync;
 /// - `snapshot.json`: every record and the change-feed page token it was made at, so a new
 ///   device reads one file instead of thousands.
 ///
@@ -41,6 +43,7 @@ public actor DriveStore: LibraryStore {
     /// change feed and the shared-preview lookups never mistake one for the other.
     static let variantPreviewsName = "Variant Previews"
     static let measurementsName = "Measurements"
+    static let presetsName = "Presets"
     static let snapshotName = "snapshot.json"
 
     public struct Options: Sendable {
@@ -86,6 +89,14 @@ public actor DriveStore: LibraryStore {
         var revision: String?
     }
 
+    /// A library-wide record's file and, as they're small, its bytes at `revision` (nil when
+    /// found by search and not read yet).
+    struct SharedFile: Codable, Equatable {
+        var id: String
+        var revision: String?
+        var data: Data?
+    }
+
     /// A variant's own preview in `Variant Previews/`, and the recipe it was made from.
     struct VariantPreviewRef: Codable, Equatable {
         var id: String
@@ -108,6 +119,7 @@ public actor DriveStore: LibraryStore {
         var records: String?
         var previews: String?
         var variantPreviews: String?
+        var presets: String?
         /// `Measurements/`, made when first written to (nil: not looked for yet).
         var measurements: String?
         var snapshot: String?
@@ -120,6 +132,9 @@ public actor DriveStore: LibraryStore {
         /// listed once (state from before variant previews were followed, or with the older
         /// shape this replaced); use the helpers below.
         var variantPreviewsByKey: [String: [UUID: VariantPreviewRef]]?
+        /// `SharedRecord.fileName` → its file in `Presets/` and bytes, at the revision last read
+        /// or written here. Nil until the folder has been listed once.
+        var sharedFiles: [String: SharedFile]?
     }
 
     /// A keeper's record file as last read or written here.
@@ -305,7 +320,7 @@ public actor DriveStore: LibraryStore {
     /// what it made, so a folder the owner made by hand with the same name isn't used.
     private func ensureFolders() async throws {
         if state.library != nil, state.originals != nil, state.records != nil, state.previews != nil,
-           state.variantPreviews != nil { return }
+           state.variantPreviews != nil, state.presets != nil { return }
         if let folderSetup { return try await folderSetup.value }
         let setup = Task { try await self.makeFolders() }
         folderSetup = setup
@@ -335,23 +350,27 @@ public actor DriveStore: LibraryStore {
         if state.records == nil { state.records = try await folder(Self.recordsName) }
         if state.previews == nil { state.previews = try await folder(Self.previewsName) }
         if state.variantPreviews == nil { state.variantPreviews = try await folder(Self.variantPreviewsName) }
+        if state.presets == nil { state.presets = try await folder(Self.presetsName) }
     }
 
     // MARK: Record files
+
+    /// The file as Drive has it now, or nil if it's gone or in the trash.
+    private func liveFile(_ id: String) async throws -> DriveFile? {
+        do {
+            let meta = try await client.get(id)
+            return meta.trashed ? nil : meta
+        } catch DriveError.notFound {
+            return nil
+        }
+    }
 
     /// The keeper's record file as Drive has it now (downloaded only when its revision moved),
     /// or nil if there's none.
     private func current(_ key: String) async throws -> MirrorEntry? {
         try await ensureFolders()
         if let entry = mirror[key] {
-            let meta: DriveFile
-            do {
-                meta = try await client.get(entry.fileId)
-            } catch DriveError.notFound {
-                dropMirror(key)
-                return try await lookup(key)
-            }
-            if meta.trashed {
+            guard let meta = try await liveFile(entry.fileId) else {
                 dropMirror(key)
                 return try await lookup(key)
             }
@@ -393,14 +412,7 @@ public actor DriveStore: LibraryStore {
                 try await createRecordFile(value, as: record, of: item)
                 return
             }
-            let meta: DriveFile
-            do {
-                meta = try await client.get(entry.fileId)
-            } catch DriveError.notFound {
-                dropMirror(key)
-                continue
-            }
-            if meta.trashed {
+            guard let meta = try await liveFile(entry.fileId) else {
                 // Deleted on another device: writing brings the keeper back (the library only
                 // writes to a keeper it still has).
                 dropMirror(key)
@@ -541,6 +553,11 @@ public actor DriveStore: LibraryStore {
         /// in full next time.
         var drops = Set<String>()
         var goneFiles = Set<String>()
+        /// Library-wide records to download: file ID → (record, revision).
+        var sharedFetch: [String: (record: SharedRecord, revision: String?)] = [:]
+        /// Library-wide records read this pass (file name → file), taken into the state with
+        /// the page token.
+        var sharedRead: [String: SharedFile] = [:]
         var out = StoreChanges()
 
         /// The keeper's record copy as this pass sees it.
@@ -559,6 +576,7 @@ public actor DriveStore: LibraryStore {
         try await ensureFolders()
         var pass = Pass()
         var token: String
+        let firstSync = state.pageToken == nil
         if let saved = state.pageToken {
             token = saved
         } else {
@@ -573,6 +591,8 @@ public actor DriveStore: LibraryStore {
         }
         // Never listed here (a snapshot or state from before they were followed): once.
         if state.variantPreviewsByKey == nil { try await listVariantPreviews(&pass) }
+        // Listed on a first sync even if this device has written one already.
+        if firstSync || state.sharedFiles == nil { try await listSharedRecords(&pass) }
         while true {
             let page = try await client.changes(since: token)
             for change in page.changes { apply(change, &pass) }
@@ -586,6 +606,7 @@ public actor DriveStore: LibraryStore {
         }
         try await fetchRecords(&pass)
         try await settleDuplicates(&pass)
+        try await fetchSharedRecords(&pass)
         for id in pass.extraOriginals.sorted() {
             try await client.trash(id)
             pass.out.duplicateOriginalsRemoved += 1
@@ -596,7 +617,9 @@ public actor DriveStore: LibraryStore {
             for (key, ref) in state.previewFiles where ref.id == id { state.previewFiles[key] = nil }
             for (slot, ref) in state.originalFiles where ref.id == id { state.originalFiles[slot] = nil }
             if let ref = variantPreview(file: id) { state.variantPreviewsByKey?[ref.key]?[ref.variant] = nil }
+            for (name, ref) in state.sharedFiles ?? [:] where ref.id == id { state.sharedFiles?[name] = nil }
         }
+        state.sharedFiles = (state.sharedFiles ?? [:]).merging(pass.sharedRead) { $1 }
         state.pageToken = token
 
         for key in pass.touched.sorted() {
@@ -632,6 +655,8 @@ public actor DriveStore: LibraryStore {
             noteOriginal(file, &pass)
         } else if let folder = state.variantPreviews, parents.contains(folder) {
             noteVariantPreview(file, &pass)
+        } else if let folder = state.presets, parents.contains(folder) {
+            noteSharedRecord(file, &pass)
         }
     }
 
@@ -682,6 +707,8 @@ public actor DriveStore: LibraryStore {
             pass.goneFiles.insert(fileId)
             if pass.known(ref.key, in: mirror) != nil { pass.touched.insert(ref.key) }
         }
+        pass.sharedFetch[fileId] = nil
+        if state.sharedFiles?.values.contains(where: { $0.id == fileId }) ?? false { pass.goneFiles.insert(fileId) }
     }
 
     private func fetchRecords(_ pass: inout Pass) async throws {
@@ -760,6 +787,130 @@ public actor DriveStore: LibraryStore {
         state.originalFiles = [:]
         for file in try await client.list(DriveQuery().inParent(state.originals!).notTrashed()) { noteOriginal(file, &pass) }
         try await listVariantPreviews(&pass)
+    }
+
+    // MARK: Library-wide records
+
+    /// A file in `Presets/`, from the feed or a listing: fetched when its revision isn't the
+    /// one last read or written here (this device's own write coming back is skipped).
+    private func noteSharedRecord(_ file: DriveFile, _ pass: inout Pass) {
+        guard let name = file.appProperties["record"], let record = SharedRecord(fileName: name) else { return }
+        pass.goneFiles.remove(file.id)
+        if let known = pass.sharedRead[name] ?? state.sharedFiles?[name], known.id == file.id,
+           known.revision == file.headRevisionId { return }
+        pass.sharedFetch[file.id] = (record, file.headRevisionId)
+    }
+
+    /// Lists `Presets/` (a first sync, or state from before presets were followed).
+    private func listSharedRecords(_ pass: inout Pass) async throws {
+        for file in try await client.list(DriveQuery().inParent(state.presets!).notTrashed()) {
+            noteSharedRecord(file, &pass)
+        }
+    }
+
+    /// Downloads the records the pass found changed. Two files for one record (made on two
+    /// devices before Drive's search found the other) are settled into the one with the lowest
+    /// ID, by the library's rules, and the other trashed, so every device keeps the same one.
+    private func fetchSharedRecords(_ pass: inout Pass) async throws {
+        // Independent and small: downloaded together (a first sync may have many).
+        let client = client
+        let downloaded = try await withThrowingTaskGroup(of: (String, Data?).self) { group in
+            for fileId in pass.sharedFetch.keys {
+                group.addTask {
+                    do {
+                        return (fileId, try await client.download(fileId))
+                    } catch DriveError.notFound {
+                        return (fileId, nil)
+                    }
+                }
+            }
+            return try await group.reduce(into: [String: Data]()) { $0[$1.0] = $1.1 }
+        }
+        for (fileId, wanted) in pass.sharedFetch.sorted(by: { $0.key < $1.key }) {
+            guard var data = downloaded[fileId] else { continue }
+            let name = wanted.record.fileName
+            pass.out.recordsRead += 1
+            var keep = SharedFile(id: fileId, revision: wanted.revision, data: data)
+            if let known = pass.sharedRead[name] ?? state.sharedFiles?[name], known.id != fileId {
+                let other = known.data != nil ? known.data : try? await client.download(known.id)
+                if let other {
+                    let settled = LibraryMerge.settle(ours: data, theirs: other, shared: wanted.record)
+                    let (low, high) = known.id < fileId ? (known.id, fileId) : (fileId, known.id)
+                    if settled == (low == fileId ? data : other) {
+                        // The file kept already holds the winner.
+                        if low != fileId { keep = SharedFile(id: known.id, revision: known.revision, data: other) }
+                    } else {
+                        let updated = try await client.update(low, data: settled, mimeType: "application/json")
+                        keep = SharedFile(id: updated.id, revision: updated.headRevisionId, data: settled)
+                    }
+                    try await client.trash(high)
+                    pass.out.conflictsResolved += 1
+                    data = settled
+                }
+            }
+            pass.sharedRead[name] = keep
+            pass.out.shared[wanted.record] = data
+        }
+    }
+
+    /// The record's file in `Presets/`: the one known here, else found by search.
+    private func sharedFile(_ record: SharedRecord) async throws -> SharedFile? {
+        if let known = state.sharedFiles?[record.fileName] { return known }
+        let query = DriveQuery().inParent(state.presets!).property("record", record.fileName).notTrashed()
+        guard let file = try await client.list(query).min(by: { $0.id < $1.id }) else { return nil }
+        return SharedFile(id: file.id, revision: nil, data: nil)
+    }
+
+    private func setSharedFile(_ record: SharedRecord, _ ref: SharedFile?) {
+        if state.sharedFiles == nil { state.sharedFiles = [:] }
+        state.sharedFiles![record.fileName] = ref
+    }
+
+    public func readShared(_ record: SharedRecord) async throws -> Data? {
+        try await ensureFolders()
+        guard let ref = try await sharedFile(record) else { return nil }
+        guard let meta = try await liveFile(ref.id) else {
+            setSharedFile(record, nil)
+            return nil
+        }
+        // Downloaded only when it moved on since it was last read or written here.
+        if meta.headRevisionId == ref.revision, let data = ref.data { return data }
+        let data = try await client.download(meta.id)
+        setSharedFile(record, SharedFile(id: meta.id, revision: meta.headRevisionId, data: data))
+        return data
+    }
+
+    /// Replaces the record's file. Drive has no compare-and-swap, so if the file moved on since
+    /// it was last read here (the library reads just before it writes), the two are settled
+    /// again by the library's rules first.
+    public func writeShared(_ data: Data, as record: SharedRecord) async throws {
+        try await ensureFolders()
+        for _ in 0..<8 {
+            guard let ref = try await sharedFile(record) else {
+                let made = try await client.create(record.fileName, parent: state.presets!,
+                                                   appProperties: ["record": record.fileName],
+                                                   data: data, mimeType: "application/json")
+                setSharedFile(record, SharedFile(id: made.id, revision: made.headRevisionId, data: data))
+                return
+            }
+            guard let meta = try await liveFile(ref.id) else {
+                setSharedFile(record, nil)
+                continue
+            }
+            var value = data
+            if meta.headRevisionId != ref.revision {
+                let theirs = try await client.download(meta.id)
+                value = LibraryMerge.settle(ours: data, theirs: theirs, shared: record)
+                if value == theirs {
+                    setSharedFile(record, SharedFile(id: meta.id, revision: meta.headRevisionId, data: theirs))
+                    return
+                }
+            }
+            let updated = try await client.update(meta.id, data: value, mimeType: "application/json")
+            setSharedFile(record, SharedFile(id: updated.id, revision: updated.headRevisionId, data: value))
+            return
+        }
+        throw DriveError.busy
     }
 
     // MARK: Snapshot

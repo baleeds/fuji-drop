@@ -19,6 +19,7 @@ public actor MemoryStore {
     private var claims: [String: String] = [:]       // key → claimed name, before its item is written
     private var originals: [String: Data] = [:]      // "key/fileName" → bytes
     private var removed: [String: Int] = [:]         // key → change number
+    private var shared: [SharedRecord: (data: Data, change: Int)] = [:]
     private var change = 0
     private let directory: URL
 
@@ -69,6 +70,7 @@ public actor MemoryStore {
             out.recordsRead += 1 + k.variants.count
         }
         out.removed = removed.filter { $0.value > cursor }.map(\.key)
+        out.shared = shared.filter { $0.value.change > cursor }.mapValues(\.data)
         out.looked = keepers.count
         return (out, change)
     }
@@ -187,6 +189,14 @@ public actor MemoryStore {
         removed[item.key] = change
     }
 
+    func readShared(_ record: SharedRecord) -> Data? { shared[record]?.data }
+
+    func writeShared(_ data: Data, as record: SharedRecord) throws {
+        try check()
+        change += 1
+        shared[record] = (data, change)
+    }
+
     public var keeperCount: Int { keepers.count }
 }
 
@@ -255,6 +265,14 @@ public actor MemoryStoreDevice: LibraryStore {
 
     public func remove(_ item: KeeperItem) async throws {
         try await store.remove(item)
+    }
+
+    public func readShared(_ record: SharedRecord) async throws -> Data? {
+        await store.readShared(record)
+    }
+
+    public func writeShared(_ data: Data, as record: SharedRecord) async throws {
+        try await store.writeShared(data, as: record)
     }
 
     public func saveState() async throws {}

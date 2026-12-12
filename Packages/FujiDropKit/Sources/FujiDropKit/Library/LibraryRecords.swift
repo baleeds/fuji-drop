@@ -431,6 +431,7 @@ public enum LibraryError: Error, Equatable, Sendable {
     case readOnly
     case unknownItem(String)
     case unknownVariant(UUID)
+    case unknownPreset(UUID)
     /// A keeper keeps at least one variant; delete the keeper instead.
     case lastVariant
     /// The library folder can't be listed (signed out, bookmark broken, offline and not cached).
@@ -446,6 +447,7 @@ extension LibraryError: LocalizedError {
         case .readOnly: return "It was made by a newer Keepers, so this one can't change it."
         case .unknownItem: return "It isn't in the Keepers library any more."
         case .unknownVariant: return "That variant isn't in the library any more."
+        case .unknownPreset: return "That preset isn't in the library any more."
         case .lastVariant: return "A keeper keeps at least one variant."
         case .folderUnavailable: return "The library's folder can't be reached."
         case .unreadableRecord(let name): return "Couldn't read \(name)."

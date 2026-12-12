@@ -7,12 +7,14 @@ import SwiftUI
 /// under small headers, then its Reset.
 struct EditorPanel: View {
     @ObservedObject var model: MacEditorModel
+    /// Presets, beside Auto.
+    let presets: MacPresetsModel
 
     var body: some View {
         VStack(spacing: 0) {
             ScopesBlock(model: model, traces: model.scopes)
             VStack(alignment: .leading, spacing: 10) {
-                AutoRow(model: model)
+                AutoRow(model: model, presets: presets)
                 ToolTabs(model: model)
             }
             .padding(.horizontal, 14)
@@ -177,6 +179,7 @@ private struct ScopeAreaButtons: View {
 /// it works it shows the stage it's at; ⓘ shows what the last Auto read and set.
 private struct AutoRow: View {
     @ObservedObject var model: MacEditorModel
+    let presets: MacPresetsModel
     @State private var details = false
 
     var body: some View {
@@ -192,6 +195,7 @@ private struct AutoRow: View {
                     .help("Set the light, colour, faces and detail for this photo (A)")
             }
             Spacer()
+            PresetsButton(presets: presets, editor: model, disabled: model.readOnly || model.phase != .ready)
             if model.autoReport != nil, !model.autoRunning {
                 Button { details = true } label: { Image(systemName: "info.circle") }
                     .buttonStyle(.borderless)
@@ -372,7 +376,7 @@ struct EditSlider: View {
 /// A group title in a tool's controls, as on the iPhone: small caps-style, dimmer and spaced
 /// well above the sliders so it doesn't read as another slider's label. `first` for a tool with
 /// no picker, which starts with one.
-private struct SectionHeader: View {
+struct SectionHeader: View {
     let title: String
     let first: Bool
     init(_ title: String, first: Bool = false) { (self.title, self.first) = (title, first) }

@@ -33,7 +33,8 @@ first; presets sync to the phone later. Builds on the batch-paste decisions of D
 - **The Paste sheet has one control per group: Off · Fixed · Auto** (Look: Off · As is), with
   each group's numbers beside it (prototype option B, `docs/mockups/paste-options.html`).
 - **What you paste with becomes the default for the next paste**: the groups, their modes,
-  where it lands and gradients. ⇧⌘V opens the sheet with them; ⌘V pastes with them at once.
+  where it lands and gradients. ⌘V opens the sheet with them; ⇧⌘V pastes with them at once
+  (swapped Dec 11, at the owner's request: the sheet was ⇧⌘V at first).
   Cancel leaves them as they were. A "Defaults" button goes back to the original choices.
   They're kept per device (presets are what syncs). When the source has no Auto, Auto shows
   greyed out and stays the remembered choice for the next paste.
@@ -240,9 +241,10 @@ None at the moment.
 4. **B4: copy and paste on the Mac.**
    - ⌘C in the editor copies the open photo's edit. In the browser it copies the single
      selected photo's main variant.
-   - ⌘V pastes at once with the remembered choices. ⇧⌘V opens the sheet: one Off · Fixed ·
-     Auto control per group with its numbers, Defaults, the mixed-camera warning, Auto
-     greyed out when the source has no baseline.
+   - ⌘V opens the sheet: one Off · Fixed · Auto control per group with its numbers, an All
+     row that sets every group at once, Defaults, the mixed-camera warning, Auto
+     greyed out when the source has no baseline. ⇧⌘V pastes at once with the remembered
+     choices.
    - The choices are remembered in `UserDefaults` (per device).
    - Targets: the browser's selection, or the open photo in the editor. When the open photo
      is a target, the editor reloads its edit.
@@ -260,9 +262,11 @@ None at the moment.
 
      Downloads during a paste don't refresh the Library one by one
      (`originalFile(refreshing: false)`); it refreshes once at the end. As built:
-     - ⌘C, ⌘V and ⇧⌘V are key handlers on the grid and the photo screen, as ⌘A is, so a
-       text field keeps its own. The same three are in the grid's right-click menu, the
-       photo's, and the ⋯ menu as Copy Edit, Paste Edit and Paste Edit….
+     - ⌘C, ⌘V and ⇧⌘V are key handlers (`libraryKeys`), as ⌘A is, so a text field keeps its
+       own. The same three are in the Library's one menu as Copy Edit, Choose What to Paste…
+       (⌘V) and Paste Edit (⇧⌘V, with the last choices).
+     - The sheet's All row: Off or Fixed sets every group so; Auto sets every group that
+       offers Auto, the rest Fixed. Nothing is picked in it when the groups differ.
      - Copy: in the grid, the main variant of the one selected moment's first keeper (with
        several selected, nothing). In the viewer, the variant shown. In the editor, the edit as it is that
        moment. The original's header gives the as-shot white balance and size; it's
@@ -293,9 +297,84 @@ None at the moment.
      A preset from a newer app is read but never written back, as with variants.
    - The newest edit wins. Deleting leaves a marker, so another device doesn't bring the
      preset back.
+   - Built (Dec 11), in the kit only (no UI yet):
+     - `SharedRecord.preset(id)`. `LibraryStore.readShared` and `writeShared`;
+       `StoreChanges.shared` reports what another device wrote. Shared records are never
+       removed: a deletion is a marker.
+     - Where each store keeps them:
+       - Local folder: `<root>/Presets/preset-<id>.json`. A provider's copies and conflict
+         versions are settled into the preset's own file.
+       - Drive: a `Presets/` folder, one JSON per preset with `appProperties.record`. It is
+         followed in the change feed, listed on a first sync, and not in `snapshot.json`.
+         Two files for one preset are settled into the one with the lowest ID, and the other
+         is trashed. Each preset's bytes are kept in `drive-state.json` with its file ID and
+         revision, so a read downloads only when another device changed it. A first sync
+         downloads presets in parallel.
+       - Memory: kept in memory, for tests.
+     - `Preset` holds a name, `PasteChoices` and a `CopiedEdit` (settings, Auto baseline, as
+       shot, size, camera), plus `deleted` and `modified: Stamp`. Settings are stored as a
+       variant's are.
+     - `KeepersLibrary`:
+       - Calls: `presets()`, `preset(id)`, `createPreset`, `updatePreset`, `deletePreset`.
+       - Presets go in `catalog.plist` and through the outbox (read, settle, write), as
+         records do.
+       - `ReconcileReport.changedPresets` lists what changed elsewhere.
+     - Merge rule: the newest wins, deletions included. A preset from a newer app is never
+       written back and can't be edited here. This app's edits never beat it, but a newer
+       deletion does.
+     - Tests: `StoreContractTests.testSharedRecordsReachTheOtherDevice` (all three stores) and
+       `LibraryPresetTests` (10 tests).
 6. **B6: presets on the Mac.** The Presets panel in the editor's side panel: + makes a preset
    from the open photo; a click applies it to the open photo; Edit and Delete. In the
    browser, a Presets menu applies one to the selection. One undo, as with a paste.
+   - **Built (Dec 11), not yet checked in the app:** `Apps/KeepersMac/Library/MacPresets.swift`
+     (`MacPresetsModel`, the Presets popover, `PresetSheet`, `PresetMenuItems`). As built:
+     - In the editor, Presets is a button beside Auto that opens a list. The tool tabs are the
+       kit's `EditorTool`, which the phone shares. + makes a preset from the photo open; a
+       click applies one to it; Edit shows on hover, and right-click has Edit… and Delete….
+     - The toolbar has a Presets menu (Apply Auto, Apply Preset, New Preset from This Photo…,
+       Edit Preset), and the Library's one menu (⋯ and every right-click) has the same first
+       three. Both work on the selection (see "One selection, one set of actions" below).
+     - The sheet: a name, then the paste sheet's groups (`GroupModesGrid`, shared) and
+       gradients. A new preset starts from the default choices. Editing changes the name and
+       groups, never the values. Delete… asks first, then deletes on every device.
+     - The kit keeps a preset's choices as it applies them: `createPreset` and `updatePreset`
+       store Auto as Fixed where the photo had no baseline (`Preset.stored`), and a preset
+       always lands on main variants (`Preset.pasteChoices`). `Preset.displayName` and
+       `groupsLine` are in the kit too, for the phone (B7).
+     - Applying is a paste (`MacPasteModel.apply`): the footer reads "Applying “name”" and then
+       "Applied “name” to N", with Stop and one Undo. In the editor it comes in as one of the
+       editor's steps.
+     - A preset from a newer app is applied and deleted here, but not edited.
+     - Apply Auto (Dec 11, owner's request) is beside Apply Preset in the same menus. It sets
+       each photo to its own Auto, as the editor's Auto button does: Auto runs afresh from the
+       photo's settings, and its result becomes both the settings and the baseline
+       (`KeepersLibrary.applyAuto`). Same progress and one Undo as a paste.
+     - The footer shows what ⌘C copied ("Copied the edit of …"), and a paste that changes
+       nothing says so.
+   - **One selection, one set of actions (Dec 11, owner's request; built, not yet checked in the
+     app).** The grid and the gallery (the old viewer: one photo large over the film strip) are
+     two layouts of the same photos, switched in the toolbar (↵ and Esc too); there is no open or
+     close. The editor is the gallery with the panel in.
+     - `LibrarySelection` (kit, `LibrarySelectionTests`) is the one selection: a grid click takes
+       the tile's whole moment, a strip click one keeper; ⌘ adds or takes away, ⇧ extends, ⌘A
+       selects all, ← → go a moment at a time in the grid and a photo at a time in the gallery.
+       What an action works on: the selection, or what a right-click was on when it isn't
+       selected; nothing selected, the current photo.
+     - `LibraryActions` (app) holds every action and builds the one menu (`PhotoActionsMenu`):
+       the toolbar's ⋯ and every right-click (tile, strip frame, photo), in the grid, the gallery
+       and the editor. In order: Edit/Done, Export…; Copy Edit, Choose What to Paste…, Paste Edit;
+       Apply Auto, Apply Preset ▸, New Preset from This Photo…; Rename…, Make Main, Find
+       Original…; Delete Variant…, Delete Keeper…; then the editor's own items while editing, and
+       the backdrop on the photo. Each has an icon and its shortcut; what doesn't apply is
+       greyed, never hidden.
+     - The toolbar is the same in all three (`LibraryToolbar`): Grid | Gallery and ‹ › on the
+       left; the editor's tools while it's in; then Presets, Export… and ⋯ (always the last
+       icon), and Edit or Done on its own.
+     - The keys are the same in all three (`libraryKeys`); the editor's own (A, C, R, Y, \, [ ])
+       come first while it's in. Delete works in the editor too: the panel goes out first.
+     - The lists reload when the library opens and when a sync reports changed presets
+       (`LibrarySession.presetsRevision`), not on every Library change.
 7. **B7: the phone.** Apply synced presets, then copy and paste.
 
 B1 and the B3 spike don't depend on anything and can start together. B4 needs B1 to B3. B5

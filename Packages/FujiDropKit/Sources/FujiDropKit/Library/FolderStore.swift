@@ -12,6 +12,7 @@ import os
 public actor FolderStore: LibraryStore {
     public nonisolated let folder: LibraryFolder
     private let stateURL: URL?
+    private let sharedStateURL: URL?
 
     struct IndexEntry: Codable {
         var location: String
@@ -29,6 +30,8 @@ public actor FolderStore: LibraryStore {
     private var claims: [String: String] = [:]
     /// What the `changes()` under way has found.
     private var tally = StoreChanges()
+    /// The files in `Presets/` with their modification dates when last read or written.
+    private var sharedDates: [String: Date] = [:]
 
     static let log = Logger(subsystem: "FujiDropKit", category: "FolderStore")
 
@@ -36,6 +39,11 @@ public actor FolderStore: LibraryStore {
     public init(folder: LibraryFolder, stateDirectory: URL?) {
         self.folder = folder
         stateURL = stateDirectory?.appendingPathComponent("folder-index.json")
+        sharedStateURL = stateDirectory?.appendingPathComponent("folder-shared.json")
+        if let sharedStateURL, let data = try? Data(contentsOf: sharedStateURL),
+           let loaded = try? JSONDecoder().decode([String: Date].self, from: data) {
+            sharedDates = loaded
+        }
         if let stateURL, let data = try? Data(contentsOf: stateURL),
            let loaded = try? JSONDecoder().decode([String: IndexEntry].self, from: data) {
             index = loaded
@@ -47,6 +55,7 @@ public actor FolderStore: LibraryStore {
         guard let stateURL else { return }
         try FileManager.default.createDirectory(at: stateURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(index).write(to: stateURL, options: .atomic)
+        if let sharedStateURL { try JSONEncoder().encode(sharedDates).write(to: sharedStateURL, options: .atomic) }
     }
 
     // MARK: Layout
@@ -292,7 +301,93 @@ public actor FolderStore: LibraryStore {
 
         // 4. Second copies of originals from a provider.
         tidyOriginals(days)
+
+        // 5. The library's own records.
+        readSharedRecords()
         return tally
+    }
+
+    // MARK: Library-wide records
+
+    private func sharedPath(_ name: String) -> String { "\(LibraryFolder.presetsFolderName)/\(name)" }
+
+    public func readShared(_ record: SharedRecord) throws -> Data? {
+        let url = folder.url(sharedPath(record.fileName))
+        guard folder.fileSystem.exists(url) else { return nil }
+        return try folder.fileSystem.read(url)
+    }
+
+    public func writeShared(_ data: Data, as record: SharedRecord) throws {
+        let url = folder.url(sharedPath(record.fileName))
+        try folder.fileSystem.write(data, to: url)
+        if let date = folder.fileSystem.state(of: url).modified { sharedDates[record.fileName] = date }
+    }
+
+    /// Reads the records in `Presets/` whose files changed, settling a provider's copies and
+    /// conflict versions into the record's own file as a keeper's records are.
+    private func readSharedRecords() {
+        let fs = folder.fileSystem
+        let decoder = LibraryCoding.decoder()
+        // By the name it's a copy of; a record with any file changed is read whole.
+        var byRecord: [SharedRecord: [LibraryFileEntry]] = [:]
+        for file in (try? fs.list(folder.url(LibraryFolder.presetsFolderName))) ?? [] {
+            guard !file.isDirectory,
+                  let record = SharedRecord(fileName: LibraryFolder.originalName(ofCopy: file.name) ?? file.name)
+            else { continue }
+            byRecord[record, default: []].append(file)
+        }
+        var dates: [String: Date] = [:]
+        for (record, group) in byRecord {
+            let unchanged = group.allSatisfy { file in file.modified.map { sharedDates[file.name] == $0 } ?? false }
+            if unchanged {
+                for file in group { dates[file.name] = file.modified }
+                continue
+            }
+            let url = folder.url(sharedPath(record.fileName))
+            var candidates: [(preset: Preset, data: Data)] = []
+            var canonical: Data?
+            for file in group {
+                tally.recordsRead += 1
+                guard let data = try? fs.read(folder.url(sharedPath(file.name))) else { continue }
+                if file.name == record.fileName { canonical = data }
+                if let preset = try? decoder.decode(Preset.self, from: data), preset.record == record {
+                    candidates.append((preset, data))
+                } else {
+                    Self.log.error("Unreadable \(LibraryFolder.presetsFolderName, privacy: .public)/\(file.name, privacy: .public)")
+                }
+            }
+            let versions = fs.conflictVersions(of: url)
+            for data in versions {
+                if let preset = try? decoder.decode(Preset.self, from: data), preset.record == record { candidates.append((preset, data)) }
+            }
+            guard !candidates.isEmpty else {
+                // Unreadable (from a much newer app, say): passed on as it is, and looked at
+                // again only when it changes.
+                if let canonical { tally.shared[record] = canonical }
+                for file in group where file.name == record.fileName { dates[file.name] = file.modified }
+                continue
+            }
+            let winner = LibraryMerge.pickPreset(candidates).data
+            if winner != canonical {
+                do {
+                    try fs.write(winner, to: url)
+                } catch {
+                    Self.log.error("Writing \(record.fileName, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+                    continue
+                }
+            }
+            for file in group where file.name != record.fileName {
+                try? fs.remove(folder.url(sharedPath(file.name)))
+                tally.conflictsResolved += 1
+            }
+            if !versions.isEmpty {
+                fs.resolveConflicts(of: url)
+                tally.conflictsResolved += versions.count
+            }
+            tally.shared[record] = winner
+            if let date = fs.state(of: url).modified { dates[record.fileName] = date }
+        }
+        sharedDates = dates
     }
 
     // MARK: Reading folders

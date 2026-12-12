@@ -68,6 +68,8 @@ public final class LibrarySession: ObservableObject {
     @Published public private(set) var openError: String?
     /// Bumped whenever the library changes here (a keep, a delete, a sync), for views.
     @Published public private(set) var revision = 0
+    /// Goes up when a sync brings presets another device changed (the Presets lists reload).
+    @Published public private(set) var presetsRevision = 0
     /// An editor is open: the editor runs alone. No previews render from originals (any
     /// keeper's: `KeepersLibrary.holdPreviewRenders`) and the Library doesn't reload behind it
     /// (`LibraryModel`); both catch up when it closes.
@@ -397,6 +399,7 @@ public final class LibrarySession: ObservableObject {
                                               variants: Set(report.changedVariants))
                 if let driveStore { _ = try? await driveStore.writeSnapshot() }
             }
+            if !report.changedPresets.isEmpty { presetsRevision += 1 }
             fetchMissingPreviews(library)
             renderDuePreviews(library)
             lastSync = Date()
