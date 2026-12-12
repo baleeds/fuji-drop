@@ -11,4 +11,13 @@ for m in light dark tinted; do
   magick "$tmp/$m.png" -background black -alpha remove -alpha off "PNG24:$out/icon-$m.png"
 done
 rsvg-convert -w 600 -h 600 "$tmp/icon-mark.svg" -o "$here/../../Apps/FujiDrop/Assets.xcassets/KeepersMark.imageset/mark.png"
+# The Mac app's icon: the light artwork at every size its asset catalog lists, opaque like the iPhone's.
+mac="$here/../../Apps/KeepersMac/Assets.xcassets/AppIcon.appiconset"
+for s in 16 32 128 256 512; do
+  for x in 1 2; do
+    px=$((s * x))
+    rsvg-convert -w $px -h $px "$tmp/icon-light.svg" -o "$tmp/mac.png"
+    magick "$tmp/mac.png" -background black -alpha remove -alpha off "PNG24:$mac/icon_${s}x${s}@${x}x.png"
+  done
+done
 rm -rf "$tmp"
