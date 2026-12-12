@@ -1,73 +1,91 @@
-"""Draws the Keepers app icon (a stack of prints, the top one lifted out and kept) as SVG
-for the light, dark and tinted appearances, plus the bare artwork ("mark") the connect screen shows. Render with render.sh."""
+"""Draws the app icon (a sun rising behind three ridges, blue, green and red, each outlined like a
+histogram channel) as SVG for the light, dark and tinted appearances, plus the bare artwork ("mark")
+the connect screen shows. Render with render.sh.
+
+The ridges are smooth curves through a handful of points (Catmull-Rom, written out as cubic Beziers),
+so the SVG stays small and opens cleanly in a vector editor."""
 import sys
 
-def photo(pid, sky, sun, hills, sat=1.0):
-    return f'''
-  <linearGradient id="sky{pid}" x1="0" y1="0" x2="0" y2="1">
-    <stop offset="0" stop-color="{sky[0]}"/><stop offset="1" stop-color="{sky[1]}"/>
-  </linearGradient>'''
+# Geometry, shared by every appearance. Ridges run past both edges; points are (x, y) in a 1024 square.
+BLUE = [(-20, 618), (110, 572), (230, 548), (320, 510), (405, 478), (470, 458), (545, 466), (640, 498),
+        (700, 520), (830, 532), (950, 566), (1044, 590)]
+GREEN = [(-20, 676), (90, 662), (200, 610), (300, 640), (420, 700), (520, 742), (620, 712), (720, 700),
+         (820, 728), (920, 698), (1044, 676)]
+RED = [(-20, 952), (100, 918), (200, 898), (300, 920), (420, 916), (540, 890), (640, 836), (740, 786),
+       (850, 826), (950, 868), (1044, 872)]
+SUN = (477, 470, 240)  # centre x, centre y, radius: left of centre, behind the blue summit
+STROKE = 14
 
-def print_card(pid, cx, cy, angle, w, h, sky, sun, hills, shadow):
-    b = 24  # white border
-    x, y = -w / 2, -h / 2
-    iw, ih = w - 2 * b, h - 2 * b
-    ix, iy = x + b, y + b
-    return f'''
-  <g transform="translate({cx} {cy}) rotate({angle})">
-    <rect x="{x}" y="{y}" width="{w}" height="{h}" rx="16" fill="#000" opacity="{shadow}" filter="url(#blur)" transform="translate(0 {18 if shadow > .3 else 10})"/>
-    <rect x="{x}" y="{y}" width="{w}" height="{h}" rx="16" fill="#FBF8F1"/>
-    <clipPath id="clip{pid}"><rect x="{ix}" y="{iy}" width="{iw}" height="{ih}" rx="6"/></clipPath>
-    <g clip-path="url(#clip{pid})">
-      <rect x="{ix}" y="{iy}" width="{iw}" height="{ih}" fill="url(#sky{pid})"/>
-      <circle cx="{ix + iw * 0.66}" cy="{iy + ih * 0.50}" r="{ih * 0.15}" fill="{sun}"/>
-      <path d="M{ix} {iy + ih * 0.72} Q{ix + iw * 0.28} {iy + ih * 0.46} {ix + iw * 0.55} {iy + ih * 0.70} T{ix + iw} {iy + ih * 0.62} V{iy + ih} H{ix} Z" fill="{hills[0]}"/>
-      <path d="M{ix} {iy + ih * 0.86} Q{ix + iw * 0.42} {iy + ih * 0.70} {ix + iw} {iy + ih * 0.84} V{iy + ih} H{ix} Z" fill="{hills[1]}"/>
-    </g>
-  </g>'''
+# Colours per appearance: dawn for light, night for dark, greys on black for tinted (iOS tints by luminance).
+PALETTES = {
+    "light": dict(
+        sky='<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFF6EA"/>'
+            '<stop offset=".5" stop-color="#F7E6DA"/><stop offset="1" stop-color="#EEDCE0"/></linearGradient>',
+        sun=("#FFE6A8", "#FFB95C", "#FF9F0A"),
+        blue=("#C7D2F7", "#3D6FF0"), green=("#A9DEC6", "#1FAF6E"), red=("#EDB3C4", "#C98399", "#EF4A72")),
+    "dark": dict(
+        sky='<radialGradient id="sky" cx=".48" cy=".28" r=".75"><stop offset="0" stop-color="#2E2F47"/>'
+            '<stop offset=".6" stop-color="#1B2040"/><stop offset="1" stop-color="#11142A"/></radialGradient>',
+        sun=("#FFE3A1", "#F0A043", "#FFA500"),
+        blue=("#24267F", "#2E6BFF"), green=("#10666D", "#3ED682"), red=("#8F4D69", "#4A2840", "#FF4A6A")),
+    "tinted": dict(
+        sky='<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000"/>'
+            '<stop offset="1" stop-color="#000"/></linearGradient>',
+        sun=("#E6E6E6", "#B4B4B4", "#FFFFFF"),
+        blue=("#3C3C3C", "#A8A8A8"), green=("#2C2C2C", "#949494"), red=("#222222", "#141414", "#808080")),
+}
+
+
+def smooth(pts):
+    """A Catmull-Rom curve through pts, as cubic Beziers."""
+    p = [pts[0]] + pts + [pts[-1]]
+    d = f"M{p[1][0]:.1f} {p[1][1]:.1f}"
+    for i in range(1, len(p) - 2):
+        p0, p1, p2, p3 = p[i - 1], p[i], p[i + 1], p[i + 2]
+        c1 = (p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6)
+        c2 = (p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6)
+        d += f" C{c1[0]:.1f} {c1[1]:.1f} {c2[0]:.1f} {c2[1]:.1f} {p2[0]:.1f} {p2[1]:.1f}"
+    return d
+
+
+def artwork(mode):
+    c = PALETTES[mode]
+    x, y, r = SUN
+
+    def band(pts, fill):
+        return f'<path d="{smooth(pts)} L1044 1044 L-20 1044 Z" fill="{fill}"/>'
+
+    def line(pts, colour):
+        return (f'<path d="{smooth(pts)}" fill="none" stroke="{colour}" stroke-width="{STROKE}" '
+                f'stroke-linecap="round" stroke-linejoin="round"/>')
+
+    defs = (c["sky"] +
+            f'<radialGradient id="sun" cx=".42" cy=".35" r=".75"><stop offset="0" stop-color="{c["sun"][0]}"/>'
+            f'<stop offset="1" stop-color="{c["sun"][1]}"/></radialGradient>'
+            # The nearest ridge darkens toward the bottom edge, so the eye goes up to the sun.
+            f'<linearGradient id="near" x1="0" y1="780" x2="0" y2="1024" gradientUnits="userSpaceOnUse">'
+            f'<stop offset="0" stop-color="{c["red"][0]}"/><stop offset="1" stop-color="{c["red"][1]}"/></linearGradient>')
+    body = (f'<rect width="1024" height="1024" fill="url(#sky)"/>'
+            f'<circle cx="{x}" cy="{y}" r="{r}" fill="url(#sun)"/>'
+            f'<circle cx="{x}" cy="{y}" r="{r}" fill="none" stroke="{c["sun"][2]}" stroke-width="{STROKE}"/>'
+            + band(BLUE, c["blue"][0]) + line(BLUE, c["blue"][1])
+            + band(GREEN, c["green"][0]) + line(GREEN, c["green"][1])
+            + band(RED, "url(#near)") + line(RED, c["red"][2]))
+    return defs, body
+
 
 def icon(mode):
-    if mode == "light":
-        bg = '<rect width="1024" height="1024" fill="url(#bg)"/>'
-        bgdef = '<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2C5A4F"/><stop offset="1" stop-color="#15322C"/></linearGradient>'
-    elif mode == "dark":
-        bg = '<rect width="1024" height="1024" fill="url(#bg)"/>'
-        bgdef = '<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1A2422"/><stop offset="1" stop-color="#0B100F"/></linearGradient>'
-    elif mode == "mark":  # the icon's artwork without a background, for the connect screen
-        bg = bgdef = ''
-    else:  # tinted: iOS recolours a greyscale image, so black background, luminance only
-        bg = '<rect width="1024" height="1024" fill="#000"/>'
-        bgdef = ''
+    # Square and full-bleed: iOS and macOS round the corners themselves.
+    if mode == "mark":  # the light artwork in a rounded square on a clear background, for the connect screen
+        defs, body = artwork("light")
+        defs += '<clipPath id="tile"><rect width="1024" height="1024" rx="229"/></clipPath>'
+        body = f'<g clip-path="url(#tile)">{body}</g>'
+    else:
+        defs, body = artwork(mode)
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">\n'
+            f'  <defs>{defs}</defs>\n  {body}\n</svg>\n')
 
-    grey = mode == "tinted"
-    def c(colour, g):
-        return g if grey else colour
 
-    back_sky = (c("#B9C7C9", "#8A8A8A"), c("#DCD7CC", "#A8A8A8"))
-    mid_sky = (c("#9FC2D6", "#909090"), c("#E8D6B8", "#B4B4B4"))
-    top_sky = (c("#FFC77A", "#E6E6E6"), c("#FF8A5B", "#BDBDBD"))
-    defs = bgdef + photo(1, back_sky, 0, 0) + photo(2, mid_sky, 0, 0) + photo(3, top_sky, 0, 0)
-
-    cards = (
-        print_card(1, 540, 610, 11, 560, 420, back_sky, c("#EFEDE6", "#C8C8C8"), (c("#8EA39B", "#6A6A6A"), c("#6F857D", "#555")), 0.25) +
-        print_card(2, 480, 590, -9, 560, 420, mid_sky, c("#FFF4DE", "#D8D8D8"), (c("#6E9A86", "#707070"), c("#4C7564", "#585858")), 0.25) +
-        print_card(3, 520, 430, -3, 600, 450, top_sky, c("#FFF1C9", "#FFFFFF"), (c("#3F7A63", "#7A7A7A"), c("#245446", "#5C5C5C")), 0.45)
-    )
-    # The "kept" check, echoing the app's green saved circle.
-    check = f'''
-  <g transform="translate(768 252)">
-    <circle r="92" fill="#000" opacity=".3" filter="url(#blur)" transform="translate(0 10)"/>
-    <circle r="92" fill="{c('#34C759', '#FFFFFF')}"/>
-    <circle r="92" fill="none" stroke="{c('#FFFFFF', '#000000')}" stroke-width="{14 if not grey else 0}"/>
-    <path d="M-40 2 L-12 32 L44 -32" fill="none" stroke="{c('#FFFFFF', '#000000')}" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
-  </g>'''
-    return f'''<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <defs>
-    <filter id="blur" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="18"/></filter>
-    {defs}
-  </defs>
-  {bg}{cards}{check}
-</svg>'''
-
-for mode in ("light", "dark", "tinted", "mark"):
-    open(f"{sys.argv[1]}/icon-{mode}.svg", "w").write(icon(mode))
+if __name__ == "__main__":
+    for mode in ("light", "dark", "tinted", "mark"):
+        open(f"{sys.argv[1]}/icon-{mode}.svg", "w").write(icon(mode))
