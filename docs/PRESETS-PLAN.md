@@ -356,11 +356,10 @@ None at the moment.
      app).** The grid and the gallery (the old viewer: one photo large over the film strip) are
      two layouts of the same photos, switched in the toolbar (↵ and Esc too); there is no open or
      close. The editor is the gallery with the panel in.
-     - `LibrarySelection` (kit, `LibrarySelectionTests`) is the one selection: a grid click takes
-       the tile's whole moment, a strip click one keeper; ⌘ adds or takes away, ⇧ extends, ⌘A
-       selects all, ← → go a moment at a time in the grid and a photo at a time in the gallery.
-       What an action works on: the selection, or what a right-click was on when it isn't
-       selected; nothing selected, the current photo.
+     - `LibrarySelection` (kit, `LibrarySelectionTests`) is the one selection, a keeper at a time
+       (no moments since Dec 12): ⌘ adds or takes away, ⇧ extends, ⌘A selects all, ← → go a
+       photo at a time. What an action works on: the selection, or what a right-click was on
+       when it isn't selected; nothing selected, the current photo.
      - `LibraryActions` (app) holds every action and builds the one menu (`PhotoActionsMenu`):
        the toolbar's ⋯ and every right-click (tile, strip frame, photo), in the grid, the gallery
        and the editor. In order: Edit/Done, Export…; Copy Edit, Choose What to Paste…, Paste Edit;
@@ -376,6 +375,97 @@ None at the moment.
      - The lists reload when the library opens and when a sync reports changed presets
        (`LibrarySession.presetsRevision`), not on every Library change.
 7. **B7: the phone.** Apply synced presets, then copy and paste.
+   - **Decisions (owner, Dec 12):**
+     - Moments are for culling. The Library shows no moments, on either app: a day is one
+       grid of every keeper, in time order. The import keeps its moments, merging and faces.
+     - The phone's day grid has square tiles in fixed columns (no pinch to resize yet). The
+       Mac's grid has one tile per keeper. The gallery's strip has no gaps between moments.
+     - The Mac's day header reads "14 keepers" (no moment count).
+     - The phone keeps its Days screen. A day drills in to its grid, a photo to the gallery,
+       Edit to the editor: no Grid | Gallery switch on the phone.
+     - The Day grid and the gallery share one selection and one menu, as on the Mac. Copy,
+       paste and presets come after that.
+     - Undo on the phone: the status banner's Undo, and in the editor a step it can undo. No
+       shake to undo.
+     - Info stays in the gallery's bottom bar.
+   - Order: measure Auto on the phone; share the action list and the paste and presets code
+     between the apps; one selection and one menu on the phone; then copy, paste, presets and
+     Auto on the phone.
+   - **Built (Dec 12), not yet checked in the apps:**
+     - No moments in the Library. `LibraryListing.Day.keepers` is the day in time order (ties by
+       key); `KeeperGrouping` is gone. `LibrarySelection` takes a flat list of keepers; Select All
+       / Deselect All (`allSelected`, `toggleAll`) and `add` are its too.
+     - Mac: the grid has a tile per keeper (justified rows by day, no stack count); the day
+       header reads "14 keepers"; the strip has a gap between days only.
+     - iPhone: a day is a grid of square tiles (`LibraryDayGrid`: three across in portrait, more
+       as the screen widens), with Edited, a variants stack, the original's state and the
+       select circle (the marks are the strip's: `keeperMarks`). A tap opens the gallery (`LibraryRoute.photo`) on that photo, swiping
+       through its day. Select mode and its picks are one object (`LibrarySelectMode`), shared by the day
+       grid and the gallery: Select in the gallery, then Back, and the grid is selecting the
+       same photos. The gallery keeps Back while selecting; Select All and Cancel are top
+       right. Only keepers in the Keepers library can be picked. A place saved by the earlier
+       version (on a moment) reopens the gallery on that photo.
+     - iPhone: Time Paste Reading in the editor's ⋯ (library photos). It reads up to 8 keepers of
+       the open photo's day twice, as a paste would: with no baseline (Auto runs; masks from the
+       saved record, else measured) and with that baseline. Nothing is saved; download time
+       isn't counted. The report shows seconds per photo and the averages.
+       - Measured Dec 12, iPhone 16, release build, 8 X-T1 keepers of one day (seconds: no
+         baseline · baseline there):
+         - Masks saved (4): 1.4 · 0.02, 0.7 · 0.02, 0.8 · 0.03, 0.3 · 0.03.
+         - Masks measured (4): 3.7 · 3.51, 3.2 · 3.22, 3.6 · 3.24, 4.7 · 4.35. Nothing is saved, so
+           the second read measures the masks again.
+         - Averages: 2.3 · 1.80. Free memory fell to about 820 MB while masks were measured
+           (2.8 GB at the start).
+     - Shared between the apps (P1, Dec 12):
+       - `PhotoAction` (kit, `PhotoActionTests`): every Library action, the menu's order and
+         sections, each one's title ("Paste Edit to 3", "Delete Variant “B&W”…"), icon, ⌘ key,
+         hint, and when it applies (from a `PhotoAction.State`). Apply Auto, Apply Preset and New
+         Preset are the Presets menu and a section of the menu.
+       - `PhotoActionItems` (`Apps/Shared`) draws them as menu items, Apply Preset as a submenu.
+         The Mac's ⋯, right-click and Presets menus are drawn by it; the app only says what
+         each action does (`LibraryActions.perform`).
+       - `PasteModel` and `PresetsModel` (`Apps/Shared`, were the Mac's): the clip, the run with
+         its progress and one Undo, the presets list. They reach the open editor through
+         `PasteEditor` (photo open, save now, its edit as copied, a paste taken in as a step),
+         which the Mac's editor is; on the iPhone the editor comes and goes (`editor` is weak).
+         Each app keeps its choices under its own key (`mac.paste.choices` on the Mac).
+       - The paste sheet's All row is the kit's (`CopiedEdit.allMode`, `settingAll`, tested).
+     - The iPhone's one menu, with copy, paste, presets and Auto (P2 and P3, Dec 12; built,
+       not yet checked on the phone):
+       - `PhoneLibraryActions` (as the Mac's `LibraryActions`) holds every action and its
+         sheets and dialogs, hosted once over the Library (`phoneLibraryActions`) and again in
+         the editor while it covers the Library. It presents the editor too.
+       - One menu (`PhoneActionsMenu`, drawn by the shared `PhotoActionItems`): the gallery's
+         ⋯ (after Select), a long press on a grid tile, a strip frame or a variant, and the
+         selection bar's ⋯; then Info and, for a keeper still in Photos, Remove from Keepers.
+         It works on the selection while selecting (when what was pressed is in it), else on
+         what was pressed, with the variant shown. A keeper still in Photos can only be edited
+         or deleted (`PhotoAction.State.inLibrary`).
+       - The gallery's bar keeps Export, Edit, Info, Delete, doing the menu's actions. The
+         selection bar (grid and gallery): the count, Export, Presets (Apply Auto, Apply
+         Preset ▸, New Preset…, Edit Preset ▸) and ⋯, on what's picked.
+       - Deleting several keepers asks once. The photo shown, when it goes, gives way to the
+         next in the day, else the one before.
+       - The banner (`PasteBanner`, above the bottom bar, and in the editor): "Copied the edit
+         of …", then progress with Stop, then what it did with Undo and ✕. Its wording is
+         shared with the Mac's footer (`PasteStatus.Progress.text`).
+       - Choose What to Paste and the preset sheet are lists (`PhonePasteSheet`,
+         `PhonePresetSheet`): All, then each group with its numbers and Off · Fixed · Auto,
+         gradients, main or new variant, Defaults, the Auto and mixed-camera notes. The choices
+         are kept on this iPhone (`phone.paste.choices`).
+       - In the editor's ⋯ (library photos): Copy Edit, Choose What to Paste…, Paste Edit, Apply
+         Preset ▸, New Preset from This Photo…, Edit Preset ▸. Auto is the Auto button. A paste
+         onto the photo open shows at once (`EditorModel.takeFromLibrary`); the banner's Undo
+         takes it back, and Undo Changes still goes back to the edit as opened. Not yet: the
+         Presets button beside Auto (the Mac has one).
+     - Review fixes (Dec 12):
+       - A catalog that can't be read (missing, or another version) has the store forget what
+         it read (`LibraryStore.forgetReads`, all three stores, a contract test), so the next
+         sync brings every keeper and preset in again. Uploads waiting stay.
+       - Drive lists `Presets/` once on state from before presets were followed
+         (`presetsListed`), even when this device has written a preset already.
+       - Mac: Undo of a paste saves the open editor first, so a change made since the paste
+         is left as it is (and counted as left) rather than overwritten.
 
 B1 and the B3 spike don't depend on anything and can start together. B4 needs B1 to B3. B5
 can run alongside B4. B6 needs B5.

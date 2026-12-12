@@ -6,16 +6,50 @@ import UIKit
 
 /// Navigation values for the Library side.
 struct LibraryDayRef: Hashable, Codable { let id: String }
-/// `start`: the keeper to open on, when not the moment's first (put back at launch).
-struct LibraryMomentRef: Hashable, Codable {
-    let ids: [String]
-    var start: String?
-}
+/// The gallery, on the keeper `key`.
+struct LibraryPhotoRef: Hashable, Codable { let key: String }
 /// The Library's screens over its days, as its navigation path: saved going to the background
 /// and put back at launch (iOS closes apps in the background freely).
 enum LibraryRoute: Hashable, Codable {
     case day(LibraryDayRef)
-    case moment(LibraryMomentRef)
+    case photo(LibraryPhotoRef)
+
+    // Coded as Swift codes such an enum (`{"day": {"_0": …}}`), and reading the place the
+    // version with moments saved: its viewer (`moment`, opened on `start` or its first) is
+    // the gallery on that photo.
+    private enum CodingKeys: String, CodingKey { case day, photo, moment }
+    private enum Payload: String, CodingKey { case value = "_0" }
+    private struct OldMoment: Decodable {
+        let ids: [String]
+        let start: String?
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let day = try? c.nestedContainer(keyedBy: Payload.self, forKey: .day) {
+            self = .day(try day.decode(LibraryDayRef.self, forKey: .value))
+        } else if let photo = try? c.nestedContainer(keyedBy: Payload.self, forKey: .photo) {
+            self = .photo(try photo.decode(LibraryPhotoRef.self, forKey: .value))
+        } else {
+            let old = try c.nestedContainer(keyedBy: Payload.self, forKey: .moment).decode(OldMoment.self, forKey: .value)
+            guard let key = old.start ?? old.ids.first else {
+                throw DecodingError.dataCorruptedError(forKey: .moment, in: c, debugDescription: "A moment with no photo")
+            }
+            self = .photo(LibraryPhotoRef(key: key))
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .day(let ref):
+            var n = c.nestedContainer(keyedBy: Payload.self, forKey: .day)
+            try n.encode(ref, forKey: .value)
+        case .photo(let ref):
+            var n = c.nestedContainer(keyedBy: Payload.self, forKey: .photo)
+            try n.encode(ref, forKey: .value)
+        }
+    }
 }
 
 // MARK: - Days
@@ -227,101 +261,159 @@ struct KeepersIntro: View {
 
 // MARK: - One day
 
-/// A day's keepers: one full-width photo per moment. Select picks moments (each with all its
-/// keepers) to export together.
-struct LibraryMomentsFeed: View {
+/// A day's keepers: a grid of square tiles in time order, as Photos shows them. A tap opens the
+/// gallery on the photo; in Select mode it picks it (the selection the gallery shares).
+struct LibraryDayGrid: View {
     @ObservedObject var library: LibraryModel
+    @ObservedObject private var mode: LibrarySelectMode
     let dayID: String
-    @State private var selecting = false
-    @State private var selected: Set<String> = []
-    @State private var exporting: ExportRequest?
+
+    init(library: LibraryModel, dayID: String) {
+        self.library = library
+        mode = library.selection
+        self.dayID = dayID
+    }
+
+    private static let spacing: CGFloat = 2
 
     var body: some View {
         if let day = library.day(dayID) {
-            ScrollView {
-                ScrollViewReader { proxy in
-                    // Edit and export depend on the store: say when it can't be used.
-                    LibraryStoreBanner(showsWaiting: false)
-                    LazyVStack(spacing: 3) {
-                        ForEach(day.moments, id: \.first) { ids in
-                            let keys = library.selectable(ids)
-                            if selecting, !keys.isEmpty {
-                                let count = keys.filter(selected.contains).count
-                                Button { selected.toggleAll(keys) } label: { tile(ids) }
-                                    .buttonStyle(.plain)
-                                    .overlay(alignment: .topLeading) {
-                                        SelectCheck(selected: count > 0, count: count).padding(10)
-                                    }
-                                    .accessibilityAddTraits(count > 0 ? .isSelected : [])
-                            } else if selecting {
-                                // Nothing here can be exported (still in Photos): dimmed, and it
-                                // doesn't open the viewer mid-selection.
-                                tile(ids).opacity(0.4).accessibilityHint("Can't be exported: it's in Photos")
-                            } else {
-                                NavigationLink(value: LibraryRoute.moment(LibraryMomentRef(ids: ids))) { tile(ids) }
-                                    .buttonStyle(.plain)
+            let selecting = mode.selecting
+            GeometryReader { geo in
+                // Three across in portrait, more as the screen widens.
+                let columns = max(3, Int(geo.size.width / 130))
+                ScrollView {
+                    ScrollViewReader { proxy in
+                        // Edit and export depend on the store: say when it can't be used.
+                        LibraryStoreBanner(showsWaiting: false)
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.spacing), count: columns),
+                                  spacing: Self.spacing) {
+                            ForEach(day.keepers, id: \.self) { id in
+                                cell(id, selecting: selecting)
                             }
                         }
-                    }
-                    // Back from the viewer: the photo last shown, which swiping may have taken far
-                    // from the one opened (a photo of another day isn't here, and nothing moves).
-                    .onAppear {
-                        if let head = library.lastViewed.flatMap({ library.liveMoment([$0]).first }) {
-                            proxy.scrollTo(Optional(head), anchor: .center)
+                        // Back from the gallery: the photo last shown, which swiping may have
+                        // taken far from the one opened.
+                        .onAppear {
+                            if let last = library.lastViewed, day.keepers.contains(last) {
+                                proxy.scrollTo(last, anchor: .center)
+                            }
                         }
                     }
                 }
             }
-            .navigationTitle(selecting ? selectionTitle : day.title)
+            .navigationTitle(selecting ? "Select Keepers" : day.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if !library.selectable(day.moments.flatMap { $0 }).isEmpty {
+                if day.keepers.contains(where: { library.keepers[$0]?.isInLibrary == true }) {
                     ToolbarItem(placement: .primaryAction) {
                         Button(selecting ? "Cancel" : "Select") {
-                            selecting.toggle()
-                            selected = []
+                            if selecting { mode.stop() } else { mode.start(in: dayID, keys: library.selectableKeepers(in: dayID)) }
                         }
                     }
                 }
                 if selecting {
                     // In place of Back while selecting, like Photos.
                     ToolbarItem(placement: .topBarLeading) {
-                        let all = library.selectable(day.moments.flatMap { $0 })
-                        Button(selected.containsAll(all) ? "Deselect All" : "Select All") { selected.toggleAll(all) }
+                        Button(mode.picked.allSelected ? "Deselect All" : "Select All") { mode.toggleAll() }
                     }
                 }
             }
             .navigationBarBackButtonHidden(selecting)
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if selecting {
-                    SelectionBar(count: selected.count) {
-                        exporting = ExportRequest(keys: orderedSelection(day), variant: nil)
-                    }
-                }
+                if selecting { SelectionBar(actions: library.actions) }
             }
-            .exportSheet(item: $exporting) { selecting = false; selected = [] }
         } else {
             ContentUnavailableView("Nothing kept from this day", systemImage: "photo.on.rectangle")
         }
     }
 
-    private func tile(_ ids: [String]) -> some View {
-        let hero = library.keepers[ids[0]]
-        // An original that needs attention (missing first), as the viewer and strip mark it.
-        let status = ids.compactMap { library.keepers[$0]?.originalStatus }.filter(\.needsAttention)
-            .min { ($0 == .missing ? 0 : 1) < ($1 == .missing ? 0 : 1) }
-        return MomentTile(aspect: hero?.picture.aspect,
-                          title: library.timeLabel(ids[0]), count: ids.count,
-                          badge: status?.label, badgeSymbol: status?.symbol,
-                          edited: hero?.isEdited == true) {
-            KeeperImage(picture: hero?.picture)
+    @ViewBuilder private func cell(_ id: String, selecting: Bool) -> some View {
+        let selectable = mode.picked.contains(id)
+        let tile = KeeperTile(keeper: library.keepers[id], label: library.timeLabel(id),
+                              selected: selecting && mode.picked.selected.contains(id), selecting: selecting && selectable)
+            .equatable()
+            .id(id)
+        Group {
+            if selecting, selectable {
+                Button { mode.toggle(id) } label: { tile }
+                    .buttonStyle(.plain)
+            } else if selecting {
+                // Can't be picked (still in Photos): dimmed, and it doesn't open the gallery
+                // mid-selection.
+                tile.opacity(0.4).accessibilityHint("Can't be selected: it's in Photos")
+            } else {
+                NavigationLink(value: LibraryRoute.photo(LibraryPhotoRef(key: id))) { tile }
+                    .buttonStyle(.plain)
+            }
         }
+        // The one menu: on the selection when it's in it, else on this photo.
+        .contextMenu { PhoneActionsMenu(actions: library.actions, clicked: id) }
+    }
+}
+
+/// A keeper in the day grid: its picture cropped square, its marks (`keeperMarks`), and the
+/// select circle in Select mode. Compared as plain values (`.equatable()`), so a tap redraws
+/// only the tiles whose selection changed.
+private struct KeeperTile: View, Equatable {
+    let keeper: LibraryModel.Keeper?
+    let label: String
+    let selected: Bool
+    /// Select mode, and this one can be picked.
+    let selecting: Bool
+
+    static func == (a: Self, b: Self) -> Bool {
+        a.label == b.label && a.selected == b.selected && a.selecting == b.selecting
+            && a.keeper?.picture.versionKey == b.keeper?.picture.versionKey && a.keeper?.isEdited == b.keeper?.isEdited
+            && a.keeper?.variants.count == b.keeper?.variants.count && a.keeper?.originalStatus == b.keeper?.originalStatus
     }
 
-    private var selectionTitle: String { "Select Keepers" }
+    var body: some View {
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .overlay { KeeperImage(picture: keeper?.picture) }
+            .clipped()
+            .keeperMarks(keeper, variants: keeper?.variants.count ?? 0)
+            .overlay {
+                if selected { Rectangle().fill(.white.opacity(0.2)) }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if selecting { SelectCheck(selected: selected, size: 22).padding(5) }
+            }
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(label)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
 
-    private func orderedSelection(_ day: LibraryModel.Day) -> [String] {
-        day.moments.flatMap { $0 }.filter(selected.contains)
+extension View {
+    /// A keeper's marks on a thumbnail, the same in the day grid and the strip: Edited, a stack
+    /// with the count when it has `variants` (more than one), and the original when it needs
+    /// attention.
+    func keeperMarks(_ keeper: LibraryModel.Keeper?, variants: Int) -> some View {
+        self
+            .overlay(alignment: .topTrailing) {
+                if keeper?.isEdited == true { EditedMark().padding(3) }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if variants > 1 {
+                    Label("\(variants)", systemImage: "square.stack.fill")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 3).padding(.vertical, 1)
+                        .background(.black.opacity(0.6), in: Capsule())
+                        .padding(3)
+                }
+            }
+            .overlay(alignment: .bottomLeading) {
+                if let status = keeper?.originalStatus, status.needsAttention {
+                    Image(systemName: status.symbol)
+                        .font(.caption2).foregroundStyle(status == .missing ? .yellow : .white)
+                        .shadow(color: .black.opacity(0.6), radius: 2)
+                        .padding(3)
+                }
+            }
     }
 }
 
@@ -332,82 +424,57 @@ struct ExportRequest: Identifiable {
     let variant: UUID?
 }
 
-extension View {
-    /// The export sheet for a request, from the viewer or a selection.
-    /// `onExport`: the export started (select mode ends then, not when the sheet is cancelled).
-    func exportSheet(item: Binding<ExportRequest?>, onExport: @escaping () -> Void = {}) -> some View {
-        sheet(item: item) { request in
-            ExportSheet(keys: request.keys, variant: request.variant, onExport: onExport)
-                .presentationDetents([.medium, .large])
-        }
-    }
-}
 
 // MARK: - Viewer
 
-/// A kept photo full screen, opened from its moment: zoomable, swiping through the whole day.
-/// The main actions float over the bottom of the photo, within thumb's reach; the keeper's
-/// day's keepers, with the shown one's variants, in one strip below it.
+/// The gallery: a kept photo full screen, zoomable, swiping through its whole day. The main
+/// actions float over the bottom of the photo, within thumb's reach; the day's keepers, with the
+/// shown one's variants, in one strip below it. Select mode is the day grid's (one selection).
 struct LibraryViewer: View {
     @ObservedObject var library: LibraryModel
-    let ids: [String]
-    @State private var current: String?
-    @State private var editing: EditorLaunch?
-    @State private var confirmRemove: String?
-    @State private var confirmDelete: String?
-    @State private var exporting: ExportRequest?
-    /// The keeper whose Info is open.
-    @State private var showingInfo: LibraryModel.Keeper?
-    /// Select mode: keepers picked in the strip, to export together.
-    @State private var selecting = false
-    @State private var selected: Set<String> = []
+    @ObservedObject private var mode: LibrarySelectMode
+    /// The day it opened in: it swipes through that day only. State, so it outlasts the keeper
+    /// it opened on (deleted).
+    @State private var dayID: String?
+    @State private var current: String
     /// The variant shown per keeper, when it isn't the main one: the Library's copy to begin
     /// with, and given back as it changes, so it outlasts this viewer.
     @State private var shownVariants: [String: UUID]
-    @State private var renaming: VariantAction?
-    @State private var newName = ""
-    @State private var confirmDeleteVariant: VariantAction?
-    /// Find original: the keeper whose original is being picked in Files.
-    @State private var findingOriginal: String?
-    /// Edit with no original here: why, and Find original….
-    @State private var cantEdit: String?
-    @State private var relinkError: String?
     @Environment(\.dismiss) private var dismiss
+    private var actions: PhoneLibraryActions { library.actions }
 
-    /// `start`: the keeper to open on, rather than the first of `ids`.
-    init(library: LibraryModel, ids: [String], start: String? = nil) {
+    /// `start`: the keeper to open on.
+    init(library: LibraryModel, start: String) {
         _library = ObservedObject(wrappedValue: library)
-        self.ids = ids
+        mode = library.selection
+        _dayID = State(initialValue: library.dayID(of: start))
         _current = State(initialValue: start)
         _shownVariants = State(initialValue: library.shownVariants)
     }
 
+    private var selecting: Bool { mode.selecting }
+
     var body: some View {
-        // The whole day, for swiping and for the strip (moment by moment).
-        let moments = ([current].compactMap { $0 } + ids).lazy.map(library.liveDayMoments).first { !$0.isEmpty } ?? []
-        let day = moments.flatMap { $0 }
-        let shown = current.flatMap { day.contains($0) ? $0 : nil } ?? library.liveMoment(ids).first ?? day.first
+        // The whole day, for swiping and for the strip: the day it opened in, else (not in the
+        // Library when it opened, or its day changed in a reload) the shown photo's day now.
+        let liveDayID = dayID.flatMap { library.day($0) == nil ? nil : $0 } ?? library.dayID(of: current)
+        let day = liveDayID.flatMap { library.day($0)?.keepers } ?? []
+        let shown = day.contains(current) ? current : day.first
         VStack(spacing: 0) {
             if let shown, let keeper = library.keepers[shown] {
                 let variant = shownVariant(of: keeper)
                 LibraryPager(library: library, day: day, shown: shown,
                              current: Binding(get: { shown }, set: { current = $0 }),
                              picture: { page($0)?.picture },
-                             findOriginal: { findingOriginal = $0 })
+                             findOriginal: { actions.findingOriginal = $0 })
                 // Above the photo, not over it: the photo's own marks sit at its top.
                 .safeAreaInset(edge: .top, spacing: 0) {
                     LibraryStoreBanner(showsWaiting: false).environment(\.colorScheme, .dark)
                 }
                 .overlay(alignment: .bottom) {
-                    if selecting {
-                        SelectionBar(count: selected.count) {
-                            exporting = ExportRequest(keys: day.filter(selected.contains), variant: nil)
-                        }
-                    } else {
-                        actionBar(keeper, day: day)
-                    }
+                    if selecting { SelectionBar(actions: actions) } else { actionBar(keeper, shown: shownRef(keeper)) }
                 }
-                if day.count > 1 || keeper.variants.count > 1 { dayStrip(moments, shown: shown, variant: variant?.id) }
+                if day.count > 1 || keeper.variants.count > 1 { dayStrip(day, shown: shown, variant: variant?.id) }
             } else {
                 Spacer()
             }
@@ -420,56 +487,23 @@ struct LibraryViewer: View {
         .toolbar {
             ToolbarItem(placement: .principal) { header(day, shown: shown) }
             if selecting {
-                // As the day view: Select All in place of Back, Cancel in place of More.
-                ToolbarItem(placement: .topBarLeading) {
-                    let all = library.selectable(day)
-                    Button(selected.containsAll(all) ? "Deselect All" : "Select All") { selected.toggleAll(all) }
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Cancel") { selecting = false; selected = [] }
+                // As the day grid, but Back stays: the grid keeps the same picks.
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button(mode.picked.allSelected ? "Deselect All" : "Select All") { mode.toggleAll() }
+                    Button("Cancel") { mode.stop() }
                 }
             } else {
                 moreMenu(shown: shown)
             }
         }
-        .navigationBarBackButtonHidden(selecting)
-        .confirmationDialog("Remove from Keepers?", isPresented: removing, titleVisibility: .hidden,
-                            presenting: confirmRemove) { id in
-            Button("Remove from Keepers", role: .destructive) {
-                current = neighbour(of: id, in: day)
-                library.remove(id)
-            }
-        } message: { _ in
-            Text("It stays in Photos. Next time its card is plugged in, it shows as not saved.")
+        // The photo shown went (deleted, removed, or a sync): the next one in the day, else the
+        // one before.
+        .onChange(of: day) { old, new in
+            if !new.contains(current), let next = Self.survivor(of: current, in: old, still: Set(new)) { current = next }
         }
-        .confirmationDialog("Delete Keeper?", isPresented: deleting, titleVisibility: .hidden,
-                            presenting: confirmDelete) { id in
-            Button("Delete", role: .destructive) {
-                let next = neighbour(of: id, in: day)
-                Task {
-                    await library.delete(id)
-                    if library.keepers[id] == nil { current = next }
-                }
-            }
-        } message: { _ in
-            Text("The original and all its variants leave the Keepers Library on every device. Photos you exported stay where they are.")
-        }
-        .modifier(VariantDialogs(renaming: $renaming, newName: $newName, confirmDelete: $confirmDeleteVariant,
-                                 shownVariants: $shownVariants, change: variantChange))
-        .modifier(FindOriginal(library: library, findingOriginal: $findingOriginal, cantEdit: $cantEdit))
-        .exportSheet(item: $exporting) { selecting = false; selected = [] }
-        .alert(library.failure?.title ?? "", isPresented: failureShown, presenting: library.failure) { _ in
-            Button("OK", role: .cancel) {}
-        } message: { Text($0.message) }
-        .sheet(item: $showingInfo) { keeper in
-            KeeperInfoSheet(keeper: keeper, variant: shownVariant(of: keeper)?.id)
-                .presentationDetents([.medium, .large])
-        }
-        .photoEditor(item: $editing) { library.model.camera.record($0) }
-        // A failure reported after this viewer has gone shouldn't surface in the next one.
-        .onDisappear { library.failure = nil }
         // Where Back to the day scrolls to, and the photo the viewer's saved on.
         .onChange(of: shown, initial: true) { library.lastViewed = shown }
+        .onChange(of: liveDayID) { if let liveDayID { dayID = liveDayID } }
         .onChange(of: shownVariants) { library.shownVariants = shownVariants }
         // The day's last photo went: nothing left to show.
         .onChange(of: day.isEmpty) { if day.isEmpty { dismiss() } }
@@ -486,18 +520,13 @@ struct LibraryViewer: View {
         ToolbarItem(placement: .primaryAction) {
             if let shown, let keeper = library.keepers[shown] {
                 Menu {
-                    if keeper.isInLibrary {
+                    if keeper.isInLibrary, let dayID {
                         Button("Select", systemImage: "checkmark.circle") {
-                            selecting = true
-                            selected = [shown]
+                            mode.start(in: dayID, keys: library.selectableKeepers(in: dayID), with: shown)
                         }
+                        Divider()
                     }
-                    if keeper.originalStatus == .missing {
-                        Button("Find Original…", systemImage: "magnifyingglass") { findingOriginal = shown }
-                    }
-                    if !keeper.isInLibrary {
-                        Button("Remove from Keepers", systemImage: "minus.circle") { confirmRemove = shown }
-                    }
+                    PhoneActionsMenu(actions: actions, keys: [shown], shown: shownRef(keeper))
                 } label: {
                     Label("More", systemImage: "ellipsis")
                 }
@@ -505,59 +534,41 @@ struct LibraryViewer: View {
         }
     }
 
-    /// The main actions, floating over the bottom of the photo.
-    private func actionBar(_ keeper: LibraryModel.Keeper, day: [String]) -> some View {
+    /// The main actions, floating over the bottom of the photo: the menu's Export, Edit and
+    /// Delete (`PhoneLibraryActions`), with Info.
+    private func actionBar(_ keeper: LibraryModel.Keeper, shown: VariantRef?) -> some View {
         PhotoActionBar {
             if keeper.isInLibrary {
                 PhotoBarButton(title: "Export", symbol: "square.and.arrow.up", hint: "To Photos, Files or another app") {
-                    exporting = ExportRequest(keys: [keeper.id], variant: shownVariant(of: keeper)?.id)
+                    actions.perform(.export, [keeper.id], shown: shown)
                 }
             }
-            PhotoBarButton(title: "Edit", symbol: "slider.horizontal.3", hint: "Edits the photo, with scopes") { edit(keeper) }
+            PhotoBarButton(title: "Edit", symbol: "slider.horizontal.3", hint: "Edits the photo, with scopes") {
+                actions.perform(.edit, [keeper.id], shown: shown)
+            }
             PhotoBarButton(title: "Info", symbol: "info.circle", hint: "Camera details, backup and exports") {
-                showingInfo = keeper
+                actions.info = (keeper, shown?.id)
             }
             PhotoBarButton(title: "Delete", symbol: "trash",
                            hint: keeper.isInLibrary ? "Deletes it from the Keepers Library on every device" : "Deletes it from Photos") {
-                if keeper.isInLibrary {
-                    confirmDelete = keeper.id
-                } else {
-                    // Photos asks to confirm.
-                    let next = neighbour(of: keeper.id, in: day)
-                    Task {
-                        await library.delete(keeper.id)
-                        if library.keepers[keeper.id] == nil { current = next }
-                    }
-                }
+                actions.perform(.deleteKeepers, [keeper.id])
             }
         }
     }
 
-    private func edit(_ keeper: LibraryModel.Keeper) {
-        if let asset = keeper.asset {
-            editing = EditorLaunch(target: .photos(assetID: asset.localIdentifier), name: keeper.name)
-        } else if keeper.originalStatus?.isAvailable == false {
-            cantEdit = keeper.id
-        } else {
-            editing = EditorLaunch(target: .library(key: keeper.id, variant: shownVariant(of: keeper)?.id),
-                                     name: keeper.name)
-        }
-    }
-
-    private func dayStrip(_ moments: [[String]], shown: String, variant: UUID?) -> some View {
-        DayStrip(library: library, moments: moments, current: shown, currentVariant: variant,
-                 selected: selecting ? selected : nil,
+    private func dayStrip(_ day: [String], shown: String, variant: UUID?) -> some View {
+        DayStrip(library: library, keepers: day, current: shown, currentVariant: variant,
+                 selected: selecting ? mode.picked.selected : nil,
                  selectFrame: { id in
-                     if selecting { selected.toggleAll(library.selectable([id])) }
+                     if selecting { mode.toggle(id) }
                      current = id
                  },
-                 selectVariant: { shownVariants[shown] = $0 },
-                 rename: { v in
-                     newName = v.name
-                     renaming = VariantAction(key: shown, id: v.id, name: v.name)
-                 },
-                 makeMain: { v in variantChange { try await $0.setMainVariant(v.id, of: shown) } },
-                 delete: { v in confirmDeleteVariant = VariantAction(key: shown, id: v.id, name: v.name) })
+                 selectVariant: { shownVariants[shown] = $0 })
+    }
+
+    /// The variant shown of `keeper`, as a ref (library keepers).
+    private func shownRef(_ keeper: LibraryModel.Keeper) -> VariantRef? {
+        shownVariant(of: keeper).map { VariantRef(key: keeper.id, id: $0.id) }
     }
 
     /// The variant chosen in the strip if it's still there, else the main one.
@@ -565,35 +576,11 @@ struct LibraryViewer: View {
         keeper.variants.first { $0.id == shownVariants[keeper.id] } ?? keeper.variants.first(where: \.isMain)
     }
 
-    /// Runs a change to the library's variants, then refreshes.
-    private func variantChange(_ change: @escaping (KeepersLibrary) async throws -> Void) {
-        Task {
-            guard let lib = AppLibrary.shared.library else { return }
-            do {
-                try await change(lib)
-            } catch {
-                library.report("Couldn't Change the Variant", error)
-            }
-            AppLibrary.shared.changed()
-        }
-    }
-
-    private var deleting: Binding<Bool> {
-        Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } })
-    }
-
-    private var failureShown: Binding<Bool> {
-        Binding(get: { library.failure != nil }, set: { if !$0 { library.failure = nil } })
-    }
-
-    private var removing: Binding<Bool> {
-        Binding(get: { confirmRemove != nil }, set: { if !$0 { confirmRemove = nil } })
-    }
-
-    /// The photo to show once `id` is gone: the next one, else the previous.
-    private func neighbour(of id: String, in frames: [String]) -> String? {
+    /// The photo to show once `id` has gone from `frames`: the nearest of those `still` there,
+    /// after it first.
+    static func survivor(of id: String, in frames: [String], still: Set<String>) -> String? {
         guard let i = frames.firstIndex(of: id) else { return nil }
-        return frames.indices.contains(i + 1) ? frames[i + 1] : (i > 0 ? frames[i - 1] : nil)
+        return frames[(i + 1)...].first(where: still.contains) ?? frames[..<i].last(where: still.contains)
     }
 
     /// A neighbour for the pager: its key and the picture it would show (its chosen variant).
@@ -610,47 +597,8 @@ struct LibraryViewer: View {
     }
 }
 
-/// Rename and delete for the viewer's variant strip.
-private struct VariantDialogs: ViewModifier {
-    @Binding var renaming: VariantAction?
-    @Binding var newName: String
-    @Binding var confirmDelete: VariantAction?
-    @Binding var shownVariants: [String: UUID]
-    let change: (@escaping (KeepersLibrary) async throws -> Void) -> Void
-
-    func body(content: Content) -> some View {
-        content
-            .alert("Rename Variant", isPresented: isRenaming, presenting: renaming) { action in
-                TextField("Name", text: $newName)
-                Button("Cancel", role: .cancel) {}
-                Button("Rename") {
-                    let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !name.isEmpty, name != action.name else { return }
-                    change { try await $0.updateVariant(action.id, of: action.key, name: name) }
-                }
-            }
-            .confirmationDialog("Delete Variant?", isPresented: deleting, titleVisibility: .hidden,
-                                presenting: confirmDelete) { action in
-                Button("Delete “\(action.name)”", role: .destructive) {
-                    if shownVariants[action.key] == action.id { shownVariants[action.key] = nil }
-                    change { try await $0.deleteVariant(action.id, of: action.key) }
-                }
-            } message: { _ in
-                Text("This variant is deleted on every device. Photos you exported stay where they are.")
-            }
-    }
-
-    private var isRenaming: Binding<Bool> {
-        Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })
-    }
-
-    private var deleting: Binding<Bool> {
-        Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } })
-    }
-}
-
 /// Find original… (Files, then relink) and the note when Edit has no original to work on.
-private struct FindOriginal: ViewModifier {
+struct FindOriginal: ViewModifier {
     let library: LibraryModel
     @Binding var findingOriginal: String?
     @Binding var cantEdit: String?
@@ -702,48 +650,19 @@ private struct FindOriginal: ViewModifier {
     }
 }
 
-/// A variant to rename or delete.
-private struct VariantAction {
-    let key: String
-    let id: UUID
-    let name: String
-}
-
-/// Select mode's bar, in place of the actions: how many are picked, and Export (Cancel is at
-/// the top, as in Photos).
-struct SelectionBar: View {
-    let count: Int
-    let export: () -> Void
-
-    var body: some View {
-        PhotoActionBar {
-            Text(count == 0 ? "None Selected" : "\(count) Selected")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
-            PhotoBarButton(title: "Export", symbol: "square.and.arrow.up", action: export)
-                .disabled(count == 0)
-                .opacity(count == 0 ? 0.4 : 1)
-        }
-    }
-}
-
-/// The day's keepers in one strip, moment by moment (a little gap between moments), so a day
-/// of one-photo moments browses like a film strip. The photo on screen opens into its variants
+/// The day's keepers in one strip, in time order. The photo on screen opens into its variants
 /// when it has several: tap one to show it, long-press to rename, make main or delete. Other
 /// frames with variants carry a stack badge.
 private struct DayStrip: View {
     @ObservedObject var library: LibraryModel
-    let moments: [[String]]
+    let keepers: [String]
     let current: String
     let currentVariant: UUID?
     /// Select mode's picks; nil when not selecting.
     let selected: Set<String>?
     let selectFrame: (String) -> Void
     let selectVariant: (UUID) -> Void
-    let rename: (LibraryModel.VariantInfo) -> Void
-    let makeMain: (LibraryModel.VariantInfo) -> Void
-    let delete: (LibraryModel.VariantInfo) -> Void
+    private var actions: PhoneLibraryActions { library.actions }
 
     /// Tall enough for an opened variant group (thumbnail, name, padding) with a margin.
     static var height: CGFloat { 104 }
@@ -751,7 +670,7 @@ private struct DayStrip: View {
     var body: some View {
         // One height whether or not the photo shown opens into its variants, so the photo
         // above doesn't resize as you page past one that does.
-        ThumbnailStrip(sections: moments, current: current, height: Self.height) { id in
+        ThumbnailStrip(ids: keepers, current: current, height: Self.height) { id in
             let variants = library.keepers[id]?.variants ?? []
             if id == current, variants.count > 1 {
                 variantGroup(variants)
@@ -771,27 +690,7 @@ private struct DayStrip: View {
             .overlay {
                 if id == current { RoundedRectangle(cornerRadius: 6).strokeBorder(.white, lineWidth: 2.5) }
             }
-            .overlay(alignment: .topTrailing) {
-                if keeper?.isEdited == true { EditedMark().padding(3) }
-            }
-            .overlay(alignment: .bottomTrailing) {
-                if variants > 1 {
-                    Label("\(variants)", systemImage: "square.stack.fill")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 3).padding(.vertical, 1)
-                        .background(.black.opacity(0.6), in: Capsule())
-                        .padding(3)
-                }
-            }
-            .overlay(alignment: .bottomLeading) {
-                if let status = keeper?.originalStatus, status.needsAttention {
-                    Image(systemName: status.symbol)
-                        .font(.caption2).foregroundStyle(status == .missing ? .yellow : .white)
-                        .shadow(color: .black.opacity(0.6), radius: 2)
-                        .padding(3)
-                }
-            }
+            .keeperMarks(keeper, variants: variants)
             .overlay(alignment: .topLeading) {
                 if let selected, keeper?.isInLibrary == true {
                     SelectCheck(selected: selected.contains(id), size: 20).padding(3)
@@ -799,6 +698,8 @@ private struct DayStrip: View {
             }
             .contentShape(Rectangle())
             .onTapGesture { selectFrame(id) }
+            // The one menu: on the selection when it's in it, else on this photo.
+            .contextMenu { PhoneActionsMenu(actions: actions, clicked: id) }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(frameLabel(id, variants: variants))
             .accessibilityAddTraits(id == current ? [.isButton, .isSelected] : .isButton)
@@ -827,15 +728,16 @@ private struct DayStrip: View {
                 }
                 .contentShape(Rectangle())
                 .onTapGesture { selectVariant(v.id) }
-                .contextMenu {
-                    Button("Rename…", systemImage: "pencil") { rename(v) }
-                    if !v.isMain { Button("Make Main", systemImage: "star") { makeMain(v) } }
-                    Button("Delete", systemImage: "trash", role: .destructive) { delete(v) }
-                }
+                // The one menu, on this variant.
+                .contextMenu { PhoneActionsMenu(actions: actions, keys: [current], shown: VariantRef(key: current, id: v.id)) }
                 .accessibilityElement(children: .ignore)
-                .accessibilityAction(named: "Rename") { rename(v) }
-                .accessibilityAction(named: "Make Main") { if !v.isMain { makeMain(v) } }
-                .accessibilityAction(named: "Delete") { delete(v) }
+                .accessibilityAction(named: "Rename") { actions.perform(.rename, [current], shown: VariantRef(key: current, id: v.id)) }
+                .accessibilityAction(named: "Make Main") {
+                    if !v.isMain { actions.perform(.makeMain, [current], shown: VariantRef(key: current, id: v.id)) }
+                }
+                .accessibilityAction(named: "Delete") {
+                    actions.perform(.deleteVariant, [current], shown: VariantRef(key: current, id: v.id))
+                }
                 .accessibilityLabel(variantLabel(v))
                 .accessibilityAddTraits(v.id == currentVariant ? [.isButton, .isSelected] : .isButton)
             }

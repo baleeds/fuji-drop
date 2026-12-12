@@ -11,7 +11,7 @@ enum SidebarItem: Hashable {
 }
 
 /// The Library window (docs/DESKTOP-PLAN.md › Library): each day a collage in the sidebar, by
-/// month; the photos as a grid (a tile per moment, in rows by day) or a gallery (one photo large,
+/// month; the photos as a grid (a tile per keeper, in rows by day) or a gallery (one photo large,
 /// over the film strip), with the editor's panel sliding in over the gallery; the store's state
 /// in one footer line. The grid and the gallery are two ways of looking at the same photos: one
 /// selection (`MacLibraryModel`), one set of actions, one toolbar and one set of keys
@@ -46,7 +46,7 @@ struct LibraryBrowser: View {
                         KeeperViewer(model: model, actions: actions, keeper: keeper)
                     } else {
                         // A grid of its own for each scope, so each comes back scrolled where it was.
-                        MomentGrid(model: model, actions: actions)
+                        KeeperGrid(model: model, actions: actions)
                             .id(model.scope)
                     }
                 }
@@ -205,11 +205,11 @@ private struct LibrarySidebar: View {
 
 // MARK: - Grid
 
-/// The grid: one tile per moment, in justified rows by day (as Photos does): each picture keeps
-/// its own shape, and each full row fills the width. Selecting, the menu and the keys are the
+/// The grid: one tile per keeper, in time order, in justified rows by day (as Photos does): each
+/// picture keeps its own shape, and each full row fills the width. Selecting, the menu and the keys are the
 /// gallery's too (`MacLibraryModel.select`, `PhotoActionsMenu`, `libraryKeys`); double-click
 /// shows the gallery on the photo.
-private struct MomentGrid: View {
+private struct KeeperGrid: View {
     @ObservedObject var model: MacLibraryModel
     let actions: LibraryActions
     @FocusState private var focused: Bool
@@ -245,8 +245,8 @@ private struct MomentGrid: View {
                                     ForEach(rows(day, width: width)) { row in
                                         HStack(spacing: gap) {
                                             ForEach(row.tiles, id: \.id) { tile in
-                                                MomentTile(keepers: tile.moment.compactMap { model.listing.keepers[$0] },
-                                                           selected: model.isSelected(moment: tile.moment),
+                                                KeeperTile(keeper: model.listing.keepers[tile.id],
+                                                           selected: model.isSelected(tile.id),
                                                            pixels: max(tile.width, row.height) > 300 ? 1024 : 512)
                                                     .equatable()
                                                     .frame(width: tile.width, height: row.height)
@@ -282,40 +282,39 @@ private struct MomentGrid: View {
     }
 
     struct Tile {
-        let moment: [String]
+        let id: String
         let width: CGFloat
-        var id: String { moment[0] }
     }
     struct Row: Identifiable { let id: String; let tiles: [Tile]; let height: CGFloat }
 
-    /// The day's moments in rows `width` wide: tiles are added at `rowHeight` until the row is
+    /// The day's keepers in rows `width` wide: tiles are added at `rowHeight` until the row is
     /// full, then the row is scaled to fill the width exactly. The last row keeps `rowHeight`.
     private func rows(_ day: LibraryListing.Day, width: CGFloat) -> [Row] {
         var rows: [Row] = []
-        var pending: [(moment: [String], aspect: CGFloat)] = []
+        var pending: [(id: String, aspect: CGFloat)] = []
         func flush(fill: Bool) {
             guard !pending.isEmpty else { return }
             let gaps = gap * CGFloat(pending.count - 1)
             let aspects = pending.reduce(0) { $0 + $1.aspect }
             let height = fill ? (width - gaps) / aspects : rowHeight
-            let tiles = pending.map { Tile(moment: $0.moment, width: ($0.aspect * height).rounded(.down)) }
+            let tiles = pending.map { Tile(id: $0.id, width: ($0.aspect * height).rounded(.down)) }
             rows.append(Row(id: tiles[0].id, tiles: tiles, height: height.rounded(.down)))
             pending = []
             used = 0
         }
         var used: CGFloat = 0
-        for moment in day.moments where !moment.isEmpty {
+        for id in day.keepers {
             // 3:2 until the preview is here; very tall or wide pictures are kept in bounds.
-            let aspect = CGFloat(min(max(model.listing.keepers[moment[0]]?.main?.aspect ?? 1.5, 0.4), 3))
+            let aspect = CGFloat(min(max(model.listing.keepers[id]?.main?.aspect ?? 1.5, 0.4), 3))
             used += (pending.isEmpty ? 0 : gap) + aspect * rowHeight
-            pending.append((moment, aspect))
+            pending.append((id, aspect))
             if used >= width { flush(fill: true) }
         }
         flush(fill: false)
         return rows
     }
 
-    /// The id of the row showing the moment `id` heads.
+    /// The id of the row showing the keeper `id`.
     private func row(holding id: String, in days: [LibraryListing.Day], width: CGFloat) -> String? {
         guard let dayID = model.day(of: id), let day = days.first(where: { $0.id == dayID }) else { return nil }
         return rows(day, width: width).first { $0.tiles.contains { $0.id == id } }?.id
@@ -338,8 +337,7 @@ private struct DayHeader: View {
         HStack(alignment: .firstTextBaseline) {
             Text(day.title).font(.headline)
             Spacer()
-            let moments = day.moments.count
-            Text("\(day.count) \(day.count == 1 ? "keeper" : "keepers") · \(moments) \(moments == 1 ? "moment" : "moments")")
+            Text("\(day.count) \(day.count == 1 ? "keeper" : "keepers")")
                 .font(.callout)
                 .foregroundStyle(.secondary)
         }
@@ -348,26 +346,22 @@ private struct DayHeader: View {
     }
 }
 
-/// A moment: its first keeper's main variant at its own shape, a stack count when it kept more
-/// than one, and status only when it means something (✓ exported, ● changed since export,
+/// A keeper: its main variant at its own shape, and status only when it means something (✓ exported, ● changed since export,
 /// ⚠ missing). Plain values, compared as they are (`.equatable()`), so a click redraws only the
 /// tiles whose selection changed.
-private struct MomentTile: View, Equatable {
-    let keepers: [LibraryListing.Keeper]
+private struct KeeperTile: View, Equatable {
+    let keeper: LibraryListing.Keeper?
     let selected: Bool
     /// The decode size, from the tile's size (the grid knows it).
     let pixels: Int
 
     var body: some View {
-        PreviewImage(entry: keepers.first?.main, pixels: pixels)
-            .overlay(alignment: .topTrailing) {
-                if keepers.count > 1 { StackCount(count: keepers.count) }
-            }
+        PreviewImage(entry: keeper?.main, pixels: pixels)
             .overlay(alignment: .bottomTrailing) {
-                if let state = exportState { ExportMark(state: state).modifier(Badge()) }
+                if let state = keeper?.main?.state, state != .never { ExportMark(state: state).modifier(Badge()) }
             }
             .overlay {
-                if keepers.contains(where: { $0.originalStatus == .missing }) {
+                if keeper?.originalStatus == .missing {
                     Label("Original missing", systemImage: "exclamationmark.triangle.fill")
                         .font(.caption.weight(.semibold))
                         .padding(6)
@@ -384,18 +378,10 @@ private struct MomentTile: View, Equatable {
             .help(caption)
     }
 
-    /// ● if any keeper changed since its export, ✓ if all are exported, else none.
-    private var exportState: ExportState? {
-        let states = keepers.compactMap(\.main?.state)
-        if states.contains(.changedSinceExport) { return .changedSinceExport }
-        return !states.isEmpty && states.allSatisfy { $0 == .exported } ? .exported : nil
-    }
-
     /// "DSCF3617 · 6:52 PM · 3 variants".
     private var caption: String {
-        let first = keepers.first
-        let variants = first?.variants.count ?? 0
-        return [first?.name, first?.date?.formatted(date: .omitted, time: .shortened),
+        let variants = keeper?.variants.count ?? 0
+        return [keeper?.name, keeper?.date?.formatted(date: .omitted, time: .shortened),
                 variants > 1 ? "\(variants) variants" : nil].compactMap { $0 }.joined(separator: " · ")
     }
 }
@@ -406,7 +392,7 @@ private struct MomentTile: View, Equatable {
 struct LibraryFooter: View {
     @ObservedObject var session: LibrarySession
     @ObservedObject var exports: MacExportQueue
-    let paste: MacPasteModel
+    let paste: PasteModel
     /// Keeps from culling on their way into the library.
     @ObservedObject var saves: KeepQueue
 

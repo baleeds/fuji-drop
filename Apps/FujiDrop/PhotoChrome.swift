@@ -84,15 +84,13 @@ struct CheckBadge: View {
     }
 }
 
-/// The Library's select circle (picking keepers to export), on day tiles and in the strip:
-/// blue when picked, as in Photos. `count`: how many of a moment are picked.
+/// The Library's select circle, on day tiles and in the strip: blue when picked, as in Photos.
 struct SelectCheck: View {
     let selected: Bool
-    var count = 0
     var size: CGFloat = 28
 
     var body: some View {
-        CheckBadge(fill: selected ? .blue : .black.opacity(0.25), checked: selected, count: count, size: size)
+        CheckBadge(fill: selected ? .blue : .black.opacity(0.25), checked: selected, size: size)
             .sensoryFeedback(.selection, trigger: selected)
             .accessibilityHidden(true)
     }
@@ -215,17 +213,25 @@ struct PhotoBarButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            VStack(spacing: 3) {
-                Image(systemName: symbol).font(.title3)
-                Text(title).font(.caption2)
-            }
-            .foregroundStyle(.white)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .contentShape(Rectangle())
+        Button(action: action) { PhotoBarLabel(title: title, symbol: symbol) }
+            .buttonStyle(.plain)
+            .accessibilityHint(hint)
+    }
+}
+
+/// A `PhotoBarButton`'s look, for a menu in the bar.
+struct PhotoBarLabel: View {
+    let title: String
+    let symbol: String
+
+    var body: some View {
+        VStack(spacing: 3) {
+            Image(systemName: symbol).font(.title3)
+            Text(title).font(.caption2)
         }
-        .buttonStyle(.plain)
-        .accessibilityHint(hint)
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .contentShape(Rectangle())
     }
 }
 
@@ -266,11 +272,10 @@ struct MarkStack<Content: View>: View {
     }
 }
 
-/// A row of thumbnails under a viewer's photo, in sections (a moment's frames close together,
-/// a gap between moments), kept centred on the one shown. The import filmstrip (one moment)
-/// and the Library's day strip (the day, moment by moment) draw their own cells.
+/// A row of thumbnails under a viewer's photo, kept centred on the one shown. The import
+/// filmstrip (a moment) and the Library's day strip (the day) draw their own cells.
 struct ThumbnailStrip<Item: View>: View {
-    let sections: [[String]]
+    let ids: [String]
     let current: String
     /// A fixed height, or nil to be as tall as the items.
     var height: CGFloat?
@@ -279,24 +284,11 @@ struct ThumbnailStrip<Item: View>: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                if sections.count == 1, let only = sections.first {
-                    // One section (a moment): lazy item by item, for long bursts.
-                    LazyHStack(alignment: .center, spacing: 3) {
-                        ForEach(only, id: \.self) { id in item(id).id(id) }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, height == nil ? 10 : 0)
-                } else {
-                    LazyHStack(alignment: .center, spacing: 12) {
-                        ForEach(sections, id: \.first) { section in
-                            HStack(alignment: .center, spacing: 3) {
-                                ForEach(section, id: \.self) { id in item(id).id(id) }
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, height == nil ? 10 : 0)
+                LazyHStack(alignment: .center, spacing: 3) {
+                    ForEach(ids, id: \.self) { id in item(id).id(id) }
                 }
+                .padding(.horizontal, 10)
+                .padding(.vertical, height == nil ? 10 : 0)
             }
             // A lazy stack fills whatever height it's offered: a fixed height, or as tall as
             // the items, so the photo above gets the rest of the screen and stays centred.

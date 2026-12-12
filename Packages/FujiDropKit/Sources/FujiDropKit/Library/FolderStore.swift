@@ -58,6 +58,13 @@ public actor FolderStore: LibraryStore {
         if let sharedStateURL { try JSONEncoder().encode(sharedDates).write(to: sharedStateURL, options: .atomic) }
     }
 
+    public func forgetReads() throws {
+        index = [:]
+        keyByLocation = [:]
+        sharedDates = [:]
+        try saveState()
+    }
+
     // MARK: Layout
 
     /// The keeper's `.keepers` folder: where the index has it, else where a keep files it.

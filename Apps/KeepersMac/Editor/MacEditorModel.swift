@@ -2192,3 +2192,5 @@ final class MacEditorPicture: ObservableObject {
 
 
 extension MacEditorModel: MaskPartEditing {}
+
+extension MacEditorModel: PasteEditor {}

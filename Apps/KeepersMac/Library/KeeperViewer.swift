@@ -9,7 +9,7 @@ import SwiftUI
 /// as the grid does. The editor adds its own tools and keys.
 ///
 /// Below the photo: a line with the date, the camera's settings and the original's status,
-/// then the film strip (moments, and the current keeper's variants). A photo whose original
+/// then the film strip (every keeper, and the current keeper's variants). A photo whose original
 /// isn't here can be looked at but not edited: the editor keeps it in view with why, and Find
 /// Original… (`ViewOnlyBar`).
 ///
@@ -210,8 +210,7 @@ struct KeeperViewer: View {
     }
 }
 
-/// Every keeper the sidebar shows, in one strip moment by moment (a small gap between moments, a
-/// wider one between days), kept centred on the current one, like the iPhone's day strip. It
+/// Every keeper the sidebar shows, in one strip in time order (a gap between days), kept centred on the current one, like the iPhone's day strip. It
 /// selects as the grid does (`MacLibraryModel.select`: click, ⌘-click, ⇧-click), a keeper at a
 /// time; selected frames are tinted, the current one outlined. The current keeper opens into its
 /// variants when it has several: click one to show it. Right-click is the Library's menu.
@@ -234,18 +233,14 @@ struct FilmStrip: View {
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .center, spacing: 0) {
                     ForEach(days) { day in
-                        ForEach(Array(day.moments.enumerated()), id: \.element.first) { index, moment in
-                            HStack(alignment: .center, spacing: 3) {
-                                ForEach(moment, id: \.self) { id in
-                                    let variants = keepers[id]?.variants ?? []
-                                    Group {
-                                        if id == current, variants.count > 1 { variantGroup(variants) } else { frame(id) }
-                                    }
-                                    .id(id)
-                                }
+                        ForEach(day.keepers, id: \.self) { id in
+                            let variants = keepers[id]?.variants ?? []
+                            Group {
+                                if id == current, variants.count > 1 { variantGroup(variants) } else { frame(id) }
                             }
-                            // A small gap between moments, a wider one before each day.
-                            .padding(.leading, index == 0 ? 28 : 12)
+                            // A gap before each day.
+                            .padding(.leading, id == day.keepers.first ? 28 : 3)
+                            .id(id)
                         }
                     }
                 }
@@ -278,7 +273,7 @@ struct FilmStrip: View {
         return thumb(keeper?.main, highlighted: id == current, selected: model.selection.contains(id))
             .overlay(alignment: .bottomTrailing) {
                 if variants > 1 {
-                    StackCount(count: variants, compact: true)
+                    StackCount(count: variants)
                 } else if let state = keeper?.main?.state, state != .never {
                     ExportMark(state: state).modifier(Badge(compact: true))
                 }

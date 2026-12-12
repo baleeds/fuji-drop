@@ -8,7 +8,7 @@ import SwiftUI
 struct EditorPanel: View {
     @ObservedObject var model: MacEditorModel
     /// Presets, beside Auto.
-    let presets: MacPresetsModel
+    let presets: PresetsModel
 
     var body: some View {
         VStack(spacing: 0) {
@@ -179,7 +179,7 @@ private struct ScopeAreaButtons: View {
 /// it works it shows the stage it's at; ⓘ shows what the last Auto read and set.
 private struct AutoRow: View {
     @ObservedObject var model: MacEditorModel
-    let presets: MacPresetsModel
+    let presets: PresetsModel
     @State private var details = false
 
     var body: some View {

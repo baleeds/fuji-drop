@@ -226,6 +226,25 @@ final class StoreContractTests: XCTestCase {
         }
     }
 
+    func testForgettingReadsBringsEveryRecordAgain() async throws {
+        for rig in try rigs() {
+            let phone = try rig.device("iPhone"), mac = try rig.device("MacBook")
+            let (item, _) = try await keep(1, on: phone)
+            let record = SharedRecord.preset(UUID())
+            try await phone.writeShared(Data("one".utf8), as: record)
+            _ = try await mac.changes()
+            try await mac.saveState()
+            let quiet = try await mac.changes()
+            XCTAssertTrue(quiet.changed.isEmpty && quiet.shared.isEmpty, "\(rig.name): nothing new")
+
+            // The catalog was lost: the store reports everything again.
+            try await mac.forgetReads()
+            let again = try await mac.changes()
+            XCTAssertEqual(again.changed.map(\.item.key), [item.key], rig.name)
+            XCTAssertEqual(again.shared, [record: Data("one".utf8)], rig.name)
+        }
+    }
+
     // MARK: Helpers
 
     static let date = Date(timeIntervalSince1970: 1_796_292_000)

@@ -23,8 +23,7 @@ extension LibraryListing.Keeper {
     }
 }
 
-/// ‹ › in the toolbar: through everything the sidebar shows, in the grid (a moment at a time),
-/// the gallery and the editor (a photo at a time).
+/// ‹ › in the toolbar: through everything the sidebar shows, a photo at a time.
 struct PagingButtons: View {
     let canPrevious: Bool
     let canNext: Bool

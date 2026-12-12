@@ -185,6 +185,27 @@ public struct CopiedEdit: Codable, Equatable, Sendable {
         return mode == .auto && !hasAuto && group != .geometry ? .fixed : mode
     }
 
+    /// The sheet's All row for `choices`: Off or Fixed when every group pastes so; Auto when
+    /// every group that offers Auto takes it and the rest are Fixed; nil (nothing picked) when
+    /// the groups differ.
+    public func allMode(in choices: PasteChoices) -> GroupMode? {
+        let modes = EditSettings.Group.allCases.map { mode($0, in: choices) }
+        if modes.allSatisfy({ $0 == .off }) { return .off }
+        if modes.allSatisfy({ $0 == .fixed }) { return .fixed }
+        if modes.contains(.auto), EditSettings.Group.allCases.allSatisfy({ mode($0, in: choices) == allAuto($0) }) { return .auto }
+        return nil
+    }
+
+    /// `choices` with the All row set to `mode`: Off or Fixed sets every group so; Auto sets
+    /// every group that offers it, the rest Fixed.
+    public func settingAll(_ mode: GroupMode, in choices: PasteChoices) -> PasteChoices {
+        var all = choices
+        for g in EditSettings.Group.allCases { all[g] = mode == .auto ? allAuto(g) : mode }
+        return all
+    }
+
+    private func allAuto(_ group: EditSettings.Group) -> GroupMode { offersAuto(group) ? .auto : .fixed }
+
     /// Whether pasting with `choices` needs to know each target's regions and faces
     /// (`PasteTarget.regions`, `hasFaces`).
     public func needsTargetRegions(_ choices: PasteChoices) -> Bool {

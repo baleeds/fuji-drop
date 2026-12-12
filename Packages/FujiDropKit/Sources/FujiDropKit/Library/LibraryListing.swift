@@ -2,7 +2,8 @@ import CoreImage
 import Foundation
 
 /// The Keepers library as the Library screens list it, on the iPhone and the Mac: every keeper
-/// with its variants and their local previews, grouped into days (newest first) and moments.
+/// with its variants and their local previews, grouped into days (newest first), each in time order. The Library shows no moments:
+/// they're for culling.
 public struct LibraryListing: Sendable {
     /// One keeper: its main variant first among `variants` is what the Library shows.
     public struct Keeper: Identifiable, Equatable, Sendable {
@@ -10,7 +11,6 @@ public struct LibraryListing: Sendable {
         public let id: String
         public let name: String
         public let date: Date?
-        public let moment: String?
         public let mainVariant: UUID
         /// Live variants, oldest first.
         public let variants: [VariantEntry]
@@ -76,14 +76,14 @@ public struct LibraryListing: Sendable {
         public let date: Date?
         /// "Friday, Nov 28".
         public let title: String
-        /// Keeper ids, moment by moment, each moment in time order.
-        public let moments: [[String]]
+        /// Keeper ids in time order (ties by id).
+        public let keepers: [String]
         /// A few keepers spread across the day (the iPhone's collage).
         public let sampleIDs: [String]
         /// "14 kept · 9:12 AM – 5:40 PM".
         public let subtitle: String
 
-        public var count: Int { moments.reduce(0) { $0 + $1.count } }
+        public var count: Int { keepers.count }
     }
 
     public var keepers: [String: Keeper] = [:]
@@ -104,7 +104,7 @@ public struct LibraryListing: Sendable {
                 let url = await library.previewURL(for: VariantRef(key: item.key, id: variant.id))
                 variants.append(VariantEntry(key: item.key, variant: variant, previewURL: url, isMain: variant.id == main.id))
             }
-            found[item.key] = Keeper(id: item.key, name: item.name, date: item.captureDate, moment: item.moment,
+            found[item.key] = Keeper(id: item.key, name: item.name, date: item.captureDate,
                                      mainVariant: main.id, variants: variants,
                                      originalStatus: await library.originalStatus(of: item.key), camera: item.camera)
         }
@@ -112,22 +112,19 @@ public struct LibraryListing: Sendable {
     }
 
     /// Reads the library and groups it.
-    public static func load(_ library: KeepersLibrary, burstGap: TimeInterval = 3, samples: Int = 4) async -> LibraryListing {
+    public static func load(_ library: KeepersLibrary, samples: Int = 4) async -> LibraryListing {
         let keepers = await keepers(in: library)
-        return LibraryListing(keepers: keepers, days: days(keepers.values.map { $0 }, burstGap: burstGap, samples: samples) {
-            (date: $0.date, id: $0.id, moment: $0.moment)
+        return LibraryListing(keepers: keepers, days: days(keepers.values.map { $0 }, samples: samples) {
+            (date: $0.date, id: $0.id)
         })
     }
 
-    /// Days of `items` (newest first), each split into moments, as both Libraries group them.
-    public static func days<T>(_ items: [T], burstGap: TimeInterval = 3, samples: Int,
-                               fields: (T) -> (date: Date?, id: String, moment: String?)) -> [Day] {
+    /// Days of `items` (newest first), each in time order, as both Libraries show them.
+    public static func days<T>(_ items: [T], samples: Int, fields: (T) -> (date: Date?, id: String)) -> [Day] {
         DayGrouping.days(items, date: { fields($0).date }, id: { fields($0).id }, samples: samples).map { day in
-            let moments = KeeperGrouping.moments(day.items, date: { fields($0).date }, id: { fields($0).id },
-                                                 moment: { fields($0).moment }, burstGap: burstGap)
             let count = day.items.count == 1 ? "1 kept" : "\(day.items.count) kept"
             return Day(id: day.id, date: day.day, title: DayGrouping.title(day.day),
-                       moments: moments.map { $0.map { fields($0).id } },
+                       keepers: day.items.map { fields($0).id },
                        sampleIDs: day.samples.map { fields($0).id },
                        subtitle: [count, DayGrouping.timeSpan(day.items.compactMap { fields($0).date })].compactMap { $0 }
                            .joined(separator: " · "))

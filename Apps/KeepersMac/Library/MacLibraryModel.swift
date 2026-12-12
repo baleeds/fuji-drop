@@ -36,22 +36,21 @@ final class MacLibraryModel: ObservableObject {
     @Published private(set) var loaded = false
     /// What the sidebar picked; change it with `choose(_:)`.
     @Published private(set) var scope: Scope = .all { didSet { refreshShown() } }
-    /// The days `scope` covers, newest first, and every keeper in them moment by moment: what
-    /// the grid shows, the viewer pages through and its film strip holds. Kept here, not worked
+    /// The days `scope` covers, newest first, and every keeper in them in time order: what the
+    /// grid shows, the gallery pages through and its film strip holds. Kept here, not worked
     /// out on each redraw.
     private(set) var shownDays: [LibraryListing.Day] = []
     private(set) var pageOrder: [String] = []
     /// Each keeper's place in `pageOrder`, and the shown day it's in.
     private var pageIndex: [String: Int] = [:]
     private var dayOf: [String: String] = [:]
-    /// The grid (a tile per moment) or the gallery (the current photo large, over the film strip).
+    /// The grid (a tile per keeper) or the gallery (the current photo large, over the film strip).
     enum Layout: String, Codable { case grid, gallery }
-    @Published var layout = Layout.grid { didSet { picked.byMoment = layout == .grid } }
+    @Published var layout = Layout.grid
     /// The one selection (`LibrarySelection`: its rules, tested in the kit). Change it through
     /// `select`, `selectAll`, `page` and the rest here, which keep the current variant with it.
     @Published private(set) var picked = LibrarySelection()
-    /// Selected keepers. Clicking a tile in the grid selects all its moment's keepers; a frame in
-    /// the film strip, that keeper alone.
+    /// Selected keepers.
     var selection: Set<String> { picked.selected }
     /// The current photo: the one the gallery shows, the last clicked in the grid.
     var current: String? { picked.current }
@@ -69,7 +68,7 @@ final class MacLibraryModel: ObservableObject {
         /// The photo last current there.
         var current: String?
         var selection: Set<String> = []
-        /// The grid's top row (its first moment's first keeper).
+        /// The grid's top row (its first keeper).
         var top: String?
     }
     private var memory: [Scope: ScopeMemory] = [:]
@@ -119,9 +118,7 @@ final class MacLibraryModel: ObservableObject {
             return
         }
         loading = Task {
-            // Moments split as on the iPhone: Settings › Moments' burst gap, kept on this device.
-            let burstGap = UserDefaultsCullingStore().grouper.burstGap
-            let listing = await LibraryListing.load(library, burstGap: burstGap)
+            let listing = await LibraryListing.load(library)
             guard !Task.isCancelled, session.library === library else { return }
             self.listing = listing
             months = Self.months(listing.days)
@@ -179,7 +176,7 @@ final class MacLibraryModel: ObservableObject {
         var current: String?
         var variant: UUID?
         var editing: Bool
-        /// The moment at the top of the grid.
+        /// The keeper at the top of the grid.
         var top: String?
     }
     private static let placeKey = "library.mac.place"
@@ -216,10 +213,10 @@ final class MacLibraryModel: ObservableObject {
             case .day(let id): return day.id == id
             }
         }
-        pageOrder = shownDays.flatMap(\.moments).flatMap { $0 }
-        pageIndex = Dictionary(uniqueKeysWithValues: pageOrder.enumerated().map { ($1, $0) })
-        dayOf = Dictionary(shownDays.flatMap { day in day.moments.flatMap { $0 }.map { ($0, day.id) } }, uniquingKeysWith: { a, _ in a })
-        picked.show(shownDays.flatMap(\.moments))
+        pageOrder = shownDays.flatMap(\.keepers)
+        pageIndex = Dictionary(pageOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        dayOf = Dictionary(shownDays.flatMap { day in day.keepers.map { ($0, day.id) } }, uniquingKeysWith: { a, _ in a })
+        picked.show(pageOrder)
     }
 
     var scopeTitle: String {
@@ -231,19 +228,11 @@ final class MacLibraryModel: ObservableObject {
 
     // MARK: The grid's place
 
-    /// The moment at the top of the grid in the scope shown: the grid scrolls there as it
+    /// The keeper at the top of the grid in the scope shown: the grid scrolls there as it
     /// appears and keeps it up to date as it scrolls. Not published: nothing redraws for it.
     var gridTop: String? {
         get { memory[scope]?.top }
         set { memory[scope, default: ScopeMemory()].top = newValue }
-    }
-
-    // MARK: Moments
-
-    /// The moment a keeper belongs to.
-    func moment(of key: String) -> [String] {
-        for day in listing.days { if let m = day.moments.first(where: { $0.contains(key) }) { return m } }
-        return []
     }
 
     /// A keeper's place in `pageOrder`.
@@ -260,7 +249,7 @@ final class MacLibraryModel: ObservableObject {
 
     // MARK: The selection
 
-    /// A click on `key`, in the grid (its whole moment) or the strip (that keeper) alike.
+    /// A click on `key`, in the grid or the strip alike.
     func select(_ key: String, _ extend: LibrarySelection.Extend = .none) { change { $0.click(key, extend) } }
 
     /// ⌘A: every keeper the sidebar shows.
@@ -268,7 +257,7 @@ final class MacLibraryModel: ObservableObject {
 
     func selectNone() { change { $0.selectNone() } }
 
-    /// ← → and ‹ ›: the next moment in the grid, keeper in the gallery, selected alone.
+    /// ← → and ‹ ›: the next keeper, selected alone.
     func page(_ step: Int) { change { $0.page(step) } }
 
     /// Whether ‹ or › can go anywhere.
@@ -277,8 +266,7 @@ final class MacLibraryModel: ObservableObject {
     /// The keepers selected, in time order.
     var selectedKeepers: [String] { picked.selectedInOrder }
 
-    /// Whether the grid shows a moment's tile as selected.
-    func isSelected(moment: [String]) -> Bool { picked.isSelected(moment: moment) }
+    func isSelected(_ key: String) -> Bool { picked.selected.contains(key) }
 
     /// What an action works on (`LibrarySelection.actionKeys`).
     func actionKeys(clicked: String? = nil) -> [String] { picked.actionKeys(clicked: clicked) }
@@ -336,10 +324,10 @@ final class MacLibraryModel: ObservableObject {
         }
     }
 
-    /// The grid, the current photo's moment at its top. The selection stays.
+    /// The grid, the current photo at its top. The selection stays.
     func showGrid() {
         editing = false
-        if let current { gridTop = moment(of: current).first ?? current }
+        if let current { gridTop = current }
         layout = .grid
     }
 

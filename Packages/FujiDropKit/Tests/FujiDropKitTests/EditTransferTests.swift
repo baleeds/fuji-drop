@@ -50,6 +50,26 @@ final class EditTransferTests: XCTestCase {
         XCTAssertEqual(out.exposure, 0.7)
     }
 
+    func testTheAllRowSetsEveryGroupAndReadsBack() {
+        let based = CopiedEdit(settings: EditSettings(), auto: EditSettings())
+        let auto = based.settingAll(.auto, in: .defaults)
+        XCTAssertEqual(auto[.look], .fixed, "Look has no Auto: As Is")
+        XCTAssertEqual(auto[.light], .auto)
+        XCTAssertEqual(based.allMode(in: auto), .auto)
+        XCTAssertEqual(based.allMode(in: based.settingAll(.off, in: auto)), .off)
+        var mixed = based.settingAll(.fixed, in: auto)
+        XCTAssertEqual(based.allMode(in: mixed), .fixed)
+        mixed[.light] = .off
+        XCTAssertNil(based.allMode(in: mixed), "the groups differ: nothing picked")
+
+        // No baseline: only Geometry offers Auto; the rest show Fixed.
+        let bare = CopiedEdit(settings: EditSettings())
+        let all = bare.settingAll(.auto, in: .defaults)
+        XCTAssertEqual(all[.geometry], .auto)
+        XCTAssertEqual(all[.light], .fixed)
+        XCTAssertEqual(bare.allMode(in: all), .auto)
+    }
+
     func testAutoGroupNeedsTheTargetsBaseline() {
         let copied = CopiedEdit(settings: EditSettings(), auto: EditSettings())
         XCTAssertTrue(copied.needsTargetAuto(.defaults))

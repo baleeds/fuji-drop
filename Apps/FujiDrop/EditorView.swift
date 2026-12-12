@@ -14,9 +14,12 @@ struct EditorView: View {
     @AppStorage("editorScopeView") private var scopeView = EditorScopeView.stored
     @State private var confirmDiscard = false
     @State private var confirmRevert = false
+    /// The Library's actions, opened from the Library: copy, paste and presets on the photo open.
+    private let actions: PhoneLibraryActions?
 
-    init(target: EditTarget, name: String, log: @escaping (String) -> Void) {
+    init(target: EditTarget, name: String, actions: PhoneLibraryActions? = nil, log: @escaping (String) -> Void) {
         _model = StateObject(wrappedValue: EditorModel(target: target, name: name, log: log))
+        self.actions = actions
     }
 
     init(assetID: String, name: String, log: @escaping (String) -> Void) {
@@ -43,6 +46,7 @@ struct EditorView: View {
         // A library keeper saves itself; closing (any way) saves what's left and its preview,
         // and lets the library's background work carry on.
         .onDisappear { Task { [model] in await model.finish() } }
+        .modifier(EditorLibraryActions(actions: actions, model: model))
         .confirmationDialog("Leave without saving?", isPresented: $confirmDiscard, titleVisibility: .visible) {
             Button("Save to Photos") { save() }
             Button("Discard Changes", role: .destructive) { dismiss() }
@@ -234,6 +238,13 @@ struct EditorView: View {
                     if model.hasChanges {
                         Button("Undo Changes", systemImage: "arrow.uturn.backward") { model.undoChanges() }
                     }
+                    // The Library's copy, paste and presets, on this photo (Auto is the Auto button).
+                    if let actions, let photo = model.photo, !model.readOnly {
+                        Divider()
+                        PhoneActionsMenu(actions: actions, keys: [photo.key], shown: photo,
+                                         sections: [[.copyEdit, .choosePaste, .pasteEdit], [.applyPreset, .newPreset]], extras: false)
+                        EditPresetMenu(presets: actions.presets)
+                    }
                     if model.wasEdited, !model.autosaves {
                         Button("Revert to Original…", systemImage: "trash", role: .destructive) { confirmRevert = true }
                     }
@@ -248,6 +259,10 @@ struct EditorView: View {
                         .disabled(model.timingRenders)
                     Button("Time Refinements", systemImage: "stopwatch") { model.timeRenders(refinements: true) }
                         .disabled(model.timingRenders)
+                    if case .library = model.target {
+                        Button("Time Paste Reading", systemImage: "stopwatch") { model.timePasteReading() }
+                            .disabled(model.timingRenders)
+                    }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
@@ -2228,6 +2243,24 @@ private struct ConflictBar: View {
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .transition(.opacity)
+    }
+}
+
+/// The Library's actions inside the editor, opened from the Library: their sheets and banner
+/// here (the editor covers the Library's), and the editor as the photo copy and paste reach.
+private struct EditorLibraryActions: ViewModifier {
+    let actions: PhoneLibraryActions?
+    let model: EditorModel
+
+    func body(content: Content) -> some View {
+        if let actions {
+            content
+                .phoneLibraryActions(actions, inEditor: true)
+                .onAppear { actions.paste.editor = model }
+                .onDisappear { if actions.paste.editor === model { actions.paste.editor = nil } }
+        } else {
+            content
+        }
     }
 }
 

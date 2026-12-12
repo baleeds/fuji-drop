@@ -13,36 +13,18 @@ import SwiftUI
 /// confirmations.
 @MainActor
 final class LibraryActions: ObservableObject {
-    struct Rename: Identifiable {
-        let ref: VariantRef
-        let name: String
-        var id: String { "\(ref.key)/\(ref.id)" }
-    }
-
-    enum Delete: Identifiable {
-        case keepers([String])
-        case variant(VariantRef, name: String)
-
-        var id: String {
-            switch self {
-            case .keepers(let keys): return keys.joined(separator: ",")
-            case .variant(let ref, _): return ref.id.uuidString
-            }
-        }
-    }
-
     /// Export…'s sheet, for these.
     @Published var exporting: [ExportTarget]?
-    @Published var renaming: Rename?
-    @Published var confirmDelete: Delete?
+    @Published var renaming: NamedVariant?
+    @Published var confirmDelete: LibraryDelete?
 
     let model: MacLibraryModel
-    let paste: MacPasteModel
-    let presets: MacPresetsModel
+    let paste: PasteModel
+    let presets: PresetsModel
     let editor: MacEditorModel
     let exports: MacExportQueue
 
-    init(model: MacLibraryModel, paste: MacPasteModel, presets: MacPresetsModel, editor: MacEditorModel, exports: MacExportQueue) {
+    init(model: MacLibraryModel, paste: PasteModel, presets: PresetsModel, editor: MacEditorModel, exports: MacExportQueue) {
         (self.model, self.paste, self.presets, self.editor, self.exports) = (model, paste, presets, editor, exports)
     }
 
@@ -72,6 +54,41 @@ final class LibraryActions: ObservableObject {
         return (keeper, entry)
     }
 
+    /// What the menu needs to know of `keys` to title and grey its items (`PhotoAction.State`).
+    func state(_ keys: [String], variant: UUID? = nil) -> PhotoAction.State {
+        let one = single(keys, variant: variant)
+        var s = PhotoAction.State(count: keys.count, one: one.map {
+            .init(variantName: $0.variant.name, variants: $0.keeper.variants.count, isMain: $0.variant.isMain,
+                  originalMissing: $0.keeper.originalStatus == .missing)
+        })
+        s.editing = model.editing
+        s.exporting = exports.isRunning
+        s.take(paste, presets)
+        return s
+    }
+
+    /// Does `action` to `keys` (Apply Preset is `apply(_:to:)`, with its preset).
+    func perform(_ action: PhotoAction, _ keys: [String], variant: UUID? = nil) {
+        if presets.perform(action, onto: refs(keys, variant: variant), source: source(keys, variant: variant)) { return }
+        switch action {
+        case .edit: toggleEditing(keys)
+        case .export: export(keys, variant: variant)
+        case .rename:
+            guard let one = single(keys, variant: variant) else { return }
+            renaming = NamedVariant(ref: VariantRef(key: one.keeper.id, id: one.variant.id), name: one.variant.name)
+        case .makeMain:
+            guard let one = single(keys, variant: variant) else { return }
+            model.makeMain(one.variant.id, of: one.keeper.id)
+        case .findOriginal:
+            if let one = single(keys) { model.findOriginal(of: one.keeper.id) }
+        case .deleteVariant:
+            guard let one = single(keys, variant: variant), one.keeper.variants.count > 1 else { return }
+            confirmDelete = .variant(NamedVariant(ref: VariantRef(key: one.keeper.id, id: one.variant.id), name: one.variant.name))
+        case .deleteKeepers: delete(keys)
+        case .copyEdit, .choosePaste, .pasteEdit, .applyAuto, .applyPreset, .newPreset: break
+        }
+    }
+
     // MARK: The actions
 
     /// Edit (E), or Done while editing.
@@ -89,37 +106,7 @@ final class LibraryActions: ObservableObject {
         }
     }
 
-    func copy(_ keys: [String], variant: UUID? = nil) {
-        if let ref = source(keys, variant: variant) { paste.copy(ref) }
-    }
-
-    func choosePaste(_ keys: [String], variant: UUID? = nil) { paste.askAndPaste(onto: refs(keys, variant: variant)) }
-    func pasteNow(_ keys: [String], variant: UUID? = nil) { paste.paste(onto: refs(keys, variant: variant)) }
-    func applyAuto(_ keys: [String], variant: UUID? = nil) { paste.applyAuto(onto: refs(keys, variant: variant)) }
-    func apply(_ preset: Preset, to keys: [String], variant: UUID? = nil) { presets.apply(preset, onto: refs(keys, variant: variant)) }
-
-    func newPreset(_ keys: [String], variant: UUID? = nil) {
-        if let ref = source(keys, variant: variant) { presets.new(from: ref) }
-    }
-
-    func rename(_ keys: [String], variant: UUID? = nil) {
-        guard let one = single(keys, variant: variant) else { return }
-        renaming = Rename(ref: VariantRef(key: one.keeper.id, id: one.variant.id), name: one.variant.name)
-    }
-
-    func makeMain(_ keys: [String], variant: UUID? = nil) {
-        guard let one = single(keys, variant: variant) else { return }
-        model.makeMain(one.variant.id, of: one.keeper.id)
-    }
-
-    func findOriginal(_ keys: [String]) {
-        if let one = single(keys) { model.findOriginal(of: one.keeper.id) }
-    }
-
-    func deleteVariant(_ keys: [String], variant: UUID? = nil) {
-        guard let one = single(keys, variant: variant), one.keeper.variants.count > 1 else { return }
-        confirmDelete = .variant(VariantRef(key: one.keeper.id, id: one.variant.id), name: one.variant.name)
-    }
+    func apply(_ preset: Preset, to keys: [String], variant: UUID? = nil) { paste.apply(preset, onto: refs(keys, variant: variant)) }
 
     func delete(_ keys: [String]) {
         guard !keys.isEmpty else { return }
@@ -127,11 +114,11 @@ final class LibraryActions: ObservableObject {
     }
 
     /// Delete confirmed. The editor goes out first: it holds the photo open.
-    func confirmed(_ request: Delete) {
+    func confirmed(_ request: LibraryDelete) {
         if model.editing { model.editing = false }
         switch request {
         case .keepers(let keys): model.deleteKeepers(keys)
-        case .variant(let ref, _): model.deleteVariant(ref.id, of: ref.key)
+        case .variant(let v): model.deleteVariant(v.ref.id, of: v.ref.key)
         }
     }
 }
@@ -144,76 +131,34 @@ final class LibraryActions: ObservableObject {
 struct PhotoActionsMenu: View {
     let actions: LibraryActions
     @ObservedObject var model: MacLibraryModel
-    @ObservedObject private var paste: MacPasteModel
-    @ObservedObject private var presets: MacPresetsModel
+    @ObservedObject private var paste: PasteModel
+    @ObservedObject private var presets: PresetsModel
     @ObservedObject private var exports: MacExportQueue
     var clicked: String?
     /// A variant of the current photo, for a menu opened on it in the strip.
     var variant: UUID?
     /// The photo's backdrop and margin, at the end (a right-click on the photo).
     var surround = false
+    var sections = PhotoAction.menu
+    /// The editor's items after (while it's in): false for a part of the menu.
+    var extras = true
 
-    init(actions: LibraryActions, clicked: String? = nil, variant: UUID? = nil, surround: Bool = false) {
+    init(actions: LibraryActions, clicked: String? = nil, variant: UUID? = nil, surround: Bool = false,
+         sections: [[PhotoAction]] = PhotoAction.menu, extras: Bool = true) {
         self.actions = actions
         model = actions.model
         paste = actions.paste
         presets = actions.presets
         exports = actions.exports
-        (self.clicked, self.variant, self.surround) = (clicked, variant, surround)
+        (self.clicked, self.variant, self.surround, self.sections, self.extras) = (clicked, variant, surround, sections, extras)
     }
 
     var body: some View {
         let keys = model.actionKeys(clicked: clicked)
-        let one = actions.single(keys, variant: variant)
-        let none = keys.isEmpty
-        let busy = paste.isRunning
-
-        Button(model.editing ? "Done" : "Edit", systemImage: model.editing ? "checkmark" : "slider.horizontal.3") {
-            actions.toggleEditing(keys)
-        }
-        .disabled(none && !model.editing)
-        Button("Export…", systemImage: "square.and.arrow.up") { actions.export(keys, variant: variant) }
-            .keyboardShortcut("e", modifiers: .command)
-            .disabled(none || exports.isRunning)
-
-        Divider()
-        Button("Copy Edit", systemImage: "doc.on.doc") { actions.copy(keys, variant: variant) }
-            .keyboardShortcut("c", modifiers: .command)
-            .disabled(none)
-        let canPaste = paste.clip != nil && !paste.copying && !busy && !none
-        Button("Choose What to Paste…", systemImage: "doc.on.clipboard") { actions.choosePaste(keys, variant: variant) }
-            .keyboardShortcut("v", modifiers: .command)
-            .disabled(!canPaste)
-            .help(paste.clip.map { "Choose what to paste from \($0.name) first" } ?? "Copy an edit first (⌘C)")
-        Button(menuLabel("Paste Edit", count: keys.count), systemImage: "clipboard") {
-            actions.pasteNow(keys, variant: variant)
-        }
-        .keyboardShortcut("v", modifiers: [.command, .shift])
-        .disabled(!canPaste)
-        .help("Paste at once, with the last choices")
-
-        Divider()
-        PresetActions(actions: actions, keys: keys, variant: variant)
-
-        Divider()
-        Button("Rename…", systemImage: "character.cursor.ibeam") { actions.rename(keys, variant: variant) }
-            .disabled(one == nil)
-        Button("Make Main", systemImage: "star") { actions.makeMain(keys, variant: variant) }
-            .disabled(one.map { $0.variant.isMain } ?? true)
-        Button("Find Original…", systemImage: "magnifyingglass") { actions.findOriginal(keys) }
-            .disabled(one?.keeper.originalStatus != .missing)
-
-        Divider()
-        Button(one.map { $0.keeper.variants.count > 1 ? "Delete Variant “\($0.variant.name)”…" : "Delete Variant…" } ?? "Delete Variant…",
-               systemImage: "square.slash") { actions.deleteVariant(keys, variant: variant) }
-            .disabled((one?.keeper.variants.count ?? 0) < 2)
-        Button(keys.count > 1 ? "Delete \(keys.count) Keepers…" : "Delete Keeper…", systemImage: "trash", role: .destructive) {
-            actions.delete(keys)
-        }
-        .keyboardShortcut(.delete, modifiers: .command)
-        .disabled(none)
-
-        if model.editing {
+        PhotoActionItems(sections: sections, state: actions.state(keys, variant: variant), presets: presets.presets,
+                         perform: { actions.perform($0, keys, variant: variant) },
+                         apply: { actions.apply($0, to: keys, variant: variant) })
+        if extras, model.editing {
             Divider()
             EditorMenuItems(editor: actions.editor)
         }
@@ -224,37 +169,15 @@ struct PhotoActionsMenu: View {
     }
 }
 
-/// Apply Auto, Apply Preset ▸ and New Preset from This Photo…: in the menu, and in the toolbar's
-/// Presets menu.
+/// The toolbar's Presets menu, for the selection: Apply Auto, Apply Preset ▸ and New Preset from
+/// This Photo… (the menu's own section), then Edit Preset ▸.
 struct PresetActions: View {
     let actions: LibraryActions
-    @ObservedObject private var paste: MacPasteModel
-    @ObservedObject private var presets: MacPresetsModel
-    let keys: [String]
-    var variant: UUID?
-
-    init(actions: LibraryActions, keys: [String], variant: UUID? = nil) {
-        self.actions = actions
-        paste = actions.paste
-        presets = actions.presets
-        (self.keys, self.variant) = (keys, variant)
-    }
 
     var body: some View {
-        let none = keys.isEmpty
-        Button(menuLabel("Apply Auto", count: keys.count), systemImage: "wand.and.stars") {
-            actions.applyAuto(keys, variant: variant)
-        }
-        .disabled(none || paste.isRunning)
-        .help("Set each photo to its own Auto, as the editor's Auto button does. ⌘Z undoes it.")
-        Menu(menuLabel("Apply Preset", count: keys.count), systemImage: "square.stack") {
-            ForEach(presets.presets) { preset in
-                Button(preset.displayName) { actions.apply(preset, to: keys, variant: variant) }
-            }
-        }
-        .disabled(none || presets.presets.isEmpty || paste.isRunning)
-        Button("New Preset from This Photo…", systemImage: "plus.square.on.square") { actions.newPreset(keys, variant: variant) }
-            .disabled(none || presets.reading)
+        PhotoActionsMenu(actions: actions, sections: [PhotoAction.presets], extras: false)
+        Divider()
+        EditPresetMenu(presets: actions.presets)
     }
 }
 
@@ -274,7 +197,7 @@ struct LibraryToolbar: ToolbarContent {
                 Label("Gallery", systemImage: "rectangle.split.1x2").tag(MacLibraryModel.Layout.gallery)
             }
             .pickerStyle(.segmented)
-            .help("Grid: a tile for each moment. Gallery: one photo large, over the film strip (↵ and Esc switch).")
+            .help("Grid: every photo. Gallery: one photo large, over the film strip (↵ and Esc switch).")
         }
         ToolbarItem(placement: .navigation) {
             PagingButtons(canPrevious: model.canPage(-1), canNext: model.canPage(1)) { model.page($0) }
@@ -292,9 +215,7 @@ struct LibraryToolbar: ToolbarContent {
         }
         ToolbarItem {
             Menu {
-                PresetActions(actions: actions, keys: model.actionKeys())
-                Divider()
-                EditPresetMenu(presets: actions.presets)
+                PresetActions(actions: actions)
             } label: {
                 Label("Presets", systemImage: "square.stack")
             }
@@ -404,10 +325,10 @@ private struct LibraryKeys: ViewModifier {
                 case ("a", true):
                     model.selectAll()
                 case ("c", true) where !shift:
-                    actions.copy(keys)
+                    actions.perform(.copyEdit, keys)
                 case ("v", true):
                     guard actions.paste.canPaste(onto: actions.refs(keys)) else { return .ignored }
-                    if shift { actions.pasteNow(keys) } else { actions.choosePaste(keys) }
+                    actions.perform(shift ? .pasteEdit : .choosePaste, keys)
                 case ("z", true) where !shift && !model.editing:
                     guard actions.paste.canUndo else { return .ignored }
                     actions.paste.undo()
@@ -463,7 +384,7 @@ private struct LibraryActionsHost: ViewModifier {
 
     private var deleteTitle: String {
         switch actions.confirmDelete {
-        case .variant(_, let name)?: return "Delete “\(name)”?"
+        case .variant(let v)?: return "Delete “\(v.name)”?"
         case .keepers(let keys)?:
             return keys.count == 1 ? "Delete \(actions.model.listing.keepers[keys[0]]?.name ?? "this keeper")?" : "Delete \(keys.count) keepers?"
         case nil: return ""

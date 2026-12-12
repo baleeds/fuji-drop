@@ -79,11 +79,13 @@ private struct RootContent: View {
                         .toolbar { toolbar }
                         .navigationDestination(for: LibraryRoute.self) { route in
                             switch route {
-                            case .day(let ref): LibraryMomentsFeed(library: library, dayID: ref.id)
-                            case .moment(let ref): LibraryViewer(library: library, ids: ref.ids, start: ref.start)
+                            case .day(let ref): LibraryDayGrid(library: library, dayID: ref.id)
+                            case .photo(let ref): LibraryViewer(library: library, start: ref.key)
                             }
                         }
                 }
+                // The Library's actions: their sheets, the paste's banner and the editor.
+                .phoneLibraryActions(library.actions)
             }
         }
         // Below every screen (and above the reconnect overlay), so saving stays visible

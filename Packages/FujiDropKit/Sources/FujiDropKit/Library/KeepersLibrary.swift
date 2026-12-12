@@ -142,6 +142,9 @@ public actor KeepersLibrary {
     /// The library's presets, deleted ones included (their markers), with their bytes as in
     /// the store.
     private var presetRecords: [UUID: (preset: Preset, data: Data)] = [:]
+    /// The catalog was read at open. False until the first reconcile has had the store forget
+    /// what it read (`LibraryStore.forgetReads`), so nothing the catalog lost stays missing.
+    private var catalogRead: Bool
     private var outbox: [String: OutboxEntry] = [:]
     private var nextSequence = 1
     private var flushing = false
@@ -172,6 +175,7 @@ public actor KeepersLibrary {
         try fm.createDirectory(at: catalogDirectory.appendingPathComponent("Outbox"), withIntermediateDirectories: true)
         staging = LibraryStaging(directory: catalogDirectory.appendingPathComponent("Staging"))
         let catalog = Self.loadCatalog(catalogDirectory.appendingPathComponent("catalog.plist"))
+        catalogRead = catalog.read
         entries = catalog.entries
         sharedPreviewsDue = catalog.sharedPreviewsDue
         presetRecords = catalog.presets
@@ -1223,10 +1227,10 @@ public actor KeepersLibrary {
     }
 
     private static func loadCatalog(_ url: URL)
-        -> (entries: [String: Entry], sharedPreviewsDue: Set<String>, presets: [UUID: (preset: Preset, data: Data)]) {
+        -> (read: Bool, entries: [String: Entry], sharedPreviewsDue: Set<String>, presets: [UUID: (preset: Preset, data: Data)]) {
         guard let data = try? Data(contentsOf: url),
               let stored = try? PropertyListDecoder().decode(StoredCatalog.self, from: data),
-              stored.version == StoredCatalog.currentVersion else { return ([:], [], [:]) }
+              stored.version == StoredCatalog.currentVersion else { return (false, [:], [], [:]) }
         let decoder = LibraryCoding.decoder()
         var entries: [String: Entry] = [:]
         for s in stored.entries {
@@ -1249,7 +1253,7 @@ public actor KeepersLibrary {
         for data in stored.presets ?? [] {
             if let preset = try? decoder.decode(Preset.self, from: data) { presets[preset.id] = (preset, data) }
         }
-        return (entries, Set(stored.sharedPreviewsDue ?? []).intersection(entries.keys), presets)
+        return (true, entries, Set(stored.sharedPreviewsDue ?? []).intersection(entries.keys), presets)
     }
 
     // MARK: Outbox
@@ -1571,6 +1575,12 @@ public actor KeepersLibrary {
         let started = Date()
         tally = ReconcileReport()
         await flushOutbox()
+        // No catalog to start from (missing, or another version): the store reports everything
+        // again, whatever it read before.
+        if !catalogRead {
+            try await store.forgetReads()
+            catalogRead = true
+        }
         let changes = try await store.changes()
         tally.folders = changes.looked
         tally.filesRead = changes.recordsRead

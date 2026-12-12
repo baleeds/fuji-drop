@@ -1,28 +1,20 @@
 @testable import FujiDropKit
 import XCTest
 
-/// The Library's one selection (`LibrarySelection`): the grid takes whole moments, the gallery's
-/// strip single keepers, and both share the same selection, current keeper, paging and what an
-/// action works on.
+/// The Library's one selection (`LibrarySelection`): the grid and the gallery share the same
+/// selection, current keeper, paging and what an action works on, one keeper at a time.
 final class LibrarySelectionTests: XCTestCase {
-    /// Three moments: a, then b1 b2 b3 (a burst), then c.
-    let moments = [["a"], ["b1", "b2", "b3"], ["c"]]
+    let keys = ["a", "b1", "b2", "b3", "c"]
 
-    func testAGridClickTakesTheWholeMomentAndAStripClickOneKeeper() {
-        var s = LibrarySelection(moments: moments)
+    func testAClickSelectsOneKeeper() {
+        var s = LibrarySelection(keys)
         s.click("b1")
-        XCTAssertEqual(s.selectedInOrder, ["b1", "b2", "b3"])
+        XCTAssertEqual(s.selectedInOrder, ["b1"], "no moments: just the keeper")
         XCTAssertEqual(s.current, "b1")
-
-        s.byMoment = false
-        s.click("b2")
-        XCTAssertEqual(s.selectedInOrder, ["b2"])
-        XCTAssertEqual(s.current, "b2")
-        XCTAssertTrue(s.isSelected(moment: ["b1", "b2", "b3"]), "its tile shows selected in the grid")
     }
 
-    func testCommandClickAddsAndTakesAway() {
-        var s = LibrarySelection(moments: moments)
+    func testToggleAddsAndTakesAway() {
+        var s = LibrarySelection(keys)
         s.click("a")
         s.click("c", .toggle)
         XCTAssertEqual(s.selectedInOrder, ["a", "c"])
@@ -33,49 +25,48 @@ final class LibrarySelectionTests: XCTestCase {
     }
 
     func testShiftClickExtendsFromTheCurrentOne() {
-        var s = LibrarySelection(moments: moments)
-        s.click("a")
-        s.click("c", .range)
-        XCTAssertEqual(s.selectedInOrder, ["a", "b1", "b2", "b3", "c"])
-
-        s.byMoment = false
+        var s = LibrarySelection(keys)
         s.click("b2")
         s.click("c", .range)
-        XCTAssertEqual(s.selectedInOrder, ["b2", "b3", "c"], "keeper by keeper in the strip")
-
-        s.byMoment = true
-        s.click("c")
-        s.click("b3", .range)
-        XCTAssertEqual(s.selectedInOrder, ["b1", "b2", "b3", "c"], "whole moments in the grid")
+        XCTAssertEqual(s.selectedInOrder, ["b2", "b3", "c"])
+        s.click("a", .range)
+        XCTAssertEqual(s.selectedInOrder, ["a", "b1", "b2", "b3", "c"], "from the new current one")
     }
 
-    func testPagingGoesByMomentInTheGridAndByKeeperInTheGallery() {
-        var s = LibrarySelection(moments: moments)
+    func testPagingGoesOneKeeperAtATime() {
+        var s = LibrarySelection(keys)
         s.page(1)
         XCTAssertEqual(s.current, "a", "nothing current: the first")
         s.page(1)
         XCTAssertEqual(s.current, "b1")
-        XCTAssertEqual(s.selectedInOrder, ["b1", "b2", "b3"])
-        s.page(1)
-        XCTAssertEqual(s.current, "c")
-        XCTAssertNil(s.next(1), "the end")
-
-        s.byMoment = false
+        XCTAssertEqual(s.selectedInOrder, ["b1"])
         s.page(-1)
-        XCTAssertEqual(s.current, "b3")
-        XCTAssertEqual(s.selectedInOrder, ["b3"])
+        XCTAssertEqual(s.current, "a")
+        XCTAssertNil(s.next(-1), "the start")
+    }
+
+    func testSelectAllTogglesAndAddLeavesTheRest() {
+        var s = LibrarySelection(keys)
+        s.click("a")
+        s.add("c")
+        s.add("zz")
+        XCTAssertEqual(s.selectedInOrder, ["a", "c"], "a keeper not shown isn't added")
+        XCTAssertEqual(s.current, "a")
+        s.toggleAll()
+        XCTAssertTrue(s.allSelected)
+        s.toggleAll()
+        XCTAssertEqual(s.selectedInOrder, [])
+        XCTAssertFalse(LibrarySelection().allSelected, "nothing shown: not all selected")
     }
 
     func testActionsWorkOnTheSelectionOrWhatTheMenuWasOpenedOn() {
-        var s = LibrarySelection(moments: moments)
+        var s = LibrarySelection(keys)
         XCTAssertEqual(s.actionKeys(), [])
         s.click("a")
         s.click("c", .toggle)
         XCTAssertEqual(s.actionKeys(), ["a", "c"])
         XCTAssertEqual(s.actionKeys(clicked: "c"), ["a", "c"], "opened on a selected one: the whole selection")
-        XCTAssertEqual(s.actionKeys(clicked: "b2"), ["b1", "b2", "b3"], "opened on another: what a click would take")
-        s.byMoment = false
-        XCTAssertEqual(s.actionKeys(clicked: "b2"), ["b2"])
+        XCTAssertEqual(s.actionKeys(clicked: "b2"), ["b2"], "opened on another: that one")
 
         s.selectNone()
         XCTAssertEqual(s.actionKeys(), ["c"], "nothing selected: the current one")
@@ -84,17 +75,18 @@ final class LibrarySelectionTests: XCTestCase {
     }
 
     func testFocusKeepsTheSelectionWhenTheKeeperIsInIt() {
-        var s = LibrarySelection(moments: moments)
+        var s = LibrarySelection(keys)
         s.click("b1")
-        s.focus("b3")
-        XCTAssertEqual(s.selectedInOrder, ["b1", "b2", "b3"])
-        XCTAssertEqual(s.current, "b3")
+        s.click("b3", .toggle)
+        s.focus("b1")
+        XCTAssertEqual(s.selectedInOrder, ["b1", "b3"])
+        XCTAssertEqual(s.current, "b1")
         s.focus("a")
         XCTAssertEqual(s.selectedInOrder, ["a"])
     }
 
     func testDeletingOrASyncMovesTheCurrentOneToTheNearestLeft() {
-        var s = LibrarySelection(moments: moments, byMoment: false)
+        var s = LibrarySelection(keys)
         s.click("b2")
         s.click("c", .toggle)
         s.remove(["b2"])
@@ -104,10 +96,10 @@ final class LibrarySelectionTests: XCTestCase {
         XCTAssertEqual(s.current, "b3", "the next one first")
         XCTAssertEqual(s.selectedInOrder, [])
 
-        s.show([["a"], ["b1"], ["c"]])
+        s.show(["a", "b1", "c"])
         XCTAssertEqual(s.current, "c", "b3 gone in a sync: the nearest left, after it first")
         s.selectAll()
-        s.show([["a"], ["c"]])
+        s.show(["a", "c"])
         XCTAssertEqual(s.selectedInOrder, ["a", "c"])
     }
 }

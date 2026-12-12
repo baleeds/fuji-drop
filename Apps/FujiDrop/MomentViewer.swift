@@ -530,7 +530,7 @@ struct FrameStrip<Cell: View>: View {
     @ViewBuilder let cell: (String) -> Cell
 
     var body: some View {
-        ThumbnailStrip(sections: [ids], current: current) { frame($0) }
+        ThumbnailStrip(ids: ids, current: current) { frame($0) }
     }
 
     private func frame(_ id: String) -> some View {

@@ -156,6 +156,12 @@ public protocol LibraryStore: Sendable {
 
     /// Saves the store's sync state (called when the library saves its catalog).
     func saveState() async throws
+
+    /// Forgets which records it has read, so the next `changes()` reports every record and
+    /// shared record again, as on a first sync. The library asks when its catalog couldn't be
+    /// read (missing, or from another version) while the store's state survived. Uploads
+    /// waiting stay.
+    func forgetReads() async throws
 }
 
 /// The rules every device applies the same way when two copies of a record meet.

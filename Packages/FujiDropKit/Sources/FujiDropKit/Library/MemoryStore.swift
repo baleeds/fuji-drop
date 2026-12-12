@@ -213,6 +213,8 @@ public actor MemoryStoreDevice: LibraryStore {
         await store.claim(key: key, name: name)
     }
 
+    public func forgetReads() { cursor = 0 }
+
     public func changes() async throws -> StoreChanges {
         let (changes, next) = await store.changes(since: cursor)
         cursor = next

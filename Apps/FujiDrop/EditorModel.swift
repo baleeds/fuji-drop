@@ -1061,14 +1061,10 @@ final class EditorModel: ObservableObject {
     /// docs/MASKS-PLAN.md, P0): a few minutes, best left untouched meanwhile. Each line goes to
     /// `RenderLog` as it's measured ("render timings: …"); the report is shown when done.
     func timeRenders(refinements: Bool = false) {
-        guard let engine, !timingRenders else { return }
+        guard let engine else { return }
         let source = engine.source
-        timingRenders = true
-        // The screen stays on while it runs: a touch to wake the phone would be timed with it.
-        UIApplication.shared.isIdleTimerDisabled = true
-        RenderLog.write("render timings: started on \(name)")
-        Task {
-            let report = await Background.decode { () -> String in
+        runTiming("render timings") {
+            await Background.decode { () -> String in
                 // The editor's decodes and pictures go (made again after), so the probe has the room.
                 engine.releaseMemory()
                 do {
@@ -1081,11 +1077,73 @@ final class EditorModel: ObservableObject {
                     return "RENDER TIMINGS failed: \(error)"
                 }
             }
-            RenderLog.write("render timings: done")
+        }
+    }
+
+    /// Runs a timing tool (`label`, for the log): one at a time, the screen kept on (a touch to
+    /// wake the phone would be timed with it), its report shown when done.
+    private func runTiming(_ label: String, _ body: @escaping () async -> String) {
+        guard !timingRenders else { return }
+        timingRenders = true
+        UIApplication.shared.isIdleTimerDisabled = true
+        RenderLog.write("\(label): started on \(name)")
+        Task {
+            let report = await body()
+            RenderLog.write("\(label): done")
             UIApplication.shared.isIdleTimerDisabled = false
             timingRenders = false
             timingReport = report
             Haptics.success()
+        }
+    }
+
+    /// Time Paste Reading (docs/PRESETS-PLAN.md, B7): how long a paste's reading takes on this
+    /// iPhone, outside the editor, on up to 8 keepers of the open photo's day (their main
+    /// variants). Each is read twice, as `PasteReading` reads a target: with no Auto baseline
+    /// (Auto runs; masks from the keeper's saved record, else measured), then with the baseline
+    /// that made (header and saved masks only). Nothing is saved. Originals not on this iPhone
+    /// are downloaded first; the download isn't timed.
+    func timePasteReading() {
+        guard case .library(let openKey, _) = target, let library = AppLibrary.shared.library else { return }
+        runTiming("paste reading timings") {
+            let items = await library.items
+            let names = Dictionary(items.map { ($0.key, $0.name) }, uniquingKeysWith: { a, _ in a })
+            let day = items.first { $0.key == openKey }?.captureDate.map { Calendar.current.startOfDay(for: $0) }
+            let keys = items.filter { item in
+                guard let date = item.captureDate, let day else { return item.key == openKey }
+                return Calendar.current.isDate(date, inSameDayAs: day)
+            }.map(\.key)
+            // The open photo and the ones around it (`items` is in time order).
+            let at = keys.firstIndex(of: openKey) ?? 0
+            let chosen = Array(keys[max(0, min(at - 3, keys.count - 8))...].prefix(8))
+            var lines = ["PASTE READING on \(UIDevice.current.model), \(chosen.count) photos", "name · masks · Auto · baseline there (s)"]
+            var totals = (auto: 0.0, there: 0.0, read: 0)
+            for key in chosen {
+                guard let variant = await library.mainVariant(of: key) else { continue }
+                let name = names[key] ?? key
+                do {
+                    // Downloaded if it isn't on this iPhone (before the clock starts: `read` times itself).
+                    let raw = try await AppLibrary.shared.originalFile(for: key, refreshing: false)
+                    let saved = await library.savedMeasurements(of: key) != nil
+                    var bare = variant
+                    bare.auto = nil
+                    let first = try await PasteReading.read(bare, of: key, raw: raw, library: library, auto: true, saving: false)
+                    var based = variant
+                    based.auto = first.newAuto ?? variant.auto
+                    let second = try await PasteReading.read(based, of: key, raw: raw, library: library, auto: true, saving: false)
+                    totals.auto += first.seconds
+                    totals.there += second.seconds
+                    totals.read += 1
+                    let line = String(format: "%@ · %@ · %.1f · %.2f", name, saved ? "saved" : "measured", first.seconds, second.seconds)
+                    lines.append(line)
+                    RenderLog.write("paste reading timings: \(line)")
+                } catch {
+                    lines.append("\(name) · failed: \(error.localizedDescription)")
+                }
+            }
+            let n = Double(max(totals.read, 1))
+            lines.append(String(format: "average · Auto %.1f s · baseline there %.2f s", totals.auto / n, totals.there / n))
+            return lines.joined(separator: "\n")
         }
     }
 
@@ -1891,6 +1949,44 @@ final class EditorModel: ObservableObject {
         }
     }
 
+    // MARK: Copy and paste (docs/PRESETS-PLAN.md, B7)
+
+    /// The library variant open, for copy and paste (`PasteEditor`); nil for a Photos photo.
+    var photo: VariantRef? {
+        guard case .library(let key, _) = target, let id = libraryVariant else { return nil }
+        return VariantRef(key: key, id: id)
+    }
+
+    /// Saves what hasn't been saved yet: before a paste or its undo reads the variant.
+    func saveNow() async {
+        guard unsaved else { return }
+        autosaveTask?.cancel()
+        await writeVariant()
+    }
+
+    /// The edit as it is now, as copied: with its Auto baseline, its as-shot white balance and
+    /// size. Nil until the photo has opened.
+    func copiedEdit(camera: String?) -> CopiedEdit? {
+        guard phase == .ready, let source else { return nil }
+        return CopiedEdit(settings: settings, auto: autoBaseline, source: source, camera: camera)
+    }
+
+    /// A paste, a preset, Auto or their undo wrote this recipe to the variant open: shown, not
+    /// written again. Undo Changes still goes back to the edit as opened; the banner's Undo takes
+    /// the paste back.
+    func takeFromLibrary(settings new: EditSettings, auto: EditSettings?) {
+        guard phase == .ready, !readOnly, new != settings || auto != autoBaseline else { return }
+        autosaveTask?.cancel()
+        unsaved = false
+        loadingSettings = true
+        autoBaseline = auto
+        settings = new
+        loadingSettings = false
+        syncAspect()
+        if new.needsMasks { findMasks() }
+        requestRender()
+    }
+
     /// Duplicate as variant: saves this one, then carries on editing a copy of it.
     func duplicateAsVariant() {
         guard autosaves, !readOnly, conflict == nil, case .library(let key, _) = target, let id = libraryVariant else { return }
@@ -2108,3 +2204,5 @@ enum EditorError: LocalizedError {
 }
 
 extension EditorModel: MaskPartEditing {}
+
+extension EditorModel: PasteEditor {}

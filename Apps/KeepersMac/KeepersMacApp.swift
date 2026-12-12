@@ -16,8 +16,8 @@ struct KeepersMacApp: App {
     @StateObject private var library: MacLibraryModel
     @StateObject private var exports: MacExportQueue
     @StateObject private var editor: MacEditorModel
-    @StateObject private var paste: MacPasteModel
-    @StateObject private var presets: MacPresetsModel
+    @StateObject private var paste: PasteModel
+    @StateObject private var presets: PresetsModel
     @StateObject private var actions: LibraryActions
 
     init() {
@@ -25,8 +25,8 @@ struct KeepersMacApp: App {
         let library = MacLibraryModel(session: .shared, culling: .mac)
         let exports = MacExportQueue(session: .shared)
         let editor = MacEditorModel(session: .shared)
-        let paste = MacPasteModel(session: .shared, editor: editor)
-        let presets = MacPresetsModel(session: .shared, paste: paste)
+        let paste = PasteModel(session: .shared, editor: editor, choicesKey: "mac.paste.choices")
+        let presets = PresetsModel(session: .shared, paste: paste)
         _library = StateObject(wrappedValue: library)
         _exports = StateObject(wrappedValue: exports)
         _editor = StateObject(wrappedValue: editor)

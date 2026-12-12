@@ -5,8 +5,8 @@ import Photos
 import SwiftUI
 import UIKit
 
-/// The Library: photos saved by Keepers that are still in Photos, by day and by the moment
-/// they were picked from. Built from `CullingModel.saved` (what's kept) and `keepers` (name,
+/// The Library: photos saved by Keepers that are still in Photos, by day, in time order (moments
+/// are for culling; the Library doesn't show them). Built from `CullingModel.saved` (what's kept) and `keepers` (name,
 /// date, moment), with images and edits read from Photos. Needs no camera.
 ///
 /// Photos deleted outside Keepers drop out. With full Photos access they're also forgotten,
@@ -20,8 +20,9 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         let picture: KeeperPicture
         let name: String
         let date: Date?
-        let moment: String?
         let isEdited: Bool
+        /// The camera model, for a paste's mixed-camera warning (library keepers).
+        var camera: String?
         /// A library keeper's live variants, oldest first.
         var variants: [VariantInfo] = []
         /// A library keeper's original: on this iPhone, in the cloud, uploading, missing.
@@ -48,8 +49,8 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     struct Day: Identifiable {
         let id: String
         let title: String
-        /// Keeper ids, each moment in time order.
-        let moments: [[String]]
+        /// Keeper ids in time order.
+        let keepers: [String]
         let sampleIDs: [String]
         /// "14 kept · 9:12 AM – 5:40 PM".
         let subtitle: String
@@ -87,8 +88,8 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         model.camera.record("Library: \(title): \(error.localizedDescription)")
         failure = Failure(title: title, message: error.localizedDescription)
     }
-    /// Each keeper's moment, so a viewer finds its moment without scanning every day.
-    private var momentOf: [String: [String]] = [:]
+    /// Each keeper's day id, so the gallery finds its day without scanning every day.
+    private var dayOf: [String: String] = [:]
 
     let model: CullingModel
     private var observation: AnyCancellable?
@@ -195,7 +196,7 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         let saved = model.saved, records = model.keepers
         guard access.canRead, !saved.isEmpty else {
             fetched = nil
-            if !keepers.isEmpty { keepers = [:]; days = []; momentOf = [:] }
+            if !keepers.isEmpty { show([:]) }
             return
         }
         let result = PHAsset.fetchAssets(withLocalIdentifiers: Array(saved.values), options: nil)
@@ -209,7 +210,7 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
             guard let asset = assets[assetID] else { missing.append(key); continue }
             let record = records[key]
             found[key] = Keeper(id: key, picture: .photos(asset), name: record?.name ?? CullingModel.Shot.name(fromKey: key),
-                                date: record?.date ?? asset.creationDate, moment: record?.moment,
+                                date: record?.date ?? asset.creationDate,
                                 isEdited: asset.hasAdjustments)
         }
         show(found)
@@ -230,7 +231,7 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
             }
             guard let picture = variants.first(where: \.isMain)?.picture else { continue }
             found[key] = Keeper(id: key, picture: .library(picture), name: keeper.name, date: keeper.date,
-                                moment: keeper.moment, isEdited: keeper.isEdited, variants: variants,
+                                isEdited: keeper.isEdited, camera: keeper.camera?.model, variants: variants,
                                 originalStatus: keeper.originalStatus)
         }
         guard !Task.isCancelled, AppLibrary.shared.library === library else { return }
@@ -244,18 +245,38 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     }
 
     private func show(_ found: [String: Keeper]) {
-        var index: [String: [String]] = [:]
-        let grouped = LibraryListing.days(Array(found.values), burstGap: model.grouper.burstGap,
-                                          samples: DayCollageLayout.samples) { ($0.date, $0.id, $0.moment) }.map { day in
-            for moment in day.moments { for id in moment { index[id] = moment } }
-            return Day(id: day.id, title: day.title, moments: day.moments, sampleIDs: day.sampleIDs, subtitle: day.subtitle)
+        var index: [String: String] = [:]
+        let grouped = LibraryListing.days(Array(found.values), samples: DayCollageLayout.samples) { ($0.date, $0.id) }.map { day in
+            for id in day.keepers { index[id] = day.id }
+            return Day(id: day.id, title: day.title, keepers: day.keepers, sampleIDs: day.sampleIDs, subtitle: day.subtitle)
         }
         keepers = found
         days = grouped
-        momentOf = index
+        dayOf = index
+        dayIndex = Dictionary(grouped.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
+        // What's gone leaves the selection.
+        selection.show { self.selectableKeepers(in: $0) }
     }
 
-    func day(_ id: String) -> Day? { days.first { $0.id == id } }
+    /// Each day's place in `days`, so a lookup in a view's body doesn't scan every day.
+    private var dayIndex: [String: Int] = [:]
+
+    func day(_ id: String) -> Day? { dayIndex[id].flatMap { days.indices.contains($0) ? days[$0] : nil } }
+
+    /// The id of the day `key` is in, if it's still in the Library.
+    func dayID(of key: String) -> String? { dayOf[key] }
+
+    // MARK: Select mode
+
+    /// Select mode, shared by a day's grid and its gallery. Its own object, so a tap redraws
+    /// only the views that show the selection.
+    let selection = LibrarySelectMode()
+
+    /// Every action on photos, and its sheets (`PhoneLibraryActions`).
+    lazy var actions = PhoneLibraryActions(library: self)
+
+    /// The day's keepers select mode can pick (in the Keepers library).
+    func selectableKeepers(in dayID: String) -> [String] { selectable(day(dayID)?.keepers ?? []) }
 
     // MARK: Where it was
 
@@ -283,8 +304,8 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     func savePlace(_ path: [LibraryRoute]) {
         guard placeRestored else { return }
         var path = path
-        if case .moment? = path.last, let keeper = lastViewed {
-            path[path.count - 1] = .moment(LibraryMomentRef(ids: [keeper], start: keeper))
+        if case .photo? = path.last, let keeper = lastViewed {
+            path[path.count - 1] = .photo(LibraryPhotoRef(key: keeper))
         }
         UserDefaults.standard.set(try? JSONEncoder().encode(Place(path: path, variants: shownVariants)), forKey: Self.placeKey)
     }
@@ -297,7 +318,7 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         return Array(place.path.prefix { route in
             switch route {
             case .day(let ref): return day(ref.id) != nil
-            case .moment(let ref): return (ref.start ?? ref.ids.first).flatMap { momentOf[$0] } != nil
+            case .photo(let ref): return dayOf[ref.key] != nil
             }
         })
     }
@@ -305,18 +326,6 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     /// The ones select mode can pick (in the library, so they can be exported).
     func selectable(_ ids: [String]) -> [String] {
         ids.filter { keepers[$0]?.isInLibrary == true }
-    }
-
-    /// The moment as it is now (removing a photo shrinks it).
-    func liveMoment(_ ids: [String]) -> [String] {
-        ids.lazy.compactMap { self.momentOf[$0] }.first ?? []
-    }
-
-    /// `id`'s day as it is now, moment by moment.
-    func liveDayMoments(of id: String) -> [[String]] {
-        guard let first = momentOf[id]?.first,
-              let day = days.first(where: { $0.moments.contains { $0.contains(first) } }) else { return [] }
-        return day.moments
     }
 
     func timeLabel(_ id: String) -> String {
@@ -344,6 +353,44 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
                 report("Couldn't Delete Keeper", error)
             }
         }
+    }
+}
+
+/// Select mode and what's picked, shared by a day's grid and its gallery: one selection
+/// (`LibrarySelection`, as on the Mac) for the day being selected in. Only keepers in the Keepers
+/// library can be picked: the selection holds only those.
+@MainActor
+final class LibrarySelectMode: ObservableObject {
+    @Published private(set) var selecting = false
+    @Published private(set) var picked = LibrarySelection()
+    /// The day `picked` holds.
+    private var day: String?
+
+    /// Select mode in `dayID` (its pickable keepers `keys`), with `key` picked if given. Picks
+    /// already made in that day stay.
+    func start(in dayID: String, keys: [String], with key: String? = nil) {
+        if day != dayID {
+            day = dayID
+            picked = LibrarySelection(keys)
+        }
+        if let key { picked.add(key) }
+        selecting = true
+    }
+
+    /// Cancel: select mode ends and nothing stays picked.
+    func stop() {
+        selecting = false
+        picked.selectNone()
+    }
+
+    /// A tap in select mode: picks `key`, or unpicks it.
+    func toggle(_ key: String) { picked.click(key, .toggle) }
+
+    func toggleAll() { picked.toggleAll() }
+
+    /// The Library changed: what's gone leaves the selection.
+    func show(_ keys: (String) -> [String]) {
+        if let day { picked.show(keys(day)) }
     }
 }
 
@@ -512,13 +559,3 @@ private final class ImageRequest {
     }
 }
 
-/// Select mode's picks (the day view and the viewer): keeper keys.
-extension Set where Element == String {
-    /// Whether every one of `keys` is picked (false for none).
-    func containsAll(_ keys: [String]) -> Bool { !keys.isEmpty && keys.allSatisfy(contains) }
-
-    /// Picks `keys`, or unpicks them if all were picked (a moment, the whole day, one keeper).
-    mutating func toggleAll(_ keys: [String]) {
-        if containsAll(keys) { subtract(keys) } else { formUnion(keys) }
-    }
-}

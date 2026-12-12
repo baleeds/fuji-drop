@@ -133,8 +133,12 @@ public actor DriveStore: LibraryStore {
         /// shape this replaced); use the helpers below.
         var variantPreviewsByKey: [String: [UUID: VariantPreviewRef]]?
         /// `SharedRecord.fileName` → its file in `Presets/` and bytes, at the revision last read
-        /// or written here. Nil until the folder has been listed once.
+        /// or written here.
         var sharedFiles: [String: SharedFile]?
+        /// `Presets/` has been listed here. Its own flag: writing a preset fills `sharedFiles`
+        /// before any listing, and a device that kept syncing on an app that didn't follow
+        /// presets moved its change feed past the ones made elsewhere.
+        var presetsListed: Bool?
     }
 
     /// A keeper's record file as last read or written here.
@@ -204,6 +208,14 @@ public actor DriveStore: LibraryStore {
                 cellular: @escaping @Sendable () -> Bool = { true }) {
         self.init(client: DriveClient(transport: URLSessionDriveTransport(), tokens: auth),
                   stateDirectory: stateDirectory, cacheDirectory: cacheDirectory, options: options, cellular: cellular)
+    }
+
+    public func forgetReads() throws {
+        for key in Array(mirror.keys) { dropMirror(key) }
+        state.pageToken = nil
+        state.sharedFiles = nil
+        state.presetsListed = nil
+        try saveState()
     }
 
     public func saveState() throws {
@@ -591,8 +603,8 @@ public actor DriveStore: LibraryStore {
         }
         // Never listed here (a snapshot or state from before they were followed): once.
         if state.variantPreviewsByKey == nil { try await listVariantPreviews(&pass) }
-        // Listed on a first sync even if this device has written one already.
-        if firstSync || state.sharedFiles == nil { try await listSharedRecords(&pass) }
+        // Listed on a first sync, and once on state from before presets were followed.
+        if firstSync || state.presetsListed != true { try await listSharedRecords(&pass) }
         while true {
             let page = try await client.changes(since: token)
             for change in page.changes { apply(change, &pass) }
@@ -620,6 +632,7 @@ public actor DriveStore: LibraryStore {
             for (name, ref) in state.sharedFiles ?? [:] where ref.id == id { state.sharedFiles?[name] = nil }
         }
         state.sharedFiles = (state.sharedFiles ?? [:]).merging(pass.sharedRead) { $1 }
+        state.presetsListed = true
         state.pageToken = token
 
         for key in pass.touched.sorted() {
