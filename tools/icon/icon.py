@@ -1,6 +1,6 @@
 """Draws the app icon (a sun rising behind three ridges, blue, green and red, each outlined like a
-histogram channel) as SVG for the light, dark and tinted appearances, plus the bare artwork ("mark")
-the connect screen shows. Render with render.sh.
+histogram channel) as SVG: the night artwork, which iOS shows in both light and dark mode and the Mac
+uses too, the tinted appearance, and the artwork in a rounded tile ("mark") the connect screen shows. Render with render.sh.
 
 The ridges are smooth curves through a handful of points (Catmull-Rom, written out as cubic Beziers),
 so the SVG stays small and opens cleanly in a vector editor."""
@@ -16,14 +16,9 @@ RED = [(-20, 952), (100, 918), (200, 898), (300, 920), (420, 916), (540, 890), (
 SUN = (477, 470, 240)  # centre x, centre y, radius: left of centre, behind the blue summit
 STROKE = 14
 
-# Colours per appearance: dawn for light, night for dark, greys on black for tinted (iOS tints by luminance).
+# Colours: night for the icon in light and dark mode, greys on black for tinted (iOS tints by luminance).
 PALETTES = {
-    "light": dict(
-        sky='<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFF6EA"/>'
-            '<stop offset=".5" stop-color="#F7E6DA"/><stop offset="1" stop-color="#EEDCE0"/></linearGradient>',
-        sun=("#FFE6A8", "#FFB95C", "#FF9F0A"),
-        blue=("#C7D2F7", "#3D6FF0"), green=("#A9DEC6", "#1FAF6E"), red=("#EDB3C4", "#C98399", "#EF4A72")),
-    "dark": dict(
+    "night": dict(
         sky='<radialGradient id="sky" cx=".48" cy=".28" r=".75"><stop offset="0" stop-color="#2E2F47"/>'
             '<stop offset=".6" stop-color="#1B2040"/><stop offset="1" stop-color="#11142A"/></radialGradient>',
         sun=("#FFE3A1", "#F0A043", "#FFA500"),
@@ -76,8 +71,8 @@ def artwork(mode):
 
 def icon(mode):
     # Square and full-bleed: iOS and macOS round the corners themselves.
-    if mode == "mark":  # the light artwork in a rounded square on a clear background, for the connect screen
-        defs, body = artwork("light")
+    if mode == "mark":  # the night artwork in a rounded square on a clear background, for the connect screen
+        defs, body = artwork("night")
         defs += '<clipPath id="tile"><rect width="1024" height="1024" rx="229"/></clipPath>'
         body = f'<g clip-path="url(#tile)">{body}</g>'
     else:
@@ -87,5 +82,5 @@ def icon(mode):
 
 
 if __name__ == "__main__":
-    for mode in ("light", "dark", "tinted", "mark"):
+    for mode in ("night", "tinted", "mark"):
         open(f"{sys.argv[1]}/icon-{mode}.svg", "w").write(icon(mode))
