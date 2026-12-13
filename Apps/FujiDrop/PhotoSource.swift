@@ -1,14 +1,12 @@
 import FujiDropKit
-import Photos
 import SwiftUI
 import UIKit
 
 /// Where a photo's picture comes from, for tiles, strips and the pagers on both sides: a card
-/// shot (its thumbnail at once, then its 1920 px preview), or a keeper (its library preview,
-/// or its Photos asset with any edit).
+/// shot (its thumbnail at once, then its 1920 px preview), or a keeper (its library preview).
 enum PhotoSource {
     case shot(CullingModel.Shot)
-    case keeper(KeeperPicture)
+    case keeper(LibraryPicture)
 
     /// Changes when the picture does: keys decoded images and reloads.
     var versionKey: String {
@@ -16,7 +14,7 @@ enum PhotoSource {
         // Not the thumbnail: it's the quick image, read afresh each time, and arriving after the
         // sharp preview mustn't throw that away.
         case .shot(let shot): return "\(shot.id)|\(shot.previewURL?.path ?? "")"
-        case .keeper(let picture): return picture.versionKey
+        case .keeper(let picture): return picture.version
         }
     }
 
@@ -27,10 +25,9 @@ enum PhotoSource {
     }
 
     /// Delivers the picture at about `pixels` on its long side, possibly twice (a quick one,
-    /// then a sharp one). `.nearby`: fetched ahead for a pager; Photos fetches ahead itself.
+    /// then a sharp one). `.nearby`: fetched ahead for a pager.
     @MainActor
-    func load(pixels: Int, priority: ImagePipeline.Priority = .visible,
-              contentMode: PHImageContentMode = .aspectFill, deliver: @escaping @MainActor (UIImage) -> Void) async {
+    func load(pixels: Int, priority: ImagePipeline.Priority = .visible, deliver: @escaping @MainActor (UIImage) -> Void) async {
         switch self {
         case .shot(let shot):
             // Previews are 1920 px; under the thumbnail's size, the thumbnail does.
@@ -38,10 +35,7 @@ enum PhotoSource {
                   let image = await PreviewImageLoader.shared.load(url: url, maxPixelSize: min(pixels, 1920),
                                                                    priority: priority) else { return }
             deliver(image)
-        case .keeper(.photos(let asset)):
-            guard priority == .visible else { return }
-            await AssetImageLoader.load(asset, pixels: CGFloat(pixels), contentMode: contentMode, update: deliver)
-        case .keeper(.library(let picture)):
+        case .keeper(let picture):
             if let image = await LibraryImageLoader.load(picture, pixels: pixels, priority: priority) { deliver(image) }
         }
     }
@@ -49,13 +43,11 @@ enum PhotoSource {
 
 extension PhotoSource {
     /// A viewer's page (`PhotoPager`'s load): the quick image first, then the picture fitted to
-    /// the screen; a Photos asset at 4096 px, enough for zooming in.
+    /// the screen.
     @MainActor
     func loadPage(pixels: Int, priority: ImagePipeline.Priority, deliver: @escaping @MainActor (UIImage) -> Void) async {
         if priority == .visible, let quick = quickImage { deliver(quick) }
-        let isAsset = if case .keeper(.photos) = self { true } else { false }
-        await load(pixels: isAsset ? max(pixels, 4096) : pixels, priority: priority, contentMode: .aspectFit,
-                   deliver: deliver)
+        await load(pixels: pixels, priority: priority, deliver: deliver)
     }
 }
 
@@ -106,7 +98,7 @@ struct PreviewImage: View {
 
 /// A keeper's tile (Library feeds and strips).
 struct KeeperImage: View {
-    let picture: KeeperPicture?
+    let picture: LibraryPicture?
 
     var body: some View {
         PhotoTile(source: picture.map(PhotoSource.keeper))

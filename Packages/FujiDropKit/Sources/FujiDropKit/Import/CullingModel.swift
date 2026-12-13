@@ -141,7 +141,7 @@ public final class CullingModel: ObservableObject {
 
     public let camera = CameraSession()
     public let configuration: ImportConfiguration
-    /// Where kept frames go (Photos on the iPhone).
+    /// Where kept frames go (the Keepers library).
     public let destination: KeepDestination
     let store: CullingStore
 

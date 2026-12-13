@@ -426,7 +426,7 @@ struct LibraryFooter: View {
     var body: some View {
         HStack(spacing: 12) {
             Text(storeLine).lineLimit(1)
-            if let keeping = saves.progress { ActivityFooterItem(activity: keeping.activity(saves, toLibrary: true)) }
+            if let keeping = saves.progress { ActivityFooterItem(activity: keeping.activity(saves)) }
             if let progress = exports.progress { ExportFooterItem(queue: exports, progress: progress) }
             PasteFooterItem(paste: paste)
             Spacer()

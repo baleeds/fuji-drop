@@ -1,6 +1,5 @@
 import AuthenticationServices
 import FujiDropKit
-import Photos
 import SwiftUI
 import UIKit
 
@@ -64,13 +63,10 @@ struct LibraryDaysFeed: View {
     let connect: () -> Void
     let showCard: () -> Void
     @ObservedObject private var appLibrary = AppLibrary.shared
-    @Environment(\.openURL) private var openURL
 
     var body: some View {
         ScrollView {
-            if library.access == .limited { limitedNotice }
             LibraryStoreBanner()
-            MigrationBanner(model: model, library: library)
             content
         }
         // Its own view: it follows every camera and import change, the feed doesn't need to.
@@ -86,16 +82,6 @@ struct LibraryDaysFeed: View {
         if library.days.isEmpty, !library.loaded || library.reloading, !appLibrary.firstSyncPending {
             // Opening: usually a moment. Calm, with a spinner only if it takes a while.
             DelayedProgress().padding(.top, 120)
-        } else if library.access == .denied {
-            ContentUnavailableView {
-                Label("Keepers can't see Photos", systemImage: "photo.badge.exclamationmark")
-            } description: {
-                Text("Your kept photos are in Photos. Allow access to see them here.")
-            } actions: {
-                Button("Open Settings") { openURL.settings() }
-                    .buttonStyle(.borderedProminent)
-            }
-            .padding(.top, 80)
         } else if library.days.isEmpty, appLibrary.firstSyncPending {
             // Nothing here yet, but the first sync is still bringing the library down.
             VStack(spacing: 12) {
@@ -122,20 +108,6 @@ struct LibraryDaysFeed: View {
             .padding(.bottom, 16)
         }
     }
-
-    private var limitedNotice: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text("Keepers can only see some of your photos, so some keepers may be missing.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 8)
-            Button("Change") { openURL.settings() }
-                .font(.footnote.weight(.semibold))
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-    }
-
 }
 
 /// Over the Library while a camera is plugged in: "Reading X-T1's card…", then
@@ -305,11 +277,9 @@ struct LibraryDayGrid: View {
             .navigationTitle(selecting ? "Select Keepers" : day.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if day.keepers.contains(where: { library.keepers[$0]?.isInLibrary == true }) {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button(selecting ? "Cancel" : "Select") {
-                            if selecting { mode.stop() } else { mode.start(in: dayID, keys: library.selectableKeepers(in: dayID)) }
-                        }
+                ToolbarItem(placement: .primaryAction) {
+                    Button(selecting ? "Cancel" : "Select") {
+                        if selecting { mode.stop() } else { mode.start(in: dayID, keys: library.keepers(in: dayID)) }
                     }
                 }
                 if selecting {
@@ -329,19 +299,14 @@ struct LibraryDayGrid: View {
     }
 
     @ViewBuilder private func cell(_ id: String, selecting: Bool) -> some View {
-        let selectable = mode.picked.contains(id)
         let tile = KeeperTile(keeper: library.keepers[id], label: library.timeLabel(id),
-                              selected: selecting && mode.picked.selected.contains(id), selecting: selecting && selectable)
+                              selected: selecting && mode.picked.selected.contains(id), selecting: selecting)
             .equatable()
             .id(id)
         Group {
-            if selecting, selectable {
+            if selecting {
                 Button { mode.toggle(id) } label: { tile }
                     .buttonStyle(.plain)
-            } else if selecting {
-                // Can't be picked (still in Photos): dimmed, and it doesn't open the gallery
-                // mid-selection.
-                tile.opacity(0.4).accessibilityHint("Can't be selected: it's in Photos")
             } else {
                 NavigationLink(value: LibraryRoute.photo(LibraryPhotoRef(key: id))) { tile }
                     .buttonStyle(.plain)
@@ -359,12 +324,12 @@ private struct KeeperTile: View, Equatable {
     let keeper: LibraryModel.Keeper?
     let label: String
     let selected: Bool
-    /// Select mode, and this one can be picked.
+    /// Select mode.
     let selecting: Bool
 
     static func == (a: Self, b: Self) -> Bool {
         a.label == b.label && a.selected == b.selected && a.selecting == b.selecting
-            && a.keeper?.picture.versionKey == b.keeper?.picture.versionKey && a.keeper?.isEdited == b.keeper?.isEdited
+            && a.keeper?.picture.version == b.keeper?.picture.version && a.keeper?.isEdited == b.keeper?.isEdited
             && a.keeper?.variants.count == b.keeper?.variants.count && a.keeper?.originalStatus == b.keeper?.originalStatus
     }
 
@@ -520,9 +485,9 @@ struct LibraryViewer: View {
         ToolbarItem(placement: .primaryAction) {
             if let shown, let keeper = library.keepers[shown] {
                 Menu {
-                    if keeper.isInLibrary, let dayID {
+                    if let dayID {
                         Button("Select", systemImage: "checkmark.circle") {
-                            mode.start(in: dayID, keys: library.selectableKeepers(in: dayID), with: shown)
+                            mode.start(in: dayID, keys: library.keepers(in: dayID), with: shown)
                         }
                         Divider()
                     }
@@ -538,10 +503,8 @@ struct LibraryViewer: View {
     /// Delete (`PhoneLibraryActions`), with Info.
     private func actionBar(_ keeper: LibraryModel.Keeper, shown: VariantRef?) -> some View {
         PhotoActionBar {
-            if keeper.isInLibrary {
-                PhotoBarButton(title: "Export", symbol: "square.and.arrow.up", hint: "To Photos, Files or another app") {
-                    actions.perform(.export, [keeper.id], shown: shown)
-                }
+            PhotoBarButton(title: "Export", symbol: "square.and.arrow.up", hint: "To Photos, Files or another app") {
+                actions.perform(.export, [keeper.id], shown: shown)
             }
             PhotoBarButton(title: "Edit", symbol: "slider.horizontal.3", hint: "Edits the photo, with scopes") {
                 actions.perform(.edit, [keeper.id], shown: shown)
@@ -550,7 +513,7 @@ struct LibraryViewer: View {
                 actions.info = (keeper, shown?.id)
             }
             PhotoBarButton(title: "Delete", symbol: "trash",
-                           hint: keeper.isInLibrary ? "Deletes it from the Keepers Library on every device" : "Deletes it from Photos") {
+                           hint: "Deletes it from the Keepers Library on every device") {
                 actions.perform(.deleteKeepers, [keeper.id])
             }
         }
@@ -586,7 +549,7 @@ struct LibraryViewer: View {
     /// A neighbour for the pager: its key and the picture it would show (its chosen variant).
     private func page(_ key: String) -> LibraryPage? {
         guard let keeper = library.keepers[key] else { return nil }
-        return LibraryPage(key: key, picture: shownVariant(of: keeper).map { .library($0.picture) } ?? keeper.picture)
+        return LibraryPage(key: key, picture: shownVariant(of: keeper)?.picture ?? keeper.picture)
     }
 
     private func title(_ frames: [String], shown: String?) -> String {
@@ -692,7 +655,7 @@ private struct DayStrip: View {
             }
             .keeperMarks(keeper, variants: variants)
             .overlay(alignment: .topLeading) {
-                if let selected, keeper?.isInLibrary == true {
+                if let selected, keeper != nil {
                     SelectCheck(selected: selected.contains(id), size: 20).padding(3)
                 }
             }
@@ -709,7 +672,7 @@ private struct DayStrip: View {
         HStack(alignment: .top, spacing: 6) {
             ForEach(variants) { v in
                 VStack(spacing: 3) {
-                    KeeperImage(picture: .library(v.picture))
+                    KeeperImage(picture: v.picture)
                         .frame(width: 64, height: 64)
                         .clipShape(RoundedRectangle(cornerRadius: 6))
                         .overlay {
@@ -786,7 +749,7 @@ struct ExportDot: View {
 /// A keeper's page: its key and the picture it shows (its chosen variant).
 struct LibraryPage {
     let key: String
-    let picture: KeeperPicture
+    let picture: LibraryPicture
 }
 
 /// The day's keepers in a `PhotoPager`, each with its status marks (original, Edited,
@@ -796,12 +759,12 @@ private struct LibraryPager: View {
     let day: [String]
     let shown: String
     @Binding var current: String
-    let picture: (String) -> KeeperPicture?
+    let picture: (String) -> LibraryPicture?
     let findOriginal: (String) -> Void
 
     var body: some View {
         PhotoPager(pages: day, current: $current,
-                   version: { AnyHashable(picture($0)?.versionKey ?? "") },
+                   version: { AnyHashable(picture($0)?.version ?? "") },
                    load: { key, pixels, priority, deliver in
                        await picture(key).map(PhotoSource.keeper)?.loadPage(pixels: pixels, priority: priority, deliver: deliver)
                    },
@@ -817,12 +780,11 @@ private struct LibraryPager: View {
 /// one variant) Changed since export.
 private struct KeeperMarks: View {
     let keeper: LibraryModel.Keeper
-    let picture: KeeperPicture?
+    let picture: LibraryPicture?
     let findOriginal: () -> Void
 
     private var variant: LibraryModel.VariantInfo? {
-        guard case .library(let p)? = picture else { return nil }
-        return keeper.variants.first { $0.id == p.variant }
+        picture.flatMap { p in keeper.variants.first { $0.id == p.variant } }
     }
     private var isEdited: Bool { variant?.isEdited ?? keeper.isEdited }
     /// Edited since its last export (one variant; with several, the strip has their dots). A
@@ -866,48 +828,6 @@ private struct KeeperMarks: View {
 }
 
 // MARK: - Images
-
-/// "Move your keepers into the library": shown while the Keepers library is on and keepers
-/// saved to Photos haven't been moved yet; runs the migration with progress and Pause.
-private struct MigrationBanner: View {
-    let model: CullingModel
-    @ObservedObject var library: LibraryModel
-    @ObservedObject private var migration = LibraryMigration.shared
-    @ObservedObject private var appLibrary = AppLibrary.shared
-
-    var body: some View {
-        let left = appLibrary.isEnabled && appLibrary.library != nil ? migration.pending(model).count : 0
-        if migration.running || left > 0 || migration.summary != nil {
-            VStack(alignment: .leading, spacing: 8) {
-                if migration.running {
-                    Text("Moving keepers from Photos · \(migration.done) of \(migration.total)")
-                        .font(.subheadline.weight(.semibold))
-                    ProgressView(value: Double(migration.done), total: Double(max(migration.total, 1)))
-                    HStack {
-                        Text(migration.current.map { "Now: \($0)" } ?? "").font(.caption).foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Pause") { migration.stop() }.font(.caption.weight(.semibold))
-                    }
-                } else if left > 0 {
-                    Text(left == 1 ? "1 keeper is still in Photos" : "\(left) keepers are still in Photos")
-                        .font(.subheadline.weight(.semibold))
-                    Text("Move them into the Keepers Library, edits included. Photos isn't changed.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    if let summary = migration.summary { Text(summary).font(.caption).foregroundStyle(.secondary) }
-                    Button(migration.summary == nil ? "Move into Library" : "Resume") { migration.start(model) }
-                        .buttonStyle(.borderedProminent)
-                } else if let summary = migration.summary {
-                    Text("Moved into the Keepers Library").font(.subheadline.weight(.semibold))
-                    Text(summary).font(.caption).foregroundStyle(.secondary)
-                }
-                if !migration.failures.isEmpty, !migration.running {
-                    Text(migration.failures.prefix(3).joined(separator: "\n")).font(.caption2).foregroundStyle(.secondary)
-                }
-            }
-            .bannerCard()
-        }
-    }
-}
 
 /// The library's one banner when its store can't be used (docs/KEEPERS-LIBRARY-PLAN.md,
 /// "Library and viewer"): signed out of Google (Sign in again), full (Manage storage), or

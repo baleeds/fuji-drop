@@ -1962,9 +1962,6 @@ final class MacEditorModel: ObservableObject {
     /// saved for every variant; `groups` only (a part's, People's: the person, skin and faces), or
     /// all. Every mask on those groups moves, in every variant (`MaskRegion.maskGroup`). Undo goes
     /// back to the masks before.
-    /// Every photo here is a library photo's.
-    var offersRegenerate: Bool { true }
-
     var canRegenerateMasks: Bool {
         guard photo != nil, !readOnly, source != nil, !regeneratingMasks else { return false }
         if case .finding = masks { return false }

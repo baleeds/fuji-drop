@@ -1,19 +1,18 @@
 import Combine
 import CoreImage
 import FujiDropKit
-import Photos
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 import ImageIO
 
-/// One photo open in the editor: the RAW copied out of Photos, the settings being edited, and
+/// One variant open in the editor: the keeper's original from the library, the settings being edited, and
 /// a live preview with scopes.
 ///
 /// Preview: the RAW is decoded once at screen size (~50 ms on an iPhone 16) and cached; every
 /// other change re-runs the rest of the pipeline on that cache (2–4 ms). While exposure or white
 /// balance are being dragged, the cache is adjusted approximately; letting go decodes again with
-/// the exact values. The saved photo is rendered by the same code at full size.
+/// the exact values. Exports render with the same code at full size.
 ///
 /// Noise: a RAF starts with noise reduction tuned for its ISO (`NoiseTuning`). Averaging frames
 /// happens before saving, in Merge (`FrameMerger`); a merged DNG has no noise sliders.
@@ -22,7 +21,6 @@ final class EditorModel: ObservableObject {
     enum Phase: Equatable {
         case loading
         case ready
-        case saving
         case failed(String)
     }
 
@@ -69,7 +67,8 @@ final class EditorModel: ObservableObject {
     /// another device's), and renders again.
     private func loadDrawn() {
         let missing = settings.drawnFilesMissing.filter { !drawnFilesAsked.contains($0) }
-        guard !missing.isEmpty, case .library(let key, _) = target, let library = AppLibrary.shared.library else { return }
+        let key = target.key
+        guard !missing.isEmpty, let library = AppLibrary.shared.library else { return }
         drawnFilesAsked.formUnion(missing)
         let settings = self.settings
         Task {
@@ -400,8 +399,8 @@ final class EditorModel: ObservableObject {
     /// Remove: what's marked filled (`RemovalFills`), then a removal in the edit; marking starts
     /// again.
     func removeMarked() {
-        guard let draft = removing, !draft.isEmpty, !selecting, !measuringRemovalMasks, let source,
-              case .library(let key, _) = target else { return }
+        let key = target.key
+        guard let draft = removing, !draft.isEmpty, !selecting, !measuringRemovalMasks, let source else { return }
         fills.fillNew(draft, source: source, settings: settings, done: { [weak self] filled in
             guard let self, let area = filled.area else { return }
             if let png = area.png { saveDrawn(area.file, png: png, of: key) }
@@ -443,7 +442,8 @@ final class EditorModel: ObservableObject {
     }
 
     private func refill(_ removal: Removal, _ why: RemovalFills.Why) {
-        guard !measuringRemovalMasks, let source, case .library(let key, _) = target else { return }
+        let key = target.key
+        guard !measuringRemovalMasks, let source else { return }
         let noise = settings.noise
         fills.fillAgain(removal, why, source: source, settings: settings, done: { [weak self] filled in
             guard let self, why != .noise || settings.noise == noise else { return }
@@ -487,7 +487,8 @@ final class EditorModel: ObservableObject {
     /// A finger down on the picture while a brush is drawn: a stroke starts at `point`
     /// (normalized in the picture as shown, top-left origin).
     func beginStroke(at point: CGPoint) {
-        guard !readOnly, let t = brushTarget, let source, case .library(let key, _) = target else { return }
+        let key = target.key
+        guard !readOnly, let t = brushTarget, let source else { return }
         guard strokes.begin(t.brush, key: key, layer: t.layer, selection: t.selection, decodedSize: source.size,
                             size: brushSize, feather: brushFeather, erase: brushErases) else {
             if !strokes.isPainting { say("This brush's strokes aren't on this iPhone yet.", .error) }
@@ -660,7 +661,8 @@ final class EditorModel: ObservableObject {
     /// decode) and puts what it selected in the edit, its file kept with the photo; dropped if the
     /// drawing was given up meanwhile (Done waits for it).
     private func select(_ next: MaskSelected, layer: UUID, selection: UUID, session: UUID) {
-        guard #available(iOS 27, *), !readOnly, !selecting, let reading, case .library(let key, _) = target else { return }
+        let key = target.key
+        guard #available(iOS 27, *), !readOnly, !selecting, let reading else { return }
         // Not until the model's here (a tap after it failed tries again).
         guard selectModel == .ready else { return prepareSelectModel() }
         selecting = true
@@ -712,7 +714,8 @@ final class EditorModel: ObservableObject {
             if !matteWaiting.contains(where: { $0 == (layer, selection) }) { matteWaiting.append((layer, selection)) }
             return
         }
-        guard let source, case .library(let key, _) = target, let object = settings[selected: layer, selection: selection],
+        let key = target.key
+        guard let source, let object = settings[selected: layer, selection: selection],
               object.needsMatting, let file = object.file else { return }
         matting = true
         say("Refining the edge…", .progress, about: .matting)
@@ -886,13 +889,9 @@ final class EditorModel: ObservableObject {
     func dismissMessage() {
         if message?.kind != .progress { clearMessage() }
     }
-    /// What saving is doing now, and since when, for the saving overlay.
-    @Published private(set) var saveStage: (text: String, since: Date)?
-
     let target: EditTarget
     let name: String
     private(set) var source: EditRenderer.Source?
-    private var session: PhotoEditor.Session?
     /// Settings when opened, for Cancel's "discard changes?" and Reset.
     private(set) var opened = EditSettings()
     /// A new edit of this photo (`EditSettings.cleared` at its base exposure, tuned noise
@@ -906,7 +905,6 @@ final class EditorModel: ObservableObject {
         didSet { if autoBaseline != oldValue { scheduleAutosave() } }
     }
     private var openedAuto: EditSettings?
-    private let folder: URL
 
     /// A slider is being dragged: approximate decode changes instead of decoding.
     /// The slider being dragged, if any (`EditSlider`'s id): everything but the picture, the
@@ -929,7 +927,7 @@ final class EditorModel: ObservableObject {
     /// thumbnails and the photo's reading. Set once the source is open.
     private var engine: PhotoEngine?
     /// What's measured of the photo (decode, analysis, faces, people, subject, scene, masks,
-    /// Auto's scene), shared by the preview, the thumbnails, Masks, Auto and saving.
+    /// Auto's scene), shared by the preview, the thumbnails, Masks and Auto.
     private var reading: PhotoReading? { engine?.reading }
     /// Whether the background measuring (`primeReading`) has started.
     private var primed = false
@@ -943,56 +941,37 @@ final class EditorModel: ObservableObject {
         self.target = target
         self.name = name
         self.log = log
-        folder = FileManager.default.temporaryDirectory
-            .appendingPathComponent("Editor", isDirectory: true)
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
         AppLibrary.shared.editorOpened()
     }
 
     deinit {
-        try? FileManager.default.removeItem(at: folder)
         engine?.reading.cancel()
     }
 
     var hasChanges: Bool { settings != opened }
 
-    /// Whether the photo had an edit (from Keepers or elsewhere) when it was opened.
-    private(set) var wasEdited = false
-
     func load() async {
         do {
             let raw: URL, saved: EditSettings?
             var notes: [String] = []
-            var hadEdit = false
-            switch target {
-            case .photos(let assetID):
-                let session = try await PhotoEditor.open(assetID: assetID, into: folder)
-                self.session = session
-                raw = session.raw
-                saved = session.settings
-                if session.hasOtherEdit { notes.append("Edited in Photos: saving replaces that edit.") }
-                if session.hasNewerEdit { notes.append("Edited in a newer Keepers: saving here replaces that edit.") }
-                hadEdit = session.settings != nil || session.hasOtherEdit || session.hasNewerEdit
-            case .library(let key, let wanted):
-                guard let library = AppLibrary.shared.library else { throw EditorError.notInLibrary }
-                let found = if let wanted { await library.variant(wanted, of: key) } else { await library.mainVariant(of: key) }
-                guard let variant = found, !variant.deleted else { throw EditorError.notInLibrary }
-                libraryVariant = variant.id
-                variantName = variant.name
-                watchOtherDevices(key: key)
-                // Fetched from Google Drive if it isn't on this iPhone (cache cleared, or kept elsewhere).
-                raw = try await AppLibrary.shared.originalFile(for: key, holding: true) { fraction in
-                    Task { @MainActor [weak self] in self?.downloadProgress = fraction }
-                }
-                downloadProgress = nil
-                saved = variant.isUnedited ? nil : variant.settings
-                autoBaseline = variant.auto
-                openedAuto = variant.auto
-                hadEdit = !variant.isUnedited
-                if variant.isReadOnly {
-                    readOnly = true
-                    notes.append("Edited in a newer Keepers: you can look, but changes here aren't saved.")
-                }
+            let key = target.key, wanted = target.variant
+            guard let library = AppLibrary.shared.library else { throw EditorError.notInLibrary }
+            let found = if let wanted { await library.variant(wanted, of: key) } else { await library.mainVariant(of: key) }
+            guard let variant = found, !variant.deleted else { throw EditorError.notInLibrary }
+            libraryVariant = variant.id
+            variantName = variant.name
+            watchOtherDevices(key: key)
+            // Fetched from Google Drive if it isn't on this iPhone (cache cleared, or kept elsewhere).
+            raw = try await AppLibrary.shared.originalFile(for: key, holding: true) { fraction in
+                Task { @MainActor [weak self] in self?.downloadProgress = fraction }
+            }
+            downloadProgress = nil
+            saved = variant.isUnedited ? nil : variant.settings
+            autoBaseline = variant.auto
+            openedAuto = variant.auto
+            if variant.isReadOnly {
+                readOnly = true
+                notes.append("Edited in a newer Keepers: you can look, but changes here aren't saved.")
             }
             let source = try await Background.editorRAW { () -> Result<EditRenderer.Source, Error> in
                 Result {
@@ -1006,7 +985,7 @@ final class EditorModel: ObservableObject {
             for change in changes {
                 switch change {
                 case .beforeFilmStocks:
-                    notes.append("Made before film stocks: it opens on Neutral, and Highlights, Shadows, Whites, Blacks and looks start again. Your saved photo stays as it is until you save.")
+                    notes.append("Made before film stocks: it opens on Neutral, and Highlights, Shadows, Whites, Blacks and looks start again. Your saved edit stays as it is until you change something.")
                 case .madeOnStack:
                     notes.append("This edit was made on a burst stack, which Keepers no longer keeps: white balance and noise start again from the single photo.")
                 }
@@ -1014,14 +993,13 @@ final class EditorModel: ObservableObject {
             opened = start
             let engine = PhotoEngine(source: source, baseExposure: start.baseExposure)
             // The keeper's saved masks (docs/MASKS-PLAN.md M2): never measured again here.
-            if case .library(let key, _) = target, let library = AppLibrary.shared.library,
+            if let library = AppLibrary.shared.library,
                await library.useSavedMasks(of: key, in: engine.reading, versions: start.maskVersions, saving: !readOnly) {
                 maskLog("Edit \(name): masks saved with the photo, used on open")
             }
             self.engine = engine
             fresh = start.cleared
             fresh.noise = source.tunedNoise
-            wasEdited = hadEdit
             if !notes.isEmpty { say(notes.joined(separator: " ")) }
             phase = .ready
             loadingSettings = true
@@ -1106,7 +1084,8 @@ final class EditorModel: ObservableObject {
     /// that made (header and saved masks only). Nothing is saved. Originals not on this iPhone
     /// are downloaded first; the download isn't timed.
     func timePasteReading() {
-        guard case .library(let openKey, _) = target, let library = AppLibrary.shared.library else { return }
+        let openKey = target.key
+        guard let library = AppLibrary.shared.library else { return }
         runTiming("paste reading timings") {
             let items = await library.items
             let names = Dictionary(items.map { ($0.key, $0.name) }, uniquingKeysWith: { a, _ in a })
@@ -1512,7 +1491,8 @@ final class EditorModel: ObservableObject {
             // them), and used as saved.
             let library = AppLibrary.shared.library
             let measured: Result<EditMasks, Error>
-            if case .library(let key, _) = target, let library {
+            let key = target.key
+            if let library {
                 let saving = !readOnly
                 do {
                     measured = .success(try await library.editorMasks(of: key, reading: reading, saving: saving,
@@ -1582,7 +1562,8 @@ final class EditorModel: ObservableObject {
     /// (never alongside LaMa), the keeper's until then. While the masks are still loading, they
     /// check when they're in (`masksFound`).
     private func reloadMasks() {
-        guard masks.masks != nil, case .library(let key, _) = target, let library = AppLibrary.shared.library,
+        let key = target.key
+        guard masks.masks != nil, let library = AppLibrary.shared.library,
               let source else { return }
         let s = settings, versions = s.maskVersions, removed = s.removalMasksKey
         loadedMaskVersions = versions
@@ -1622,15 +1603,9 @@ final class EditorModel: ObservableObject {
     /// Regenerate Masks (docs/MASKS-PLAN.md M3, R6): the keeper's auto masks measured again and
     /// saved for every variant; `groups` only (a part's, People's: the person, skin and faces), or
     /// all. Every mask on those groups moves, in every variant (`MaskRegion.maskGroup`).
-    /// Undo Changes and Undo Auto go back to the masks before. Library photos only, not while
-    /// masks are being found.
-    var offersRegenerate: Bool {
-        if case .library = target { return true }
-        return false
-    }
-
+    /// Undo Changes and Undo Auto go back to the masks before. Not while masks are being found.
     var canRegenerateMasks: Bool {
-        guard offersRegenerate, !readOnly, source != nil else { return false }
+        guard !readOnly, source != nil else { return false }
         if case .finding = masks { return false }
         return !regeneratingMasks
     }
@@ -1638,7 +1613,8 @@ final class EditorModel: ObservableObject {
     @Published private(set) var regeneratingMasks = false
 
     func regenerateMasks(_ groups: Set<String>? = nil) {
-        guard canRegenerateMasks, case .library(let key, let variant) = target, let library = AppLibrary.shared.library,
+        let key = target.key, variant = target.variant
+        guard canRegenerateMasks, let library = AppLibrary.shared.library,
               let source else { return }
         regeneratingMasks = true
         let previous = masks, previousTask = masksTask
@@ -1798,7 +1774,7 @@ final class EditorModel: ObservableObject {
     // MARK: Rendering
 
     private func requestRender() {
-        guard phase == .ready || phase == .saving, engine != nil else { return }
+        guard phase == .ready, engine != nil else { return }
         renderLoop.setNeedsRender()
     }
 
@@ -1858,7 +1834,6 @@ final class EditorModel: ObservableObject {
 
     /// A library keeper's recipe saves itself a moment after each change, and on close: there's
     /// no Save button (docs/KEEPERS-LIBRARY-PLAN.md, "Editing, drafts and variants").
-    var autosaves: Bool { if case .library = target { return true } else { return false } }
     /// A recipe from a newer Keepers: shown, never written.
     private(set) var readOnly = false
     private var loadingSettings = false
@@ -1944,7 +1919,8 @@ final class EditorModel: ObservableObject {
 
     /// Deleted elsewhere: keep this recipe as a new variant of the keeper.
     func keepAsNewVariant() {
-        guard conflict == .deleted, case .library(let key, _) = target else { return }
+        let key = target.key
+        guard conflict == .deleted else { return }
         conflict = nil
         Task {
             guard let library = AppLibrary.shared.library else { return }
@@ -1963,10 +1939,9 @@ final class EditorModel: ObservableObject {
 
     // MARK: Copy and paste (docs/PRESETS-PLAN.md, B7)
 
-    /// The library variant open, for copy and paste (`PasteEditor`); nil for a Photos photo.
+    /// The variant open, for copy and paste (`PasteEditor`); nil until it's open.
     var photo: VariantRef? {
-        guard case .library(let key, _) = target, let id = libraryVariant else { return nil }
-        return VariantRef(key: key, id: id)
+        libraryVariant.map { VariantRef(key: target.key, id: $0) }
     }
 
     /// The photo open, when the Library's copy, paste and presets can work on it: a library
@@ -2010,7 +1985,8 @@ final class EditorModel: ObservableObject {
 
     /// Duplicate as variant: saves this one, then carries on editing a copy of it.
     func duplicateAsVariant() {
-        guard autosaves, !readOnly, conflict == nil, case .library(let key, _) = target, let id = libraryVariant else { return }
+        let key = target.key
+        guard !readOnly, conflict == nil, let id = libraryVariant else { return }
         autosaveTask?.cancel()
         Task {
             guard let library = AppLibrary.shared.library else { return }
@@ -2061,7 +2037,7 @@ final class EditorModel: ObservableObject {
     private var showsEditAsSaved: Bool { tool != .crop && !showingOriginal && overlay == nil }
 
     private func scheduleAutosave() {
-        guard autosaves, !readOnly, !loadingSettings, phase == .ready, conflict == nil else { return }
+        guard !readOnly, !loadingSettings, phase == .ready, conflict == nil else { return }
         unsaved = true
         autosaveTask?.cancel()
         autosaveTask = Task { [weak self] in
@@ -2079,7 +2055,8 @@ final class EditorModel: ObservableObject {
         // A stroke under way (leaving mid-stroke) ends first: its pixels become a file.
         endStroke()
         guard unsaved else { return true }
-        guard conflict == nil, case .library(let key, _) = target, let id = libraryVariant,
+        let key = target.key
+        guard conflict == nil, let id = libraryVariant,
               let library = AppLibrary.shared.library else { return false }
         unsaved = false
         // Its brushes' files first.
@@ -2119,7 +2096,8 @@ final class EditorModel: ObservableObject {
             AppLibrary.shared.catchUpPreviews()
         }
         autosaveTask?.cancel()
-        guard autosaves, !readOnly, case .library(let key, _) = target, let id = libraryVariant,
+        let key = target.key
+        guard !readOnly, let id = libraryVariant,
               let library = AppLibrary.shared.library else { return }
         remoteWatch = nil
         // Closed with the bar still up: nothing is written (the other device's edit stands).
@@ -2147,71 +2125,13 @@ final class EditorModel: ObservableObject {
         // Without this model: it's freed while the network takes its time.
         Task { await library.flushOutbox() }
     }
-
-    /// Renders the full-size photo and saves it as a Photos edit. Returns true when saved.
-    func save() async -> Bool {
-        guard let session, let source else { return false }
-        phase = .saving
-        let s = settings, analysis = self.analysis, masks = self.masks.masks
-        let started = Date()
-        var stageStart = started
-        func stage(_ text: String) {
-            let now = Date()
-            if let previous = saveStage { log(String(format: "Edit %@: %@ took %.1f s", name, previous.text, now.timeIntervalSince(stageStart))) }
-            stageStart = now
-            saveStage = (text, now)
-        }
-        defer { saveStage = nil }
-        do {
-            stage("Preparing")
-            let edit = try PhotoEditor.prepare(session, settings: s)
-            stage(edit.heic ? "Rendering full-size HEIC" : "Rendering full-size JPEG (Photos won't take HEIC)")
-            let meter = MemoryMeter.start()
-            let rendered = await Background.editorRAW { () -> Result<Int, Error> in
-                Result {
-                    if edit.heic {
-                        try EditRenderer.writeHEIC(source, settings: s, analysis: analysis, masks: masks, to: edit.url)
-                    } else {
-                        try EditRenderer.writeJPEG(source, settings: s, analysis: analysis, masks: masks, to: edit.url)
-                    }
-                    return (try? edit.url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-                }
-            }
-            RenderLog.exportMemory("save \(name) full size \(edit.heic ? "HEIC" : "JPEG")", settings: s, meter.stop())
-            let bytes = try rendered.get()
-            log(String(format: "Edit %@: rendered %.1f MB", name, Double(bytes) / 1e6))
-            stage("Saving to Photos")
-            try await PhotoEditor.commit(session, edit)
-            stage("Done")
-            Haptics.success()
-            log(String(format: "Edit %@: saved in %.1f s", name, Date().timeIntervalSince(started)))
-            return true
-        } catch {
-            log("Edit \(name): save failed at \(saveStage?.text ?? "?"): \(error.localizedDescription)")
-            phase = .ready
-            say("Couldn't save: \(error.localizedDescription)", .error)
-            return false
-        }
-    }
-
-    /// Undoes all edits in Photos (back to the saved RAW+JPEG).
-    func revertInPhotos() async -> Bool {
-        guard let session else { return false }
-        do {
-            try await PhotoEditor.revert(session)
-            return true
-        } catch {
-            say("Couldn't revert: \(error.localizedDescription)", .error)
-            return false
-        }
-    }
 }
 
-/// What the editor opens: a photo in Photos, or one variant of a Keepers library keeper.
-enum EditTarget: Hashable {
-    case photos(assetID: String)
-    /// `variant` nil: the keeper's main variant.
-    case library(key: String, variant: UUID?)
+/// What the editor opens: one variant of a Keepers library keeper.
+struct EditTarget: Hashable {
+    let key: String
+    /// Nil: the keeper's main variant.
+    let variant: UUID?
 }
 
 enum EditorError: LocalizedError {

@@ -56,8 +56,6 @@ public final class LibrarySession: ObservableObject {
     public nonisolated static let cellularKey = "library.cellular"
     /// "Use Cellular Data", read from any thread (the Drive store asks per chunk).
     public nonisolated static var usesCellular: Bool { UserDefaults.standard.bool(forKey: cellularKey) }
-    /// Read from any thread (the keep destination checks it per keep).
-    public nonisolated static var isEnabled: Bool { UserDefaults.standard.bool(forKey: enabledKey) }
 
     private let host: LibrarySessionHost
 
@@ -192,7 +190,7 @@ public final class LibrarySession: ObservableObject {
         let builtIn = (Bundle.main.object(forInfoDictionaryKey: "GoogleClientID") as? String) ?? ""
         driveClientID = pasted.isEmpty ? builtIn : pasted
         makeAuth()
-        if Self.isEnabled { open() }
+        if isEnabled { open() }
         watchNetwork()
     }
 

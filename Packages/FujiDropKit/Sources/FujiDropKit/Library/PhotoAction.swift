@@ -43,10 +43,6 @@ public enum PhotoAction: String, CaseIterable, Sendable {
         public var presets = 0
         /// A photo's edit is being read for a new preset.
         public var readingPreset = false
-        /// Every one is in the Keepers library. On the iPhone a keeper kept before the library
-        /// is still read from Photos: it can be edited and deleted there, nothing else.
-        public var inLibrary = true
-
         public struct One: Equatable, Sendable {
             public var variantName: String
             public var variants: Int
@@ -67,7 +63,6 @@ public enum PhotoAction: String, CaseIterable, Sendable {
     /// Whether it can be done now.
     public func isEnabled(_ s: State) -> Bool {
         let some = s.count > 0
-        if !s.inLibrary, ![.edit, .deleteKeepers].contains(self) { return false }
         switch self {
         case .edit: return some || s.editing
         case .export: return some && !s.exporting

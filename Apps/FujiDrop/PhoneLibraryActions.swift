@@ -16,8 +16,6 @@ final class PhoneLibraryActions: ObservableObject {
     @Published var info: (keeper: LibraryModel.Keeper, variant: UUID?)?
     @Published var renaming: NamedVariant?
     @Published var confirmDelete: LibraryDelete?
-    /// Remove from Keepers (a keeper still read from Photos).
-    @Published var confirmRemove: String?
     /// Find original: the keeper whose original is being picked in Files.
     @Published var findingOriginal: String?
     /// Edit with no original here: why, and Find original….
@@ -46,7 +44,7 @@ final class PhoneLibraryActions: ObservableObject {
     }
 
     /// Each keeper's variant an action works on: `shown`'s for its keeper, every other keeper's
-    /// main one. Keepers still in Photos have none.
+    /// main one.
     func refs(_ keys: [String], shown: VariantRef? = nil) -> [VariantRef] {
         keys.compactMap { key in
             if let shown, shown.key == key { return shown }
@@ -71,7 +69,6 @@ final class PhoneLibraryActions: ObservableObject {
             }
         })
         s.editing = editing
-        s.inLibrary = keys.allSatisfy { library.keepers[$0]?.isInLibrary == true }
         s.take(paste, presets)
         return s
     }
@@ -104,28 +101,20 @@ final class PhoneLibraryActions: ObservableObject {
         paste.apply(preset, onto: refs(keys, shown: shown))
     }
 
-    /// Edit: a keeper still in Photos opens its asset; a library keeper its variant (`variant`,
-    /// else its main one), once its original can be had.
+    /// Edit: the keeper's variant (`variant`, else its main one), once its original can be had.
     func edit(_ key: String, variant: UUID? = nil) {
         guard let keeper = library.keepers[key] else { return }
-        if let asset = keeper.asset {
-            editing = EditorLaunch(target: .photos(assetID: asset.localIdentifier), name: keeper.name)
-        } else if keeper.originalStatus?.isAvailable == false {
+        if keeper.originalStatus?.isAvailable == false {
             cantEdit = key
         } else {
-            editing = EditorLaunch(target: .library(key: key, variant: variant), name: keeper.name)
+            editing = EditorLaunch(target: EditTarget(key: key, variant: variant), name: keeper.name)
         }
     }
 
-    /// Delete: library keepers are confirmed here; a keeper still in Photos goes at once (Photos
-    /// asks).
+    /// Delete: confirmed first.
     func delete(_ keys: [String]) {
         guard !keys.isEmpty else { return }
-        if keys.allSatisfy({ library.keepers[$0]?.isInLibrary == false }) {
-            confirmed(.keepers(keys))
-        } else {
-            confirmDelete = .keepers(keys)
-        }
+        confirmDelete = .keepers(keys)
     }
 
     func confirmed(_ request: LibraryDelete) {
@@ -161,8 +150,7 @@ final class PhoneLibraryActions: ObservableObject {
 // MARK: - The menu
 
 /// The one menu of actions, the iPhone's: ⋯, a long press on a tile, a frame or a variant, and the
-/// selection bar's ⋯, in the day grid and the gallery alike. Then (`extras`) Info and, for a
-/// keeper still in Photos, Remove from Keepers.
+/// selection bar's ⋯, in the day grid and the gallery alike. Then (`extras`) Info.
 struct PhoneActionsMenu: View {
     @ObservedObject var actions: PhoneLibraryActions
     @ObservedObject private var paste: PasteModel
@@ -202,9 +190,6 @@ struct PhoneActionsMenu: View {
         if extras, keys.count == 1, let keeper = actions.library.keepers[keys[0]] {
             Divider()
             Button("Info", systemImage: "info.circle") { actions.info = (keeper, shown?.key == keeper.id ? shown?.id : nil) }
-            if !keeper.isInLibrary {
-                Button("Remove from Keepers", systemImage: "minus.circle") { actions.confirmRemove = keeper.id }
-            }
         }
     }
 }
@@ -306,12 +291,6 @@ private struct PhoneActionsHost: ViewModifier {
                 case .keepers: Text("The original and all its variants leave the Keepers Library on every device. Photos you exported stay where they are.")
                 case .variant: Text("This variant is deleted on every device. Photos you exported stay where they are.")
                 }
-            }
-            .confirmationDialog("Remove from Keepers?", isPresented: flag(actions.confirmRemove != nil) { actions.confirmRemove = nil },
-                                titleVisibility: .hidden, presenting: actions.confirmRemove) { id in
-                Button("Remove from Keepers", role: .destructive) { actions.library.remove(id) }
-            } message: { _ in
-                Text("It stays in Photos. Next time its card is plugged in, it shows as not saved.")
             }
             .presetDeleteConfirmation(presets, shown: active)
             .modifier(FindOriginal(library: actions.library, findingOriginal: active ? $actions.findingOriginal : .constant(nil),

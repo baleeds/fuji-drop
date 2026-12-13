@@ -9,7 +9,7 @@ import Foundation
 public struct PickBook: Equatable, Sendable {
     /// Selected frames (any number per moment).
     public private(set) var picks: Set<String>
-    /// Kept frames: `Shot.key` → the destination's id (a Photos asset id). Kept so nothing
+    /// Kept frames: `Shot.key` → the destination's id (the library's key). Kept so nothing
     /// saves twice, and so deselecting can remove it.
     public private(set) var saved: [String: String]
     /// The format each save used (`SaveFormat`), so changing the setting later neither re-saves

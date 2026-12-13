@@ -8,8 +8,6 @@ protocol MaskPartEditing: AnyObject {
     func invertSelection(_ selection: MaskSelection, in item: MaskItem)
     func removeSelection(_ selection: MaskSelection, from item: MaskItem)
     func regenerateMasks(_ groups: Set<String>?)
-    /// Whether this photo's masks can be regenerated at all (a library photo's).
-    var offersRegenerate: Bool { get }
     var canRegenerateMasks: Bool { get }
 }
 
@@ -32,7 +30,7 @@ struct MaskPartActions<Model: MaskPartEditing>: View {
         Button(selection.inverted ? "Don't Invert" : "Invert", systemImage: "circle.lefthalf.filled") {
             model.invertSelection(selection, in: item)
         }
-        if let ref = selection.autoMask, model.offersRegenerate {
+        if let ref = selection.autoMask {
             Button { model.regenerateMasks([ref.group]) } label: {
                 Label("Regenerate \(selection.region.title)", systemImage: "arrow.triangle.2.circlepath")
                 #if os(iOS)

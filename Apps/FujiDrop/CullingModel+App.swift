@@ -7,10 +7,10 @@ import UIKit
 // images for the views.
 
 extension CullingModel {
-    /// The iPhone's model: keepers saved to Photos (or the Keepers library, while it's on), picks in UserDefaults (the same keys as
+    /// The iPhone's model: keeps into the Keepers library, picks in UserDefaults (the same keys as
     /// always), and the phone's limits.
     static func iPhone() -> CullingModel {
-        CullingModel(destination: AppKeepDestination(),
+        CullingModel(destination: LibraryKeepDestination(),
                      store: UserDefaultsCullingStore(),
                      configuration: ImportConfiguration(daySamples: DayCollageLayout.samples))
     }
@@ -23,23 +23,4 @@ extension CullingModel {
 extension CullingModel.Shot {
     /// The thumbnail for UIKit and SwiftUI views (the same pixels, no decode).
     var thumbnailImage: UIImage? { thumbnail.map { UIImage(cgImage: $0) } }
-}
-
-/// Keeps go to Photos as one RAW+JPEG asset (`PhotoSaver.savePair`), with the RAW as the
-/// editing base. The library work replaces this with its folder.
-struct PhotosKeepDestination: KeepDestination {
-    var name: String { "Photos" }
-
-    func keep(_ frame: KeptFrame) async throws -> String {
-        try await PhotoSaver.savePair(jpeg: frame.jpeg, raw: frame.raw, creationDate: frame.date)
-    }
-
-    func remove(id: String, key: String) async -> Bool {
-        await PhotoSaver.delete(assetID: id)
-    }
-
-    func isAccessDenied(_ error: Error) -> Bool {
-        if case PhotoSaver.SaveError.notAuthorized = error { return true }
-        return false
-    }
 }

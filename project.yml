@@ -35,8 +35,8 @@ targetTemplates:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
         INFOPLIST_KEY_UIRequiresFullScreen: YES
-        INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "Keepers saves the photos you keep to Photos as RAW+JPEG, and reads them back to check they paired."
-        INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: "Keepers saves the photos you keep to Photos."
+        INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "Keepers exports the photos you choose to Photos, and replaces ones it exported before when you ask."
+        INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: "Keepers exports the photos you choose to Photos."
 
 targets:
   FujiDrop:

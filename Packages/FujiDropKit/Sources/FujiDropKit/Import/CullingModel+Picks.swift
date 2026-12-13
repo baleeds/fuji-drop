@@ -9,7 +9,8 @@ extension CullingModel {
 
     /// Selected frames by `Shot.key`.
     public var picks: Set<String> { book.picks }
-    /// Kept frames: `Shot.key` → the destination's id (a Photos asset id).
+    /// Kept frames: `Shot.key` → the destination's id (the library's key; old entries may hold
+    /// the Photos asset id of a keep from before the library).
     public var saved: [String: String] { book.saved }
     /// The `SaveFormat` each keep used, by `Shot.key`.
     public var savedFormats: [String: String] { book.savedFormats }
@@ -41,20 +42,20 @@ extension CullingModel {
         shots[id].map { book.isSaved($0.key) || keptElsewhereKey($0.key) != nil } ?? false
     }
 
-    /// The destination's id (Photos asset) a saved frame was saved as.
-    public func assetID(_ id: String) -> String? {
-        shots[id].flatMap { saved[$0.key] }
+    /// The library's key for a kept frame: kept on any device, or just kept here.
+    public func libraryKey(_ id: String) -> String? {
+        guard let key = shots[id]?.key else { return nil }
+        return keptElsewhereKey(key) ?? (saved[key] == key ? key : nil)
     }
 
     /// Selecting saves in the background. Deselecting drops an unsaved frame from the queue,
-    /// or asks the destination to remove a saved one (Photos asks the owner, and it stays
-    /// selected if they keep it).
+    /// or asks the destination to remove a saved one (it stays selected if that fails).
     public func toggleSelection(_ id: String) {
         guard let key = shots[id]?.key else { return }
         // Kept only in the library (on another device, say): deselecting removes it there. Not
         // while it's being kept here: that keep finishes and the frame counts as kept.
         if saved[key] == nil, let libraryKey = keptElsewhereKey(key), !book.isWaiting(key) {
-            Task { await deleteKeeper(key: libraryKey, assetID: libraryKey) }
+            Task { await deleteKeeper(key: libraryKey) }
             return
         }
         guard book.isSelected(key) else {
@@ -63,8 +64,8 @@ extension CullingModel {
             saves.save([id])
             return
         }
-        if let asset = saved[key] {
-            Task { await deleteKeeper(key: key, assetID: asset) }
+        if saved[key] != nil {
+            Task { await deleteKeeper(key: key) }
         } else {
             forgetKeepers([key])
             saves.unqueue(key: key)
@@ -74,15 +75,15 @@ extension CullingModel {
     /// Asks the destination to remove a kept photo; if it goes, it's forgotten (unsaved on the
     /// card again). Returns whether it was removed.
     @discardableResult
-    public func deleteKeeper(key: String, assetID: String) async -> Bool {
-        guard await destination.remove(id: assetID, key: key) else { return false }
+    public func deleteKeeper(key: String) async -> Bool {
+        guard await destination.remove(key: key) else { return false }
         keptElsewhere.remove(key)
         forgetKeepers([key])
         return true
     }
 
-    /// Forgets kept photos (Remove from Keepers, or deleted in Photos): they leave the Library
-    /// and show as unsaved next time their card is plugged in. The destination is untouched.
+    /// Forgets kept photos (deleted from the library): they show as unsaved next time their
+    /// card is plugged in. The destination is untouched.
     public func forgetKeepers(_ keys: [String]) {
         guard !keys.isEmpty else { return }
         book.forget(keys)
@@ -98,9 +99,9 @@ extension CullingModel {
 
     /// A save finished. Also (re)selects it: it's kept now, even if it was deselected while
     /// being written.
-    public func markSaved(id: String, key: String, assetID: String, format: SaveFormat) {
+    public func markSaved(id: String, key: String, keptAs: String, format: SaveFormat) {
         if shots[id]?.key == key { recordKeeper(id) }
-        book.markSaved(key, id: assetID, format: format)
+        book.markSaved(key, id: keptAs, format: format)
     }
 
     /// Selected frames on the card not yet kept (e.g. cut off by an earlier unplug), in time
@@ -141,7 +142,7 @@ extension CullingModel: KeepQueueHost {
     public func isKept(_ id: String) -> Bool { isSaved(id) }
     public func keepThumbnail(of id: String) -> CGImage? { shots[id]?.thumbnail }
     public func prefetch(_ id: String) async { _ = await rawURL(id) }
-    public func isAccessDenied(_ error: Error) -> Bool { destination.isAccessDenied(error) }
+    public func isUnavailable(_ error: Error) -> Bool { destination.isUnavailable(error) }
     public var destinationName: String { destination.name }
     public func record(_ text: String) { camera.record(text) }
 
@@ -162,7 +163,7 @@ extension CullingModel: KeepQueueHost {
         guard let shot = shots[id], shot.key == key else { throw KeepError.notOnCard }
 
         // Work from hard links in our own folder: the RAF cache keeps only a few files and
-        // other downloads may prune them mid-save. Same names, so Photos gets DSCF1234.RAF.
+        // other downloads may prune them mid-save. Same names, so the library gets DSCF1234.RAF.
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("Renders", isDirectory: true)
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -221,15 +222,15 @@ extension CullingModel: KeepQueueHost {
 
         let frame = KeptFrame(key: key, name: shot.id, date: shot.date, moment: keepers[key]?.moment,
                               jpeg: jpeg, raw: raw, format: format, keptRAF: keptRAF)
-        let assetID = try await destination.keep(frame)
-        markSaved(id: id, key: key, assetID: assetID, format: format)
+        let keptAs = try await destination.keep(frame)
+        markSaved(id: id, key: key, keptAs: keptAs, format: format)
         camera.record(String(format: "Saved %@ (%@) to %@ in %.1f s", id, raw.pathExtension, destination.name,
                              Date().timeIntervalSince(started)))
     }
 
     /// Copies the RAW into the kept-RAW folder (Documents/RAW on the phone, which the Files
-    /// app shows), off the main actor. A Photos asset holds one RAW, so with DNG saves this is
-    /// the only place the original survives. A different file with the same name (another
+    /// app shows), off the main actor. With DNG saves this is the only place the camera's
+    /// original survives. A different file with the same name (another
     /// card) gets its size appended. Best effort: a failure doesn't stop the save.
     private func keepOriginal(_ raw: URL, size: Int64) async {
         let folder = configuration.keptRAWFolder

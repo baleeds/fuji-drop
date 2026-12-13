@@ -147,36 +147,30 @@ extension PasteModel {
 
 extension KeepQueue.Progress {
     /// Keeping picks, the same on both apps: "Keeping 3 of 12" with the photo and Stop; then
-    /// what was kept, the failures with Retry, or (Photos) the permission it needs. Each app adds
-    /// its own extras: `open` (Photos), `settings`.
+    /// what was kept, the failures with Retry, or that the library can't be reached.
     @MainActor
-    func activity(_ queue: KeepQueue, toLibrary: Bool, open: Activity.Action? = nil,
-                  settings: Activity.Action? = nil) -> Activity {
+    func activity(_ queue: KeepQueue) -> Activity {
         let close = Activity.Action.close(queue.dismiss)
         let failures = self.failures.map { "\($0.id): \($0.reason)" }
         switch phase {
         case .saving:
-            return Activity(title: "\(toLibrary ? "Keeping" : "Saving") \(position) of \(total)", outcome: .running,
+            return Activity(title: "Keeping \(position) of \(total)", outcome: .running,
                             progress: .init(done: done, total: total), symbol: "square.and.arrow.down",
                             thumbnail: current, actions: [.stop(queue.cancel)])
         case .done:
-            let title = toLibrary ? (savedCount == 1 ? "Kept" : "Kept \(savedCount)")
-                                  : (savedCount == 1 ? "Saved to Photos" : "Saved \(savedCount) to Photos")
-            return .finished(title, actions: [open, close].compactMap { $0 })
+            return .finished(savedCount == 1 ? "Kept" : "Kept \(savedCount)", actions: [close])
         case .partial:
-            return .finished("\(toLibrary ? "Kept" : "Saved") \(savedCount) of \(total)", failures: failures,
+            return .finished("Kept \(savedCount) of \(total)", failures: failures,
                              actions: [Activity.Action(title: "Retry", perform: queue.retryFailed), close])
         case .stopped:
             let retry = failures.isEmpty ? nil : Activity.Action(title: "Retry", perform: queue.retryFailed)
-            return .finished("Stopped · \(toLibrary ? "kept" : "saved") \(savedCount) of \(total)", stopped: true,
+            return .finished("Stopped · kept \(savedCount) of \(total)", stopped: true,
                              failures: failures, actions: [retry, close].compactMap { $0 })
         case .blocked:
-            // Into the library: it can't be reached (none set up, or gone); to Photos: no access.
-            return .finished(toLibrary ? "Can't reach the Keepers Library" : "Allow Photos access to save", failed: true,
-                             detail: toLibrary ? "Kept \(savedCount) of \(total). Try again once it's back."
-                                               : "Keepers needs permission to add photos.",
-                             waitsForYou: true,
-                             actions: [settings, Activity.Action(title: "Try Again", perform: queue.resume), close].compactMap { $0 })
+            // The library isn't open (still opening, not set up, or gone).
+            return .finished("Can't reach the Keepers Library", failed: true,
+                             detail: "Kept \(savedCount) of \(total). Try again once it's back.", waitsForYou: true,
+                             actions: [Activity.Action(title: "Try Again", perform: queue.resume), close])
         }
     }
 }

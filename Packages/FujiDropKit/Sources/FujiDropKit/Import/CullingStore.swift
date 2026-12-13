@@ -7,7 +7,7 @@ import Foundation
 public protocol CullingStore: AnyObject {
     /// Selected frames, by `Shot.key`.
     var picks: Set<String> { get set }
-    /// Kept frames: `Shot.key` → the keep destination's id (a Photos asset id today).
+    /// Kept frames: `Shot.key` → the keep destination's id (the library's key; old entries may hold a Photos asset id).
     var saved: [String: String] { get set }
     /// The `SaveFormat` each keep used, by `Shot.key`. Absent = RAF.
     var savedFormats: [String: String] { get set }
@@ -19,7 +19,7 @@ public protocol CullingStore: AnyObject {
     var merges: Set<String> { get set }
 }
 
-/// What the Library knows about a kept photo besides its Photos asset (`keepers.v1`).
+/// What culling remembers of a kept photo (`keepers.v1`).
 public struct KeeperRecord: Codable, Equatable, Sendable {
     /// The camera's file name, e.g. DSCF3650 (or DSCF2729-merged for a merge).
     public var name: String

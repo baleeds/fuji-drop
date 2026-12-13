@@ -1,39 +1,28 @@
 import Combine
 import FujiDropKit
 import ImageIO
-import Photos
 import SwiftUI
 import UIKit
 
-/// The Library: photos saved by Keepers that are still in Photos, by day, in time order (moments
-/// are for culling; the Library doesn't show them). Built from `CullingModel.saved` (what's kept) and `keepers` (name,
-/// date, moment), with images and edits read from Photos. Needs no camera.
-///
-/// Photos deleted outside Keepers drop out. With full Photos access they're also forgotten,
-/// so they show as unsaved next time their card is plugged in; with limited access a missing
-/// photo may just be hidden from Keepers, so nothing is forgotten.
+/// The Library: the keepers in the Keepers library, by day, in time order (moments are for
+/// culling; the Library doesn't show them), each with its variants and local previews. Needs no
+/// camera.
 @MainActor
-final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserver {
+final class LibraryModel: ObservableObject {
     struct Keeper: Identifiable {
         /// `Shot.key`.
         let id: String
-        let picture: KeeperPicture
+        /// The main variant's local preview.
+        let picture: LibraryPicture
         let name: String
         let date: Date?
         let isEdited: Bool
-        /// The camera model, for a paste's mixed-camera warning (library keepers).
+        /// The camera model, for a paste's mixed-camera warning.
         var camera: String?
-        /// A library keeper's live variants, oldest first.
+        /// Its live variants, oldest first.
         var variants: [VariantInfo] = []
-        /// A library keeper's original: on this iPhone, in the cloud, uploading, missing.
+        /// Its original: on this iPhone, in the cloud, uploading, missing.
         var originalStatus: OriginalStatus?
-
-        /// The Photos asset, for keepers still read from Photos.
-        var asset: PHAsset? {
-            if case .photos(let asset) = picture { return asset }
-            return nil
-        }
-        var isInLibrary: Bool { asset == nil }
     }
 
     /// One variant of a library keeper, for the viewer's strip.
@@ -56,21 +45,9 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         let subtitle: String
     }
 
-    enum Access: Equatable {
-        case unknown, full, limited, denied
-        var canRead: Bool { self == .full || self == .limited }
-    }
-
-    /// What a reload reads from the culling model: kept assets and their records.
-    private struct Kept: Equatable {
-        let saved: [String: String]
-        let keepers: [String: KeeperRecord]
-    }
-
     @Published private(set) var keepers: [String: Keeper] = [:]
     @Published private(set) var days: [Day] = []
-    @Published private(set) var access = Access.unknown
-    /// False until the first look (library or Photos) finishes, so the empty state doesn't flash.
+    /// False until the library's first look finishes, so the empty state doesn't flash.
     @Published private(set) var loaded = false
     /// A reload is coming or under way: an empty Library may be about to fill (the first sync
     /// just brought keepers in), so it isn't called empty yet.
@@ -92,25 +69,14 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     private var dayOf: [String: String] = [:]
 
     let model: CullingModel
-    private var observation: AnyCancellable?
-    private var registered = false
     private var pendingReload: Task<Void, Never>?
-    /// The last fetch, so Photos changes that don't touch a keeper are ignored.
-    private var fetched: PHFetchResult<PHAsset>?
 
     init(model: CullingModel) {
         self.model = model
-        super.init()
         // The variants shown before are shown again whether or not the place is put back.
         savedPlace = UserDefaults.standard.data(forKey: Self.placeKey).flatMap { try? JSONDecoder().decode(Place.self, from: $0) }
         shownVariants = savedPlace?.variants ?? [:]
-        // Saves, removals and new moments land in `saved` and `keepers`; reload a moment later.
-        observation = model.$book
-            .map { (book: PickBook) -> Kept in Kept(saved: book.saved, keepers: book.keepers) }
-            .removeDuplicates()
-            .dropFirst()
-            .sink { [weak self] _ in MainActor.assumeIsolated { self?.scheduleReload() } }
-        // The Keepers library changed (or was turned on or off).
+        // The Keepers library changed (a keep, an edit, a sync), or opened.
         libraryObservation = AppLibrary.shared.$revision
             .removeDuplicates()
             .dropFirst()
@@ -139,20 +105,8 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     }
     private var libraryLoad: Task<Void, Never>?
 
-    /// Asks for Photos access if there's anything to show, then loads.
     func start() async {
-        if PHPhotoLibrary.authorizationStatus(for: .readWrite) == .notDetermined, !model.saved.isEmpty {
-            _ = await PhotoSaver.requestAccess()
-        }
         reload()
-    }
-
-    nonisolated func photoLibraryDidChange(_ changeInstance: PHChange) {
-        Task { @MainActor in
-            // Only edits and deletions of keepers matter (new saves arrive through `saved`).
-            guard let fetched = self.fetched, changeInstance.changeDetails(for: fetched) != nil else { return }
-            self.scheduleReload()
-        }
     }
 
     private func scheduleReload() {
@@ -165,60 +119,18 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         }
     }
 
+    /// Reads the library again. Until it's open (or when it can't be), the Library is empty: the
+    /// store's banner says why.
     func reload() {
-        // The Keepers library, while it's on, is the only source (migration brings Photos keepers in).
-        if !AppLibrary.shared.isEnabled, !model.keptElsewhere.isEmpty { model.keptElsewhere = [] }
-        if let library = AppLibrary.shared.library {
-            fetched = nil
-            if !reloading { reloading = true }
-            libraryLoad?.cancel()
-            libraryLoad = Task { [weak self] in await self?.reloadLibrary(library) }
-            return
-        }
-        let newAccess: Access
-        switch PHPhotoLibrary.authorizationStatus(for: .readWrite) {
-        case .authorized: newAccess = .full
-        case .limited: newAccess = .limited
-        case .denied, .restricted: newAccess = .denied
-        default: newAccess = .unknown
-        }
-        if access != newAccess { access = newAccess }
-        defer {
-            if !loaded { loaded = true }
-            if reloading { reloading = false }
-        }
-        // Watch Photos for edits and deletions once there's access (possibly granted by the
-        // first save, after launch).
-        if !registered, access.canRead {
-            PHPhotoLibrary.shared().register(self)
-            registered = true
-        }
-        let saved = model.saved, records = model.keepers
-        guard access.canRead, !saved.isEmpty else {
-            fetched = nil
+        guard let library = AppLibrary.shared.library else {
             if !keepers.isEmpty { show([:]) }
+            if AppLibrary.shared.openError != nil, !loaded { loaded = true }
+            if reloading { reloading = false }
             return
         }
-        let result = PHAsset.fetchAssets(withLocalIdentifiers: Array(saved.values), options: nil)
-        fetched = result
-        var assets: [String: PHAsset] = [:]
-        result.enumerateObjects { asset, _, _ in assets[asset.localIdentifier] = asset }
-
-        var found: [String: Keeper] = [:]
-        var missing: [String] = []
-        for (key, assetID) in saved {
-            guard let asset = assets[assetID] else { missing.append(key); continue }
-            let record = records[key]
-            found[key] = Keeper(id: key, picture: .photos(asset), name: record?.name ?? CullingModel.Shot.name(fromKey: key),
-                                date: record?.date ?? asset.creationDate,
-                                isEdited: asset.hasAdjustments)
-        }
-        show(found)
-        // Deleted in Photos: forget them, but only when Keepers can see the whole library.
-        if access == .full, !missing.isEmpty {
-            model.camera.record("Library: \(missing.count) kept photos are no longer in Photos; forgetting them.")
-            model.forgetKeepers(missing)
-        }
+        if !reloading { reloading = true }
+        libraryLoad?.cancel()
+        libraryLoad = Task { [weak self] in await self?.reloadLibrary(library) }
     }
 
     /// Keepers from the Keepers library: each one's main variant and its local preview.
@@ -230,7 +142,7 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
                             isMain: entry.isMain, isEdited: entry.isEdited)
             }
             guard let picture = variants.first(where: \.isMain)?.picture else { continue }
-            found[key] = Keeper(id: key, picture: .library(picture), name: keeper.name, date: keeper.date,
+            found[key] = Keeper(id: key, picture: picture, name: keeper.name, date: keeper.date,
                                 isEdited: keeper.isEdited, camera: keeper.camera?.model, variants: variants,
                                 originalStatus: keeper.originalStatus)
         }
@@ -238,7 +150,6 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         // Culling shows these as kept, wherever they were kept.
         let keys = Set(found.keys)
         if model.keptElsewhere != keys { model.keptElsewhere = keys }
-        if access != .full { access = .full }
         show(found)
         if !loaded { loaded = true }
         if reloading { reloading = false }
@@ -255,7 +166,7 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         dayOf = index
         dayIndex = Dictionary(grouped.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
         // What's gone leaves the selection.
-        selection.show { self.selectableKeepers(in: $0) }
+        selection.show { self.keepers(in: $0) }
     }
 
     /// Each day's place in `days`, so a lookup in a view's body doesn't scan every day.
@@ -275,8 +186,8 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     /// Every action on photos, and its sheets (`PhoneLibraryActions`).
     lazy var actions = PhoneLibraryActions(library: self)
 
-    /// The day's keepers select mode can pick (in the Keepers library).
-    func selectableKeepers(in dayID: String) -> [String] { selectable(day(dayID)?.keepers ?? []) }
+    /// The day's keepers, which select mode picks from.
+    func keepers(in dayID: String) -> [String] { day(dayID)?.keepers ?? [] }
 
     // MARK: Where it was
 
@@ -323,42 +234,26 @@ final class LibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         })
     }
 
-    /// The ones select mode can pick (in the library, so they can be exported).
-    func selectable(_ ids: [String]) -> [String] {
-        ids.filter { keepers[$0]?.isInLibrary == true }
-    }
-
     func timeLabel(_ id: String) -> String {
         guard let keeper = keepers[id] else { return "" }
         return keeper.date?.formatted(date: .omitted, time: .shortened) ?? keeper.name
     }
 
-    /// Remove from Keepers: leaves Photos alone.
-    func remove(_ id: String) {
-        model.forgetKeepers([id])
-    }
-
-    /// Delete from Photos (iOS asks to confirm), or, for a library keeper, from the library:
-    /// its original and every variant, on every device.
+    /// Deletes a keeper from the library: its original and every variant, on every device.
     func delete(_ id: String) async {
-        guard let keeper = keepers[id] else { return }
-        if let asset = keeper.asset {
-            await model.deleteKeeper(key: id, assetID: asset.localIdentifier)
-        } else if let library = AppLibrary.shared.library {
-            do {
-                try await library.deleteKeeper(id)
-                model.forgetKeepers([id])
-                AppLibrary.shared.changed(originals: true)
-            } catch {
-                report("Couldn't Delete Keeper", error)
-            }
+        guard keepers[id] != nil, let library = AppLibrary.shared.library else { return }
+        do {
+            try await library.deleteKeeper(id)
+            model.forgetKeepers([id])
+            AppLibrary.shared.changed(originals: true)
+        } catch {
+            report("Couldn't Delete Keeper", error)
         }
     }
 }
 
 /// Select mode and what's picked, shared by a day's grid and its gallery: one selection
-/// (`LibrarySelection`, as on the Mac) for the day being selected in. Only keepers in the Keepers
-/// library can be picked: the selection holds only those.
+/// (`LibrarySelection`, as on the Mac) for the day being selected in.
 @MainActor
 final class LibrarySelectMode: ObservableObject {
     @Published private(set) var selecting = false
@@ -394,29 +289,6 @@ final class LibrarySelectMode: ObservableObject {
     }
 }
 
-/// Where a keeper's picture comes from: Photos (with any edit), or the Keepers library's
-/// local preview of its main variant.
-enum KeeperPicture {
-    case photos(PHAsset)
-    case library(LibraryPicture)
-
-    /// Changes when the picture does: keys decoded images.
-    var versionKey: String {
-        switch self {
-        case .photos(let asset): return asset.versionKey
-        case .library(let picture): return picture.version
-        }
-    }
-
-    /// Width over height, when known without decoding.
-    @MainActor var aspect: CGFloat? {
-        switch self {
-        case .photos(let asset): return CGFloat(asset.pixelWidth) / CGFloat(max(asset.pixelHeight, 1))
-        case .library(let picture): return LibraryImageLoader.aspect(of: picture)
-        }
-    }
-}
-
 struct LibraryPicture {
     let key: String
     let variant: UUID
@@ -447,9 +319,6 @@ struct LibraryPicture {
 /// Loads library previews from disk, downsampled, off the main thread.
 @MainActor
 enum LibraryImageLoader {
-    /// Each preview's shape, with the version it was read from: a rewritten preview (a crop)
-    /// may have another.
-    private static var aspects: [URL: (version: String, aspect: CGFloat)] = [:]
     /// The pictures editors just closed on, by variant: the Library shows the edit at once,
     /// while its preview file is still being written. Only for the variant as it was then
     /// (`LibraryPicture.change`): another edit or a sync no longer matches.
@@ -476,15 +345,6 @@ enum LibraryImageLoader {
         return fresh.image
     }
 
-    static func aspect(of picture: LibraryPicture) -> CGFloat? {
-        if let image = justEditedImage(for: picture) { return CGFloat(image.width) / CGFloat(max(image.height, 1)) }
-        let url = picture.url
-        if let known = aspects[url], known.version == picture.version { return known.aspect }
-        guard let aspect = ImageLoading.aspect(at: url).map({ CGFloat($0) }) else { return nil }
-        aspects[url] = (picture.version, aspect)
-        return aspect
-    }
-
     /// The preview at `pixels` on its long side, through `ImagePipeline` (`priority`: `.nearby`
     /// for a pager's neighbours). Nil while it isn't rendered yet, so it's tried again later.
     static func load(_ picture: LibraryPicture, pixels: Int,
@@ -500,62 +360,3 @@ enum LibraryImageLoader {
         return image.map { UIImage(cgImage: $0) }
     }
 }
-
-extension PHAsset {
-    /// Changes when the photo or its edit does: keys decoded images.
-    var versionKey: String { "\(localIdentifier)|\(modificationDate?.timeIntervalSince1970 ?? 0)" }
-}
-
-/// Loads kept photos' images from Photos (edits included).
-@MainActor
-enum AssetImageLoader {
-    static let manager = PHImageManager.default()
-
-    /// The image at `pixels` on its long side; calls `update` once with a quick, soft version
-    /// and again with the sharp one. Cancels with the task.
-    static func load(_ asset: PHAsset, pixels: CGFloat, contentMode: PHImageContentMode = .aspectFill,
-                     update: @escaping (UIImage) -> Void) async {
-        let options = PHImageRequestOptions()
-        options.deliveryMode = .opportunistic
-        options.isNetworkAccessAllowed = true
-        options.resizeMode = .fast
-        let size = CGSize(width: pixels, height: pixels)
-        let request = ImageRequest()
-        await withTaskCancellationHandler {
-            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-                // Cancelled before getting here: don't start.
-                guard !request.isFinished, !Task.isCancelled else { done.resume(); return }
-                request.continuation = done
-                request.id = manager.requestImage(for: asset, targetSize: size, contentMode: contentMode,
-                                                  options: options) { image, info in
-                    let degraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
-                    MainActor.assumeIsolated {
-                        if let image, !request.isFinished { update(image) }
-                        if !degraded || info?[PHImageErrorKey] != nil { request.finish() }
-                    }
-                }
-            }
-        } onCancel: {
-            Task { @MainActor in
-                manager.cancelImageRequest(request.id)
-                request.finish()
-            }
-        }
-    }
-}
-
-/// One Photos image request: its id (to cancel) and the wait for it, resumed exactly once.
-@MainActor
-private final class ImageRequest {
-    var id: PHImageRequestID = PHInvalidImageRequestID
-    var continuation: CheckedContinuation<Void, Never>?
-    private(set) var isFinished = false
-
-    func finish() {
-        guard !isFinished else { return }
-        isFinished = true
-        continuation?.resume()
-        continuation = nil
-    }
-}
-

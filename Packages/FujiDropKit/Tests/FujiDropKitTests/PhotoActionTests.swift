@@ -42,14 +42,6 @@ final class PhotoActionTests: XCTestCase {
         XCTAssertFalse(PhotoAction.newPreset.isEnabled(s))
     }
 
-    func testAPhotoStillInPhotosCanOnlyBeEditedOrDeleted() {
-        var s = PhotoAction.State(count: 1, one: .init(variantName: "Main", variants: 2, isMain: false, originalMissing: true))
-        s.canPaste = true
-        s.presets = 1
-        s.inLibrary = false
-        XCTAssertEqual(PhotoAction.allCases.filter { $0.isEnabled(s) }, [.edit, .deleteKeepers])
-    }
-
     func testOnePhotoActionsNeedOne() {
         let one = PhotoAction.State.One(variantName: "B&W", variants: 2, isMain: false, originalMissing: true)
         let s = PhotoAction.State(count: 1, one: one)

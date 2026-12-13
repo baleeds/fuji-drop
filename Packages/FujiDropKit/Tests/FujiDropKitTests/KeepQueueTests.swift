@@ -30,7 +30,7 @@ final class KeepQueueTests: XCTestCase {
         func isKept(_ id: String) -> Bool { kept.contains(id) }
         func keepThumbnail(of id: String) -> CGImage? { nil }
         func prefetch(_ id: String) async { prefetched.append(id) }
-        func isAccessDenied(_ error: Error) -> Bool { error is Denied }
+        func isUnavailable(_ error: Error) -> Bool { error is Denied }
         var destinationName: String { "Test" }
         func record(_ text: String) { log.append(text) }
 
@@ -129,7 +129,7 @@ final class KeepQueueTests: XCTestCase {
         XCTAssertEqual(queue.progress?.done, 1)
     }
 
-    func testAccessDeniedBlocksUntilResumed() async {
+    func testUnavailableBlocksUntilResumed() async {
         let host = Host(["a", "b"])
         host.denied = true
         let queue = KeepQueue(host: host)

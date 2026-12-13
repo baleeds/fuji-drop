@@ -5,25 +5,18 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// Full-screen editor for a saved photo: the picture with Auto floating on it, a vectorscope and
-/// luma waveform, and the Stock / Light / Color / Masks / Detail / Crop tools. Saving
-/// renders the full-size photo and stores it as a Photos edit (the RAW stays the original;
-/// Photos' Revert undoes it).
+/// luma waveform, and the Stock / Light / Color / Masks / Detail / Crop tools. Every change saves
+/// itself to the variant in the Keepers library (the RAW stays the original).
 struct EditorView: View {
     @StateObject private var model: EditorModel
     @Environment(\.dismiss) private var dismiss
     @AppStorage("editorScopeView") private var scopeView = EditorScopeView.stored
-    @State private var confirmDiscard = false
-    @State private var confirmRevert = false
     /// The Library's actions, opened from the Library: copy, paste and presets on the photo open.
     private let actions: PhoneLibraryActions?
 
     init(target: EditTarget, name: String, actions: PhoneLibraryActions? = nil, log: @escaping (String) -> Void) {
         _model = StateObject(wrappedValue: EditorModel(target: target, name: name, log: log))
         self.actions = actions
-    }
-
-    init(assetID: String, name: String, log: @escaping (String) -> Void) {
-        self.init(target: .photos(assetID: assetID), name: name, log: log)
     }
 
     var body: some View {
@@ -42,18 +35,10 @@ struct EditorView: View {
         }
         .preferredColorScheme(.dark)
         .task { await model.load() }
-        .interactiveDismissDisabled(!model.autosaves && (model.hasChanges || model.phase == .saving))
-        // A library keeper saves itself; closing (any way) saves what's left and its preview,
-        // and lets the library's background work carry on.
+        // It saves itself; closing (any way) saves what's left and its preview, and lets the
+        // library's background work carry on.
         .onDisappear { Task { [model] in await model.finish() } }
         .modifier(EditorLibraryActions(actions: actions, model: model))
-        .confirmationDialog("Leave without saving?", isPresented: $confirmDiscard, titleVisibility: .visible) {
-            Button("Save to Photos") { save() }
-            Button("Discard Changes", role: .destructive) { dismiss() }
-            Button("Keep Editing", role: .cancel) {}
-        } message: {
-            Text("Your changes haven't been saved to Photos.")
-        }
         .sheet(isPresented: Binding(get: { model.timingReport != nil }, set: { if !$0 { model.timingReport = nil } })) {
             // A Done button: the scroll view, both ways, takes the swipe that would close it.
             NavigationStack {
@@ -68,18 +53,6 @@ struct EditorView: View {
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { model.timingReport = nil } } }
             }
         }
-        .confirmationDialog("Revert to the photo as saved?", isPresented: $confirmRevert, titleVisibility: .visible) {
-            Button("Revert to Original", role: .destructive) {
-                Task { if await model.revertInPhotos() { dismiss() } }
-            }
-        } message: {
-            Text("Removes every edit to this photo in Photos, including ones made in the Photos app.")
-        }
-    }
-
-    /// Renders the edit full size into Photos, and closes once it's there.
-    private func save() {
-        Task { if await model.save() { dismiss() } }
     }
 
     @ViewBuilder private var content: some View {
@@ -94,7 +67,7 @@ struct EditorView: View {
             }
         case .failed(let reason):
             ContentUnavailableView("Can't edit this photo", systemImage: "exclamationmark.triangle", description: Text(reason))
-        case .ready, .saving:
+        case .ready:
             GeometryReader { geo in
                 // Draw mode: the picture and the draw bar alone (one canvas either way, so the
                 // picture keeps its zoom going in and out).
@@ -158,25 +131,6 @@ struct EditorView: View {
             }
             .animation(.easeInOut(duration: 0.25), value: model.message)
             .animation(.easeInOut(duration: 0.25), value: model.conflict)
-            .overlay {
-                if model.phase == .saving {
-                    ZStack {
-                        Color.black.opacity(0.5)
-                        TimelineView(.periodic(from: .now, by: 1)) { context in
-                            let stage = model.saveStage
-                            let seconds = stage.map { Int(context.date.timeIntervalSince($0.since)) } ?? 0
-                            ProgressView {
-                                VStack(spacing: 4) {
-                                    Text(stage?.text ?? "Saving…")
-                                    Text("\(seconds) s").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                                }
-                            }
-                            .tint(.white)
-                        }
-                    }
-                    .ignoresSafeArea()
-                }
-            }
         }
     }
 
@@ -208,17 +162,6 @@ struct EditorView: View {
             }
             .fadesWhileSliding()
         }
-        // ✕ and ✓ (a library keeper autosaves: just ✓, Done).
-        ToolbarItem(placement: .cancellationAction) {
-            if !model.autosaves {
-                Button(role: .close) {
-                    if model.hasChanges { confirmDiscard = true } else { dismiss() }
-                }
-                .disabled(model.phase == .saving)
-                .fadesWhileSliding()
-            }
-        }
-        .sharedBackgroundVisibility(sliding ? .hidden : .visible)
         ToolbarItemGroup(placement: .primaryAction) {
             if model.phase == .ready {
                 Button {
@@ -230,8 +173,8 @@ struct EditorView: View {
                 .accessibilityHint("Switches between the scopes, the histogram and none")
                 .fadesWhileSliding()
                 Menu {
-                    Button(model.autosaves ? "Reset to Original" : "Reset All", systemImage: "arrow.counterclockwise") { model.reset() }
-                    if model.autosaves, !model.readOnly {
+                    Button("Reset to Original", systemImage: "arrow.counterclockwise") { model.reset() }
+                    if !model.readOnly {
                         Button("Duplicate as Variant", systemImage: "plus.square.on.square") { model.duplicateAsVariant() }
                             .disabled(model.conflict != nil)
                     }
@@ -245,24 +188,17 @@ struct EditorView: View {
                                          sections: [[.copyEdit, .choosePaste, .pasteEdit], [.applyPreset, .newPreset]], extras: false)
                         EditPresetMenu(presets: actions.presets)
                     }
-                    if model.wasEdited, !model.autosaves {
-                        Button("Revert to Original…", systemImage: "trash", role: .destructive) { confirmRevert = true }
-                    }
                     Divider()
                     Button("Report Black Frame", systemImage: "exclamationmark.bubble") { model.reportBlackFrame() }
-                    if case .library = model.target {
-                        Button(model.regeneratingMasks ? "Regenerating Masks…" : "Regenerate All Masks",
-                               systemImage: "arrow.triangle.2.circlepath") { model.regenerateMasks() }
-                            .disabled(!model.canRegenerateMasks)
-                    }
+                    Button(model.regeneratingMasks ? "Regenerating Masks…" : "Regenerate All Masks",
+                           systemImage: "arrow.triangle.2.circlepath") { model.regenerateMasks() }
+                        .disabled(!model.canRegenerateMasks)
                     Button(model.timingRenders ? "Timing Renders…" : "Time Renders", systemImage: "stopwatch") { model.timeRenders() }
                         .disabled(model.timingRenders)
                     Button("Time Refinements", systemImage: "stopwatch") { model.timeRenders(refinements: true) }
                         .disabled(model.timingRenders)
-                    if case .library = model.target {
-                        Button("Time Paste Reading", systemImage: "stopwatch") { model.timePasteReading() }
-                            .disabled(model.timingRenders)
-                    }
+                    Button("Time Paste Reading", systemImage: "stopwatch") { model.timePasteReading() }
+                        .disabled(model.timingRenders)
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
@@ -271,17 +207,9 @@ struct EditorView: View {
         }
         .sharedBackgroundVisibility(sliding ? .hidden : .visible)
         ToolbarItem(placement: .confirmationAction) {
-            if model.autosaves {
-                Button { dismiss() } label: { Image(systemName: "checkmark") }
-                    .accessibilityLabel("Done")
-                    .fadesWhileSliding()
-            } else if model.phase == .ready {
-                // Plain glass like ✕, not the confirm role's accent colour.
-                Button { save() } label: { Image(systemName: "checkmark") }
-                    .accessibilityLabel("Save to Photos")
-                    .disabled(!model.hasChanges && !model.wasEdited)
-                    .fadesWhileSliding()
-            }
+            Button { dismiss() } label: { Image(systemName: "checkmark") }
+                .accessibilityLabel("Done")
+                .fadesWhileSliding()
         }
         .sharedBackgroundVisibility(sliding ? .hidden : .visible)
     }
@@ -1499,7 +1427,7 @@ private struct MaskControls: View {
             Button("Duplicate", systemImage: "plus.square.on.square") { model.duplicateMask(item) }
         }
         // People's here (it has no parts); the others' on their found parts (`SelectionStrip`).
-        if case .library = model.target, item.isPeople {
+        if item.isPeople {
             Button { model.regenerateMasks(item.groups) } label: {
                 Label("Regenerate Mask", systemImage: "arrow.triangle.2.circlepath")
                 Text("For every variant of this photo")
