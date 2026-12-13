@@ -5,7 +5,7 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// Exports from the Lightwork Library (docs/KEEPERS-LIBRARY-PLAN.md, "Export"): renders each
+/// Exports from the Lightsmith Library (docs/KEEPERS-LIBRARY-PLAN.md, "Export"): renders each
 /// variant as the export sheet asked, one at a time in the background, with a bar like the
 /// SaveBar so the screen can be left. Photos saves (and records) each as it goes; Share and
 /// Files collect the files and open the share sheet or the Files picker at the end.
@@ -227,7 +227,7 @@ final class LibraryExportQueue: ObservableObject {
     /// Writes one variant into `folder` as `base`: rendered from the original, or, without
     /// one, its preview at the preview's size. To Photos, saves it there and records it.
     /// Returns the files made (the picture, then the RAW when included).
-    private func export(_ job: Job, item: KeeperItem, variant: Variant, library: LightworkLibrary, to: To,
+    private func export(_ job: Job, item: KeeperItem, variant: Variant, library: LightsmithLibrary, to: To,
                         preset: ExportPreset, into folder: URL, base: String) async throws -> [URL] {
         let picture = folder.appendingPathComponent(base).appendingPathExtension(preset.fileExtension)
         var raw: URL?
@@ -241,7 +241,7 @@ final class LibraryExportQueue: ObservableObject {
             progress?.status = nil
             let masks = await library.masks(for: variant, of: job.key, original: original)
             // Without a brush's or smart selection's pixels the export would quietly leave its mask out.
-            guard library.hasDrawn(variant) else { throw LightworkLibrary.BrushesMissing() }
+            guard library.hasDrawn(variant) else { throw LightsmithLibrary.BrushesMissing() }
             let meter = MemoryMeter.start()
             defer {
                 RenderLog.exportMemory("library export \(job.key) \(preset.format) long edge \(preset.longEdge.map(String.init) ?? "full")",

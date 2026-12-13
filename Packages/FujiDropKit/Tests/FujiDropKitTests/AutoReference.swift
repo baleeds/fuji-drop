@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import FujiDropKit
 
-/// The owner's own Lightwork edits, as ground truth for Auto (`docs/AUTO-PLAN.md`, Testing).
+/// The owner's own Lightsmith edits, as ground truth for Auto (`docs/AUTO-PLAN.md`, Testing).
 ///
 /// Beside a RAF in `samples/` (or `samples/edits/`), either:
 /// - `<name>.AAE`: the sidecar Photos writes when the original is exported with its edit
@@ -13,10 +13,10 @@ import XCTest
 /// Only edits made on the film engine count (`EditSettings.decodeFilmEdit`: earlier ones open
 /// on Standard but weren't made on it), and only if they change something Auto sets.
 /// Developer › Export edits for Auto in the app writes the JSON for every Neutral edit in the
-/// Lightwork Library (`LibrarySession.exportEdits`). Older samples have the AAE instead, from when
+/// Lightsmith Library (`LibrarySession.exportEdits`). Older samples have the AAE instead, from when
 /// edits were kept in Photos.
 enum AutoReference {
-    /// The owner's edit of `raf`, if a sidecar is there and holds a Lightwork edit.
+    /// The owner's edit of `raf`, if a sidecar is there and holds a Lightsmith edit.
     static func edit(for raf: URL) -> EditSettings? {
         let folder = raf.deletingLastPathComponent()
         let stem = raf.deletingPathExtension().lastPathComponent.lowercased()
@@ -32,7 +32,7 @@ enum AutoReference {
         return s
     }
 
-    /// Settings from an AAE sidecar, nil when it isn't a Lightwork edit.
+    /// Settings from an AAE sidecar, nil when it isn't a Lightsmith edit.
     static func settings(fromAAE data: Data) -> EditSettings? {
         guard let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
               plist["adjustmentFormatIdentifier"] as? String == EditSettings.photosFormat.identifier,
@@ -113,7 +113,7 @@ enum AutoReference {
 
     /// The photos a data test reads: `selectedRAFs`, and those under FUJIDROP_RAF_DIR when it's
     /// set, each path once; skips the test without any.
-    /// Each sample's newest edit (any Lightwork edit, Neutral or not) in `samples/edits` and
+    /// Each sample's newest edit (any Lightsmith edit, Neutral or not) in `samples/edits` and
     /// `samples/auto-export-*`, by name: the newest export's wins.
     static func newestEdits() throws -> [String: (raf: URL, edit: EditSettings)] {
         let folders = (try FileManager.default.contentsOfDirectory(atPath: FilmPathProbeTests.repoRoot.appendingPathComponent("samples").path))

@@ -134,7 +134,7 @@ final class PhoneLibraryActions: ObservableObject {
     }
 
     /// Runs a change to the library's variants, then refreshes.
-    private func variantChange(_ change: @escaping (LightworkLibrary) async throws -> Void) {
+    private func variantChange(_ change: @escaping (LightsmithLibrary) async throws -> Void) {
         Task {
             guard let lib = AppLibrary.shared.library else { return }
             do {
@@ -288,7 +288,7 @@ private struct PhoneActionsHost: ViewModifier {
                 Button(deleteButton(request), role: .destructive) { actions.confirmed(request) }
             } message: { request in
                 switch request {
-                case .keepers: Text("The original and all its variants leave the Lightwork Library on every device. Photos you exported stay where they are.")
+                case .keepers: Text("The original and all its variants leave the Lightsmith Library on every device. Photos you exported stay where they are.")
                 case .variant: Text("This variant is deleted on every device. Photos you exported stay where they are.")
                 }
             }

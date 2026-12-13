@@ -2,7 +2,7 @@ import Foundation
 import os
 
 /// The Google Drive store (docs/KEEPERS-LIBRARY-PLAN.md, "Stores › Google Drive"): a visible
-/// `Lightwork Library` folder in My Drive holding
+/// `Lightsmith Library` folder in My Drive holding
 ///
 /// - `Originals/`: the RAF/DNG files, flat across all days, each with `appProperties.key`;
 /// - `Records/`: one JSON per keeper with its item and all its variants (`DriveRecordFile`);
@@ -35,7 +35,7 @@ import os
 /// with its revision, is kept beside it (`DriveRecords/`) and pending uploads in
 /// `drive-uploads.json`, both written as they change.
 public actor DriveStore: LibraryStore {
-    public static let libraryFolderName = "Lightwork Library"
+    public static let libraryFolderName = "Lightsmith Library"
     static let originalsName = "Originals"
     static let recordsName = "Records"
     static let previewsName = "Previews"
@@ -328,7 +328,7 @@ public actor DriveStore: LibraryStore {
 
     // MARK: Folders
 
-    /// Finds or makes `Lightwork Library` and its folders. With `drive.file`, Lightwork only sees
+    /// Finds or makes `Lightsmith Library` and its folders. With `drive.file`, Lightsmith only sees
     /// what it made, so a folder the owner made by hand with the same name isn't used.
     private func ensureFolders() async throws {
         if state.library != nil, state.originals != nil, state.records != nil, state.previews != nil,
@@ -1285,7 +1285,7 @@ public actor DriveStore: LibraryStore {
         return pendingUploads()
     }
 
-    /// Stops foreground uploads without asking Google anything (Lightwork launched in the
+    /// Stops foreground uploads without asking Google anything (Lightsmith launched in the
     /// background, where iOS's transfers carry them, or signing out).
     public func pauseUploads() {
         uploadsPaused = true

@@ -19,7 +19,7 @@ struct LibraryStatusView: View {
                         LabeledContent("Folder", value: path)
                     }
                 } else {
-                    Text("Choose where the Lightwork Library lives. Pick the same Google Drive account as your iPhone to share its photos.")
+                    Text("Choose where the Lightsmith Library lives. Pick the same Google Drive account as your iPhone to share its photos.")
                         .foregroundStyle(.secondary)
                 }
                 HStack {

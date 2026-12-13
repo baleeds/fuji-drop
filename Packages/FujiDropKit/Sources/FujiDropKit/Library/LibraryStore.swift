@@ -83,7 +83,7 @@ public enum StoreClaim: Sendable {
 }
 
 /// Where a library lives: a local folder, iCloud (CloudKit) or Google Drive
-/// (docs/KEEPERS-LIBRARY-PLAN.md, "Stores"). `LightworkLibrary` keeps the catalog, the outbox
+/// (docs/KEEPERS-LIBRARY-PLAN.md, "Stores"). `LightsmithLibrary` keeps the catalog, the outbox
 /// and the merge rules; a store only moves records and originals and reports what changed.
 /// Each store keeps its own sync state (a folder's index, CloudKit's engine state, Drive's
 /// page token) and saves it in `saveState()`.

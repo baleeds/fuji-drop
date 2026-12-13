@@ -3,15 +3,15 @@ import os
 import FujiDropKit
 import SwiftUI
 
-/// Lightwork on the Mac (docs/DESKTOP-PLAN.md): the shared library, from a folder the owner picks
+/// Lightsmith on the Mac (docs/DESKTOP-PLAN.md): the shared library, from a folder the owner picks
 /// or Google Drive. Phase 1: the Library (browse, view, variants, export). Culling and the
 /// editor come in later phases.
 @main
-struct LightworkMacApp: App {
+struct LightsmithMacApp: App {
     @Environment(\.scenePhase) private var scenePhase
-    @NSApplicationDelegateAdaptor(LightworkMacDelegate.self) private var delegate
+    @NSApplicationDelegateAdaptor(LightsmithMacDelegate.self) private var delegate
     /// Syncing started (at launch, or back from the background): switching between apps only
-    /// makes Lightwork inactive, which mustn't restart it each time.
+    /// makes Lightsmith inactive, which mustn't restart it each time.
     @State private var foreground = false
     @StateObject private var library: MacLibraryModel
     @StateObject private var exports: MacExportQueue
@@ -36,10 +36,10 @@ struct LightworkMacApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("Lightwork") {
+        WindowGroup("Lightsmith") {
             RootView(session: .shared, library: library, exports: exports, actions: actions)
                 .frame(minWidth: 820, minHeight: 520)
-                .tint(.lightwork)
+                .tint(.lightsmith)
                 .background(WindowFrameMemory(name: "Keepers Main Window"))
                 .background(NeutralWindow())
         }
@@ -148,8 +148,8 @@ private struct RootView: View {
 
 /// Always dark, whatever the system setting: photos are judged against a dark surround. Set on
 /// the app so every window, sheet, menu and alert follows. Saves the catalog and the store's
-/// state before Lightwork quits (⌘Q gives no scene phase).
-final class LightworkMacDelegate: NSObject, NSApplicationDelegate {
+/// state before Lightsmith quits (⌘Q gives no scene phase).
+final class LightsmithMacDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         NSApp.appearance = NSAppearance(named: .darkAqua)
     }

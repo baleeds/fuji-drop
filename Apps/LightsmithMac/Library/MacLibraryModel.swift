@@ -75,7 +75,7 @@ final class MacLibraryModel: ObservableObject {
     /// The variant last shown of each keeper, when not its main one: shown again when paging
     /// back to it.
     private var lastVariant: [String: UUID] = [:]
-    /// Where Lightwork was when it last closed, until the first listing.
+    /// Where Lightsmith was when it last closed, until the first listing.
     private var restoring: Place?
     /// Something asked for that failed (rename, delete…), shown once.
     @Published var failure: String?
@@ -84,7 +84,7 @@ final class MacLibraryModel: ObservableObject {
     /// Culling, told which frames are kept anywhere.
     private let culling: CullingModel
     private var watch: AnyCancellable?
-    /// Saves the place as Lightwork goes to the back or quits, rather than on every page or scroll.
+    /// Saves the place as Lightsmith goes to the back or quits, rather than on every page or scroll.
     private var saving: AnyCancellable?
     private var loading: Task<Void, Never>?
 
@@ -181,7 +181,7 @@ final class MacLibraryModel: ObservableObject {
     }
     private static let placeKey = "library.mac.place"
 
-    /// Written as Lightwork goes to the back or quits, once the library has loaded (and anything
+    /// Written as Lightsmith goes to the back or quits, once the library has loaded (and anything
     /// saved from the last launch has been put back): a library closed (signed out) leaves the
     /// last place as it was.
     private func savePlace() {
@@ -370,7 +370,7 @@ final class MacLibraryModel: ObservableObject {
         }
     }
 
-    private func change(_ title: String, originals: Bool = false, _ work: @escaping (LightworkLibrary) async throws -> Void) {
+    private func change(_ title: String, originals: Bool = false, _ work: @escaping (LightsmithLibrary) async throws -> Void) {
         guard let library = session.library else { return }
         Task {
             do {

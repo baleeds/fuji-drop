@@ -287,7 +287,7 @@ struct EditorCanvas: View {
             HStack(spacing: 8) {
                 if model.showingOriginal { pill("Before") }
                 if model.readOnly {
-                    pill("View only").help("Edited in a newer version of Lightwork: you can look, but changes here aren't saved.")
+                    pill("View only").help("Edited in a newer version of Lightsmith: you can look, but changes here aren't saved.")
                 }
                 if zoomed, !model.cropping { pill("100 %") }
                 if model.pickingNeutral { pill("Click something grey") }

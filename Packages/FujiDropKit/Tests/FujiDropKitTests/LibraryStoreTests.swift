@@ -190,12 +190,12 @@ final class LibraryStoreTests: XCTestCase {
 
     // MARK: Helpers
 
-    func library(_ name: String) throws -> LightworkLibrary {
-        try LightworkLibrary(store: store.device(), catalogDirectory: temp.appendingPathComponent("\(name)-catalog"),
+    func library(_ name: String) throws -> LightsmithLibrary {
+        try LightsmithLibrary(store: store.device(), catalogDirectory: temp.appendingPathComponent("\(name)-catalog"),
                            device: DeviceID(name: name), now: clock.read)
     }
 
-    func settle(_ a: LightworkLibrary, _ b: LightworkLibrary) async throws {
+    func settle(_ a: LightsmithLibrary, _ b: LightsmithLibrary) async throws {
         for _ in 0..<2 {
             try await a.reconcile()
             try await b.reconcile()

@@ -7,7 +7,7 @@ import UIKit
 // images for the views.
 
 extension CullingModel {
-    /// The iPhone's model: keeps into the Lightwork Library, picks in UserDefaults (the same keys as
+    /// The iPhone's model: keeps into the Lightsmith Library, picks in UserDefaults (the same keys as
     /// always), and the phone's limits.
     static func iPhone() -> CullingModel {
         CullingModel(destination: LibraryKeepDestination(),

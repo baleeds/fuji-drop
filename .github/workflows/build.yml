@@ -59,13 +59,13 @@ jobs:
             -derivedDataPath DerivedData \
             CODE_SIGNING_ALLOWED=NO
 
-      - name: Build LightworkMac (macOS, Apple silicon, unsigned)
+      - name: Build LightsmithMac (macOS, Apple silicon, unsigned)
         if: ${{ !cancelled() }}
         run: |
           set -o pipefail
           xcodebuild build -quiet \
             -project FujiDrop.xcodeproj \
-            -scheme LightworkMac \
+            -scheme LightsmithMac \
             -destination 'platform=macOS,arch=arm64' \
             -derivedDataPath DerivedData \
             CODE_SIGNING_ALLOWED=NO

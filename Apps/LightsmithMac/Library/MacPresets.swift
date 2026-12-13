@@ -85,7 +85,7 @@ private struct PresetsList: View {
             }
             .buttonStyle(.plain)
             .disabled(!canApply)
-            .help(preset.isReadOnly ? "Made by a newer version of Lightwork: it can be applied and deleted here, not edited." : groups)
+            .help(preset.isReadOnly ? "Made by a newer version of Lightsmith: it can be applied and deleted here, not edited." : groups)
             if hovered == preset.id, !preset.isReadOnly {
                 Button("Edit") { later { $0.edit(preset) } }.controlSize(.small)
             }

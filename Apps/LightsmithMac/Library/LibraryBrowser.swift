@@ -370,8 +370,8 @@ private struct KeeperTile: View, Equatable {
             }
             .overlay {
                 if selected {
-                    Rectangle().strokeBorder(Color.lightwork, lineWidth: 3)
-                    Rectangle().fill(Color.lightwork.opacity(0.12))
+                    Rectangle().strokeBorder(Color.lightsmith, lineWidth: 3)
+                    Rectangle().fill(Color.lightsmith.opacity(0.12))
                 }
             }
             .contentShape(Rectangle())

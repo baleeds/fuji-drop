@@ -260,9 +260,9 @@ struct FilmStrip: View {
             .frame(width: Self.cell, height: Self.cell)
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .overlay {
-                if selected { RoundedRectangle(cornerRadius: 6).fill(Color.lightwork.opacity(0.22)) }
+                if selected { RoundedRectangle(cornerRadius: 6).fill(Color.lightsmith.opacity(0.22)) }
                 if highlighted || selected {
-                    RoundedRectangle(cornerRadius: 6).strokeBorder(Color.lightwork, lineWidth: highlighted ? 2.5 : 1.5)
+                    RoundedRectangle(cornerRadius: 6).strokeBorder(Color.lightsmith, lineWidth: highlighted ? 2.5 : 1.5)
                 }
             }
     }

@@ -33,7 +33,7 @@ public enum Acknowledgements {
     public static var notices: [Notice] {
         [
             Notice(title: "LibRaw", text: """
-                Lightwork uses LibRaw \(XTransDecoder.libRawVersion) to decode RAW files for HDR \
+                Lightsmith uses LibRaw \(XTransDecoder.libRawVersion) to decode RAW files for HDR \
                 merges, under the Common Development and Distribution License (CDDL) version 1.0. \
                 LibRaw is unmodified. Its source code is available from https://www.libraw.org and \
                 https://github.com/LibRaw/LibRaw.
@@ -107,7 +107,7 @@ public enum Acknowledgements {
                 (https://github.com/andreavolpato/spektrafilm). The stocks are tables baked from \
                 spektrafilm's film and paper profiles and are shared under the Creative Commons \
                 Attribution-ShareAlike 4.0 licence (CC BY-SA 4.0), like the profiles. The changes \
-                Lightwork makes (its lab layer: exposure, grey balance and the like) are listed in the \
+                Lightsmith makes (its lab layer: exposure, grey balance and the like) are listed in the \
                 CHANGELOG shipped with them. spektrafilm's code was used only as a tool to make \
                 them; none of it is in the app.
 

@@ -168,7 +168,7 @@ extension KeepQueue.Progress {
                              failures: failures, actions: [retry, close].compactMap { $0 })
         case .blocked:
             // The library isn't open (still opening, not set up, or gone).
-            return .finished("Can't reach the Lightwork Library", failed: true,
+            return .finished("Can't reach the Lightsmith Library", failed: true,
                              detail: "Kept \(savedCount) of \(total). Try again once it's back.", waitsForYou: true,
                              actions: [Activity.Action(title: "Try Again", perform: queue.resume), close])
         }

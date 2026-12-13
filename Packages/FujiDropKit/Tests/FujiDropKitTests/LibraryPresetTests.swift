@@ -266,9 +266,9 @@ final class LibraryPresetTests: XCTestCase {
                           size: CGSize(width: 6000, height: 4000), camera: "X-T1")
     }
 
-    func library(_ name: String) throws -> (LightworkLibrary, GatedStore) {
+    func library(_ name: String) throws -> (LightsmithLibrary, GatedStore) {
         let gate = GatedStore(store.device())
-        let library = try LightworkLibrary(store: gate, catalogDirectory: temp.appendingPathComponent("\(name)-catalog"),
+        let library = try LightsmithLibrary(store: gate, catalogDirectory: temp.appendingPathComponent("\(name)-catalog"),
                                          device: DeviceID(name: name), now: clock.read)
         return (library, gate)
     }

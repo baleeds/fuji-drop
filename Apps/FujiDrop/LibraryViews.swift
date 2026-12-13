@@ -192,7 +192,7 @@ private struct LibraryWelcome: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            LightworkIntro()
+            LightsmithIntro()
             Button(action: connect) {
                 Text("Connect Camera").font(.headline).frame(maxWidth: .infinity)
             }
@@ -211,18 +211,18 @@ private struct LibraryWelcome: View {
 }
 
 /// The mark, the name and one line about the app (empty Library and the Connect sheet).
-struct LightworkIntro: View {
+struct LightsmithIntro: View {
     var body: some View {
         VStack(spacing: 0) {
-            Image("LightworkMark")
+            Image("LightsmithMark")
                 .resizable()
                 .scaledToFit()
                 .frame(width: 168, height: 168)
                 .accessibilityHidden(true)
-            Text("Lightwork")
+            Text("Lightsmith")
                 .font(.largeTitle.weight(.bold))
                 .padding(.top, 8)
-            Text("Bring a day's shots over from your camera, keep the best of each moment, and edit them in your Lightwork Library.")
+            Text("Bring a day's shots over from your camera, keep the best of each moment, and edit them in your Lightsmith Library.")
                 .font(.body)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -513,7 +513,7 @@ struct LibraryViewer: View {
                 actions.info = (keeper, shown?.id)
             }
             PhotoBarButton(title: "Delete", symbol: "trash",
-                           hint: "Deletes it from the Lightwork Library on every device") {
+                           hint: "Deletes it from the Lightsmith Library on every device") {
                 actions.perform(.deleteKeepers, [keeper.id])
             }
         }
@@ -577,7 +577,7 @@ struct FindOriginal: ViewModifier {
                 Button("OK", role: .cancel) {}
             } message: { key in
                 Text(library.keepers[key]?.originalStatus == .missing
-                     ? "Lightwork edits from the original, and it isn't in the library. Find it in Files to edit again; exports meanwhile are preview size."
+                     ? "Lightsmith edits from the original, and it isn't in the library. Find it in Files to edit again; exports meanwhile are preview size."
                      : "The original is still uploading from another device. You can edit once it arrives.")
             }
             .onChange(of: findingOriginal) { if findingOriginal != nil { picking = true } }
@@ -885,7 +885,7 @@ struct LibraryStoreBanner: View {
         case .full:
             let n = appLibrary.originalsWaiting
             return n > 0 ? "Google Drive is full · \(originals(n)) waiting" : "Google Drive is full"
-        case .unavailable: return "Can't reach the Lightwork Library"
+        case .unavailable: return "Can't reach the Lightsmith Library"
         }
     }
 

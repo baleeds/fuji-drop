@@ -25,7 +25,7 @@ final class PasteReadingTests: XCTestCase {
         let files = ((try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: folder), includingPropertiesForKeys: nil)) ?? [])
             .filter { $0.pathExtension.uppercased() == "RAF" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
         guard files.count >= 2 else { throw XCTSkip("Needs two RAFs in \(folder).") }
-        let library = try LightworkLibrary(store: MemoryStore().device(), catalogDirectory: temp.appendingPathComponent("catalog"),
+        let library = try LightsmithLibrary(store: MemoryStore().device(), catalogDirectory: temp.appendingPathComponent("catalog"),
                                          device: DeviceID(name: "Mac"))
         var keys: [String] = []
         for url in files.prefix(2) {
@@ -72,7 +72,7 @@ final class PasteReadingTests: XCTestCase {
         let files = ((try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: folder), includingPropertiesForKeys: nil)) ?? [])
             .filter { $0.pathExtension.uppercased() == "RAF" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
         guard files.count >= 2 else { throw XCTSkip("Needs two RAFs in \(folder).") }
-        let library = try LightworkLibrary(store: MemoryStore().device(), catalogDirectory: temp.appendingPathComponent("catalog"),
+        let library = try LightsmithLibrary(store: MemoryStore().device(), catalogDirectory: temp.appendingPathComponent("catalog"),
                                          device: DeviceID(name: "Mac"))
         var refs: [VariantRef] = []
         for url in files.prefix(2) {
@@ -129,7 +129,7 @@ final class PasteReadingTests: XCTestCase {
         guard !picked.isEmpty else { throw XCTSkip("No RAWs in \(folder).") }
 
         let store = MemoryStore()
-        let library = try LightworkLibrary(store: store.device(), catalogDirectory: temp.appendingPathComponent("catalog"),
+        let library = try LightsmithLibrary(store: store.device(), catalogDirectory: temp.appendingPathComponent("catalog"),
                                          device: DeviceID(name: "Mac"))
         var keys: [String] = []
         for url in picked {
@@ -181,7 +181,7 @@ final class PasteReadingTests: XCTestCase {
             XCTAssertEqual(based[key]?.target.auto, warm[key]?.newAuto)
             XCTAssertEqual(based[key]?.target.regions, cold[key]?.target.regions, "regions from the record, as from the masks")
         }
-        // The whole paste (`LightworkLibrary.paste`): Light on Auto from the first photo onto the rest.
+        // The whole paste (`LightsmithLibrary.paste`): Light on Auto from the first photo onto the rest.
         let firstVariant = await library.mainVariant(of: keys[0])
         let first = try XCTUnwrap(firstVariant)
         var source = try XCTUnwrap(first.auto)

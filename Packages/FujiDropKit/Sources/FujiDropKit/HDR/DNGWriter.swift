@@ -44,12 +44,12 @@ public enum DNGWriter {
         case losslessJPEG
     }
 
-    /// The Software tag: "Lightwork", and for a merge its light in frames ("Lightwork (merge, 3.20
+    /// The Software tag: "Lightsmith", and for a merge its light in frames ("Lightsmith (merge, 3.20
     /// frames of light)"), which the editor reads back (`mergedLight`) to hold detail back less.
     static func software(light: Float) -> String {
-        light > 1.01 ? String(format: "%@%.2f frames of light)", mergePrefix, light) : "Lightwork"
+        light > 1.01 ? String(format: "%@%.2f frames of light)", mergePrefix, light) : "Lightsmith"
     }
-    private static let mergePrefix = "Lightwork (merge, "
+    private static let mergePrefix = "Lightsmith (merge, "
     /// Merges written before the app was renamed say "Keepers (merge, …".
     private static let mergePrefixes = [mergePrefix, "Keepers (merge, "]
 

@@ -3,17 +3,17 @@ import Foundation
 import OSLog
 import UIKit
 
-/// Hands Google Drive uploads of originals to iOS's background transfer service when Lightwork
+/// Hands Google Drive uploads of originals to iOS's background transfer service when Lightsmith
 /// leaves the foreground, so they carry on while it's suspended or the phone is locked
 /// (Spike 8: ~0.17 MB/s in the background against ~0.30 MB/s in the app, on a ~4 Mbps line).
 ///
 /// Leaving: the Drive store stops its own uploads and asks Google how much of each arrived;
 /// each unfinished one becomes a background upload task of the remaining bytes to the same
-/// resumable session. A finished task wakes Lightwork (`handleEventsForBackgroundURLSession`):
+/// resumable session. A finished task wakes Lightsmith (`handleEventsForBackgroundURLSession`):
 /// the store asks Google, records the original as stored, and the library saves, so it's
 /// remembered even if iOS ends the app right after. Coming back: the background tasks are
 /// cancelled (Google keeps what arrived) and the store's faster in-app uploads carry on.
-/// Force-quitting Lightwork stops background transfers until it's opened again, as for any app.
+/// Force-quitting Lightsmith stops background transfers until it's opened again, as for any app.
 final class BackgroundUploads: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     static let shared = BackgroundUploads()
     static let identifier = "fujidrop.library.drive-uploads"
@@ -35,7 +35,7 @@ final class BackgroundUploads: NSObject, URLSessionDataDelegate, @unchecked Send
     func wake() { _ = session }
 
     /// At launch: removes upload bodies no transfer uses any more (one whose transfer ended
-    /// while Lightwork wasn't running, or a hand-over cut short).
+    /// while Lightsmith wasn't running, or a hand-over cut short).
     func removeOrphanedBodies() {
         Task {
             let tasks = await session.allTasks
@@ -100,7 +100,7 @@ final class BackgroundUploads: NSObject, URLSessionDataDelegate, @unchecked Send
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
         DispatchQueue.main.async {
-            // Give the store a moment to record and save before iOS suspends Lightwork again.
+            // Give the store a moment to record and save before iOS suspends Lightsmith again.
             Task { @MainActor in
                 await AppLibrary.shared.backgroundUploadEnded()
                 self.backgroundCompletion?()
@@ -110,9 +110,9 @@ final class BackgroundUploads: NSObject, URLSessionDataDelegate, @unchecked Send
     }
 }
 
-/// Reconnects the background upload session at launch, including when iOS launches Lightwork
+/// Reconnects the background upload session at launch, including when iOS launches Lightsmith
 /// in the background because an upload finished.
-final class LightworkAppDelegate: NSObject, UIApplicationDelegate {
+final class LightsmithAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         BackgroundUploads.shared.wake()

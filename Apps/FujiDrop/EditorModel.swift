@@ -551,7 +551,7 @@ final class EditorModel: ObservableObject {
     }
 
     /// Files of the keeper saved in turn, ahead of the edits that refer to them (`drawnSaving`).
-    private func queueSave(_ save: @escaping @Sendable (LightworkLibrary) async -> Void) {
+    private func queueSave(_ save: @escaping @Sendable (LightsmithLibrary) async -> Void) {
         guard let library = AppLibrary.shared.library else { return }
         let before = drawnSaving
         drawnSaving = Task { await before?.value; await save(library) }
@@ -567,7 +567,7 @@ final class EditorModel: ObservableObject {
     /// drawing begins, before the first tap (the first time, a download). Selecting waits for it.
     enum SelectModel: Equatable { case unknown, getting, ready, failed(String) }
     @Published private(set) var selectModel: SelectModel = EditorModel.selectModelReady ? .ready : .unknown
-    /// Whether the model's been got since Lightwork opened, and the getting under way (shared by
+    /// Whether the model's been got since Lightsmith opened, and the getting under way (shared by
     /// the editors; one that failed is tried again).
     private static var selectModelReady = false
     private static var preparing: Task<Void, Error>?
@@ -971,7 +971,7 @@ final class EditorModel: ObservableObject {
             openedAuto = variant.auto
             if variant.isReadOnly {
                 readOnly = true
-                notes.append("Edited in a newer version of Lightwork: you can look, but changes here aren't saved.")
+                notes.append("Edited in a newer version of Lightsmith: you can look, but changes here aren't saved.")
             }
             let source = try await Background.editorRAW { () -> Result<EditRenderer.Source, Error> in
                 Result {
@@ -987,7 +987,7 @@ final class EditorModel: ObservableObject {
                 case .beforeFilmStocks:
                     notes.append("Made before film stocks: it opens on Neutral, and Highlights, Shadows, Whites, Blacks and looks start again. Your saved edit stays as it is until you change something.")
                 case .madeOnStack:
-                    notes.append("This edit was made on a burst stack, which Lightwork no longer keeps: white balance and noise start again from the single photo.")
+                    notes.append("This edit was made on a burst stack, which Lightsmith no longer keeps: white balance and noise start again from the single photo.")
                 }
             }
             opened = start
@@ -1834,7 +1834,7 @@ final class EditorModel: ObservableObject {
 
     /// A library keeper's recipe saves itself a moment after each change, and on close: there's
     /// no Save button (docs/KEEPERS-LIBRARY-PLAN.md, "Editing, drafts and variants").
-    /// A recipe from a newer version of Lightwork: shown, never written.
+    /// A recipe from a newer version of Lightsmith: shown, never written.
     private(set) var readOnly = false
     private var loadingSettings = false
     private var autosaveTask: Task<Void, Never>?
@@ -2023,7 +2023,7 @@ final class EditorModel: ObservableObject {
     /// it with the next `flushOutbox`.
     @discardableResult
     private func storePreview(_ picture: (image: CGImage, settings: EditSettings), of id: UUID, key: String,
-                              library: LightworkLibrary, flush: Bool = true) async -> Bool {
+                              library: LightsmithLibrary, flush: Bool = true) async -> Bool {
         let image = picture.image
         let data = await Background.editor { () -> Data? in LibraryKeeping.heic(image) }
         guard let data else { return false }
@@ -2127,7 +2127,7 @@ final class EditorModel: ObservableObject {
     }
 }
 
-/// What the editor opens: one variant of a Lightwork Library keeper.
+/// What the editor opens: one variant of a Lightsmith Library keeper.
 struct EditTarget: Hashable {
     let key: String
     /// Nil: the keeper's main variant.
@@ -2138,7 +2138,7 @@ enum EditorError: LocalizedError {
     case notInLibrary, originalMissing
     var errorDescription: String? {
         switch self {
-        case .notInLibrary: return "This photo isn't in the Lightwork Library any more."
+        case .notInLibrary: return "This photo isn't in the Lightsmith Library any more."
         case .originalMissing: return "Its original isn't on this iPhone."
         }
     }

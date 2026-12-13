@@ -21,7 +21,7 @@ public struct VariantChange: Sendable {
     }
 }
 
-/// What a change to many photos did, for undoing it in one go (`LightworkLibrary.undo`).
+/// What a change to many photos did, for undoing it in one go (`LightsmithLibrary.undo`).
 public struct BatchEdit: Sendable {
     /// A variant's recipe and Auto baseline.
     public struct Recipe: Equatable, Sendable {
@@ -43,7 +43,7 @@ public struct BatchEdit: Sendable {
     public var skipped: [(key: String, reason: String)] = []
 }
 
-extension LightworkLibrary {
+extension LightsmithLibrary {
     /// Writes each change (one keeper failing doesn't stop the rest), then sends them all in
     /// one flush. A change that leaves a variant as it was isn't counted.
     public func apply(_ changes: [VariantChange]) async -> BatchEdit {

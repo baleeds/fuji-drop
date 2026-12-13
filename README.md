@@ -1,6 +1,6 @@
-# Lightwork
+# Lightsmith
 
-Lightwork (formerly Keepers; code name Fuji Drop: the iPhone target, the kit module and the bundle IDs keep that name) is an iPhone app that pulls a day's shots off a Fujifilm X-T1 over USB-C, groups them into
+Lightsmith (formerly Keepers; code name Fuji Drop: the iPhone target, the kit module and the bundle IDs keep that name) is an iPhone app that pulls a day's shots off a Fujifilm X-T1 over USB-C, groups them into
 moments, suggests the best frame in each, lets you compare and pick, and saves the picks to
 Apple Photos as RAW+JPEG. Background and API research: [docs/leverage-research.md](docs/leverage-research.md).
 
@@ -69,7 +69,7 @@ FUJIDROP_SAMPLES=1 swift test --filter 'FilmPathProbeTests|FilmLightProbeTests|S
      from a Mac run (`docs/spike-findings.md`); on the phone it's mainly for timings and memory.
      To run the same check on the Mac against RAFs on disk:
      `cd tools/rawprobe && swift run -c release rawprobe <output dir> <RAF>...`
-   - **6. Library folder** (no camera needed): checks a Files folder can hold the Lightwork
+   - **6. Library folder** (no camera needed): checks a Files folder can hold the Lightsmith
      library ([docs/KEEPERS-LIBRARY-PLAN.md](docs/KEEPERS-LIBRARY-PLAN.md), spikes 1, 2 and 6).
      Pick a folder in Google Drive, then repeat with iCloud Drive. Everything goes in a
      `Keepers Probe` subfolder.
@@ -84,7 +84,7 @@ FUJIDROP_SAMPLES=1 swift test --filter 'FilmPathProbeTests|FilmLightProbeTests|S
      - *Make 2,000 .keepers folders*, let them sync, then *Time listing them*.
      - Quit and relaunch (and reboot once): the folder should come back by itself. Try airplane
        mode once.
-   - **7. Google Drive direct** (no camera needed): checks Lightwork can use Google Drive through
+   - **7. Google Drive direct** (no camera needed): checks Lightsmith can use Google Drive through
      its API instead of Files ([docs/KEEPERS-LIBRARY-PLAN.md](docs/KEEPERS-LIBRARY-PLAN.md),
      spike 8). Everything goes in a `Keepers Probe` folder in My Drive.
      - One-time setup at console.cloud.google.com: make a project, enable the **Google Drive

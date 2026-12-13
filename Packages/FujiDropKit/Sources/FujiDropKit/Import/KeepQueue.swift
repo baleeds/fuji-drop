@@ -18,7 +18,7 @@ public protocol KeepQueueHost: AnyObject {
     func prefetch(_ id: String) async
     /// See `KeepDestination.isUnavailable`.
     func isUnavailable(_ error: Error) -> Bool
-    /// The destination's name for the log ("Lightwork Library").
+    /// The destination's name for the log ("Lightsmith Library").
     var destinationName: String { get }
     func record(_ text: String)
 }

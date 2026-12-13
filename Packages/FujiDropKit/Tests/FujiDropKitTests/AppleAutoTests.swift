@@ -3,8 +3,8 @@ import CoreImage
 import XCTest
 
 /// How Apple's auto-adjust (`CIImage.autoAdjustmentFilters`, behind Photos' Auto Enhance)
-/// compares with the owner's edits and Lightwork' Auto (`docs/AUTO-PLAN.md`). Apple returns
-/// filters, not an exposure, so each result is put on one scale: the exposure at which Lightwork'
+/// compares with the owner's edits and Lightsmith' Auto (`docs/AUTO-PLAN.md`). Apple returns
+/// filters, not an exposure, so each result is put on one scale: the exposure at which Lightsmith'
 /// plain Neutral render (no Highlights or Shadows) has the same median luma. Apple's filters run
 /// on the photo as it opens on Neutral. Writes `build/auto-data/apple-auto.json` and Apple's
 /// pictures into `build/auto-sheets/apple/`. Needs FUJIDROP_SAMPLES=1 and the owner's edits.
@@ -91,7 +91,7 @@ final class AppleAutoTests: XCTestCase {
                          chain.joined(separator: " ")))
         }
         func mean(_ k: String) -> Double { (errors[k] ?? []).reduce(0, +) / Double(max(errors[k]?.count ?? 1, 1)) }
-        print(String(format: "Mean error vs the owner (equivalent exposure): opened %.2f, Apple %.2f, Lightwork Auto %.2f",
+        print(String(format: "Mean error vs the owner (equivalent exposure): opened %.2f, Apple %.2f, Lightsmith Auto %.2f",
                      mean("opened"), mean("apple"), mean("auto")))
         try JSONSerialization.data(withJSONObject: rows, options: [.prettyPrinted, .sortedKeys])
             .write(to: try AutoReference.dataFile("apple-auto.json"))

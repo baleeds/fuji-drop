@@ -1,15 +1,15 @@
 import FujiDropKit
 import Foundation
 
-/// Where culling's keeps go, on both apps: the Lightwork Library. While it isn't open (still
+/// Where culling's keeps go, on both apps: the Lightsmith Library. While it isn't open (still
 /// opening, or it can't be reached) nothing is kept: the keep queue waits, and its line says so
 /// with Try Again. Removing goes there too.
 struct LibraryKeepDestination: KeepDestination {
     struct NoLibrary: LocalizedError {
-        var errorDescription: String? { "The Lightwork Library isn't open." }
+        var errorDescription: String? { "The Lightsmith Library isn't open." }
     }
 
-    var name: String { "Lightwork Library" }
+    var name: String { "Lightsmith Library" }
 
     func keep(_ frame: KeptFrame) async throws -> String {
         guard let library = await LibrarySession.shared.library else { throw NoLibrary() }

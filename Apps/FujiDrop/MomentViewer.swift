@@ -5,7 +5,7 @@ import UIKit
 /// One moment, full screen: the frame you're looking at, zoomable, with a filmstrip of the
 /// moment's frames below. Swipe (at fit zoom) or tap the filmstrip to move between frames;
 /// swiping past the moment's end carries on into the day's next moment. Tap a frame's
-/// circle to select it (selecting keeps it in the Lightwork Library). The actions (Compare, Faces, Merge,
+/// circle to select it (selecting keeps it in the Lightsmith Library). The actions (Compare, Faces, Merge,
 /// Edit) float over the bottom of the photo, within thumb's reach.
 ///
 /// Compare stacks two panes with zoom and pan locked together, loading the

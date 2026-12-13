@@ -2,7 +2,7 @@
   "standard": {
     "kind": "standard",
     "name": "Neutral",
-    "description": "Lightwork's original look: Apple's RAW rendering, no film.",
+    "description": "Lightsmith's original look: Apple's RAW rendering, no film.",
     "exposureConstant": 1.13
   },
   "classic": {

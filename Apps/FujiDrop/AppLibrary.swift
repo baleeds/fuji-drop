@@ -6,22 +6,22 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// The Lightwork Library on this iPhone (docs/KEEPERS-LIBRARY-PLAN.md): where keeps go. The
+/// The Lightsmith Library on this iPhone (docs/KEEPERS-LIBRARY-PLAN.md): where keeps go. The
 /// session itself is `LibrarySession` in FujiDropKit, shared with the Mac; this is what only the
 /// iPhone does. Always on once the first-run choice is made (`LibraryChoiceView`). One of two
 /// stores for now:
-/// - **On this iPhone** (Local folder): On My iPhone › Lightwork › Lightwork Library, excluded from
+/// - **On this iPhone** (Local folder): On My iPhone › Lightsmith › Lightsmith Library, excluded from
 ///   the phone's backup (the owner's choice, Dec 2: their iCloud space is tight).
-/// - **Google Drive**: `Lightwork Library` in My Drive, through the Drive API (`DriveStore`), after
+/// - **Google Drive**: `Lightsmith Library` in My Drive, through the Drive API (`DriveStore`), after
 ///   signing in with Google.
 typealias AppLibrary = LibrarySession
 
 extension LibrarySession {
     static let shared = LibrarySession(host: PhoneLibraryHost())
 
-    /// On My iPhone › Lightwork › Lightwork Library (Documents is shown in the Files app).
+    /// On My iPhone › Lightsmith › Lightsmith Library (Documents is shown in the Files app).
     nonisolated static var folderURL: URL {
-        URL.documentsDirectory.appendingPathComponent("Lightwork Library", isDirectory: true)
+        URL.documentsDirectory.appendingPathComponent("Lightsmith Library", isDirectory: true)
     }
 }
 
@@ -33,9 +33,9 @@ extension LibrarySession.StoreKind {
     var detail: String {
         switch self {
         case .drive:
-            return "Originals and edits go to a Lightwork Library folder in your Google Drive, so they're backed up and other devices can use them. Each photo takes about 30–50 MB of Drive space."
+            return "Originals and edits go to a Lightsmith Library folder in your Google Drive, so they're backed up and other devices can use them. Each photo takes about 30–50 MB of Drive space."
         case .local:
-            return "Originals and edits stay on this iPhone, in Files › On My iPhone › Lightwork."
+            return "Originals and edits stay on this iPhone, in Files › On My iPhone › Lightsmith."
         }
     }
     /// The risk to say plainly when choosing it.
@@ -80,7 +80,7 @@ final class PhoneLibraryHost: LibrarySessionHost {
     }
 }
 
-/// Export records from the Lightwork Library (the export itself is `LibraryExportQueue`). Each
+/// Export records from the Lightsmith Library (the export itself is `LibraryExportQueue`). Each
 /// export is recorded on the variant (✓, or ● once it changes).
 @MainActor
 enum LibraryExporting {

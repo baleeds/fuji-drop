@@ -456,7 +456,7 @@ final class LibraryOutboxTests: XCTestCase {
         try await mac.reconcile()
         let soon = await mac.shouldRenderFromOriginal(ref)
         XCTAssertFalse(soon, "the phone sends its preview with the change")
-        clock.advance(LightworkLibrary.previewWait + 1)
+        clock.advance(LightsmithLibrary.previewWait + 1)
         let later = await mac.shouldRenderFromOriginal(ref)
         XCTAssertTrue(later, "none came: the Mac makes it")
         let own = await phone.shouldRenderFromOriginal(ref)
@@ -559,9 +559,9 @@ final class LibraryOutboxTests: XCTestCase {
 
     // MARK: Helpers
 
-    func library(_ name: String, clock: TestClock? = nil) throws -> (LightworkLibrary, GatedStore) {
+    func library(_ name: String, clock: TestClock? = nil) throws -> (LightsmithLibrary, GatedStore) {
         let gate = GatedStore(store.device())
-        let library = try LightworkLibrary(store: gate, catalogDirectory: temp.appendingPathComponent("\(name)-catalog"),
+        let library = try LightsmithLibrary(store: gate, catalogDirectory: temp.appendingPathComponent("\(name)-catalog"),
                                          device: DeviceID(name: name), now: (clock ?? self.clock).read)
         return (library, gate)
     }
