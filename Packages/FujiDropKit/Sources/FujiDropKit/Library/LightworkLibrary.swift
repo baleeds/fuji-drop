@@ -94,7 +94,7 @@ public struct ReconcileReport: Sendable {
 /// lives with the editor; the library only tracks which previews are due.
 public protocol LibraryPreviewRendering: Sendable {
     /// `original` is nil when it isn't on this device; render from the base preview then.
-    /// `masks`: the keeper's saved masks when the recipe uses them (`KeepersLibrary.masks(for:of:original:)`).
+    /// `masks`: the keeper's saved masks when the recipe uses them (`LightworkLibrary.masks(for:of:original:)`).
     func preview(of variant: Variant, item: KeeperItem, original: URL?, masks: EditMasks?) async throws -> Data
 }
 
@@ -111,7 +111,7 @@ public protocol LibraryPreviewRendering: Sendable {
 /// Local layout (`catalogDirectory`, normally `Application Support/Library/`):
 /// `catalog.plist` (copies of the records, presets included), `Outbox/`, `Staging/` (excluded from backup),
 /// `Previews/`, and `Sync/` for the store's own state.
-public actor KeepersLibrary {
+public actor LightworkLibrary {
     public nonisolated let store: LibraryStore
     public nonisolated let device: DeviceID
     public nonisolated let catalogDirectory: URL
@@ -654,8 +654,8 @@ public actor KeepersLibrary {
 
     /// Previews held back while an editor is open (`holdPreviewRenders`), until this is released.
     public final class PreviewRenderHold: Sendable {
-        let library: KeepersLibrary
-        init(library: KeepersLibrary) { self.library = library }
+        let library: LightworkLibrary
+        init(library: LightworkLibrary) { self.library = library }
         deinit { library.holds.withLock { $0 = max(0, $0 - 1) } }
     }
 
@@ -1769,7 +1769,7 @@ public actor KeepersLibrary {
             /// A measurement file of the keeper (`PhotoMeasurements`' record, a mask), by name.
             case putMeasurementFile(name: String, data: Data)
             case remove(itemData: Data)
-            /// A library-wide record (a preset), queued under `KeepersLibrary.sharedKey`.
+            /// A library-wide record (a preset), queued under `LightworkLibrary.sharedKey`.
             case writeShared(SharedRecord, Data)
         }
         var sequence: Int

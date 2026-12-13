@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 
 /// Full-screen editor for a saved photo: the picture with Auto floating on it, a vectorscope and
 /// luma waveform, and the Stock / Light / Color / Masks / Detail / Crop tools. Every change saves
-/// itself to the variant in the Keepers library (the RAW stays the original).
+/// itself to the variant in the Lightwork Library (the RAW stays the original).
 struct EditorView: View {
     @StateObject private var model: EditorModel
     @Environment(\.dismiss) private var dismiss

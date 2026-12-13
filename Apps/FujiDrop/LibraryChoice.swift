@@ -2,8 +2,8 @@ import AuthenticationServices
 import FujiDropKit
 import SwiftUI
 
-/// A new install's first screens: a welcome (the mark, the name, what Keepers does), then
-/// where the Keepers Library lives. Shown in place of the app until that's chosen.
+/// A new install's first screens: a welcome (the mark, the name, what Lightwork does), then
+/// where the Lightwork Library lives. Shown in place of the app until that's chosen.
 struct OnboardingView: View {
     @ObservedObject var appLibrary: AppLibrary
     @State private var choosing = false
@@ -12,7 +12,7 @@ struct OnboardingView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 Spacer()
-                KeepersIntro()
+                LightworkIntro()
                 Spacer()
                 Button {
                     choosing = true
@@ -31,7 +31,7 @@ struct OnboardingView: View {
     }
 }
 
-/// The first-run choice of where the Keepers Library lives: Google Drive (after signing in)
+/// The first-run choice of where the Lightwork Library lives: Google Drive (after signing in)
 /// or this iPhone (with its warning). Shown until a choice is made; Settings can change it.
 struct LibraryChoiceView: View {
     @ObservedObject var appLibrary: AppLibrary
@@ -43,9 +43,9 @@ struct LibraryChoiceView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Where should Keepers keep your photos?")
+                    Text("Where should Lightwork keep your photos?")
                         .font(.largeTitle.weight(.bold))
-                    Text("Your keepers go into the Keepers Library: the RAW originals and your edits. You can change this later in Settings.")
+                    Text("The photos you keep go into the Lightwork Library: the RAW originals and your edits. You can change this later in Settings.")
                         .foregroundStyle(.secondary)
                 }
                 .padding(.top, 8)

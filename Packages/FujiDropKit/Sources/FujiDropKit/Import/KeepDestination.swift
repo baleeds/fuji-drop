@@ -29,12 +29,12 @@ public struct KeptFrame: Sendable {
     }
 }
 
-/// Where a kept frame goes once its files are ready: the Keepers library, supplied by the app
+/// Where a kept frame goes once its files are ready: the Lightwork Library, supplied by the app
 /// (`LibraryKeepDestination` on both).
 public protocol KeepDestination: Sendable {
-    /// For the log and messages: "Keepers Library".
+    /// For the log and messages: "Lightwork Library".
     var name: String { get }
-    /// Keeps the frame and returns its id there (its key in the Keepers library), as stored in
+    /// Keeps the frame and returns its id there (its key in the Lightwork Library), as stored in
     /// `saved`.
     func keep(_ frame: KeptFrame) async throws -> String
     /// Removes a kept photo (deselecting it), by its key in the library. False if it failed,

@@ -192,7 +192,7 @@ private struct LibraryWelcome: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            KeepersIntro()
+            LightworkIntro()
             Button(action: connect) {
                 Text("Connect Camera").font(.headline).frame(maxWidth: .infinity)
             }
@@ -211,18 +211,18 @@ private struct LibraryWelcome: View {
 }
 
 /// The mark, the name and one line about the app (empty Library and the Connect sheet).
-struct KeepersIntro: View {
+struct LightworkIntro: View {
     var body: some View {
         VStack(spacing: 0) {
-            Image("KeepersMark")
+            Image("LightworkMark")
                 .resizable()
                 .scaledToFit()
                 .frame(width: 168, height: 168)
                 .accessibilityHidden(true)
-            Text("Keepers")
+            Text("Lightwork")
                 .font(.largeTitle.weight(.bold))
                 .padding(.top, 8)
-            Text("Bring a day's shots over from your camera, keep the best of each moment, and edit them in your Keepers Library.")
+            Text("Bring a day's shots over from your camera, keep the best of each moment, and edit them in your Lightwork Library.")
                 .font(.body)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -274,7 +274,7 @@ struct LibraryDayGrid: View {
                     }
                 }
             }
-            .navigationTitle(selecting ? "Select Keepers" : day.title)
+            .navigationTitle(selecting ? "Select Photos" : day.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -513,7 +513,7 @@ struct LibraryViewer: View {
                 actions.info = (keeper, shown?.id)
             }
             PhotoBarButton(title: "Delete", symbol: "trash",
-                           hint: "Deletes it from the Keepers Library on every device") {
+                           hint: "Deletes it from the Lightwork Library on every device") {
                 actions.perform(.deleteKeepers, [keeper.id])
             }
         }
@@ -577,7 +577,7 @@ struct FindOriginal: ViewModifier {
                 Button("OK", role: .cancel) {}
             } message: { key in
                 Text(library.keepers[key]?.originalStatus == .missing
-                     ? "Keepers edits from the original, and it isn't in the library. Find it in Files to edit again; exports meanwhile are preview size."
+                     ? "Lightwork edits from the original, and it isn't in the library. Find it in Files to edit again; exports meanwhile are preview size."
                      : "The original is still uploading from another device. You can edit once it arrives.")
             }
             .onChange(of: findingOriginal) { if findingOriginal != nil { picking = true } }
@@ -885,13 +885,13 @@ struct LibraryStoreBanner: View {
         case .full:
             let n = appLibrary.originalsWaiting
             return n > 0 ? "Google Drive is full · \(originals(n)) waiting" : "Google Drive is full"
-        case .unavailable: return "Can't reach the Keepers Library"
+        case .unavailable: return "Can't reach the Lightwork Library"
         }
     }
 
     private func detail(_ problem: AppLibrary.StoreProblem) -> String {
         switch problem {
-        case .signedOut: return "Your keepers are safe here. Sign in again to sync and upload originals."
+        case .signedOut: return "Your photos are safe here. Sign in again to sync and upload originals."
         case .full: return "New originals stay on this iPhone until there's room."
         case .unavailable(let reason): return reason
         }

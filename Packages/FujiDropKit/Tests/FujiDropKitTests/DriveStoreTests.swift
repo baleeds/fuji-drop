@@ -578,19 +578,19 @@ final class DriveStoreTests: XCTestCase {
     // MARK: Helpers
 
     func library(_ name: String, cellular: Bool = true,
-                 sleep: (@Sendable (TimeInterval) async throws -> Void)? = nil) throws -> KeepersLibrary {
+                 sleep: (@Sendable (TimeInterval) async throws -> Void)? = nil) throws -> LightworkLibrary {
         let catalog = temp.appendingPathComponent("\(name)-catalog")
         let client = DriveClient(transport: drive, tokens: FakeTokens(),
                                  retry: DriveRetryPolicy(maxAttempts: 4, baseDelay: 0.01, sleep: sleep ?? { _ in }))
-        let store = DriveStore(client: client, stateDirectory: KeepersLibrary.syncDirectory(in: catalog),
+        let store = DriveStore(client: client, stateDirectory: LightworkLibrary.syncDirectory(in: catalog),
                                cacheDirectory: temp.appendingPathComponent("\(name)-cache"),
                                options: DriveStore.Options(uploadChunkSize: 300, downloadChunkSize: 256),
                                cellular: { cellular })
         stores[name] = store
-        return try KeepersLibrary(store: store, catalogDirectory: catalog, device: DeviceID(name: name), now: clock.read)
+        return try LightworkLibrary(store: store, catalogDirectory: catalog, device: DeviceID(name: name), now: clock.read)
     }
 
-    func settle(_ a: KeepersLibrary, _ b: KeepersLibrary) async throws {
+    func settle(_ a: LightworkLibrary, _ b: LightworkLibrary) async throws {
         for _ in 0..<2 {
             try await a.reconcile()
             try await b.reconcile()

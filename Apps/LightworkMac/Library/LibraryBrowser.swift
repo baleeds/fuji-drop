@@ -130,7 +130,7 @@ private struct LibrarySidebar: View {
             List(selection: Binding(get: { item }, set: { if let new = $0 { select(new) } })) {
                 Section("Library") {
                     HStack {
-                        Label("All Keepers", systemImage: "photo.on.rectangle")
+                        Label("All Photos", systemImage: "photo.on.rectangle")
                         Spacer()
                         Text("\(model.listing.keepers.count)").foregroundStyle(.secondary).monospacedDigit()
                     }
@@ -227,11 +227,11 @@ private struct KeeperGrid: View {
             if !model.loaded && model.session.library != nil {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if days.isEmpty {
-                ContentUnavailableView(model.session.firstSyncPending ? "Getting your library…" : "No Keepers",
+                ContentUnavailableView(model.session.firstSyncPending ? "Getting your library…" : "No Photos",
                                        systemImage: "photo.on.rectangle",
                                        description: Text(model.session.firstSyncPending
-                                                         ? "Keepers from your other devices are on their way."
-                                                         : "Keepers you keep on your iPhone or Mac show here."))
+                                                         ? "Photos from your other devices are on their way."
+                                                         : "Photos you keep on your iPhone or Mac show here."))
             } else {
                 // The width is read outside the scroll view, so nothing inside it can change it.
                 GeometryReader { geo in
@@ -337,7 +337,7 @@ private struct DayHeader: View {
         HStack(alignment: .firstTextBaseline) {
             Text(day.title).font(.headline)
             Spacer()
-            Text("\(day.count) \(day.count == 1 ? "keeper" : "keepers")")
+            Text("\(day.count) \(day.count == 1 ? "photo" : "photos")")
                 .font(.callout)
                 .foregroundStyle(.secondary)
         }
@@ -370,8 +370,8 @@ private struct KeeperTile: View, Equatable {
             }
             .overlay {
                 if selected {
-                    Rectangle().strokeBorder(Color.keepers, lineWidth: 3)
-                    Rectangle().fill(Color.keepers.opacity(0.12))
+                    Rectangle().strokeBorder(Color.lightwork, lineWidth: 3)
+                    Rectangle().fill(Color.lightwork.opacity(0.12))
                 }
             }
             .contentShape(Rectangle())

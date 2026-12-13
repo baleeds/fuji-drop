@@ -19,7 +19,7 @@ struct LibraryStatusView: View {
                         LabeledContent("Folder", value: path)
                     }
                 } else {
-                    Text("Choose where the Keepers Library lives. Pick the same Google Drive account as your iPhone to share its keepers.")
+                    Text("Choose where the Lightwork Library lives. Pick the same Google Drive account as your iPhone to share its photos.")
                         .foregroundStyle(.secondary)
                 }
                 HStack {
@@ -45,7 +45,7 @@ struct LibraryStatusView: View {
             }
             if session.isEnabled {
                 Section("Sync") {
-                    LabeledContent("Keepers", value: keepers.map { "\($0)" } ?? "—")
+                    LabeledContent("Photos", value: keepers.map { "\($0)" } ?? "—")
                     if session.firstSyncPending { LabeledContent("Status", value: "Getting your library…") }
                     if let status = session.driveStatus { LabeledContent("Google Drive", value: status) }
                     if let last = session.lastSync {

@@ -22,7 +22,7 @@ public enum PasteReading {
     /// measured here are saved with the keeper (not for a variant from a newer app). Blocking
     /// work runs on the background queues; Vision requests go through `VisionGate` as
     /// everywhere.
-    public static func read(_ variant: Variant, of key: String, raw: URL, library: KeepersLibrary, auto: Bool,
+    public static func read(_ variant: Variant, of key: String, raw: URL, library: LightworkLibrary, auto: Bool,
                             regions: Bool = true, saving: Bool = true,
                             progress: AutoAdjust.Progress? = nil) async throws -> Read {
         let t0 = Date()
@@ -64,7 +64,7 @@ public enum PasteReading {
     /// Returns a result per target, in order; one that can't be read doesn't stop the rest.
     /// `progress` hears how many are done after each. Cancelled, it stops at once, the
     /// downloads with it; the targets not reached are left out.
-    public static func readAll(_ targets: [(key: String, variant: Variant)], library: KeepersLibrary, auto: Bool,
+    public static func readAll(_ targets: [(key: String, variant: Variant)], library: LightworkLibrary, auto: Bool,
                                regions: Bool = true, ahead: Int = 3,
                                original: @escaping @Sendable (String) async throws -> URL,
                                progress: @escaping @Sendable (_ done: Int, _ total: Int) -> Void = { _, _ in })
@@ -93,7 +93,7 @@ public enum PasteReading {
 
     /// `variant` as copied (⌘C): the settings it opens with on its original `raw`, its baseline,
     /// the original's as shot and size. Nothing measured.
-    public static func copy(_ variant: Variant, of key: String, raw: URL, library: KeepersLibrary,
+    public static func copy(_ variant: Variant, of key: String, raw: URL, library: LightworkLibrary,
                             camera: String?) async throws -> CopiedEdit {
         let target = try await read(variant, of: key, raw: raw, library: library, auto: false, regions: false).target
         return CopiedEdit(settings: target.settings, auto: target.auto, asShot: target.asShot, size: target.size, camera: camera)
@@ -115,7 +115,7 @@ public enum PasteReading {
     }
 }
 
-extension KeepersLibrary {
+extension LightworkLibrary {
     /// Pastes `copied` onto each of `refs` with `choices` (docs/PRESETS-PLAN.md, B4): each
     /// variant read (`PasteReading.readAll`, Auto run first where an Auto-based group needs a
     /// baseline it hasn't got), the edit worked out (`CopiedEdit.applied`), then all written
@@ -196,7 +196,7 @@ extension KeepersLibrary {
                 continue
             }
             guard !v.isReadOnly else {
-                failures.append((ref.key, "edited in a newer Keepers"))
+                failures.append((ref.key, "edited in a newer version of Lightwork"))
                 continue
             }
             targets.append((ref.key, v))

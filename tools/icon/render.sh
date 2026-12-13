@@ -11,9 +11,9 @@ for m in night tinted; do
   # App icons must be opaque RGB (no alpha channel).
   magick "$tmp/$m.png" -background black -alpha remove -alpha off "PNG24:$out/icon-$m.png"
 done
-rsvg-convert -w 600 -h 600 "$tmp/icon-mark.svg" -o "$here/../../Apps/FujiDrop/Assets.xcassets/KeepersMark.imageset/mark.png"
+rsvg-convert -w 600 -h 600 "$tmp/icon-mark.svg" -o "$here/../../Apps/FujiDrop/Assets.xcassets/LightworkMark.imageset/mark.png"
 # The Mac app's icon: the night artwork at every size its asset catalog lists, opaque like the iPhone's.
-mac="$here/../../Apps/KeepersMac/Assets.xcassets/AppIcon.appiconset"
+mac="$here/../../Apps/LightworkMac/Assets.xcassets/AppIcon.appiconset"
 for s in 16 32 128 256 512; do
   for x in 1 2; do
     px=$((s * x))

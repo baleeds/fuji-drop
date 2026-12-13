@@ -4,7 +4,7 @@ import ImageIO
 import SwiftUI
 import UIKit
 
-/// The Library: the keepers in the Keepers library, by day, in time order (moments are for
+/// The Library: the keepers in the Lightwork Library, by day, in time order (moments are for
 /// culling; the Library doesn't show them), each with its variants and local previews. Needs no
 /// camera.
 @MainActor
@@ -76,7 +76,7 @@ final class LibraryModel: ObservableObject {
         // The variants shown before are shown again whether or not the place is put back.
         savedPlace = UserDefaults.standard.data(forKey: Self.placeKey).flatMap { try? JSONDecoder().decode(Place.self, from: $0) }
         shownVariants = savedPlace?.variants ?? [:]
-        // The Keepers library changed (a keep, an edit, a sync), or opened.
+        // The Lightwork Library changed (a keep, an edit, a sync), or opened.
         libraryObservation = AppLibrary.shared.$revision
             .removeDuplicates()
             .dropFirst()
@@ -133,8 +133,8 @@ final class LibraryModel: ObservableObject {
         libraryLoad = Task { [weak self] in await self?.reloadLibrary(library) }
     }
 
-    /// Keepers from the Keepers library: each one's main variant and its local preview.
-    private func reloadLibrary(_ library: KeepersLibrary) async {
+    /// Keepers from the Lightwork Library: each one's main variant and its local preview.
+    private func reloadLibrary(_ library: LightworkLibrary) async {
         var found: [String: Keeper] = [:]
         for (key, keeper) in await LibraryListing.keepers(in: library) {
             let variants = keeper.variants.map { entry in

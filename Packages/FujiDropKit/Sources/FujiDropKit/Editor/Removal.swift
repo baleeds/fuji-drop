@@ -126,7 +126,7 @@ public struct RemovalPatch: Codable, Equatable, Sendable {
 }
 
 /// The removals' EXR files this app has, by hash, for renders to read: the library puts in the
-/// ones an edit names before it renders (`KeepersLibrary.loadDrawn`), the fill each one it makes.
+/// ones an edit names before it renders (`LightworkLibrary.loadDrawn`), the fill each one it makes.
 /// The holes go in `DrawnMasks`, as brushes' pixels do.
 public final class RemovalPatches: @unchecked Sendable {
     public static let shared = RemovalPatches()

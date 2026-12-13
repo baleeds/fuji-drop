@@ -852,7 +852,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         return s
     }
 
-    /// How Keepers' edits were stored in Photos (`PHAdjustmentData`) before the library: still
+    /// How Lightwork' edits were stored in Photos (`PHAdjustmentData`) before the library: still
     /// read from Auto's reference samples (their `.AAE` sidecars, `AutoReference`).
     public static let photosFormat = (identifier: "fujidrop.keepers.edit", version: "1")
 
@@ -897,7 +897,7 @@ extension EditSettings {
     public enum OpeningChange: Sendable, Equatable {
         /// Made before the film stocks: opens on Neutral at a new edit's exposure (plus its own).
         case beforeFilmStocks
-        /// Made on a burst stack Keepers no longer keeps: white balance and noise start again.
+        /// Made on a burst stack Lightwork no longer keeps: white balance and noise start again.
         case madeOnStack
     }
 

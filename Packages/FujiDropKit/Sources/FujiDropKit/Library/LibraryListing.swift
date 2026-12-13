@@ -1,7 +1,7 @@
 import CoreImage
 import Foundation
 
-/// The Keepers library as the Library screens list it, on the iPhone and the Mac: every keeper
+/// The Lightwork Library as the Library screens list it, on the iPhone and the Mac: every keeper
 /// with its variants and their local previews, grouped into days (newest first), each in time order. The Library shows no moments:
 /// they're for culling.
 public struct LibraryListing: Sendable {
@@ -95,7 +95,7 @@ public struct LibraryListing: Sendable {
     }
 
     /// Every keeper in the library with a main variant.
-    public static func keepers(in library: KeepersLibrary) async -> [String: Keeper] {
+    public static func keepers(in library: LightworkLibrary) async -> [String: Keeper] {
         var found: [String: Keeper] = [:]
         for item in await library.items {
             guard let main = await library.mainVariant(of: item.key) else { continue }
@@ -112,7 +112,7 @@ public struct LibraryListing: Sendable {
     }
 
     /// Reads the library and groups it.
-    public static func load(_ library: KeepersLibrary, samples: Int = 4) async -> LibraryListing {
+    public static func load(_ library: LightworkLibrary, samples: Int = 4) async -> LibraryListing {
         let keepers = await keepers(in: library)
         return LibraryListing(keepers: keepers, days: days(keepers.values.map { $0 }, samples: samples) {
             (date: $0.date, id: $0.id)
@@ -136,7 +136,7 @@ public struct LibraryListing: Sendable {
 public enum LibraryExportRender {
     /// Writes `variant` to `picture`: rendered from `original` as `preset` asks, or, without the
     /// original, from its preview at the preview's size (without location). `masks`: the
-    /// keeper's saved masks when the recipe uses them (`KeepersLibrary.masks(for:of:original:)`).
+    /// keeper's saved masks when the recipe uses them (`LightworkLibrary.masks(for:of:original:)`).
     public static func write(_ variant: Variant, original: URL?, masks: EditMasks?, preview: URL, to picture: URL,
                              preset: ExportPreset) async throws {
         if let original {

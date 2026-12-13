@@ -120,7 +120,7 @@ final class PresetsModel: ObservableObject {
         change("delete the preset") { try await $0.deletePreset(preset.id) }
     }
 
-    private func change<T>(_ what: String, _ body: @escaping (KeepersLibrary) async throws -> T) {
+    private func change<T>(_ what: String, _ body: @escaping (LightworkLibrary) async throws -> T) {
         guard let library = session.library else { return }
         Task {
             do { _ = try await body(library) } catch { failure = "Couldn't \(what): \(error.localizedDescription)" }

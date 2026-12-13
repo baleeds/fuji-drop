@@ -78,7 +78,7 @@ def main():
     else:
         ml = palettize_weights(ml, OptimizationConfig(global_config=OpPalettizerConfig(
             nbits=a.bits, granularity="per_grouped_channel", group_size=16)))
-    ml.short_description = "Light a photo was taken in (Keepers Auto, docs/AUTO-PLAN.md A8): zero-shot CLIP, prompts baked in."
+    ml.short_description = "Light a photo was taken in (Lightwork Auto, docs/AUTO-PLAN.md A8): zero-shot CLIP, prompts baked in."
     ml.author = f"open_clip {a.model} ({a.pretrained})"
     ml.license = a.licence
     ml.user_defined_metadata["classes"] = ",".join(names)

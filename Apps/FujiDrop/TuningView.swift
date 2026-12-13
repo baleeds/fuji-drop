@@ -79,7 +79,7 @@ struct TuningView: View {
                 } header: {
                     Text("Developer")
                 } footer: {
-                    Text(exportStatus ?? "Export writes the RAW and settings of every Keepers edit on Neutral, in the Keepers Library, into the app's Documents/AutoExport, for Auto's contact sheets on the Mac. Back up writes every Keepers edit on any stock into Documents/EditBackup.")
+                    Text(exportStatus ?? "Export writes the RAW and settings of every Lightwork edit on Neutral, in the Lightwork Library, into the app's Documents/AutoExport, for Auto's contact sheets on the Mac. Back up writes every Keepers edit on any stock into Documents/EditBackup.")
                 }
                 LibraryDeveloperSection(appLibrary: appLibrary)
                 Section {
@@ -120,7 +120,7 @@ struct TuningView: View {
             var status = allStocks
                 ? "Backed up \(r.exported) edits; skipped \(r.older) from before the film engine, \(r.notEdited) unedited."
                 : "Exported \(r.exported) on Neutral; skipped \(r.otherStock) on other stocks, \(r.older) from before the film engine, \(r.notEdited) unedited."
-            if r.jpegs > 0 { status += " \(r.jpegs) JPEG keepers left out (Auto reads RAWs)." }
+            if r.jpegs > 0 { status += " \(r.jpegs) JPEG photos left out (Auto reads RAWs)." }
             if r.waitingForWiFi > 0 { status += " \(r.waitingForWiFi) originals in Google Drive waiting for Wi-Fi (Use Cellular Data is off)." }
             if !r.failed.isEmpty { status += " Failed: " + r.failed.joined(separator: "; ") }
             exportStatus = status
@@ -244,7 +244,7 @@ private struct LogView: View {
     }
 }
 
-/// Settings › Keepers Library: where it lives and the Google account. (Sync and cache tools
+/// Settings › Lightwork Library: where it lives and the Google account. (Sync and cache tools
 /// are under Developer, `LibraryDeveloperSection`.)
 private struct LibrarySettingsSection: View {
     @ObservedObject var appLibrary: AppLibrary
@@ -262,7 +262,7 @@ private struct LibrarySettingsSection: View {
                 Text(error).font(.caption).foregroundStyle(.red)
             }
         } header: {
-            Text("Keepers Library")
+            Text("Lightwork Library")
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
                 Text(appLibrary.storeKind.detail)
@@ -332,7 +332,7 @@ private struct LibraryDeveloperSection: View {
             if appLibrary.storeKind == .drive {
                 Button("Clear Downloaded Originals") { cleared = appLibrary.clearDownloadedOriginals() }
             }
-            TextField("Keepers' iOS client ID", text: $appLibrary.driveClientID)
+            TextField("Lightwork's iOS client ID", text: $appLibrary.driveClientID)
                 .font(.caption.monospaced())
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()

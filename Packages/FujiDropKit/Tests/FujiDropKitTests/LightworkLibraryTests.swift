@@ -4,12 +4,12 @@ import XCTest
 /// The library engine against real folders on disk: one library per simulated device, each
 /// with its own catalog and its own copy of the library folder, and `FakeProvider` syncing
 /// the two copies the way Google Drive or Dropbox does (including their conflict copies).
-final class KeepersLibraryTests: XCTestCase {
+final class LightworkLibraryTests: XCTestCase {
     var temp: URL!
     var clock: TestClock!
 
     override func setUpWithError() throws {
-        temp = FileManager.default.temporaryDirectory.appendingPathComponent("KeepersLibraryTests-\(UUID().uuidString)")
+        temp = FileManager.default.temporaryDirectory.appendingPathComponent("LightworkLibraryTests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
         clock = TestClock(Date(timeIntervalSince1970: 1_796_292_000))
     }
@@ -50,7 +50,7 @@ final class KeepersLibraryTests: XCTestCase {
         XCTAssertEqual(variants.count, 1)
 
         // A fresh catalog (a new device on the same folder) adopts the item.json it finds.
-        let fresh = try KeepersLibrary(folder: LibraryFolder(root: phone.root, fileSystem: phone.fs),
+        let fresh = try LightworkLibrary(folder: LibraryFolder(root: phone.root, fileSystem: phone.fs),
                                        catalogDirectory: temp.appendingPathComponent("fresh"),
                                        device: DeviceID(name: "iPad"), now: clock.read)
         let adopted = try await fresh.keep(request)
@@ -252,7 +252,7 @@ final class KeepersLibraryTests: XCTestCase {
         try provider.sync()
         try await settle(phone, mac, provider)
         XCTAssertEqual(phone.files().filter { $0.hasSuffix("item.json") }.count, 1, "\(phone.files())")
-        let fresh = try KeepersLibrary(folder: LibraryFolder(root: phone.root, fileSystem: phone.fs),
+        let fresh = try LightworkLibrary(folder: LibraryFolder(root: phone.root, fileSystem: phone.fs),
                                        catalogDirectory: temp.appendingPathComponent("fresh"),
                                        device: DeviceID(name: "iPad"), now: clock.read)
         try await fresh.reconcile()
@@ -364,7 +364,7 @@ final class KeepersLibraryTests: XCTestCase {
         let item = try await phone.library.keep(request)
         try await settle(phone, mac, provider)
 
-        // A newer Keepers on the Mac rewrites the recipe with a version this app doesn't know.
+        // A newer Lightwork on the Mac rewrites the recipe with a version this app doesn't know.
         let path = "\(LibraryFolder.dayFolder(for: request.captureDate!))/DSCF1.keepers/\(LibraryFolder.variantFileName(item.mainVariant))"
         let url = mac.root.appendingPathComponent(path)
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
@@ -398,7 +398,7 @@ final class KeepersLibraryTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: phone.root.appendingPathComponent(path)), future)
         // The catalog keeps the bytes too, so a reopened library still knows it's read-only.
         try await phone.library.save()
-        let reopened = try KeepersLibrary(folder: LibraryFolder(root: phone.root, fileSystem: phone.fs),
+        let reopened = try LightworkLibrary(folder: LibraryFolder(root: phone.root, fileSystem: phone.fs),
                                           catalogDirectory: phone.catalog, device: phone.id, now: clock.read)
         let again = await reopened.variant(item.mainVariant, of: request.key)
         XCTAssertEqual(again?.isReadOnly, true)
@@ -505,7 +505,7 @@ final class KeepersLibraryTests: XCTestCase {
         XCTAssertEqual(status, .waitingToUpload)
 
         // The app quits; the outbox is on disk.
-        let reopened = try KeepersLibrary(folder: LibraryFolder(root: phone.root, fileSystem: phone.fs),
+        let reopened = try LightworkLibrary(folder: LibraryFolder(root: phone.root, fileSystem: phone.fs),
                                           catalogDirectory: phone.catalog, device: phone.id, now: clock.read)
         phone.fs.failWrites = false
         let left = await reopened.flushOutbox()
@@ -652,7 +652,7 @@ final class KeepersLibraryTests: XCTestCase {
         XCTAssertEqual(third.updated, [key])
 
         started = Date()
-        let reopened = try KeepersLibrary(folder: LibraryFolder(root: mac.root, fileSystem: mac.fs),
+        let reopened = try LightworkLibrary(folder: LibraryFolder(root: mac.root, fileSystem: mac.fs),
                                           catalogDirectory: mac.catalog, device: mac.id, now: clock.read)
         let loaded = await reopened.count
         let load = Date().timeIntervalSince(started)
@@ -683,7 +683,7 @@ final class KeepersLibraryTests: XCTestCase {
         let root: URL
         let catalog: URL
         let fs: TestFileSystem
-        let library: KeepersLibrary
+        let library: LightworkLibrary
 
         /// Every file in the folder, relative, sorted.
         func files() -> [String] { FakeProvider.files(in: root).keys.sorted() }
@@ -696,7 +696,7 @@ final class KeepersLibraryTests: XCTestCase {
         let catalog = temp.appendingPathComponent("\(name)-catalog")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let fs = TestFileSystem()
-        let library = try KeepersLibrary(folder: LibraryFolder(root: root, fileSystem: fs), catalogDirectory: catalog,
+        let library = try LightworkLibrary(folder: LibraryFolder(root: root, fileSystem: fs), catalogDirectory: catalog,
                                          device: id, now: clock.read)
         return Device(id: id, root: root, catalog: catalog, fs: fs, library: library)
     }

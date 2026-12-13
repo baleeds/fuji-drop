@@ -145,7 +145,7 @@ private struct RootContent: View {
                 .pickerStyle(.segmented)
                 .frame(width: 200)
             } else {
-                Text("Keepers").font(.headline)
+                Text("Lightwork").font(.headline)
             }
         }
         if !inSession {
@@ -173,7 +173,7 @@ struct SettingsButton: View {
 }
 
 /// The keep control in a photo's top-left corner: an empty ring, blue once tapped (keeping),
-/// green once it's in the Keepers library. `count` above 1 shows how many frames of a moment
+/// green once it's in the Lightwork Library. `count` above 1 shows how many frames of a moment
 /// are kept. Un-tapping a kept frame deletes it from the library.
 struct SelectionCircle: View {
     enum Kind {
@@ -256,7 +256,7 @@ struct SuggestedBadge: View {
 struct SaveTip: Tip {
     var title: Text { Text("Tap the circle to keep a photo") }
     var message: Text? {
-        Text("It goes into your Keepers Library, RAW and all. Tap a moment to see every frame; the star marks the one that looks best.")
+        Text("It goes into your Lightwork Library, RAW and all. Tap a moment to see every frame; the star marks the one that looks best.")
     }
     var image: Image? { Image(systemName: "checkmark.circle") }
 }
@@ -292,11 +292,11 @@ private struct DaysFeed: View {
         let skipped = model.skippedNonRAW
         if case .files(let name) = model.source {
             let other = skipped == 0 ? "" : " It has \(skipped) other \(skipped == 1 ? "photo" : "photos")."
-            return "Keepers works with the RAW files \(Cameras.makeNames) cameras make (\(Cameras.rawTypes)), and \(name) has none.\(other)"
+            return "Lightwork works with the RAW files \(Cameras.makeNames) cameras make (\(Cameras.rawTypes)), and \(name) has none.\(other)"
         }
         let other = skipped == 0 ? "The card has no photos." :
             "The card has \(skipped) other \(skipped == 1 ? "photo" : "photos")."
-        return "Keepers works with the RAW files \(Cameras.makeNames) cameras make (\(Cameras.rawTypes)). \(other) Set the camera's image quality to include RAW, and shoot a few."
+        return "Lightwork works with the RAW files \(Cameras.makeNames) cameras make (\(Cameras.rawTypes)). \(other) Set the camera's image quality to include RAW, and shoot a few."
     }
 }
 
@@ -429,7 +429,7 @@ private struct ConnectView: View {
     var body: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 24)
-            KeepersIntro()
+            LightworkIntro()
             Spacer(minLength: 24)
             if showsSteps { steps }
             Spacer(minLength: 24)

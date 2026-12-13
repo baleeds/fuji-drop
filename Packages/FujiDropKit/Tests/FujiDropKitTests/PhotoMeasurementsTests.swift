@@ -226,7 +226,7 @@ final class PhotoMeasurementsTests: XCTestCase {
     func testTheItemWaitsForItsMeasurementFiles() async throws {
         let source = try ZoomedRenderTests.fixture()
         let gate = GatedStore(store.device())
-        let phone = try KeepersLibrary(store: gate, catalogDirectory: temp.appendingPathComponent("iPhone-catalog"),
+        let phone = try LightworkLibrary(store: gate, catalogDirectory: temp.appendingPathComponent("iPhone-catalog"),
                                        device: DeviceID(name: "iPhone"), now: clock.read)
         let mac = try library("Mac")
         let request = try keepRequest(1)
@@ -252,7 +252,7 @@ final class PhotoMeasurementsTests: XCTestCase {
     /// device fetches it for the variant's renders.
     func testBrushFilesGoAheadOfTheVariant() async throws {
         let gate = GatedStore(store.device())
-        let phone = try KeepersLibrary(store: gate, catalogDirectory: temp.appendingPathComponent("iPhone-catalog"),
+        let phone = try LightworkLibrary(store: gate, catalogDirectory: temp.appendingPathComponent("iPhone-catalog"),
                                        device: DeviceID(name: "iPhone"), now: clock.read)
         let mac = try library("Mac")
         let request = try keepRequest(1)
@@ -381,7 +381,7 @@ final class PhotoMeasurementsTests: XCTestCase {
         let source = try ZoomedRenderTests.fixture()
         let phone = try library("iPhone")
         let gate = GatedStore(store.device())
-        let mac = try KeepersLibrary(store: gate, catalogDirectory: temp.appendingPathComponent("Mac-catalog"),
+        let mac = try LightworkLibrary(store: gate, catalogDirectory: temp.appendingPathComponent("Mac-catalog"),
                                      device: DeviceID(name: "Mac"), now: clock.read)
         let request = try keepRequest(1)
         let item = try await phone.keep(request)
@@ -402,7 +402,7 @@ final class PhotoMeasurementsTests: XCTestCase {
         do {
             _ = try await mac.regenerateMasks(of: request.key, groups: ["scene.sky"], source: source)
             XCTFail("regenerated over a record it couldn't read")
-        } catch is KeepersLibrary.SavedMasksUnreadable {}
+        } catch is LightworkLibrary.SavedMasksUnreadable {}
 
         await gate.setFailMeasurementReads(false)
         let saved = await mac.savedMeasurements(of: request.key)
@@ -526,7 +526,7 @@ final class PhotoMeasurementsTests: XCTestCase {
     // MARK: Helpers
 
     /// Waits for `library`'s outbox to empty (measurements are sent in the background).
-    func sent(_ library: KeepersLibrary) async throws {
+    func sent(_ library: LightworkLibrary) async throws {
         for _ in 0..<500 {
             if await library.flushOutbox() == 0 { return }
             try await Task.sleep(for: .milliseconds(10))
@@ -534,8 +534,8 @@ final class PhotoMeasurementsTests: XCTestCase {
         XCTFail("the outbox didn't empty")
     }
 
-    func library(_ name: String) throws -> KeepersLibrary {
-        try KeepersLibrary(store: store.device(), catalogDirectory: temp.appendingPathComponent("\(name)-catalog"),
+    func library(_ name: String) throws -> LightworkLibrary {
+        try LightworkLibrary(store: store.device(), catalogDirectory: temp.appendingPathComponent("\(name)-catalog"),
                            device: DeviceID(name: name), now: clock.read)
     }
 

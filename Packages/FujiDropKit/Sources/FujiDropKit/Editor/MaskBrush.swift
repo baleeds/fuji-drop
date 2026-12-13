@@ -34,14 +34,14 @@ public struct MaskBrush: Codable, Hashable, Sendable {
 /// The brush selections' and smart selections' pixels this app has (docs/MASKS-PLAN.md M5 steps 3,
 /// 4), by file: what the renders read their pixels from. Content-addressed, so a file's pixels are the same wherever
 /// they were read; the library puts in the ones an edit names before it renders
-/// (`KeepersLibrary.loadDrawn`), the editor each stroke as it's made. Their PNGs are kept (small:
+/// (`LightworkLibrary.loadDrawn`), the editor each stroke as it's made. Their PNGs are kept (small:
 /// strokes compress well), the pictures made from them only for the last few used.
 public final class DrawnMasks: @unchecked Sendable {
     public static let shared = DrawnMasks()
 
     private let lock = NSLock()
     /// Files' PNGs, the most recently used last, up to `pngBytesKept`: one let go is read again
-    /// from where the library keeps it (`KeepersLibrary.loadDrawn`) when it's next needed.
+    /// from where the library keeps it (`LightworkLibrary.loadDrawn`) when it's next needed.
     private var pngs: [(hash: String, png: Data)] = []
     private var pngBytes = 0
     private let pngBytesKept: Int

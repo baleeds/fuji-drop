@@ -39,7 +39,7 @@ struct PhotoLabel: View {
 }
 
 extension OpenURLAction {
-    /// Opens Keepers' page in the Settings app.
+    /// Opens Lightwork' page in the Settings app.
     func settings() { self(URL(string: UIApplication.openSettingsURLString)!) }
     /// Opens the Photos app.
     func photos() { self(URL(string: "photos-redirect://")!) }

@@ -131,7 +131,7 @@ public struct KeeperItem: Codable, Hashable, Sendable {
     public var camera: CameraInfo?
     /// The auto masks and what was measured with them (docs/MASKS-PLAN.md M2), shared by every
     /// variant and device: a reference to their record, a measurement file in the store.
-    /// Measured once from the original (`KeepersLibrary.recordMeasurements`) and replaced only by
+    /// Measured once from the original (`LightworkLibrary.recordMeasurements`) and replaced only by
     /// Regenerate; not an edit (`filled(from:)`). An older app drops it when it writes the item
     /// back, and the next device to open the photo measures again.
     public var measurements: PhotoMeasurements.Ref?
@@ -444,11 +444,11 @@ public enum LibraryError: Error, Equatable, Sendable {
 extension LibraryError: LocalizedError {
     public var errorDescription: String? {
         switch self {
-        case .readOnly: return "It was made by a newer Keepers, so this one can't change it."
-        case .unknownItem: return "It isn't in the Keepers library any more."
+        case .readOnly: return "It was made by a newer version of Lightwork, so this one can't change it."
+        case .unknownItem: return "It isn't in the Lightwork Library any more."
         case .unknownVariant: return "That variant isn't in the library any more."
         case .unknownPreset: return "That preset isn't in the library any more."
-        case .lastVariant: return "A keeper keeps at least one variant."
+        case .lastVariant: return "A photo keeps at least one variant."
         case .folderUnavailable: return "The library's folder can't be reached."
         case .unreadableRecord(let name): return "Couldn't read \(name)."
         case .notTheSameFile: return "That isn't the same file: its size is different."

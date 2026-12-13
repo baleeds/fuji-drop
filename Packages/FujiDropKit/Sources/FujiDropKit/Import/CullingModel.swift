@@ -141,7 +141,7 @@ public final class CullingModel: ObservableObject {
 
     public let camera = CameraSession()
     public let configuration: ImportConfiguration
-    /// Where kept frames go (the Keepers library).
+    /// Where kept frames go (the Lightwork Library).
     public let destination: KeepDestination
     let store: CullingStore
 
@@ -193,7 +193,7 @@ public final class CullingModel: ObservableObject {
     @Published public internal(set) var cacheUsage = PreviewCache.Usage(files: 0, bytes: 0)
     @Published public internal(set) var skippedNonRAW = 0
     /// Picks and keeps (see `PickBook`), written to the store as they change.
-    /// Keys kept somewhere this device's picks don't know about: the Keepers library, which
+    /// Keys kept somewhere this device's picks don't know about: the Lightwork Library, which
     /// may hold frames kept on another device ("kept anywhere counts"). The app sets it; they
     /// show as kept, and deselecting one removes it from the library. Matched by file name and
     /// size (`keptElsewhereKey`), not the camera part of the key.

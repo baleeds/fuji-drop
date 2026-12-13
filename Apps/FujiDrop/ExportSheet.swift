@@ -99,7 +99,7 @@ struct ExportSheet: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle(keys.count == 1 ? "Export" : "Export \(keys.count) keepers")
+            .navigationTitle(keys.count == 1 ? "Export" : "Export \(keys.count) photos")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

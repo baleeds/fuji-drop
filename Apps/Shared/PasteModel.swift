@@ -19,7 +19,7 @@ protocol PasteEditor: AnyObject {
 /// B4, B6, B7). Copy reads an edit: the photo open in the editor as it is, else a variant from
 /// the library (its original downloaded if need be). Choose What to Paste opens the sheet to
 /// choose Off · Fixed · Auto per group first; Paste Edit pastes at once with the last choices.
-/// The paste itself is the kit's (`KeepersLibrary.paste`); here are the clip, the run with its
+/// The paste itself is the kit's (`LightworkLibrary.paste`); here are the clip, the run with its
 /// progress (`status`, the Mac's footer and the iPhone's banner) and one Undo for the whole
 /// paste.
 @MainActor
@@ -121,7 +121,7 @@ final class PasteModel: ObservableObject {
     /// `ref`'s edit as copied: from the editor as it is this moment when it's the photo open,
     /// else from the library (its original downloaded if it isn't here). Nil when the photo or
     /// variant is gone. A new preset is made from this too. `item`: `ref`'s, if it's been looked up.
-    func read(_ ref: VariantRef, library: KeepersLibrary, item: KeeperItem? = nil) async throws -> Clip? {
+    func read(_ ref: VariantRef, library: LightworkLibrary, item: KeeperItem? = nil) async throws -> Clip? {
         var item = item
         if item == nil { item = await library.item(ref.key) }
         guard let item else { return nil }
@@ -179,7 +179,7 @@ final class PasteModel: ObservableObject {
     /// and then what it did, with one Undo. `applying`: what the footer says is applied (a
     /// preset's name in quotes, or Auto); nil for a paste.
     private func start(applying: String?, onto refs: [VariantRef],
-                       _ operation: @escaping (KeepersLibrary, _ original: @escaping @Sendable (String) async throws -> URL,
+                       _ operation: @escaping (LightworkLibrary, _ original: @escaping @Sendable (String) async throws -> URL,
                                                _ progress: @escaping @Sendable (PasteReading.Progress) -> Void) async -> PasteReading.Outcome) {
         guard !isRunning, !refs.isEmpty, let library = session.library else { return }
         isRunning = true
@@ -239,7 +239,7 @@ final class PasteModel: ObservableObject {
         editor.takeFromLibrary(settings: recipe.settings, auto: recipe.auto)
     }
 
-    private static func names(_ keys: [String], library: KeepersLibrary) async -> [String: String] {
+    private static func names(_ keys: [String], library: LightworkLibrary) async -> [String: String] {
         var names: [String: String] = [:]
         for key in keys { names[key] = await library.item(key)?.name }
         return names

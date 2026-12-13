@@ -5,7 +5,7 @@ import TipKit
 @main
 struct FujiDropApp: App {
     @Environment(\.scenePhase) private var scenePhase
-    @UIApplicationDelegateAdaptor(KeepersAppDelegate.self) private var appDelegate
+    @UIApplicationDelegateAdaptor(LightworkAppDelegate.self) private var appDelegate
 
     init() {
         try? Tips.configure()
@@ -25,7 +25,7 @@ struct FujiDropApp: App {
             RootView()
         }
         .onChange(of: scenePhase, initial: true) {
-            // The Keepers library's catalog is saved going to the background (and after syncs).
+            // The Lightwork Library's catalog is saved going to the background (and after syncs).
             if scenePhase == .background { AppLibrary.shared.enterBackground() }
             if scenePhase == .active { AppLibrary.shared.enterForeground() }
         }

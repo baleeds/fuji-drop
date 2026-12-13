@@ -23,7 +23,7 @@ struct CullView: View {
     @FocusState private var focused: Bool
     /// The frame last on screen in each day, by the day's id: leaving culling (the Library,
     /// another day) and coming back picks up there rather than at the first moment. Kept while
-    /// Keepers is open; the view itself goes each time.
+    /// Lightwork is open; the view itself goes each time.
     @MainActor private static var lastShown: [String: String] = [:]
     /// The frame `resume` just put back: the moment's best frame, once scored, doesn't replace it.
     @State private var resumed: String?
@@ -390,7 +390,7 @@ private struct MomentRow: View, Equatable {
             .frame(height: 104)
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .overlay {
-                RoundedRectangle(cornerRadius: 6).strokeBorder(current ? Color.keepers : .clear, lineWidth: 3)
+                RoundedRectangle(cornerRadius: 6).strokeBorder(current ? Color.lightwork : .clear, lineWidth: 3)
             }
             .overlay(alignment: .bottomLeading) {
                 Text(label).modifier(Badge(compact: true)).padding(4)
@@ -430,7 +430,7 @@ private struct MomentStrip: View {
                             .clipShape(RoundedRectangle(cornerRadius: 5))
                             .overlay {
                                 RoundedRectangle(cornerRadius: 6)
-                                    .strokeBorder(id == shown ? Color.keepers : .clear, lineWidth: 3)
+                                    .strokeBorder(id == shown ? Color.lightwork : .clear, lineWidth: 3)
                                     .padding(-2)
                             }
                             .overlay(alignment: .topLeading) {
@@ -524,7 +524,7 @@ private struct FacesPanel: View {
                                         .frame(width: 132, height: 88)
                                         .overlay {
                                             if id == shown {
-                                                RoundedRectangle(cornerRadius: 6).strokeBorder(Color.keepers, lineWidth: 2)
+                                                RoundedRectangle(cornerRadius: 6).strokeBorder(Color.lightwork, lineWidth: 2)
                                             }
                                         }
                                         .onTapGesture { select(id) }

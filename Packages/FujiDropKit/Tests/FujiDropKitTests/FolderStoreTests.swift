@@ -2,7 +2,7 @@
 import XCTest
 
 /// The Local folder store when files can't be copied, read or written, and its claims.
-extension KeepersLibraryTests {
+extension LightworkLibraryTests {
     func testOriginalCopyKeptWhenMovingItFails() async throws {
         let phone = try device("iPhone")
         let request = try keepRequest(1)

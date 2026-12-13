@@ -79,7 +79,7 @@ public enum PhotoAction: String, CaseIterable, Sendable {
         }
     }
 
-    /// Its title, as the menu shows it now: "Paste Edit to 3", "Delete 3 Keepers…", "Done".
+    /// Its title, as the menu shows it now: "Paste Edit to 3", "Delete 3 Photos…", "Done".
     public func title(_ s: State) -> String {
         switch self {
         case .edit: return s.editing ? "Done" : "Edit"
@@ -96,7 +96,7 @@ public enum PhotoAction: String, CaseIterable, Sendable {
         case .deleteVariant:
             guard let one = s.one, one.variants > 1 else { return "Delete Variant…" }
             return "Delete Variant “\(one.variantName)”…"
-        case .deleteKeepers: return s.count > 1 ? "Delete \(s.count) Keepers…" : "Delete Keeper…"
+        case .deleteKeepers: return s.count > 1 ? "Delete \(s.count) Photos…" : "Delete Photo…"
         }
     }
 

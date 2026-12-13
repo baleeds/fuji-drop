@@ -1,7 +1,7 @@
 import Foundation
 
 /// Developer › Export Edits for Auto: the owner's edits as ground truth for Auto
-/// (`docs/AUTO-PLAN.md`), from the Keepers library (`LibrarySession.exportEdits`). Each edit is
+/// (`docs/AUTO-PLAN.md`), from the Lightwork Library (`LibrarySession.exportEdits`). Each edit is
 /// its original and, beside it, `<name>.json` (the edit's `EditSettings`).
 public struct EditExport: Sendable {
     public var exported = 0

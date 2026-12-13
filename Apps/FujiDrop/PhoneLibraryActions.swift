@@ -134,7 +134,7 @@ final class PhoneLibraryActions: ObservableObject {
     }
 
     /// Runs a change to the library's variants, then refreshes.
-    private func variantChange(_ change: @escaping (KeepersLibrary) async throws -> Void) {
+    private func variantChange(_ change: @escaping (LightworkLibrary) async throws -> Void) {
         Task {
             guard let lib = AppLibrary.shared.library else { return }
             do {
@@ -288,7 +288,7 @@ private struct PhoneActionsHost: ViewModifier {
                 Button(deleteButton(request), role: .destructive) { actions.confirmed(request) }
             } message: { request in
                 switch request {
-                case .keepers: Text("The original and all its variants leave the Keepers Library on every device. Photos you exported stay where they are.")
+                case .keepers: Text("The original and all its variants leave the Lightwork Library on every device. Photos you exported stay where they are.")
                 case .variant: Text("This variant is deleted on every device. Photos you exported stay where they are.")
                 }
             }
@@ -319,12 +319,12 @@ private struct PhoneActionsHost: ViewModifier {
 
     private var deleteTitle: String {
         if case .variant = actions.confirmDelete { return "Delete Variant?" }
-        return "Delete Keeper?"
+        return "Delete Photo?"
     }
 
     private func deleteButton(_ request: LibraryDelete) -> String {
         switch request {
-        case .keepers(let keys): return keys.count > 1 ? "Delete \(keys.count) Keepers" : "Delete"
+        case .keepers(let keys): return keys.count > 1 ? "Delete \(keys.count) Photos" : "Delete"
         case .variant(let v): return "Delete “\(v.name)”"
         }
     }

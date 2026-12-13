@@ -274,11 +274,11 @@ private struct ToolTabs: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
-                    .foregroundStyle(selected ? Color.keepers : .secondary)
-                    .background(selected ? Color.keepers.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 7))
+                    .foregroundStyle(selected ? Color.lightwork : .secondary)
+                    .background(selected ? Color.lightwork.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 7))
                     .overlay(alignment: .topTrailing) {
                         if model.isAdjusted(tool) {
-                            Circle().fill(Color.keepers).frame(width: 5, height: 5).padding(5)
+                            Circle().fill(Color.lightwork).frame(width: 5, height: 5).padding(5)
                         }
                     }
                     .contentShape(Rectangle())
@@ -362,7 +362,7 @@ struct EditSlider: View {
                 onEditing?(editing)
             }
             .controlSize(.small)
-            .tint(Color.keepers.opacity(editing ? 1 : Self.restingOpacity))
+            .tint(Color.lightwork.opacity(editing ? 1 : Self.restingOpacity))
         }
     }
 
@@ -405,12 +405,12 @@ private struct Chip: View {
             HStack(spacing: 4) {
                 if let systemImage { Image(systemName: systemImage) }
                 Text(title).lineLimit(1)
-                if dot { Circle().fill(Color.keepers).frame(width: 5, height: 5) }
+                if dot { Circle().fill(Color.lightwork).frame(width: 5, height: 5) }
             }
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(.bordered)
-        .tint(selected ? Color.keepers : .gray)
+        .tint(selected ? Color.lightwork : .gray)
     }
 }
 
@@ -490,9 +490,9 @@ private struct StockControls: View {
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(selected ? Color.keepers : .clear, lineWidth: 2))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(selected ? Color.lightwork : .clear, lineWidth: 2))
                 Text(title).font(.caption).lineLimit(1)
-                    .foregroundStyle(selected ? Color.keepers : .primary)
+                    .foregroundStyle(selected ? Color.lightwork : .primary)
             }
         }
         .buttonStyle(.plain)
@@ -591,7 +591,7 @@ private struct MixerControls: View {
                         .overlay { if selected == color { Circle().strokeBorder(Color.primary, lineWidth: 2) } }
                         .overlay(alignment: .topTrailing) {
                             if !mixer[color].isIdentity {
-                                Circle().fill(Color.keepers).frame(width: 5, height: 5)
+                                Circle().fill(Color.lightwork).frame(width: 5, height: 5)
                             }
                         }
                         .frame(maxWidth: .infinity)
@@ -1111,7 +1111,7 @@ private struct CropControls: View {
     var body: some View {
         Button(model.cropping ? "Done" : "Show Crop Frame") { model.cropping.toggle() }
             .buttonStyle(.borderedProminent)
-            .tint(model.cropping ? Color.keepers : .gray)
+            .tint(model.cropping ? Color.lightwork : .gray)
             .frame(maxWidth: .infinity)
             .help(model.cropping ? "Show the crop (↵)" : "Show the whole picture with the crop frame (C)")
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 64), spacing: 6)], alignment: .leading, spacing: 6) {

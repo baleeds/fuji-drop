@@ -11,7 +11,7 @@ extension LibrarySession.StoreKind {
     var title: String { self == .local ? "A folder on this Mac" : "Google Drive" }
 }
 
-/// The Mac's side of the library session. Uploads run whenever Keepers is open (there's no
+/// The Mac's side of the library session. Uploads run whenever Lightwork is open (there's no
 /// background hand-over as on the iPhone), and the local store is a folder the owner picks,
 /// remembered as a security-scoped bookmark.
 @MainActor
@@ -74,7 +74,7 @@ final class MacLibraryHost: LibrarySessionHost {
         return (url, stale)
     }
 
-    /// Asks for the library's folder: an existing Keepers Library, or an empty folder for a new one.
+    /// Asks for the library's folder: an existing Lightwork Library, or an empty folder for a new one.
     func pickFolder() -> URL? {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
@@ -82,7 +82,7 @@ final class MacLibraryHost: LibrarySessionHost {
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
         panel.prompt = "Use This Folder"
-        panel.message = "Choose a Keepers Library folder, or an empty folder for a new library."
+        panel.message = "Choose a Lightwork Library folder, or an empty folder for a new library."
         return panel.runModal() == .OK ? panel.url : nil
     }
 }

@@ -75,7 +75,7 @@ final class MacLibraryModel: ObservableObject {
     /// The variant last shown of each keeper, when not its main one: shown again when paging
     /// back to it.
     private var lastVariant: [String: UUID] = [:]
-    /// Where Keepers was when it last closed, until the first listing.
+    /// Where Lightwork was when it last closed, until the first listing.
     private var restoring: Place?
     /// Something asked for that failed (rename, delete…), shown once.
     @Published var failure: String?
@@ -84,7 +84,7 @@ final class MacLibraryModel: ObservableObject {
     /// Culling, told which frames are kept anywhere.
     private let culling: CullingModel
     private var watch: AnyCancellable?
-    /// Saves the place as Keepers goes to the back or quits, rather than on every page or scroll.
+    /// Saves the place as Lightwork goes to the back or quits, rather than on every page or scroll.
     private var saving: AnyCancellable?
     private var loading: Task<Void, Never>?
 
@@ -181,7 +181,7 @@ final class MacLibraryModel: ObservableObject {
     }
     private static let placeKey = "library.mac.place"
 
-    /// Written as Keepers goes to the back or quits, once the library has loaded (and anything
+    /// Written as Lightwork goes to the back or quits, once the library has loaded (and anything
     /// saved from the last launch has been put back): a library closed (signed out) leaves the
     /// last place as it was.
     private func savePlace() {
@@ -221,7 +221,7 @@ final class MacLibraryModel: ObservableObject {
 
     var scopeTitle: String {
         switch scope {
-        case .all: return "All Keepers"
+        case .all: return "All Photos"
         case .day(let id): return listing.days.first { $0.id == id }?.title ?? ""
         }
     }
@@ -365,12 +365,12 @@ final class MacLibraryModel: ObservableObject {
     /// it first, becomes current (the gallery stays on it).
     func deleteKeepers(_ keys: [String]) {
         change { $0.remove(Set(keys)) }
-        change("Couldn't delete \(keys.count == 1 ? "the keeper" : "the keepers")", originals: true) { library in
+        change("Couldn't delete \(keys.count == 1 ? "the photo" : "the photos")", originals: true) { library in
             for key in keys { try await library.deleteKeeper(key) }
         }
     }
 
-    private func change(_ title: String, originals: Bool = false, _ work: @escaping (KeepersLibrary) async throws -> Void) {
+    private func change(_ title: String, originals: Bool = false, _ work: @escaping (LightworkLibrary) async throws -> Void) {
         guard let library = session.library else { return }
         Task {
             do {

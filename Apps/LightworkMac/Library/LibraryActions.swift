@@ -386,7 +386,7 @@ private struct LibraryActionsHost: ViewModifier {
         switch actions.confirmDelete {
         case .variant(let v)?: return "Delete “\(v.name)”?"
         case .keepers(let keys)?:
-            return keys.count == 1 ? "Delete \(actions.model.listing.keepers[keys[0]]?.name ?? "this keeper")?" : "Delete \(keys.count) keepers?"
+            return keys.count == 1 ? "Delete \(actions.model.listing.keepers[keys[0]]?.name ?? "this photo")?" : "Delete \(keys.count) photos?"
         case nil: return ""
         }
     }

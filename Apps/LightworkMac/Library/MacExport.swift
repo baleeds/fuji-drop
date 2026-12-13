@@ -69,7 +69,7 @@ final class MacExportQueue: ObservableObject {
     // MARK: Running
 
     /// Exports `targets`. For a folder, `folder` is where (picked in the open panel, so the
-    /// sandbox lets Keepers write there while it runs).
+    /// sandbox lets Lightwork write there while it runs).
     func start(_ targets: [ExportTarget], to: To, folder: URL?, preset: ExportPreset) {
         guard !isRunning, !targets.isEmpty, let library = session.library else { return }
         progress = Progress(to: to, total: targets.count, folder: folder)
@@ -118,7 +118,7 @@ final class MacExportQueue: ObservableObject {
         progress = nil
     }
 
-    private func export(_ target: ExportTarget, library: KeepersLibrary, to: To, folder: URL, temp: URL,
+    private func export(_ target: ExportTarget, library: LightworkLibrary, to: To, folder: URL, temp: URL,
                         preset: ExportPreset, runID: Int) async throws {
         guard let item = await library.item(target.key), let variant = await library.variant(target.variant, of: target.key),
               !variant.deleted else { throw LibraryOriginalError.notInLibrary }
@@ -140,7 +140,7 @@ final class MacExportQueue: ObservableObject {
         }
         let masks = await library.masks(for: variant, of: target.key, original: original)
         // Without a brush's or smart selection's pixels the export would quietly leave its mask out.
-        guard library.hasDrawn(variant) else { throw KeepersLibrary.BrushesMissing() }
+        guard library.hasDrawn(variant) else { throw LightworkLibrary.BrushesMissing() }
         try await LibraryExportRender.write(variant, original: original, masks: masks, preview: preview, to: picture, preset: preset)
         var raw: URL?
         if preset.includeRAW, let original {
@@ -197,7 +197,7 @@ struct ExportSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(targets.count == 1 ? "Export \(name(targets[0]))" : "Export \(targets.count) Keepers").font(.headline)
+            Text(targets.count == 1 ? "Export \(name(targets[0]))" : "Export \(targets.count) Photos").font(.headline)
             Form {
                 Picker("To", selection: $to) {
                     ForEach(MacExportQueue.To.allCases) { Text($0.title).tag($0) }
@@ -232,7 +232,7 @@ struct ExportSheet: View {
     }
 
     private func name(_ target: ExportTarget) -> String {
-        model.listing.keepers[target.key]?.name ?? "Keeper"
+        model.listing.keepers[target.key]?.name ?? "Photo"
     }
 
     private var missingOriginals: Int {

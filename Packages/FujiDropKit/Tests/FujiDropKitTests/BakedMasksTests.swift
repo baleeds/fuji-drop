@@ -128,7 +128,7 @@ final class BakedMasksTests: XCTestCase {
     /// on open, and saved then, so the Masks tool reads them baked.
     func testOpeningMattesOnce() async throws {
         let source = try ZoomedRenderTests.fixture(width: 2400, height: 1600)
-        let library = try KeepersLibrary(store: store.device(), catalogDirectory: temp.appendingPathComponent("catalog"),
+        let library = try LightworkLibrary(store: store.device(), catalogDirectory: temp.appendingPathComponent("catalog"),
                                          device: DeviceID(name: "iPhone"), now: clock.read)
         let key = "DSCF9.DNG-1"
         _ = try await library.keep(KeepRequest(key: key, name: "DSCF9", captureDate: clock.now.addingTimeInterval(-3600),
@@ -156,7 +156,7 @@ final class BakedMasksTests: XCTestCase {
     /// record again, the same generation, baked; every device prefers the baked one.
     func testOlderRecordsAreBakedAndSaved() async throws {
         let source = try ZoomedRenderTests.fixture(width: 2400, height: 1600)
-        let library = try KeepersLibrary(store: store.device(), catalogDirectory: temp.appendingPathComponent("catalog"),
+        let library = try LightworkLibrary(store: store.device(), catalogDirectory: temp.appendingPathComponent("catalog"),
                                          device: DeviceID(name: "iPhone"), now: clock.read)
         let key = "DSCF9.DNG-1"
         _ = try await library.keep(KeepRequest(key: key, name: "DSCF9", captureDate: clock.now.addingTimeInterval(-3600),
@@ -433,7 +433,7 @@ final class BakedMasksTests: XCTestCase {
     /// over it; the same masks otherwise.
     func testAnEarlierBakeIsBakedAgain() async throws {
         let source = try ZoomedRenderTests.fixture(width: 2400, height: 1600)
-        let library = try KeepersLibrary(store: store.device(), catalogDirectory: temp.appendingPathComponent("catalog"),
+        let library = try LightworkLibrary(store: store.device(), catalogDirectory: temp.appendingPathComponent("catalog"),
                                          device: DeviceID(name: "iPhone"), now: clock.read)
         let key = "DSCF9.DNG-1"
         _ = try await library.keep(KeepRequest(key: key, name: "DSCF9", captureDate: clock.now.addingTimeInterval(-3600),

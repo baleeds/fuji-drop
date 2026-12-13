@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 public protocol LibrarySessionHost: AnyObject {
     /// The app is in front: the store's own uploads run, and a network change syncs.
     var isActive: Bool { get }
-    /// Running in the background (iOS woke Keepers for a finished upload).
+    /// Running in the background (iOS woke Lightwork for a finished upload).
     var isInBackground: Bool { get }
     /// This device's name, recorded on what it writes.
     var deviceName: String { get }
@@ -35,10 +35,10 @@ public extension LibrarySessionHost {
     func beginBackgroundWork(_ name: String) -> () -> Void { {} }
 }
 
-/// The Keepers Library open on this device (docs/KEEPERS-LIBRARY-PLAN.md): where keeps go.
+/// The Lightwork Library open on this device (docs/KEEPERS-LIBRARY-PLAN.md): where keeps go.
 /// Always on once the first-run choice is made; one of two stores for now:
 /// - **Local folder** (`FolderStore`): a folder on this device, from `LibrarySessionHost.localFolder()`.
-/// - **Google Drive**: `Keepers Library` in My Drive, through the Drive API (`DriveStore`), after
+/// - **Google Drive**: `Lightwork Library` in My Drive, through the Drive API (`DriveStore`), after
 ///   signing in with Google.
 /// Each store has its own catalog (Application Support/Library/<store>), so switching never
 /// mixes them. The iPhone and the Mac each wrap this with what only they do (`LibrarySessionHost`).
@@ -60,7 +60,7 @@ public final class LibrarySession: ObservableObject {
     private let host: LibrarySessionHost
 
     /// Open while the library is on (and, for Google Drive, signed in).
-    @Published public private(set) var library: KeepersLibrary?
+    @Published public private(set) var library: LightworkLibrary?
     @Published public private(set) var storeKind: StoreKind
     /// Why it couldn't open or sync, for Settings.
     @Published public private(set) var openError: String?
@@ -69,12 +69,12 @@ public final class LibrarySession: ObservableObject {
     /// Goes up when a sync brings presets another device changed (the Presets lists reload).
     @Published public private(set) var presetsRevision = 0
     /// An editor is open: the editor runs alone. No previews render from originals (any
-    /// keeper's: `KeepersLibrary.holdPreviewRenders`) and the Library doesn't reload behind it
+    /// keeper's: `LightworkLibrary.holdPreviewRenders`) and the Library doesn't reload behind it
     /// (`LibraryModel`); both catch up when it closes.
     @Published public private(set) var editorOpen = false
     /// Editors open (normally one; a second may open before the last finished closing).
     private var editorsOpen = 0
-    private var renderHold: KeepersLibrary.PreviewRenderHold?
+    private var renderHold: LightworkLibrary.PreviewRenderHold?
     @Published public private(set) var driveSignedIn = false
     /// "Use Cellular Data": originals go up and down on cellular too. Off: they wait for
     /// Wi-Fi (records and previews always sync). Low Data Mode always waits.
@@ -143,7 +143,7 @@ public final class LibrarySession: ObservableObject {
     /// Asked for while one ran (the editor closed): runs again after it.
     private var renderPreviewsAgain = false
     /// Previews that couldn't be made from an original that is here (a damaged file): not
-    /// tried again until Keepers restarts or the recipe changes.
+    /// tried again until Lightwork restarts or the recipe changes.
     private var failedRenders = Set<String>()
     private static func renderSlot(_ ref: VariantRef, _ variant: Variant) -> String {
         "\(ref.key)/\(ref.id)/\(variant.settingsHash)"
@@ -152,7 +152,7 @@ public final class LibrarySession: ObservableObject {
     private var fetchPreviewsAgain = false
     /// A new store problem being checked again before the banner shows it.
     private var confirmingProblem: Task<Void, Never>?
-    /// How often to look for other devices' changes while Keepers is open (Google Drive only:
+    /// How often to look for other devices' changes while Lightwork is open (Google Drive only:
     /// a local folder has no other devices). One change-feed request each time.
     public static let pollInterval: Duration = .seconds(60)
 
@@ -207,7 +207,7 @@ public final class LibrarySession: ObservableObject {
                 if up, freed, self.host.isActive { await self.sync() }
             }
         }
-        pathMonitor.start(queue: DispatchQueue(label: "Keepers network"))
+        pathMonitor.start(queue: DispatchQueue(label: "Lightwork network"))
     }
 
     /// Where the library lives has been chosen. Until then (a new install) keeps go to Photos
@@ -287,23 +287,23 @@ public final class LibrarySession: ObservableObject {
             case .local:
                 guard let folder else { return }
                 store = FolderStore(folder: LibraryFolder(root: folder),
-                                    stateDirectory: KeepersLibrary.syncDirectory(in: catalog))
+                                    stateDirectory: LightworkLibrary.syncDirectory(in: catalog))
             case .drive:
                 guard let auth = driveAuth, driveSignedIn else {
                     openError = "Sign in with Google to use the library in Google Drive."
                     return
                 }
-                let drive = DriveStore(auth: auth, stateDirectory: KeepersLibrary.syncDirectory(in: catalog),
+                let drive = DriveStore(auth: auth, stateDirectory: LightworkLibrary.syncDirectory(in: catalog),
                                        cacheDirectory: Self.driveCacheURL,
                                        cellular: { LibrarySession.usesCellular })
                 driveStore = drive
                 store = drive
             }
-            library = try KeepersLibrary(store: store, catalogDirectory: catalog, device: device)
+            library = try LightworkLibrary(store: store, catalogDirectory: catalog, device: device)
             if editorsOpen > 0 { renderHold = library?.holdPreviewRenders() }
             firstSyncPending = true
             openError = nil
-            // Opened in the background (iOS woke Keepers for a finished upload): iOS's
+            // Opened in the background (iOS woke Lightwork for a finished upload): iOS's
             // transfers carry the uploads, so the store's own stay stopped.
             let background = host.isInBackground
             let drive = driveStore
@@ -320,7 +320,7 @@ public final class LibrarySession: ObservableObject {
 
     /// Signs in through the web sheet (`authenticate` presents it), then opens the library.
     public func signInWithGoogle(_ authenticate: (URL, String) async throws -> URL) async {
-        guard let auth = driveAuth else { openError = "Paste Keepers' iOS client ID first."; return }
+        guard let auth = driveAuth else { openError = "Paste Lightwork's iOS client ID first."; return }
         do {
             let callback = try await authenticate(await auth.signInURL(), auth.callbackScheme)
             try await auth.finishSignIn(callback: callback)
@@ -495,7 +495,7 @@ public final class LibrarySession: ObservableObject {
     /// Downloads the shared previews of keepers that have none here (a new device or a
     /// reinstall, keeps from another device), newest first, a few at once, refreshing the
     /// Library as they arrive.
-    private func fetchMissingPreviews(_ library: KeepersLibrary) {
+    private func fetchMissingPreviews(_ library: LightworkLibrary) {
         guard !fetchingPreviews else { fetchPreviewsAgain = true; return }
         fetchingPreviews = true
         Task {
@@ -582,7 +582,7 @@ public final class LibrarySession: ObservableObject {
 
     /// Renders previews for variants other devices changed, one at a time in the background,
     /// from the original when it's on this device (else they wait, showing the old preview).
-    private func renderDuePreviews(_ library: KeepersLibrary) {
+    private func renderDuePreviews(_ library: LightworkLibrary) {
         guard !renderingPreviews else { renderPreviewsAgain = true; return }
         renderingPreviews = true
         Task {
@@ -654,14 +654,14 @@ public final class LibrarySession: ObservableObject {
 
     /// A keeper from before camera details were kept, its original here now: record them
     /// (in the background; the Library refreshes only if something was recorded).
-    private func recordCamera(_ item: KeeperItem, from original: URL, in library: KeepersLibrary) {
+    private func recordCamera(_ item: KeeperItem, from original: URL, in library: LightworkLibrary) {
         guard item.camera == nil else { return }
         Task {
             if await library.recordCamera(of: item.key, from: original) != nil { changed() }
         }
     }
 
-    /// A staged original is removed once its upload is done (`KeepersLibrary.cleanStaging`),
+    /// A staged original is removed once its upload is done (`LightworkLibrary.cleanStaging`),
     /// which would pull it from under an editor that opened it (every decode after failing):
     /// handed out instead as a hard link in `heldOriginalsURL`, which outlives it (no copy, no
     /// extra space until the staged one goes). The link already there is kept if it's to this
@@ -709,7 +709,7 @@ public final class LibrarySession: ObservableObject {
     /// save, inside a background task so the system gives it the few seconds it needs.
     public func enterBackground() {
         stopPolling()
-        let end = host.beginBackgroundWork("Keepers Library")
+        let end = host.beginBackgroundWork("Lightwork Library")
         inOrder {
             if let driveStore = self.driveStore { await self.host.handOverUploads(from: driveStore) }
             await self.save()
@@ -737,7 +737,7 @@ public final class LibrarySession: ObservableObject {
         }
     }
 
-    /// A background upload finished (or failed), possibly with Keepers just launched in the
+    /// A background upload finished (or failed), possibly with Lightwork just launched in the
     /// background for it: ask Google what arrived (finished ones are recorded as stored, the
     /// rest stay paused for the background), clear staged copies Drive now has, and save, so
     /// it's remembered even if iOS ends the app straight after.
@@ -767,7 +767,7 @@ public enum LibraryOriginalError: LocalizedError {
     case notInLibrary, originalMissing
     public var errorDescription: String? {
         switch self {
-        case .notInLibrary: return "It isn't in the Keepers Library any more."
+        case .notInLibrary: return "It isn't in the Lightwork Library any more."
         #if os(iOS)
         case .originalMissing: return "Its original isn't on this iPhone, and the library can't fetch it."
         #else
@@ -785,7 +785,7 @@ public enum LibraryKeeping {
     /// Keeps the frame's RAW as the original, with one unedited variant, and its JPEG
     /// (downscaled to a HEIC) as the main variant's preview, so the Library shows it at once.
     /// The caller tells the session (`LibrarySession.changed(originals: true)`).
-    public static func keep(_ frame: KeptFrame, into library: KeepersLibrary) async throws -> String {
+    public static func keep(_ frame: KeptFrame, into library: LightworkLibrary) async throws -> String {
         let kind: Original.Kind
         switch frame.format {
         case .raf: kind = .cameraRAW(frame.raw)

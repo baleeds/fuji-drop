@@ -300,10 +300,10 @@ final class MacEditorModel: ObservableObject {
     @Published var cropPortrait = false
 
     @Published private(set) var conflict: Conflict?
-    /// A recipe from a newer Keepers: shown, never written.
+    /// A recipe from a newer version of Lightwork: shown, never written.
     @Published private(set) var readOnly = false
 
-    /// Undo and redo for the photo open: a stack of edits, kept per variant while Keepers runs.
+    /// Undo and redo for the photo open: a stack of edits, kept per variant while Lightwork runs.
     var canUndo: Bool { canUndoMark || !undoStack.isEmpty || (phase == .ready && current != committed) }
     var canRedo: Bool { !redoStack.isEmpty }
 
@@ -351,7 +351,7 @@ final class MacEditorModel: ObservableObject {
                 let found = if let wanted { await library.variant(wanted, of: key) } else { await library.mainVariant(of: key) }
                 guard generation == self.generation else { return }
                 guard let variant = found, !variant.deleted else {
-                    phase = .failed("This photo isn't in the Keepers Library any more.")
+                    phase = .failed("This photo isn't in the Lightwork Library any more.")
                     return
                 }
                 photo = VariantRef(key: key, id: variant.id)
@@ -590,7 +590,7 @@ final class MacEditorModel: ObservableObject {
     /// The whole edit is being replaced at once (`replaceEdit`): not an undo step of its own.
     private enum Replacing { case saved, unsaved }
     private var replacing: Replacing?
-    /// Each variant's undo and redo while Keepers runs, so going back to a photo keeps them.
+    /// Each variant's undo and redo while Lightwork runs, so going back to a photo keeps them.
     private var histories: [VariantRef: (undo: [Snapshot], redo: [Snapshot])] = [:]
 
     private var current: Snapshot { Snapshot(settings: settings, auto: autoBaseline) }
@@ -1185,7 +1185,7 @@ final class MacEditorModel: ObservableObject {
 
     /// The brush's strokes: the one being painted, and the last one's canvas.
     private let strokes = BrushStrokes()
-    /// Brush files being queued to the store (`KeepersLibrary.saveDrawn`), in order: a write of
+    /// Brush files being queued to the store (`LightworkLibrary.saveDrawn`), in order: a write of
     /// the edit waits for them, so the store never has an edit before its brush's file.
     private var drawnSaving: Task<Void, Never>?
     /// Brush and selection files being asked of the library (`loadDrawn`): not asked again
@@ -1278,7 +1278,7 @@ final class MacEditorModel: ObservableObject {
 
     /// Files of the keeper sent to the store in order, ahead of the edits that refer to them
     /// (`drawnSaving`).
-    private func queueSave(_ save: @escaping @Sendable (KeepersLibrary) async -> Void) {
+    private func queueSave(_ save: @escaping @Sendable (LightworkLibrary) async -> Void) {
         guard let library = session.library else { return }
         let before = drawnSaving
         drawnSaving = Task {
@@ -1332,7 +1332,7 @@ final class MacEditorModel: ObservableObject {
     @Published private(set) var selecting = false
     /// The selection being matted.
     @Published private(set) var matting = false
-    /// Whether Vision's model has been loaded since Keepers opened (the first select waits for it).
+    /// Whether Vision's model has been loaded since Lightwork opened (the first select waits for it).
     @Published private(set) var selectModelLoaded = false
     /// Smart select over this photo (a `SmartSelector`), made at its first click.
     private var selector: AnyObject?
@@ -2073,7 +2073,7 @@ final class MacEditorModel: ObservableObject {
 
     /// Writes an edit to its variant (autosave, and leaving the photo). False if it couldn't.
     /// `flush` false: written here and sent to the store later (`flushOutbox`).
-    private func write(_ edit: Snapshot, to photo: VariantRef, in library: KeepersLibrary, flush: Bool = true) async -> Bool {
+    private func write(_ edit: Snapshot, to photo: VariantRef, in library: LightworkLibrary, flush: Bool = true) async -> Bool {
         // Its brushes' files first.
         await drawnSaving?.value
         do {

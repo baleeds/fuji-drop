@@ -75,6 +75,7 @@ final class DNGWriterTests: XCTestCase {
         let single = url("single")
         try DNGWriter.write(image(level: 0.18), to: single, baselineExposure: 0, preview: nil)
         XCTAssertEqual(try EditRenderer.Source(url: single).mergedLight, 1)
+        XCTAssertEqual(DNGWriter.mergedLight(software: "Keepers (merge, 2.50 frames of light)"), 2.5, accuracy: 0.01)
         XCTAssertEqual(DNGWriter.mergedLight(software: "Lightroom"), 1)
         XCTAssertEqual(DNGWriter.mergedLight(software: nil), 1)
     }

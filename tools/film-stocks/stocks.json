@@ -2,7 +2,7 @@
   "standard": {
     "kind": "standard",
     "name": "Neutral",
-    "description": "Keepers' original look: Apple's RAW rendering, no film.",
+    "description": "Lightwork's original look: Apple's RAW rendering, no film.",
     "exposureConstant": 1.13
   },
   "classic": {
