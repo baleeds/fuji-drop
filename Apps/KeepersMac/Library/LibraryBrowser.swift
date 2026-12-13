@@ -270,7 +270,7 @@ private struct KeeperGrid: View {
                     .scrollPosition(id: Binding(get: { model.gridTop.flatMap { row(holding: $0, in: days, width: width) } },
                                                 set: { if let row = $0 { model.gridTop = row } }),
                                     anchor: .top)
-                    .background(Color(nsColor: .textBackgroundColor).opacity(0.001).onTapGesture { model.selectNone() })
+                    .background(Color(nsColor: .textBackgroundColor).opacity(0.001).onTapGesture { model.clearSelection() })
                 }
             }
         }
@@ -388,6 +388,33 @@ private struct KeeperTile: View, Equatable {
 
 // MARK: - Footer
 
+/// A job (`Activity`) in the footer, after a divider: progress, its line, what failed (the
+/// tooltip says which), and its buttons as links. It stays until closed.
+struct ActivityFooterItem: View {
+    let activity: Activity
+
+    var body: some View {
+        Divider().frame(height: 12)
+        HStack(spacing: 8) {
+            if activity.outcome == .running {
+                if let p = activity.progress {
+                    ProgressView(value: Double(p.done), total: Double(max(p.total, 1))).frame(width: 60)
+                } else {
+                    ProgressView().controlSize(.small)
+                }
+            }
+            Text(activity.title + (activity.detail.map { " · \($0)" } ?? "")).lineLimit(1)
+                .help(activity.hint ?? "")
+            if let summary = activity.failureSummary {
+                Text("· \(summary)").foregroundStyle(.orange).help(activity.failures.joined(separator: "\n"))
+            }
+            ForEach(Array(activity.actions.enumerated()), id: \.offset) { _, action in
+                Button(action.title, action: action.perform).buttonStyle(.link)
+            }
+        }
+    }
+}
+
 /// The store's state in one line, the export queue's progress, and the dots' legend.
 struct LibraryFooter: View {
     @ObservedObject var session: LibrarySession
@@ -399,14 +426,8 @@ struct LibraryFooter: View {
     var body: some View {
         HStack(spacing: 12) {
             Text(storeLine).lineLimit(1)
-            if let keeping = saves.progress {
-                Divider().frame(height: 12)
-                keepLine(keeping)
-            }
-            if let progress = exports.progress {
-                Divider().frame(height: 12)
-                ExportProgressLine(queue: exports, progress: progress)
-            }
+            if let keeping = saves.progress { ActivityFooterItem(activity: keeping.activity(saves, toLibrary: true)) }
+            if let progress = exports.progress { ExportFooterItem(queue: exports, progress: progress) }
             PasteFooterItem(paste: paste)
             Spacer()
             Text("● changed since export   ✓ exported").foregroundStyle(.secondary)
@@ -414,25 +435,6 @@ struct LibraryFooter: View {
         .font(.callout)
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-    }
-
-    @ViewBuilder private func keepLine(_ p: KeepQueue.Progress) -> some View {
-        switch p.phase {
-        case .saving:
-            ProgressView(value: Double(p.done), total: Double(max(p.total, 1))).frame(width: 60)
-            Text("Keeping \(p.position) of \(p.total)")
-        case .done:
-            Text("Kept \(p.savedCount)")
-            Button("Close") { saves.dismiss() }.buttonStyle(.link)
-        case .partial, .stopped, .blocked:
-            Text("Kept \(p.savedCount) of \(p.total)")
-            if !p.failures.isEmpty {
-                Text("· \(p.failures.count) failed").foregroundStyle(.orange)
-                    .help(p.failures.map { "\($0.id): \($0.reason)" }.joined(separator: "\n"))
-                Button("Retry") { saves.retryFailed() }.buttonStyle(.link)
-            }
-            Button("Close") { saves.dismiss() }.buttonStyle(.link)
-        }
     }
 
     private var storeLine: String {

@@ -79,6 +79,13 @@ public struct LibrarySelection: Equatable, Sendable {
     public mutating func selectAll() { selected = Set(order) }
     public mutating func selectNone() { selected = [] }
 
+    /// Nothing selected and nothing current (a click on the grid's background): actions from
+    /// the toolbar or a key then work on nothing.
+    public mutating func clear() {
+        selected = []
+        current = nil
+    }
+
     /// Every keeper shown is selected (false when none are shown).
     public var allSelected: Bool { !order.isEmpty && selected.count == order.count }
 

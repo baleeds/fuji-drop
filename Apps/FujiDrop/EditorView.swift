@@ -139,7 +139,7 @@ struct EditorView: View {
                 if let conflict = model.conflict {
                     ConflictBar(conflict: conflict, model: model)
                 } else if let message = model.message {
-                    // A tap hides it (unless it's work under way); notes also fade on their own.
+                    // A tap hides it (unless it's work under way); notes and errors also fade on their own.
                     HStack(spacing: 6) {
                         if message.kind == .error { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow) }
                         Text(message.text)
@@ -2279,6 +2279,11 @@ private struct ConflictBar: View {
                 Text("Changed on \(device)").lineLimit(1)
                 Spacer(minLength: 4)
                 Button("Load theirs", action: model.loadTheirs)
+                Button("Keep mine", action: model.keepMine).fontWeight(.semibold)
+            case .pasted:
+                Text("Pasted while you edited").lineLimit(1)
+                Spacer(minLength: 4)
+                Button("Load Paste", action: model.loadTheirs)
                 Button("Keep mine", action: model.keepMine).fontWeight(.semibold)
             case .deleted:
                 Text("Deleted on another device").lineLimit(1)

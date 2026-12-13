@@ -154,8 +154,8 @@ final class PasteModel: ObservableObject {
         start(request.clip, onto: request.targets, choices: choices)
     }
 
-    /// Applies `preset` to `targets`: a paste of its edit with its own choices, on their main
-    /// variants, with the same progress and one Undo.
+    /// Applies `preset` to `targets` (the variants given, never a new one): a paste of its edit
+    /// with its own choices, with the same progress and one Undo.
     func apply(_ preset: Preset, onto targets: [VariantRef]) {
         start(Clip(edit: preset.edit, name: preset.displayName), onto: targets, choices: preset.pasteChoices,
               applying: "“\(preset.displayName)”")
@@ -184,6 +184,8 @@ final class PasteModel: ObservableObject {
         guard !isRunning, !refs.isEmpty, let library = session.library else { return }
         isRunning = true
         status.progress = .init(phase: .running(done: 0, total: refs.count, autoFirst: 0), applying: applying)
+        // The copy's line has said its piece; the run's line takes over.
+        status.copy = nil
         run += 1
         let current = run
         worker = Task {
@@ -205,7 +207,7 @@ final class PasteModel: ObservableObject {
             if run == current {
                 status.progress = .init(phase: Task.isCancelled ? .stopped : .done(pasted: outcome.edit.writes.count),
                                         failures: outcome.failures.map { "\(names[$0.key] ?? $0.key): \($0.reason)" },
-                                        applying: applying)
+                                        applying: applying, wrote: !outcome.edit.writes.isEmpty)
             }
             isRunning = false
             worker = nil
@@ -270,6 +272,9 @@ final class PasteStatus: ObservableObject {
         var failures: [String] = []
         /// What's applied, as the footer says it: a preset's name in quotes, or Auto; nil for a paste.
         var applying: String?
+        /// This run wrote something, so its line offers Undo. One that wrote nothing keeps the
+        /// last run's Undo (⌘Z), but doesn't offer it as its own.
+        var wrote = false
     }
 
     @Published var progress: Progress?

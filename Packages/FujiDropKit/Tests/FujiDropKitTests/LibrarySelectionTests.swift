@@ -72,6 +72,9 @@ final class LibrarySelectionTests: XCTestCase {
         XCTAssertEqual(s.actionKeys(), ["c"], "nothing selected: the current one")
         s.selectAll()
         XCTAssertEqual(s.actionKeys().count, 5)
+        s.clear()
+        XCTAssertEqual(s.actionKeys(), [], "cleared: nothing selected or current")
+        XCTAssertEqual(s.actionKeys(clicked: "a"), ["a"], "a menu still works on what it was opened on")
     }
 
     func testFocusKeepsTheSelectionWhenTheKeeperIsInIt() {

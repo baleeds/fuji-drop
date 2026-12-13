@@ -114,10 +114,11 @@ struct GroupModesGrid: View {
 
 // MARK: - The footer
 
-/// The paste's progress in the Library's footer (after a divider), then what it did, with Undo.
+/// The paste in the Library's footer (`ActivityFooterItem`): what ⌘C copied, then a paste's
+/// progress with Stop, then what it did with Undo. Its wording is shared (`PasteModel.activity`).
 struct PasteFooterItem: View {
-    let paste: PasteModel
-    @ObservedObject var status: PasteStatus
+    @ObservedObject var paste: PasteModel
+    @ObservedObject private var status: PasteStatus
 
     init(paste: PasteModel) {
         self.paste = paste
@@ -125,42 +126,8 @@ struct PasteFooterItem: View {
     }
 
     var body: some View {
-        if let copy = status.copy {
-            Divider().frame(height: 12)
-            switch copy {
-            case .reading:
-                ProgressView().controlSize(.small)
-                Text(copy.text)
-            case .copied(_, let hasAuto):
-                Label(copy.text, systemImage: "doc.on.doc")
-                    .help(hasAuto ? "Choose What to Paste… (⌘V) or Paste Edit (⇧⌘V) pastes it"
-                                  : "It has no Auto to compare with, so it pastes as Fixed values")
-            }
-        }
-        if let p = status.progress {
-            Divider().frame(height: 12)
-            switch p.phase {
-            case .running(let done, let total, _):
-                ProgressView(value: Double(done), total: Double(max(total, 1))).frame(width: 60)
-                Text(p.text)
-                Button("Stop") { paste.cancel() }.buttonStyle(.link)
-            case .done, .stopped, .undone:
-                Text(p.text)
-                if let failed = p.failureText {
-                    Text("· \(failed)").foregroundStyle(.orange).help(p.failures.joined(separator: "\n"))
-                }
-                if p.isFinished { PasteUndoButton(paste: paste) }
-                Button("Close") { paste.dismiss() }.buttonStyle(.link)
-            }
-        }
-    }
-}
-
-private struct PasteUndoButton: View {
-    @ObservedObject var paste: PasteModel
-
-    var body: some View {
-        if paste.canUndo { Button("Undo") { paste.undo() }.buttonStyle(.link).help("Take it back on every photo (⌘Z)") }
+        if let copy = status.copy { ActivityFooterItem(activity: paste.activity(copy)) }
+        if let p = status.progress { ActivityFooterItem(activity: paste.activity(p)) }
     }
 }
 

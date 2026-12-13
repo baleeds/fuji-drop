@@ -281,44 +281,43 @@ final class LibraryExportQueue: ObservableObject {
 
 // MARK: - Bar
 
-/// At the bottom of every screen while the library exports: progress, the keeper being
-/// exported, stop; then done (hides itself), failures with Retry, or Share/Save for files
-/// waiting for the share sheet or Files.
+/// Exporting, as a job's bar (`ActivityBar`) at the bottom of every screen: progress, the
+/// keeper being exported, Stop; then Open for Photos, the failures with Retry, or Share/Save for
+/// files waiting for the share sheet or Files.
 struct ExportBar: View {
     @ObservedObject var queue: LibraryExportQueue
     @Environment(\.openURL) private var openURL
     @State private var image: UIImage?
 
     var body: some View {
-        if let p = queue.progress {
-            BottomBar(title: title(p)) {
-                thumbnail(p)
-            } detail: {
-                detail(p)
-            } actions: {
-                actions(p)
-            }
-            .animation(.default, value: p)
-            .task(id: p.current?.version) {
-                guard let current = p.current else { return }
+        ActivityBar(activity: queue.progress.map(activity))
+            .task(id: queue.progress?.current?.version) {
+                guard let current = queue.progress?.current else { return }
                 if let loaded = await LibraryImageLoader.load(current, pixels: 120) { image = loaded }
             }
-            // A clean run to Photos hides itself; failures and files waiting stay.
-            .task(id: p.phase) {
-                guard p.phase == .done, queue.ready == nil else { return }
-                try? await Task.sleep(for: .seconds(3))
-                if !Task.isCancelled, queue.ready == nil { queue.dismiss() }
-            }
-        }
     }
 
-    @ViewBuilder private func thumbnail(_ p: LibraryExportQueue.Progress) -> some View {
-        if p.phase == .running, let image {
-            Image(uiImage: image).resizable().scaledToFill()
-        } else {
-            let (symbol, color) = icon(p.phase)
-            Image(systemName: symbol).font(.title3).foregroundStyle(color)
+    private func activity(_ p: LibraryExportQueue.Progress) -> Activity {
+        if p.phase == .running {
+            return Activity(title: title(p), outcome: .running, progress: .init(done: p.done, total: p.total), detail: p.status,
+                            symbol: "square.and.arrow.up", thumbnail: image?.cgImage, actions: [.stop(queue.cancel)])
         }
+        var actions: [Activity.Action] = []
+        if let ready = queue.ready {
+            actions.append(Activity.Action(title: ready.to == .files ? "Save…" : "Share…", perform: queue.presentAgain))
+        } else if p.phase == .done, p.to == .photos {
+            actions.append(Activity.Action(title: "Open") { openURL.photos() })
+        }
+        if p.phase == .partial, queue.ready == nil {
+            actions.append(Activity.Action(title: "Retry", perform: queue.retryFailed))
+        }
+        actions.append(.close {
+            queue.discardReady()
+            queue.dismiss()
+        })
+        // Files waiting for the share sheet or Files stay until shared or closed.
+        return .finished(title(p), stopped: p.phase == .stopped, failures: p.failures.map { "\($0.name): \($0.reason)" },
+                         waitsForYou: queue.ready != nil, actions: actions)
     }
 
     private func title(_ p: LibraryExportQueue.Progress) -> String {
@@ -333,52 +332,8 @@ struct ExportBar: View {
             case .share: return "Shared"
             case .files: return "Saved to Files"
             }
-        case .partial: return "Exported \(p.exported) · \(p.failures.count) failed"
+        case .partial: return "Exported \(p.exported) of \(p.total)"
         case .stopped: return "Stopped · exported \(p.exported) of \(p.total)"
-        }
-    }
-
-    @ViewBuilder private func detail(_ p: LibraryExportQueue.Progress) -> some View {
-        switch p.phase {
-        case .running:
-            ProgressView(value: Double(p.done), total: Double(max(p.total, 1)))
-            if let status = p.status { Text(status).font(.caption).foregroundStyle(.secondary) }
-        case .partial:
-            Text(p.failures.map { "\($0.name): \($0.reason)" }.joined(separator: "\n"))
-                .font(.caption).foregroundStyle(.secondary).lineLimit(2)
-        case .done, .stopped:
-            EmptyView()
-        }
-    }
-
-    @ViewBuilder private func actions(_ p: LibraryExportQueue.Progress) -> some View {
-        switch p.phase {
-        case .running:
-            Button("Stop", systemImage: "stop.fill", action: queue.cancel).labelStyle(.iconOnly)
-        case .done, .partial, .stopped:
-            if let ready = queue.ready {
-                Button(ready.to == .files ? "Save…" : "Share…", action: queue.presentAgain)
-                .buttonStyle(.bordered)
-            } else if p.phase == .done, p.to == .photos {
-                Button("Open") { openURL(URL(string: "photos-redirect://")!) }.buttonStyle(.bordered)
-            }
-            if p.phase == .partial, queue.ready == nil {
-                Button("Retry", action: queue.retryFailed).buttonStyle(.bordered)
-            }
-            Button("Close", systemImage: "xmark") {
-                queue.discardReady()
-                queue.dismiss()
-            }
-            .labelStyle(.iconOnly)
-        }
-    }
-
-    private func icon(_ phase: LibraryExportQueue.Progress.Phase) -> (String, Color) {
-        switch phase {
-        case .running: return ("square.and.arrow.up", .secondary)
-        case .done: return ("checkmark.circle.fill", .green)
-        case .partial: return ("exclamationmark.triangle.fill", .orange)
-        case .stopped: return ("stop.circle", .secondary)
         }
     }
 }

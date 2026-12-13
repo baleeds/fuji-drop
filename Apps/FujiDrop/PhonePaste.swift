@@ -1,12 +1,12 @@
 import FujiDropKit
 import SwiftUI
 
-/// The paste's banner, the iPhone's version of the Mac's footer line: what Copy Edit copied,
-/// then a paste's (or preset's, or Auto's) progress with Stop, then what it did with Undo. Its
-/// wording is shared (`PasteStatus`). Watches the status alone, so each photo pasted redraws
-/// only the banner.
+/// The paste's bar (`ActivityBar`), the iPhone's version of the Mac's footer line: a paste's
+/// (or preset's, or Auto's) progress with Stop, then what it did with Undo; else what Copy Edit
+/// copied. Its wording is shared (`PasteModel.activity`). Watches the status (each photo pasted
+/// redraws only the bar) and the model, for whether Undo still applies.
 struct PasteBanner: View {
-    let paste: PasteModel
+    @ObservedObject var paste: PasteModel
     @ObservedObject private var status: PasteStatus
 
     init(paste: PasteModel) {
@@ -15,51 +15,7 @@ struct PasteBanner: View {
     }
 
     var body: some View {
-        Group {
-            if let p = status.progress {
-                HStack(spacing: 10) {
-                    if case .running(let done, let total, _) = p.phase {
-                        ProgressView(value: Double(done), total: Double(max(total, 1))).frame(width: 44)
-                    }
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(p.text).lineLimit(2)
-                        if let failed = p.failureText {
-                            Text(failed).foregroundStyle(.orange)
-                                .accessibilityHint(p.failures.joined(separator: ", "))
-                        }
-                    }
-                    Spacer(minLength: 0)
-                    if case .running = p.phase {
-                        Button("Stop") { paste.cancel() }
-                    } else {
-                        if p.isFinished { PasteUndo(paste: paste) }
-                        Button("Close", systemImage: "xmark") { paste.dismiss() }.labelStyle(.iconOnly)
-                    }
-                }
-            } else if let copy = status.copy {
-                HStack(spacing: 10) {
-                    if case .reading = copy { ProgressView() } else { Image(systemName: "doc.on.doc") }
-                    Text(copy.text).lineLimit(1)
-                    Spacer(minLength: 0)
-                    Button("Close", systemImage: "xmark") { status.copy = nil }.labelStyle(.iconOnly)
-                }
-            }
-        }
-        .font(.subheadline)
-        .padding(.horizontal, 14).padding(.vertical, 10)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-        .padding(.horizontal, 12).padding(.bottom, 6)
-        .opacity(status.progress == nil && status.copy == nil ? 0 : 1)
-        .frame(height: status.progress == nil && status.copy == nil ? 0 : nil)
-        .animation(.snappy(duration: 0.2), value: status.progress)
-    }
-}
-
-private struct PasteUndo: View {
-    @ObservedObject var paste: PasteModel
-
-    var body: some View {
-        if paste.canUndo { Button("Undo") { paste.undo() }.fontWeight(.semibold) }
+        ActivityBar(activity: status.progress.map(paste.activity) ?? status.copy.map(paste.activity))
     }
 }
 

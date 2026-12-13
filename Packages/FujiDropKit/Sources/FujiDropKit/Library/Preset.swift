@@ -75,8 +75,8 @@ public struct Preset: Codable, Equatable, Sendable, Identifiable {
         return groups.isEmpty ? "Nothing" : groups.joined(separator: " · ")
     }
 
-    /// The choices it's applied with: a preset always lands on main variants, whatever a
-    /// stored one says.
+    /// The choices it's applied with: a preset lands on the variants it's applied to (the one
+    /// shown, else the main one), never on a new one, whatever a stored one says.
     public var pasteChoices: PasteChoices {
         var choices = choices
         choices.newVariant = false
@@ -84,7 +84,7 @@ public struct Preset: Codable, Equatable, Sendable, Identifiable {
     }
 
     /// Choices as a preset keeps them: Auto where `edit` has no baseline to compare with is
-    /// kept as Fixed, which is what it applies, and it lands on main variants.
+    /// kept as Fixed, which is what it applies, and it never makes a new variant.
     static func stored(_ choices: PasteChoices, for edit: CopiedEdit) -> PasteChoices {
         var stored = choices
         for group in EditSettings.Group.allCases where edit.mode(group, in: choices) != choices[group] {

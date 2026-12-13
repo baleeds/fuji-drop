@@ -255,7 +255,9 @@ final class MacLibraryModel: ObservableObject {
     /// ⌘A: every keeper the sidebar shows.
     func selectAll() { change { $0.selectAll() } }
 
-    func selectNone() { change { $0.selectNone() } }
+    /// A click on the grid's background: nothing selected or current, so nothing for the
+    /// toolbar or keys to act on.
+    func clearSelection() { change { $0.clear() } }
 
     /// ← → and ‹ ›: the next keeper, selected alone.
     func page(_ step: Int) { change { $0.page(step) } }

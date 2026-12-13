@@ -843,9 +843,9 @@ final class EditorModel: ObservableObject {
         enum Kind {
             /// Work under way ("Setting white balance…"): stays until it's replaced.
             case progress
-            /// Something worth knowing: fades after a few seconds, or on a tap.
+            /// Something worth knowing: fades after time to read it, or on a tap.
             case note
-            /// Something went wrong: stays until tapped.
+            /// Something went wrong: fades a little later than a note, or on a tap.
             case error
         }
         /// What it's about, for clearing it when that's done, without clearing something
@@ -858,15 +858,15 @@ final class EditorModel: ObservableObject {
     @Published private(set) var message: Message?
     private var messageTimer: Task<Void, Never>?
 
-    /// Shows `text` over the picture. Notes fade on their own, after time to read them.
+    /// Shows `text` over the picture. Notes and errors fade on their own, after time to read
+    /// them (`Activity.readingTime`, the same as a finished job's bar).
     private func say(_ text: String, _ kind: Message.Kind = .note, about topic: Message.Topic? = nil) {
         messageTimer?.cancel()
         message = Message(text: text, kind: kind, topic: topic)
-        guard kind == .note else { return }
-        // About three words a second, never under four seconds.
-        let seconds = max(4, Double(text.split(separator: " ").count) / 3)
+        guard kind != .progress else { return }
+        let time = Activity.readingTime(text, longer: kind == .error)
         messageTimer = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(seconds))
+            try? await Task.sleep(for: time)
             guard !Task.isCancelled else { return }
             self?.message = nil
         }
@@ -1872,11 +1872,21 @@ final class EditorModel: ObservableObject {
     /// The variant's name, shown with the keeper's.
     @Published private(set) var variantName: String?
 
-    /// The variant changed or was deleted on another device while open here: the bar asks what
-    /// to do, and autosave waits for the answer.
+    /// The variant changed or was deleted on another device while open here, or a paste (a
+    /// preset, Apply Auto) landed on it while it had changes not saved yet: the bar asks what to
+    /// do, and autosave waits for the answer.
     enum Conflict: Equatable {
         case changed(device: String, theirs: EditSettings, theirsAuto: EditSettings?)
+        case pasted(theirs: EditSettings, theirsAuto: EditSettings?)
         case deleted
+
+        /// The other recipe, changed elsewhere or pasted.
+        var theirs: (settings: EditSettings, auto: EditSettings?)? {
+            switch self {
+            case .changed(_, let theirs, let auto), .pasted(let theirs, let auto): return (theirs, auto)
+            case .deleted: return nil
+            }
+        }
     }
     @Published private(set) var conflict: Conflict?
     private var remoteWatch: AnyCancellable?
@@ -1907,9 +1917,9 @@ final class EditorModel: ObservableObject {
         }
     }
 
-    /// Changed elsewhere: show their recipe (yours is dropped).
+    /// Changed elsewhere, or pasted: show that recipe (yours is dropped).
     func loadTheirs() {
-        guard case .changed(_, let theirs, let theirsAuto) = conflict else { return }
+        guard let (theirs, theirsAuto) = conflict?.theirs else { return }
         conflict = nil
         unsaved = false
         opened = theirs
@@ -1924,9 +1934,9 @@ final class EditorModel: ObservableObject {
         requestRender()
     }
 
-    /// Changed elsewhere: save yours as the newest, so it wins everywhere.
+    /// Changed elsewhere, or pasted: save yours as the newest, so it wins everywhere.
     func keepMine() {
-        guard case .changed = conflict else { return }
+        guard conflict?.theirs != nil else { return }
         conflict = nil
         unsaved = true
         Task { await writeVariant() }
@@ -1983,6 +1993,11 @@ final class EditorModel: ObservableObject {
     func takeFromLibrary(settings new: EditSettings, auto: EditSettings?) {
         guard phase == .ready, !readOnly, new != settings || auto != autoBaseline else { return }
         autosaveTask?.cancel()
+        // Changed here since the paste read it (it saved first): ask, rather than drop that.
+        if unsaved {
+            conflict = .pasted(theirs: new, theirsAuto: auto)
+            return
+        }
         unsaved = false
         loadingSettings = true
         autoBaseline = auto

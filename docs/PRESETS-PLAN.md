@@ -288,8 +288,8 @@ None at the moment.
        didn't reach are listed as stopped.
      - In the editor, a paste that lands mid-drag comes in when the drag ends. It drops the
        editor's pending autosave; that edit stays one ⌘Z back.
-     - A paste that writes nothing keeps the last paste's Undo. Pasting waits while an undo
-       runs.
+     - A paste that writes nothing keeps the last paste's Undo (⌘Z), but its own line doesn't
+       offer Undo (Dec 13). Pasting waits while an undo runs.
 5. **B5: syncing presets.**
    - A library-wide record kind in `LibraryStore`: Folder, Drive and Memory stores, plus
      contract tests.
@@ -340,7 +340,8 @@ None at the moment.
        groups, never the values. Delete… asks first, then deletes on every device.
      - The kit keeps a preset's choices as it applies them: `createPreset` and `updatePreset`
        store Auto as Fixed where the photo had no baseline (`Preset.stored`), and a preset
-       always lands on main variants (`Preset.pasteChoices`). `Preset.displayName` and
+       never makes a new variant (`Preset.pasteChoices`): it lands on the variant shown, else
+       the main one (owner, Dec 13). `Preset.displayName` and
        `groupsLine` are in the kit too, for the phone (B7).
      - Applying is a paste (`MacPasteModel.apply`): the footer reads "Applying “name”" and then
        "Applied “name” to N", with Stop and one Undo. In the editor it comes in as one of the
@@ -461,6 +462,36 @@ None at the moment.
          not yet checked on the phone): each preset, with what it applies, applies to the photo
          open; then New Preset from This Photo… and Edit Preset ▸. Library photos only, as the
          Mac's.
+     - One way to show a job (Dec 12, owner's request; built, not yet checked in the apps):
+       - `Activity` (`Apps/Shared`) is a job's status, the same shape for keeping picks,
+         exporting, a paste, a preset, Apply Auto and Copy Edit: title, done of total, a second
+         line, what failed, an icon or the photo being worked on, and its buttons (Stop, Close,
+         and the rest: Undo, Open, Retry, Share…). What waits on you is flagged apart from how
+         it went (`waitsForYou`). Keeping's and the paste's wording are shared
+         (`KeepQueue.Progress.activity`, `PasteModel.activity`); exports differ by app.
+       - iPhone: every job is an `ActivityBar` (glass, at the bottom; jobs at once stack).
+         `SaveBar`, `ExportBar` and `PasteBanner` only say what their job is doing.
+       - iPhone timeout (owner, Dec 12: for finished jobs and one-time messages): a finished
+         job's bar, failures included, and the editor's notes and errors go by themselves after
+         time to read them (`Activity.readingTime`: about three words a second, never under 4 s,
+         or 8 s with something to do, such as Undo, Open or Retry, or when something went
+         wrong). Running work stays, and so does what waits on you (Photos permission, files to
+         share). Before, keeping and exporting went after 3 s, a paste stayed until closed, and
+         the editor's errors stayed until tapped.
+       - Mac: every job is an `ActivityFooterItem` in the footer, with links for its buttons,
+         until closed.
+       - Not jobs, and left as they are: the store's problems (`LibraryStoreBanner`), the camera
+         banner, the move from Photos (`MigrationBanner`) and the editor's notes.
+     - Review fixes (Dec 13):
+       - Keeping into the library when it can't be reached says so ("Can't reach the Keepers
+         Library", Try Again, Close), on both apps; Photos permission only when saving to
+         Photos. A stopped keep with failures offers Retry.
+       - A paste starting clears the copy's line.
+       - iPhone editor: a paste (preset, Apply Auto) landing on the photo open while it has
+         changes not saved yet asks ("Pasted while you edited": Load Paste or Keep mine),
+         rather than dropping them.
+       - Mac: a click on the grid's background leaves nothing selected or current
+         (`LibrarySelection.clear`), so the toolbar and keys act on nothing.
      - Review fixes (Dec 12):
        - A catalog that can't be read (missing, or another version) has the store forget what
          it read (`LibraryStore.forgetReads`, all three stores, a contract test), so the next
