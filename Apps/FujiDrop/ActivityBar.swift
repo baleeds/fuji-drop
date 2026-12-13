@@ -24,7 +24,8 @@ struct ActivityBar: View {
         HStack(spacing: 12) {
             thumbnail(a)
                 .frame(width: 40, height: 40)
-                .background(Color(white: 0.12))
+                // Follows the glass's light or dark look, so the icon reads on either.
+                .background(.fill.tertiary)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 4) {
                 Text(a.title).font(.subheadline.weight(.semibold)).lineLimit(2)
