@@ -919,6 +919,8 @@ final class EditorModel: ObservableObject {
     @Published private(set) var zoomed = false
     /// Whether Auto floats on the picture: not while a slider drags, Before shows, the picture
     /// is zoomed or cropped, the dropper is armed, or in draw mode (unless it's running).
+    /// Whether Auto, and Presets beside it, can act now: the photo is ready and Auto isn't running.
+    var canActOnPicture: Bool { !autoRunning && phase == .ready }
     var showsAutoOnPicture: Bool {
         preview != nil && (autoRunning
             || !(tool == .crop || showingOriginal || dragging || zoomed || pickingNeutral || inDrawMode))
@@ -1956,6 +1958,10 @@ final class EditorModel: ObservableObject {
         guard case .library(let key, _) = target, let id = libraryVariant else { return nil }
         return VariantRef(key: key, id: id)
     }
+
+    /// The photo open, when the Library's copy, paste and presets can work on it: a library
+    /// variant this editor can change.
+    var libraryPhoto: VariantRef? { readOnly ? nil : photo }
 
     /// Saves what hasn't been saved yet: before a paste or its undo reads the variant.
     func saveNow() async {

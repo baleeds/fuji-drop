@@ -456,8 +456,11 @@ None at the moment.
        - In the editor's ⋯ (library photos): Copy Edit, Choose What to Paste…, Paste Edit, Apply
          Preset ▸, New Preset from This Photo…, Edit Preset ▸. Auto is the Auto button. A paste
          onto the photo open shows at once (`EditorModel.takeFromLibrary`); the banner's Undo
-         takes it back, and Undo Changes still goes back to the edit as opened. Not yet: the
-         Presets button beside Auto (the Mac has one).
+         takes it back, and Undo Changes still goes back to the edit as opened.
+       - Presets beside Auto on the picture (`PresetsButton` in `EditorView`, Dec 12; built,
+         not yet checked on the phone): each preset, with what it applies, applies to the photo
+         open; then New Preset from This Photo… and Edit Preset ▸. Library photos only, as the
+         Mac's.
      - Review fixes (Dec 12):
        - A catalog that can't be read (missing, or another version) has the store forget what
          it read (`LibraryStore.forgetReads`, all three stores, a contract test), so the next

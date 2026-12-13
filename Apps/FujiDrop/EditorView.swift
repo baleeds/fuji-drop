@@ -101,7 +101,7 @@ struct EditorView: View {
                 let drawing = model.inDrawMode
                 let scopes = scopeView != .off && model.tool != .crop && !drawing
                 VStack(spacing: 0) {
-                    EditorCanvas(model: model)
+                    EditorCanvas(model: model, actions: actions)
                         .frame(maxWidth: .infinity)
                         .frame(height: drawing ? nil : canvasHeight(in: geo.size, scopes: scopes))
                         .frame(maxHeight: drawing ? .infinity : nil)
@@ -239,7 +239,7 @@ struct EditorView: View {
                         Button("Undo Changes", systemImage: "arrow.uturn.backward") { model.undoChanges() }
                     }
                     // The Library's copy, paste and presets, on this photo (Auto is the Auto button).
-                    if let actions, let photo = model.photo, !model.readOnly {
+                    if let actions, let photo = model.libraryPhoto {
                         Divider()
                         PhoneActionsMenu(actions: actions, keys: [photo.key], shown: photo,
                                          sections: [[.copyEdit, .choosePaste, .pasteEdit], [.applyPreset, .newPreset]], extras: false)
@@ -293,6 +293,8 @@ struct EditorView: View {
 /// tap sets white balance; in Crop, the crop frame is drawn over the straightened picture.
 private struct EditorCanvas: View {
     @ObservedObject var model: EditorModel
+    /// The Library's actions, for Presets beside Auto (library photos only).
+    let actions: PhoneLibraryActions?
     /// Where the picture is on screen (zoomed and panned), for drawing over it in draw mode:
     /// watched only by the drawing over it (`DrawnOverlay`), so a pan doesn't redo the canvas.
     @State private var imageFrame = ImageFrame()
@@ -365,9 +367,14 @@ private struct EditorCanvas: View {
             // Auto works across the tools (light, colour, faces, detail), so it floats on the
             // picture it changes, stepping aside while that's being judged.
             if model.showsAutoOnPicture {
-                AutoButton(model: model)
-                    .padding(8)
-                    .transition(.opacity)
+                HStack(spacing: 6) {
+                    if let actions, let photo = model.libraryPhoto {
+                        PresetsButton(actions: actions, photo: photo).disabled(!model.canActOnPicture)
+                    }
+                    AutoButton(model: model)
+                }
+                .padding(8)
+                .transition(.opacity)
             }
         }
         .animation(.easeInOut(duration: 0.2), value: model.showsAutoOnPicture)
@@ -609,13 +616,10 @@ private struct AutoButton: View {
                         Image(systemName: "wand.and.stars").accessibilityLabel("Auto")
                     }
                 }
-                .font(.subheadline.weight(.medium))
-                .padding(.horizontal, 12).frame(minWidth: 40, minHeight: 36)
-                .background(.ultraThinMaterial, in: Capsule())
-                .contentShape(Capsule())
+                .pictureCapsule()
             }
             .buttonStyle(.plain)
-            .disabled(model.autoRunning || model.phase != .ready)
+            .disabled(!model.canActOnPicture)
             // A long press: what the last Auto did, once the capsule no longer offers ⓘ.
             .contextMenu {
                 if model.autoReport != nil, !model.autoRunning {
@@ -639,6 +643,44 @@ private struct AutoButton: View {
         .sheet(isPresented: $showingDetails) {
             if let report = model.autoReport { AutoDetailsView(report: report) }
         }
+    }
+}
+
+/// Presets, a capsule beside Auto on the picture (as the Mac's beside Auto in its panel): a tap
+/// lists them, each applying to the photo open; then New Preset from This Photo… and Edit
+/// Preset. The banner's Undo takes an apply back.
+private struct PresetsButton: View {
+    let actions: PhoneLibraryActions
+    @ObservedObject private var paste: PasteModel
+    @ObservedObject private var presets: PresetsModel
+    let photo: VariantRef
+
+    init(actions: PhoneLibraryActions, photo: VariantRef) {
+        self.actions = actions
+        paste = actions.paste
+        presets = actions.presets
+        self.photo = photo
+    }
+
+    var body: some View {
+        Menu {
+            let state = actions.state([photo.key], shown: photo)
+            Section {
+                ForEach(presets.presets) { preset in
+                    Button { actions.apply(preset, to: [photo.key], shown: photo) } label: {
+                        Text(preset.displayName)
+                        Text(preset.groupsLine)
+                    }
+                }
+                .disabled(!PhotoAction.applyPreset.isEnabled(state))
+            }
+            PhotoActionButton(action: .newPreset, state: state) { actions.perform(.newPreset, [photo.key], shown: photo) }
+            EditPresetMenu(presets: presets)
+        } label: {
+            Label("Presets", systemImage: "square.stack").pictureCapsule()
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Applies a preset to this photo, or makes one from it")
     }
 }
 
@@ -2213,6 +2255,14 @@ private extension View {
     func floatingPill() -> some View {
         padding(.horizontal, 10).padding(.vertical, 6)
             .background(.ultraThinMaterial, in: Capsule())
+    }
+
+    /// A button floating on the picture (Auto, Presets): a material capsule.
+    func pictureCapsule() -> some View {
+        font(.subheadline.weight(.medium))
+            .padding(.horizontal, 12).frame(minWidth: 40, minHeight: 36)
+            .background(.ultraThinMaterial, in: Capsule())
+            .contentShape(Capsule())
     }
 }
 
