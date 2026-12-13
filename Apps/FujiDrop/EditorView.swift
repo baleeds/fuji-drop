@@ -5,22 +5,18 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// Full-screen editor for a saved photo: the picture with Auto floating on it, a vectorscope and
-/// luma waveform, and the Stock / Light / Color / Masks / Detail / Crop tools. Saving
-/// renders the full-size photo and stores it as a Photos edit (the RAW stays the original;
-/// Photos' Revert undoes it).
+/// luma waveform, and the Stock / Light / Color / Masks / Detail / Crop tools. Every change saves
+/// itself to the variant in the Keepers library (the RAW stays the original).
 struct EditorView: View {
     @StateObject private var model: EditorModel
     @Environment(\.dismiss) private var dismiss
     @AppStorage("editorScopeView") private var scopeView = EditorScopeView.stored
-    @State private var confirmDiscard = false
-    @State private var confirmRevert = false
+    /// The Library's actions, opened from the Library: copy, paste and presets on the photo open.
+    private let actions: PhoneLibraryActions?
 
-    init(target: EditTarget, name: String, log: @escaping (String) -> Void) {
+    init(target: EditTarget, name: String, actions: PhoneLibraryActions? = nil, log: @escaping (String) -> Void) {
         _model = StateObject(wrappedValue: EditorModel(target: target, name: name, log: log))
-    }
-
-    init(assetID: String, name: String, log: @escaping (String) -> Void) {
-        self.init(target: .photos(assetID: assetID), name: name, log: log)
+        self.actions = actions
     }
 
     var body: some View {
@@ -39,17 +35,10 @@ struct EditorView: View {
         }
         .preferredColorScheme(.dark)
         .task { await model.load() }
-        .interactiveDismissDisabled(!model.autosaves && (model.hasChanges || model.phase == .saving))
-        // A library keeper saves itself; closing (any way) saves what's left and its preview,
-        // and lets the library's background work carry on.
+        // It saves itself; closing (any way) saves what's left and its preview, and lets the
+        // library's background work carry on.
         .onDisappear { Task { [model] in await model.finish() } }
-        .confirmationDialog("Leave without saving?", isPresented: $confirmDiscard, titleVisibility: .visible) {
-            Button("Save to Photos") { save() }
-            Button("Discard Changes", role: .destructive) { dismiss() }
-            Button("Keep Editing", role: .cancel) {}
-        } message: {
-            Text("Your changes haven't been saved to Photos.")
-        }
+        .modifier(EditorLibraryActions(actions: actions, model: model))
         .sheet(isPresented: Binding(get: { model.timingReport != nil }, set: { if !$0 { model.timingReport = nil } })) {
             // A Done button: the scroll view, both ways, takes the swipe that would close it.
             NavigationStack {
@@ -64,18 +53,6 @@ struct EditorView: View {
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { model.timingReport = nil } } }
             }
         }
-        .confirmationDialog("Revert to the photo as saved?", isPresented: $confirmRevert, titleVisibility: .visible) {
-            Button("Revert to Original", role: .destructive) {
-                Task { if await model.revertInPhotos() { dismiss() } }
-            }
-        } message: {
-            Text("Removes every edit to this photo in Photos, including ones made in the Photos app.")
-        }
-    }
-
-    /// Renders the edit full size into Photos, and closes once it's there.
-    private func save() {
-        Task { if await model.save() { dismiss() } }
     }
 
     @ViewBuilder private var content: some View {
@@ -90,14 +67,14 @@ struct EditorView: View {
             }
         case .failed(let reason):
             ContentUnavailableView("Can't edit this photo", systemImage: "exclamationmark.triangle", description: Text(reason))
-        case .ready, .saving:
+        case .ready:
             GeometryReader { geo in
                 // Draw mode: the picture and the draw bar alone (one canvas either way, so the
                 // picture keeps its zoom going in and out).
                 let drawing = model.inDrawMode
                 let scopes = scopeView != .off && model.tool != .crop && !drawing
                 VStack(spacing: 0) {
-                    EditorCanvas(model: model)
+                    EditorCanvas(model: model, actions: actions)
                         .frame(maxWidth: .infinity)
                         .frame(height: drawing ? nil : canvasHeight(in: geo.size, scopes: scopes))
                         .frame(maxHeight: drawing ? .infinity : nil)
@@ -135,7 +112,7 @@ struct EditorView: View {
                 if let conflict = model.conflict {
                     ConflictBar(conflict: conflict, model: model)
                 } else if let message = model.message {
-                    // A tap hides it (unless it's work under way); notes also fade on their own.
+                    // A tap hides it (unless it's work under way); notes and errors also fade on their own.
                     HStack(spacing: 6) {
                         if message.kind == .error { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow) }
                         Text(message.text)
@@ -154,25 +131,6 @@ struct EditorView: View {
             }
             .animation(.easeInOut(duration: 0.25), value: model.message)
             .animation(.easeInOut(duration: 0.25), value: model.conflict)
-            .overlay {
-                if model.phase == .saving {
-                    ZStack {
-                        Color.black.opacity(0.5)
-                        TimelineView(.periodic(from: .now, by: 1)) { context in
-                            let stage = model.saveStage
-                            let seconds = stage.map { Int(context.date.timeIntervalSince($0.since)) } ?? 0
-                            ProgressView {
-                                VStack(spacing: 4) {
-                                    Text(stage?.text ?? "Saving…")
-                                    Text("\(seconds) s").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                                }
-                            }
-                            .tint(.white)
-                        }
-                    }
-                    .ignoresSafeArea()
-                }
-            }
         }
     }
 
@@ -204,17 +162,6 @@ struct EditorView: View {
             }
             .fadesWhileSliding()
         }
-        // ✕ and ✓ (a library keeper autosaves: just ✓, Done).
-        ToolbarItem(placement: .cancellationAction) {
-            if !model.autosaves {
-                Button(role: .close) {
-                    if model.hasChanges { confirmDiscard = true } else { dismiss() }
-                }
-                .disabled(model.phase == .saving)
-                .fadesWhileSliding()
-            }
-        }
-        .sharedBackgroundVisibility(sliding ? .hidden : .visible)
         ToolbarItemGroup(placement: .primaryAction) {
             if model.phase == .ready {
                 Button {
@@ -226,27 +173,31 @@ struct EditorView: View {
                 .accessibilityHint("Switches between the scopes, the histogram and none")
                 .fadesWhileSliding()
                 Menu {
-                    Button(model.autosaves ? "Reset to Original" : "Reset All", systemImage: "arrow.counterclockwise") { model.reset() }
-                    if model.autosaves, !model.readOnly {
+                    Button("Reset to Original", systemImage: "arrow.counterclockwise") { model.reset() }
+                    if !model.readOnly {
                         Button("Duplicate as Variant", systemImage: "plus.square.on.square") { model.duplicateAsVariant() }
                             .disabled(model.conflict != nil)
                     }
                     if model.hasChanges {
                         Button("Undo Changes", systemImage: "arrow.uturn.backward") { model.undoChanges() }
                     }
-                    if model.wasEdited, !model.autosaves {
-                        Button("Revert to Original…", systemImage: "trash", role: .destructive) { confirmRevert = true }
+                    // The Library's copy, paste and presets, on this photo (Auto is the Auto button).
+                    if let actions, let photo = model.libraryPhoto {
+                        Divider()
+                        PhoneActionsMenu(actions: actions, keys: [photo.key], shown: photo,
+                                         sections: [[.copyEdit, .choosePaste, .pasteEdit], [.applyPreset, .newPreset]], extras: false)
+                        EditPresetMenu(presets: actions.presets)
                     }
                     Divider()
                     Button("Report Black Frame", systemImage: "exclamationmark.bubble") { model.reportBlackFrame() }
-                    if case .library = model.target {
-                        Button(model.regeneratingMasks ? "Regenerating Masks…" : "Regenerate All Masks",
-                               systemImage: "arrow.triangle.2.circlepath") { model.regenerateMasks() }
-                            .disabled(!model.canRegenerateMasks)
-                    }
+                    Button(model.regeneratingMasks ? "Regenerating Masks…" : "Regenerate All Masks",
+                           systemImage: "arrow.triangle.2.circlepath") { model.regenerateMasks() }
+                        .disabled(!model.canRegenerateMasks)
                     Button(model.timingRenders ? "Timing Renders…" : "Time Renders", systemImage: "stopwatch") { model.timeRenders() }
                         .disabled(model.timingRenders)
                     Button("Time Refinements", systemImage: "stopwatch") { model.timeRenders(refinements: true) }
+                        .disabled(model.timingRenders)
+                    Button("Time Paste Reading", systemImage: "stopwatch") { model.timePasteReading() }
                         .disabled(model.timingRenders)
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -256,17 +207,9 @@ struct EditorView: View {
         }
         .sharedBackgroundVisibility(sliding ? .hidden : .visible)
         ToolbarItem(placement: .confirmationAction) {
-            if model.autosaves {
-                Button { dismiss() } label: { Image(systemName: "checkmark") }
-                    .accessibilityLabel("Done")
-                    .fadesWhileSliding()
-            } else if model.phase == .ready {
-                // Plain glass like ✕, not the confirm role's accent colour.
-                Button { save() } label: { Image(systemName: "checkmark") }
-                    .accessibilityLabel("Save to Photos")
-                    .disabled(!model.hasChanges && !model.wasEdited)
-                    .fadesWhileSliding()
-            }
+            Button { dismiss() } label: { Image(systemName: "checkmark") }
+                .accessibilityLabel("Done")
+                .fadesWhileSliding()
         }
         .sharedBackgroundVisibility(sliding ? .hidden : .visible)
     }
@@ -278,6 +221,8 @@ struct EditorView: View {
 /// tap sets white balance; in Crop, the crop frame is drawn over the straightened picture.
 private struct EditorCanvas: View {
     @ObservedObject var model: EditorModel
+    /// The Library's actions, for Presets beside Auto (library photos only).
+    let actions: PhoneLibraryActions?
     /// Where the picture is on screen (zoomed and panned), for drawing over it in draw mode:
     /// watched only by the drawing over it (`DrawnOverlay`), so a pan doesn't redo the canvas.
     @State private var imageFrame = ImageFrame()
@@ -350,9 +295,14 @@ private struct EditorCanvas: View {
             // Auto works across the tools (light, colour, faces, detail), so it floats on the
             // picture it changes, stepping aside while that's being judged.
             if model.showsAutoOnPicture {
-                AutoButton(model: model)
-                    .padding(8)
-                    .transition(.opacity)
+                HStack(spacing: 6) {
+                    if let actions, let photo = model.libraryPhoto {
+                        PresetsButton(actions: actions, photo: photo).disabled(!model.canActOnPicture)
+                    }
+                    AutoButton(model: model)
+                }
+                .padding(8)
+                .transition(.opacity)
             }
         }
         .animation(.easeInOut(duration: 0.2), value: model.showsAutoOnPicture)
@@ -532,7 +482,7 @@ private struct ToolPanel: View {
                 case .light:
                     // Tone changes the light reaching the stock (FilmLight).
                     SectionHeader("Exposure", first: true)
-                    EditSlider("Exposure", value: $model.settings.exposure, range: -3...3, format: "%+.2f EV", model: model)
+                    EditSlider("Exposure", value: $model.settings.exposure, range: SliderRange.exposure, format: "%+.2f EV", model: model)
                     EditSlider("Contrast", value: $model.settings.contrast, model: model)
                     // Their Local share follows their strength (FilmTuning.shadowsLocal(for:)).
                     SectionHeader("Tones")
@@ -594,13 +544,10 @@ private struct AutoButton: View {
                         Image(systemName: "wand.and.stars").accessibilityLabel("Auto")
                     }
                 }
-                .font(.subheadline.weight(.medium))
-                .padding(.horizontal, 12).frame(minWidth: 40, minHeight: 36)
-                .background(.ultraThinMaterial, in: Capsule())
-                .contentShape(Capsule())
+                .pictureCapsule()
             }
             .buttonStyle(.plain)
-            .disabled(model.autoRunning || model.phase != .ready)
+            .disabled(!model.canActOnPicture)
             // A long press: what the last Auto did, once the capsule no longer offers ⓘ.
             .contextMenu {
                 if model.autoReport != nil, !model.autoRunning {
@@ -624,6 +571,44 @@ private struct AutoButton: View {
         .sheet(isPresented: $showingDetails) {
             if let report = model.autoReport { AutoDetailsView(report: report) }
         }
+    }
+}
+
+/// Presets, a capsule beside Auto on the picture (as the Mac's beside Auto in its panel): a tap
+/// lists them, each applying to the photo open; then New Preset from This Photo… and Edit
+/// Preset. The banner's Undo takes an apply back.
+private struct PresetsButton: View {
+    let actions: PhoneLibraryActions
+    @ObservedObject private var paste: PasteModel
+    @ObservedObject private var presets: PresetsModel
+    let photo: VariantRef
+
+    init(actions: PhoneLibraryActions, photo: VariantRef) {
+        self.actions = actions
+        paste = actions.paste
+        presets = actions.presets
+        self.photo = photo
+    }
+
+    var body: some View {
+        Menu {
+            let state = actions.state([photo.key], shown: photo)
+            Section {
+                ForEach(presets.presets) { preset in
+                    Button { actions.apply(preset, to: [photo.key], shown: photo) } label: {
+                        Text(preset.displayName)
+                        Text(preset.groupsLine)
+                    }
+                }
+                .disabled(!PhotoAction.applyPreset.isEnabled(state))
+            }
+            PhotoActionButton(action: .newPreset, state: state) { actions.perform(.newPreset, [photo.key], shown: photo) }
+            EditPresetMenu(presets: presets)
+        } label: {
+            Label("Presets", systemImage: "square.stack").pictureCapsule()
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Applies a preset to this photo, or makes one from it")
     }
 }
 
@@ -702,7 +687,7 @@ private struct EditSlider: View {
     /// Hears the drag start and end.
     var onEditing: ((Bool) -> Void)?
 
-    init(_ title: String, value: Binding<Double>, range: ClosedRange<Double> = -1...1, format: String? = nil,
+    init(_ title: String, value: Binding<Double>, range: ClosedRange<Double> = SliderRange.standard, format: String? = nil,
          defaultValue: Double = 0, model: EditorModel, display: ((Double) -> String)? = nil,
          onEditing: ((Bool) -> Void)? = nil) {
         self.title = title
@@ -1402,11 +1387,11 @@ private struct MaskControls: View {
                 }
                 if selected.isPeople, model.hasFaces || model.settings.usesFaces {
                     SectionHeader("Face")
-                    EditSlider("Smooth Skin", value: $model.settings.faceSkin, range: 0...1, model: model, display: wholePercent)
-                    EditSlider("Eyes", value: $model.settings.faceEyes, range: 0...1, model: model, display: wholePercent)
-                    EditSlider("Teeth", value: $model.settings.faceTeeth, range: 0...1, model: model, display: wholePercent)
-                    EditSlider("Lips", value: $model.settings.faceLips, range: 0...1, model: model, display: wholePercent)
-                    EditSlider("Hair", value: $model.settings.faceHair, range: 0...1, model: model, display: wholePercent)
+                    EditSlider("Smooth Skin", value: $model.settings.faceSkin, range: SliderRange.unit, model: model, display: wholePercent)
+                    EditSlider("Eyes", value: $model.settings.faceEyes, range: SliderRange.unit, model: model, display: wholePercent)
+                    EditSlider("Teeth", value: $model.settings.faceTeeth, range: SliderRange.unit, model: model, display: wholePercent)
+                    EditSlider("Lips", value: $model.settings.faceLips, range: SliderRange.unit, model: model, display: wholePercent)
+                    EditSlider("Hair", value: $model.settings.faceHair, range: SliderRange.unit, model: model, display: wholePercent)
                 }
                 // Lens Blur at the bottom of every mask.
                 ForEach(selected.layers) { layer in
@@ -1442,7 +1427,7 @@ private struct MaskControls: View {
             Button("Duplicate", systemImage: "plus.square.on.square") { model.duplicateMask(item) }
         }
         // People's here (it has no parts); the others' on their found parts (`SelectionStrip`).
-        if case .library = model.target, item.isPeople {
+        if item.isPeople {
             Button { model.regenerateMasks(item.groups) } label: {
                 Label("Regenerate Mask", systemImage: "arrow.triangle.2.circlepath")
                 Text("For every variant of this photo")
@@ -2120,11 +2105,11 @@ private struct CropControls: View {
             .chipStyle(selected: false)
             // As the picture shows: the same drag turns it the same way, flipped or not.
             // A fine grid over the picture while any of these drags (`CropGrid`).
-            EditSlider("Straighten", value: $model.settings.shownStraighten, range: -15...15, format: "%+.1f°", model: model,
+            EditSlider("Straighten", value: $model.settings.shownStraighten, range: SliderRange.straighten, format: "%+.1f°", model: model,
                        onEditing: { model.straightening = $0 })
-            EditSlider("Vertical", value: $model.settings.shownVertical, range: -30...30, format: "%+.1f°", model: model,
+            EditSlider("Vertical", value: $model.settings.shownVertical, range: SliderRange.upright, format: "%+.1f°", model: model,
                        onEditing: { model.straightening = $0 })
-            EditSlider("Horizontal", value: $model.settings.shownHorizontal, range: -30...30, format: "%+.1f°", model: model,
+            EditSlider("Horizontal", value: $model.settings.shownHorizontal, range: SliderRange.upright, format: "%+.1f°", model: model,
                        onEditing: { model.straightening = $0 })
         }
     }
@@ -2199,6 +2184,14 @@ private extension View {
         padding(.horizontal, 10).padding(.vertical, 6)
             .background(.ultraThinMaterial, in: Capsule())
     }
+
+    /// A button floating on the picture (Auto, Presets): a material capsule.
+    func pictureCapsule() -> some View {
+        font(.subheadline.weight(.medium))
+            .padding(.horizontal, 12).frame(minWidth: 40, minHeight: 36)
+            .background(.ultraThinMaterial, in: Capsule())
+            .contentShape(Capsule())
+    }
 }
 
 /// "Changed on MacBook · Load theirs · Keep mine", or, deleted there, "Keep as new variant":
@@ -2215,6 +2208,11 @@ private struct ConflictBar: View {
                 Spacer(minLength: 4)
                 Button("Load theirs", action: model.loadTheirs)
                 Button("Keep mine", action: model.keepMine).fontWeight(.semibold)
+            case .pasted:
+                Text("Pasted while you edited").lineLimit(1)
+                Spacer(minLength: 4)
+                Button("Load Paste", action: model.loadTheirs)
+                Button("Keep mine", action: model.keepMine).fontWeight(.semibold)
             case .deleted:
                 Text("Deleted on another device").lineLimit(1)
                 Spacer(minLength: 4)
@@ -2228,6 +2226,24 @@ private struct ConflictBar: View {
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .transition(.opacity)
+    }
+}
+
+/// The Library's actions inside the editor, opened from the Library: their sheets and banner
+/// here (the editor covers the Library's), and the editor as the photo copy and paste reach.
+private struct EditorLibraryActions: ViewModifier {
+    let actions: PhoneLibraryActions?
+    let model: EditorModel
+
+    func body(content: Content) -> some View {
+        if let actions {
+            content
+                .phoneLibraryActions(actions, inEditor: true)
+                .onAppear { actions.paste.editor = model }
+                .onDisappear { if actions.paste.editor === model { actions.paste.editor = nil } }
+        } else {
+            content
+        }
     }
 }
 

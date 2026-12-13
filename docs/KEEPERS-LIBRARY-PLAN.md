@@ -513,6 +513,12 @@ the current save. So:
   logged. A keeper without a RAW in Photos imports its JPEG as the original.
 - Migration ships **with** the switch, so the Library never has to read from two sources.
   Once it's done, a Mac signed in to the same iCloud or Google Drive sees the whole library.
+- **Removed (Dec 13, owner):** with every keeper moved in, the iPhone no longer reads Photos as
+  a source. Gone: the migration and its banner, keepers read from Photos (Remove from Keepers,
+  the editor's Photos mode with Save and Revert, the `-editLatestRAW` debug launch), keeping
+  into Photos, and `PhotoEditor`. Both apps keep through one `LibraryKeepDestination`: while
+  the library isn't open nothing is kept, and the keep line says "Can't reach the Keepers
+  Library" with Try Again. Export to Photos stays (`PhotoSaver`).
 
 ## Spikes before building
 

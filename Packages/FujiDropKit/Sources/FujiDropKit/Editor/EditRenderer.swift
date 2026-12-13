@@ -1248,13 +1248,6 @@ extension EditRenderer {
         try writeExport(image, metadataFrom: source.url, to: out, format: .heic, quality: quality)
     }
 
-    /// 8-bit Display P3 JPEG of the full edit, for when Photos won't take HEIC.
-    public static func writeJPEG(_ source: Source, settings: EditSettings, analysis: EditAnalysis? = nil,
-                                 masks: EditMasks? = nil, to out: URL, quality: Double = 0.92) throws {
-        let image = try render(source, settings: settings, analysis: analysis, masks: masks)
-        try writeExport(image, metadataFrom: source.url, to: out, format: .jpeg, quality: quality)
-    }
-
     /// Writes a finished image as a file: JPEG as 8-bit Display P3, HEIC as 10-bit, with
     /// `source`'s metadata (orientation 1; GPS only with `keepLocation`). `longEdge` scales it
     /// down (Lanczos) to that many pixels on its long side; never up.

@@ -16,15 +16,15 @@ public protocol KeepQueueHost: AnyObject {
     func keep(id: String, key: String, prefetchNext: @escaping @MainActor () -> Void) async throws
     /// Fetches a frame's RAW ahead of keeping it.
     func prefetch(_ id: String) async
-    /// See `KeepDestination.isAccessDenied`.
-    func isAccessDenied(_ error: Error) -> Bool
-    /// The destination's name for the log ("Photos").
+    /// See `KeepDestination.isUnavailable`.
+    func isUnavailable(_ error: Error) -> Bool
+    /// The destination's name for the log ("Keepers Library").
     var destinationName: String { get }
     func record(_ text: String)
 }
 
 /// Keeps selections one at a time in the background (see the host's `keep` for the work:
-/// on the iPhone about 3 s per pick to Photos). The next pick's RAW downloads while this one
+/// on the iPhone about 4 s per pick). The next pick's RAW downloads while this one
 /// renders.
 ///
 /// Survives unplugging: the host waits for the camera to come back. Ending the session (or a
@@ -36,7 +36,7 @@ public final class KeepQueue: ObservableObject {
             case running
             case finished
             case stopped
-            /// Access denied (Photos): nothing can keep until it's allowed in Settings.
+            /// The destination can't take keeps for now (the library isn't open): Try Again.
             case blocked
         }
 
@@ -208,7 +208,7 @@ public final class KeepQueue: ObservableObject {
             var failure: String?
             do {
                 try await host.keep(id: item.id, key: item.key) { [weak self] in self?.prefetchNext() }
-            } catch let error where host.isAccessDenied(error) {
+            } catch let error where host.isUnavailable(error) {
                 inFlight.remove(item.key)
                 guard generation == run else { return }
                 // Nothing else will save either; keep the queue for after it's allowed.

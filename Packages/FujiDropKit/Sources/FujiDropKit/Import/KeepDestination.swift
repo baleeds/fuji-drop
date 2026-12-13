@@ -29,20 +29,18 @@ public struct KeptFrame: Sendable {
     }
 }
 
-/// Where a kept frame goes once its files are ready. On the iPhone that's Photos
-/// (`PhotoSaver.savePair`, a JPEG and its RAW as one photo) or the Keepers library, supplied by
-/// the app, without the culling flow changing.
+/// Where a kept frame goes once its files are ready: the Keepers library, supplied by the app
+/// (`LibraryKeepDestination` on both).
 public protocol KeepDestination: Sendable {
-    /// For the log and messages: "Photos".
+    /// For the log and messages: "Keepers Library".
     var name: String { get }
-    /// Keeps the frame and returns its id there (a Photos asset id, or the key in the
-    /// Keepers library), as stored in `saved`.
+    /// Keeps the frame and returns its id there (its key in the Keepers library), as stored in
+    /// `saved`.
     func keep(_ frame: KeptFrame) async throws -> String
-    /// Removes a kept photo (deselecting it): `id` as `keep` returned it, `key` the frame's
-    /// `Shot.key`. Photos asks the owner first; false if they said no or it failed, and it
-    /// stays kept.
-    func remove(id: String, key: String) async -> Bool
-    /// Whether `error` means nothing can be kept until the owner allows it (Photos access
-    /// denied). The queue then waits instead of failing every pick.
-    func isAccessDenied(_ error: Error) -> Bool
+    /// Removes a kept photo (deselecting it), by its key in the library. False if it failed,
+    /// and it stays kept.
+    func remove(key: String) async -> Bool
+    /// Whether `error` means nothing can be kept for now (the library isn't open). The queue
+    /// then waits instead of failing every pick.
+    func isUnavailable(_ error: Error) -> Bool
 }

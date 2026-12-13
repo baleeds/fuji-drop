@@ -29,17 +29,16 @@ struct Badge: ViewModifier {
     }
 }
 
-/// A stack count: an image and a text side by side. (A symbol inside a Text made the Library's
-/// lazy grid rebuild the tile without end, until the stack overflowed.)
+/// A stack count on a strip frame: an image and a text side by side. (A symbol inside a Text
+/// made the Library's lazy grid rebuild the tile without end, until the stack overflowed.)
 struct StackCount: View {
     let count: Int
-    var compact = false
 
     var body: some View {
-        HStack(spacing: compact ? 2 : 3) {
+        HStack(spacing: 2) {
             Image(systemName: "square.stack")
             Text("\(count)")
         }
-        .modifier(Badge(compact: compact))
+        .modifier(Badge(compact: true))
     }
 }

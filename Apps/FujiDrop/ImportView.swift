@@ -79,11 +79,13 @@ private struct RootContent: View {
                         .toolbar { toolbar }
                         .navigationDestination(for: LibraryRoute.self) { route in
                             switch route {
-                            case .day(let ref): LibraryMomentsFeed(library: library, dayID: ref.id)
-                            case .moment(let ref): LibraryViewer(library: library, ids: ref.ids, start: ref.start)
+                            case .day(let ref): LibraryDayGrid(library: library, dayID: ref.id)
+                            case .photo(let ref): LibraryViewer(library: library, start: ref.key)
                             }
                         }
                 }
+                // The Library's actions: their sheets, the paste's banner and the editor.
+                .phoneLibraryActions(library.actions)
             }
         }
         // Below every screen (and above the reconnect overlay), so saving stays visible
@@ -100,8 +102,7 @@ private struct RootContent: View {
                        disconnect: inSession ? {
                            showSettings = false
                            model.endSession()
-                       } : nil,
-                       saved: model.saved)
+                       } : nil)
             .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showConnect) {
@@ -171,15 +172,14 @@ struct SettingsButton: View {
     }
 }
 
-/// The save control in a photo's top-left corner: an empty ring, blue once tapped (saving),
-/// green once it's in Photos. `count` above 1 shows how many frames of a moment are saved.
-/// Shown to people as "saved": tapping saves to Photos, and un-tapping a saved frame asks
-/// to delete it from Photos.
+/// The keep control in a photo's top-left corner: an empty ring, blue once tapped (keeping),
+/// green once it's in the Keepers library. `count` above 1 shows how many frames of a moment
+/// are kept. Un-tapping a kept frame deletes it from the library.
 struct SelectionCircle: View {
     enum Kind {
         case unselected, selected, saved
 
-        /// Blue while saving, green once in Photos (also used under filmstrip frames).
+        /// Blue while keeping, green once in the library (also used under filmstrip frames).
         var color: Color {
             switch self {
             case .unselected: return .black.opacity(0.25)
@@ -217,9 +217,9 @@ struct SelectionCircle: View {
 
     private var saveLabel: String {
         switch state {
-        case .unselected: return "Save to Photos"
-        case .selected: return count > 1 ? "\(count) saved, still saving" : "Saving to Photos"
-        case .saved: return count > 1 ? "\(count) saved in Photos" : "Saved in Photos"
+        case .unselected: return "Keep"
+        case .selected: return count > 1 ? "\(count) kept, still keeping" : "Keeping"
+        case .saved: return count > 1 ? "\(count) kept" : "Kept"
         }
     }
 }
@@ -252,11 +252,11 @@ struct SuggestedBadge: View {
     }
 }
 
-/// First-run help for the one control that matters: the circle saves to Photos.
+/// First-run help for the one control that matters: the circle keeps a photo.
 struct SaveTip: Tip {
     var title: Text { Text("Tap the circle to keep a photo") }
     var message: Text? {
-        Text("It's saved to Photos as RAW+JPEG. Tap a moment to see every frame; the star marks the one that looks best.")
+        Text("It goes into your Keepers Library, RAW and all. Tap a moment to see every frame; the star marks the one that looks best.")
     }
     var image: Image? { Image(systemName: "checkmark.circle") }
 }

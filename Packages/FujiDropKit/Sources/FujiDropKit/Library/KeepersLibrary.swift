@@ -85,6 +85,8 @@ public struct ReconcileReport: Sendable {
     public var conflictsResolved = 0
     /// Second copies of originals ("DSCF1234 (1).RAF") removed.
     public var duplicateOriginalsRemoved = 0
+    /// Presets added, changed or deleted on another device.
+    public var changedPresets: [UUID] = []
     public var duration: TimeInterval = 0
 }
 
@@ -107,7 +109,7 @@ public protocol LibraryPreviewRendering: Sendable {
 /// it the same way: the newest `Stamp` wins per variant, and export histories are merged.
 ///
 /// Local layout (`catalogDirectory`, normally `Application Support/Library/`):
-/// `catalog.plist` (copies of the records), `Outbox/`, `Staging/` (excluded from backup),
+/// `catalog.plist` (copies of the records, presets included), `Outbox/`, `Staging/` (excluded from backup),
 /// `Previews/`, and `Sync/` for the store's own state.
 public actor KeepersLibrary {
     public nonisolated let store: LibraryStore
@@ -137,6 +139,12 @@ public actor KeepersLibrary {
     private let decoder = LibraryCoding.decoder()
 
     private var entries: [String: Entry] = [:]
+    /// The library's presets, deleted ones included (their markers), with their bytes as in
+    /// the store.
+    private var presetRecords: [UUID: (preset: Preset, data: Data)] = [:]
+    /// The catalog was read at open. False until the first reconcile has had the store forget
+    /// what it read (`LibraryStore.forgetReads`), so nothing the catalog lost stays missing.
+    private var catalogRead: Bool
     private var outbox: [String: OutboxEntry] = [:]
     private var nextSequence = 1
     private var flushing = false
@@ -167,8 +175,10 @@ public actor KeepersLibrary {
         try fm.createDirectory(at: catalogDirectory.appendingPathComponent("Outbox"), withIntermediateDirectories: true)
         staging = LibraryStaging(directory: catalogDirectory.appendingPathComponent("Staging"))
         let catalog = Self.loadCatalog(catalogDirectory.appendingPathComponent("catalog.plist"))
+        catalogRead = catalog.read
         entries = catalog.entries
         sharedPreviewsDue = catalog.sharedPreviewsDue
+        presetRecords = catalog.presets
         let pending = Self.loadOutbox(catalogDirectory.appendingPathComponent("Outbox"))
         outbox = pending
         nextSequence = (pending.values.map(\.sequence).max() ?? 0) + 1
@@ -389,14 +399,14 @@ public actor KeepersLibrary {
 
     // MARK: Variants
 
-    /// A new variant (Duplicate as variant).
+    /// A new variant (Duplicate as variant). `flush` as in `updateVariant`.
     @discardableResult
     public func createVariant(of key: String, name: String, settings: EditSettings,
-                              auto: EditSettings? = nil) async throws -> Variant {
+                              auto: EditSettings? = nil, flush: Bool = true) async throws -> Variant {
         guard entries[key] != nil else { throw LibraryError.unknownItem(key) }
         let variant = Variant(name: name, settings: settings, auto: auto, modified: Stamp(date: now(), device: device))
         try storeVariant(variant, key: key)
-        await flushOutbox()
+        if flush { await flushOutbox() }
         return variant
     }
 
@@ -453,8 +463,8 @@ public actor KeepersLibrary {
 
     /// Deletes a variant, leaving a tombstone so a sync doesn't bring it back. The last live
     /// variant can't go (delete the keeper instead); deleting the main makes the first
-    /// remaining one main.
-    public func deleteVariant(_ id: UUID, of key: String) async throws {
+    /// remaining one main. `flush` as in `updateVariant`.
+    public func deleteVariant(_ id: UUID, of key: String, flush: Bool = true) async throws {
         guard let entry = entries[key], let variant = entry.variants[id], !variant.deleted else {
             throw LibraryError.unknownVariant(id)
         }
@@ -475,7 +485,7 @@ public actor KeepersLibrary {
             try storeItem(item)
             sharedPreviewsDue.insert(key)
         }
-        await flushOutbox()
+        if flush { await flushOutbox() }
     }
 
     /// Make main: the variant the feeds show and whose preview is the shared one.
@@ -1034,18 +1044,22 @@ public actor KeepersLibrary {
 
     /// The masks for an editor's Masks tool and Auto: the keeper's saved ones (fetched from the
     /// store if this device has no copies yet), else measured by `reading` and saved
-    /// (`saveMeasured`).
+    /// (`saveMeasured`). The work runs on the editor's queue, or `background` (a paste's, which
+    /// mustn't hold up an open editor's renders) on `Background.decode`.
     public func editorMasks(of key: String, reading: PhotoReading, saving: Bool,
-                            versions: [String: Int] = [:]) async throws -> EditMasks {
+                            versions: [String: Int] = [:], background: Bool = false) async throws -> EditMasks {
         let read = entries[key]?.item.measurements
+        let run: (@escaping @Sendable () -> EditMasks?) async -> EditMasks? = background
+            ? { await Background.decode($0) } : { await Background.editor($0) }
         if let saved = await savedMasks(of: key, fetching: true, versions: versions) {
             let masks = await baking(saved, read: read, of: key, versions: versions, saving: saving,
-                                     reference: { (try reading.referenceDecoded, reading.source) },
-                                     on: { await Background.editor($0) })
+                                     reference: { (try reading.referenceDecoded, reading.source) }, on: run)
             reading.use(savedMasks: masks)
             return masks
         }
-        let measured = try await Background.editor { Result { try reading.masks } }.get()
+        let measured = try await background
+            ? Background.decode { Result { try reading.masks } }.get()
+            : Background.editor { Result { try reading.masks } }.get()
         return saving ? await saveMeasured(measured, source: reading.source, of: key) : measured
     }
 
@@ -1204,17 +1218,19 @@ public actor KeepersLibrary {
                         variantData: Dictionary(uniqueKeysWithValues: $0.variantData.map { ($0.key.uuidString, $0.value) }),
                         previewTag: $0.previewTag, originalSeen: $0.originalSeen, firstSeen: $0.firstSeen,
                         variantPreviews: Dictionary(uniqueKeysWithValues: $0.variantPreviews.map { ($0.key.uuidString, $0.value) }))
-        }, sharedPreviewsDue: sharedPreviewsDue.sorted())
+        }, sharedPreviewsDue: sharedPreviewsDue.sorted(),
+           presets: presetRecords.values.sorted { $0.preset.id.uuidString < $1.preset.id.uuidString }.map(\.data))
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
         try encoder.encode(stored).write(to: catalogDirectory.appendingPathComponent("catalog.plist"), options: .atomic)
         try await store.saveState()
     }
 
-    private static func loadCatalog(_ url: URL) -> (entries: [String: Entry], sharedPreviewsDue: Set<String>) {
+    private static func loadCatalog(_ url: URL)
+        -> (read: Bool, entries: [String: Entry], sharedPreviewsDue: Set<String>, presets: [UUID: (preset: Preset, data: Data)]) {
         guard let data = try? Data(contentsOf: url),
               let stored = try? PropertyListDecoder().decode(StoredCatalog.self, from: data),
-              stored.version == StoredCatalog.currentVersion else { return ([:], []) }
+              stored.version == StoredCatalog.currentVersion else { return (false, [:], [], [:]) }
         let decoder = LibraryCoding.decoder()
         var entries: [String: Entry] = [:]
         for s in stored.entries {
@@ -1233,7 +1249,11 @@ public actor KeepersLibrary {
                                       previewTag: s.previewTag, originalSeen: s.originalSeen, firstSeen: s.firstSeen,
                                       variantPreviews: previews)
         }
-        return (entries, Set(stored.sharedPreviewsDue ?? []).intersection(entries.keys))
+        var presets: [UUID: (preset: Preset, data: Data)] = [:]
+        for data in stored.presets ?? [] {
+            if let preset = try? decoder.decode(Preset.self, from: data) { presets[preset.id] = (preset, data) }
+        }
+        return (true, entries, Set(stored.sharedPreviewsDue ?? []).intersection(entries.keys), presets)
     }
 
     // MARK: Outbox
@@ -1354,6 +1374,12 @@ public actor KeepersLibrary {
             }
         }
         switch pending.operation {
+        case .writeShared(let record, let ours):
+            // As a keeper's record: read, settle, write, so it never undoes a newer change.
+            let theirs = try await store.readShared(record)
+            let settled = theirs.map { LibraryMerge.settle(ours: ours, theirs: $0, shared: record) } ?? ours
+            if settled != theirs { try await store.writeShared(settled, as: record) }
+            if isCurrent(pending) { _ = adoptShared(settled, record: record) }
         case .write(let record, let ours):
             // The item the store files it under; a deleted keeper's leftovers just go.
             guard let item = entries[key]?.item
@@ -1427,6 +1453,88 @@ public actor KeepersLibrary {
         entries[key] = entry
     }
 
+    // MARK: Presets
+
+    /// The key library-wide records are queued under in the outbox: never a keeper's (keys
+    /// are "<file name>-<size>").
+    static let sharedKey = "~library"
+
+    /// Every preset, by name; `includingDeleted` adds the markers of deleted ones.
+    public func presets(includingDeleted: Bool = false) -> [Preset] {
+        presetRecords.values.map(\.preset).filter { includingDeleted || !$0.deleted }
+            .sorted {
+                let order = $0.name.localizedStandardCompare($1.name)
+                return order == .orderedSame ? $0.created < $1.created : order == .orderedAscending
+            }
+    }
+
+    public func preset(_ id: UUID) -> Preset? { presetRecords[id].map(\.preset) }
+
+    /// Makes a preset (synced to every device). Its choices are kept as it applies them
+    /// (`Preset.stored`).
+    @discardableResult
+    public func createPreset(name: String, choices: PasteChoices, edit: CopiedEdit) async throws -> Preset {
+        let preset = Preset(name: name, choices: Preset.stored(choices, for: edit), edit: edit, modified: newStamp())
+        try storePreset(preset)
+        await flushOutbox()
+        return preset
+    }
+
+    /// Changes a preset's name, choices or edit; nil leaves each as it is. Nothing is written
+    /// if nothing changed.
+    @discardableResult
+    public func updatePreset(_ id: UUID, name: String? = nil, choices: PasteChoices? = nil,
+                             edit: CopiedEdit? = nil) async throws -> Preset {
+        guard let preset = presetRecords[id]?.preset, !preset.deleted else { throw LibraryError.unknownPreset(id) }
+        guard !preset.isReadOnly else { throw LibraryError.readOnly }
+        var updated = preset
+        updated.name = name ?? preset.name
+        updated.edit = edit ?? preset.edit
+        updated.choices = Preset.stored(choices ?? preset.choices, for: updated.edit)
+        guard updated != preset else { return preset }
+        updated.modified = newStamp(replacing: preset.modified)
+        try storePreset(updated)
+        await flushOutbox()
+        return updated
+    }
+
+    /// Deletes a preset on every device, leaving a marker so a sync doesn't bring it back.
+    public func deletePreset(_ id: UUID) async throws {
+        guard let preset = presetRecords[id]?.preset, !preset.deleted else { throw LibraryError.unknownPreset(id) }
+        // A newer app's preset can't be written back, so its marker carries a blank edit.
+        var marker = preset.isReadOnly
+            ? Preset(id: id, name: preset.name, choices: .defaults, edit: CopiedEdit(settings: EditSettings()),
+                     created: preset.created, modified: preset.modified)
+            : preset
+        marker.deleted = true
+        marker.modified = newStamp(replacing: preset.modified)
+        try storePreset(marker)
+        await flushOutbox()
+    }
+
+    private func storePreset(_ preset: Preset) throws {
+        let data = try encoder.encode(preset)
+        presetRecords[preset.id] = (preset, data)
+        enqueue(Self.sharedKey, .writeShared(preset.record, data))
+    }
+
+    /// Takes a library-wide record as the store has it into the catalog, settled with the
+    /// catalog's copy by `Stamp`. True when the catalog's copy changed.
+    private func adoptShared(_ data: Data, record: SharedRecord) -> Bool {
+        switch record {
+        case .preset(let id):
+            guard let theirs = try? decoder.decode(Preset.self, from: data), theirs.id == id else {
+                Self.log.error("Unreadable \(record, privacy: .public)")
+                return false
+            }
+            let old = presetRecords[id]
+            let winner = old.map { LibraryMerge.pickPreset([$0, (theirs, data)]) } ?? (preset: theirs, data: data)
+            guard winner.data != old?.data else { return false }
+            presetRecords[id] = winner
+            return true
+        }
+    }
+
     // MARK: Storing records
 
     private func storeVariant(_ variant: Variant, key: String) throws {
@@ -1467,6 +1575,12 @@ public actor KeepersLibrary {
         let started = Date()
         tally = ReconcileReport()
         await flushOutbox()
+        // No catalog to start from (missing, or another version): the store reports everything
+        // again, whatever it read before.
+        if !catalogRead {
+            try await store.forgetReads()
+            catalogRead = true
+        }
         let changes = try await store.changes()
         tally.folders = changes.looked
         tally.filesRead = changes.recordsRead
@@ -1474,6 +1588,9 @@ public actor KeepersLibrary {
         tally.duplicateOriginalsRemoved = changes.duplicateOriginalsRemoved
 
         for stored in changes.changed { ingest(stored) }
+        for (record, data) in changes.shared where adoptShared(data, record: record) {
+            if case .preset(let id) = record { tally.changedPresets.append(id) }
+        }
         for key in changes.removed {
             guard entries[key] != nil else { continue }
             // Kept again here, or edited, since: the outbox will put it back.
@@ -1638,6 +1755,8 @@ public actor KeepersLibrary {
         var entries: [StoredEntry]
         /// Added after version 2 shipped, so optional.
         var sharedPreviewsDue: [String]?
+        /// The presets' records, as in the store. Added later, so optional.
+        var presets: [Data]?
     }
 
     struct OutboxEntry: Codable {
@@ -1650,6 +1769,8 @@ public actor KeepersLibrary {
             /// A measurement file of the keeper (`PhotoMeasurements`' record, a mask), by name.
             case putMeasurementFile(name: String, data: Data)
             case remove(itemData: Data)
+            /// A library-wide record (a preset), queued under `KeepersLibrary.sharedKey`.
+            case writeShared(SharedRecord, Data)
         }
         var sequence: Int
         var key: String
@@ -1669,6 +1790,7 @@ public actor KeepersLibrary {
             case .putVariantPreview(let variant, _, _): return "\(key)/preview/\(variant)"
             case .putMeasurementFile(let name, _): return "\(key)/measurement/\(name)"
             case .remove: return "\(key)/remove"
+            case .writeShared(let record, _): return "\(key)/\(record)"
             }
         }
     }

@@ -72,6 +72,27 @@ final class PhotoMeasurementsTests: XCTestCase {
         XCTAssertNil(coded.masks(files: { $0 == first ? nil : files[$0] }))
     }
 
+    /// The regions found, from the record alone (no mask file read): the same as the masks,
+    /// with nothing measured, with a scene group under its threshold, and mountains without sky.
+    func testRegionsFromTheRecordMatchTheMasks() throws {
+        let source = try ZoomedRenderTests.fixture()
+        let full = Self.masks(source)
+        let grid = try XCTUnwrap(full.scene?.maps[.sky])
+        func check(_ masks: EditMasks, _ label: String) throws {
+            let (measurements, _) = try XCTUnwrap(PhotoMeasurements.make(masks, of: source, device: "a"))
+            XCTAssertEqual(measurements.regions, masks.regions, label)
+        }
+        XCTAssertTrue(full.regions.isSuperset(of: [.person, .skin, .subject, .background, .sky]))
+        try check(full, "people, subject and sky")
+        let scene = SceneMask(maps: [.sky: grid, .mountain: grid, .water: grid],
+                              coverage: [.sky: 0.0001, .mountain: 0.3, .water: 0.3],
+                              confident: [.sky: 0.9, .mountain: 0.9, .water: 0.9], tones: [:], inferenceSeconds: 0.1)
+        let landscape = EditMasks(people: nil, scene: scene, sceneError: nil)
+        XCTAssertEqual(landscape.regions, [.water], "no mountains without sky; no people or subject")
+        try check(landscape, "sky too small, so no mountains; water")
+        try check(EditMasks(people: nil, scene: nil, sceneError: nil), "nothing found")
+    }
+
     /// The crop keeps a margin and the PNG is much smaller than the frame.
     func testFilesAreCropped() throws {
         let source = try ZoomedRenderTests.fixture()

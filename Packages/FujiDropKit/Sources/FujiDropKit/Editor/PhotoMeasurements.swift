@@ -49,6 +49,27 @@ public struct PhotoMeasurements: Codable, Sendable, Equatable {
     /// Whether it's baked by the current bake.
     public var isBaked: Bool { bake >= EditMasks.bakeVersion }
 
+    /// The regions found (`EditMasks.regions`), from the record alone: none of its mask files
+    /// are read. As measured now (an edit kept on an earlier version after a Regenerate may
+    /// differ).
+    public var regions: Set<MaskRegion> {
+        let scene = foundScene
+        return Set(MaskRegion.allCases.filter { $0.found(people: measured.people != nil, subject: measured.subject != nil, scene: scene) })
+    }
+
+    /// Whether faces were found (`EditMasks.hasFaces`), from the record alone.
+    public var hasFaces: Bool { !(measured.faces?.faces.isEmpty ?? true) }
+
+    /// Whether a scene group was found (`SceneMask.has`), from the record's shares.
+    private var foundScene: (SceneGroup) -> Bool {
+        guard let scene = measured.scene else { return { _ in false } }
+        func groups(_ d: [String: Double]) -> [SceneGroup: Double] {
+            Dictionary(uniqueKeysWithValues: d.compactMap { k, v in SceneGroup(rawValue: k).map { ($0, v) } })
+        }
+        let coverage = groups(scene.coverage), confident = groups(scene.confident)
+        return { SceneMask.found($0, coverage: coverage, confident: confident) }
+    }
+
     /// Whether every found scene group (`SceneMask.has`) has its baked file, every found bright
     /// area Edge blend refines in the photo's light its matted one, and a found Subject its matted one.
     var madeAll: Bool {
@@ -57,14 +78,10 @@ public struct PhotoMeasurements: Codable, Sendable, Equatable {
         if measured.subject != nil {
             if masks[S.matted(S.subject)] == nil || (measured.people != nil && masks[S.matted(S.person)] == nil) { return false }
         }
-        guard let scene = measured.scene else { return true }
-        func groups(_ d: [String: Double]) -> [SceneGroup: Double] {
-            Dictionary(uniqueKeysWithValues: d.compactMap { k, v in SceneGroup(rawValue: k).map { ($0, v) } })
-        }
-        let coverage = groups(scene.coverage), confident = groups(scene.confident)
-        let classes = measured.sceneClasses
+        guard measured.scene != nil else { return true }
+        let found = foundScene, classes = measured.sceneClasses
         return MaskRegion.allCases.allSatisfy { region in
-            guard let g = region.sceneGroup, SceneMask.found(g, coverage: coverage, confident: confident) else { return true }
+            guard let g = region.sceneGroup, found(g) else { return true }
             let kind = S.scene(g.rawValue)
             return masks[S.baked(kind)] != nil && (EdgeBlend.settings(region, classes: classes) == nil || masks[S.matted(kind)] != nil)
         }

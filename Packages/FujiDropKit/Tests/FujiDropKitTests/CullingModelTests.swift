@@ -106,7 +106,7 @@ private actor RecordingDestination: KeepDestination {
         return frame.key
     }
 
-    func remove(id: String, key: String) async -> Bool { true }
+    func remove(key: String) async -> Bool { true }
 
-    nonisolated func isAccessDenied(_ error: Error) -> Bool { false }
+    nonisolated func isUnavailable(_ error: Error) -> Bool { false }
 }

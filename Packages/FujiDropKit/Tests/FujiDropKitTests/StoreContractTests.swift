@@ -191,6 +191,60 @@ final class StoreContractTests: XCTestCase {
         }
     }
 
+    /// Library-wide records (presets): read back, reported to the other device, replaced in
+    /// place, and reported again after a relaunch that didn't save state.
+    func testSharedRecordsReachTheOtherDevice() async throws {
+        for rig in try rigs() {
+            let phone = try rig.device("iPhone"), mac = try rig.device("MacBook")
+            let record = SharedRecord.preset(UUID())
+            let missing = try await mac.readShared(record)
+            XCTAssertNil(missing, rig.name)
+            _ = try await mac.changes()
+            try await phone.writeShared(Data("one".utf8), as: record)
+            let first = try await mac.changes()
+            XCTAssertEqual(first.shared, [record: Data("one".utf8)], rig.name)
+            XCTAssertTrue(first.changed.isEmpty, "\(rig.name): not a keeper")
+
+            try await phone.writeShared(Data("two".utf8), as: record)
+            let second = try await mac.changes()
+            XCTAssertEqual(second.shared, [record: Data("two".utf8)], rig.name)
+            let read = try await mac.readShared(record)
+            XCTAssertEqual(read, Data("two".utf8), rig.name)
+            let quiet = try await mac.changes()
+            XCTAssertNil(quiet.shared[record], "\(rig.name): nothing new")
+
+            // Written on the Mac over the phone's: one record, the Mac's bytes.
+            try await mac.writeShared(Data("three".utf8), as: record)
+            let back = try await phone.changes()
+            XCTAssertEqual(back.shared[record], Data("three".utf8), rig.name)
+            let again = try await phone.readShared(record)
+            XCTAssertEqual(again, Data("three".utf8), rig.name)
+
+            let relaunched = try rig.device("iPad")
+            let all = try await relaunched.changes()
+            XCTAssertEqual(all.shared, [record: Data("three".utf8)], "\(rig.name): a new device gets every record")
+        }
+    }
+
+    func testForgettingReadsBringsEveryRecordAgain() async throws {
+        for rig in try rigs() {
+            let phone = try rig.device("iPhone"), mac = try rig.device("MacBook")
+            let (item, _) = try await keep(1, on: phone)
+            let record = SharedRecord.preset(UUID())
+            try await phone.writeShared(Data("one".utf8), as: record)
+            _ = try await mac.changes()
+            try await mac.saveState()
+            let quiet = try await mac.changes()
+            XCTAssertTrue(quiet.changed.isEmpty && quiet.shared.isEmpty, "\(rig.name): nothing new")
+
+            // The catalog was lost: the store reports everything again.
+            try await mac.forgetReads()
+            let again = try await mac.changes()
+            XCTAssertEqual(again.changed.map(\.item.key), [item.key], rig.name)
+            XCTAssertEqual(again.shared, [record: Data("one".utf8)], rig.name)
+        }
+    }
+
     // MARK: Helpers
 
     static let date = Date(timeIntervalSince1970: 1_796_292_000)

@@ -1,7 +1,6 @@
 import CoreLocation
 import FujiDropKit
 import MapKit
-import Photos
 import SwiftUI
 
 /// Info for the photo on screen (the viewer's Info): what the camera recorded, where the
@@ -20,14 +19,6 @@ struct KeeperInfoSheet: View {
         var variant: Variant?
         var variantCount = 0
         var status: OriginalStatus?
-        var asset: AssetDetails?
-    }
-
-    struct AssetDetails {
-        var width: Int
-        var height: Int
-        var location: CLLocation?
-        var files: [String]
     }
 
     var body: some View {
@@ -41,7 +32,6 @@ struct KeeperInfoSheet: View {
                         fileSection(item, variant: info.variant, count: info.variantCount)
                         if let variant = info.variant { exportsSection(variant) }
                     }
-                    if let asset = info.asset { photosSection(asset) }
                 } else {
                     ProgressView().frame(maxWidth: .infinity)
                 }
@@ -90,16 +80,6 @@ struct KeeperInfoSheet: View {
             Text(status == .missing
                  ? "Camera details come from the original, which is missing."
                  : "Camera details are added the next time the original is on this iPhone (when you edit or export it).")
-                .font(.footnote).foregroundStyle(.secondary)
-        }
-    }
-
-    private func photosSection(_ a: AssetDetails) -> some View {
-        Section("In Photos") {
-            row("Size", "\(a.width) × \(a.height)")
-            if let location = a.location { locationRow(location.coordinate) }
-            ForEach(a.files, id: \.self) { row("File", $0) }
-            Text("Move it into the Keepers Library to see its camera details here.")
                 .font(.footnote).foregroundStyle(.secondary)
         }
     }
@@ -226,13 +206,6 @@ struct KeeperInfoSheet: View {
 
     private func load() async -> Loaded {
         var loaded = Loaded()
-        if let asset = keeper.asset {
-            let id = asset.localIdentifier
-            let files = await Background.decode { PhotoSaver.resources(forAssetID: id).map(\.filename) }
-            loaded.asset = AssetDetails(width: asset.pixelWidth, height: asset.pixelHeight, location: asset.location,
-                                        files: files)
-            return loaded
-        }
         guard let library = appLibrary.library else { return loaded }
         loaded.item = await library.item(keeper.id)
         loaded.variant = if let variant { await library.variant(variant, of: keeper.id) } else { await library.mainVariant(of: keeper.id) }

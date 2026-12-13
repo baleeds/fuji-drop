@@ -13,17 +13,31 @@ struct KeepersMacApp: App {
     /// Syncing started (at launch, or back from the background): switching between apps only
     /// makes Keepers inactive, which mustn't restart it each time.
     @State private var foreground = false
-    @StateObject private var library = MacLibraryModel(session: .shared, culling: .mac)
-    @StateObject private var exports = MacExportQueue(session: .shared)
-    @StateObject private var editor = MacEditorModel(session: .shared)
+    @StateObject private var library: MacLibraryModel
+    @StateObject private var exports: MacExportQueue
+    @StateObject private var editor: MacEditorModel
+    @StateObject private var paste: PasteModel
+    @StateObject private var presets: PresetsModel
+    @StateObject private var actions: LibraryActions
 
     init() {
         ImportConfiguration.mac.moveOldKeptFolder(named: "Kept RAF")   // → "Kept RAW", once
+        let library = MacLibraryModel(session: .shared, culling: .mac)
+        let exports = MacExportQueue(session: .shared)
+        let editor = MacEditorModel(session: .shared)
+        let paste = PasteModel(session: .shared, editor: editor, choicesKey: "mac.paste.choices")
+        let presets = PresetsModel(session: .shared, paste: paste)
+        _library = StateObject(wrappedValue: library)
+        _exports = StateObject(wrappedValue: exports)
+        _editor = StateObject(wrappedValue: editor)
+        _paste = StateObject(wrappedValue: paste)
+        _presets = StateObject(wrappedValue: presets)
+        _actions = StateObject(wrappedValue: LibraryActions(model: library, paste: paste, presets: presets, editor: editor, exports: exports))
     }
 
     var body: some Scene {
         WindowGroup("Keepers") {
-            RootView(session: .shared, library: library, exports: exports, editor: editor)
+            RootView(session: .shared, library: library, exports: exports, actions: actions)
                 .frame(minWidth: 820, minHeight: 520)
                 .tint(.keepers)
                 .background(WindowFrameMemory(name: "Keepers Main Window"))
@@ -119,11 +133,11 @@ private struct RootView: View {
     @ObservedObject var session: LibrarySession
     @ObservedObject var library: MacLibraryModel
     @ObservedObject var exports: MacExportQueue
-    let editor: MacEditorModel
+    let actions: LibraryActions
 
     var body: some View {
         if session.isEnabled {
-            LibraryBrowser(model: library, session: session, exports: exports, culling: .mac, editor: editor)
+            LibraryBrowser(model: library, session: session, exports: exports, culling: .mac, actions: actions)
                 // Plugging the X-T1 in shows it under Import, wherever you are.
                 .onAppear { CullingModel.mac.camera.startIfAllowed() }
         } else {

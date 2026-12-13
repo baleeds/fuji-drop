@@ -17,9 +17,6 @@ struct TuningView: View {
     /// Ends the camera session; nil when there isn't one.
     var disconnectTitle = "Disconnect camera"
     let disconnect: (() -> Void)?
-    /// Keepers saved (key: Photos asset id, or the key itself for a library keep), for
-    /// Developer › Export edits for Auto.
-    var saved: [String: String] = [:]
     @AppStorage("showGroupingDetails") private var showDetails = false
     @AppStorage(SaveFormat.key) private var saveFormat = SaveFormat.raf
     @AppStorage(SaveFormat.keepRAFKey) private var keepRAF = false
@@ -32,8 +29,8 @@ struct TuningView: View {
     /// "the Nikon D7200", "the Nikon D5200 and Nikon D7200".
     private var withoutDNG: String { ListFormatter.localizedString(byJoining: camerasWithoutDNG) }
 
-    /// Not while an export runs, and only with edits to read (Photos' or the library's).
-    private var canExport: Bool { !exporting && !(saved.isEmpty && appLibrary.library == nil) }
+    /// Not while an export runs, and only with the library open.
+    private var canExport: Bool { !exporting && appLibrary.library != nil }
 
     var body: some View {
         NavigationStack {
@@ -82,7 +79,7 @@ struct TuningView: View {
                 } header: {
                     Text("Developer")
                 } footer: {
-                    Text(exportStatus ?? "Export writes the RAW and settings of every Keepers edit on Neutral, in the Keepers Library and in Photos, into the app's Documents/AutoExport, for Auto's contact sheets on the Mac. Back up writes every Keepers edit on any stock into Documents/EditBackup.")
+                    Text(exportStatus ?? "Export writes the RAW and settings of every Keepers edit on Neutral, in the Keepers Library, into the app's Documents/AutoExport, for Auto's contact sheets on the Mac. Back up writes every Keepers edit on any stock into Documents/EditBackup.")
                 }
                 LibraryDeveloperSection(appLibrary: appLibrary)
                 Section {
@@ -109,7 +106,6 @@ struct TuningView: View {
     /// Auto's Neutral ground truth into Documents/AutoExport.
     private func exportEdits(allStocks: Bool) {
         exporting = true
-        let saved = saved
         let stock = allStocks ? nil : StockLibrary.standardID
         let folder = URL.documentsDirectory.appendingPathComponent(allStocks ? "EditBackup" : "AutoExport", isDirectory: true)
         Task {
@@ -118,18 +114,9 @@ struct TuningView: View {
                 try? FileManager.default.removeItem(at: folder)
                 try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             }.value
-            let report: @Sendable (String) -> (Int, Int) -> Void = { source in
-                { done, total in Task { @MainActor in exportStatus = "\(source): exporting \(done) of \(total)…" } }
+            let r = await appLibrary.exportEdits(stock: stock, into: folder) { done, total in
+                Task { @MainActor in exportStatus = "Exporting \(done) of \(total)…" }
             }
-            // The library first; then keepers still only in Photos (not yet moved into it), and
-            // those moved in unedited (a Photos edit Keepers couldn't read stays in Photos).
-            var r = await appLibrary.exportEdits(stock: stock, into: folder, progress: report("Library"))
-            let inLibrary = (await appLibrary.library?.keys ?? []).subtracting(r.uneditedInLibrary)
-            let photos = saved.filter { $0.value != $0.key && !inLibrary.contains($0.key) }
-            r.notEdited -= photos.keys.filter(r.uneditedInLibrary.contains).count   // Photos counts them now
-            let photosIDs = photos.map(\.value)
-            r = await PhotoEditor.exportEdits(assetIDs: photosIDs, stock: stock, into: folder, adding: r,
-                                              progress: report("Photos"))
             var status = allStocks
                 ? "Backed up \(r.exported) edits; skipped \(r.older) from before the film engine, \(r.notEdited) unedited."
                 : "Exported \(r.exported) on Neutral; skipped \(r.otherStock) on other stocks, \(r.older) from before the film engine, \(r.notEdited) unedited."
@@ -154,9 +141,9 @@ struct TuningView: View {
             Text("Saving")
         } footer: {
             Text(saveFormat == .raf
-                 ? "Saves the camera's own RAW with a JPEG, as Photos imports from a camera."
-                 : "Converts each photo on the phone (a few seconds): sharper fine detail and less false colour than Apple's RAW engine, with a JPEG from the same conversion. Photos keeps one RAW per photo, so the camera's RAW isn't in Photos; turn on Also keep RAW files to copy originals to Keepers' folder in the Files app. Fujifilm camera profiles in Lightroom may not apply to the DNG."
-                   + (camerasWithoutDNG.isEmpty ? "" : " Photos from \(withoutDNG) save their own RAW: DNG needs an X-Trans sensor."))
+                 ? "Keeps the camera's own RAW, with a JPEG."
+                 : "Converts each photo on the phone (a few seconds): sharper fine detail and less false colour than Apple's RAW engine, with a JPEG from the same conversion. The library keeps the DNG, not the camera's RAW; turn on Also keep RAW files to copy originals to Keepers' folder in the Files app. Fujifilm camera profiles in Lightroom may not apply to the DNG."
+                   + (camerasWithoutDNG.isEmpty ? "" : " Photos from \(withoutDNG) keep their own RAW: DNG needs an X-Trans sensor."))
         }
     }
 

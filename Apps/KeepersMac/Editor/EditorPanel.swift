@@ -7,12 +7,14 @@ import SwiftUI
 /// under small headers, then its Reset.
 struct EditorPanel: View {
     @ObservedObject var model: MacEditorModel
+    /// Presets, beside Auto.
+    let presets: PresetsModel
 
     var body: some View {
         VStack(spacing: 0) {
             ScopesBlock(model: model, traces: model.scopes)
             VStack(alignment: .leading, spacing: 10) {
-                AutoRow(model: model)
+                AutoRow(model: model, presets: presets)
                 ToolTabs(model: model)
             }
             .padding(.horizontal, 14)
@@ -177,6 +179,7 @@ private struct ScopeAreaButtons: View {
 /// it works it shows the stage it's at; ⓘ shows what the last Auto read and set.
 private struct AutoRow: View {
     @ObservedObject var model: MacEditorModel
+    let presets: PresetsModel
     @State private var details = false
 
     var body: some View {
@@ -192,6 +195,7 @@ private struct AutoRow: View {
                     .help("Set the light, colour, faces and detail for this photo (A)")
             }
             Spacer()
+            PresetsButton(presets: presets, editor: model, disabled: model.readOnly || model.phase != .ready)
             if model.autoReport != nil, !model.autoRunning {
                 Button { details = true } label: { Image(systemName: "info.circle") }
                     .buttonStyle(.borderless)
@@ -329,7 +333,7 @@ struct EditSlider: View {
     /// leads, and the one being dragged stands out.
     private static let restingOpacity = 0.45
 
-    init(_ title: String, value: Binding<Double>, range: ClosedRange<Double> = -1...1, format: String? = nil,
+    init(_ title: String, value: Binding<Double>, range: ClosedRange<Double> = SliderRange.standard, format: String? = nil,
          defaultValue: Double = 0, model: MacEditorModel, display: ((Double) -> String)? = nil,
          onEditing: ((Bool) -> Void)? = nil) {
         self.title = title
@@ -372,7 +376,7 @@ struct EditSlider: View {
 /// A group title in a tool's controls, as on the iPhone: small caps-style, dimmer and spaced
 /// well above the sliders so it doesn't read as another slider's label. `first` for a tool with
 /// no picker, which starts with one.
-private struct SectionHeader: View {
+struct SectionHeader: View {
     let title: String
     let first: Bool
     init(_ title: String, first: Bool = false) { (self.title, self.first) = (title, first) }
@@ -500,7 +504,7 @@ private struct LightControls: View {
 
     var body: some View {
         SectionHeader("Exposure", first: true)
-        EditSlider("Exposure", value: $model.settings.exposure, range: -3...3, format: "%+.2f EV", model: model)
+        EditSlider("Exposure", value: $model.settings.exposure, range: SliderRange.exposure, format: "%+.2f EV", model: model)
         EditSlider("Contrast", value: $model.settings.contrast, model: model)
         SectionHeader("Tones")
         EditSlider("Highlights", value: $model.settings.highlights, model: model)
@@ -733,7 +737,7 @@ private struct MaskControls: View {
                 if selected.isPeople, model.hasFaces || model.settings.usesFaces {
                     SectionHeader("Face")
                     ForEach(Self.face, id: \.0) { title, path in
-                        EditSlider(title, value: $model.settings[dynamicMember: path], range: 0...1, model: model)
+                        EditSlider(title, value: $model.settings[dynamicMember: path], range: SliderRange.unit, model: model)
                     }
                 }
                 // Lens Blur at the bottom of every mask.
@@ -1125,11 +1129,11 @@ private struct CropControls: View {
             Chip(title: "Flip", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") { model.mirror() }
         }
         // A fine grid over the picture while any of these drags (`CropGrid`).
-        EditSlider("Straighten", value: $model.settings.shownStraighten, range: -15...15, format: "%+.1f°", model: model,
+        EditSlider("Straighten", value: $model.settings.shownStraighten, range: SliderRange.straighten, format: "%+.1f°", model: model,
                    onEditing: { model.straightening = $0 })
-        EditSlider("Vertical", value: $model.settings.shownVertical, range: -30...30, format: "%+.1f°", model: model,
+        EditSlider("Vertical", value: $model.settings.shownVertical, range: SliderRange.upright, format: "%+.1f°", model: model,
                    onEditing: { model.straightening = $0 })
-        EditSlider("Horizontal", value: $model.settings.shownHorizontal, range: -30...30, format: "%+.1f°", model: model,
+        EditSlider("Horizontal", value: $model.settings.shownHorizontal, range: SliderRange.upright, format: "%+.1f°", model: model,
                    onEditing: { model.straightening = $0 })
         Note(model.cropping ? "Drag the frame's corners or inside it. ↵ or Done shows the crop." : "C or Show Crop Frame shows the whole picture with the crop frame.")
     }

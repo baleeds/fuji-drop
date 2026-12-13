@@ -259,33 +259,29 @@ struct ExportSheet: View {
     }
 }
 
-/// The export's progress in the footer: "Exporting 3 of 12 · DSCF2731", then done or failures.
-struct ExportProgressLine: View {
+/// The export in the footer (`ActivityFooterItem`): "Exporting 3 of 12 · DSCF2731" with Stop,
+/// then what was exported, failures, Show in Finder.
+struct ExportFooterItem: View {
     @ObservedObject var queue: MacExportQueue
     let progress: MacExportQueue.Progress
 
     var body: some View {
-        HStack(spacing: 8) {
-            switch progress.phase {
-            case .running:
-                ProgressView(value: Double(progress.done), total: Double(max(progress.total, 1)))
-                    .frame(width: 80)
-                Text("Exporting \(min(progress.done + 1, progress.total)) of \(progress.total)"
-                     + (progress.current.map { " · \($0)" } ?? "") + (progress.status.map { " · \($0)" } ?? ""))
-                    .lineLimit(1)
-                Button("Stop") { queue.cancel() }.buttonStyle(.link)
-            case .done, .stopped:
-                let exported = progress.done - progress.failures.count
-                Text((progress.phase == .stopped ? "Stopped · " : "") + "Exported \(exported) of \(progress.total)")
-                if !progress.failures.isEmpty {
-                    Text("· \(progress.failures.count) failed").foregroundStyle(.orange)
-                        .help(progress.failures.joined(separator: "\n"))
-                }
-                if progress.to == .folder, let folder = progress.folder {
-                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }.buttonStyle(.link)
-                }
-                Button("Close") { queue.dismiss() }.buttonStyle(.link)
-            }
+        ActivityFooterItem(activity: activity)
+    }
+
+    private var activity: Activity {
+        let p = progress
+        if p.phase == .running {
+            return Activity(title: "Exporting \(min(p.done + 1, p.total)) of \(p.total)" + (p.current.map { " · \($0)" } ?? ""),
+                            outcome: .running, progress: .init(done: p.done, total: p.total), detail: p.status,
+                            symbol: "square.and.arrow.up", actions: [.stop(queue.cancel)])
         }
+        var actions: [Activity.Action] = []
+        if p.to == .folder, let folder = p.folder {
+            actions.append(Activity.Action(title: "Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder]) })
+        }
+        actions.append(.close(queue.dismiss))
+        return .finished((p.phase == .stopped ? "Stopped · " : "") + "Exported \(p.done - p.failures.count) of \(p.total)",
+                         stopped: p.phase == .stopped, failures: p.failures, actions: actions)
     }
 }

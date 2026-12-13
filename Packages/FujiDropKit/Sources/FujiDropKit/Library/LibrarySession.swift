@@ -56,8 +56,6 @@ public final class LibrarySession: ObservableObject {
     public nonisolated static let cellularKey = "library.cellular"
     /// "Use Cellular Data", read from any thread (the Drive store asks per chunk).
     public nonisolated static var usesCellular: Bool { UserDefaults.standard.bool(forKey: cellularKey) }
-    /// Read from any thread (the keep destination checks it per keep).
-    public nonisolated static var isEnabled: Bool { UserDefaults.standard.bool(forKey: enabledKey) }
 
     private let host: LibrarySessionHost
 
@@ -68,6 +66,8 @@ public final class LibrarySession: ObservableObject {
     @Published public private(set) var openError: String?
     /// Bumped whenever the library changes here (a keep, a delete, a sync), for views.
     @Published public private(set) var revision = 0
+    /// Goes up when a sync brings presets another device changed (the Presets lists reload).
+    @Published public private(set) var presetsRevision = 0
     /// An editor is open: the editor runs alone. No previews render from originals (any
     /// keeper's: `KeepersLibrary.holdPreviewRenders`) and the Library doesn't reload behind it
     /// (`LibraryModel`); both catch up when it closes.
@@ -190,7 +190,7 @@ public final class LibrarySession: ObservableObject {
         let builtIn = (Bundle.main.object(forInfoDictionaryKey: "GoogleClientID") as? String) ?? ""
         driveClientID = pasted.isEmpty ? builtIn : pasted
         makeAuth()
-        if Self.isEnabled { open() }
+        if isEnabled { open() }
         watchNetwork()
     }
 
@@ -397,6 +397,7 @@ public final class LibrarySession: ObservableObject {
                                               variants: Set(report.changedVariants))
                 if let driveStore { _ = try? await driveStore.writeSnapshot() }
             }
+            if !report.changedPresets.isEmpty { presetsRevision += 1 }
             fetchMissingPreviews(library)
             renderDuePreviews(library)
             lastSync = Date()
@@ -635,8 +636,9 @@ public final class LibrarySession: ObservableObject {
     /// short continues from what arrived next time.
     /// `asked`: the owner is waiting for it; otherwise (a missing preview) the download follows
     /// "Use Cellular Data". `holding`: read for as long as an editor is open, so a staged copy
-    /// comes as a link that outlives it (`held`).
-    public func originalFile(for key: String, asked: Bool = true, holding: Bool = false,
+    /// comes as a link that outlives it (`held`). `refreshing` false: a download doesn't refresh
+    /// the Library (a paste or preset fetching many, which refreshes once when done).
+    public func originalFile(for key: String, asked: Bool = true, holding: Bool = false, refreshing: Bool = true,
                              progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> URL {
         guard let library, let item = await library.item(key) else { throw LibraryOriginalError.notInLibrary }
         if let (url, staged) = await library.originalLocation(of: key), FileManager.default.fileExists(atPath: url.path) {
@@ -646,7 +648,7 @@ public final class LibrarySession: ObservableObject {
         guard let driveStore else { throw LibraryOriginalError.originalMissing }
         let url = try await driveStore.downloadOriginal(named: item.original.fileName, of: item, asked: asked, progress: progress)
         recordCamera(item, from: url, in: library)
-        revision += 1
+        if refreshing { revision += 1 }
         return url
     }
 

@@ -1,8 +1,8 @@
 import CoreGraphics
 import Foundation
 
-/// One photo's edit: what the editor's sliders say, stored with the Photos edit (adjustment
-/// data) so it can be reopened and changed. Every value's default is "no change".
+/// One photo's edit: what the editor's sliders say, stored in the library's variant files so it
+/// can be reopened and changed. Every value's default is "no change".
 ///
 /// Versioned: a later app that changes what a value means bumps `currentVersion`; older
 /// versions decode with missing keys at their defaults and render as they did.
@@ -29,8 +29,8 @@ import Foundation
 ///   from version 8 or before opens as version 9 on Standard, keeping its crop, straighten,
 ///   white balance, noise, colour, effects, dehaze, masks and an imported table (as a custom
 ///   stock); its Highlights, Shadows, Whites, Blacks, Smart Contrast and built-in look are
-///   dropped, and its base exposure is set again (`needsBaseExposure`). Its render in Photos
-///   is untouched until it's saved again. (Some version-9 edits from the film engine's
+///   dropped, and its base exposure is set again (`needsBaseExposure`). The saved edit
+///   is untouched until it changes. (Some version-9 edits from the film engine's
 ///   developer days carry a `classicVersion`: ignored.)
 /// - 10: more masks (`mountains`, `buildings`, `ground`, `subject`, `background`), Dehaze and
 ///   Clarity inside a mask, and Face Enhance's teeth and lips apart (`faceTeeth`, `faceLips`;
@@ -829,7 +829,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         return migratedLayers(regions)
     }
 
-    /// JSON for the Photos adjustment data.
+    /// JSON as stored (the library's variant files).
     public func encoded() throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
@@ -837,7 +837,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
     }
 
     /// This edit labelled with the oldest version that renders it as it is, so older apps open
-    /// what they can. Used for the Photos adjustment data and the library's variant files alike.
+    /// what they can. Used for the library's variant files.
     var forStorage: EditSettings {
         var s = self
         // The newest feature it uses, else the oldest version this format is still read as.
@@ -852,8 +852,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
         return s
     }
 
-    /// How Keepers' edits are stored in Photos (`PHAdjustmentData`). Fixed (not the bundle ID,
-    /// which differs per developer account) so edits stay readable.
+    /// How Keepers' edits were stored in Photos (`PHAdjustmentData`) before the library: still
+    /// read from Auto's reference samples (their `.AAE` sidecars, `AutoReference`).
     public static let photosFormat = (identifier: "fujidrop.keepers.edit", version: "1")
 
     /// `decode`, only for an edit made on the film engine (stocks, Light before the stock):
@@ -901,6 +901,15 @@ extension EditSettings {
         case madeOnStack
     }
 
+    /// The settings an edit opens with on `source`: `saved`, or a new edit's (`unedited`) when
+    /// there's none, made ready (`prepareForEditing`); with what changed. Both editors and a
+    /// paste (`PasteReading`) start from it.
+    public static func opening(_ saved: EditSettings?, on source: EditRenderer.Source) -> (EditSettings, [OpeningChange]) {
+        var start = saved ?? .unedited(source)
+        let changes = start.prepareForEditing(on: source)
+        return (start, changes)
+    }
+
     /// Makes an edit ready to open on `source` (both editors, so an old recipe opens the same
     /// everywhere): the base exposure an edit from before the film stocks lacks, white balance
     /// and noise again for one made on a stack, and the lens one made before Vertical and
@@ -923,4 +932,16 @@ extension EditSettings {
         }
         return changes
     }
+}
+
+/// The editor's slider ranges, shared by the apps and the paste (which clamps to them).
+public enum SliderRange {
+    /// Most sliders.
+    public static let standard: ClosedRange<Double> = -1...1
+    public static let unit: ClosedRange<Double> = 0...1
+    public static let exposure: ClosedRange<Double> = -3...3
+    /// Straighten, in degrees.
+    public static let straighten: ClosedRange<Double> = -15...15
+    /// Vertical and Horizontal, in degrees.
+    public static let upright: ClosedRange<Double> = -30...30
 }

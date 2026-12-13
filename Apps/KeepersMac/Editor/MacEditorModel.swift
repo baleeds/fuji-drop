@@ -399,8 +399,8 @@ final class MacEditorModel: ObservableObject {
     /// The settings a variant opens with on `source` (`EditSettings.prepareForEditing`), with a
     /// note for each change made to an edit from long ago.
     nonisolated static func start(_ variant: Variant, source: EditRenderer.Source) -> (EditSettings, [String]) {
-        var start = variant.isUnedited ? .unedited(source) : variant.settings
-        let notes = start.prepareForEditing(on: source).map { change in
+        let (start, changes) = variant.opening(on: source)
+        let notes = changes.map { change in
             switch change {
             case .beforeFilmStocks:
                 return "Made before film stocks: it opens on Neutral, and Highlights, Shadows, Whites, Blacks and looks start again."
@@ -598,10 +598,15 @@ final class MacEditorModel: ObservableObject {
     /// Makes the edit as it is now an undo step (after a click, a drag's end, Auto).
     private func commit() {
         guard phase == .ready, current != committed else { return }
-        undoStack.append(committed)
+        pushUndo(committed)
+        committed = current
+    }
+
+    /// A new undo step back to `s` (at most 200 kept); redo's steps go.
+    private func pushUndo(_ s: Snapshot) {
+        undoStack.append(s)
         if undoStack.count > 200 { undoStack.removeFirst() }
         redoStack = []
-        committed = current
     }
 
     /// A point to come back to (`rollBack`): the edit, and its undo and redo, as they are.
@@ -682,6 +687,10 @@ final class MacEditorModel: ObservableObject {
     func setDragging(_ control: UUID?) {
         activeControl = control
         guard control == nil else { return }
+        if let (forPhoto, recipe) = pendingFromLibrary {
+            pendingFromLibrary = nil
+            if forPhoto == photo { takeFromLibrary(settings: recipe.settings, auto: recipe.auto) }
+        }
         commit()
         if unsaved { scheduleAutosave() }
         fillStale()
@@ -807,8 +816,7 @@ final class MacEditorModel: ObservableObject {
             let solved = await Background.editor {
                 Result { () throws -> AutoAdjust.Result in
                     progress("Analyzing…")
-                    let scene = try reading.autoScene
-                    return scene.solve(targets: AutoTuning.targets.adjusted(for: scene.classes), settings: before, progress: progress)
+                    return try reading.solveAuto(from: before, progress: progress)
                 }
             }
             let found = await finding?.value
@@ -841,6 +849,40 @@ final class MacEditorModel: ObservableObject {
             }
         }
     }
+
+    // MARK: Copy and paste
+
+    /// The open photo's edit as it is now, for ⌘C (docs/PRESETS-PLAN.md, B4): with its Auto
+    /// baseline, its as-shot white balance and size. Nil until the photo has opened.
+    func copiedEdit(camera: String?) -> CopiedEdit? {
+        guard phase == .ready, let source else { return nil }
+        endStroke()
+        return CopiedEdit(settings: settings, auto: autoBaseline, source: source, camera: camera)
+    }
+
+    /// The open variant's recipe as written to the library from outside the editor (a paste,
+    /// or undoing one): taken in as one undo step, so ⌘Z here takes it back. Not written again.
+    /// Mid-drag it waits for the drag to end (`setDragging`). An edit not yet saved is in the
+    /// undo step, not written over the library's.
+    func takeFromLibrary(settings: EditSettings, auto: EditSettings?) {
+        guard phase == .ready, !readOnly else { return }
+        let pasted = Snapshot(settings: settings, auto: auto)
+        guard !dragging else {
+            pendingFromLibrary = (photo, pasted)
+            return
+        }
+        pendingFromLibrary = nil
+        endStroke()
+        commit()
+        autosaveTask?.cancel()
+        unsaved = false
+        guard pasted != current else { return }
+        pushUndo(committed)
+        replaceEdit(pasted, saves: false)
+    }
+
+    /// A recipe from the library that came mid-drag, for the photo then open.
+    private var pendingFromLibrary: (photo: VariantRef?, recipe: Snapshot)?
 
     // MARK: Looks
 
@@ -1920,9 +1962,6 @@ final class MacEditorModel: ObservableObject {
     /// saved for every variant; `groups` only (a part's, People's: the person, skin and faces), or
     /// all. Every mask on those groups moves, in every variant (`MaskRegion.maskGroup`). Undo goes
     /// back to the masks before.
-    /// Every photo here is a library photo's.
-    var offersRegenerate: Bool { true }
-
     var canRegenerateMasks: Bool {
         guard photo != nil, !readOnly, source != nil, !regeneratingMasks else { return false }
         if case .finding = masks { return false }
@@ -2150,3 +2189,5 @@ final class MacEditorPicture: ObservableObject {
 
 
 extension MacEditorModel: MaskPartEditing {}
+
+extension MacEditorModel: PasteEditor {}

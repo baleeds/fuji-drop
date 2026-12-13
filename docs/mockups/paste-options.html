@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Copy and paste: UX options</title>
+<style>
+  :root { --bg:#1b1b1d; --panel:#252528; --row:#2e2e32; --line:#3a3a3f; --text:#e8e8ea; --dim:#9a9aa2; --accent:#4f8cff; --warn:#ffb340; --red:#ff6b6b; --green:#5fd38d; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#111; color:var(--text); font:13px/1.4 -apple-system, system-ui, sans-serif; }
+  .wrap { max-width:1240px; margin:0 auto; padding:28px 24px 60px; }
+  h1 { font-size:24px; margin:0 0 6px; }
+  h2 { font-size:17px; margin:26px 0 6px; }
+  p.lede, .note { color:var(--dim); max-width:860px; margin:4px 0; }
+  .bar { display:flex; flex-wrap:wrap; gap:16px; align-items:center; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 14px; margin:16px 0; }
+  .bar label { display:flex; gap:6px; align-items:center; cursor:pointer; }
+  .bar b { color:var(--dim); font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.04em; }
+  .tabs { display:flex; gap:4px; margin:10px 0; }
+  .tabs button { background:var(--row); color:var(--text); border:0; border-radius:14px; padding:5px 12px; font:inherit; cursor:pointer; }
+  .tabs button.on { background:var(--accent); color:#fff; }
+
+  /* window */
+  .win { background:var(--bg); border:1px solid var(--line); border-radius:10px; overflow:hidden; position:relative; }
+  .titlebar { display:flex; justify-content:space-between; padding:7px 12px; border-bottom:1px solid var(--line); color:var(--dim); font-size:12px; }
+  .stage { min-height:300px; display:flex; align-items:center; justify-content:center; background:#161617; position:relative; }
+  .film { display:flex; gap:6px; padding:8px 10px; border-top:1px solid var(--line); overflow-x:auto; }
+  .thumb { flex:none; width:112px; cursor:pointer; border-radius:4px; padding:3px; border:2px solid transparent; position:relative; }
+  .thumb.sel { border-color:var(--accent); background:rgba(79,140,255,.15); }
+  .thumb.src { border-color:var(--warn); }
+  .thumb .pic { height:60px; border-radius:2px; position:relative; overflow:hidden; }
+  .thumb .cap { font-size:10px; color:var(--dim); margin-top:2px; display:flex; justify-content:space-between; gap:6px; white-space:nowrap; }
+  .pic .s { position:absolute; inset:0 0 45% 0; }
+  .pic .g { position:absolute; inset:55% 0 0 0; }
+  .pic .p { position:absolute; left:55%; top:28%; width:14px; height:34px; border-radius:7px 7px 2px 2px; background:#3b2b2b; }
+  .pic .p::before { content:""; position:absolute; left:3px; top:-8px; width:8px; height:9px; border-radius:50%; background:#c99a7a; }
+  .badge { position:absolute; top:5px; left:5px; font-size:9px; background:rgba(0,0,0,.6); padding:0 4px; border-radius:3px; }
+  .hint { position:absolute; bottom:8px; left:12px; color:var(--dim); font-size:11px; }
+
+  /* sheet */
+  .stage.withSheet { display:block; }
+  .scrim { background:rgba(0,0,0,.45); display:flex; justify-content:center; align-items:flex-start; padding:18px 0; }
+  .sheet { width:560px; background:#2a2a2e; border:1px solid #47474d; border-radius:10px; box-shadow:0 12px 40px rgba(0,0,0,.6); padding:14px 16px; }
+  .sheet h3 { margin:0; font-size:14px; }
+  .sheet .from { color:var(--dim); font-size:12px; margin:2px 0 10px; }
+  .grp { display:grid; grid-template-columns:22px 120px 1fr 150px; align-items:center; gap:6px; padding:5px 0; border-top:1px solid #36363b; }
+  .grp.off .vals { opacity:.35; }
+  .grp .name { font-weight:600; }
+  .vals { color:var(--dim); font-size:11.5px; }
+  .vals em { font-style:normal; color:var(--text); }
+  .seg { display:inline-flex; background:#1f1f22; border-radius:6px; padding:2px; }
+  .seg button { background:none; border:0; color:var(--dim); font:inherit; font-size:11.5px; padding:2px 9px; border-radius:4px; cursor:pointer; }
+  .seg button.on { background:#4a4a52; color:#fff; }
+  .seg button:disabled { opacity:.35; cursor:default; }
+  .seg.three button.on.fixed { background:#4a4a52; }
+  .seg.three button.on.auto { background:var(--accent); }
+  .warn { background:rgba(255,179,64,.12); border:1px solid rgba(255,179,64,.4); color:var(--warn); border-radius:6px; padding:6px 9px; font-size:12px; margin:8px 0; }
+  .grey { color:var(--dim); font-size:11px; font-style:italic; }
+  .foot { display:flex; justify-content:space-between; align-items:center; margin-top:10px; padding-top:10px; border-top:1px solid #36363b; }
+  .btn { background:var(--row); color:var(--text); border:0; border-radius:6px; padding:5px 12px; font:inherit; cursor:pointer; }
+  .btn.primary { background:var(--accent); color:#fff; }
+  .presetbar { display:flex; gap:6px; flex-wrap:wrap; margin:-4px 0 8px; }
+  .chip { background:#1f1f22; border-radius:10px; padding:2px 8px; font-size:11px; color:var(--dim); cursor:pointer; }
+  .chip.on { color:#fff; background:#4a4a52; }
+
+  /* HUD (option C) */
+  .hud { position:absolute; left:50%; bottom:14px; transform:translateX(-50%); background:#2a2a2e; border:1px solid #47474d; border-radius:9px; padding:8px 12px; display:flex; gap:10px; align-items:center; box-shadow:0 8px 30px rgba(0,0,0,.5); font-size:12px; white-space:nowrap; }
+  .pill { background:#1f1f22; border-radius:9px; padding:2px 8px; cursor:pointer; }
+  .pill.auto { background:rgba(79,140,255,.3); }
+  .pill.off { text-decoration:line-through; color:var(--dim); }
+  .pop { position:absolute; bottom:62px; left:50%; transform:translateX(-50%); width:420px; background:#2a2a2e; border:1px solid #47474d; border-radius:9px; padding:10px 12px; }
+
+  /* results */
+  table { border-collapse:collapse; width:100%; font-size:12px; margin-top:8px; }
+  th, td { text-align:left; padding:4px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--dim); font-weight:600; font-size:11px; }
+  td.n { font-variant-numeric:tabular-nums; }
+  .chg { color:var(--green); }
+  .skip { color:var(--dim); font-style:italic; }
+  .runs { color:var(--warn); }
+  .tag { display:inline-block; font-size:10px; padding:0 6px; border-radius:8px; background:var(--row); color:var(--dim); margin-left:4px; }
+  .cols { display:grid; grid-template-columns:1fr 1fr; gap:18px; }
+  ul.q { color:var(--dim); margin:6px 0; padding-left:18px; }
+  /* layout with the presets panel */
+  .body { display:flex; }
+  .body .stage { flex:1; }
+  .side { width:250px; flex:none; background:var(--panel); border-left:1px solid var(--line); padding:10px 12px; }
+  .side .hdr { display:flex; justify-content:space-between; align-items:center; font-size:11px; font-weight:600; color:var(--dim); text-transform:uppercase; letter-spacing:.04em; margin-bottom:6px; }
+  .side .plus { background:var(--row); border:0; color:var(--text); border-radius:5px; width:22px; height:22px; cursor:pointer; font-size:15px; line-height:1; }
+  .prow { padding:6px 8px; border-radius:6px; cursor:pointer; position:relative; }
+  .prow:hover { background:var(--row); }
+  .prow.just { background:rgba(79,140,255,.25); }
+  .prow .pn { font-weight:600; }
+  .prow .pg { color:var(--dim); font-size:11px; }
+  .prow .edit { position:absolute; right:6px; top:6px; display:none; font-size:11px; padding:2px 7px; }
+  .prow:hover .edit { display:block; }
+  .side .foot2 { color:var(--dim); font-size:11px; border-top:1px solid var(--line); margin-top:8px; padding-top:8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Copy, paste and presets: UX</h1>
+  <p class="lede">Prototype for <code>docs/PRESETS-PLAN.md</code>. The yellow frame is the copied photo (⌘C). Click thumbnails to choose the targets. <b>Paste</b>: ⇧⌘V opens the sheet (one Off · Fixed · Auto control per group); what you paste with becomes the next default; ⌘V pastes with it. <b>Presets</b> live in their own panel: Off · Fixed · Auto is chosen when a preset is made, and clicking one applies it, whole, to the selected photos.</p>
+
+  <div class="bar">
+    <b>Scenario</b>
+    <label><input type="checkbox" id="srcAuto" checked> Copied photo has an Auto baseline</label>
+    <label><input type="checkbox" id="mixed" checked> Include the iPhone shot</label>
+  </div>
+
+  <div class="win">
+    <div class="titlebar"><span>Keepers · Edit · Sat 29 Nov</span><span id="selCount"></span></div>
+    <div class="body">
+      <div class="stage" id="stage"></div>
+      <div class="side" id="side"></div>
+    </div>
+    <div class="film" id="film"></div>
+  </div>
+
+  <h2 id="resTitle">What lands on each target</h2>
+  <p class="note">Green: changed. <span class="runs">Orange</span>: Auto runs on that photo first (no baseline). Grey: skipped. Groups not applied are kept as they are.</p>
+  <div id="results"></div>
+
+  <h2>Things to judge</h2>
+  <ul class="q">
+    <li>Presets panel: in the editor's side panel (here), a menu, or both? Should hovering a preset preview it on the photo?</li>
+    <li>Clicking a preset applies at once to the selection (one undo). Is that right, or should it ask when more than one photo is selected?</li>
+    <li>Editing a preset changes its groups and modes, not its values. Should there be "Update from this photo" to replace the values?</li>
+    <li>Presets land on each photo's main variant, like a paste. Is a "new variant" option needed?</li>
+  </ul>
+</div>
+
+<script>
+// ---------- data ----------
+const K = t => 1e6 / t;               // Kelvin <-> mireds
+const clamp = (x, a, b) => Math.min(Math.max(x, a), b);
+const R = { exposure:[-5,5], highlights:[-100,100], shadows:[-100,100], vibrance:[-100,100], tint:[-150,150], skin:[0,100] };
+const clone = g => JSON.parse(JSON.stringify(g));
+
+// The copied photo. `auto` is what Auto set when it ran (Variant.auto).
+const COPIED = {
+  id:'DSCF2731', camera:'X-T1', sky:'#7fb0dc', ground:'#6f8a48', person:true,
+  look:{ stock:'Classic Chrome', amount:70, grain:20 },
+  s:   { exposure:0.55, highlights:-35, shadows:25, contrast:10, temp:5600, tint:4, vibrance:8, sky:{exp:-0.45}, background:null, skin:30, clarity:10, noise:20, crop:'4:5', straighten:1.2 },
+  auto:{ exposure:0.30, highlights:-20, shadows:25, contrast:0,  temp:5900, tint:2, vibrance:0, sky:{exp:-0.30}, background:{exp:-0.40}, skin:20, clarity:0, noise:20, straighten:0.8 },
+};
+const G = (spec) => { const g = {}; for (const k of ['look','light','wb','colour','regions','faces','detail','geometry']) g[k] = { on: k in spec, mode: spec[k] || 'fixed' }; return g; };
+// A preset: values and Auto from the photo it was made from, and its groups with their modes, chosen when made.
+const mkPreset = (name, groups, look, sOver, autoOver) => ({ name, groups, look, saved:'Dec 10',
+  s:{ ...COPIED.s, ...sOver }, auto: autoOver === null ? null : { ...COPIED.auto, ...autoOver } });
+const PRESETS = [
+  mkPreset('Window light', G({ look:'fixed', light:'auto', wb:'fixed', colour:'auto', faces:'auto' }), { stock:'Warm Portrait', amount:80, grain:10 },
+    { exposure:0.35, highlights:-25, shadows:30, temp:4900, tint:3, vibrance:5, skin:35 },
+    { exposure:0.10, highlights:-20, shadows:20, temp:4700, tint:3, vibrance:0, skin:20 }),
+  mkPreset('Bright day', G({ light:'auto', wb:'auto', colour:'auto', regions:'auto' }), COPIED.look,
+    { exposure:-0.15, highlights:-45, temp:5600, vibrance:10, sky:{exp:-0.60} },
+    { exposure:0.05, highlights:-30, temp:5700, vibrance:0, sky:{exp:-0.35} }),
+  mkPreset('Grain only', G({ look:'fixed' }), { stock:'Classic Chrome', amount:100, grain:35 }, {}, null),
+];
+// Targets and their Auto baselines (null: never had Auto; autoWouldBe is what Auto would set).
+const PHOTOS = [
+  { id:'DSCF2729', camera:'X-T1', sky:'#8ab7df', ground:'#728c4a', person:true,  hasSky:true,  hasBg:true,  auto:{ exposure:0.10, highlights:-15, shadows:20, temp:6100, tint:1, vibrance:0, sky:{exp:-0.25}, background:{exp:-0.35}, skin:20, straighten:-0.4 } },
+  { id:'DSCF2730', camera:'X-T1', sky:'#9cc2e6', ground:'#7a9150', person:true,  hasSky:true,  hasBg:true,  auto:{ exposure:0.65, highlights:-30, shadows:35, temp:5400, tint:3, vibrance:0, sky:{exp:-0.55}, background:{exp:-0.60}, skin:20, straighten:0 } },
+  { src:true },
+  { id:'DSCF2733', camera:'X-T1', sky:'#4e5a66', ground:'#4a5735', person:true,  hasSky:false, hasBg:true,  auto:{ exposure:1.10, highlights:-10, shadows:60, temp:4300, tint:6, vibrance:0, sky:null, background:{exp:-0.20}, skin:20, straighten:2.1 } },
+  { id:'DSCF2735', camera:'X-T1', sky:'#a6c9ea', ground:'#809650', person:false, hasSky:true,  hasBg:false, auto:null, autoWouldBe:{ exposure:0.20, highlights:-25, shadows:15, temp:6000, tint:0, vibrance:0, sky:{exp:-0.35}, background:null, skin:0, straighten:0.3 } },
+  { id:'DSCF2738', camera:'X-T1', sky:'#f0f4f8', ground:'#6d8547', person:true,  hasSky:true,  hasBg:true,  auto:{ exposure:-0.20, highlights:-90, shadows:15, temp:6400, tint:2, vibrance:0, sky:{exp:-0.95}, background:{exp:-0.85}, skin:20, straighten:-1.0 } },
+  { id:'IMG_4417', camera:'iPhone', sky:'#7aa9d6', ground:'#6a8446', person:true, hasSky:true, hasBg:true, iphone:true, auto:{ exposure:0.05, highlights:-20, shadows:20, temp:5800, tint:0, vibrance:0, sky:{exp:-0.30}, background:{exp:-0.30}, skin:20, straighten:0 } },
+  { id:'DSCF2741', camera:'X-T1', sky:'#86b3dc', ground:'#708a49', person:true,  hasSky:true,  hasBg:true,  auto:{ exposure:0.40, highlights:-25, shadows:30, temp:5700, tint:2, vibrance:0, sky:{exp:-0.35}, background:{exp:-0.45}, skin:20, straighten:0.2 } },
+];
+const GROUPS = [
+  { key:'look', name:'Look', autoable:false }, { key:'light', name:'Light', autoable:true },
+  { key:'wb', name:'White balance', autoable:true }, { key:'colour', name:'Colour', autoable:true },
+  { key:'regions', name:'Regions', autoable:true }, { key:'faces', name:'Faces', autoable:true },
+  { key:'detail', name:'Detail', autoable:true }, { key:'geometry', name:'Geometry', autoable:true },
+];
+const DEFAULTS = () => G({ look:'fixed', light:'auto', wb:'auto', colour:'auto', regions:'auto', faces:'auto', detail:'fixed' });
+
+let state = {
+  selected:new Set(['DSCF2729','DSCF2730','DSCF2733','DSCF2735','IMG_4417']),
+  remembered:{ groups:DEFAULTS(), lands:'main', gradients:false },   // the paste's defaults, per device
+  sheet:null,      // open Paste sheet: { groups, lands, gradients }
+  dialog:null,     // open preset dialog: { name, groups, editing: preset | null }
+  last:null,       // what the results table shows when nothing is open: { src, groups, gradients, label }
+  flash:'', just:null,
+};
+
+// ---------- helpers ----------
+const $ = id => document.getElementById(id);
+const f2 = x => (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(2);
+const f0 = x => (x >= 0 ? '+' : '−') + Math.abs(Math.round(x));
+const kel = t => Math.round(t / 10) * 10 + ' K';
+const hasAuto = src => src === COPIED ? $('srcAuto').checked : !!src.auto;
+function modeIn(src, groups, k) {
+  const g = groups[k];
+  if (!g.on) return 'off';
+  if (g.mode === 'auto' && !hasAuto(src)) return 'fixed';
+  return g.mode;
+}
+const anyAuto = (src, groups) => GROUPS.some(g => g.autoable && modeIn(src, groups, g.key) === 'auto');
+const targets = () => PHOTOS.filter(p => !p.src && state.selected.has(p.id) && (!p.iphone || $('mixed').checked));
+const mixedCams = () => new Set(targets().map(p => p.camera)).size > 1;
+const groupsLine = (src, groups) => GROUPS.map(g => { const m = modeIn(src, groups, g.key); return m === 'off' ? null : g.autoable ? `${g.name} ${m === 'auto' ? 'Auto' : 'Fixed'}` : g.name; }).filter(Boolean).join(' · ') || 'nothing';
+
+// ---------- the paste maths (docs/PRESETS-PLAN.md) ----------
+function pasteOnto(p, src, groups, gradients) {
+  const S = src.s, A = src.auto, m = k => modeIn(src, groups, k);
+  const base = p.auto || p.autoWouldBe;   // a target with no baseline gets Auto run first
+  const rows = [], add = (label, text, cls = 'chg') => rows.push({ label, text, cls });
+  const num = (label, key, grp, fmt, rng) => {
+    const mode = m(grp);
+    if (mode === 'off') return;
+    if (mode === 'fixed') { add(label, fmt(S[key])); return; }
+    const off = S[key] - A[key], raw = base[key] + off, v = clamp(raw, ...rng);
+    add(label, `${fmt(v)} <span class="tag">Auto ${fmt(base[key])}, ${fmt(off)}</span>` + (v !== raw ? ' <span class="tag">clamped</span>' : ''));
+  };
+  if (!p.auto && anyAuto(src, groups)) add('Auto', 'runs first: no baseline', 'runs');
+  if (m('look') !== 'off') add('Look', `${src.look.stock} ${src.look.amount}%, grain ${src.look.grain}`);
+  num('Exposure', 'exposure', 'light', f2, R.exposure);
+  num('Highlights', 'highlights', 'light', f0, R.highlights);
+  num('Shadows', 'shadows', 'light', f0, R.shadows);
+  if (m('light') !== 'off') add('Contrast', f0(S.contrast) + ' <span class="tag">value: Auto never sets it</span>');
+  if (m('wb') === 'fixed') { add('Temperature', kel(S.temp)); add('Tint', f0(S.tint)); }
+  if (m('wb') === 'auto') {
+    const off = K(S.temp) - K(A.temp), t = 1e6 / (K(base.temp) + off);
+    add('Temperature', `${kel(t)} <span class="tag">Auto ${kel(base.temp)}, ${Math.abs(Math.round(off))} mireds ${off > 0 ? 'warmer' : 'cooler'}</span>`);
+    num('Tint', 'tint', 'wb', f0, R.tint);
+  }
+  num('Vibrance', 'vibrance', 'colour', f0, R.vibrance);
+  const rg = m('regions');
+  if (rg !== 'off') {
+    if (!p.hasSky) add('Sky', 'skipped: no sky found', 'skip');
+    else if (rg === 'fixed') add('Sky', `Exposure ${f2(S.sky.exp)}`);
+    else { const off = S.sky.exp - A.sky.exp; add('Sky', `Exposure ${f2(base.sky.exp + off)} <span class="tag">Auto ${f2(base.sky.exp)}, ${f2(off)}</span>`); }
+    if (A && A.background && !S.background) add('Background', p.hasBg ? 'removed (deleted on the source)' : 'nothing to remove', p.hasBg ? 'chg' : 'skip');
+    if (gradients) add('Gradients', 'none on the source', 'skip');
+  }
+  if (m('faces') !== 'off') { if (!p.person) add('Face Enhance', 'skipped: no faces', 'skip'); else num('Face Enhance', 'skin', 'faces', f0, R.skin); }
+  if (m('detail') !== 'off') add('Detail', `Clarity ${f0(S.clarity)}, Noise ${S.noise} <span class="tag">values</span>`);
+  if (m('geometry') === 'fixed') add('Geometry', `crop ${S.crop} centred, straighten ${f2(S.straighten)}°`);
+  if (m('geometry') === 'auto') add('Geometry', `its own Auto upright: ${f2(base.straighten)}°`);
+  return rows;
+}
+
+// One group's numbers, as the sheet and the preset dialog show them.
+function summary(src, groups, k) {
+  const S = src.s, A = src.auto, auto = modeIn(src, groups, k) === 'auto';
+  const d = (v, a, f) => auto ? `${f(v - a)} on Auto` : f(v);
+  switch (k) {
+    case 'look': return `<em>${src.look.stock} ${src.look.amount}%</em> · grain ${src.look.grain}`;
+    case 'light': return `Exposure <em>${d(S.exposure, A?.exposure, f2)}</em> · Highlights <em>${d(S.highlights, A?.highlights, f0)}</em> · Shadows <em>${d(S.shadows, A?.shadows, f0)}</em>`;
+    case 'wb': return auto ? `<em>${Math.abs(Math.round(K(S.temp) - K(A.temp)))} mireds ${K(S.temp) > K(A.temp) ? 'warmer' : 'cooler'}</em> than Auto · tint <em>${f0(S.tint - A.tint)}</em>` : `<em>${kel(S.temp)}</em> · tint <em>${f0(S.tint)}</em>`;
+    case 'colour': return `Vibrance <em>${d(S.vibrance, A?.vibrance, f0)}</em>`;
+    case 'regions': return `Sky <em>${d(S.sky.exp, A?.sky.exp, f2)}</em>${A?.background && !S.background ? ' · <em>removes Background</em>' : ''}`;
+    case 'faces': return `Face Enhance <em>${d(S.skin, A?.skin, f0)}</em>`;
+    case 'detail': return `Clarity <em>${f0(S.clarity)}</em> · Noise <em>${S.noise}</em>`;
+    case 'geometry': return auto ? `<em>each photo's own Auto upright</em>` : `crop <em>${S.crop}</em> centred · straighten <em>${f2(S.straighten)}°</em>`;
+  }
+}
+
+// The Off · Fixed · Auto control (Look: Off · As is), for the sheet and the preset dialog.
+function seg(src, groups, g, attr) {
+  const m = modeIn(src, groups, g.key), b = (val, label, on, dis) =>
+    `<button ${attr}="${g.key}" data-m="${val}" class="${on ? 'on ' + val : ''}" ${dis ? 'disabled title="No Auto to compare with"' : ''}>${label}</button>`;
+  if (!g.autoable) return `<span class="seg three">${b('off', 'Off', m === 'off')}${b('fixed', 'As is', m !== 'off')}</span>`;
+  return `<span class="seg three">${b('off', 'Off', m === 'off')}${b('fixed', 'Fixed', m === 'fixed')}${b('auto', 'Auto', m === 'auto', !hasAuto(src))}</span>`;
+}
+function groupRows(src, groups, attr) {
+  return GROUPS.map(g => `<div class="grp ${groups[g.key].on ? '' : 'off'}" style="grid-template-columns:0 110px 1fr 170px"><span></span><span class="name">${g.name}</span><span class="vals">${summary(src, groups, g.key)}</span><span>${seg(src, groups, g, attr)}</span></div>`).join('');
+}
+function wireSeg(root, attr, groups) {
+  root.querySelectorAll(`[${attr}]`).forEach(el => el.onclick = () => {
+    const s = groups[el.getAttribute(attr)], m = el.dataset.m;
+    if (m === 'off') s.on = false; else { s.on = true; s.mode = m; }
+    render();
+  });
+}
+const noAutoNote = what => `<div class="warn" style="color:var(--dim);border-color:var(--line);background:none">Auto is off: ${what} has no Auto to compare with.</div>`;
+const mixedNote = () => mixedCams() ? `<div class="warn">These photos come from two cameras (X-T1 and iPhone). Their base exposures differ, so Fixed Light lands differently on each. Auto Light avoids that.</div>` : '';
+
+// ---------- rendering ----------
+function render() {
+  $('selCount').textContent = `${targets().length} selected`;
+  renderFilm(); renderStage(); renderSide(); renderResults();
+}
+
+function renderFilm() {
+  $('film').innerHTML = PHOTOS.map(p => {
+    const q = p.src ? COPIED : p;
+    if (p.iphone && !$('mixed').checked) return '';
+    const cls = p.src ? 'src' : state.selected.has(p.id) ? 'sel' : '';
+    const meta = p.src ? ($('srcAuto').checked ? 'copied' : 'copied · no Auto') : (p.auto ? '' : 'no Auto');
+    return `<div class="thumb ${cls}" data-id="${q.id}">
+      <div class="pic" style="background:${q.sky}"><div class="s" style="background:${q.sky}"></div><div class="g" style="background:${q.ground}"></div>${q.person ? '<div class="p"></div>' : ''}${p.iphone ? '<span class="badge">iPhone</span>' : ''}</div>
+      <div class="cap"><span>${q.id}</span><span>${meta}</span></div></div>`;
+  }).join('');
+  document.querySelectorAll('.thumb').forEach(el => el.onclick = () => {
+    const id = el.dataset.id;
+    if (id === COPIED.id) return;
+    state.selected.has(id) ? state.selected.delete(id) : state.selected.add(id);
+    render();
+  });
+}
+
+function renderStage() {
+  const st = $('stage'), n = targets().length;
+  st.classList.toggle('withSheet', !!(state.sheet || state.dialog));
+  if (state.dialog) return renderDialog(st);
+  if (state.sheet) return renderSheet(st);
+  const m = state.remembered;
+  st.innerHTML = `<div style="text-align:center"><button class="btn primary" id="again">⌘V  Paste to ${n}</button> <button class="btn" id="open">⇧⌘V  Paste…</button>
+    <p class="note" style="margin-top:10px">⌘V pastes from ${COPIED.id} with the last choices: ${groupsLine(COPIED, m.groups)} · ${m.lands === 'main' ? 'main variant' : 'new variant'}</p></div>
+    <div class="hint">${state.flash}</div>`;
+  $('open').onclick = () => { const r = state.remembered; state.sheet = { groups:clone(r.groups), lands:r.lands, gradients:r.gradients }; state.flash = ''; render(); };
+  $('again').onclick = () => { applyPaste(state.remembered); state.flash = `Pasted to ${n} with the last choices. ⌘Z undoes it all.`; render(); };
+}
+
+function applyPaste(sh) {
+  state.last = { src:COPIED, groups:clone(sh.groups), gradients:sh.gradients, label:`pasted from ${COPIED.id}` };
+}
+
+function renderSheet(st) {
+  const sh = state.sheet, t = targets(), need = t.filter(p => !p.auto).length;
+  st.innerHTML = `<div class="scrim"><div class="sheet">
+    <h3>Paste to ${t.length} photo${t.length === 1 ? '' : 's'}</h3>
+    <div class="from">From ${COPIED.id} · ${COPIED.look.stock}${need && anyAuto(COPIED, sh.groups) ? ` · Auto runs first on ${need}` : ''}</div>
+    ${groupRows(COPIED, sh.groups, 'data-g')}
+    ${sh.groups.regions.on ? `<div class="vals" style="padding:2px 0 6px 116px"><label><input type="checkbox" id="grad" ${sh.gradients ? 'checked' : ''}> Include gradients</label></div>` : ''}
+    ${mixedNote()}${hasAuto(COPIED) ? '' : noAutoNote(COPIED.id)}
+    <div class="foot">
+      <span>Apply to <label><input type="radio" name="lands" value="main" ${sh.lands === 'main' ? 'checked' : ''}> main variant</label> <label><input type="radio" name="lands" value="new" ${sh.lands === 'new' ? 'checked' : ''}> new variant</label></span>
+      <span><button class="btn" id="defaults" title="Back to the original choices">Defaults</button> <button class="btn" id="cancel">Cancel</button> <button class="btn primary" id="go">Paste to ${t.length}</button></span>
+    </div></div></div>`;
+  wireSeg(st, 'data-g', sh.groups);
+  const grad = $('grad'); if (grad) grad.onchange = () => { sh.gradients = grad.checked; render(); };
+  st.querySelectorAll('[name=lands]').forEach(el => el.onchange = () => { sh.lands = el.value; });
+  $('cancel').onclick = () => { state.sheet = null; state.flash = 'Cancelled: the defaults are unchanged.'; render(); };
+  $('go').onclick = () => {
+    state.remembered = clone(sh); applyPaste(sh); state.sheet = null;
+    state.flash = `Pasted to ${t.length}. These choices are now the defaults. ⌘Z undoes it.`; render();
+  };
+  $('defaults').onclick = () => { state.sheet = { groups:DEFAULTS(), lands:'main', gradients:false }; render(); };
+}
+
+// New preset (from the copied photo) or editing one: name, then Off · Fixed · Auto per group.
+function renderDialog(st) {
+  const dg = state.dialog, src = dg.editing || COPIED;
+  st.innerHTML = `<div class="scrim"><div class="sheet">
+    <h3>${dg.editing ? 'Edit preset' : `New preset from ${COPIED.id}`}</h3>
+    <div class="from">${dg.editing ? `Made ${src.saved}. Its values stay; change its name and what it applies.` : 'Choose what it applies and how. Clicking the preset applies exactly this.'}</div>
+    <input id="pname" placeholder="Name" value="${dg.name}" style="width:100%;margin:4px 0 8px;padding:5px 8px;border-radius:5px;border:1px solid var(--line);background:#1f1f22;color:var(--text);font:inherit">
+    ${groupRows(src, dg.groups, 'data-pg')}
+    ${hasAuto(src) ? '' : noAutoNote(dg.editing ? 'this preset' : COPIED.id)}
+    <div class="foot"><span>${dg.editing ? '<button class="btn" id="pdel">Delete…</button>' : '<span class="grey">Syncs to your other devices</span>'}</span>
+      <span><button class="btn" id="pcancel">Cancel</button> <button class="btn primary" id="psave">${dg.editing ? 'Save' : 'Create'}</button></span></div>
+  </div></div>`;
+  $('pname').oninput = e => { dg.name = e.target.value; };
+  wireSeg(st, 'data-pg', dg.groups);
+  $('pcancel').onclick = () => { state.dialog = null; render(); };
+  $('psave').onclick = () => {
+    const name = dg.name.trim() || 'Untitled preset';
+    // Stored as chosen; a mode the photo can't do (Auto without a baseline) is saved as Fixed.
+    const groups = clone(dg.groups);
+    for (const k in groups) if (groups[k].on) groups[k].mode = modeIn(src, groups, k);
+    if (dg.editing) Object.assign(dg.editing, { name, groups });
+    else PRESETS.push({ name, groups, look:clone(COPIED.look), saved:'just now', s:clone(COPIED.s), auto: hasAuto(COPIED) ? clone(COPIED.auto) : null });
+    state.flash = dg.editing ? `Saved “${name}”.` : `Created “${name}”. It's in the Presets panel.`;
+    state.dialog = null; render();
+  };
+  const del = $('pdel');
+  if (del) del.onclick = () => {
+    if (!confirm(`Delete “${dg.editing.name}” on all your devices?`)) return;
+    PRESETS.splice(PRESETS.indexOf(dg.editing), 1); state.dialog = null; state.flash = 'Preset deleted.'; render();
+  };
+}
+
+function renderSide() {
+  const n = targets().length;
+  $('side').innerHTML = `<div class="hdr"><span>Presets</span><button class="plus" id="newp" title="New preset from ${COPIED.id}">+</button></div>
+    ${PRESETS.map((x, i) => `<div class="prow ${state.just === x ? 'just' : ''}" data-p="${i}">
+      <div class="pn">${x.name}</div><div class="pg">${groupsLine(x, x.groups)}</div>
+      <button class="btn edit" data-pe="${i}">Edit</button></div>`).join('')}
+    <div class="foot2">Click to apply to the ${n} selected photo${n === 1 ? '' : 's'}. ⌘Z undoes it.</div>`;
+  $('newp').onclick = () => { state.dialog = { name:'', groups:DEFAULTS(), editing:null }; state.sheet = null; render(); };
+  document.querySelectorAll('[data-p]').forEach(el => el.onclick = () => {
+    const x = PRESETS[+el.dataset.p];
+    state.last = { src:x, groups:clone(x.groups), gradients:false, label:`preset “${x.name}”` };
+    state.just = x; state.sheet = null; state.dialog = null;
+    state.flash = `Applied “${x.name}” to ${n}. ⌘Z undoes it.`;
+    render();
+  });
+  document.querySelectorAll('[data-pe]').forEach(el => el.onclick = e => {
+    e.stopPropagation();
+    const x = PRESETS[+el.dataset.pe];
+    state.dialog = { name:x.name, groups:clone(x.groups), editing:x }; state.sheet = null; render();
+  });
+}
+
+function renderResults() {
+  const t = targets();
+  // Live while the sheet is open; otherwise the last paste or preset.
+  const v = state.sheet ? { src:COPIED, groups:state.sheet.groups, gradients:state.sheet.gradients, label:`paste from ${COPIED.id} (sheet open)` } : state.last;
+  $('resTitle').textContent = v ? `What lands on each target: ${v.label}` : 'What lands on each target';
+  if (!v) { $('results').innerHTML = '<p class="note">Paste, or click a preset, to see what lands.</p>'; return; }
+  if (!t.length) { $('results').innerHTML = '<p class="note">No targets selected.</p>'; return; }
+  const per = t.map(p => ({ p, rows: pasteOnto(p, v.src, v.groups, v.gradients) }));
+  const labels = [...new Set(per.flatMap(x => x.rows.map(r => r.label)))];
+  let h = '<table><tr><th></th>' + t.map(p => `<th>${p.id}${p.iphone ? ' <span class="tag">iPhone</span>' : ''}${p.auto ? '' : ' <span class="tag">no Auto</span>'}</th>`).join('') + '</tr>';
+  for (const l of labels) h += `<tr><th>${l}</th>` + per.map(x => { const r = x.rows.find(r => r.label === l); return r ? `<td class="n ${r.cls}">${r.text}</td>` : '<td class="skip">kept</td>'; }).join('') + '</tr>';
+  $('results').innerHTML = h + '</table>';
+}
+
+['srcAuto', 'mixed'].forEach(id => $(id).onchange = render);
+render();
+</script>
+</body>
+</html>

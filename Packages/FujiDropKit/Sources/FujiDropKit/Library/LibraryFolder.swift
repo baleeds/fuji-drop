@@ -11,6 +11,7 @@ import Foundation
 ///                                         preview.heic
 ///                                         measured-<hash>.json, measured-<hash>.png
 ///                                             (the auto masks, `PhotoMeasurements`)
+/// <root>/Presets/preset-<uuid>.json            the library's presets (`SharedRecord`)
 /// ```
 public struct LibraryFolder: Sendable {
     public let root: URL
@@ -59,6 +60,8 @@ public struct LibraryFolder: Sendable {
     public static let keepersExtension = "keepers"
     public static let itemFileName = "item.json"
     public static let previewFileName = "preview.heic"
+    /// The library-wide records' folder (`SharedRecord.fileName` inside).
+    public static let presetsFolderName = "Presets"
 
     public static func variantFileName(_ id: UUID) -> String { "variant-\(id.uuidString).json" }
     /// A variant's own preview, and the recipe it was made from beside it.

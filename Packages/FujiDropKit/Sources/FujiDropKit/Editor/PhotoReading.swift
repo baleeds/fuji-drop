@@ -156,6 +156,14 @@ public final class PhotoReading: @unchecked Sendable {
         return _masks.provide(masks)
     }
 
+    /// Auto from `settings` on this reading: its scene, solved to Auto's targets for its scene's
+    /// classes. The region recipe follows once the masks are in (`Result.withRegions`).
+    /// Blocking. Both editors and a paste (`PasteReading`) run Auto through here.
+    public func solveAuto(from settings: EditSettings, progress: AutoAdjust.Progress? = nil) throws -> AutoAdjust.Result {
+        let scene = try autoScene
+        return scene.solve(targets: AutoTuning.targets.adjusted(for: scene.classes), settings: settings, progress: progress)
+    }
+
     /// Auto's prepared photo (`AutoAdjust.Scene`), from this reading's decode, analysis, faces
     /// and subject.
     public var autoScene: AutoAdjust.Scene {

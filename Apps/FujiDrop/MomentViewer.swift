@@ -5,7 +5,7 @@ import UIKit
 /// One moment, full screen: the frame you're looking at, zoomable, with a filmstrip of the
 /// moment's frames below. Swipe (at fit zoom) or tap the filmstrip to move between frames;
 /// swiping past the moment's end carries on into the day's next moment. Tap a frame's
-/// circle to select it (selecting saves it to Photos). The actions (Compare, Faces, Merge,
+/// circle to select it (selecting keeps it in the Keepers library). The actions (Compare, Faces, Merge,
 /// Edit) float over the bottom of the photo, within thumb's reach.
 ///
 /// Compare stacks two panes with zoom and pan locked together, loading the
@@ -118,10 +118,10 @@ struct MomentViewer: View {
     /// Compare, Faces, Merge and Edit, each only when it applies; hidden when none does.
     @ViewBuilder
     private func actionBar(_ ids: [String], shown: String, other: String?, ranking: CullingModel.Ranking?) -> some View {
-        let asset = other == nil ? model.assetID(shown) : nil
+        let kept = other == nil ? model.libraryKey(shown) : nil
         let mergeable = group(ids, shown: shown)
             .flatMap { model.canMerge($0) && !model.isMerged($0) && model.merging[model.mergeKey($0)] == nil ? $0 : nil }
-        if ids.count > 1 || mergeable != nil || asset != nil {
+        if ids.count > 1 || mergeable != nil || kept != nil {
             PhotoActionBar {
                 if ids.count > 1 {
                     PhotoBarButton(title: other == nil ? "Compare" : "Done", symbol: "square.split.1x2") {
@@ -137,12 +137,9 @@ struct MomentViewer: View {
                     PhotoBarButton(title: "Merge", symbol: "square.3.layers.3d") { confirming = GroupRef(ids: mergeable) }
                         .accessibilityHint("Shows the frames to merge into one photo with less noise and more range")
                 }
-                if let asset {
+                if let kept {
                     PhotoBarButton(title: "Edit", symbol: "slider.horizontal.3") {
-                        // Kept in the Keepers library, its saved id is the shot's key; else a Photos asset.
-                        let target: EditTarget = asset == model.shots[shown]?.key
-                            ? .library(key: asset, variant: nil) : .photos(assetID: asset)
-                        editing = EditorLaunch(target: target, name: shown)
+                        editing = EditorLaunch(target: EditTarget(key: kept, variant: nil), name: shown)
                     }
                     .accessibilityHint("Edits the saved photo, with scopes")
                 }
@@ -530,7 +527,7 @@ struct FrameStrip<Cell: View>: View {
     @ViewBuilder let cell: (String) -> Cell
 
     var body: some View {
-        ThumbnailStrip(sections: [ids], current: current) { frame($0) }
+        ThumbnailStrip(ids: ids, current: current) { frame($0) }
     }
 
     private func frame(_ id: String) -> some View {

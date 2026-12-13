@@ -4,7 +4,7 @@ import Foundation
 import Photos
 import UniformTypeIdentifiers
 
-/// Saves a shot to Apple Photos as one RAW+JPEG asset: JPEG (or HEIC) as `.photo`, RAF as
+/// Exports to Apple Photos as one RAW+JPEG asset: JPEG (or HEIC) as `.photo`, RAF as
 /// `.alternatePhoto` (the shape Photos uses for external-camera imports).
 public enum PhotoSaver {
     public struct SavedResource: Sendable, CustomStringConvertible {
@@ -79,12 +79,6 @@ public enum PhotoSaver {
 
         guard let id = box.id else { throw SaveError.noPlaceholder }
         return id
-    }
-
-    /// Deletes a saved asset. iOS asks the user to confirm. Returns true if it's gone (also
-    /// when it was already deleted in Photos), false if the user kept it or it failed.
-    public static func delete(assetID: String) async -> Bool {
-        await delete(assetIDs: [assetID])
     }
 
     /// Deletes several assets with one confirmation. True if they're gone.

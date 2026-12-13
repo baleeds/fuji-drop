@@ -10,16 +10,19 @@ enum SidebarItem: Hashable {
     case importDay(String)
 }
 
-/// The Library window (docs/DESKTOP-PLAN.md › Library): each day a collage in the sidebar, by month;
-/// one tile per moment in rows by day; the viewer over it; the store's state in one footer line.
+/// The Library window (docs/DESKTOP-PLAN.md › Library): each day a collage in the sidebar, by
+/// month; the photos as a grid (a tile per keeper, in rows by day) or a gallery (one photo large,
+/// over the film strip), with the editor's panel sliding in over the gallery; the store's state
+/// in one footer line. The grid and the gallery are two ways of looking at the same photos: one
+/// selection (`MacLibraryModel`), one set of actions, one toolbar and one set of keys
+/// (`LibraryActions`).
 struct LibraryBrowser: View {
     @ObservedObject var model: MacLibraryModel
     @ObservedObject var session: LibrarySession
     @ObservedObject var exports: MacExportQueue
     @ObservedObject var culling: CullingModel
-    /// Passed on to the editor, which watches it itself.
-    let editor: MacEditorModel
-    @State private var exporting: [ExportTarget]?
+    /// Every action on photos, and its sheets; its own views watch it.
+    let actions: LibraryActions
     @State private var confirmEject = false
     /// Import or one of its days, while one's picked; otherwise the library's own scope shows.
     @State private var importItem: SidebarItem?
@@ -38,48 +41,24 @@ struct LibraryBrowser: View {
                     // Also when the day's session ended (ejected, another camera).
                     ImportScreen(model: culling, camera: culling.camera, openDay: { select(.importDay($0)) })
                 case .library:
-                    if let open = model.open, let keeper = model.listing.keepers[open] {
+                    if model.layout == .gallery, let key = model.current, let keeper = model.listing.keepers[key] {
                         // Viewing and editing alike: editing slides the editor's panel in.
-                        // Every export from here writes the edit's latest change first.
-                        KeeperViewer(model: model, editor: editor, keeper: keeper,
-                                     export: { targets in Task { await editor.saveNow(); exporting = targets } },
-                                     exportDisabled: exports.isRunning)
+                        KeeperViewer(model: model, actions: actions, keeper: keeper)
                     } else {
                         // A grid of its own for each scope, so each comes back scrolled where it was.
-                        MomentGrid(model: model, open: { model.openKeeper($0) }, export: { exporting = $0 },
-                                   exportDisabled: exports.isRunning)
+                        KeeperGrid(model: model, actions: actions)
                             .id(model.scope)
                     }
                 }
                 Divider()
-                LibraryFooter(session: session, exports: exports, saves: culling.saves)
+                LibraryFooter(session: session, exports: exports, paste: actions.paste, saves: culling.saves)
             }
             .background(Neutral.window)
             .navigationTitle(title)
             .navigationSubtitle(subtitle)
-            // The grid's and Import's own buttons. The viewer and the editor set their own, the
-            // same ones in the same places (Export…, then Edit or Done last).
             .toolbar {
                 if case .library = item {
-                    if model.open == nil {
-                        ToolbarItem {
-                            // The selection is read only when clicked: building it scans every moment.
-                            Button("Export…", systemImage: "square.and.arrow.up") { exporting = model.mainTargets(model.selectedKeepers) }
-                                .disabled(model.selection.isEmpty || exports.isRunning)
-                                .keyboardShortcut("e", modifiers: .command)
-                                .help("Export the selected keepers (⌘E)")
-                        }
-                        // Edit stands on its own, as Done does in the editor.
-                        ToolbarSpacer(.fixed)
-                        ToolbarItem {
-                            let key = model.keeperToEdit
-                            EditModeButton(editing: false,
-                                           help: key.flatMap { model.listing.keepers[$0]?.editHelp } ?? "Select a photo to edit it (E)") {
-                                if let key { model.edit(key) }
-                            }
-                            .disabled(key == nil)
-                        }
-                    }
+                    LibraryToolbar(actions: actions, model: model)
                 } else if culling.connection != .none {
                     ToolbarItem {
                         Button("Eject", systemImage: "eject") { eject() }
@@ -88,18 +67,11 @@ struct LibraryBrowser: View {
                 }
             }
         }
-        .sheet(item: Binding(get: { exporting.map(ExportRequest.init) }, set: { if $0 == nil { exporting = nil } })) { request in
-            ExportSheet(targets: request.targets, queue: exports, model: model)
-        }
+        .libraryActionsHost(actions)
         .confirmationDialog("Eject while keeping?", isPresented: $confirmEject) {
             Button("Eject Anyway", role: .destructive) { ImportActions.eject(culling) }
         } message: {
             Text("Some frames you kept are still being copied into the library. Ejecting now stops them; they stay picked and finish next time this card is opened.")
-        }
-        .alert("Couldn't do that", isPresented: Binding(get: { model.failure != nil }, set: { if !$0 { model.failure = nil } })) {
-            Button("OK") { model.failure = nil }
-        } message: {
-            Text(model.failure ?? "")
         }
     }
 
@@ -114,19 +86,25 @@ struct LibraryBrowser: View {
         }
     }
 
-    /// The photo's name, editing or not.
+    /// The photo's name in the gallery, the scope's in the grid.
     private var title: String {
         switch item {
-        case .library: return model.open.flatMap { model.listing.keepers[$0]?.name } ?? model.scopeTitle
+        case .library:
+            guard model.layout == .gallery else { return model.scopeTitle }
+            return model.current.flatMap { model.listing.keepers[$0]?.name } ?? model.scopeTitle
         case .importing: return "Import"
         case .importDay(let id): return culling.days.first { $0.id == id }?.title ?? "Import"
         }
     }
 
-    /// "12 of 240", or "Editing · 12 of 240".
+    /// "12 of 240" or "Editing · 12 of 240" in the gallery; "3 selected" in the grid.
     private var subtitle: String {
-        guard case .library = item, let open = model.open, let i = model.position(of: open) else { return "" }
-        let place = "\(i + 1) of \(model.pageOrder.count)"
+        guard case .library = item else { return "" }
+        let selected = model.selection.count > 1 ? " · \(model.selection.count) selected" : ""
+        guard model.layout == .gallery, let current = model.current, let i = model.position(of: current) else {
+            return model.selection.isEmpty ? "" : "\(model.selection.count) selected"
+        }
+        let place = "\(i + 1) of \(model.pageOrder.count)" + selected
         return model.editing ? "Editing · \(place)" : place
     }
 
@@ -137,10 +115,6 @@ struct LibraryBrowser: View {
 
 }
 
-private struct ExportRequest: Identifiable {
-    let targets: [ExportTarget]
-    var id: String { targets.map { "\($0.key)/\($0.variant)" }.joined(separator: ",") }
-}
 
 // MARK: - Sidebar
 
@@ -231,17 +205,14 @@ private struct LibrarySidebar: View {
 
 // MARK: - Grid
 
-/// One tile per moment, in justified rows by day (as Photos does): each picture keeps its own
-/// shape, and each full row fills the width. Click selects, ⌘-click adds, ⇧-click extends,
-/// ⌘A selects all; double-click or ↵ opens the viewer.
-private struct MomentGrid: View {
+/// The grid: one tile per keeper, in time order, in justified rows by day (as Photos does): each
+/// picture keeps its own shape, and each full row fills the width. Selecting, the menu and the keys are the
+/// gallery's too (`MacLibraryModel.select`, `PhotoActionsMenu`, `libraryKeys`); double-click
+/// shows the gallery on the photo.
+private struct KeeperGrid: View {
     @ObservedObject var model: MacLibraryModel
-    let open: (String) -> Void
-    let export: ([ExportTarget]) -> Void
-    /// An export is running: another waits for it.
-    let exportDisabled: Bool
+    let actions: LibraryActions
     @FocusState private var focused: Bool
-    @State private var anchor: String?
 
     /// How tall a row aims to be before it's stretched to fill the width.
     private let rowHeight: CGFloat = 230
@@ -274,13 +245,13 @@ private struct MomentGrid: View {
                                     ForEach(rows(day, width: width)) { row in
                                         HStack(spacing: gap) {
                                             ForEach(row.tiles, id: \.id) { tile in
-                                                MomentTile(keepers: tile.moment.compactMap { model.listing.keepers[$0] },
-                                                           selected: model.selection.contains(tile.id),
+                                                KeeperTile(keeper: model.listing.keepers[tile.id],
+                                                           selected: model.isSelected(tile.id),
                                                            pixels: max(tile.width, row.height) > 300 ? 1024 : 512)
                                                     .equatable()
                                                     .frame(width: tile.width, height: row.height)
-                                                    .onTapGesture { click(tile.id, in: days) }
-                                                    .contextMenu { tileMenu(tile) }
+                                                    .onTapGesture { click(tile.id) }
+                                                    .contextMenu { PhotoActionsMenu(actions: actions, clicked: tile.id) }
                                             }
                                         }
                                     }
@@ -299,7 +270,7 @@ private struct MomentGrid: View {
                     .scrollPosition(id: Binding(get: { model.gridTop.flatMap { row(holding: $0, in: days, width: width) } },
                                                 set: { if let row = $0 { model.gridTop = row } }),
                                     anchor: .top)
-                    .background(Color(nsColor: .textBackgroundColor).opacity(0.001).onTapGesture { model.selection = [] })
+                    .background(Color(nsColor: .textBackgroundColor).opacity(0.001).onTapGesture { model.clearSelection() })
                 }
             }
         }
@@ -307,72 +278,43 @@ private struct MomentGrid: View {
         .focusEffectDisabled()
         .focused($focused)
         .onAppear { focused = true }
-        .onKeyPress(.return) {
-            guard let first = model.selectedKeepers.first else { return .ignored }
-            open(first)
-            return .handled
-        }
-        .onKeyPress(characters: .init(charactersIn: "e"), phases: .down) { press in
-            guard press.modifiers.isDisjoint(with: [.command, .control, .option]),
-                  let first = model.selectedKeepers.first else { return .ignored }
-            model.edit(first)
-            return .handled
-        }
-        .onKeyPress(characters: .init(charactersIn: "a"), phases: .down) { press in
-            guard press.modifiers.contains(.command) else { return .ignored }
-            model.selection = Set(days.flatMap(\.moments).compactMap(\.first))
-            return .handled
-        }
-    }
-
-    /// Right-click on a moment: the same actions, in the same order, as the toolbar and the
-    /// viewer (Open, Edit, Export…). On a selected moment, Export… takes the whole selection.
-    @ViewBuilder private func tileMenu(_ tile: Tile) -> some View {
-        Button("Open") { open(tile.id) }
-        Button("Edit") { model.edit(tile.id) }
-        Divider()
-        let inSelection = model.selection.contains(tile.id) && model.selection.count > 1
-        Button(inSelection ? "Export Selected…" : "Export…") {
-            export(model.mainTargets(inSelection ? model.selectedKeepers : tile.moment))
-        }
-        .disabled(exportDisabled)
+        .libraryKeys(actions)
     }
 
     struct Tile {
-        let moment: [String]
+        let id: String
         let width: CGFloat
-        var id: String { moment[0] }
     }
     struct Row: Identifiable { let id: String; let tiles: [Tile]; let height: CGFloat }
 
-    /// The day's moments in rows `width` wide: tiles are added at `rowHeight` until the row is
+    /// The day's keepers in rows `width` wide: tiles are added at `rowHeight` until the row is
     /// full, then the row is scaled to fill the width exactly. The last row keeps `rowHeight`.
     private func rows(_ day: LibraryListing.Day, width: CGFloat) -> [Row] {
         var rows: [Row] = []
-        var pending: [(moment: [String], aspect: CGFloat)] = []
+        var pending: [(id: String, aspect: CGFloat)] = []
         func flush(fill: Bool) {
             guard !pending.isEmpty else { return }
             let gaps = gap * CGFloat(pending.count - 1)
             let aspects = pending.reduce(0) { $0 + $1.aspect }
             let height = fill ? (width - gaps) / aspects : rowHeight
-            let tiles = pending.map { Tile(moment: $0.moment, width: ($0.aspect * height).rounded(.down)) }
+            let tiles = pending.map { Tile(id: $0.id, width: ($0.aspect * height).rounded(.down)) }
             rows.append(Row(id: tiles[0].id, tiles: tiles, height: height.rounded(.down)))
             pending = []
             used = 0
         }
         var used: CGFloat = 0
-        for moment in day.moments where !moment.isEmpty {
+        for id in day.keepers {
             // 3:2 until the preview is here; very tall or wide pictures are kept in bounds.
-            let aspect = CGFloat(min(max(model.listing.keepers[moment[0]]?.main?.aspect ?? 1.5, 0.4), 3))
+            let aspect = CGFloat(min(max(model.listing.keepers[id]?.main?.aspect ?? 1.5, 0.4), 3))
             used += (pending.isEmpty ? 0 : gap) + aspect * rowHeight
-            pending.append((moment, aspect))
+            pending.append((id, aspect))
             if used >= width { flush(fill: true) }
         }
         flush(fill: false)
         return rows
     }
 
-    /// The id of the row showing the moment `id` heads.
+    /// The id of the row showing the keeper `id`.
     private func row(holding id: String, in days: [LibraryListing.Day], width: CGFloat) -> String? {
         guard let dayID = model.day(of: id), let day = days.first(where: { $0.id == dayID }) else { return nil }
         return rows(day, width: width).first { $0.tiles.contains { $0.id == id } }?.id
@@ -380,22 +322,11 @@ private struct MomentGrid: View {
 
     /// Reads the click itself, so a single click selects at once (no wait to see whether a
     /// second one follows) and ⇧ and ⌘ are seen as pressed.
-    private func click(_ id: String, in days: [LibraryListing.Day]) {
+    private func click(_ id: String) {
         focused = true
         let event = NSApp.currentEvent
-        if (event?.clickCount ?? 1) >= 2 { open(id); return }
-        let flags = event?.modifierFlags ?? []
-        if flags.contains(.command) {
-            if model.selection.contains(id) { model.selection.remove(id) } else { model.selection.insert(id) }
-            anchor = id
-        } else if flags.contains(.shift), let anchor {
-            let order = days.flatMap(\.moments).compactMap(\.first)
-            guard let a = order.firstIndex(of: anchor), let b = order.firstIndex(of: id) else { return }
-            model.selection = Set(order[min(a, b)...max(a, b)])
-        } else {
-            model.selection = [id]
-            anchor = id
-        }
+        if (event?.clickCount ?? 1) >= 2 { model.showGallery(id); return }
+        model.select(id, LibraryClick.extend(event))
     }
 }
 
@@ -406,8 +337,7 @@ private struct DayHeader: View {
         HStack(alignment: .firstTextBaseline) {
             Text(day.title).font(.headline)
             Spacer()
-            let moments = day.moments.count
-            Text("\(day.count) \(day.count == 1 ? "keeper" : "keepers") · \(moments) \(moments == 1 ? "moment" : "moments")")
+            Text("\(day.count) \(day.count == 1 ? "keeper" : "keepers")")
                 .font(.callout)
                 .foregroundStyle(.secondary)
         }
@@ -416,26 +346,22 @@ private struct DayHeader: View {
     }
 }
 
-/// A moment: its first keeper's main variant at its own shape, a stack count when it kept more
-/// than one, and status only when it means something (✓ exported, ● changed since export,
+/// A keeper: its main variant at its own shape, and status only when it means something (✓ exported, ● changed since export,
 /// ⚠ missing). Plain values, compared as they are (`.equatable()`), so a click redraws only the
 /// tiles whose selection changed.
-private struct MomentTile: View, Equatable {
-    let keepers: [LibraryListing.Keeper]
+private struct KeeperTile: View, Equatable {
+    let keeper: LibraryListing.Keeper?
     let selected: Bool
     /// The decode size, from the tile's size (the grid knows it).
     let pixels: Int
 
     var body: some View {
-        PreviewImage(entry: keepers.first?.main, pixels: pixels)
-            .overlay(alignment: .topTrailing) {
-                if keepers.count > 1 { StackCount(count: keepers.count) }
-            }
+        PreviewImage(entry: keeper?.main, pixels: pixels)
             .overlay(alignment: .bottomTrailing) {
-                if let state = exportState { ExportMark(state: state).modifier(Badge()) }
+                if let state = keeper?.main?.state, state != .never { ExportMark(state: state).modifier(Badge()) }
             }
             .overlay {
-                if keepers.contains(where: { $0.originalStatus == .missing }) {
+                if keeper?.originalStatus == .missing {
                     Label("Original missing", systemImage: "exclamationmark.triangle.fill")
                         .font(.caption.weight(.semibold))
                         .padding(6)
@@ -452,67 +378,63 @@ private struct MomentTile: View, Equatable {
             .help(caption)
     }
 
-    /// ● if any keeper changed since its export, ✓ if all are exported, else none.
-    private var exportState: ExportState? {
-        let states = keepers.compactMap(\.main?.state)
-        if states.contains(.changedSinceExport) { return .changedSinceExport }
-        return !states.isEmpty && states.allSatisfy { $0 == .exported } ? .exported : nil
-    }
-
     /// "DSCF3617 · 6:52 PM · 3 variants".
     private var caption: String {
-        let first = keepers.first
-        let variants = first?.variants.count ?? 0
-        return [first?.name, first?.date?.formatted(date: .omitted, time: .shortened),
+        let variants = keeper?.variants.count ?? 0
+        return [keeper?.name, keeper?.date?.formatted(date: .omitted, time: .shortened),
                 variants > 1 ? "\(variants) variants" : nil].compactMap { $0 }.joined(separator: " · ")
     }
 }
 
 // MARK: - Footer
 
+/// A job (`Activity`) in the footer, after a divider: progress, its line, what failed (the
+/// tooltip says which), and its buttons as links. It stays until closed.
+struct ActivityFooterItem: View {
+    let activity: Activity
+
+    var body: some View {
+        Divider().frame(height: 12)
+        HStack(spacing: 8) {
+            if activity.outcome == .running {
+                if let p = activity.progress {
+                    ProgressView(value: Double(p.done), total: Double(max(p.total, 1))).frame(width: 60)
+                } else {
+                    ProgressView().controlSize(.small)
+                }
+            }
+            Text(activity.title + (activity.detail.map { " · \($0)" } ?? "")).lineLimit(1)
+                .help(activity.hint ?? "")
+            if let summary = activity.failureSummary {
+                Text("· \(summary)").foregroundStyle(.orange).help(activity.failures.joined(separator: "\n"))
+            }
+            ForEach(Array(activity.actions.enumerated()), id: \.offset) { _, action in
+                Button(action.title, action: action.perform).buttonStyle(.link)
+            }
+        }
+    }
+}
+
 /// The store's state in one line, the export queue's progress, and the dots' legend.
 struct LibraryFooter: View {
     @ObservedObject var session: LibrarySession
     @ObservedObject var exports: MacExportQueue
+    let paste: PasteModel
     /// Keeps from culling on their way into the library.
     @ObservedObject var saves: KeepQueue
 
     var body: some View {
         HStack(spacing: 12) {
             Text(storeLine).lineLimit(1)
-            if let keeping = saves.progress {
-                Divider().frame(height: 12)
-                keepLine(keeping)
-            }
-            if let progress = exports.progress {
-                Divider().frame(height: 12)
-                ExportProgressLine(queue: exports, progress: progress)
-            }
+            if let keeping = saves.progress { ActivityFooterItem(activity: keeping.activity(saves)) }
+            if let progress = exports.progress { ExportFooterItem(queue: exports, progress: progress) }
+            PasteFooterItem(paste: paste)
             Spacer()
             Text("● changed since export   ✓ exported").foregroundStyle(.secondary)
         }
         .font(.callout)
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-    }
-
-    @ViewBuilder private func keepLine(_ p: KeepQueue.Progress) -> some View {
-        switch p.phase {
-        case .saving:
-            ProgressView(value: Double(p.done), total: Double(max(p.total, 1))).frame(width: 60)
-            Text("Keeping \(p.position) of \(p.total)")
-        case .done:
-            Text("Kept \(p.savedCount)")
-            Button("Close") { saves.dismiss() }.buttonStyle(.link)
-        case .partial, .stopped, .blocked:
-            Text("Kept \(p.savedCount) of \(p.total)")
-            if !p.failures.isEmpty {
-                Text("· \(p.failures.count) failed").foregroundStyle(.orange)
-                    .help(p.failures.map { "\($0.id): \($0.reason)" }.joined(separator: "\n"))
-                Button("Retry") { saves.retryFailed() }.buttonStyle(.link)
-            }
-            Button("Close") { saves.dismiss() }.buttonStyle(.link)
-        }
     }
 
     private var storeLine: String {
