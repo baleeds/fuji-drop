@@ -58,7 +58,7 @@ Measured Dec 13 (renders adjusted to the same tone, high-pass RMS of brightness)
     resampling removes them.
   - On an edit on LibRaw with no backing yet, Apple's noise reduction, sharpening and moiré
     reduction are turned off and this step stands in (`LibRawBacking.ownsDetail`).
-- **Sharpening map** (Mac): an eye beside RAW Sharpening shows mid grey plus 4 × what the
+- **Sharpening map** (Mac and phone): an eye beside RAW Sharpening shows mid grey plus 4 × what the
   sharpener adds. It still goes through the rest of the edit.
 - **Cache.** Backings are stored in Caches/LibRawBacking, named by file name and size, so a
   RAF purged and downloaded again finds its backing.
@@ -176,9 +176,11 @@ Not yet measured: an X-T4 backing on the phone.
   - Earlier, on DSCF2826 the owner set the Detail tool's Sharpening from 17 to 0 and kept RAW
     Sharpening at 85.
 
-### 3. Phone controls
+### 3. Phone controls: built (Dec 14)
 
-Radius, Threshold, Halo Suppression and the sharpening map, as on the Mac.
+Radius, Threshold, Halo Suppression and the sharpening map (an eye beside RAW Sharpening), as on
+the Mac, for an edit on LibRaw. The map is turned off when leaving Detail and before the edit's
+preview is made, on both devices, so it is never saved as the photo's preview.
 
 ### Later
 
