@@ -160,6 +160,89 @@ final class ZoomedRenderTests: XCTestCase {
         try check(stock, masks(map { x, _ in x > 20 }), "new masks")
         XCTAssertGreaterThan(zoomed.mapsMade, made, "new masks are made again")
     }
+
+    /// Widened after a render, the whole picture and its masks are held: a pan anywhere at the
+    /// same scale is finish-only, and matches the whole render.
+    func testWidenedPansDontDecodeOrMakeMasks() throws {
+        let source = try Self.fixture()
+        let masks = Self.masks(Self.map { x, _ in x > 34 })
+        var s = Self.maskedEdit
+        s.crop = .init(x: 0.05, y: 0.1, width: 0.9, height: 0.8)
+        let analysis = try EditAnalysis.analyze(source, settings: s)
+        let zoomed = ZoomedRender()
+        let region = CGRect(x: 0.35, y: 0.35, width: 0.3, height: 0.3)
+        _ = try zoomed.render(source, settings: s, scale: 1, region: region, analysis: analysis, masks: masks)
+        XCTAssertEqual(zoomed.decodes, 1)
+        let areaBytes = zoomed.heldBytes
+        try zoomed.widen(source, settings: s, scale: 1, analysis: analysis, masks: masks)
+        XCTAssertEqual(zoomed.decodes, 2, "the whole picture decoded once")
+        XCTAssertGreaterThan(zoomed.heldBytes, areaBytes)
+        let made = zoomed.mapsMade
+        try zoomed.widen(source, settings: s, scale: 1, analysis: analysis, masks: masks)
+        XCTAssertEqual(zoomed.decodes, 2, "already whole: nothing to do")
+
+        let whole = try EditRenderer.render(source, settings: s, analysis: analysis, masks: masks)
+        for corner in [CGRect(x: 0, y: 0, width: 0.3, height: 0.3), CGRect(x: 0.7, y: 0.7, width: 0.3, height: 0.3)] {
+            let part = try zoomed.render(source, settings: s, scale: 1, region: corner, analysis: analysis, masks: masks)
+            let a = Self.pixels(whole, part.rect), b = Self.pixels(part.image, part.rect)
+            let worst = zip(a, b).map { abs($0 - $1) }.max() ?? 1
+            XCTAssertLessThan(worst, 0.006, "\(corner): differs from the whole render by \(worst)")
+        }
+        XCTAssertEqual(zoomed.decodes, 2, "pans to the corners: no decode")
+        XCTAssertEqual(zoomed.mapsMade, made, "nor masks")
+
+        let small = ZoomedRender()
+        small.widenLimit = zoomed.heldBytes / 2
+        _ = try small.render(source, settings: s, scale: 1, region: region, analysis: analysis, masks: masks)
+        try small.widen(source, settings: s, scale: 1, analysis: analysis, masks: masks)
+        XCTAssertEqual(small.decodes, 1, "past its limit: not widened")
+
+        var other = s
+        other.exposure = 0.4
+        _ = try zoomed.render(source, settings: other, scale: 1, region: region, analysis: nil, masks: masks)
+        try zoomed.widen(source, settings: s, scale: 1, analysis: analysis, masks: masks)
+        XCTAssertEqual(zoomed.decodes, 3, "an edit since: the old settings aren't widened")
+    }
+
+    /// On a RAF on LibRaw, a RAW Sharpening change develops the held light again and keeps the
+    /// masks laid over it: no mask is made again, and the picture is as one with masks made
+    /// afresh. Needs a RAF (LIGHTSMITH_TEST_RAF, or LIGHTSMITH_SAMPLES=1).
+    func testRAWSharpeningKeepsTheMasks() throws {
+        guard let url = AutoReference.selectedRAFs.first(where: { $0.pathExtension.uppercased() == "RAF" })
+        else { throw XCTSkip("Set LIGHTSMITH_TEST_RAF.") }
+        if LibRawBacking.needsPreparing(url) { _ = try LibRawBacking.prepare(url) }
+        let source = try EditRenderer.Source(url: url)
+        guard LibRawBacking.uses(url) else { throw XCTSkip("Not on LibRaw.") }
+        let masks = try EditMasks.measure(source)
+        var s = EditSettings.unedited(source)
+        s[.subject].exposure = 0.3
+        s[.background].saturation = -0.3
+        XCTAssertTrue(s.needsMasks)
+        let region = CGRect(x: 0.4, y: 0.4, width: 0.15, height: 0.15)
+        let zoomed = ZoomedRender()
+        let before = try zoomed.render(source, settings: s, scale: 1, region: region, analysis: nil, masks: masks)
+        let made = zoomed.mapsMade, maps = zoomed.lastMaps
+        XCTAssertGreaterThan(made, 0)
+        var sharper = s
+        sharper.noise = (s.noise ?? source.tunedNoise).map { var n = $0; n.sharpness = n.sharpness > 0.5 ? 0.2 : 0.9; return n }
+        let kept = try zoomed.render(source, settings: sharper, scale: 1, region: region, analysis: nil, masks: masks)
+        XCTAssertEqual(zoomed.decodes, 1, "developed from the held light")
+        let sharpened = zip(Self.pixels(before.image, before.rect), Self.pixels(kept.image, before.rect)).map { abs($0 - $1) }.max() ?? 0
+        XCTAssertGreaterThan(sharpened, 0.02, "RAW Sharpening changed the picture")
+        XCTAssertEqual(zoomed.mapsMade, made, "the masks kept")
+        XCTAssertTrue(zoomed.lastMaps === maps)
+        let fresh = try ZoomedRender().render(source, settings: sharper, scale: 1, region: region, analysis: nil, masks: masks)
+        let a = Self.pixels(kept.image, kept.rect), b = Self.pixels(fresh.image, kept.rect)
+        let diffs = zip(a, b).map { abs($0 - $1) }.sorted()
+        let p999 = diffs[diffs.count * 999 / 1000]
+        XCTAssertLessThan(p999, 1.0 / 255, "the kept masks differ from fresh ones only at a few edge pixels: 99.9th percentile \(p999)")
+
+        var smoother = sharper
+        smoother.noise?.luminance += 0.3
+        _ = try zoomed.render(source, settings: smoother, scale: 1, region: region, analysis: nil, masks: masks)
+        XCTAssertEqual(zoomed.decodes, 1, "developed from the held light")
+        XCTAssertFalse(zoomed.lastMaps === maps, "noise reduction changed: the masks made again")
+    }
 }
 
 final class InteractiveRenderTests: XCTestCase {

@@ -52,6 +52,16 @@ extension EditRenderer.Source {
     public func scale(forLongEdge pixels: Double) -> Double {
         pixels / max(size.width, size.height)
     }
+
+    /// A preview's long edge while zoomed in: just over the size where a decode gets our noise
+    /// reduction and RAW Sharpening (`LibRawBacking.fullDetailScale`), in steps of 256 px, so
+    /// what shows enlarged until the sharp area comes looks like it, only softer. Never under
+    /// `EditAnalysis.decodeLongEdge` or over full size.
+    public var zoomedPreviewLongEdge: Double {
+        let full = Double(max(size.width, size.height))
+        let edge = ((full * LibRawBacking.fullDetailScale + 1) / 256).rounded(.up) * 256
+        return min(max(edge, EditAnalysis.decodeLongEdge), full)
+    }
 }
 
 extension EditRenderer {

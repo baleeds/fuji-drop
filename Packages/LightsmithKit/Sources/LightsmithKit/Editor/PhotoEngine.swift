@@ -109,6 +109,30 @@ public final class PhotoEngine: @unchecked Sendable {
         public let vectorTrace: CGImage?
         public let waveformTrace: CGImage?
         public let histogram: Scopes.Histogram?
+        /// Holds the whole frame at this render's zoom, after it's shown (`Widening`).
+        public let widening: Widening
+    }
+
+    /// After a zoomed render is shown: holds the whole frame for the zoomed area
+    /// (`ZoomedRender.widen`), so pans at that zoom are finish-only; about 0.4 GB for a 16 MP
+    /// frame at full size (the Mac's; the iPhone holds the area). Made by `renderDetail` with its
+    /// own settings and scale, so it can't be asked for another; the caller picks when and where
+    /// it runs.
+    public struct Widening: @unchecked Sendable {
+        fileprivate weak var engine: PhotoEngine?
+        fileprivate let settings: EditSettings, scale: Double, analysis: EditAnalysis?, masks: EditMasks?
+
+        /// Blocking, on the queue `renderDetail` runs on: about 350 ms on a Mac at full size.
+        /// Nothing if a newer render is wanted (`isCurrent`), the engine is gone, or the edit
+        /// changed since.
+        public func run(isCurrent: () -> Bool) {
+            guard let engine else { return }
+            engine.detailLock.lock()
+            defer { engine.detailLock.unlock() }
+            guard isCurrent() else { return }
+            try? engine.zoomed.widen(engine.source, settings: settings, scale: scale, analysis: analysis, masks: masks)
+            engine.updateDetailBytes()
+        }
     }
 
     public static let wholePicture = CGRect(x: 0, y: 0, width: 1, height: 1)
@@ -386,7 +410,8 @@ public final class PhotoEngine: @unchecked Sendable {
                 }
             }
             return DetailResult(image: cg, rect: rect, vectorTrace: measured?.vectorImage(),
-                                waveformTrace: measured?.waveformImage(), histogram: measured?.histogram)
+                                waveformTrace: measured?.waveformImage(), histogram: measured?.histogram,
+                                widening: Widening(engine: self, settings: s, scale: scale, analysis: analysis, masks: masks))
         }
     }
 

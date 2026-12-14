@@ -105,10 +105,11 @@ public final class ZoomedRender: @unchecked Sendable {
             return hit
         }
         let developing = LibRawBacking.uses(source.url)
-        var light = developing ? held.first(where: { h in
+        let lightFrom = !developing ? nil : held.first(where: { h in
             h.light != nil && h.scale == scale && EditRenderer.sameLight(h.settings, s, source: source)
                 && h.rect.contains(Self.needed(region, settings: s, extent: h.extent))
-        }).map { ($0.extent, $0.rect, $0.light!) } : nil
+        })
+        var light = lightFrom.map { ($0.extent, $0.rect, $0.light!) }
         let made: (extent: CGRect, rect: CGRect, image: CIImage)
         if let (extent, rect, kept) = light {
             made = (extent, rect, try Self.inMemory(Self.developed(kept, source: source, settings: s), rect: rect, extent: extent, source: source))
@@ -149,12 +150,50 @@ public final class ZoomedRender: @unchecked Sendable {
             guard let found else { throw EditRenderer.RenderError.cannotDecode(source.url.lastPathComponent) }
             made = found
         }
+        // Developed again from the held light with only RAW Sharpening or Exposure changed: its
+        // masks are kept (~100 ms on a Mac's full-size area). They follow the guide, which
+        // sharpening moves by a pixel at most (the same pixels on DSCF1013); noise reduction
+        // smooths it, so a change to that makes them again.
+        let maps = lightFrom.flatMap {
+            $0.placed == placed && Self.sameSmoothing($0.settings, s, source: source) ? $0.maps : nil
+        } ?? HeldMaps(rect: made.rect)
         let new = Held(settings: s, scale: scale, extent: made.extent, rect: made.rect, image: made.image, placed: placed,
-                       maps: HeldMaps(rect: made.rect), light: light?.2)
+                       maps: maps, light: light?.2)
         guard holding else { return new }
         // Replaces the same decode of another area (panned away from), else the least used.
         held = [new] + held.filter { !($0.scale == scale && $0.settings.sameDecode(as: s)) }.prefix(max(capacity, 1) - 1)
         return new
+    }
+
+    /// The most `widen` may hold: 1 GB (a 16 MP frame at full size takes about 0.4 GB; a 40 MP
+    /// one, about 1 GB, doesn't widen).
+    var widenLimit = 1 << 30
+
+    /// The decode last used, for `s` at `scale`, widened to the whole finished picture (the
+    /// crop's part of the frame) with its masks, so the next pans are finish-only. Nothing if it
+    /// already covers that, isn't `s`'s (an edit since), or would hold more than `widenLimit`. Run after a render is shown: it reads
+    /// the file again (a render decodes only its area, so the first zoom isn't slower).
+    func widen(_ source: EditRenderer.Source, settings s: EditSettings, scale: Double,
+               analysis: EditAnalysis?, masks: EditMasks?) throws {
+        let whole = PhotoEngine.wholePicture
+        guard let first = held.first, first.scale == scale, first.settings.sameDecode(as: s), first.placed == s.placedPatches
+        else { return }
+        let target = Self.needed(whole, settings: s, extent: first.extent)
+        guard !first.rect.contains(target) else { return }
+        // Not past `widenLimit`: the decode and its light (16 bytes a pixel on LibRaw), and the
+        // masks as many bytes a pixel as over the area.
+        let pixels = Double(target.width * target.height), areaPixels = Double(max(first.rect.width * first.rect.height, 1))
+        guard pixels * 16 + Double(first.maps.bytes) * pixels / areaPixels <= Double(widenLimit) else { return }
+        // Building the finish makes every map it holds (`HeldMaps.map` draws as it's asked), so
+        // nothing needs drawing; the new decode replaces the area's (`decode`).
+        _ = try render(source, settings: s, scale: scale, region: whole, analysis: analysis, masks: masks)
+    }
+
+    /// Whether `a` and `b` develop with the same noise reduction (luminance and colour), whatever
+    /// their RAW Sharpening.
+    private static func sameSmoothing(_ a: EditSettings, _ b: EditSettings, source: EditRenderer.Source) -> Bool {
+        let x = a.noise ?? source.tunedNoise, y = b.noise ?? source.tunedNoise
+        return x?.luminance == y?.luminance && x?.color == y?.color
     }
 
     /// `light` developed (`EditRenderer.developed`), with the edit's removals put in.
@@ -163,7 +202,7 @@ public final class ZoomedRender: @unchecked Sendable {
     }
 
     /// `image`'s `rect` rendered into memory, placed in `extent` (`placed`).
-    private static func inMemory(_ image: CIImage, rect: CGRect, extent: CGRect, source: EditRenderer.Source) throws -> CIImage {
+    static func inMemory(_ image: CIImage, rect: CGRect, extent: CGRect, source: EditRenderer.Source) throws -> CIImage {
         guard let cg = EditRenderer.context.createCGImage(image, from: rect, format: .RGBAh, colorSpace: EditRenderer.linearSRGB)
         else { throw EditRenderer.RenderError.cannotDecode(source.url.lastPathComponent) }
         return placed(cg, rect: rect, extent: extent)
@@ -205,13 +244,20 @@ public final class ZoomedRender: @unchecked Sendable {
         return drawn ? px : nil
     }
 
-    /// Bytes the held decodes and their masks take.
+    /// Bytes the held decodes, their light and their masks take (a light or masks shared by
+    /// two decodes, developed from one light, counted once).
     var heldBytes: Int {
-        held.reduce(0) { $0 + Int($1.rect.width) * Int($1.rect.height) * ($1.light == nil ? 8 : 16) + $1.maps.bytes }
-            + (plain.map { Int($0.rect.width) * Int($0.rect.height) * 8 } ?? 0)
+        var seen = Set<ObjectIdentifier>()
+        return held.reduce(0) { total, h in
+            let pixels = Int(h.rect.width) * Int(h.rect.height)
+            let light = h.light.map { seen.insert(ObjectIdentifier($0.image)).inserted ? 8 * pixels : 0 } ?? 0
+            return total + 8 * pixels + light + (seen.insert(ObjectIdentifier(h.maps)).inserted ? h.maps.bytes : 0)
+        } + (plain.map { Int($0.rect.width) * Int($0.rect.height) * 8 } ?? 0)
     }
     /// Masks made over the decode last used (tests).
     var mapsMade: Int { held.first?.maps.made ?? 0 }
+    /// The masks over the decode last used (tests: whether two decodes share them).
+    var lastMaps: AnyObject? { held.first?.maps }
 
     /// Lets go of the held decodes and their masks.
     func release() {

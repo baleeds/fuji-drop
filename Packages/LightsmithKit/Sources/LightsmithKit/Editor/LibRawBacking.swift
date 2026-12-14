@@ -289,6 +289,9 @@ public enum LibRawBacking {
     /// and the median in 2, are skipped.
     /// `gain` (stops) is exposure still to come after this step: the picture is brightened by it
     /// first (and back after), so the strengths match what the photo will look like.
+    /// Decodes over this scale (of full size) get steps 1 and 3 of `detail`.
+    static let fullDetailScale = 0.5
+
     static func detail(_ image: CIImage, noise: EditSettings.Noise?, scale: Double, gain: Double = 0) -> CIImage {
         guard let noise else { return image }
         let e = image.extent
@@ -297,7 +300,7 @@ public enum LibRawBacking {
             stops == 0 ? i : i.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: stops])
         }
         var enc = expose(image, gain).applyingFilter("CILinearToSRGBToneCurve")
-        let full = scale > 0.5
+        let full = scale > fullDetailScale
         if noise.luminance > 0.001, full {
             let radius = max(1, (2 * scale).rounded())
             // CIBoxBlur's "radius" is a box about that wide (1, 2: none; 3: 3×3; 5: 5×5; 10: 9×9).

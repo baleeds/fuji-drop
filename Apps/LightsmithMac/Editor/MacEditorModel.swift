@@ -436,7 +436,7 @@ final class MacEditorModel: ObservableObject {
                 let raw = try await session.originalFile(for: key, holding: true, progress: downloading)
                 guard generation == self.generation else { return }
                 downloadProgress = nil
-                let engines = self.engines, edge = previewLongEdge
+                let engines = self.engines, edge = fittedLongEdge
                 let opened = try await Background.editorRAW { () -> Result<(PhotoEngine, EditSettings, [String]), Error> in
                     Result {
                         _ = StockLibrary.all
@@ -1770,14 +1770,15 @@ final class MacEditorModel: ObservableObject {
 
     func setVisibleRect(_ rect: CGRect) {
         guard rect != visible else { return }
-        let measured = scopeTarget
+        let measured = scopeTarget, edge = previewLongEdge
         visible = rect
         // Panning or zooming: the sharp area was made for the view that was, and its edges show
         // against the softer preview as the view moves. A new one comes when the view settles.
         dropDetail()
         dropBeforeDetail()
         // The picture is the same: rendered again only if the scopes measure the view.
-        if scopeTarget != measured { requestRender() }
+        // Or zoomed in or out past where the preview's size changes (`previewLongEdge`).
+        if scopeTarget != measured || previewLongEdge != edge { requestRender() }
         scheduleDetail()
     }
 
@@ -1789,9 +1790,17 @@ final class MacEditorModel: ObservableObject {
         picture.clearDetail()
     }
 
-    /// The preview decode's long edge: the photo's long side as it fits the view, in steps of
-    /// 256 px so resizing the window doesn't decode again at every step.
+    /// The preview decode's long edge for the picture shown: `fittedLongEdge`, and zoomed in,
+    /// over half size whatever the window (`Source.zoomedPreviewLongEdge`).
     private var previewLongEdge: Double {
+        let zoomed = isZoomedIn ? source?.zoomedPreviewLongEdge ?? 0 : 0
+        return min(max(fittedLongEdge, zoomed), source.map { Double(max($0.size.width, $0.size.height)) } ?? 8000)
+    }
+
+    /// The preview decode's long edge as the photo fits the view, in steps of 256 px so resizing
+    /// the window doesn't decode again at every step: what photos opening or loaded ahead decode
+    /// at (zoom is the open photo's).
+    private var fittedLongEdge: Double {
         var pictureSize = source.map { settings.orientedSize($0.size) } ?? CGSize(width: 3, height: 2)
         if pictureSize.width <= 0 || pictureSize.height <= 0 { pictureSize = CGSize(width: 3, height: 2) }
         let k = min(viewPixels.width / pictureSize.width, viewPixels.height / pictureSize.height)
@@ -1920,6 +1929,11 @@ final class MacEditorModel: ObservableObject {
             }
             guard !Task.isCancelled, generation == latest.get(), self.engine === engine, let rendered else { return }
             self.picture.detail = (rendered.image, rendered.rect)
+            // Then the whole frame held at this zoom, so pans after are finish-only; skipped if a
+            // newer render is already wanted. Its own task, so this one (and `detailPending`)
+            // ends with the area shown.
+            let widening = rendered.widening
+            Task { await Background.editorRAW { widening.run(isCurrent: { latest.get() == generation }) } }
             // Scopes from the full-resolution pixels while the view and area stay put; none if
             // the area isn't within the zoomed view (the preview's measure stands).
             if region == self.visible, scopeRegion == self.scopeRegion, zoom == self.scopeZoom, scopes,
@@ -2105,7 +2119,7 @@ final class MacEditorModel: ObservableObject {
         guard let photo, preloadedFor != photo, let library = session.library else { return }
         preloadedFor = photo
         preloading?.cancel()
-        let keys = neighbours(), engines = self.engines, edge = previewLongEdge, session = self.session
+        let keys = neighbours(), engines = self.engines, edge = fittedLongEdge, session = self.session
         preloading = Task {
             let downloads = keys.map { key in
                 Task { () -> (String, Variant, URL)? in
