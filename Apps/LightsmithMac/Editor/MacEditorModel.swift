@@ -275,7 +275,7 @@ final class MacEditorModel: ObservableObject {
     private func prepareBacking(_ raw: URL) {
         guard LibRawBacking.needsPreparing(raw), !backingsPreparing.contains(raw) else { return }
         backingsPreparing.insert(raw)
-        say("Decoding with LibRaw…")
+        say("Reading RAW…")
         let shown = shownRAW
         Task {
             // One at a time with the library's other full-size RAW decodes (hundreds of MB each).
@@ -292,7 +292,7 @@ final class MacEditorModel: ObservableObject {
             case .failure where LibRawBacking.cannotBack(raw):
                 if source?.url == raw { replaceEngine(raw) }
             case .failure(let error):
-                say("LibRaw couldn't decode this photo: \(error.localizedDescription)", error: true)
+                say("Couldn't read this RAW in full detail: \(error.localizedDescription)", error: true)
             }
         }
     }

@@ -63,7 +63,7 @@ struct EditorView: View {
                     .padding(.horizontal, 40)
                     .frame(maxWidth: .infinity, maxHeight: .infinity).tint(.white)
             } else {
-                ProgressView(model.makingBacking ? "Decoding with LibRaw…" : "Opening RAW…")
+                ProgressView(model.makingBacking ? "Reading RAW…" : "Opening RAW…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity).tint(.white)
             }
         case .failed(let reason):
