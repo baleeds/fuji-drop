@@ -158,10 +158,22 @@ Not yet measured: an X-T4 backing on the phone.
   gone; the old phone switch's stored value is ignored.
 - Edits only name a decoder when it's Apple, saved as version 27 so older apps leave them
   alone. Older apps render every RAF edit on Apple, as before.
-- **Still to do:** the per-ISO starting values (`NoiseTuning`) were tuned for Apple's noise
-  reduction, so they need tuning again for ours. Existing edits' noise values, set on Apple's,
-  now drive ours too.
-  - On DSCF2826 the owner set the Detail tool's Sharpening from 17 to 0 and kept RAW
+- **Per-ISO starting values (`NoiseTuning.xT1`), picked by the owner on Dec 14** from the
+  noise sheet (`NoiseSheetTests`, `build/noise-sheets/index.html`): one X-T1 frame per ISO at
+  the owner's edit, 100 % patches (flat mid-tone, flat shadow, busiest), each control swept.
+  Noise Reduction / Color Noise / RAW Sharpening:
+
+  | ISO | 200 | 400 | 800 | 1600 | 3200 | 6400 |
+  |---|---|---|---|---|---|---|
+  | Picked | 15 / 50 / 50 | 15 / 50 / 50 | 30 / 50 / 50 | 45 / 75 / 50 | 60 / 75 / 50 | 75 / 85 / 50 (no sample: the trend carried on) |
+  | Before (for Apple's) | 0 / 50 / 90 | 0 / 50 / 90 | 15 / 60 / 85 | 30 / 70 / 75 | 45 / 80 / 65 | 60 / 90 / 55 |
+
+  - The sheet's first tile, Apple's decode at the old values, showed Apple's smearing at 2×:
+    on DSCF2826 the muzzle's white fur is flat patches where LibRaw keeps strands and
+    whiskers. The owner: "These crops show how severe the rendering was".
+  - New edits start from these; saved edits keep their own values. A photo switched to Apple
+    starts from the same values on Apple's controls.
+  - Earlier, on DSCF2826 the owner set the Detail tool's Sharpening from 17 to 0 and kept RAW
     Sharpening at 85.
 
 ### 3. Phone controls
