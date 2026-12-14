@@ -252,10 +252,14 @@ final class LibRawBackingDetailProbeTests: XCTestCase {
         add("f-radius1.5") { $0.radius = 1.5 }
         add("g-threshold6") { $0.threshold = 6 }
         add("h-halo100") { $0.halo = 1 }
+        add("i-map") { _ in }
+        add("j-map-threshold6") { $0.threshold = 6 }
         let ctx = EditRenderer.context
         let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
         for (name, n) in variants {
             s.noise = n
+            LibRawBacking.showsSharpening = name.contains("map")
+            defer { LibRawBacking.showsSharpening = false }
             let t = Date()
             let image = try EditRenderer.decodeLinear(source, settings: s, scale: 1)
             _ = ctx.createCGImage(image, from: image.extent, format: .RGBA8, colorSpace: srgb)

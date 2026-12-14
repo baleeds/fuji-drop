@@ -173,7 +173,7 @@ final class MacEditorModel: ObservableObject {
             if tool == .masks { findMasks() }
             if tool == .stock { scheduleThumbnails() }
             if tool != .masks { selectionOpen = false; showMask = false }
-            if tool != .detail { showBlurMap = false }
+            if tool != .detail { showBlurMap = false; showSharpening = false }
             if tool != .color { pickingNeutral = false }
             if tool == .remove { beginRemoving() } else { endRemoving() }
             pickedChanged()
@@ -237,6 +237,16 @@ final class MacEditorModel: ObservableObject {
         }
     }
     private var backingsPreparing: Set<URL> = []
+    /// SPIKE: the picture as what the capture sharpener adds (`LibRawBacking.showsSharpening`),
+    /// the eye beside RAW Sharpening. Off when leaving Detail.
+    @Published var showSharpening = false {
+        didSet {
+            guard showSharpening != oldValue else { return }
+            LibRawBacking.showsSharpening = showSharpening
+            engine?.releaseMemory()
+            pictureChanged()
+        }
+    }
 
     /// Opens the current photo again (a new engine, so a new decode), on whichever decoder the
     /// switch and the cache give it now; prepares its LibRaw DNG first if it needs one.
@@ -524,6 +534,7 @@ final class MacEditorModel: ObservableObject {
     /// preview, and the store gets both with one flush. The Library's other previews wait for
     /// it (`LibrarySession.storingPreview`).
     func leave() {
+        showSharpening = false
         guard let photo, phase == .ready else { return }
         saveHistory()
         autosaveTask?.cancel()

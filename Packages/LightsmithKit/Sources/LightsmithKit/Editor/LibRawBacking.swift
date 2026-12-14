@@ -232,6 +232,26 @@ public enum LibRawBacking {
         }
         """)!
 
+    /// What the capture sharpener adds, as a picture: mid grey where it adds nothing, lighter
+    /// or darker by 4 × what it adds to brightness (encoded).
+    private static let sharpeningMap = CIColorKernel(source: """
+        kernel vec4 capSharpenMap(__sample image, __sample blurred, __sample low, __sample high,
+                                  float amount, float threshold, float halo) {
+          vec3 w = vec3(0.2126, 0.7152, 0.0722);
+          float l = dot(image.rgb, w);
+          float d = l - dot(blurred.rgb, w);
+          float k = threshold > 0.0 ? smoothstep(0.5 * threshold, 1.5 * threshold, abs(d)) : 1.0;
+          float s = l + amount * k * d;
+          s = mix(s, clamp(s, low.r, high.r), halo);
+          float g = clamp(0.5 + 4.0 * (s - l), 0.0, 1.0);
+          return vec4(g, g, g, image.a);
+        }
+        """)!
+
+    /// SPIKE: `detail` returns `sharpeningMap` in place of the picture (the Mac's eye beside
+    /// RAW Sharpening).
+    nonisolated(unsafe) public static var showsSharpening = false
+
     /// Our noise reduction and sharpening on a backed decode at `scale` (of full size), driven by
     /// the edit's `noise` (each 0…1, Core Image's scale), on the sRGB-encoded picture:
     /// 1. **Noise Reduction**: the guided filter on brightness, 2 px at full size, smoothing
@@ -277,7 +297,7 @@ public enum LibRawBacking {
             if radius > 0.3 { colour = colour.applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: radius]) }
             enc = lumaKeep.apply(extent: e, arguments: [enc, colour.cropped(to: e)]) ?? enc
         }
-        if noise.sharpness > 0.001, full {
+        if noise.sharpness > 0.001, full || showsSharpening {
             let blurred = enc.clampedToExtent()
                 .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: max(0.3, noise.radius * scale)]).cropped(to: e)
             let gray = enc.applyingFilter("CIColorMatrix", parameters: [
@@ -286,8 +306,14 @@ public enum LibRawBacking {
                 "inputBVector": CIVector(x: 0.2126, y: 0.7152, z: 0.0722, w: 0)]).clampedToExtent()
             let low = gray.applyingFilter("CIMorphologyMinimum", parameters: [kCIInputRadiusKey: 1]).cropped(to: e)
             let high = gray.applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: 1]).cropped(to: e)
-            enc = captureSharpen.apply(extent: e, arguments: [enc, blurred, low, high, 1.6 * noise.sharpness,
-                                                             noise.threshold / 255, noise.halo]) ?? enc
+            let args: [Any] = [enc, blurred, low, high, 1.6 * noise.sharpness, noise.threshold / 255, noise.halo]
+            if showsSharpening, let map = sharpeningMap.apply(extent: e, arguments: args) {
+                return expose(map.applyingFilter("CISRGBToneCurveToLinear"), -gain).cropped(to: e)
+            }
+            enc = captureSharpen.apply(extent: e, arguments: args) ?? enc
+        } else if showsSharpening {
+            let grey = CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5)).cropped(to: e)
+            return expose(grey.applyingFilter("CISRGBToneCurveToLinear"), -gain)
         }
         return expose(enc.applyingFilter("CISRGBToneCurveToLinear"), -gain).cropped(to: e)
     }

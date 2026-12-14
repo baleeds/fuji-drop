@@ -683,13 +683,23 @@ private struct DetailControls: View {
         if let tuned = model.source?.tunedNoise {
             slider("Noise Reduction", \.luminance, tuned)
             slider("Color Noise", \.color, tuned)
-            slider("RAW Sharpening", \.sharpness, tuned)
             // SPIKE: with a LibRaw backing, RAW Sharpening is our capture sharpener, with
-            // Capture One's other three controls.
+            // Capture One's other three controls and an eye showing what it adds.
             if model.libRawBacking, let url = model.source?.url, LibRawBacking.canBack(url) {
+                HStack(spacing: 6) {
+                    slider("RAW Sharpening", \.sharpness, tuned)
+                    Button { model.showSharpening.toggle() } label: {
+                        Image(systemName: model.showSharpening ? "eye.fill" : "eye")
+                            .foregroundStyle(model.showSharpening ? Color.accentColor : .secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .help(model.showSharpening ? "Show the photo" : "Show what RAW Sharpening adds: grey where nothing, lighter and darker where it sharpens (best at 100 %)")
+                }
                 slider("Radius", \.radius, tuned, range: 0.3...2, format: "%.1f px")
                 slider("Threshold", \.threshold, tuned, range: 0...10, format: "%.1f")
                 slider("Halo Suppression", \.halo, tuned)
+            } else {
+                slider("RAW Sharpening", \.sharpness, tuned)
             }
             Note("Starts tuned for \(model.source?.iso.map { "ISO \(Int($0))" } ?? "this ISO"). Texture and Sharpening hold back on noisy frames. Click the photo to judge at 100 %.")
         } else {

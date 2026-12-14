@@ -224,7 +224,7 @@ extension EditRenderer {
         guard var image = f.outputImage else { throw RenderError.cannotDecode(source.url.lastPathComponent) }
         // SPIKE: a LibRaw-backed RAF gets our noise reduction and sharpening (`LibRawBacking`).
         if LibRawBacking.backing(for: source.url) != nil {
-            image = LibRawBacking.detail(image, noise: settings.noise, scale: Double(f.scaleFactor), gain: gain)
+            image = LibRawBacking.detail(image, noise: settings.noise ?? source.tunedNoise, scale: Double(f.scaleFactor), gain: gain)
         }
         guard gain > 0 else { return image }
         return image.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: gain])
