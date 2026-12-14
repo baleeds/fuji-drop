@@ -1,9 +1,10 @@
-"""Draws the app icon (a sun rising behind three ridges, blue, green and red, each outlined like a
-histogram channel) as SVG: the night artwork, which iOS shows in both light and dark mode and the Mac
+"""Draws the app icon (three ridges, blue, green and red, each outlined like a histogram channel, seen
+through a hexagon like an aperture) as SVG: the night artwork, which iOS shows in both light and dark mode and the Mac
 uses too, the tinted appearance, and the artwork in a rounded tile ("mark") the connect screen shows. Render with render.sh.
 
 The ridges are smooth curves through a handful of points (Catmull-Rom, written out as cubic Beziers),
 so the SVG stays small and opens cleanly in a vector editor."""
+import math
 import sys
 
 # Geometry, shared by every appearance. Ridges run past both edges; points are (x, y) in a 1024 square.
@@ -13,20 +14,25 @@ GREEN = [(-20, 676), (90, 662), (200, 610), (300, 640), (420, 700), (520, 742), 
          (820, 728), (920, 698), (1044, 676)]
 RED = [(-20, 952), (100, 918), (200, 898), (300, 920), (420, 916), (540, 890), (640, 836), (740, 786),
        (850, 826), (950, 868), (1044, 872)]
-SUN = (477, 470, 240)  # centre x, centre y, radius: left of centre, behind the blue summit
 STROKE = 14
+# The frame: a hexagon, point up, centred. The ridges are scaled into it (taller than wide, so they read
+# at small sizes) with the blue summit a quarter of the way down; they and their bands are clipped to it.
+FRAME_R = 370
+FRAME = [(512 + FRAME_R * math.cos(math.radians(-90 + 60 * i)), 512 + FRAME_R * math.sin(math.radians(-90 + 60 * i)))
+         for i in range(6)]
+FRAME_STROKE = 16
 
 # Colours: night for the icon in light and dark mode, greys on black for tinted (iOS tints by luminance).
 PALETTES = {
     "night": dict(
         sky='<radialGradient id="sky" cx=".48" cy=".28" r=".75"><stop offset="0" stop-color="#2E2F47"/>'
             '<stop offset=".6" stop-color="#1B2040"/><stop offset="1" stop-color="#11142A"/></radialGradient>',
-        sun=("#FFE3A1", "#F0A043", "#FFA500"),
+        inside=("#34365A", "#1E2244"), frame="#FFA500",
         blue=("#24267F", "#2E6BFF"), green=("#10666D", "#3ED682"), red=("#8F4D69", "#4A2840", "#FF4A6A")),
     "tinted": dict(
         sky='<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000"/>'
             '<stop offset="1" stop-color="#000"/></linearGradient>',
-        sun=("#E6E6E6", "#B4B4B4", "#FFFFFF"),
+        inside=("#1A1A1A", "#0C0C0C"), frame="#FFFFFF",
         blue=("#3C3C3C", "#A8A8A8"), green=("#2C2C2C", "#949494"), red=("#222222", "#141414", "#808080")),
 }
 
@@ -45,27 +51,35 @@ def smooth(pts):
 
 def artwork(mode):
     c = PALETTES[mode]
-    x, y, r = SUN
+    xs, ys = [p[0] for p in FRAME], [p[1] for p in FRAME]
+    x0, y0, w, h = min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)
+    sx = w / 1000
+    sy = sx * 1.2
+    tx, ty = x0 - 10 * sx, y0 + 0.25 * h - 458 * sy  # 458: the blue summit
+    stroke = STROKE * 0.8 / sx  # in the ridges' own units, so it stays a line at icon scale
+    frame = "M" + " L".join(f"{x:.1f} {y:.1f}" for x, y in FRAME) + " Z"
 
-    def band(pts, fill):
-        return f'<path d="{smooth(pts)} L1044 1044 L-20 1044 Z" fill="{fill}"/>'
+    def band(pts, fill):  # closed far below the frame, which clips it
+        return f'<path d="{smooth(pts)} L1044 2400 L-20 2400 Z" fill="{fill}"/>'
 
     def line(pts, colour):
-        return (f'<path d="{smooth(pts)}" fill="none" stroke="{colour}" stroke-width="{STROKE}" '
+        return (f'<path d="{smooth(pts)}" fill="none" stroke="{colour}" stroke-width="{stroke:.1f}" '
                 f'stroke-linecap="round" stroke-linejoin="round"/>')
 
     defs = (c["sky"] +
-            f'<radialGradient id="sun" cx=".42" cy=".35" r=".75"><stop offset="0" stop-color="{c["sun"][0]}"/>'
-            f'<stop offset="1" stop-color="{c["sun"][1]}"/></radialGradient>'
-            # The nearest ridge darkens toward the bottom edge, so the eye goes up to the sun.
-            f'<linearGradient id="near" x1="0" y1="780" x2="0" y2="1024" gradientUnits="userSpaceOnUse">'
-            f'<stop offset="0" stop-color="{c["red"][0]}"/><stop offset="1" stop-color="{c["red"][1]}"/></linearGradient>')
+            f'<radialGradient id="inside" cx=".5" cy=".3" r=".8"><stop offset="0" stop-color="{c["inside"][0]}"/>'
+            f'<stop offset="1" stop-color="{c["inside"][1]}"/></radialGradient>'
+            # The nearest ridge darkens toward the bottom, so the eye goes up.
+            f'<linearGradient id="near" x1="0" y1="780" x2="0" y2="1044" gradientUnits="userSpaceOnUse">'
+            f'<stop offset="0" stop-color="{c["red"][0]}"/><stop offset="1" stop-color="{c["red"][1]}"/></linearGradient>'
+            f'<clipPath id="frame"><path d="{frame}"/></clipPath>')
+    ridges = (band(BLUE, c["blue"][0]) + line(BLUE, c["blue"][1])
+              + band(GREEN, c["green"][0]) + line(GREEN, c["green"][1])
+              + band(RED, "url(#near)") + line(RED, c["red"][2]))
     body = (f'<rect width="1024" height="1024" fill="url(#sky)"/>'
-            f'<circle cx="{x}" cy="{y}" r="{r}" fill="url(#sun)"/>'
-            f'<circle cx="{x}" cy="{y}" r="{r}" fill="none" stroke="{c["sun"][2]}" stroke-width="{STROKE}"/>'
-            + band(BLUE, c["blue"][0]) + line(BLUE, c["blue"][1])
-            + band(GREEN, c["green"][0]) + line(GREEN, c["green"][1])
-            + band(RED, "url(#near)") + line(RED, c["red"][2]))
+            f'<g clip-path="url(#frame)"><rect width="1024" height="1024" fill="url(#inside)"/>'
+            f'<g transform="translate({tx:.1f} {ty:.1f}) scale({sx:.4f} {sy:.4f})">{ridges}</g></g>'
+            f'<path d="{frame}" fill="none" stroke="{c["frame"]}" stroke-width="{FRAME_STROKE}" stroke-linejoin="round"/>')
     return defs, body
 
 
