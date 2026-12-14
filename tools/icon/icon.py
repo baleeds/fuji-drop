@@ -17,10 +17,12 @@ RED = [(-20, 952), (100, 918), (200, 898), (300, 920), (420, 916), (540, 890), (
 STROKE = 14
 # The frame: a hexagon, point up, centred. The ridges are scaled into it (taller than wide, so they read
 # at small sizes) with the blue summit a quarter of the way down; they and their bands are clipped to it.
-FRAME_R = 370
+FRAME_R = 430
 FRAME = [(512 + FRAME_R * math.cos(math.radians(-90 + 60 * i)), 512 + FRAME_R * math.sin(math.radians(-90 + 60 * i)))
          for i in range(6)]
-FRAME_STROKE = 16
+FRAME_STROKE = 24
+# Each corner is rounded off along a fifth of each side it joins.
+FRAME_ROUND = 0.2
 
 # Colours: night for the icon in light and dark mode, greys on black for tinted (iOS tints by luminance).
 PALETTES = {
@@ -49,6 +51,22 @@ def smooth(pts):
     return d
 
 
+def rounded(pts, share):
+    """A closed polygon (clockwise on screen) with each corner replaced by an arc that meets the sides a
+    share of their length from the corner."""
+    n, d = len(pts), ""
+    for i, (x, y) in enumerate(pts):
+        (px, py), (nx, ny) = pts[i - 1], pts[(i + 1) % n]
+        side = math.hypot(nx - x, ny - y)
+        t = share * side
+        a = (x + (px - x) / math.hypot(px - x, py - y) * t, y + (py - y) / math.hypot(px - x, py - y) * t)
+        b = (x + (nx - x) / side * t, y + (ny - y) / side * t)
+        turn = math.pi - math.acos(((px - x) * (nx - x) + (py - y) * (ny - y)) / (math.hypot(px - x, py - y) * side))
+        r = t / math.tan(turn / 2)
+        d += f"{'M' if i == 0 else 'L'}{a[0]:.1f} {a[1]:.1f} A{r:.1f} {r:.1f} 0 0 1 {b[0]:.1f} {b[1]:.1f} "
+    return d + "Z"
+
+
 def artwork(mode):
     c = PALETTES[mode]
     xs, ys = [p[0] for p in FRAME], [p[1] for p in FRAME]
@@ -56,8 +74,8 @@ def artwork(mode):
     sx = w / 1000
     sy = sx * 1.2
     tx, ty = x0 - 10 * sx, y0 + 0.25 * h - 458 * sy  # 458: the blue summit
-    stroke = STROKE * 0.8 / sx  # in the ridges' own units, so it stays a line at icon scale
-    frame = "M" + " L".join(f"{x:.1f} {y:.1f}" for x, y in FRAME) + " Z"
+    stroke = STROKE * 1.2 / sx  # in the ridges' own units, so it stays a line at icon scale
+    frame = rounded(FRAME, FRAME_ROUND)
 
     def band(pts, fill):  # closed far below the frame, which clips it
         return f'<path d="{smooth(pts)} L1044 2400 L-20 2400 Z" fill="{fill}"/>'
