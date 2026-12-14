@@ -200,6 +200,10 @@ struct EditorView: View {
                         .disabled(model.timingRenders)
                     Button("Time Paste Reading", systemImage: "stopwatch") { model.timePasteReading() }
                         .disabled(model.timingRenders)
+                    Picker("Zoomed Preview", systemImage: "plus.magnifyingglass", selection: $model.zoomedPreview) {
+                        ForEach(EditorModel.ZoomedPreview.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.menu)
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }

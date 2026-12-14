@@ -5,6 +5,7 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 import ImageIO
+import os
 
 /// One variant open in the editor: the photo's original from the library, the settings being edited, and
 /// a live preview with scopes.
@@ -929,6 +930,57 @@ final class EditorModel: ObservableObject {
     var dragging: Bool { activeSlider != nil }
     /// The picture is zoomed in.
     @Published private(set) var zoomed = false
+
+    /// The preview's size while zoomed in: what shows, enlarged, until the sharp area comes.
+    /// A trial (Dec 14, the ⋯ menu) of its drag times and memory against 1500 px: the enum,
+    /// picker and drag-frame logging go once a size is chosen.
+    enum ZoomedPreview: String, CaseIterable, Identifiable {
+        /// 1500 px, as when not zoomed.
+        case standard
+        /// 2048 px (an X-T1's 0.42).
+        case px2048
+        /// Just over half size (an X-T1's 2560 px), where RAW Sharpening and noise reduction
+        /// apply (`LibRawBacking.detail`).
+        case half
+
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .standard: "1500 px"
+            case .px2048: "2048 px"
+            case .half: "Over Half Size"
+            }
+        }
+    }
+    private static let zoomedPreviewKey = "editor.zoomedPreview"
+    @Published var zoomedPreview = ZoomedPreview(rawValue: UserDefaults.standard.string(forKey: EditorModel.zoomedPreviewKey) ?? "")
+        ?? .half {
+        didSet {
+            UserDefaults.standard.set(zoomedPreview.rawValue, forKey: Self.zoomedPreviewKey)
+            RenderLog.write("zoomed preview: \(zoomedPreview.title)")
+            if zoomed { requestRender() }
+        }
+    }
+
+    /// The preview decode's long edge (`PhotoEngine.previewLongEdge`): 1500 px, or while zoomed
+    /// in `zoomedPreview`'s (over half: `Source.zoomedPreviewLongEdge`).
+    private var previewLongEdge: Double {
+        let standard = EditAnalysis.decodeLongEdge
+        guard zoomed, let source else { return standard }
+        switch zoomedPreview {
+        case .standard: return standard
+        case .px2048: return min(2048, Double(max(source.size.width, source.size.height)))
+        case .half: return source.zoomedPreviewLongEdge
+        }
+    }
+
+    /// The engine's and the app's memory, for the render log.
+    private var memoryNote: String {
+        "engine \(MemoryMeter.mb(engine?.memoryCost ?? 0)), footprint \(MemoryMeter.mb(MemoryMeter.footprint()))"
+    }
+
+    /// A drag's preview frames (milliseconds), for one line in the render log at its end.
+    private let dragFrames = OSAllocatedUnfairLock(initialState: [Double]())
     /// Whether Auto floats on the picture: not while a slider drags, Before shows, the picture
     /// is zoomed or cropped, the dropper is armed, or in draw mode (unless it's running).
     /// Whether Auto, and Presets beside it, can act now: the photo is ready and Auto isn't running.
@@ -1033,7 +1085,16 @@ final class EditorModel: ObservableObject {
 
     /// A slider's drag starts (`slider`, its id) or ends (nil).
     func setDragging(_ slider: UUID?) {
-        if (slider == nil) != (activeSlider == nil) { RenderLog.write(slider == nil ? "drag ended" : "drag began") }
+        if (slider == nil) != (activeSlider == nil) {
+            RenderLog.write(slider == nil ? "drag ended" : "drag began")
+            // The drag's preview frames, on one line (the zoomed preview trial).
+            let frames = dragFrames.withLock { f in defer { f = [] }; return f }.sorted()
+            if slider == nil, !frames.isEmpty {
+                RenderLog.write("drag frames: \(frames.count), " + String(format: "median %.0f ms, 90th %.0f ms, preview %.0f px%@, ",
+                                       frames[frames.count / 2], frames[frames.count * 9 / 10],
+                                       engine?.previewLongEdge ?? 0, zoomed ? " (zoomed)" : "") + memoryNote)
+            }
+        }
         activeSlider = slider
         if slider != nil {
             Haptics.prepareNotch()
@@ -1695,7 +1756,7 @@ final class EditorModel: ObservableObject {
         let isZoomed = rect.width < 0.95 || rect.height < 0.95
         if isZoomed != zoomed {
             zoomed = isZoomed
-            RenderLog.write(isZoomed ? "zoomed in" : "zoomed out")
+            RenderLog.write((isZoomed ? "zoomed in" : "zoomed out") + String(format: ": preview %.0f px, ", previewLongEdge) + memoryNote)
         }
         // Panning or zooming: the sharp area was made for the view that was, and its edges show
         // against the softer preview as the view moves. A new one comes when the view settles.
@@ -1813,14 +1874,17 @@ final class EditorModel: ObservableObject {
             settings: s, quality: allowDecode ? .exact : .interactive, allowDecode: allowDecode,
             masks: masks.masks, overlay: overlay, scopeRegion: tool == .crop ? Self.wholePicture : visible,
             scopeZoom: scopeZoom, scopes: measuresScopes, sharpeningMap: showsSharpeningMap)
+        let edge = previewLongEdge, dragFrames = self.dragFrames, drag = dragging
         return {
+            engine.previewLongEdge = edge
             let clock = ContinuousClock()
             var result: PhotoEngine.RenderResult?
             let took = clock.measure { result = engine.render(request) }
             // For the intermittent black frames (`RenderLog`): measured off this queue.
             let ms = Double(took.components.seconds) * 1000 + Double(took.components.attoseconds) / 1e15
-            RenderLog.render(String(format: "render %@ stock=%@ %.0f ms", "\(request.quality)", s.stock, ms),
-                             image: result?.image)
+            if drag { dragFrames.withLock { $0.append(ms) } }
+            RenderLog.render(String(format: "render %@ stock=%@ %.0f ms preview %.0f px footprint ", "\(request.quality)", s.stock, ms, edge)
+                                + MemoryMeter.mb(MemoryMeter.footprint()), image: result?.image)
             return result
         }
     }
@@ -2062,7 +2126,11 @@ final class EditorModel: ObservableObject {
     private func storePreview(_ picture: (image: CGImage, settings: EditSettings), of id: UUID, key: String,
                               library: LightsmithLibrary, flush: Bool = true) async -> Bool {
         let image = picture.image
-        let data = await Background.editor { () -> Data? in LibraryKeeping.heic(image) }
+        // At most the library's preview size, as the Mac stores it: zoomed in, the picture is
+        // the larger zoomed preview's (`zoomedPreview`).
+        let data = await Background.editor { () -> Data? in
+            ImageLoading.thumbnail(of: image, maxPixelSize: LibraryKeeping.previewPixels).flatMap(LibraryKeeping.heic)
+        }
         guard let data else { return false }
         let stored = try? await library.storePreview(data, for: VariantRef(key: key, id: id), version: LibraryCoding.hash(picture.settings),
                                                      flush: flush, onlyIfCurrent: true)
