@@ -1,4 +1,4 @@
-import FujiDropKit
+import LightsmithKit
 import SwiftUI
 
 /// Cb to the right, Cr up. A thin hue ring at full saturation, square 75 % targets, the

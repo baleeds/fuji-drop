@@ -1,4 +1,4 @@
-import FujiDropKit
+import LightsmithKit
 import SwiftUI
 
 /// A variant's export state, as the Library marks it everywhere: ✓ exported, an orange ●

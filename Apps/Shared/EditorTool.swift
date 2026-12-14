@@ -1,4 +1,4 @@
-import FujiDropKit
+import LightsmithKit
 
 /// The editors' tools, in the tool row's order (both apps; the Mac's ⌘1… follow it). Picking the
 /// stock is an edit's first step.

@@ -96,7 +96,7 @@ measure again.
 
 ## Step 1: the fill on the decoded light (Dec 9)
 
-`tools/lama/early.py` with `tools/lama/earlyprobe` (Swift, FujiDropKit), on the spike's three photos
+`tools/lama/early.py` with `tools/lama/earlyprobe` (Swift, LightsmithKit), on the spike's three photos
 and masks; LaMa 512 converted again (M2 Max, CPU + GPU: 95 ms a fill). Sheets:
 `build/remove-early/DSCF*/sheet.jpg` (local only).
 

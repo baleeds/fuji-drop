@@ -1,4 +1,4 @@
-import FujiDropKit
+import LightsmithKit
 import SwiftUI
 
 /// What a mask's part menu acts through (both editors' models).

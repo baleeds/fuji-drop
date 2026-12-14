@@ -27,7 +27,7 @@ too, from a recipe the edits show is consistent, and solves on Neutral only.
 owner, `build/auto-sheets/index.html`), `MeterDataTests` and `AutoFitDataTests` (per-photo data
 into `build/auto-data/` for fitting offline in Python), `AppleAutoTests`, and the probes
 (`SkinLumaProbeTests`, `FaceLightProbeTests`, `EyeWhiteProbeTests`); all need
-`FUJIDROP_SAMPLES=1`. Run them with `tools/auto-tests.sh <filter>`: an optimised build (debug
+`LIGHTSMITH_SAMPLES=1`. Run them with `tools/auto-tests.sh <filter>`: an optimised build (debug
 is ~6× slower: 157 s → 24 s for 23 scenes) and, in `AutoSheetTests` and `SceneRuleTests`,
 photos side by side (`AutoReference.eachPhoto`). On 31 samples: sheets 82 s → 35 s, scene rules
 ~9 s. The face and subject models then queue for the Neural Engine and GPU, so more
@@ -688,7 +688,7 @@ Each ends with a gate, as in the film plan.
     `samples/edits/`, either `<name>.AAE` (Photos' sidecar: on the Mac, File › Export › Export
     Unmodified Original; on the phone, Share › Save to Files with Options › All Photos Data) or
     `<name>.json` (the `EditSettings` JSON).
-  - `AutoSheetTests` (`FUJIDROP_SAMPLES=1 swift test --filter AutoSheetTests`, ~6 s for the
+  - `AutoSheetTests` (`LIGHTSMITH_SAMPLES=1 swift test --filter AutoSheetTests`, ~6 s for the
     nine samples): `build/auto-sheets/index.html` with camera JPEG, opened, Auto, and where the
     owner edited the frame their edit and Auto on their stock; `index.json` with every value;
     mean error per value against the owner's edits (opened → auto), also printed.

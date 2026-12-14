@@ -1,4 +1,4 @@
-"""Converts EfficientViT-Seg B2 (ADE20K) into SceneMasksModel.mlpackage for FujiDropKit.
+"""Converts EfficientViT-Seg B2 (ADE20K) into SceneMasksModel.mlpackage for LightsmithKit.
 
     python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
     .venv/bin/python convert.py [path/to/efficientvit_seg_b2_ade20k.pt]
@@ -16,8 +16,8 @@ sys.path.insert(0, os.path.dirname(__file__))
 from scene_model import GROUPS, MODEL_ID, load
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
-OUT = os.path.join(ROOT, "Packages/FujiDropKit/Sources/FujiDropKit/Resources/SceneMasksModel.mlpackage")
-FIXTURES = os.path.join(ROOT, "Packages/FujiDropKit/Tests/FujiDropKitTests/Fixtures")
+OUT = os.path.join(ROOT, "Packages/LightsmithKit/Sources/LightsmithKit/Resources/SceneMasksModel.mlpackage")
+FIXTURES = os.path.join(ROOT, "Packages/LightsmithKit/Tests/LightsmithKitTests/Fixtures")
 
 # Function name -> (height, width). One fixed-size function per aspect, sharing weights. 512 px
 # short side, near the scale B2 was trained at (ADE20K, 512 crops): at 768 it read a lakeside

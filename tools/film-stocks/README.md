@@ -26,7 +26,7 @@ Measured with numpy 2.5.5, scipy 1.18.1, colour-science 0.4.7, rawpy 0.26.1.
 The app's stocks are listed in `stocks.json` (id → name, one-line description, spektrafilm film
 and print profiles, `exposureOffset`, `lab` and `ends` settings and grain/halation `effects`; or
 `"kind": "standard"`: Neutral and Classic, below) and baked into
-`Packages/FujiDropKit/Sources/FujiDropKit/Resources/Stocks/`.
+`Packages/LightsmithKit/Sources/LightsmithKit/Resources/Stocks/`.
 Run from this folder with the venv active:
 
 ```sh
@@ -104,7 +104,7 @@ offset (below) and run `check`: a toe moved too far on a stock with a very deep 
 
 Each film's `exposureOffset` is measured by the app's
 `FilmPathProbeTests.testStartingExposureMatchesCameraJPEG` on the sample RAFs (run with
-`FUJIDROP_SAMPLES=1`; the everyday `swift test` skips the sample probes): it prints, per
+`LIGHTSMITH_SAMPLES=1`; the everyday `swift test` skips the sample probes): it prints, per
 stock, how much to add when the median is more than 0.1 EV from Standard's start. Add it,
 re-bake, re-run.
 

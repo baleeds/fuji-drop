@@ -15,7 +15,7 @@ photo on screen and makes a new one for each photo it opens.
 
 ## Where things stand (at 9cb3fa1)
 
-- `Apps/FujiDrop/EditorModel.swift`: 1155 lines. `Apps/KeepersMac/Editor/MacEditorModel.swift`:
+- `Apps/Lightsmith/EditorModel.swift`: 1155 lines. `Apps/KeepersMac/Editor/MacEditorModel.swift`:
   1108 lines.
 - **Already shared:**
   - the engine (`PhotoEngine`, `PhotoEngines`, `RenderLoop`, `EnginePriority`);
@@ -55,7 +55,7 @@ photo on screen and makes a new one for each photo it opens.
 
 ## Shape
 
-A `@MainActor` `ObservableObject` in FujiDropKit (`Editor/EditSession.swift`), like
+A `@MainActor` `ObservableObject` in LightsmithKit (`Editor/EditSession.swift`), like
 `LibrarySession`, for **one variant of one photo**. It is built when the photo opens and
 finished when it closes. Platform-neutral: pictures are `CGImage`, and it uses no UIKit or
 AppKit.
@@ -104,7 +104,7 @@ generation counter. A session that's been replaced simply has nobody watching it
 
 ## Steps
 
-Each step lands on its own with its tests. Run `swift test` in Packages/FujiDropKit after
+Each step lands on its own with its tests. Run `swift test` in Packages/LightsmithKit after
 each (491 tests at 9cb3fa1, one intermittent: `ZoomedRenderTests`), and build both apps
 (KeepersMac, FujiDrop), with `xcodegen generate` when files are added.
 
@@ -213,7 +213,7 @@ each (491 tests at 9cb3fa1, one intermittent: `ZoomedRenderTests`), and build bo
 
 ## Decisions (owner, Dec 4)
 
-- **The session lives in the kit** (`Packages/FujiDropKit/Sources/FujiDropKit/Editor/`),
+- **The session lives in the kit** (`Packages/LightsmithKit/Sources/LightsmithKit/Editor/`),
   tested with `swift test`.
 - **Messages are shared:** the session words them once for both apps.
 - **No undo or redo on the iPhone:** it keeps Undo Changes as today. The session's undo and
@@ -237,7 +237,7 @@ each (491 tests at 9cb3fa1, one intermittent: `ZoomedRenderTests`), and build bo
 ## Before step 1
 
 `claude/ecstatic-bohr-cwehhw` is off `main` (d5581ec) and isn't merged into `main` or
-`claude/mac-app` yet. It changes `Apps/FujiDrop/AppLibrary.swift`, `EditorModel.swift`,
+`claude/mac-app` yet. It changes `Apps/Lightsmith/AppLibrary.swift`, `EditorModel.swift`,
 `LibraryModel.swift`, and the kit's `ImageLoading.swift` and `KeepersLibrary.swift`.
 - Merge it into `claude/mac-app` first.
 - On `claude/mac-app`, `AppLibrary` is a typealias for the kit's `LibrarySession`, so its

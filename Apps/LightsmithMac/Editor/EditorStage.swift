@@ -1,4 +1,4 @@
-import FujiDropKit
+import LightsmithKit
 import SwiftUI
 
 /// The editor's side of the photo screen (`KeeperViewer`, docs/DESKTOP-PLAN.md › Editing): the

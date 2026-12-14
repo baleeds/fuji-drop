@@ -19,12 +19,12 @@ done; done
 
 ## On RAFs (Mac)
 
-`DepthSpikeProbeTests` (FujiDropKit) runs it on RAFs as the app decodes them and writes, per
+`DepthSpikeProbeTests` (LightsmithKit) runs it on RAFs as the app decodes them and writes, per
 photo, the guide, the depth, Lens Blur's defocus map and a blur map from depth; `sheet.py` puts
 them side by side:
 
 ```sh
-FUJIDROP_TEST_RAF=a.RAF,b.RAF DEPTH_MODELS=$PWD/tools/depth/.cache FUJIDROP_OUT=$PWD/build/depth-spike \
+LIGHTSMITH_TEST_RAF=a.RAF,b.RAF DEPTH_MODELS=$PWD/tools/depth/.cache LIGHTSMITH_OUT=$PWD/build/depth-spike \
   tools/kit-tests.sh DepthSpikeProbeTests
 python sheet.py ../../build/depth-spike 450      # a Python with Pillow
 ```

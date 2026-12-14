@@ -10,9 +10,9 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "../.."))
-FIXTURE = os.path.join(ROOT, "Packages/FujiDropKit/Tests/FujiDropKitTests/Fixtures/scene-landscape.jpg")
+FIXTURE = os.path.join(ROOT, "Packages/LightsmithKit/Tests/LightsmithKitTests/Fixtures/scene-landscape.jpg")
 REFERENCE = FIXTURE.replace(".jpg", ".reference.json")
-SHIPPED = os.path.join(ROOT, "Packages/FujiDropKit/Sources/FujiDropKit/Resources/SceneMasksModel.mlpackage")
+SHIPPED = os.path.join(ROOT, "Packages/LightsmithKit/Sources/LightsmithKit/Resources/SceneMasksModel.mlpackage")
 
 
 def run(path, compute, function=None):

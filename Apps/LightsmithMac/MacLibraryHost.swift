@@ -1,6 +1,6 @@
 import AppKit
 import CryptoKit
-import FujiDropKit
+import LightsmithKit
 import Foundation
 
 extension LibrarySession {

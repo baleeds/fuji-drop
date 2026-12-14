@@ -1,5 +1,5 @@
 import AppKit
-import FujiDropKit
+import LightsmithKit
 import SwiftUI
 
 /// Culling one moment at a time (docs/DESKTOP-PLAN.md › Import and culling): the frame on

@@ -1,6 +1,6 @@
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
-src=Image.open('../../../Packages/FujiDropKit/Tests/FujiDropKitTests/Fixtures/scene-landscape.jpg').convert('RGB')
+src=Image.open('../../../Packages/LightsmithKit/Tests/LightsmithKitTests/Fixtures/scene-landscape.jpg').convert('RGB')
 # a mid-toned area: sky/sea/horizon plus beach
 crop=src.crop((int(src.width*0.35),int(src.height*0.35),int(src.width*0.60),int(src.height*0.35+src.width*0.25*2/3))).resize((600,400),Image.LANCZOS).filter(ImageFilter.GaussianBlur(0.8))
 base=(np.asarray(crop).astype(float)/255)

@@ -2,7 +2,7 @@ import AppKit
 import Combine
 import os
 import CoreImage
-import FujiDropKit
+import LightsmithKit
 import SwiftUI
 
 /// The Mac editor (docs/DESKTOP-PLAN.md › Editing one photo after another): one library keeper's
@@ -321,7 +321,7 @@ final class MacEditorModel: ObservableObject {
     private var generation = 0
     /// What `open` was last asked for, for `retry`.
     private var asked: (key: String, variant: UUID?)?
-    private static let log = Logger(subsystem: "FujiDrop", category: "editor")
+    private static let log = Logger(subsystem: "Lightsmith", category: "editor")
 
     init(session: LibrarySession) {
         self.session = session

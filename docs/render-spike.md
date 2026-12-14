@@ -10,7 +10,7 @@ near-fullscreen 4K (about 3600 px on the long edge).
 
 ## How it's measured
 
-`RenderProfile` (FujiDropKit/Editor): one RAF, `samples/DSCF2065.RAF` (X-T1, 4896×3264).
+`RenderProfile` (LightsmithKit/Editor): one RAF, `samples/DSCF2065.RAF` (X-T1, 4896×3264).
 
 - The decode is made at each size and held in a GPU texture (RGBA half float), as a screen
   renderer would hold it. Its time includes the decode.
@@ -23,7 +23,7 @@ near-fullscreen 4K (about 3600 px on the long edge).
 - Feature settings: Highlights −0.4 / Shadows +0.3, Dehaze 0.2, Texture / Clarity / Sharpening
   0.3, Halation 0.4, Grain 0.3, Vignette −0.2, Straighten 2°, Classic stock. "All" is every one
   together.
-- Mac: `FUJIDROP_PROFILE=1 swift test --filter RenderProfileTests`. iPhone: the Spike app
+- Mac: `LIGHTSMITH_PROFILE=1 swift test --filter RenderProfileTests`. iPhone: the Spike app
   launched with `-renderProfile`, with a RAF copied into its Documents; it writes
   `render-profile.txt` there.
 

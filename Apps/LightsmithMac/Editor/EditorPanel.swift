@@ -1,4 +1,4 @@
-import FujiDropKit
+import LightsmithKit
 import SwiftUI
 
 /// The editor's right-hand panel (docs/DESKTOP-PLAN.md › Editing): the scopes and Auto, then the

@@ -1,4 +1,4 @@
-import FujiDropKit
+import LightsmithKit
 import SwiftUI
 
 /// A library variant's preview. Loads again when its version changes (the variant changed, or

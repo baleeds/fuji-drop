@@ -1,5 +1,5 @@
 import AppKit
-import FujiDropKit
+import LightsmithKit
 import SwiftUI
 
 /// The gallery (docs/DESKTOP-PLAN.md › Library): the current photo large, over the film strip,

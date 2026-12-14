@@ -1,5 +1,5 @@
 import AppKit
-import FujiDropKit
+import LightsmithKit
 import SwiftUI
 
 /// Everything that can be done to photos in the Library, in one place, so the grid, the gallery

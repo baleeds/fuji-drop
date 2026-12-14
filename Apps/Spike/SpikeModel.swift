@@ -1,5 +1,5 @@
 import UIKit
-import FujiDropKit
+import LightsmithKit
 import ImageCaptureCore
 import ImageIO
 import SwiftUI
@@ -372,7 +372,7 @@ final class SpikeModel: ObservableObject {
     // MARK: Report
 
     var report: String {
-        var lines = ["# Fuji Drop spike report", "Generated \(Date().formatted())", ""]
+        var lines = ["# Lightsmith spike report", "Generated \(Date().formatted())", ""]
         lines.append("Device: \(UIDevice.current.model), iOS \(UIDevice.current.systemVersion)")
         if let cam = camera.camera {
             lines.append("Camera: \(cam.name ?? "?"), transport \(cam.transportType ?? "?"), capabilities \(cam.capabilities)")

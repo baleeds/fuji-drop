@@ -7,9 +7,9 @@ import PackageDescription
 let package = Package(
     name: "earlyprobe",
     platforms: [.macOS(.v15)],
-    dependencies: [.package(path: "../../../Packages/FujiDropKit")],
+    dependencies: [.package(path: "../../../Packages/LightsmithKit")],
     targets: [
-        .executableTarget(name: "earlyprobe", dependencies: [.product(name: "FujiDropKit", package: "FujiDropKit")],
+        .executableTarget(name: "earlyprobe", dependencies: [.product(name: "LightsmithKit", package: "LightsmithKit")],
                           swiftSettings: [.swiftLanguageMode(.v5)]),
     ]
 )

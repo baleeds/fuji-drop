@@ -1,4 +1,4 @@
-import FujiDropKit
+import LightsmithKit
 import SwiftUI
 
 /// The photo in the editor. Fitted to the view; a click zooms to 100 % round the point clicked

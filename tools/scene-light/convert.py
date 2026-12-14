@@ -9,7 +9,7 @@ preprocessing does) at the model's size. Output "probabilities": one per class, 
 
     .venv/bin/python convert.py --model ViT-B-32-256 --pretrained datacomp_s34b_b86k
 
-Writes ../../Packages/FujiDropKit/Sources/FujiDropKit/Resources/SceneLight.mlpackage and checks
+Writes ../../Packages/LightsmithKit/Sources/LightsmithKit/Resources/SceneLight.mlpackage and checks
 it against PyTorch on the contact sheets' opened renders (build/auto-sheets/*/opened.jpg).
 """
 import argparse
@@ -26,7 +26,7 @@ from PIL import Image
 from probe import CLASSES, text_embeddings
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-OUT = ROOT / "Packages/FujiDropKit/Sources/FujiDropKit/Resources/SceneLight.mlpackage"
+OUT = ROOT / "Packages/LightsmithKit/Sources/LightsmithKit/Resources/SceneLight.mlpackage"
 
 
 class Classifier(torch.nn.Module):

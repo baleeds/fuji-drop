@@ -102,7 +102,7 @@ The anchored HDR weights exist because blending gave blotchy skin. Before switch
 The anchored merge is gone from the code (it's in git before this change). Check on the phone
 instead: merge a bracket that's already saved as an HDR merge in Photos and compare the two
 at 100 %, especially faces and anything that moved. The Mac test runs a real group end to end:
-`FUJIDROP_TEST_BRACKET=<raf>,<raf>,… FUJIDROP_TEST_OUT=<dir> swift test -c release --filter MergePipelineTests`.
+`LIGHTSMITH_TEST_BRACKET=<raf>,<raf>,… LIGHTSMITH_TEST_OUT=<dir> swift test -c release --filter MergePipelineTests`.
 
 **Next:** show the summary on the merged frame; tune `ghostStart`/`pixelStart` if faces blend;
 stream frames into running sums if more than 6 frames are wanted.

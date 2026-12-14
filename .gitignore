@@ -7,7 +7,7 @@ DerivedData/
 .swiftpm/
 xcuserdata/
 *.xcuserstate
-Packages/FujiDropKit/Package.resolved
+Packages/LightsmithKit/Package.resolved
 
 # Personal signing settings
 Config/Local.xcconfig

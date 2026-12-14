@@ -1,6 +1,6 @@
 # XcodeGen spec. Generate the Xcode project with:  xcodegen generate
-# FujiDrop.xcodeproj is not committed; this file is the source of truth.
-name: FujiDrop
+# Lightsmith.xcodeproj is not committed; this file is the source of truth.
+name: Lightsmith
 options:
   deploymentTarget:
     iOS: "26.0"
@@ -21,15 +21,15 @@ settings:
     GENERATE_INFOPLIST_FILE: YES
 
 packages:
-  FujiDropKit:
-    path: Packages/FujiDropKit
+  LightsmithKit:
+    path: Packages/LightsmithKit
 
 targetTemplates:
   PhotoApp:
     type: application
     platform: iOS
     dependencies:
-      - package: FujiDropKit
+      - package: LightsmithKit
     settings:
       base:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
@@ -39,14 +39,14 @@ targetTemplates:
         INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: "Lightsmith exports the photos you choose to Photos."
 
 targets:
-  FujiDrop:
+  Lightsmith:
     templates: [PhotoApp]
     # Apps/Shared: SwiftUI pieces both apps' editors use.
-    sources: [Apps/FujiDrop, Apps/Shared]
+    sources: [Apps/Lightsmith, Apps/Shared]
     # Merged with the generated Info.plist. "Also keep RAW files" (Settings › Saving) puts
     # originals in Documents/RAW; these show that folder in the Files app.
     info:
-      path: Config/FujiDrop-Info.plist
+      path: Config/Lightsmith-Info.plist
       properties:
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
@@ -61,7 +61,7 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
 
 
-  FujiDropSpike:
+  LightsmithSpike:
     templates: [PhotoApp]
     sources: [Apps/Spike]
     settings:
@@ -75,7 +75,7 @@ targets:
     platform: macOS
     sources: [Apps/LightsmithMac, Apps/Shared]
     dependencies:
-      - package: FujiDropKit
+      - package: LightsmithKit
     info:
       path: Config/LightsmithMac-Info.plist
       properties:
@@ -109,14 +109,14 @@ targets:
         ARCHS: arm64
 
 schemes:
-  FujiDrop:
+  Lightsmith:
     build:
       targets:
-        FujiDrop: all
-  FujiDropSpike:
+        Lightsmith: all
+  LightsmithSpike:
     build:
       targets:
-        FujiDropSpike: all
+        LightsmithSpike: all
   LightsmithMac:
     build:
       targets:

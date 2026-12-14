@@ -24,9 +24,9 @@ from .sim import LUMA, Simulation
 
 TOOLS = pathlib.Path(__file__).resolve().parent.parent
 REPO = TOOLS.parent.parent
-KIT = REPO / "Packages/FujiDropKit"
-STOCKS = KIT / "Sources/FujiDropKit/Resources/Stocks"
-FIXTURES = KIT / "Tests/FujiDropKitTests/Fixtures"
+KIT = REPO / "Packages/LightsmithKit"
+STOCKS = KIT / "Sources/LightsmithKit/Resources/Stocks"
+FIXTURES = KIT / "Tests/LightsmithKitTests/Fixtures"
 CATALOG = TOOLS / "stocks.json"
 STANDARD_CURVE = TOOLS / "standard-curve.json"
 NEUTRAL = "standard"  # the id of Neutral (Standard)

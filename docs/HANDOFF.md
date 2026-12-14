@@ -5,7 +5,7 @@ Actions) to Claude Code running on the owner's Mac.
 
 ## Name and look (Nov 27, 2026)
 
-The app is called **Keepers** on the home screen and in the UI. Targets, the `FujiDropKit`
+The app is called **Keepers** on the home screen and in the UI. Targets, the `LightsmithKit`
 module, the log subsystem and the bundle ID (`$(BUNDLE_ID_PREFIX).fujidrop`) stay "Fuji Drop" on
 purpose: a new bundle ID would install as a separate app and lose picks/saved state. The icon
 (stacked prints, the top one lifted out with a green check) is drawn in `tools/icon/icon.py`;
@@ -37,8 +37,8 @@ Branch: `main` (the trunk since Nov 27, 2026; it replaced `claude/optimistic-mei
 
 ```sh
 xcodegen generate            # after adding/removing files; Config/Local.xcconfig holds team + bundle prefix
-xcodebuild -project FujiDrop.xcodeproj -scheme FujiDrop -destination 'generic/platform=iOS' build
-swift test --package-path Packages/FujiDropKit
+xcodebuild -project Lightsmith.xcodeproj -scheme FujiDrop -destination 'generic/platform=iOS' build
+swift test --package-path Packages/LightsmithKit
 ```
 
 Install/launch on the iPhone over Wi-Fi with `xcrun devicectl` (list devices with
@@ -50,14 +50,14 @@ The app's log mirrors to the console under subsystem `FujiDrop`, and to Settings
 
 ## Layout
 
-- `Packages/FujiDropKit`: camera session (ImageCaptureCore), PTP + RAF header parsing, preview
+- `Packages/LightsmithKit`: camera session (ImageCaptureCore), PTP + RAF header parsing, preview
   cache, moment grouping, time sampling, Vision feature prints, RAW→JPEG rendering, Photos saving.
   The import and culling flow lives here too (`Import/`), for the iPhone and the coming Mac:
   `CullingModel` (shots, days, moments, scores, merges, picks), `ShotSource` (camera or files),
   `KeepQueue` (saving one at a time) calling a `KeepDestination`, `PickBook` + `CullingStore`
   (picks and keeps; `UserDefaultsCullingStore` keeps the app's keys), and `ImportConfiguration`
   (the phone's limits). Pure-logic parts have XCTest tests.
-- `Apps/FujiDrop`: the main app, a UI over the kit's `CullingModel` (`CullingModel+App.swift`
+- `Apps/Lightsmith`: the main app, a UI over the kit's `CullingModel` (`CullingModel+App.swift`
   adds Photos as the keep destination, the phone's limits and UIKit images). Opens on the **Library** (keepers still in Photos, by day →
   moments feed → viewer with Edit / Remove / Delete; `LibraryModel`, `LibraryViews`). With a
   camera session a Library | Camera switch shows the card: days → moments feed (one
@@ -71,7 +71,7 @@ The app's log mirrors to the console under subsystem `FujiDrop`, and to Settings
 Day collages and moment photos stayed grey: the preview queue found cached previews instantly but
 thumbnails never appeared. Cause: blocking ImageIO + Vision work in `Task.detached` starved Swift's
 cooperative thread pool. Commit `10780b0` moved it to GCD queues (`Background`, now in
-`Packages/FujiDropKit/Sources/FujiDropKit/Support/Background.swift`).
+`Packages/LightsmithKit/Sources/LightsmithKit/Support/Background.swift`).
 **Verified on device Nov 26, 2026:** cached previews decode in 0.03–0.04 s, Vision prints in
 0.2–0.3 s, and collages fill in. Keep blocking work off the cooperative pool (use `Background`).
 
@@ -124,7 +124,7 @@ individual files. It's a session like a camera's (`CullingModel.importFiles`, `c
   carries the path below the picked folder.
 - The RAF is copied into the RAF cache when needed (`LocalFiles.copy`, a coordinated read), so
   everything downstream reads a local file as it does after a camera download.
-- Plugging in a camera replaces a phone session. Code: `FujiDropKit/Library/LocalFiles.swift`.
+- Plugging in a camera replaces a phone session. Code: `LightsmithKit/Library/LocalFiles.swift`.
 
 ## Gotchas learned the hard way
 

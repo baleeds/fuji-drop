@@ -1,5 +1,5 @@
 import AppKit
-import FujiDropKit
+import LightsmithKit
 import SwiftUI
 
 /// Import on the Mac (docs/DESKTOP-PLAN.md › Import and culling): connect a camera or open a

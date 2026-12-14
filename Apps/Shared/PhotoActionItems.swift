@@ -1,4 +1,4 @@
-import FujiDropKit
+import LightsmithKit
 import SwiftUI
 
 /// The Library's actions (`PhotoAction`) as menu items, the same on the Mac and the iPhone: in

@@ -1,14 +1,14 @@
 While you refactor the editor engine for bigger renders, please also shape it so the Mac app (branch `claude/mac-app`, `Apps/KeepersMac`, Phase 3 of the desktop plan) can use the same engine. The Mac will edit library keepers one after another in a large window. Here is what it needs from the engine.
 
 ## 1. Move the render state into the kit, with no UIKit
-Today the parts the Mac needs are private to `Apps/FujiDrop/EditorModel.swift`:
+Today the parts the Mac needs are private to `Apps/Lightsmith/EditorModel.swift`:
 - `DecodeCache` (the held decode, the last two pictures, the analysis);
 - the render loop (`requestRender`/`renderLoop`: newest settings win, one render at a time);
 - `renderDetail` (the 100 % crop of the visible rect);
 - `LatestGeneration`;
 - the Stock thumbnails (`thumbnailLight` and `thumbnails`).
 
-Please put these in `FujiDropKit` (`Editor/`) as a public, Sendable, platform-neutral API:
+Please put these in `LightsmithKit` (`Editor/`) as a public, Sendable, platform-neutral API:
 - Results are `CGImage`, never `UIImage`. The iPhone wraps them itself.
 - The API doesn't depend on `AppLibrary`, `Haptics` or `UIApplication`.
 - It builds for macOS 26 as well as iOS (`swift build` on the Mac must pass).

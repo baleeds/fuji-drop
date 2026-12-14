@@ -1,6 +1,6 @@
 # Lightsmith
 
-Lightsmith (formerly Keepers; code name Fuji Drop: the iPhone target, the kit module and the bundle IDs keep that name) is an iPhone app that pulls a day's shots off a Fujifilm X-T1 over USB-C, groups them into
+Lightsmith (formerly Keepers, and before that Fuji Drop, which the bundle IDs still say) is an iPhone app that pulls a day's shots off a Fujifilm X-T1 over USB-C, groups them into
 moments, suggests the best frame in each, lets you compare and pick, and saves the picks to
 Apple Photos as RAW+JPEG. Background and API research: [docs/leverage-research.md](docs/leverage-research.md).
 
@@ -10,8 +10,8 @@ Apple Photos as RAW+JPEG. Background and API research: [docs/leverage-research.m
 | --- | --- |
 | `project.yml` | XcodeGen spec (source of truth for the Xcode project) |
 | `Apps/Spike` | **X-T1 Spike** app: runs the four risk checks on a real camera |
-| `Apps/FujiDrop` | Main app: your Library of keepers (no camera needed), and the camera's card (or RAFs picked on the phone) for moments, compare and save, behind a Library \| Camera switch |
-| `Packages/FujiDropKit` | Shared code: ImageCaptureCore session, PTP helpers, RAF/JPEG pairing, moment grouping, Photos saving, HDR bracket merge (LibRaw, vendored in `Sources/CLibRaw`) |
+| `Apps/Lightsmith` | Main app: your Library of keepers (no camera needed), and the camera's card (or RAFs picked on the phone) for moments, compare and save, behind a Library \| Camera switch |
+| `Packages/LightsmithKit` | Shared code: ImageCaptureCore session, PTP helpers, RAF/JPEG pairing, moment grouping, Photos saving, HDR bracket merge (LibRaw, vendored in `Sources/CLibRaw`) |
 | `Config/Signing.xcconfig` | Team / bundle ID; override in `Config/Local.xcconfig` |
 | `tools/icon` | The app icon (light, dark, tinted) as generated SVG; `tools/icon/render.sh` rewrites the asset catalog PNGs |
 
@@ -26,13 +26,13 @@ DEVELOPMENT_TEAM = YOURTEAMID
 BUNDLE_ID_PREFIX = com.yourname
 EOF
 xcodegen generate
-open FujiDrop.xcodeproj
+open Lightsmith.xcodeproj
 ```
 
 Run the package's unit tests (pure logic, runs on the Mac):
 
 ```sh
-cd Packages/FujiDropKit && swift test
+cd Packages/LightsmithKit && swift test
 ```
 
 That takes about half a minute. The film probes on the sample RAFs in `samples/` (decode and
@@ -40,7 +40,7 @@ exposure gates, stock contact sheets into `build/stock-sheets/`) take minutes, s
 when asked:
 
 ```sh
-FUJIDROP_SAMPLES=1 swift test --filter 'FilmPathProbeTests|FilmLightProbeTests|StockSheetTests'
+LIGHTSMITH_SAMPLES=1 swift test --filter 'FilmPathProbeTests|FilmLightProbeTests|StockSheetTests'
 ```
 
 ## Running the spike
@@ -48,7 +48,7 @@ FUJIDROP_SAMPLES=1 swift test --filter 'FilmPathProbeTests|FilmLightProbeTests|S
 1. On the X-T1: set the USB mode to **MTP(PTP)**
    (not PC SHOOT AUTO/FIXED, which are for tethered shooting).
    Set image quality to **FINE+RAW** and take a few shots, including a short burst.
-2. Build the **FujiDropSpike** scheme to your iPhone (camera access doesn't work in the Simulator).
+2. Build the **LightsmithSpike** scheme to your iPhone (camera access doesn't work in the Simulator).
 3. Plug the camera in with a USB-C cable, turn it on, tap **Connect to camera**, and allow access.
 4. Work down the sections:
    - **1. Connect:** passes when the catalog loads with files. An empty list is a known iOS issue
@@ -108,7 +108,7 @@ of the plan is unchanged.
 ## Build checks
 
 Every push runs `.github/workflows/build.yml` on a GitHub macOS runner: generates the
-project, runs the FujiDropKit unit tests, and builds both apps for iOS (unsigned).
+project, runs the LightsmithKit unit tests, and builds both apps for iOS (unsigned).
 
 ## Not verified yet
 

@@ -1,5 +1,5 @@
 import AppKit
-import FujiDropKit
+import LightsmithKit
 import SwiftUI
 
 /// What the sidebar picked: part of the library, or Import (the camera or card, and culling

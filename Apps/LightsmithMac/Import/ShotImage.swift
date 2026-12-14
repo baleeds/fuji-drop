@@ -1,4 +1,4 @@
-import FujiDropKit
+import LightsmithKit
 import SwiftUI
 
 /// A card shot's picture: its embedded preview (~1920 px, from the RAF), with the thumbnail

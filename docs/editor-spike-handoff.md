@@ -83,7 +83,7 @@ brightness; copy/paste settings later.
 
 ## What was built: spike check 5
 
-**`Packages/FujiDropKit/Sources/FujiDropKit/Camera/FujiMakerNote.swift`**: bounds-checked
+**`Packages/LightsmithKit/Sources/LightsmithKit/Camera/FujiMakerNote.swift`**: bounds-checked
 EXIF → Fuji MakerNote parser over the RAF's embedded JPEG. Exposes `effectiveDynamicRange`
 (DevelopmentDynamicRange 0x1403, else AutoDynamicRange 0x140B) and `dynamicRangeStops`.
 Tag numbers are from ExifTool's FujiFilm table and **unverified on real X-T1 files**; the
@@ -108,7 +108,7 @@ report. **`Apps/Spike/SpikeView.swift`**: section 5 with comparison thumbnails a
 
 ## Editor status (Nov 28, 2026)
 
-**Stage 1 done and working on the phone** (owner: "works amazing"). Code: `FujiDropKit/Editor/`
+**Stage 1 done and working on the phone** (owner: "works amazing"). Code: `LightsmithKit/Editor/`
 (`EditSettings`, `ToneCurve`, `EditRenderer`, `Scopes`, `PhotoEditor`) and the app's
 `EditorModel`, `EditorView`, `ScopeViews`, `CropOverlay`; Edit button in `MomentViewer`.
 Saves are Photos edits (RAW stays original, 10-bit P3 HEIC rendered, settings as adjustment

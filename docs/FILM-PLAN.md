@@ -83,7 +83,7 @@ Each ends with a gate; don't start the next until it passes. Everything new sits
 exactly as now. No compiler in the planning sessions: every milestone lands with tests on the
 sample RAFs. Since Nov 30 the RAFs are local only (`samples/` is git-ignored and the RAFs were
 removed from history), so CI skips the RAF-based tests: run them locally with `swift test`
-(or point `FUJIDROP_TEST_RAF` at a file). Tests that need no RAF, like `StockTests`, run on CI.
+(or point `LIGHTSMITH_TEST_RAF` at a file). Tests that need no RAF, like `StockTests`, run on CI.
 
 ### M0. Tooling and stock data — done Nov 30
 
@@ -106,7 +106,7 @@ from the unclipped decode; check the Highlights rows there.
   experiments), a README with the pinned spektrafilm commit and how to install it.
 - Stock file format: `<id>.stock` = a small JSON header (name, film, print, log parameters,
   attribution, lab parameters) + a 48³ table as 16-bit floats (~0.6 MB). Bundled under
-  `Packages/FujiDropKit/Sources/FujiDropKit/Resources/Stocks/` with `SPEKTRAFILM_LICENSE.txt`.
+  `Packages/LightsmithKit/Sources/LightsmithKit/Resources/Stocks/` with `SPEKTRAFILM_LICENSE.txt`.
 - Bake Portra 400 / Portra Endura first.
 - Gate: `StockTests` loads the file and reproduces the Python render of a test patch set to ΔE
   < 1.

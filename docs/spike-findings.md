@@ -1,7 +1,7 @@
 # X-T1 spike findings
 
 Tested Nov 26–27, 2026 on an iPhone 16 (iOS 27.2.1) with a Fujifilm X-T1 (USB mode **MTP(PTP)**, USB-C to micro-USB cable),
-using the FujiDropSpike app. Answers the four "risks to test first" in [leverage-research.md](leverage-research.md).
+using the LightsmithSpike app. Answers the four "risks to test first" in [leverage-research.md](leverage-research.md).
 
 | # | Question | Result |
 | --- | --- | --- |

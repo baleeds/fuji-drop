@@ -3,7 +3,7 @@
 Code review of 2026-12-03 over the culling refactor, library engine, store protocol and
 Google Drive store, on branch `claude/library-integration` at d018ad5. Findings below were
 checked against the code. Fix in the order given; each fix lands with a test that fails
-before it. Run `swift test` in Packages/FujiDropKit after each step (396 tests, 37 skipped
+before it. Run `swift test` in Packages/LightsmithKit after each step (396 tests, 37 skipped
 at d018ad5); `xcodegen generate` if files are added; release build + Stocks check before
 installing on the phone.
 

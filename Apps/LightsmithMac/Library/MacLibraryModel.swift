@@ -1,6 +1,6 @@
 import AppKit
 import Combine
-import FujiDropKit
+import LightsmithKit
 import Foundation
 
 /// The Mac Library (docs/DESKTOP-PLAN.md › Library): the shared listing, what the sidebar picked,

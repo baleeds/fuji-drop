@@ -63,7 +63,7 @@ Not measured: a 6 GB phone; memory for the remove step's full-resolution crop an
 
 ## Pipeline
 
-`tools/migan/removeprobe` (Swift, FujiDropKit) renders a RAF the way the app opens it
+`tools/migan/removeprobe` (Swift, LightsmithKit) renders a RAF the way the app opens it
 (`EditSettings.unedited`), at full resolution and at the 1500 px size the masks are measured on.
 `tools/migan/remove.py` then:
 

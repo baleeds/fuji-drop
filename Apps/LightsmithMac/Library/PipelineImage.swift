@@ -1,4 +1,4 @@
-import FujiDropKit
+import LightsmithKit
 import SwiftUI
 
 /// An image file decoded through `ImagePipeline` at `pixels` on its long side. It's always

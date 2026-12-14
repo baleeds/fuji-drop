@@ -14,7 +14,7 @@
 // instead of the file's starting ones (`EditSettings.Noise`).
 import CoreImage
 import Foundation
-import FujiDropKit
+import LightsmithKit
 
 let ctx = EditRenderer.context
 let lin = EditRenderer.linearSRGB

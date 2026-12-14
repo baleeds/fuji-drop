@@ -1,5 +1,5 @@
 import Combine
-import FujiDropKit
+import LightsmithKit
 import SwiftUI
 
 /// Presets, on both apps (docs/PRESETS-PLAN.md, B6, B7). A preset is made from a photo: its name

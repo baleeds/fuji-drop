@@ -27,7 +27,7 @@ enum CropAspect: String, CaseIterable, Identifiable {
     }
 }
 
-import FujiDropKit
+import LightsmithKit
 
 extension CropAspect {
     /// Pixel width / height of the picture as it shows (`imageSize`), nil for free. Fixed

@@ -1,5 +1,5 @@
 import CoreImage
-import FujiDropKit
+import LightsmithKit
 import ImageIO
 #if canImport(UIKit)
 import UIKit

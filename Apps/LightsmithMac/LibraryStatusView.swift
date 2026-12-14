@@ -1,5 +1,5 @@
 import AuthenticationServices
-import FujiDropKit
+import LightsmithKit
 import SwiftUI
 
 /// Phase 0's window: where the library lives, signing in, and what the last sync found.

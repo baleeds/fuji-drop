@@ -30,7 +30,7 @@ Vision has no public sky segmentation, so this spike uses a Core ML model.
 
 ## Code
 
-- `FujiDropKit/Segmentation/SceneSegmenter.swift`: loads the model (Xcode precompiles it; under
+- `LightsmithKit/Segmentation/SceneSegmenter.swift`: loads the model (Xcode precompiles it; under
   `swift test` it compiles the `.mlpackage` once and caches it), picks the function by aspect,
   loading portrait/square only when first needed, runs the model and returns `SceneMasks`.
   `SceneMasks` gives per-group coverage, the raw low-res mask, a bilinear upscale, and
@@ -145,7 +145,7 @@ The CI VM says nothing about the iPhone's Neural Engine, which should be much fa
   photo, loaded in 0.25 s; CPU 54 ms / 0.49 s; Neural Engine 24 ms / 1.9 s (wrong).
 - **Debugging on the phone:** launch with `DEVICECTL_CHILD_OS_ACTIVITY_DT_MODE=enable xcrun
   devicectl device process launch --console …` to stream the app's log. In a debug build,
-  `DEVICECTL_CHILD_FUJIDROP_SCENE_PROBE=1` saves the scene model's input to
+  `DEVICECTL_CHILD_LIGHTSMITH_SCENE_PROBE=1` saves the scene model's input to
   `Documents/scene-input.png` on the next mask measurement and logs each compute unit's
   coverage and timing; `=saved` re-runs that probe at launch on the saved picture.
 
@@ -165,7 +165,7 @@ The CI VM says nothing about the iPhone's Neural Engine, which should be much fa
   green tree). Test: an edge of colour but equal brightness, 34 px wide before, 8 px after. The
   picture's part (working copy, window statistics) is built once per render and shared by
   every region (`MaskLayers.guided`).
-- Look at a photo's masks: `FUJIDROP_MASK_DUMP=<dir> FUJIDROP_MASK_INPUT=<png> swift test
+- Look at a photo's masks: `LIGHTSMITH_MASK_DUMP=<dir> LIGHTSMITH_MASK_INPUT=<png> swift test
   --filter GuidedMaskTests` writes each found scene mask, luminance-only and guided.
 - **Back to 768×512 input (same day).** On a lakeside portrait (DSCF2…, two people and two
   dogs), 1152×768 read the treeline as wall (greenery 32% → 13%, wall 5% → 23%), and the stage

@@ -1,4 +1,4 @@
-"""Converts MEMatte ViT-S (real-world checkpoint) into SubjectMatte.mlpackage for FujiDropKit.
+"""Converts MEMatte ViT-S (real-world checkpoint) into SubjectMatte.mlpackage for LightsmithKit.
 
     python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
     .venv/bin/python convert.py path/to/MEMatte_ViTS_realworld.pth [photo.png trimap.png]
@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from matte_model import SubjectMatte
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
-OUT = os.path.join(ROOT, "Packages/FujiDropKit/Sources/FujiDropKit/Resources/SubjectMatte.mlpackage")
+OUT = os.path.join(ROOT, "Packages/LightsmithKit/Sources/LightsmithKit/Resources/SubjectMatte.mlpackage")
 
 # Function name -> (height, width): the half-size picture's long edge on the X-T1 (2448) and its
 # 2:3 short edge, each rounded up to a multiple of 32. Other shapes are fitted inside and padded.

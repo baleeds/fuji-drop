@@ -1,4 +1,4 @@
-import FujiDropKit
+import LightsmithKit
 import SwiftUI
 
 /// Pieces of the Library's toolbar (`LibraryToolbar`) and the gallery's bars.

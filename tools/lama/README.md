@@ -55,7 +55,7 @@ iPhone 16, iOS 27.2.1, Dec 7. Load 0.16 s at 512, about 1.5 s at the others.
 
 `early.py` fills a RAF's scene-linear decode instead of the finished picture, and checks how a patch
 follows later exposure and white balance changes (`docs/REMOVE-PLAN.md`, step 1). It drives
-`earlyprobe` (Swift, FujiDropKit: `swift build -c release` in `earlyprobe/`) and uses the spike's
+`earlyprobe` (Swift, LightsmithKit: `swift build -c release` in `earlyprobe/`) and uses the spike's
 masks:
 
 ```sh

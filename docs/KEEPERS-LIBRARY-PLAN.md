@@ -35,7 +35,7 @@ This plan moves the library into Keepers:
   Originals can be off the device, or missing, and the Library still works. It just shows
   that state.
 - **A Mac app is coming soon.** Its UI will differ, but the **editor engine is identical**:
-  the same `FujiDropKit` renders the same recipe the same way. Sharing the library is a goal,
+  the same `LightsmithKit` renders the same recipe the same way. Sharing the library is a goal,
   not a requirement: each app also works alone.
 - **The Mac has the same import and culling flow**: camera over USB, card reader or folder,
   then moments, best-shot suggestions, compare, merges, and keep. The engine for that is
@@ -86,7 +86,7 @@ This plan moves the library into Keepers:
 │   DSCF2729-merged.DNG                                                            │
 │   DSCF2729-merged.keepers/…                                                      │
 └──────────────────────────────────────────────────────────────────────────────────┘
-               │ render on demand (FujiDropKit, same on both)
+               │ render on demand (LightsmithKit, same on both)
                ▼
    Export: Photos (new asset) · Share sheet (Google Photos, AirDrop…) · Files / Finder
 ```
@@ -334,7 +334,7 @@ struct ExportRecord: Codable {
 
 ### Sync engine
 
-There's no Keepers server. One engine in `FujiDropKit` does the bookkeeping, and a **store**
+There's no Keepers server. One engine in `LightsmithKit` does the bookkeeping, and a **store**
 protocol does the moving. Each store implements the same small interface:
 
 ```swift
@@ -437,7 +437,7 @@ owner deletes it.
 
 ### One engine on iPhone and Mac
 
-`FujiDropKit` already targets iOS 26 and macOS 15, and its tests run on the Mac. Only
+`LightsmithKit` already targets iOS 26 and macOS 15, and its tests run on the Mac. Only
 `PhotoSaver`, `PhotoEditor` and `CameraSession` are iOS-only. Moment grouping, best shot,
 scoring, faces, merges, DNG conversion, RAW rendering and the editor already live in the kit.
 
@@ -445,7 +445,7 @@ The **flow** for import and culling doesn't. `ImportModel` (about 1,350 lines) a
 `SaveQueue` sit in the iPhone app target and use UIKit, mostly `UIImage` for thumbnails and
 the current save. So:
 
-- **Shared, in `FujiDropKit`, with no UIKit (images as `CGImage`):**
+- **Shared, in `LightsmithKit`, with no UIKit (images as `CGImage`):**
   - **Library:**
     - `KeepersLibrary`: catalog, index, records, the sync engine (outbox, change
       feed, merge), staging.
@@ -539,7 +539,7 @@ Dec 2 findings: they're what moved the plan to direct stores). Spike 8 runs from
    - How long until a change shows on the other device?
    - Does a record arriving before its original behave as planned?
 3. **Render parity:** render the same recipes from the Auto reference set on an iPhone and a
-   Mac, with the Mac using the same `FujiDropKit` path, and diff the results (mean and maximum
+   Mac, with the Mac using the same `LightsmithKit` path, and diff the results (mean and maximum
    ΔE, with masks on and off). This sets how much difference we accept.
 4. **Editing on the preview** for missing originals: is a 1920 px base good enough for Auto and
    the masks to behave? Otherwise make it view-only.
@@ -569,7 +569,7 @@ Dec 2 findings: they're what moved the plan to direct stores). Spike 8 runs from
 
 1. Spike 8 (Google Drive direct). Spikes 3 and 7 can run on the Mac at any point; spike 9
    (CloudKit) before the iCloud store is built.
-2. **Done (Dec 2, `claude/library-integration`):** in `FujiDropKit`, `KeepersLibrary`, records,
+2. **Done (Dec 2, `claude/library-integration`):** in `LightsmithKit`, `KeepersLibrary`, records,
    the sync engine and `LibraryStore` (`Library/LibraryStore.swift`), with `MemoryStore` for
    tests and previews and `FolderStore` for Local folder. The culling model and keep queue are
    extracted from `ImportModel`/`SaveQueue` into the kit, with no behaviour change.
@@ -610,7 +610,7 @@ Dec 2 findings: they're what moved the plan to direct stores). Spike 8 runs from
 
 ### Decided while building the engine (to confirm)
 
-The library engine (`Packages/FujiDropKit/Sources/FujiDropKit/Library/KeepersLibrary.swift` and
+The library engine (`Packages/LightsmithKit/Sources/LightsmithKit/Library/KeepersLibrary.swift` and
 friends, merged from `claude/library-engine`) had to settle some things the plan left open.
 Each is easy to change. It was built for the earlier "one synced folder" plan, so it reads and
 wrote a folder directly. Since Dec 2 the folder parts live in `FolderStore` behind

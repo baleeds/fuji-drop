@@ -2,7 +2,7 @@
 
 Scores each photo against a few prompts per lighting class (zero-shot) and prints the class
 probabilities. Input: the contact sheets' renders (build/auto-sheets/<sample>/<image>.jpg,
-from `FUJIDROP_SAMPLES=1 swift test --filter AutoSheetTests`).
+from `LIGHTSMITH_SAMPLES=1 swift test --filter AutoSheetTests`).
 
     .venv/bin/python probe.py [--model MobileCLIP2-S0] [--image opened] [--labels labels.txt]
 

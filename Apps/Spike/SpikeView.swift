@@ -1,5 +1,5 @@
 import UIKit
-import FujiDropKit
+import LightsmithKit
 import SwiftUI
 
 struct SpikeView: View {

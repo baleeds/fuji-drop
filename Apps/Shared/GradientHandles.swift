@@ -1,4 +1,4 @@
-import FujiDropKit
+import LightsmithKit
 import SwiftUI
 
 /// Drawing on the decode over the picture on screen (the gradients' handles, the brush, an

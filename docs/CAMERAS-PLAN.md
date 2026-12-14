@@ -98,7 +98,7 @@ enum Cameras { static func profile(make: String?, model: String?) -> CameraProfi
 
 ### Stays as is
 
-- **Code name:** `FujiDrop` targets, module, bundle ID, queue labels, `FUJIDROP_*` environment
+- **Code name:** `FujiDrop` targets, module, bundle ID, queue labels, `LIGHTSMITH_*` environment
   variables, `fujidrop.keepers.edit` (README: the code name stays).
 - **Stored values:** `SaveFormat.raf` ("raf" in picks and `CullingStore`), `Original.Kind.raf`.
 - **The X-Trans pipeline** (`XTransDecoder`, `XTransImage`, `FrameMerger`, `HDRMerger`,
@@ -133,7 +133,7 @@ enum Cameras { static func profile(make: String?, model: String?) -> CameraProfi
 - **Nikon maker notes** (unencrypted tags 0x0022, 0x0023): all four samples shot with Active
   D-Lighting Auto, Picture Control Standard.
 - **Starting exposure** (`FilmPathProbeTests.testStartingExposureMatchesCameraJPEG`, one file
-  at a time through `FUJIDROP_TEST_RAF`, Classic stock): the exposure whose bright half matches
+  at a time through `LIGHTSMITH_TEST_RAF`, Classic stock): the exposure whose bright half matches
   the embedded camera JPEG was +0.16 (DSC_0089), −0.04 (DSC_0424), −0.10 (DSC_6278), −0.02
   (DSC_6353); DSCF1700.RAF +1.08 for comparison. So the X-T1's +1.13 opens these NEFs
   0.97–1.23 EV brighter than the camera's JPEG.

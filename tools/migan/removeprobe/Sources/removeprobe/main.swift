@@ -5,7 +5,7 @@
 //   accessories.png  the face models' accessories mask at the preview's size, when there are faces
 import CoreImage
 import Foundation
-import FujiDropKit
+import LightsmithKit
 
 let args = CommandLine.arguments
 guard args.count >= 4, args[1] == "render" else {

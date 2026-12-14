@@ -12,7 +12,7 @@ iPhone, Xcode and a desktop editor. Read `docs/HANDOFF.md` first for how the app
 `FrameMerger`, which also averages for noise; see [STACK-PLAN.md](STACK-PLAN.md).**
 
 **Dec 7, 2026: merge storage and brightness changed.** Measured on the Mac with
-`MergeOutputProbeTests` (`FUJIDROP_SAMPLES=1`, groups in `samples/bracket/`: two X-T1 bursts,
+`MergeOutputProbeTests` (`LIGHTSMITH_SAMPLES=1`, groups in `samples/bracket/`: two X-T1 bursts,
 DSCF3827–3829 at ISO 2500 and DSCF3733–3735 at ISO 200, and an X-E1 AE BKT ±1 bracket,
 DSCF0546–0548, manual lens):
 
@@ -53,13 +53,13 @@ and 51 MB, and its lossless JPEG tiles decode bit-identical to an uncompressed c
 independent decoder (tifffile + imagecodecs). Not yet run on the iPhone: check save and
 merge times, memory, and that Photos accepts the DNG as the RAW of a RAW+JPEG pair.
 
-Code: `HDR/` in FujiDropKit (`XTransDecoder`, `ColorCleanup`, `DNGWriter`, `LosslessJPEG`,
+Code: `HDR/` in LightsmithKit (`XTransDecoder`, `ColorCleanup`, `DNGWriter`, `LosslessJPEG`,
 `LinearRenderer`, `DNGConverter`, `HDRMerger`, `FrameMerger`, `MergePipeline`, `MergeCache`,
 `Acknowledgements`), `Moments/Brackets.swift`, and in the app `SaveQueue` (`SaveFormat`, DNG
 saves, kept RAFs), `TuningView` (Settings › Saving), `ImportModel` (brackets, merged frames,
 `savedFormats.v1`) and `MomentViewer` (Merge button).
-Real-file tests: `FUJIDROP_TEST_RAF=<raf>`, `FUJIDROP_TEST_BRACKET=<raf>,<raf>,<raf>` and the
-tone-curve calibration `FUJIDROP_TEST_RAFS=<raf>,…` (optionally `FUJIDROP_TEST_OUT=<dir>` to
+Real-file tests: `LIGHTSMITH_TEST_RAF=<raf>`, `LIGHTSMITH_TEST_BRACKET=<raf>,<raf>,<raf>` and the
+tone-curve calibration `LIGHTSMITH_TEST_RAFS=<raf>,…` (optionally `LIGHTSMITH_TEST_OUT=<dir>` to
 keep outputs), best with `swift test -c release`.
 
 Where the build differs from the plan below, and why:
@@ -201,7 +201,7 @@ Copy one bracket's RAFs to the Mac as test fixtures. Keep them out of git: they'
 
 - **Source:** download `https://www.libraw.org/data/LibRaw-0.22.2.tar.gz`. The tarball is
   about 1.7 MB; github.com/LibRaw also has a 0.22.2 tag.
-  - Vendor it into `Packages/FujiDropKit/Sources/CLibRaw/` unchanged, with `LICENSE.CDDL`,
+  - Vendor it into `Packages/LightsmithKit/Sources/CLibRaw/` unchanged, with `LICENSE.CDDL`,
     `COPYRIGHT` and a `VENDORED.md` recording the version, URL and SHA-256.
   - Drop what isn't needed: `RawSpeed*`, `GoPro`, `samples`, `bin`, `doc`, `buildfiles`,
     `object`, `lib`, the autotools and Windows files.
@@ -234,7 +234,7 @@ Copy one bracket's RAFs to the Mac as test fixtures. Keep them out of git: they'
   - Peak memory is about 200 MB per 16 MP frame during processing. Decode bracket frames one
     after another, not in parallel.
 - **Checks:**
-  - A unit test decodes a fixture RAF when `FUJIDROP_TEST_RAF` is set, and is skipped otherwise.
+  - A unit test decodes a fixture RAF when `LIGHTSMITH_TEST_RAF` is set, and is skipped otherwise.
     In CI, download a raw.pixls.us X-T1 sample in a workflow step and set the variable.
   - On the iPhone, time one X-T1 decode in a Release build. The target is about 2 s or less.
 

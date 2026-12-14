@@ -1,7 +1,7 @@
 """Contact sheet of DepthSpikeProbeTests' pictures: per photo, the guide, the depth, the defocus
 map now and the map from depth, side by side (docs/depth-spike.md).
 
-    python sheet.py <FUJIDROP_OUT> [width of each, default 500]
+    python sheet.py <LIGHTSMITH_OUT> [width of each, default 500]
 """
 import sys
 from pathlib import Path

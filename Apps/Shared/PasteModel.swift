@@ -1,4 +1,4 @@
-import FujiDropKit
+import LightsmithKit
 import SwiftUI
 
 /// The editor, as copy and paste see it: the photo open, its edit as it is this moment, and a

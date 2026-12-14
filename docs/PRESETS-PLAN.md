@@ -126,7 +126,7 @@ None at the moment.
 
 ### Milestones
 
-1. **B1: the transfer, in the kit** (`FujiDropKit/Editor`, no AppKit).
+1. **B1: the transfer, in the kit** (`LightsmithKit/Editor`, no AppKit).
    - `EditSettings.Group` (the plan's eight groups; not the editor's `Part`) and which fields
      each one holds. Proposed: the People and Skin layers go with Faces, the other auto-mask
      layers with Regions.

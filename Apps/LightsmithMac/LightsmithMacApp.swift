@@ -1,6 +1,6 @@
 import AppKit
 import os
-import FujiDropKit
+import LightsmithKit
 import SwiftUI
 
 /// Lightsmith on the Mac (docs/DESKTOP-PLAN.md): the shared library, from a folder the owner picks
@@ -96,7 +96,7 @@ private struct WindowFrameMemory: NSViewRepresentable {
     func updateNSView(_ view: NSView, context: Context) {}
 
     private final class FrameView: NSView {
-        private static let log = Logger(subsystem: "FujiDrop", category: "window")
+        private static let log = Logger(subsystem: "Lightsmith", category: "window")
         let key: String
         private var observers: [NSObjectProtocol] = []
 

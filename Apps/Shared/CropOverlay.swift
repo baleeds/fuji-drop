@@ -1,4 +1,4 @@
-import FujiDropKit
+import LightsmithKit
 import SwiftUI
 
 /// The crop frame over the straightened picture: drag inside to move it, drag a corner to

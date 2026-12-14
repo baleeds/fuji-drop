@@ -1,6 +1,6 @@
 import CoreGraphics
 import Foundation
-import FujiDropKit
+import LightsmithKit
 
 /// One piece of work's status, the same shape for every job on both apps: keeping picks,
 /// exporting, a paste, a preset, Apply Auto, what Copy Edit copied. The iPhone draws it as a bar

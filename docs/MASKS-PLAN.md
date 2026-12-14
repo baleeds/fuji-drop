@@ -937,7 +937,7 @@ over 8 levels (6 masks); hair strands and branches stay, a little softer
   make one.
 - Tests: `MaskSelectedTests` (saving, taps starting the pixels over, rendering the matte the right
   way up with Choke, held, missing pixels, nothing measured; Vision on a made-up picture: a tap, a
-  tap more, a box; matting on a photo when `FUJIDROP_RAF_DIR` is set). The kit's 620 tests pass.
+  tap more, a box; matting on a photo when `LIGHTSMITH_RAF_DIR` is set). The kit's 620 tests pass.
   Both apps build. Not tried in the running app.
 
 ### M5 step 4 rework (Dec 9): selecting an object
@@ -1021,7 +1021,7 @@ should work too.
   0.31 %, (0.28, 0.58) 0.36 → 0.29 %, (0.44, 0.62) 2.47 → 2.53 %; the person far off at (0.72,
   0.47), 0.21 %, had nothing sure at the least band and was kept as selected (0.10 s, no model).
   DSCF0003's person 44.44 → 44.50 %, as before. The kit's 622 tests pass (the matting probe
-  folded into `MaskSelectedTests.testMattesOnAPhoto`, which takes FUJIDROP_TAPS).
+  folded into `MaskSelectedTests.testMattesOnAPhoto`, which takes LIGHTSMITH_TAPS).
 
 ### Masks panel: Selection strip (plan, owner, Dec 9)
 
@@ -1209,7 +1209,7 @@ full-frame render with detail in a small mask.
 ### Baseline (P0)
 
 Measured with `RenderTimings` (`Editor/RenderTimings.swift`): on the Mac by
-`RenderTimingsTests` (optimised build, `FUJIDROP_TEST_RAF=…/DSCF0765.RAF swift test -c release
+`RenderTimingsTests` (optimised build, `LIGHTSMITH_TEST_RAF=…/DSCF0765.RAF swift test -c release
 -Xswiftc -enable-testing --filter RenderTimingsTests`), on the phone by the editor's ⋯ menu,
 Time Renders (each line in render.log as "render timings: …"; the Dec 6 phone run also wrote
 Documents/render-timings.txt, since removed). The edit is made by the probe, not taken

@@ -32,29 +32,29 @@ jobs:
         run: |
           curl -sSfL --retry 3 -o "$RUNNER_TEMP/xt1.RAF" \
             https://raw.pixls.us/download/data/Fujifilm/X-T1/20171229_110916.RAF
-          echo "FUJIDROP_TEST_RAF=$RUNNER_TEMP/xt1.RAF" >> "$GITHUB_ENV"
+          echo "LIGHTSMITH_TEST_RAF=$RUNNER_TEMP/xt1.RAF" >> "$GITHUB_ENV"
 
-      - name: FujiDropKit unit tests (macOS)
-        run: swift test --package-path Packages/FujiDropKit
+      - name: LightsmithKit unit tests (macOS)
+        run: swift test --package-path Packages/LightsmithKit
 
-      - name: Build FujiDropSpike (iOS device, unsigned)
+      - name: Build LightsmithSpike (iOS device, unsigned)
         if: ${{ !cancelled() }}
         run: |
           set -o pipefail
           xcodebuild build -quiet \
-            -project FujiDrop.xcodeproj \
-            -scheme FujiDropSpike \
+            -project Lightsmith.xcodeproj \
+            -scheme LightsmithSpike \
             -destination 'generic/platform=iOS' \
             -derivedDataPath DerivedData \
             CODE_SIGNING_ALLOWED=NO
 
-      - name: Build FujiDrop (iOS device, unsigned)
+      - name: Build Lightsmith (iOS device, unsigned)
         if: ${{ !cancelled() }}
         run: |
           set -o pipefail
           xcodebuild build -quiet \
-            -project FujiDrop.xcodeproj \
-            -scheme FujiDrop \
+            -project Lightsmith.xcodeproj \
+            -scheme Lightsmith \
             -destination 'generic/platform=iOS' \
             -derivedDataPath DerivedData \
             CODE_SIGNING_ALLOWED=NO
@@ -64,7 +64,7 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild build -quiet \
-            -project FujiDrop.xcodeproj \
+            -project Lightsmith.xcodeproj \
             -scheme LightsmithMac \
             -destination 'platform=macOS,arch=arm64' \
             -derivedDataPath DerivedData \

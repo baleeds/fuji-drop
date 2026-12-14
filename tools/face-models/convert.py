@@ -1,5 +1,5 @@
 """Converts MediaPipe's face landmarker, hair segmenter and selfie multiclass segmenter (Apache 2.0)
-to Core ML for FujiDropKit.
+to Core ML for LightsmithKit.
 
     python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
     .venv/bin/python convert.py [--check face1.png,face2.png,…]
@@ -23,7 +23,7 @@ from onnx2torch import convert
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-KIT = os.path.join(HERE, "../../Packages/FujiDropKit/Sources/FujiDropKit")
+KIT = os.path.join(HERE, "../../Packages/LightsmithKit/Sources/LightsmithKit")
 CACHE = os.path.join(HERE, ".cache")
 FACE_URL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task"
 HAIR_URL = "https://storage.googleapis.com/mediapipe-models/image_segmenter/hair_segmenter/float32/latest/hair_segmenter.tflite"
