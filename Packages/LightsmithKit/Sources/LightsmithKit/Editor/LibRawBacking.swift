@@ -70,8 +70,9 @@ public enum LibRawBacking {
     nonisolated(unsafe) private static var exportBackings: [String: URL] = [:]
 
     /// Runs `body` (an export of `raw`) with `raw` backed: by its cached backing if there is one,
-    /// else by one made now in the temporary folder and deleted after. For a RAW it can't back,
-    /// just runs `body`.
+    /// else by one made now in the temporary folder and deleted after: never cached, so exporting
+    /// a batch doesn't push the backings of photos being edited out of the cache (`trim`). For a
+    /// RAW it can't back, just runs `body`.
     public static func exporting<T>(_ raw: URL, _ body: () throws -> T) throws -> T {
         guard needsPreparing(raw) else { return try body() }
         let key = raw.standardizedFileURL.path

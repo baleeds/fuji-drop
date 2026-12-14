@@ -240,14 +240,27 @@ final class MacEditorModel: ObservableObject {
         }
     }
 
-    /// Opens the current photo again (a new engine, so a new decode) once its LibRaw DNG is made:
-    /// until then it showed Core Image's decode of the RAF.
-    private func reopenForBacking() {
-        guard let photo, let raw = source?.url else { return }
-        leave()
+    /// Puts a new engine (a new decode and reading) under the photo open once its LibRaw DNG is
+    /// made: until then it showed Core Image's decode of the RAF. The edit, history, zoom and the
+    /// pictures on screen stay until the new ones replace them, so nothing flashes.
+    private func useBacking(_ raw: URL) {
+        guard let photo, phase == .ready, let library = session.library else { return }
+        let generation = self.generation, engines = self.engines, edge = previewLongEdge
+        let baseExposure = settings.baseExposure, versions = settings.maskVersions, readOnly = self.readOnly
         engines.remove(raw)
-        self.photo = nil
-        open(photo.key, variant: photo.id)
+        Task {
+            let made = await Background.editorRAW { () -> Result<PhotoEngine, Error> in
+                Result { try engines.engine(for: raw, baseExposure: { _ in baseExposure }, previewLongEdge: edge) }
+            }
+            guard generation == self.generation, case .success(let engine) = made else { return }
+            await library.useSavedMasks(of: photo.key, in: engine.reading, versions: versions, saving: !readOnly)
+            guard generation == self.generation else { return }
+            engine.heldDecodes = self.engine?.heldDecodes ?? 1
+            self.engine = engine
+            requestRender()
+            scheduleDetail(settle: .zero)
+            scheduleThumbnails()
+        }
     }
 
     /// Converts `raw` to its LibRaw DNG in the background, then reopens it if it's still shown.
@@ -262,7 +275,7 @@ final class MacEditorModel: ObservableObject {
             switch result {
             case .success(let made):
                 Self.log.notice("\(made.report, privacy: .public)")
-                if source?.url == raw { reopenForBacking() }
+                if source?.url == raw { useBacking(raw) }
             case .failure(let error):
                 say("LibRaw couldn't decode this photo: \(error.localizedDescription)", error: true)
             }
