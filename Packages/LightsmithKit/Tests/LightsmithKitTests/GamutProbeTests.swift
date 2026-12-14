@@ -15,23 +15,28 @@ import XCTest
 ///
 /// LIGHTSMITH_SAMPLES=1: samples/*.RAF; LIGHTSMITH_TEST_RAF: one more file.
 final class GamutProbeTests: XCTestCase {
-    /// The decoder the probes use: an edit's default (LibRaw for an X-Trans RAF), or Apple's with
-    /// LIGHTSMITH_GAMUT_DECODER=apple.
-    static let decoder: EditSettings.RAWDecoder? =
-        ProcessInfo.processInfo.environment["LIGHTSMITH_GAMUT_DECODER"] == "apple" ? .apple : nil
-    static var decoderName: String { decoder == .apple ? "Apple decode" : "edit's default decoder (LibRaw for RAFs)" }
+    /// Whether the probes decode with Core Image (LIGHTSMITH_GAMUT_DECODER=apple) instead of
+    /// the editor's decoder (LibRaw for an X-Trans RAF).
+    static let onApple = ProcessInfo.processInfo.environment["LIGHTSMITH_GAMUT_DECODER"] == "apple"
+    static var decoderName: String { onApple ? "Apple decode" : "the editor's decoder (LibRaw for X-Trans RAFs)" }
 
-    /// `settings` on the probes' decoder, its LibRaw backing made first if it needs one.
-    static func prepared(_ source: EditRenderer.Source, _ settings: EditSettings) throws -> EditSettings {
-        var s = settings
-        s.rawDecoder = decoder
-        if LibRawBacking.needsPreparing(source.url, s) { _ = try LibRawBacking.prepare(source.url) }
-        return s
+    override func setUp() {
+        LibRawBacking.forcesApple = Self.onApple
+    }
+
+    override func tearDown() {
+        LibRawBacking.forcesApple = false
+    }
+
+    /// `source`'s LibRaw backing, made if it needs one.
+    static func prepare(_ source: EditRenderer.Source) throws {
+        if LibRawBacking.needsPreparing(source.url) { try LibRawBacking.prepare(source.url) }
     }
 
     /// The film engine's decode as the editor makes it, on the probes' decoder.
     static func decodeLinear(_ source: EditRenderer.Source, settings: EditSettings, scale: Double) throws -> CIImage {
-        try EditRenderer.decodeLinear(source, settings: prepared(source, settings), scale: scale)
+        try prepare(source)
+        return try EditRenderer.decodeLinear(source, settings: settings, scale: scale)
     }
 
     /// DSCF2826's leash and faces, as fractions of the frame from the top left.
@@ -306,7 +311,8 @@ final class GamutProbeTests: XCTestCase {
             guard FileManager.default.fileExists(atPath: url.path) else { continue }
             let name = url.deletingPathExtension().lastPathComponent
             let source = try EditRenderer.Source(url: url)
-            let base = try Self.prepared(source, .unedited(source))
+            try Self.prepare(source)
+            let base = EditSettings.unedited(source)
             // Decoded once (Soften doesn't change the decode), each picture rendered once.
             let decoded = AutoAdjust.Scene.held(try EditRenderer.decode(source, settings: base, scale: source.scale(forLongEdge: 2200)))
             let pictures = try amounts.map { a -> CIImage in
