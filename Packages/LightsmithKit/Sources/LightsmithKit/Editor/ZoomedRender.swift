@@ -37,11 +37,22 @@ public final class ZoomedRender: @unchecked Sendable {
     /// returned image's extent. As `EditRenderer.render` otherwise.
     /// `note`: what went wrong and was worked round (a black decode), for the editor's log.
     public func render(_ source: EditRenderer.Source, settings s: EditSettings, scale: Double, region: CGRect,
-                       analysis: EditAnalysis?, masks: EditMasks?,
+                       analysis: EditAnalysis?, masks: EditMasks?, sharpeningMap: Bool = false,
                        note: (String) -> Void = { _ in }) throws -> (image: CIImage, rect: CGRect) {
         let decoded = try decode(source, settings: s, scale: scale, region: region, note: note)
-        let finished = try EditRenderer.$heldMaps.withValue(decoded.maps) {
+        var finished = try EditRenderer.$heldMaps.withValue(decoded.maps) {
             try EditRenderer.render(source, decoded: decoded.image, settings: s, analysis: analysis, masks: masks)
+        }
+        if sharpeningMap {
+            // The same without sharpening (`SharpeningMap`): its decode not held, and finished
+            // with the edit's own decode settings, so the analysis given still fits.
+            let plain = try decode(source, settings: SharpeningMap.decodedWithoutSharpening(s, source: source), scale: scale,
+                                   region: region, note: note, holding: false)
+            let plainFinished = try EditRenderer.$heldMaps.withValue(HeldMaps(readingFrom: decoded.maps)) {
+                try EditRenderer.render(source, decoded: plain.image, settings: SharpeningMap.finishedWithoutSharpening(s),
+                                        analysis: analysis, masks: masks)
+            }
+            finished = SharpeningMap.compose(sharpened: finished, plain: plainFinished)
         }
         let e = finished.extent
         return (finished, region.denormalized(in: e).integral.intersection(e))
@@ -52,8 +63,9 @@ public final class ZoomedRender: @unchecked Sendable {
     /// developed from the file's light held around the same part (`EditRenderer.decodeLight`), so
     /// a change to our noise reduction, sharpening or Exposure above the decoder's doesn't read
     /// the file again.
+    /// `holding` false: made for one render, and not kept.
     private func decode(_ source: EditRenderer.Source, settings s: EditSettings, scale: Double,
-                        region: CGRect, note: (String) -> Void) throws -> Held {
+                        region: CGRect, note: (String) -> Void, holding: Bool = true) throws -> Held {
         // Before decoding: a fill that comes meanwhile is put in again at the next render. One
         // decoded before a removal's fill was here (fetched from the store) isn't reused.
         let placed = s.placedPatches
@@ -111,6 +123,7 @@ public final class ZoomedRender: @unchecked Sendable {
         }
         let new = Held(settings: s, scale: scale, extent: made.extent, rect: made.rect, image: made.image, placed: placed,
                        maps: HeldMaps(rect: made.rect), light: light?.2)
+        guard holding else { return new }
         // Replaces the same decode of another area (panned away from), else the least used.
         held = [new] + held.filter { !($0.scale == scale && $0.settings.sameDecode(as: s)) }.prefix(max(capacity, 1) - 1)
         return new

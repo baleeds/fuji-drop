@@ -173,7 +173,8 @@ final class MacEditorModel: ObservableObject {
             if tool == .masks { findMasks() }
             if tool == .stock { scheduleThumbnails() }
             if tool != .masks { selectionOpen = false; showMask = false }
-            if tool != .detail { showBlurMap = false; showSharpening = false }
+            if tool != .detail { showBlurMap = false }
+            if tool != .detail, tool != .masks { showSharpening = false }
             if tool != .color { pickingNeutral = false }
             if tool == .remove { beginRemoving() } else { endRemoving() }
             pickedChanged()
@@ -229,16 +230,16 @@ final class MacEditorModel: ObservableObject {
     }
     /// RAFs whose LibRaw DNG is being made (`prepareBacking`).
     private var backingsPreparing: Set<URL> = []
-    /// The picture as what the capture sharpener adds (`LibRawBacking.showsSharpening`),
-    /// the eye beside RAW Sharpening. Off when leaving Detail.
+    /// The picture as what all sharpening adds (`SharpeningMap`): the eye beside RAW Sharpening,
+    /// Sharpening and a mask's Sharpening. Off when leaving Detail and Masks.
     @Published var showSharpening = false {
         didSet {
             guard showSharpening != oldValue else { return }
-            LibRawBacking.showsSharpening = showSharpening
-            engine?.releaseMemory()
             pictureChanged()
         }
     }
+    /// The picture shown is the sharpening map: the edit's, not Before's or while cropping.
+    private var showsSharpeningMap: Bool { showSharpening && !showingOriginal && !cropping }
 
     /// Puts a new engine (a new decode and reading) under the photo open once its LibRaw DNG is
     /// made: until then it showed Core Image's decode of the RAF. The edit, history, zoom and the
@@ -537,8 +538,6 @@ final class MacEditorModel: ObservableObject {
     /// preview, and the store gets both with one flush. The Library's other previews wait for
     /// it (`LibrarySession.storingPreview`).
     func leave() {
-        // The picture on screen was the sharpening map, not the edit: never its preview.
-        let showedMap = showSharpening
         showSharpening = false
         guard let photo, phase == .ready else { return }
         saveHistory()
@@ -548,7 +547,7 @@ final class MacEditorModel: ObservableObject {
         let edit = current, needsWrite = unsaved
         unsaved = false
         guard needsWrite || edited else { return }
-        let shown = lastExact?.settings == edit.settings && !showedMap ? lastExact?.image : nil
+        let shown = lastExact?.settings == edit.settings ? lastExact?.image : nil
         let engine = self.engine, masks = self.masks.masks, session = self.session
         session.storingPreview()
         Task {
@@ -1819,7 +1818,8 @@ final class MacEditorModel: ObservableObject {
         let allowDecode = !dragging
         let request = PhotoEngine.RenderRequest(
             settings: shownSettings, quality: allowDecode ? .exact : .interactive, allowDecode: allowDecode,
-            masks: masks.masks, overlay: overlay, scopeRegion: scopeTarget, scopeZoom: scopeZoom, scopes: showScopes)
+            masks: masks.masks, overlay: overlay, scopeRegion: scopeTarget, scopeZoom: scopeZoom, scopes: showScopes,
+            sharpeningMap: showsSharpeningMap)
         let edge = previewLongEdge, generation = self.generation
         return {
             engine.previewLongEdge = edge
@@ -1841,7 +1841,7 @@ final class MacEditorModel: ObservableObject {
             $0.area == request.scopeRegion && $0.settings == request.settings && $0.zoom == request.scopeZoom
         } == true
         if request.scopes, !sharper { scopes.set(vector: result.vectorTrace, waveform: result.waveformTrace, histogram: result.histogram) }
-        if request.quality == .exact, request.settings == settings, showsEditAsIs {
+        if request.quality == .exact, request.settings == settings, showsEditAsIs, !request.sharpeningMap {
             lastExact = (result.image, settings)
         }
         if detailWaiting, Self.analysisFits(result.analysis, settings) {
@@ -1883,7 +1883,7 @@ final class MacEditorModel: ObservableObject {
             // newer render, if any, has set it again.
             defer { if generation == self.latestDetail.get(), !self.detailWaiting { self.detailPending = false } }
             let analysis = self.analysis, masks = self.masks.masks, scopes = self.showScopes
-            let scopeRegion = self.scopeRegion, zoom = self.scopeZoom
+            let scopeRegion = self.scopeRegion, zoom = self.scopeZoom, map = self.showsSharpeningMap
             let masksFinding = if case .finding = self.masks { true } else { false }
             guard Self.analysisFits(analysis, s), !(masksFinding && s.needsMasks) else {
                 self.detailWaiting = true
@@ -1892,7 +1892,7 @@ final class MacEditorModel: ObservableObject {
             let latest = self.latestDetail
             let rendered = await Background.editorRAW {
                 engine.renderDetail(settings: s, region: region, longEdge: longEdge, analysis: analysis, masks: masks,
-                                    scopeRegion: scopeRegion, scopeZoom: zoom, scopes: scopes,
+                                    scopeRegion: scopeRegion, scopeZoom: zoom, scopes: scopes, sharpeningMap: map,
                                     isCurrent: { latest.get() == generation })
             }
             guard !Task.isCancelled, generation == latest.get(), self.engine === engine, let rendered else { return }

@@ -224,25 +224,18 @@ public enum LibRawBacking {
     /// Capture sharpening on brightness: unsharp mask (`detail` against `blurred`), edges below
     /// `threshold` faded out, and with `halo` the result held toward the 3×3 neighbourhood's own
     /// range (`low`, `high`: brightness) so edges don't overshoot into bright and dark rims.
-    /// With `map` 1, what it adds as a picture instead: mid grey where it adds nothing, lighter or
-    /// darker by 4 × what it adds to brightness (encoded).
     private static let captureSharpen = CIColorKernel(source: """
         kernel vec4 capSharpen(__sample image, __sample blurred, __sample low, __sample high,
-                               float amount, float threshold, float halo, float map) {
+                               float amount, float threshold, float halo) {
           vec3 w = vec3(0.2126, 0.7152, 0.0722);
           float l = dot(image.rgb, w);
           float d = l - dot(blurred.rgb, w);
           float k = threshold > 0.0 ? smoothstep(0.5 * threshold, 1.5 * threshold, abs(d)) : 1.0;
           float s = l + amount * k * d;
           s = mix(s, clamp(s, low.r, high.r), halo);
-          float g = clamp(0.5 + 4.0 * (s - l), 0.0, 1.0);
-          return map > 0.5 ? vec4(g, g, g, image.a) : vec4(image.rgb + (s - l), image.a);
+          return vec4(image.rgb + (s - l), image.a);
         }
         """)!
-
-    /// `detail` returns the sharpening map in place of the picture (the Mac's eye beside
-    /// RAW Sharpening).
-    nonisolated(unsafe) public static var showsSharpening = false
 
     /// Our noise reduction and sharpening on a backed decode at `scale` (of full size), driven by
     /// the edit's `noise` (each 0…1, Core Image's scale), on the sRGB-encoded picture:
@@ -286,8 +279,7 @@ public enum LibRawBacking {
             if radius > 0.3 { colour = colour.applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: radius]) }
             enc = lumaKeep.apply(extent: e, arguments: [enc, colour.cropped(to: e)]) ?? enc
         }
-        // With nothing to sharpen the map comes out mid grey all over.
-        if (noise.sharpness > 0.001 && full) || showsSharpening {
+        if noise.sharpness > 0.001, full {
             let blurred = enc.clampedToExtent()
                 .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: max(0.3, noise.radius * scale)]).cropped(to: e)
             // The neighbourhood's range only matters with Halo Suppression on.
@@ -297,8 +289,7 @@ public enum LibRawBacking {
                 low = gray.applyingFilter("CIMorphologyMinimum", parameters: [kCIInputRadiusKey: 1]).cropped(to: e)
                 high = gray.applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: 1]).cropped(to: e)
             }
-            let amount = noise.sharpness > 0.001 ? 1.6 * noise.sharpness : 0
-            let args: [Any] = [enc, blurred, low, high, amount, noise.threshold / 255, noise.halo, showsSharpening ? 1.0 : 0.0]
+            let args: [Any] = [enc, blurred, low, high, 1.6 * noise.sharpness, noise.threshold / 255, noise.halo]
             enc = captureSharpen.apply(extent: e, arguments: args) ?? enc
         }
         return expose(enc.applyingFilter("CISRGBToneCurveToLinear"), -gain).cropped(to: e)

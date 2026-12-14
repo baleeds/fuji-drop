@@ -65,10 +65,12 @@ public final class PhotoEngine: @unchecked Sendable {
         /// Marks the render as one the user waits for (`EnginePriority`): background measuring
         /// gives way to it. False for renders made ahead (`preload`).
         public var interactive: Bool
+        /// Show what sharpening adds (`SharpeningMap`) in place of the picture.
+        public var sharpeningMap: Bool
 
         public init(settings: EditSettings, quality: EditRenderer.Quality = .exact, allowDecode: Bool = true,
                     masks: EditMasks? = nil, overlay: MaskOverlay? = nil, scopeRegion: CGRect = PhotoEngine.wholePicture,
-                    scopeZoom: Double = 1, scopes: Bool = true, interactive: Bool = true) {
+                    scopeZoom: Double = 1, scopes: Bool = true, interactive: Bool = true, sharpeningMap: Bool = false) {
             self.settings = settings
             self.quality = quality
             self.allowDecode = allowDecode
@@ -78,6 +80,7 @@ public final class PhotoEngine: @unchecked Sendable {
             self.scopeZoom = scopeZoom
             self.scopes = scopes
             self.interactive = interactive
+            self.sharpeningMap = sharpeningMap
         }
     }
 
@@ -150,7 +153,8 @@ public final class PhotoEngine: @unchecked Sendable {
         let s = request.settings
         guard let (decoded, decodedWith) = previewDecode(for: s, allowDecode: request.allowDecode) else { return nil }
 
-        let key = Key(settings: s, quality: request.quality, overlay: request.overlay, hasMasks: request.masks != nil)
+        let key = Key(settings: s, quality: request.quality, overlay: request.overlay, hasMasks: request.masks != nil,
+                      sharpeningMap: request.sharpeningMap)
         let picture: (image: CGImage, measured: CIImage)
         if let hit = recent.first(where: { $0.key == key }) {
             picture = (hit.image, hit.measured)
@@ -174,7 +178,9 @@ public final class PhotoEngine: @unchecked Sendable {
                 }
             }
             var shown = finished
-            if let overlay = request.overlay, let tint = overlay.tint(request.masks ?? .unmeasured, guide: guide) {
+            if request.sharpeningMap, let plain = plainPicture(s, like: base, maps: maps, analysis: analysis, request: request) {
+                shown = SharpeningMap.compose(sharpened: finished, plain: plain)
+            } else if let overlay = request.overlay, let tint = overlay.tint(request.masks ?? .unmeasured, guide: guide) {
                 // Straightened and cropped like the picture so it lines up.
                 shown = EditRenderer.geometry(tint, settings: s).composited(over: finished)
             }
@@ -205,6 +211,25 @@ public final class PhotoEngine: @unchecked Sendable {
         }
         return RenderResult(image: picture.image, vectorTrace: traces.0, waveformTrace: traces.1, histogram: histogram,
                             analysis: heldAnalysis.flatMap { $0.matches(decodedWith) ? $0 : nil })
+    }
+
+    /// `s` finished with no sharpening (`SharpeningMap`), from a decode at the preview's size
+    /// (developed from the held light, on a RAF on LibRaw), not held. Nil if it can't be made
+    /// without decoding while the request may not, or `base` isn't at that size (resampled
+    /// mid-drag). Lock held.
+    private func plainPicture(_ s: EditSettings, like base: CIImage, maps: HeldMaps?, analysis: EditAnalysis?,
+                              request: RenderRequest) -> CIImage? {
+        let decoding = SharpeningMap.decodedWithoutSharpening(s, source: source)
+        guard let decoded = decodeLocked(decoding, longEdge: _previewLongEdge, decoding: request.allowDecode),
+              decoded.extent == base.extent
+        else { return nil }
+        let reading = maps.map { HeldMaps(readingFrom: $0) }
+        return EditRenderer.$quality.withValue(request.quality) {
+            EditRenderer.$heldMaps.withValue(reading) {
+                EditRenderer.finishWithGuide(decoded, settings: SharpeningMap.finishedWithoutSharpening(s), analysis: analysis,
+                                             masks: request.masks, noise: source.frameNoise, keepGuide: false).0
+            }
+        }
     }
 
     /// The analysis for `s` (measured from its decode at `EditAnalysis.decodeLongEdge`), or nil
@@ -289,7 +314,7 @@ public final class PhotoEngine: @unchecked Sendable {
     /// whole of `region`; none if `scopeRegion` isn't within the area rendered.
     public func renderDetail(settings s: EditSettings, region: CGRect, longEdge: Double = 1600,
                              analysis: EditAnalysis?, masks: EditMasks?, scopeRegion: CGRect? = nil,
-                             scopeZoom: Double = 1, scopes: Bool = true,
+                             scopeZoom: Double = 1, scopes: Bool = true, sharpeningMap: Bool = false,
                              isCurrent: () -> Bool = { true }, note: (String) -> Void = { _ in }) -> DetailResult? {
         detailLock.lock()
         defer { detailLock.unlock() }
@@ -302,7 +327,7 @@ public final class PhotoEngine: @unchecked Sendable {
             for attempt in 0..<2 {
                 zoomed.capacity = heldDecodes
                 guard let (finished, px) = try? zoomed.render(source, settings: s, scale: scale, region: region,
-                                                              analysis: analysis, masks: masks, note: note)
+                                                              analysis: analysis, masks: masks, sharpeningMap: sharpeningMap, note: note)
                 else { break }
                 updateDetailBytes()
                 guard px.width >= 1, px.height >= 1, let cg = EditRenderer.cgImage(finished.cropped(to: px)) else { break }
@@ -429,6 +454,7 @@ public final class PhotoEngine: @unchecked Sendable {
         let quality: EditRenderer.Quality
         let overlay: MaskOverlay?
         let hasMasks: Bool
+        let sharpeningMap: Bool
     }
     /// The last two pictures, newest first: with and without a mask tint, so Show Mask toggled
     /// back and forth costs one render, not two.

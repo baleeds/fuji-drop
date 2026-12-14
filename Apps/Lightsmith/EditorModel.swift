@@ -102,7 +102,8 @@ final class EditorModel: ObservableObject {
             // white balance.
             pickingNeutral = false
             if tool != .masks { selectionOpen = false; showMask = false }
-            if tool != .detail { showBlurMap = false; showSharpening = false }
+            if tool != .detail { showBlurMap = false }
+            if tool != .detail, tool != .masks { showSharpening = false }
             if tool == .remove { beginRemoving() } else { doneRemoving() }
             pictureChanged()
         }
@@ -151,18 +152,16 @@ final class EditorModel: ObservableObject {
             overlayChanged()
         }
     }
-    /// The RAW Sharpening eye (an edit on LibRaw): the picture as what the capture sharpener
-    /// adds (`LibRawBacking.showsSharpening`), mid grey where nothing. Off when leaving Detail,
-    /// and before the edit's preview is made, so it's never saved as the photo.
+    /// The picture as what all sharpening adds (`SharpeningMap`): the eye beside RAW Sharpening,
+    /// Sharpening and a mask's Sharpening. Off when leaving Detail and Masks.
     @Published var showSharpening = false {
         didSet {
             guard showSharpening != oldValue else { return }
-            LibRawBacking.showsSharpening = showSharpening
-            // The decodes held were made with the map, or without it.
-            engine?.releaseMemory()
             pictureChanged()
         }
     }
+    /// The picture shown is the sharpening map: the edit's, not Before's or while cropping.
+    private var showsSharpeningMap: Bool { showSharpening && !showingOriginal && tool != .crop }
     /// The Selection strip under the mask chips is open (docs/MASKS-PLAN.md, Masks panel): the
     /// selected mask's parts and their edges show, and the mask with them.
     @Published var selectionOpen = false {
@@ -1735,6 +1734,7 @@ final class EditorModel: ObservableObject {
             if settle > .zero { try? await Task.sleep(for: settle) }
             guard let self, !Task.isCancelled, !self.dragging, generation == self.detailGeneration else { return }
             let analysis = self.analysis, masks = self.masks.masks, zoom = self.scopeZoom, measure = self.measuresScopes
+            let map = self.showsSharpeningMap
             // Measured by the preview's render, or by the masks being found: wait for them
             // rather than measure again on the queue every zoomed render shares (seconds).
             let masksFinding = if case .finding = self.masks { true } else { false }
@@ -1751,7 +1751,7 @@ final class EditorModel: ObservableObject {
                 var result: PhotoEngine.DetailResult?
                 let took = clock.measure {
                     result = engine.renderDetail(settings: s, region: region, analysis: analysis, masks: masks, scopeZoom: zoom,
-                                                 scopes: measure, isCurrent: { latest.get() == generation },
+                                                 scopes: measure, sharpeningMap: map, isCurrent: { latest.get() == generation },
                                                  note: { RenderLog.write($0) })
                 }
                 // For the intermittent black frames (`RenderLog`): the sharp zoomed area, from the
@@ -1809,7 +1809,7 @@ final class EditorModel: ObservableObject {
         let request = PhotoEngine.RenderRequest(
             settings: s, quality: allowDecode ? .exact : .interactive, allowDecode: allowDecode,
             masks: masks.masks, overlay: overlay, scopeRegion: tool == .crop ? Self.wholePicture : visible,
-            scopeZoom: scopeZoom, scopes: measuresScopes)
+            scopeZoom: scopeZoom, scopes: measuresScopes, sharpeningMap: showsSharpeningMap)
         return {
             let clock = ContinuousClock()
             var result: PhotoEngine.RenderResult?
@@ -2022,7 +2022,6 @@ final class EditorModel: ObservableObject {
         let key = target.key
         guard !readOnly, conflict == nil, let id = libraryVariant else { return }
         autosaveTask?.cancel()
-        showSharpening = false
         Task {
             guard let library = AppLibrary.shared.library else { return }
             guard await writeVariant() else { return }

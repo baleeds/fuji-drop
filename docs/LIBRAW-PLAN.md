@@ -57,9 +57,17 @@ Measured Dec 13 (renders adjusted to the same tone, high-pass RMS of brightness)
   - The Noise Reduction and RAW Sharpening steps are skipped below half size, where the
     resampling removes them.
   - On a RAF with no backing yet (or one LibRaw can't decode), Apple's noise reduction, sharpening and moiré
-    reduction are turned off and this step stands in (`LibRawBacking.ownsDetail`).
-- **Sharpening map** (Mac and phone): an eye beside RAW Sharpening shows mid grey plus 4 × what the
-  sharpener adds. It still goes through the rest of the edit.
+    reduction are turned off and this step stands in (`LibRawBacking.uses`).
+- **Held light** (`EditRenderer.decodeLight` / `developed`): the engine and the zoomed render
+  hold the file's decode before this step, so noise, sharpening and Exposure above the
+  decoder's develop again in memory without reading the file. Measured on DSCF1737 at a 4000 px
+  Mac preview: decode 130 ms, this step 52 ms; with the split, a sharpening drag 43 ms (exact,
+  where a drag used to keep the old picture), Exposure 48 ms, white balance 164 ms (reads the
+  file); developed and from-scratch pictures identical.
+- **Sharpening map** (`SharpeningMap`, Mac and phone): one eye beside RAW Sharpening, Sharpening
+  and a mask's Sharpening. The finished edit with every sharpening off, in grey, with what all of
+  it adds to brightness boosted 10×. A render option (`RenderRequest.sharpeningMap`,
+  `renderDetail`): nothing the engine holds is made from it. 133 ms at 4000 px on the Mac.
 - **Cache.** Backings are stored in Caches/LibRawBacking, named by file name and size, so a
   RAF purged and downloaded again finds its backing.
   - Each backing's modification date is touched on use, at most hourly.
@@ -176,9 +184,8 @@ Not yet measured: an X-T4 backing on the phone.
 
 ### 3. Phone controls: built (Dec 14)
 
-Radius, Threshold, Halo Suppression and the sharpening map (an eye beside RAW Sharpening), as on
-the Mac, for an edit on LibRaw. The map is turned off when leaving Detail and before the edit's
-preview is made, on both devices, so it is never saved as the photo's preview.
+Radius, Threshold, Halo Suppression and the sharpening map, as on the Mac, for an edit on
+LibRaw. The map is turned off when leaving Detail and Masks.
 
 ### Later
 

@@ -1703,6 +1703,19 @@ private struct EyeButton: View {
 }
 
 /// A small icon button with a finger-sized target: accent when `on`.
+/// The eye beside each sharpening slider: the picture as what all sharpening adds
+/// (`SharpeningMap`), one switch for all of them.
+private struct SharpeningEye: View {
+    @ObservedObject var model: EditorModel
+
+    var body: some View {
+        IconButton(model.showSharpening ? "eye.fill" : "eye", on: model.showSharpening,
+                   label: model.showSharpening ? "Show the Photo" : "Show What Sharpening Adds") {
+            model.showSharpening.toggle()
+        }
+    }
+}
+
 private struct IconButton: View {
     let systemImage: String
     var on = false
@@ -2000,7 +2013,11 @@ private struct MaskSliders: View {
         case .dehaze: EditSlider("Dehaze", value: value, model: model)
         case .clarity: EditSlider("Clarity", value: value, model: model)
         case .texture: EditSlider("Texture", value: value, model: model)
-        case .sharpening: EditSlider("Sharpening", value: value, model: model)
+        case .sharpening:
+            HStack(spacing: 8) {
+                EditSlider("Sharpening", value: value, model: model)
+                SharpeningEye(model: model)
+            }
         case .warmth: EditSlider("Warmth", value: value, model: model)
         case .temperature:
             EditSlider("Temperature", value: value, model: model, display: { v in
@@ -2034,7 +2051,10 @@ private struct DetailControls: View {
             SectionHeader("Structure", first: true)
             EditSlider("Texture", value: $model.settings.texture, model: model)
             EditSlider("Clarity", value: $model.settings.clarity, model: model)
-            EditSlider("Sharpening", value: $model.settings.sharpening, model: model)
+            HStack(spacing: 8) {
+                EditSlider("Sharpening", value: $model.settings.sharpening, model: model)
+                SharpeningEye(model: model)
+            }
             SectionHeader("Lens")
             HStack(spacing: 8) {
                 EditSlider("Lens Blur", value: $model.settings.lensBlur, range: 0...1, model: model)
@@ -2050,10 +2070,7 @@ private struct DetailControls: View {
                 if let url = model.source?.url, LibRawBacking.uses(url) {
                     HStack(spacing: 8) {
                         slider("RAW Sharpening", \.sharpness, tuned)
-                        IconButton(model.showSharpening ? "eye.fill" : "eye", on: model.showSharpening,
-                                   label: model.showSharpening ? "Show the Photo" : "Show What RAW Sharpening Adds") {
-                            model.showSharpening.toggle()
-                        }
+                        SharpeningEye(model: model)
                     }
                     slider("Radius", \.radius, tuned, range: 0.3...2, format: "%.1f px")
                     slider("Threshold", \.threshold, tuned, range: 0...10, format: "%.1f")

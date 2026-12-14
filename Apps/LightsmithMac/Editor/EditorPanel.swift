@@ -659,6 +659,22 @@ private struct WheelControls: View {
     }
 }
 
+/// The eye beside each sharpening slider: the picture as what all sharpening adds
+/// (`SharpeningMap`), one switch for all of them.
+private struct SharpeningEye: View {
+    @ObservedObject var model: MacEditorModel
+
+    var body: some View {
+        Button { model.showSharpening.toggle() } label: {
+            Image(systemName: model.showSharpening ? "eye.fill" : "eye")
+                .foregroundStyle(model.showSharpening ? Color.accentColor : .secondary)
+        }
+        .buttonStyle(.borderless)
+        .help(model.showSharpening ? "Show the photo"
+              : "Show what sharpening adds (RAW Sharpening, Sharpening and the masks'): the photo in grey with its sharpened edges boosted 10× (best at 100 %)")
+    }
+}
+
 /// Detail: Texture, Clarity and Sharpening on the whole frame (each mask has its own), Lens
 /// Blur (each mask adds to it), then noise reduction and RAW sharpening (RAFs, starting from values tuned for the ISO).
 private struct DetailControls: View {
@@ -668,7 +684,10 @@ private struct DetailControls: View {
         SectionHeader("Structure", first: true)
         EditSlider("Texture", value: $model.settings.texture, model: model)
         EditSlider("Clarity", value: $model.settings.clarity, model: model)
-        EditSlider("Sharpening", value: $model.settings.sharpening, model: model)
+        HStack(spacing: 6) {
+            EditSlider("Sharpening", value: $model.settings.sharpening, model: model)
+            SharpeningEye(model: model)
+        }
         SectionHeader("Lens")
         HStack(spacing: 6) {
             EditSlider("Lens Blur", value: $model.settings.lensBlur, range: 0...1, model: model)
@@ -688,12 +707,7 @@ private struct DetailControls: View {
             if let url = model.source?.url, LibRawBacking.uses(url) {
                 HStack(spacing: 6) {
                     slider("RAW Sharpening", \.sharpness, tuned)
-                    Button { model.showSharpening.toggle() } label: {
-                        Image(systemName: model.showSharpening ? "eye.fill" : "eye")
-                            .foregroundStyle(model.showSharpening ? Color.accentColor : .secondary)
-                    }
-                    .buttonStyle(.borderless)
-                    .help(model.showSharpening ? "Show the photo" : "Show what RAW Sharpening adds: grey where nothing, lighter and darker where it sharpens (best at 100 %)")
+                    SharpeningEye(model: model)
                 }
                 slider("Radius", \.radius, tuned, range: 0.3...2, format: "%.1f px")
                 slider("Threshold", \.threshold, tuned, range: 0...10, format: "%.1f")
@@ -1137,6 +1151,11 @@ private struct MaskSliders: View {
         case .tint: EditSlider("Tint", value: value, model: model, display: EditRenderer.Source.tintLabel)
         case .lensBlur: EditSlider("Lens Blur", value: value, model: model)
         case .uniformity: EditSlider("Uniformity", value: value, range: 0...1, model: model)
+        case .sharpening:
+            HStack(spacing: 6) {
+                EditSlider("Sharpening", value: value, model: model)
+                SharpeningEye(model: model)
+            }
         default: EditSlider(kind.rawValue.capitalized, value: value, model: model)
         }
     }
