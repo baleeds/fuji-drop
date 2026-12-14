@@ -101,8 +101,13 @@ import Foundation
 /// - 28: Soften (`soften`, `ColorSoften`): the most saturated colours eased in before the stock.
 ///   New edits start at `defaultSoften`; earlier edits open at none, so render as they did. Only
 ///   edits that use it are saved as 28, so older apps, which would drop it, leave those alone.
+/// - 29: the sharpener's Radius, Threshold and Halo Suppression (`Noise.radius`, `threshold`,
+///   `halo`), for our own sharpening on a RAF on LibRaw. Only edits that move one off its default
+///   are saved as 29, so older apps, which would drop them, leave those alone.
 public struct EditSettings: Codable, Equatable, Sendable {
-    public static let currentVersion = 28
+    public static let currentVersion = 29
+    /// The first version with the sharpener's Radius, Threshold and Halo; edits without them save as an earlier one.
+    static let sharpenerVersion = 29
     /// The first version with Soften; edits without it save as an earlier one.
     static let softenVersion = 28
     /// The first version with Skin's Uniformity; edits without it save as an earlier one.
@@ -255,6 +260,11 @@ public struct EditSettings: Codable, Equatable, Sendable {
         public var halo: Double
 
         public static let defaultRadius = 0.8, defaultThreshold = 1.0, defaultHalo = 0.0
+
+        /// Whether Radius, Threshold or Halo Suppression is off its default (version 29).
+        var usesSharpenerControls: Bool {
+            abs(radius - Self.defaultRadius) > 0.001 || abs(threshold - Self.defaultThreshold) > 0.001 || abs(halo - Self.defaultHalo) > 0.001
+        }
 
         public init(luminance: Double, color: Double, sharpness: Double, radius: Double = Noise.defaultRadius,
                     threshold: Double = Noise.defaultThreshold, halo: Double = Noise.defaultHalo) {
@@ -885,7 +895,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
     var forStorage: EditSettings {
         var s = self
         // The newest feature it uses, else the oldest version this format is still read as.
-        let uses = [(Self.softenVersion, soften > 0.001), (Self.skinUniformityVersion, activeLayers.contains { $0.adjustments.usesUniformity }),
+        let uses = [(Self.sharpenerVersion, noise?.usesSharpenerControls == true), (Self.softenVersion, soften > 0.001), (Self.skinUniformityVersion, activeLayers.contains { $0.adjustments.usesUniformity }),
                     (Self.maskColorToolsVersion, activeLayers.contains { $0.adjustments.usesColorTools }),
                     (Self.drawnHighlightsVersion, activeLayers.contains { $0.region.isDrawn && $0.adjustments.usesHighlights }),
                     (Self.lensBlurVersion, abs(lensBlur) > 0.001 || activeLayers.contains { $0.adjustments.usesLensBlur }), (Self.removalsVersion, !removals.isEmpty), (Self.uprightVersion, usesUpright), (Self.maskSelectionsVersion, layers.contains { $0.isCombined || $0.isDrawn }),

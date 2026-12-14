@@ -154,6 +154,14 @@ public enum XTransDecoder {
         public var inset: (x: Int, y: Int, width: Int, height: Int)?
     }
 
+    /// Whether LibRaw opens `url` as an X-Trans frame (`filters == 9`), without unpacking it:
+    /// false for a Bayer RAF (X-A, GFX, XF10), a body LibRaw doesn't know, or a file it can't read.
+    public static func isXTrans(_ url: URL) -> Bool {
+        guard let lr = try? open(url, crop: nil, keepFlip: true) else { return false }
+        defer { libraw_close(lr) }
+        return lr.pointee.idata.filters == 9
+    }
+
     public static func layout(_ url: URL) throws -> Layout {
         let lr = try open(url, crop: nil, keepFlip: true)
         defer { libraw_close(lr) }

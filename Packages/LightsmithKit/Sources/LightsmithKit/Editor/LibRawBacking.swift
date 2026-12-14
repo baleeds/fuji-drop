@@ -1,4 +1,5 @@
 import CoreImage
+import CryptoKit
 import Foundation
 
 /// Edits X-Trans RAFs from LibRaw's demosaic instead of Core Image's (docs/LIBRAW-PLAN.md).
@@ -13,36 +14,50 @@ import Foundation
 /// frame so masks, crops and removals line up. Every X-Trans RAF decodes with LibRaw: once that
 /// DNG exists, `EditRenderer.rawFilter` decodes it instead of the RAF; white balance, exposure
 /// and headroom work as before. Core Image has no noise controls for a linear DNG, so the edit's
-/// noise controls drive our own (`detail`). Other RAWs decode with Core Image.
+/// noise controls drive our own (`detail`). Other RAWs decode with Core Image, and so does a
+/// RAF that isn't X-Trans (X-A, GFX), one LibRaw can't open, or one whose backing failed.
 public enum LibRawBacking {
-    /// Whether `raw` decodes with LibRaw: an X-Trans RAF. A RAF from a Fuji without an X-Trans
-    /// sensor (an X-A body, a GFX) is found out at its first conversion (`cannotBack`).
+    /// Whether `raw` decodes with LibRaw: an X-Trans RAF (LibRaw asked once per file) whose
+    /// backing hasn't failed this run.
     public static func uses(_ raw: URL) -> Bool {
-        raw.pathExtension.lowercased() == "raf" && !forcesApple && !cannotBack(raw)
+        guard raw.pathExtension.lowercased() == "raf", !forcesApple, let file = File(raw) else { return false }
+        if let known = probeLock.withLock({ probes[file.path].flatMap { $0.size == file.size ? $0 : nil } }),
+           let usable = known.usable {
+            return usable
+        }
+        let usable = XTransDecoder.isXTrans(raw)
+        probeLock.withLock { probes[file.path, default: Probe(size: file.size)].usable = usable }
+        return usable
     }
 
-    private static let stateLock = NSLock()
-    /// Whether each RAF asked about can't be backed, by path: looked up once a session.
-    nonisolated(unsafe) private static var unbackable: [String: Bool] = [:]
-
-    /// Whether `raw` was found not to be X-Trans (a marker beside where its backing would be).
-    public static func cannotBack(_ raw: URL) -> Bool {
-        let key = raw.standardizedFileURL.path
-        if let known = stateLock.withLock({ unbackable[key] }) { return known }
-        let marked = markerURL(for: raw).map { FileManager.default.fileExists(atPath: $0.path) } ?? false
-        stateLock.withLock { unbackable[key] = marked }
-        return marked
+    /// Marks `raw`'s backing as failed: it decodes with Core Image for the rest of the run, so a
+    /// RAF LibRaw rejects (or that runs the phone out of memory) isn't tried on every open.
+    static func failed(_ raw: URL) {
+        guard let file = File(raw) else { return }
+        probeLock.withLock { probes[file.path, default: Probe(size: file.size)].usable = false }
     }
 
-    /// Records that `raw` can't be backed, for this session and the next.
-    private static func markUnbackable(_ raw: URL) {
-        stateLock.withLock { unbackable[raw.standardizedFileURL.path] = true }
-        guard let marker = markerURL(for: raw) else { return }
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        FileManager.default.createFile(atPath: marker.path, contents: nil)
+    /// A RAF's path and size: what its probe is remembered by.
+    private struct File {
+        var path: String, size: Int
+        init?(_ raw: URL) {
+            path = raw.standardizedFileURL.path
+            guard let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.intValue
+            else { return nil }
+            self.size = size
+        }
     }
 
-    static func markerURL(for raw: URL) -> URL? { cacheURL(for: raw)?.appendingPathExtension("none") }
+    /// What's known about a RAF, by path, for as long as its size stays the same.
+    private struct Probe {
+        var size: Int
+        /// Whether it decodes with LibRaw (`uses`); nil until asked.
+        var usable: Bool?
+        /// `fingerprint`; nil until asked.
+        var fingerprint: String?
+    }
+    private static let probeLock = NSLock()
+    nonisolated(unsafe) private static var probes: [String: Probe] = [:]
 
     /// Probes only: Core Image's decode of every RAW, to compare with LibRaw's.
     nonisolated(unsafe) static var forcesApple = false
@@ -55,25 +70,41 @@ public enum LibRawBacking {
             .appendingPathComponent("LibRawBacking", isDirectory: true)
     }
 
-    /// Where `raw`'s DNG is (or would be) cached: by name and size, as `RawCache` keys RAWs, so a
-    /// RAF purged and downloaded again (a new modification date) finds its backing.
+    /// Where `raw`'s DNG is (or would be) cached: by name, size and a hash of the file's start
+    /// (`fingerprint`), never its modification date, so a RAF purged and downloaded again finds
+    /// its backing. Name and size alone aren't enough: uncompressed X-T1 and X-E2 RAFs are all the
+    /// same size, and DSCF numbers repeat across bodies and when the counter rolls over.
     static func cacheURL(for raw: URL) -> URL? {
-        guard let size = try? raw.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return nil }
-        return directory.appendingPathComponent("\(raw.deletingPathExtension().lastPathComponent)-\(size)\(formatSuffix)")
+        guard let file = File(raw) else { return nil }
+        var print = probeLock.withLock { probes[file.path].flatMap { $0.size == file.size ? $0.fingerprint : nil } }
+        if print == nil {
+            print = fingerprint(of: raw)
+            probeLock.withLock { probes[file.path, default: Probe(size: file.size)].fingerprint = print }
+        }
+        guard let print else { return nil }
+        return directory.appendingPathComponent("\(raw.deletingPathExtension().lastPathComponent)-\(file.size)-\(print)\(formatSuffix)")
+    }
+
+    /// 16 hex digits of SHA-256 over the file's first 64 KB: the RAF's header and its preview's
+    /// EXIF (capture time, serial number) and first JPEG data, different for every frame.
+    static func fingerprint(of raw: URL) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: raw) else { return nil }
+        defer { try? handle.close() }
+        guard let head = try? handle.read(upToCount: 64 << 10), !head.isEmpty else { return nil }
+        return SHA256.hash(data: head).prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 
     /// The format's part of a backing's name; a backing in any other is deleted (`removeOldFormats`).
-    static let formatSuffix = "-v4.dng"
+    static let formatSuffix = "-v5.dng"
 
     /// The DNG to decode in place of `raw`, once it has been prepared. Marks it used (its
     /// modification date, at most hourly) for `trim`.
     public static func backing(for raw: URL) -> URL? {
-        guard uses(raw) else { return nil }
-        if let export = exportBacking, export.raw == raw.standardizedFileURL.path { return export.dng }
-        guard let url = cacheURL(for: raw),
+        guard uses(raw), let url = cacheURL(for: raw),
               let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
         else { return nil }
-        if modified.timeIntervalSinceNow < -3600 {
+        // An export's own reads don't count as use (`exporting`).
+        if modified.timeIntervalSinceNow < -3600, !inExport(url) {
             try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
         }
         return url
@@ -92,46 +123,66 @@ public enum LibRawBacking {
         uses(raw) && backing(for: raw) == nil
     }
 
-    /// The backing an export made for itself (`exporting`): seen by its own decodes only.
-    struct ExportBacking: Sendable {
-        let raw: String, dng: URL
-    }
-    @TaskLocal static var exportBacking: ExportBacking?
+    private static let exportLock = NSLock()
+    /// Backings exports are reading, by path, with how many: `trim` leaves them alone.
+    nonisolated(unsafe) private static var exportReads: [String: Int] = [:]
 
-    /// Runs `body` (an export of `raw`) with `raw` backed: by its cached backing if there is one,
-    /// else by one made now in the temporary folder and deleted after: never cached, so exporting
-    /// a batch doesn't push the backings of photos being edited out of the cache (`trim`). For a
-    /// RAW it can't back, just runs `body`.
+    private static func inExport(_ url: URL) -> Bool { exportLock.withLock { exportReads[url.path] != nil } }
+
+    /// Runs `body` (an export of `raw`) with `raw` backed, its backing made now if there's none.
+    /// One made for an export is cached as the least recently used, so it's the first `trim`
+    /// drops: exporting a batch doesn't push the backings of photos being edited out of the cache,
+    /// while the editor (or another export) can still use it like any other, at the same path.
+    /// While `body` runs its backing is never trimmed. If the backing can't be made, `body` runs
+    /// on Core Image's decode (`failed`).
     public static func exporting<T>(_ raw: URL, _ body: () throws -> T) throws -> T {
-        guard needsPreparing(raw) else { return try body() }
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("LibRawExport-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let dng = folder.appendingPathComponent("backing.dng")
-        do {
-            try write(raw, to: dng)
-        } catch where cannotBack(raw) {
-            // Not X-Trans: exported from Core Image's decode, as any other RAW.
-            return try body()
+        guard uses(raw), let url = cacheURL(for: raw) else { return try body() }
+        exportLock.withLock { exportReads[url.path, default: 0] += 1 }
+        defer {
+            exportLock.withLock {
+                exportReads[url.path]! -= 1
+                if exportReads[url.path] == 0 { exportReads[url.path] = nil }
+            }
         }
-        return try $exportBacking.withValue(ExportBacking(raw: raw.standardizedFileURL.path, dng: dng)) { try body() }
+        if backing(for: raw) == nil { _ = try? prepare(raw, forExport: true) }
+        return try body()
     }
+
+    /// One lock per backing, so it's made once when the editor and exports ask together.
+    private static let preparingLock = NSLock()
+    nonisolated(unsafe) private static var preparing: [String: NSLock] = [:]
 
     /// Converts `raw` to its cached DNG (blocking, heavy: hundreds of MB, ~2–3 s on a Mac).
-    /// Returns the DNG and a line for the log.
+    /// Returns the DNG and a line for the log. If it can't, `raw` decodes with Core Image from
+    /// then on (`failed`). `forExport`: made for an export, so the first to be trimmed.
     @discardableResult
-    public static func prepare(_ raw: URL) throws -> (dng: URL, report: String) {
+    public static func prepare(_ raw: URL, forExport: Bool = false) throws -> (dng: URL, report: String) {
         guard let url = cacheURL(for: raw) else { throw EditRenderer.RenderError.cannotDecode(raw.lastPathComponent) }
-        if FileManager.default.fileExists(atPath: url.path) { return (url, "cached") }
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        removeOldFormats()
-        let report = try write(raw, to: url)
-        trim(keeping: url)
-        return (url, report)
+        let lock = preparingLock.withLock {
+            if let lock = preparing[url.path] { return lock }
+            let lock = NSLock()
+            preparing[url.path] = lock
+            return lock
+        }
+        return try lock.withLock {
+            if FileManager.default.fileExists(atPath: url.path) { return (url, "cached") }
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            removeOldFormats()
+            let report: String
+            do { report = try write(raw, to: url) } catch {
+                failed(raw)
+                throw error
+            }
+            if forExport {
+                try? FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 0)], ofItemAtPath: url.path)
+            }
+            trim(keeping: url)
+            return (url, report)
+        }
     }
 
-    /// Converts `raw` to a backing DNG at `url` (through a ".partial" beside it). Returns a line
-    /// for the log.
+    /// Converts `raw` to a backing DNG at `url` (through a ".partial" of its own beside it).
+    /// Returns a line for the log.
     @discardableResult
     static func write(_ raw: URL, to url: URL) throws -> String {
         let start = Date()
@@ -143,13 +194,7 @@ public enum LibRawBacking {
         let baseline = Double(apple.baselineExposure)
         let layout = try XTransDecoder.layout(raw)
 
-        var frame: XTransImage
-        do {
-            frame = try XTransDecoder.decode(raw)
-        } catch XTransDecoder.DecodeError.notXTrans(let why) {
-            markUnbackable(raw)
-            throw XTransDecoder.DecodeError.notXTrans(why)
-        }
+        var frame = try XTransDecoder.decode(raw)
         let decoded = Date()
         let native = ColorCleanup.clean(frame)
         frame.pixels = []
@@ -157,7 +202,7 @@ public enum LibRawBacking {
         let image = LinearImage(width: frame.width, height: frame.height, samples: .integer(native), crop: crop,
                                 wb: frame.wb, camXYZ: frame.camXYZ, make: frame.make, model: frame.model,
                                 properties: frame.properties)
-        let partial = url.appendingPathExtension("partial")
+        let partial = url.appendingPathExtension("\(UUID().uuidString).partial")
         // The RAF's own BaselineExposure only: the editor adds the DR stops itself
         // (`Source.filmBaseExposure`), from the RAF.
         try DNGWriter.write(image, to: partial, baselineExposure: baseline, preview: nil, compression: compression,
@@ -169,23 +214,25 @@ public enum LibRawBacking {
                             crop.x, crop.y, crop.width, crop.height, frame.width, frame.height)
     }
 
-    /// Deletes backings in an earlier format (v1: uncompressed; v3: RawTherapee's matrices), which
-    /// are never read again, and conversions cut short (a crash, the app killed) over 10 minutes
-    /// ago, which nothing else would remove.
+    /// Deletes backings in an earlier format (v1: uncompressed; v3: RawTherapee's matrices; v4:
+    /// named by name and size alone), which are never read again, and ".partial"s more than ten
+    /// minutes old: left by a write that was interrupted (the app killed), and never finished.
     static func removeOldFormats(in folder: URL = directory) {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        for name in names where !name.hasSuffix(formatSuffix) && !name.hasSuffix(formatSuffix + ".none") {
-            let url = folder.appendingPathComponent(name)
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        for file in files {
+            let name = file.lastPathComponent
             if name.hasSuffix(".partial") {
-                let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-                guard let modified, modified.timeIntervalSinceNow < -600 else { continue }
+                let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+                guard modified.timeIntervalSinceNow < -600 else { continue }
+            } else if name.hasSuffix(formatSuffix) {
+                continue
             }
-            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(at: file)
         }
     }
 
     /// Deletes the least recently used backings (by modification date) until the rest fit
-    /// `cacheLimit`; never `keeping`.
+    /// `cacheLimit`; never `keeping`, nor one an export is reading.
     static func trim(in folder: URL = directory, keeping: URL? = nil, limit: Int64 = cacheLimit) {
         let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey]
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys)) ?? []
@@ -196,7 +243,7 @@ public enum LibRawBacking {
         var total = entries.reduce(0) { $0 + $1.1 }
         while total > limit, let oldest = entries.first {
             entries.removeFirst()
-            if oldest.0.standardizedFileURL == keeping?.standardizedFileURL { continue }
+            if oldest.0.standardizedFileURL == keeping?.standardizedFileURL || inExport(oldest.0) { continue }
             try? FileManager.default.removeItem(at: oldest.0)
             total -= oldest.1
         }

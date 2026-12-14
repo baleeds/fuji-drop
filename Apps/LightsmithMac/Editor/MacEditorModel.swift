@@ -234,8 +234,8 @@ final class MacEditorModel: ObservableObject {
     }
 
     /// Puts a new engine (a new decode and reading) under the photo open once its LibRaw DNG is
-    /// made (until then it showed Core Image's decode of the RAF), or once it's found LibRaw can't
-    /// back it (not X-Trans: Core Image's own noise reduction and sharpening from now on). The
+    /// made (until then it showed Core Image's decode of the RAF), or once its backing fails (Core
+    /// Image's decode, with its own noise reduction and sharpening, from then on). The
     /// edit, history, zoom and the pictures on screen stay until the new ones replace them, so
     /// nothing flashes.
     private func replaceEngine(_ raw: URL) {
@@ -278,10 +278,10 @@ final class MacEditorModel: ObservableObject {
             case .success(let report):
                 Self.log.notice("\(report, privacy: .public)")
                 if source?.url == raw { replaceEngine(raw) }
-            case .failure where LibRawBacking.cannotBack(raw):
-                if source?.url == raw { replaceEngine(raw) }
             case .failure(let error):
-                say("Couldn't read this RAW in full detail: \(error.localizedDescription)", error: true)
+                // It decodes with Core Image now (`LibRawBacking.failed`): a new engine for that.
+                say("Couldn't read this RAW in full detail, so it uses Apple's decode: \(error.localizedDescription)", error: true)
+                if source?.url == raw { replaceEngine(raw) }
             }
         }
     }

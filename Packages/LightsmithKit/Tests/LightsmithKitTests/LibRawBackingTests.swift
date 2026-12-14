@@ -3,10 +3,71 @@ import CoreImage
 import XCTest
 
 final class LibRawBackingTests: XCTestCase {
-    func testRAFsDecodeWithLibRawOtherRAWsWithApple() {
-        XCTAssertTrue(LibRawBacking.uses(URL(fileURLWithPath: "/x/DSCF0001.RAF")))
-        XCTAssertTrue(LibRawBacking.uses(URL(fileURLWithPath: "/x/DSCF0001.raf")))
+    func testOnlyXTransRAFsDecodeWithLibRaw() throws {
         XCTAssertFalse(LibRawBacking.uses(URL(fileURLWithPath: "/x/DSC_0001.NEF")))
+        XCTAssertFalse(LibRawBacking.uses(URL(fileURLWithPath: "/x/DSCF0001.RAF")), "missing")
+        let dir = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let notARAF = dir.appendingPathComponent("DSCF0001.RAF")
+        try Data(count: 4096).write(to: notARAF)
+        XCTAssertFalse(LibRawBacking.uses(notARAF), "LibRaw can't open it")
+        XCTAssertFalse(LibRawBacking.needsPreparing(notARAF))
+        guard let raf = FilmPathProbeTests.rafs.first(where: { $0.pathExtension.uppercased() == "RAF" }) else { return }
+        XCTAssertTrue(LibRawBacking.uses(raf), raf.lastPathComponent)
+    }
+
+    /// A RAF whose backing failed decodes with Core Image after, and isn't tried again.
+    func testAFailedBackingIsNotTriedAgain() throws {
+        guard let raf = FilmPathProbeTests.rafs.first(where: { $0.pathExtension.uppercased() == "RAF" }) else {
+            throw XCTSkip("Set LIGHTSMITH_SAMPLES=1 (samples/*.RAF) or LIGHTSMITH_TEST_RAF.")
+        }
+        let dir = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let copy = dir.appendingPathComponent(raf.lastPathComponent)
+        try FileManager.default.copyItem(at: raf, to: copy)
+        XCTAssertTrue(LibRawBacking.uses(copy))
+        LibRawBacking.failed(copy)
+        XCTAssertFalse(LibRawBacking.uses(copy))
+        XCTAssertFalse(LibRawBacking.needsPreparing(copy))
+    }
+
+    /// An export makes the RAF's cached backing, the first to be trimmed, and decodes from it;
+    /// a second export (or the editor) finds it.
+    func testAnExportsBackingIsCachedAsLeastRecentlyUsed() throws {
+        guard let raf = FilmPathProbeTests.rafs.first(where: { $0.pathExtension.uppercased() == "RAF" }) else {
+            throw XCTSkip("Set LIGHTSMITH_SAMPLES=1 (samples/*.RAF) or LIGHTSMITH_TEST_RAF.")
+        }
+        let dir = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let copy = dir.appendingPathComponent(raf.lastPathComponent)
+        try FileManager.default.copyItem(at: raf, to: copy)
+        let cached = try XCTUnwrap(LibRawBacking.cacheURL(for: copy))
+        try? FileManager.default.removeItem(at: cached)
+        defer { try? FileManager.default.removeItem(at: cached) }
+        XCTAssertTrue(LibRawBacking.needsPreparing(copy))
+        let used = try LibRawBacking.exporting(copy) { LibRawBacking.backing(for: copy) }
+        XCTAssertEqual(used, cached)
+        let modified = try XCTUnwrap(cached.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+        XCTAssertLessThan(modified.timeIntervalSince1970, 3600, "the oldest, despite the export's reads")
+        XCTAssertFalse(LibRawBacking.needsPreparing(copy))
+    }
+
+    /// Edits that move Radius, Threshold or Halo save as 29, so older apps leave them alone.
+    func testSharpenerControlsSaveAsVersion29() {
+        var s = EditSettings()
+        s.noise = EditSettings.Noise(luminance: 0.2, color: 0.5, sharpness: 0.8)
+        XCTAssertLessThan(s.forStorage.version, EditSettings.sharpenerVersion)
+        s.noise?.radius = 1.5
+        XCTAssertEqual(s.forStorage.version, EditSettings.sharpenerVersion)
+        s.noise?.radius = EditSettings.Noise.defaultRadius
+        s.noise?.halo = 0.4
+        XCTAssertEqual(s.forStorage.version, EditSettings.sharpenerVersion)
+    }
+
+    private func temporaryFolder() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
     }
 
     /// Dec 14's builds could save an edit on Apple as version 27: it opens as any other edit.
@@ -37,6 +98,35 @@ final class LibRawBackingTests: XCTestCase {
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 0)], ofItemAtPath: raf.path)
         XCTAssertEqual(LibRawBacking.cacheURL(for: raf), first)
         XCTAssertTrue(first?.lastPathComponent.hasPrefix("DSCF0001-1234-") == true)
+    }
+
+    /// Two photos with the same name and size (uncompressed RAFs from two bodies) get their own.
+    func testCacheNameTellsSameNamedSameSizedPhotosApart() throws {
+        let dir = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let a = dir.appendingPathComponent("a", isDirectory: true), b = dir.appendingPathComponent("b", isDirectory: true)
+        for (folder, byte) in [(a, UInt8(1)), (b, UInt8(2))] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            var data = Data(count: 1234)
+            data[100] = byte
+            try data.write(to: folder.appendingPathComponent("DSCF0001.RAF"))
+        }
+        let first = try XCTUnwrap(LibRawBacking.cacheURL(for: a.appendingPathComponent("DSCF0001.RAF")))
+        let second = try XCTUnwrap(LibRawBacking.cacheURL(for: b.appendingPathComponent("DSCF0001.RAF")))
+        XCTAssertNotEqual(first, second)
+    }
+
+    /// Interrupted writes' ".partial"s go once they're stale, and backings in older formats.
+    func testStalePartialsAndOldFormatsAreDeleted() throws {
+        let dir = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let names = ["P-1-ab\(LibRawBacking.formatSuffix)", "P-1-v4.dng", "Q\(LibRawBacking.formatSuffix).x.partial",
+                     "R\(LibRawBacking.formatSuffix).y.partial"]
+        for name in names { try Data(count: 10).write(to: dir.appendingPathComponent(name)) }
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-3600)],
+                                              ofItemAtPath: dir.appendingPathComponent(names[2]).path)
+        LibRawBacking.removeOldFormats(in: dir)
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: dir.path)), [names[0], names[3]])
     }
 
     func testTrimDropsTheLeastRecentlyUsedPastTheLimit() throws {
@@ -89,57 +179,6 @@ final class LibRawBackingTests: XCTestCase {
         XCTAssertGreaterThan(diff(render(held), render(sharp)), 1e-4)
         var threshold = sharp; threshold.threshold = 20
         XCTAssertGreaterThan(diff(render(threshold), render(sharp)), 1e-4)
-    }
-}
-
-final class LibRawBackingCacheTests: XCTestCase {
-    private func temporaryFolder() throws -> URL {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("LibRawBackingTests-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
-        return folder
-    }
-
-    /// A RAF found not to be X-Trans (its marker) decodes with Core Image, as any other RAW.
-    func testARAFMarkedNotXTransDecodesWithApple() throws {
-        let raw = try temporaryFolder().appendingPathComponent("DSCF\(UInt32.random(in: 0...UInt32.max)).RAF")
-        try Data(count: 1234).write(to: raw)
-        let marker = try XCTUnwrap(LibRawBacking.markerURL(for: raw))
-        try FileManager.default.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
-        FileManager.default.createFile(atPath: marker.path, contents: nil)
-        defer { try? FileManager.default.removeItem(at: marker) }
-        XCTAssertTrue(LibRawBacking.cannotBack(raw))
-        XCTAssertFalse(LibRawBacking.uses(raw))
-        XCTAssertFalse(LibRawBacking.needsPreparing(raw))
-    }
-
-    /// An export's own backing is seen by its own decodes, not by anyone else's.
-    func testAnExportsBackingIsItsOwn() throws {
-        let folder = try temporaryFolder()
-        let raw = folder.appendingPathComponent("DSCF\(UInt32.random(in: 0...UInt32.max)).RAF")
-        try Data(count: 99).write(to: raw)
-        let dng = folder.appendingPathComponent("backing.dng")
-        try Data(count: 1).write(to: dng)
-        XCTAssertNil(LibRawBacking.backing(for: raw))
-        let seen = LibRawBacking.$exportBacking.withValue(.init(raw: raw.standardizedFileURL.path, dng: dng)) {
-            LibRawBacking.backing(for: raw)
-        }
-        XCTAssertEqual(seen, dng)
-        XCTAssertNil(LibRawBacking.backing(for: raw), "gone after the export")
-    }
-
-    /// A conversion cut short is deleted once it's old; one under way is left alone.
-    func testOldPartialConversionsAreDeleted() throws {
-        let folder = try temporaryFolder()
-        let old = folder.appendingPathComponent("A-1\(LibRawBacking.formatSuffix).partial")
-        let fresh = folder.appendingPathComponent("B-2\(LibRawBacking.formatSuffix).partial")
-        let marker = folder.appendingPathComponent("C-3\(LibRawBacking.formatSuffix).none")
-        for url in [old, fresh, marker] { try Data(count: 1).write(to: url) }
-        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3600)], ofItemAtPath: old.path)
-        LibRawBacking.removeOldFormats(in: folder)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: old.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: fresh.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: marker.path), "markers of this format stay")
     }
 }
 
