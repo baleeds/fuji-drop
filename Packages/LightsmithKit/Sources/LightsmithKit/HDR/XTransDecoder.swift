@@ -146,6 +146,29 @@ public enum XTransDecoder {
                            make: make, model: model, exposure: exposure, properties: props)
     }
 
+    /// The frame's layout without unpacking it: LibRaw's output size and `flip` (sensor
+    /// orientation), and the maker's recommended crop (`raw_inset_crops[0]`) in output pixels,
+    /// nil if the file has none.
+    public struct Layout: Sendable, Equatable {
+        public var width: Int, height: Int, flip: Int
+        public var inset: (x: Int, y: Int, width: Int, height: Int)?
+        public static func == (a: Layout, b: Layout) -> Bool {
+            a.width == b.width && a.height == b.height && a.flip == b.flip
+                && a.inset?.x == b.inset?.x && a.inset?.y == b.inset?.y
+                && a.inset?.width == b.inset?.width && a.inset?.height == b.inset?.height
+        }
+    }
+
+    public static func layout(_ url: URL) throws -> Layout {
+        let lr = try open(url, crop: nil, keepFlip: true)
+        defer { libraw_close(lr) }
+        let s = lr.pointee.sizes
+        let c = s.raw_inset_crops.0
+        let inset: (Int, Int, Int, Int)? = c.cwidth > 0 && c.cheight > 0 && c.cleft != 0xFFFF
+            ? (Int(c.cleft) - Int(s.left_margin), Int(c.ctop) - Int(s.top_margin), Int(c.cwidth), Int(c.cheight)) : nil
+        return Layout(width: Int(s.width), height: Int(s.height), flip: Int(s.flip), inset: inset)
+    }
+
     /// The white-balance multipliers and colour matrix of a processed frame, read through the
     /// pointer: `libraw_colordata_t` is 187 KB, and copying it (`lr.pointee.color`) onto a
     /// dispatch worker's 512 KB stack overflowed it on the iPhone.

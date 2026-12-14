@@ -227,6 +227,48 @@ final class MacEditorModel: ObservableObject {
             pictureChanged()
         }
     }
+    /// SPIKE: decode RAFs from LibRaw (`LibRawBacking`): the Spike menu's switch (⌃⌥L).
+    /// Changing it opens the photo again on the other decoder.
+    @Published var libRawBacking = LibRawBacking.isEnabled {
+        didSet {
+            guard libRawBacking != oldValue else { return }
+            LibRawBacking.isEnabled = libRawBacking
+            reopenForBacking()
+        }
+    }
+    private var backingsPreparing: Set<URL> = []
+
+    /// Opens the current photo again (a new engine, so a new decode), on whichever decoder the
+    /// switch and the cache give it now; prepares its LibRaw DNG first if it needs one.
+    private func reopenForBacking() {
+        guard let photo, let raw = source?.url else { return }
+        if LibRawBacking.needsPreparing(raw) { prepareBacking(raw); return }
+        let ref = photo
+        leave()
+        engines.remove(raw)
+        self.photo = nil
+        open(ref.key, variant: ref.id)
+        say(LibRawBacking.backing(for: raw) != nil ? "Decoded with LibRaw." : "Decoded with Core Image.")
+    }
+
+    /// Converts `raw` to its LibRaw DNG in the background, then reopens it if it's still shown.
+    private func prepareBacking(_ raw: URL) {
+        guard LibRawBacking.needsPreparing(raw), !backingsPreparing.contains(raw) else { return }
+        backingsPreparing.insert(raw)
+        say("Decoding with LibRaw…")
+        Task {
+            let result = await Task.detached(priority: .userInitiated) { Result { try LibRawBacking.prepare(raw) } }.value
+            backingsPreparing.remove(raw)
+            switch result {
+            case .success(let made):
+                Self.log.notice("\(made.report, privacy: .public)")
+                if source?.url == raw, libRawBacking { reopenForBacking() }
+            case .failure(let error):
+                say("LibRaw couldn't decode this photo: \(error.localizedDescription)", error: true)
+            }
+        }
+    }
+
     /// Before and after side by side (Y): Before left of a divider dragged across the picture,
     /// the edit right of it. Stays on from photo to photo; never with `showingOriginal` or
     /// `cropping` (each turns the others off). The engine holds Before's decode beside the
@@ -390,6 +432,7 @@ final class MacEditorModel: ObservableObject {
                 if tool == .masks { findMasks() }
                 if tool == .remove { beginRemoving() }
                 requestRender()
+                if LibRawBacking.needsPreparing(raw) { prepareBacking(raw) }
             } catch {
                 guard generation == self.generation else { return }
                 downloadProgress = nil

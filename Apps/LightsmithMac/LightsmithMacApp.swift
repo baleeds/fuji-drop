@@ -43,6 +43,13 @@ struct LightsmithMacApp: App {
                 .background(WindowFrameMemory(name: "Keepers Main Window"))
                 .background(NeutralWindow())
         }
+        .commands {
+            // SPIKE: LibRaw's X-Trans decode (`LibRawBacking`).
+            CommandMenu("Spike") {
+                Toggle("Decode RAFs with LibRaw", isOn: $editor.libRawBacking)
+                    .keyboardShortcut("l", modifiers: [.control, .option])
+            }
+        }
         .onChange(of: scenePhase, initial: true) {
             switch scenePhase {
             case .active:

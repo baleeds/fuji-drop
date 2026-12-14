@@ -176,7 +176,8 @@ extension EditRenderer {
     /// `CIRAWFilter` for `source` with the edit's exposure, white balance and noise reduction,
     /// highlight headroom kept, at `scale`.
     static func rawFilter(_ source: Source, settings: EditSettings, scale: Double) throws -> CIRAWFilter {
-        guard let f = CIRAWFilter(imageURL: source.url) else { throw RenderError.cannotDecode(source.url.lastPathComponent) }
+        let url = LibRawBacking.backing(for: source.url) ?? source.url
+        guard let f = CIRAWFilter(imageURL: url) else { throw RenderError.cannotDecode(source.url.lastPathComponent) }
         f.scaleFactor = Float(min(1, max(scale, 0.01)))
         f.extendedDynamicRangeAmount = 1
         f.exposure = Float(settings.baseExposure + settings.exposure)
@@ -210,7 +211,11 @@ extension EditRenderer {
         f.boostAmount = 0
         f.localToneMapAmount = 0
         f.shadowBias = 0
-        guard let image = f.outputImage else { throw RenderError.cannotDecode(source.url.lastPathComponent) }
+        guard var image = f.outputImage else { throw RenderError.cannotDecode(source.url.lastPathComponent) }
+        // SPIKE: a LibRaw-backed RAF gets our noise reduction and sharpening (`LibRawBacking`).
+        if LibRawBacking.backing(for: source.url) != nil {
+            image = LibRawBacking.detail(image, noise: settings.noise, scale: Double(f.scaleFactor))
+        }
         guard gain > 0 else { return image }
         return image.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: gain])
     }
