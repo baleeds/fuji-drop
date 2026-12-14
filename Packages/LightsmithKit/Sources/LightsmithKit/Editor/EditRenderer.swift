@@ -176,7 +176,7 @@ extension EditRenderer {
     /// `CIRAWFilter` for `source` with the edit's exposure, white balance and noise reduction,
     /// highlight headroom kept, at `scale`.
     static func rawFilter(_ source: Source, settings: EditSettings, scale: Double) throws -> CIRAWFilter {
-        let backing = LibRawBacking.backing(for: source.url, settings)
+        let backing = LibRawBacking.backing(for: source.url)
         guard let f = CIRAWFilter(imageURL: backing ?? source.url) else { throw RenderError.cannotDecode(source.url.lastPathComponent) }
         f.scaleFactor = Float(min(1, max(scale, 0.01)))
         f.extendedDynamicRangeAmount = 1
@@ -194,7 +194,7 @@ extension EditRenderer {
             f.neutralTint = Float(tint)
         }
         if let n = settings.noise { f.apply(n) }
-        if backing == nil, LibRawBacking.ownsDetail(source.url, settings) {
+        if backing == nil, LibRawBacking.ownsDetail(source.url) {
             // Our noise reduction and sharpening stand in for Core Image's (`decodeLinear`).
             f.apply(EditSettings.Noise(luminance: 0, color: 0, sharpness: 0))
             if f.isMoireReductionSupported { f.moireReductionAmount = 0 }
@@ -227,8 +227,8 @@ extension EditRenderer {
         f.localToneMapAmount = 0
         f.shadowBias = 0
         guard var image = f.outputImage else { throw RenderError.cannotDecode(source.url.lastPathComponent) }
-        // An edit on LibRaw gets our noise reduction and sharpening (`LibRawBacking`).
-        if LibRawBacking.ownsDetail(source.url, settings) {
+        // A RAF on LibRaw gets our noise reduction and sharpening (`LibRawBacking`).
+        if LibRawBacking.ownsDetail(source.url) {
             image = LibRawBacking.detail(image, noise: settings.noise ?? source.tunedNoise, scale: Double(f.scaleFactor), gain: gain)
         }
         guard gain > 0 else { return image }

@@ -67,15 +67,14 @@ final class NoiseSheetTests: XCTestCase {
             let iso = Int(source.iso ?? 0)
             print("\(stem): ISO \(iso), \(origin), today \(tuned)")
 
-            func render(_ change: (inout EditSettings.Noise) -> Void, decoder: EditSettings.RAWDecoder? = nil) throws -> CIImage {
+            func render(_ change: (inout EditSettings.Noise) -> Void) throws -> CIImage {
                 var s = start
                 var n = tuned
                 change(&n)
                 s.noise = n
-                s.rawDecoder = decoder
                 return try EditRenderer.render(source, settings: s)
             }
-            let apple = try render({ _ in }, decoder: .apple)
+            let apple = try LibRawBacking.onApple { try render { _ in } }
             let patches = try findPatches(try render { _ in })
 
             html += "<h2>ISO \(iso) · \(stem) <span style=\"font-weight:400;color:#999\">(\(origin); today: Noise Reduction \(pct(tuned.luminance)), Color Noise \(pct(tuned.color)), RAW Sharpening \(pct(tuned.sharpness)))</span></h2>\n"

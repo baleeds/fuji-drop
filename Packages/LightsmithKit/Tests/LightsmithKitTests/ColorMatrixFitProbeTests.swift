@@ -314,8 +314,7 @@ final class ColorMatrixFitProbeTests: XCTestCase {
             s.noise = nil
             if let mireds { s.temperature = source.kelvin(miredOffset: mireds); s.tint = source.asShotTint + tint }
             let backed = try EditRenderer.decodeLinear(source, settings: s, scale: 0.25)
-            s.rawDecoder = .apple
-            let apple = try EditRenderer.decodeLinear(source, settings: s, scale: 0.25)
+            let apple = try LibRawBacking.onApple { try EditRenderer.decodeLinear(source, settings: s, scale: 0.25) }
             let mb = mean(backed), ma = mean(apple)
             let rg = (mb[0] / mb[1]) / (ma[0] / ma[1]), bg = (mb[2] / mb[1]) / (ma[2] / ma[1])
             // Per 8 px block of the quarter-size decode.

@@ -94,13 +94,12 @@ import Foundation
 /// - 26: Skin's Uniformity (`MaskAdjustments.uniformity`, `EditRenderer.evenSkin`): the skin's
 ///   colour pulled toward its own average round it. Only edits that use it are saved as 26, so
 ///   older apps, which would drop it, leave those alone.
-/// - 27: the decoder (`rawDecoder`; docs/LIBRAW-PLAN.md). An X-Trans RAF's edit decodes from
-///   LibRaw unless it says Apple, so earlier edits open on LibRaw. Only edits that name a decoder
-///   are saved as 27, so older apps, which would drop the choice, leave those alone.
+/// - 27: briefly (Dec 14, 2026 builds) an edit that chose Apple's decoder over LibRaw's
+///   (`rawDecoder`). The choice was removed: every X-Trans RAF decodes with LibRaw
+///   (docs/LIBRAW-PLAN.md). Such an edit opens as any other, its `rawDecoder` ignored; nothing
+///   is saved as 27.
 public struct EditSettings: Codable, Equatable, Sendable {
     public static let currentVersion = 27
-    /// The first version with the decoder; edits without one save as an earlier one.
-    static let rawDecoderVersion = 27
     /// The first version with Skin's Uniformity; edits without it save as an earlier one.
     static let skinUniformityVersion = 26
     /// The first version with the mixer and wheels in a mask; edits without them save as an earlier one.
@@ -627,18 +626,6 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// noise reduction or sharpening).
     public var noise: Noise?
 
-    /// What demosaics the RAW (docs/LIBRAW-PLAN.md).
-    public enum RAWDecoder: String, Codable, Sendable, CaseIterable {
-        /// Core Image's own decode of the RAW.
-        case apple
-        /// LibRaw's X-Trans demosaic, through a backing DNG (`LibRawBacking`), with our noise
-        /// reduction and sharpening.
-        case libRaw
-    }
-    /// The decoder chosen for this photo; nil: the default (LibRaw for an X-Trans RAF,
-    /// `LibRawBacking.decoder(for:_:)`), which every edit made before version 27 gets.
-    public var rawDecoder: RAWDecoder?
-
     /// Things taken out of the photo (docs/REMOVE-PLAN.md), in the order they were made: each
     /// fill is made on the decode with the ones before it in.
     public var removals: [Removal] = []
@@ -720,7 +707,6 @@ public struct EditSettings: Codable, Equatable, Sendable {
         case .detail:
             (texture, clarity, sharpening, noise) = (o.texture, o.clarity, o.sharpening, o.noise)
             lensBlur = o.lensBlur
-            rawDecoder = o.rawDecoder
         case .removals:
             removals = o.removals
         case .geometry:
@@ -750,7 +736,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public func sameDecode(as other: EditSettings) -> Bool {
         baseExposure + exposure == other.baseExposure + other.exposure
             && temperature == other.temperature && tint == other.tint
-            && noise == other.noise && rawDecoder == other.rawDecoder
+            && noise == other.noise
             && renderedPatches == other.renderedPatches
     }
 
@@ -766,7 +752,6 @@ public struct EditSettings: Codable, Equatable, Sendable {
         case noise, faceSkin, faceEyes, faceTeeth, faceLips, faceHair, texture, clarity, sharpening, lensBlur
         case stock, stockAmount
         case mixer, grading
-        case rawDecoder
     }
 
     private enum RemovedKeys: String, CodingKey {
@@ -839,8 +824,6 @@ public struct EditSettings: Codable, Equatable, Sendable {
         clarity = try c.decodeIfPresent(Double.self, forKey: .clarity) ?? 0
         sharpening = try c.decodeIfPresent(Double.self, forKey: .sharpening) ?? 0
         lensBlur = try c.decodeIfPresent(Double.self, forKey: .lensBlur) ?? 0
-        // An unknown decoder (a newer app's) opens on the default.
-        rawDecoder = (try? c.decodeIfPresent(String.self, forKey: .rawDecoder)).flatMap { $0.flatMap(RAWDecoder.init(rawValue:)) }
         stock = try c.decodeIfPresent(String.self, forKey: .stock) ?? StockLibrary.standardID
         stockAmount = try c.decodeIfPresent(Double.self, forKey: .stockAmount) ?? 1
         colorMixer = try c.decodeIfPresent(ColorMixer.self, forKey: .mixer) ?? ColorMixer()
@@ -889,7 +872,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
     var forStorage: EditSettings {
         var s = self
         // The newest feature it uses, else the oldest version this format is still read as.
-        let uses = [(Self.rawDecoderVersion, rawDecoder != nil), (Self.skinUniformityVersion, activeLayers.contains { $0.adjustments.usesUniformity }),
+        let uses = [(Self.skinUniformityVersion, activeLayers.contains { $0.adjustments.usesUniformity }),
                     (Self.maskColorToolsVersion, activeLayers.contains { $0.adjustments.usesColorTools }),
                     (Self.drawnHighlightsVersion, activeLayers.contains { $0.region.isDrawn && $0.adjustments.usesHighlights }),
                     (Self.lensBlurVersion, abs(lensBlur) > 0.001 || activeLayers.contains { $0.adjustments.usesLensBlur }), (Self.removalsVersion, !removals.isEmpty), (Self.uprightVersion, usesUpright), (Self.maskSelectionsVersion, layers.contains { $0.isCombined || $0.isDrawn }),

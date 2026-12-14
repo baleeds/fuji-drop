@@ -2025,26 +2025,13 @@ private enum MaskColorPage: String, CaseIterable, Identifiable {
 
 /// The Detail tool: Texture, Clarity and Sharpening on the whole frame (`EditDetail.swift`;
 /// each mask has its own), Lens Blur (`LensBlur`; each mask adds to it), then noise reduction and RAW sharpening (RAFs, starting from
-/// values tuned for the ISO), Apple's or, on LibRaw, ours. An X-Trans RAF's decoder first.
+/// values tuned for the ISO): ours on an X-Trans RAF (LibRaw), else Apple's.
 private struct DetailControls: View {
     @ObservedObject var model: EditorModel
 
     var body: some View {
         Group {
-            // An X-Trans RAF's decoder, for this photo (docs/LIBRAW-PLAN.md).
-            if let url = model.source?.url, LibRawBacking.canBack(url) {
-                SectionHeader("Decoder", first: true)
-                Picker("Decoder", selection: Binding(
-                    get: { LibRawBacking.decoder(for: url, model.settings) },
-                    // LibRaw is the default: stored as none, so the edit stays readable by older apps.
-                    set: { model.settings.rawDecoder = $0 == .libRaw ? nil : $0 })) {
-                    Text(model.makingBacking ? "LibRaw…" : "LibRaw").tag(EditSettings.RAWDecoder.libRaw)
-                    Text("Apple").tag(EditSettings.RAWDecoder.apple)
-                }
-                .pickerStyle(.segmented)
-                .disabled(model.makingBacking || model.readOnly)
-            }
-            SectionHeader("Structure", first: !(model.source.map { LibRawBacking.canBack($0.url) } ?? false))
+            SectionHeader("Structure", first: true)
             EditSlider("Texture", value: $model.settings.texture, model: model)
             EditSlider("Clarity", value: $model.settings.clarity, model: model)
             EditSlider("Sharpening", value: $model.settings.sharpening, model: model)
@@ -2060,7 +2047,7 @@ private struct DetailControls: View {
                 slider("Color Noise", \.color, tuned)
                 // On LibRaw, RAW Sharpening is our capture sharpener, with Capture One's other
                 // three controls and an eye showing what it adds (as on the Mac).
-                if let url = model.source?.url, LibRawBacking.uses(url, model.settings) {
+                if let url = model.source?.url, LibRawBacking.uses(url) {
                     HStack(spacing: 8) {
                         slider("RAW Sharpening", \.sharpness, tuned)
                         IconButton(model.showSharpening ? "eye.fill" : "eye", on: model.showSharpening,

@@ -143,8 +143,8 @@ public enum LibraryExportRender {
             let settings = variant.isUnedited ? nil : variant.settings
             try await Background.raw { () -> Result<Void, Error> in
                 Result {
-                    // An edit on LibRaw exports from a backing, made now if there's none.
-                    try LibRawBacking.exporting(original, settings) {
+                    // A RAF exports from its LibRaw backing, made now if there's none.
+                    try LibRawBacking.exporting(original) {
                         try RecipeRender.write(original: original, settings: settings, masks: masks, to: picture, preset: preset)
                     }
                 }

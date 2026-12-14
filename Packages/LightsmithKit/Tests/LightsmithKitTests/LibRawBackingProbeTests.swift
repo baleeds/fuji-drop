@@ -20,9 +20,7 @@ final class LibRawBackingProbeTests: XCTestCase {
             var settings = EditSettings()
             settings.noise = nil
             let backed = try EditRenderer.decodeLinear(source, settings: settings)
-            var onApple = settings
-            onApple.rawDecoder = .apple
-            let apple = try EditRenderer.decodeLinear(source, settings: onApple)
+            let apple = try LibRawBacking.onApple { try EditRenderer.decodeLinear(source, settings: settings) }
             print("  extents: Apple \(apple.extent.size), backed \(backed.extent.size), source \(source.size)")
             XCTAssertEqual(apple.extent.size, backed.extent.size)
 
@@ -54,8 +52,7 @@ final class LibRawBackingProbeTests: XCTestCase {
                 moved.temperature = source.kelvin(miredOffset: mireds)
                 moved.tint = source.asShotTint + tint
                 let mbm = mean(try EditRenderer.decodeLinear(source, settings: moved, scale: 0.25))
-                moved.rawDecoder = .apple
-                let mam = mean(try EditRenderer.decodeLinear(source, settings: moved, scale: 0.25))
+                let mam = mean(try LibRawBacking.onApple { try EditRenderer.decodeLinear(source, settings: moved, scale: 0.25) })
                 print(String(format: "  %@, backed/Apple: R/G %.3f, B/G %.3f", label,
                              (mbm[0] / mbm[1]) / (mam[0] / mam[1]), (mbm[2] / mbm[1]) / (mam[2] / mam[1])))
             }
@@ -139,8 +136,9 @@ final class LibRawBackingMemoryProbeTests: XCTestCase {
             report("\(phase): after prepare")
         default:
             var settings = EditSettings()
-            if phase != "backed" { settings.rawDecoder = .apple }
-            XCTAssertEqual(LibRawBacking.backing(for: raw, settings) != nil, phase == "backed")
+            LibRawBacking.forcesApple = phase != "backed"
+            defer { LibRawBacking.forcesApple = false }
+            XCTAssertEqual(LibRawBacking.backing(for: raw) != nil, phase == "backed")
             let source = try EditRenderer.Source(url: raw)
             settings.noise = EditSettings.Noise(luminance: 0, color: 0.6, sharpness: 0.85)
             let ctx = EditRenderer.context

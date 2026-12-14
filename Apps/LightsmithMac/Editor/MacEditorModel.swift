@@ -77,10 +77,6 @@ final class MacEditorModel: ObservableObject {
             if !dragging, replacing == nil { commit() }
             // The scopes' area is a place in the finished picture: re-framed, it's somewhere else.
             if scopeRegion != nil, settings.differs(in: .geometry, from: oldValue) { scopeRegion = nil }
-            // Moved onto LibRaw: its DNG, if it isn't made yet.
-            if settings.rawDecoder != oldValue.rawDecoder, let raw = source?.url, LibRawBacking.needsPreparing(raw, settings) {
-                prepareBacking(raw)
-            }
             if settings.maskVersions != loadedMaskVersions || settings.removalMasksKey != loadedRemovals { reloadMasks() }
             if settings.noise != oldValue.noise { fills.noiseChanged() }
             // Lens Blur needs the Subject (`EditSettings.usesMeasuredMasks`), from any tool.
@@ -255,10 +251,9 @@ final class MacEditorModel: ObservableObject {
         open(ref.key, variant: ref.id)
     }
 
-    /// Converts `raw` to its LibRaw DNG in the background, then reopens it if it's still shown
-    /// on LibRaw.
+    /// Converts `raw` to its LibRaw DNG in the background, then reopens it if it's still shown.
     private func prepareBacking(_ raw: URL) {
-        guard LibRawBacking.needsPreparing(raw, settings), !backingsPreparing.contains(raw) else { return }
+        guard LibRawBacking.needsPreparing(raw), !backingsPreparing.contains(raw) else { return }
         backingsPreparing.insert(raw)
         say("Decoding with LibRaw…")
         Task {
@@ -267,7 +262,7 @@ final class MacEditorModel: ObservableObject {
             switch result {
             case .success(let made):
                 Self.log.notice("\(made.report, privacy: .public)")
-                if source?.url == raw, LibRawBacking.uses(raw, settings) { reopenForBacking() }
+                if source?.url == raw { reopenForBacking() }
             case .failure(let error):
                 say("LibRaw couldn't decode this photo: \(error.localizedDescription)", error: true)
             }
@@ -437,7 +432,7 @@ final class MacEditorModel: ObservableObject {
                 if tool == .masks { findMasks() }
                 if tool == .remove { beginRemoving() }
                 requestRender()
-                if LibRawBacking.needsPreparing(raw, start) { prepareBacking(raw) }
+                if LibRawBacking.needsPreparing(raw) { prepareBacking(raw) }
             } catch {
                 guard generation == self.generation else { return }
                 downloadProgress = nil

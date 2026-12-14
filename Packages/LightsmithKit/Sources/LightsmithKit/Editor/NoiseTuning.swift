@@ -42,7 +42,6 @@ public struct NoiseTable: Sendable, Equatable {
 /// DSCF0176, 800 DSCF2826, 1600 DSCF3626, 3200 DSCF3262, at the owner's edits, 100 % patches.
 /// 6400 has no sample: it carries on the picks' trend (Noise Reduction +15 a stop).
 ///
-/// A photo switched to Apple's decoder starts from the same values on Apple's controls.
 /// Saved edits keep the values they started with, so changing the table only affects new edits
 /// (and edits with no noise values, which use the table).
 public enum NoiseTuning {
