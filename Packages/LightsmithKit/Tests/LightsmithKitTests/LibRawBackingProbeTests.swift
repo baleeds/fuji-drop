@@ -253,3 +253,88 @@ final class LibRawBackingDetailProbeTests: XCTestCase {
         }
     }
 }
+
+/// SPIKE: on LIGHTSMITH_RAF's backing, at 1500 px, 4000 px (a Mac preview) and full size, the
+/// time (median of 5, into memory as the engine holds it) of the decode alone, our detail alone
+/// on that held decode, and both together as `EditRenderer.decode` makes them today.
+final class LibRawDetailSplitTimingProbeTests: XCTestCase {
+    func testDecodeAgainstDetail() throws {
+        guard let path = ProcessInfo.processInfo.environment["LIGHTSMITH_RAF"] else { throw XCTSkip("Set LIGHTSMITH_RAF.") }
+        let raw = URL(fileURLWithPath: path)
+        try LibRawBacking.prepare(raw)
+        let source = try EditRenderer.Source(url: raw)
+        var settings = EditSettings()
+        let noise = source.tunedNoise ?? EditSettings.Noise(luminance: 0.15, color: 0.5, sharpness: 0.5)
+        settings.noise = noise
+        func median(_ body: () throws -> Void) rethrows -> Double {
+            var times: [Double] = []
+            for _ in 0..<5 {
+                let t = Date()
+                try body()
+                times.append(Date().timeIntervalSince(t))
+            }
+            return times.sorted()[2]
+        }
+        for (label, scale) in [("1500 px", source.scale(forLongEdge: 1500)), ("4000 px", source.scale(forLongEdge: 4000)), ("full", 1.0)] {
+            let decodeOnly = try median {
+                let f = try EditRenderer.rawFilter(source, settings: settings, scale: scale)
+                f.boostAmount = 0; f.localToneMapAmount = 0; f.shadowBias = 0
+                _ = AutoAdjust.Scene.held(try XCTUnwrap(f.outputImage))
+            }
+            let f = try EditRenderer.rawFilter(source, settings: settings, scale: scale)
+            f.boostAmount = 0; f.localToneMapAmount = 0; f.shadowBias = 0
+            let held = AutoAdjust.Scene.held(try XCTUnwrap(f.outputImage))
+            let detailOnly = median {
+                _ = AutoAdjust.Scene.held(LibRawBacking.detail(held, noise: noise, scale: Double(f.scaleFactor)))
+            }
+            let both = try median { _ = AutoAdjust.Scene.held(try EditRenderer.decode(source, settings: settings, scale: scale)) }
+            print(String(format: "SPLIT %@ (%.0f×%.0f): decode %.0f ms, detail %.0f ms, both today %.0f ms",
+                         label, held.extent.width, held.extent.height, decodeOnly * 1000, detailOnly * 1000, both * 1000))
+        }
+    }
+}
+
+/// The engine on LIGHTSMITH_RAF's backing: a change to the noise controls (or Exposure above
+/// the decoder's) develops again from the held light without reading the file, a noise drag shows
+/// the exact picture, and what's developed matches a decode made from scratch. Prints timings.
+final class LibRawEngineLightTests: XCTestCase {
+    func testNoiseChangesDevelopFromTheHeldLight() throws {
+        guard let path = ProcessInfo.processInfo.environment["LIGHTSMITH_RAF"] else { throw XCTSkip("Set LIGHTSMITH_RAF.") }
+        let raw = URL(fileURLWithPath: path)
+        try LibRawBacking.prepare(raw)
+        let source = try EditRenderer.Source(url: raw)
+        var s = EditSettings.unedited(source)
+        s.noise = EditSettings.Noise(luminance: 0.15, color: 0.5, sharpness: 0.5)
+        let engine = PhotoEngine(source: source, baseExposure: s.baseExposure, previewLongEdge: 4000)
+        func timed(_ label: String, _ request: PhotoEngine.RenderRequest) throws -> CGImage {
+            let t = Date()
+            let image = try XCTUnwrap(engine.render(request)?.image)
+            print(String(format: "LIGHT %@: %.0f ms (file reads %d)", label, Date().timeIntervalSince(t) * 1000, engine.lightDecodeCount))
+            return image
+        }
+        _ = try timed("first", .init(settings: s, scopes: false))
+        XCTAssertEqual(engine.lightDecodeCount, 1)
+        var sharper = s
+        sharper.noise?.sharpness = 0.9
+        let dragged = try timed("sharpening drag", .init(settings: sharper, allowDecode: false, scopes: false))
+        XCTAssertEqual(engine.lightDecodeCount, 1, "a noise drag develops from the held light")
+        var brighter = sharper
+        brighter.exposure += 0.5
+        _ = try timed("exposure", .init(settings: brighter, scopes: false))
+        XCTAssertEqual(engine.lightDecodeCount, 1, "Exposure above the decoder's doesn't read the file")
+        var warmer = sharper
+        warmer.temperature = (warmer.temperature ?? source.asShotTemperature) + 500
+        _ = try timed("white balance", .init(settings: warmer, scopes: false))
+        XCTAssertEqual(engine.lightDecodeCount, 2, "white balance does")
+
+        // What a fresh engine decodes from scratch for the dragged settings.
+        let fresh = PhotoEngine(source: source, baseExposure: s.baseExposure, previewLongEdge: 4000)
+        let scratch = try XCTUnwrap(fresh.render(.init(settings: sharper, scopes: false))?.image)
+        XCTAssertEqual(dragged.width, scratch.width)
+        let a = EditRenderer.rgbaFloats(CIImage(cgImage: dragged), bounds: CGRect(x: 0, y: 0, width: dragged.width, height: dragged.height), colorSpace: nil)
+        let b = EditRenderer.rgbaFloats(CIImage(cgImage: scratch), bounds: CGRect(x: 0, y: 0, width: scratch.width, height: scratch.height), colorSpace: nil)
+        let worst = zip(a, b).map { abs($0 - $1) }.max() ?? 1
+        print(String(format: "LIGHT developed vs from scratch: max difference %.4f", worst))
+        XCTAssertLessThanOrEqual(worst, 2.0 / 255)
+    }
+}

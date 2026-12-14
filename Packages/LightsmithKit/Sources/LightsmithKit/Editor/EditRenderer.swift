@@ -169,8 +169,12 @@ extension EditRenderer {
     /// edit's removals put in (`RemovalPatches.apply`). Everything that measures a decode (the
     /// editor's preview, `EditAnalysis`) goes through here, so it measures what the render uses.
     public static func decode(_ source: Source, settings: EditSettings, scale: Double = 1) throws -> CIImage {
-        let decoded = try decodeLinear(source, settings: settings, scale: scale)
-        return settings.renderedPatches.isEmpty ? decoded : RemovalPatches.apply(decoded, source: source, settings: settings)
+        withRemovals(try decodeLinear(source, settings: settings, scale: scale), source: source, settings: settings)
+    }
+
+    /// `decoded` (`decodeLinear`'s) with the edit's removals put in.
+    static func withRemovals(_ decoded: CIImage, source: Source, settings: EditSettings) -> CIImage {
+        settings.renderedPatches.isEmpty ? decoded : RemovalPatches.apply(decoded, source: source, settings: settings)
     }
 
     /// `CIRAWFilter` for `source` with the edit's exposure, white balance and noise reduction,
@@ -220,22 +224,53 @@ extension EditRenderer {
     /// most of a brightened photo's lift and came out flat once its mask pulled it back down
     /// (DSCF3806 at Auto's +1.99: the window's light at 1–2 rose 1.2 stops, at 2+ 0.45).
     public static func decodeLinear(_ source: Source, settings: EditSettings, scale: Double = 1) throws -> CIImage {
+        developed(try decodeLight(source, settings: settings, scale: scale), source: source, settings: settings)
+    }
+
+    /// `decodeLinear` in two parts. This one reads the file: the light the decoder gives for the
+    /// edit's white balance and exposure (up to `maxDecoderExposure`), and, on a RAW Core Image
+    /// develops (not a RAF on LibRaw), its noise reduction. `developed` does the rest in memory,
+    /// so a decode held from here (`sameLight`) serves every edit that differs from it only in
+    /// what `developed` does: our noise reduction and sharpening, and Exposure above the
+    /// decoder's.
+    static func decodeLight(_ source: Source, settings: EditSettings, scale: Double) throws -> DecodedLight {
         var decoderSettings = settings
-        let total = settings.baseExposure + settings.exposure
-        let gain = max(total - maxDecoderExposure, 0)
-        if gain > 0 { (decoderSettings.baseExposure, decoderSettings.exposure) = (maxDecoderExposure, 0) }
+        if decoderGain(settings) > 0 { (decoderSettings.baseExposure, decoderSettings.exposure) = (maxDecoderExposure, 0) }
         let f = try rawFilter(source, settings: decoderSettings, scale: scale)
         f.boostAmount = 0
         f.localToneMapAmount = 0
         f.shadowBias = 0
-        guard var image = f.outputImage else { throw RenderError.cannotDecode(source.url.lastPathComponent) }
-        // A RAF on LibRaw gets our noise reduction and sharpening (`LibRawBacking`).
+        guard let image = f.outputImage else { throw RenderError.cannotDecode(source.url.lastPathComponent) }
+        return DecodedLight(image: image, scale: Double(f.scaleFactor))
+    }
+
+    /// `decodeLight`'s light, and the scale (of full size) the decoder made it at.
+    struct DecodedLight {
+        var image: CIImage
+        var scale: Double
+    }
+
+    /// The rest of `decodeLinear` on `light` (`decodeLight`'s): on a RAF on LibRaw our noise
+    /// reduction and sharpening (`LibRawBacking.detail`), then Exposure above the decoder's.
+    static func developed(_ light: DecodedLight, source: Source, settings: EditSettings) -> CIImage {
+        let gain = decoderGain(settings)
+        var image = light.image
         if LibRawBacking.uses(source.url) {
-            image = LibRawBacking.detail(image, noise: settings.noise ?? source.tunedNoise, scale: Double(f.scaleFactor), gain: gain)
+            image = LibRawBacking.detail(image, noise: settings.noise ?? source.tunedNoise, scale: light.scale, gain: gain)
         }
         guard gain > 0 else { return image }
         return image.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: gain])
     }
+
+    /// Whether `decodeLight` gives the same light for `a` as for `b`.
+    static func sameLight(_ a: EditSettings, _ b: EditSettings, source: Source) -> Bool {
+        min(a.baseExposure + a.exposure, maxDecoderExposure) == min(b.baseExposure + b.exposure, maxDecoderExposure)
+            && a.temperature == b.temperature && a.tint == b.tint
+            && (LibRawBacking.uses(source.url) || a.noise == b.noise)
+    }
+
+    /// Exposure (stops) applied to the decoded light rather than asked of the decoder.
+    static func decoderGain(_ s: EditSettings) -> Double { max(s.baseExposure + s.exposure - maxDecoderExposure, 0) }
 
     /// The most exposure (stops) `decodeLinear` asks Core Image for. At 0 the decode's light
     /// keeps its full range (to the sensor's clip); from about +1 it starts to cap.

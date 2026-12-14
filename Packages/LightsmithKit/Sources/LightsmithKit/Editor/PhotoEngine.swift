@@ -228,11 +228,10 @@ public final class PhotoEngine: @unchecked Sendable {
                                                             && $0.longEdge == EditAnalysis.decodeLongEdge }) {
             made = EditAnalysis.analyze(decoded: preview.image, settings: preview.settings)
         }
-        if made == nil, let decoded = try? EditRenderer.decode(source, settings: settings,
-                                                             scale: source.scale(forLongEdge: EditAnalysis.decodeLongEdge)) {
+        if made == nil, let decoded = decodeLocked(settings, longEdge: EditAnalysis.decodeLongEdge) {
             // Held in memory (half float) like the preview's and the reading's decodes, so the
-            // analysis is the same to the last bit at every preview size.
-            made = EditAnalysis.analyze(decoded: AutoAdjust.Scene.held(decoded), settings: settings)
+            // analysis is the same at every preview size.
+            made = EditAnalysis.analyze(decoded: decoded, settings: settings)
             analysisDecodes += 1
         }
         heldAnalysis = made
@@ -370,6 +369,7 @@ public final class PhotoEngine: @unchecked Sendable {
     public func releaseMemory() {
         lock.withLock {
             held = []
+            lights = []
             recent = []
             updatePreviewBytes()
         }
@@ -390,6 +390,8 @@ public final class PhotoEngine: @unchecked Sendable {
 
     /// Preview decodes made (RAW decodes, or the reading's decode taken up), for tests.
     public var decodes: Int { lock.withLock { previewDecodes } }
+    /// Lights read from the file on a RAF on LibRaw, for tests.
+    var lightDecodeCount: Int { lock.withLock { lightDecodes } }
     /// Decodes made only to measure an analysis (the preview wasn't at its size), for tests.
     var analysisDecodeCount: Int { lock.withLock { analysisDecodes } }
 
@@ -405,6 +407,15 @@ public final class PhotoEngine: @unchecked Sendable {
     }
     /// The preview decodes held (up to `heldDecodes`), the last used first.
     private var held: [HeldPreview] = []
+    /// On a RAF on LibRaw, the file's light the held decodes were developed from
+    /// (`EditRenderer.decodeLight`), the last used first: a change to our noise reduction,
+    /// sharpening or Exposure above the decoder's develops again from it without reading the file.
+    private struct HeldLight {
+        let settings: EditSettings, longEdge: Double, light: EditRenderer.DecodedLight
+    }
+    private var lights: [HeldLight] = []
+    /// Lights read from the file (`heldLight`), for tests.
+    private var lightDecodes = 0
     /// The analysis for the last decode that needed one.
     private var heldAnalysis: EditAnalysis?
     private var previewDecodes = 0
@@ -454,6 +465,12 @@ public final class PhotoEngine: @unchecked Sendable {
         // exposure and white balance from it but not noise reduction. Not merely the last used:
         // with two held, that can be another picture's (Before beside the edit).
         if !allowDecode, let held = held.min(by: { Self.decodeDistance($0.settings, s) < Self.decodeDistance($1.settings, s) }) {
+            // Noise can't be approximated, but on a RAF on LibRaw it's developed from the held
+            // light (no file read), so a noise or sharpening drag shows the real thing.
+            if held.settings.noise != s.noise, let exact = decodeLocked(s, longEdge: target, decoding: false) {
+                replaceHeld((exact, s, target), placed: placed)
+                return (exact, s)
+            }
             guard held.longEdge != target else { return (held.image, held.settings) }
             let e = held.image.extent
             let k = target / max(e.width, e.height)
@@ -465,14 +482,46 @@ public final class PhotoEngine: @unchecked Sendable {
             replaceHeld((image, reading.settings, target), placed: placed)
             return (image, reading.settings)
         }
-        guard let image = try? EditRenderer.decode(source, settings: s, scale: source.scale(forLongEdge: target)),
-              !image.extent.isEmpty, !image.extent.isInfinite
-        else { return nil }
-        // Rendered into memory once, so later passes don't re-decode the RAW; held the way the
-        // reading holds its decode, so either gives the same pixels (and analysis).
-        let decoded = AutoAdjust.Scene.held(image)
+        guard let decoded = decodeLocked(s, longEdge: target) else { return nil }
         replaceHeld((decoded, s, target), placed: placed)
         return (decoded, s)
+    }
+
+    /// `s`'s decode (`EditRenderer.decode`) at `longEdge`, rendered into memory once, so later
+    /// passes don't decode the RAW again; held the way the reading holds its decode. On a RAF on
+    /// LibRaw, developed from the held light (`heldLight`), reading the file only if none fits
+    /// (and `decoding`). Nil if it won't decode. Lock held.
+    private func decodeLocked(_ s: EditSettings, longEdge: Double, decoding: Bool = true) -> CIImage? {
+        let image: CIImage
+        if LibRawBacking.uses(source.url) {
+            guard let light = heldLight(for: s, longEdge: longEdge, decoding: decoding) else { return nil }
+            image = EditRenderer.withRemovals(EditRenderer.developed(light, source: source, settings: s), source: source, settings: s)
+        } else {
+            guard decoding, let decoded = try? EditRenderer.decode(source, settings: s, scale: source.scale(forLongEdge: longEdge))
+            else { return nil }
+            image = decoded
+        }
+        guard !image.extent.isEmpty, !image.extent.isInfinite else { return nil }
+        return AutoAdjust.Scene.held(image)
+    }
+
+    /// The file's light for `s` at `longEdge` (`EditRenderer.decodeLight`), in memory: held, or
+    /// decoded now if `decoding`. Lock held.
+    private func heldLight(for s: EditSettings, longEdge: Double, decoding: Bool) -> EditRenderer.DecodedLight? {
+        if let i = lights.firstIndex(where: { $0.longEdge == longEdge && EditRenderer.sameLight($0.settings, s, source: source) }) {
+            let hit = lights.remove(at: i)
+            lights.insert(hit, at: 0)
+            return hit.light
+        }
+        guard decoding, let decoded = try? EditRenderer.decodeLight(source, settings: s, scale: source.scale(forLongEdge: longEdge)),
+              !decoded.image.extent.isEmpty, !decoded.image.extent.isInfinite
+        else { return nil }
+        let light = EditRenderer.DecodedLight(image: AutoAdjust.Scene.held(decoded.image), scale: decoded.scale)
+        // The preview's (one or two) and the analysis's.
+        lights = [HeldLight(settings: s, longEdge: longEdge, light: light)] + lights.prefix(heldDecodes)
+        lightDecodes += 1
+        updatePreviewBytes()
+        return light
     }
 
     /// How far a decode with `a` is from one with `b`: noise first (it can't be approximated),
@@ -495,6 +544,7 @@ public final class PhotoEngine: @unchecked Sendable {
     /// `memoryCost`'s share for the preview, from what's held now. Lock held.
     private func updatePreviewBytes() {
         var bytes = held.reduce(0) { $0 + Self.bytes($1.image.extent, perPixel: 8) + $1.maps.bytes }
+            + lights.reduce(0) { $0 + Self.bytes($1.light.image.extent, perPixel: 8) }
         for r in recent { bytes += r.image.bytesPerRow * r.image.height }
         costLock.withLock { previewBytes = bytes }
     }

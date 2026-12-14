@@ -16,6 +16,8 @@ public final class ZoomedRender: @unchecked Sendable {
     /// `placed`: the removals' fills it has in (`EditSettings.placedPatches`, when decoded).
     private struct Held {
         let settings: EditSettings, scale: Double, extent: CGRect, rect: CGRect, image: CIImage, placed: [String], maps: HeldMaps
+        /// On a RAF on LibRaw, the file's light around the same part, `image` developed from.
+        let light: EditRenderer.DecodedLight?
     }
     /// The decodes held, the last used first.
     private var held: [Held] = []
@@ -25,7 +27,7 @@ public final class ZoomedRender: @unchecked Sendable {
     /// Around the area, room for the finish's widest reach (halation's blur, about 2.7 % of the
     /// long edge at three sigma; Clarity and local tone, about 2 %), as a fraction of the long edge.
     static let margin = 0.05
-    /// RAW decodes made (tests).
+    /// RAW decodes made: the file read (tests).
     private(set) var decodes = 0
 
     public init() {}
@@ -46,7 +48,10 @@ public final class ZoomedRender: @unchecked Sendable {
     }
 
     /// The decode for `s` at `scale`, right (in memory) around the part `region` shows, and
-    /// stretched from its edges beyond it; with the masks held over it.
+    /// stretched from its edges beyond it; with the masks held over it. On a RAF on LibRaw it's
+    /// developed from the file's light held around the same part (`EditRenderer.decodeLight`), so
+    /// a change to our noise reduction, sharpening or Exposure above the decoder's doesn't read
+    /// the file again.
     private func decode(_ source: EditRenderer.Source, settings s: EditSettings, scale: Double,
                         region: CGRect, note: (String) -> Void) throws -> Held {
         // Before decoding: a fill that comes meanwhile is put in again at the next render. One
@@ -59,31 +64,74 @@ public final class ZoomedRender: @unchecked Sendable {
             held.insert(hit, at: 0)
             return hit
         }
-        // On the iPhone, Core Image now and then gives back an all-black picture from the
-        // full-resolution RAW (docs/render-spike.md, "Black frames"): never held. Decoded once
-        // more; black again, this render fails (the preview shows instead).
-        var made: (extent: CGRect, rect: CGRect, cg: CGImage)?
-        for attempt in 0..<2 {
-            let full = try EditRenderer.decode(source, settings: s, scale: scale)
-            decodes += 1
-            let extent = full.extent
-            let rect = Self.needed(region, settings: s, extent: extent)
-            guard !rect.isEmpty, let cg = EditRenderer.context.createCGImage(full, from: rect, format: .RGBAh,
-                                                                             colorSpace: EditRenderer.linearSRGB)
-            else { throw EditRenderer.RenderError.cannotDecode(source.url.lastPathComponent) }
-            if !Self.isBlack(cg) {
-                made = (extent, rect, cg)
-                break
+        let developing = LibRawBacking.uses(source.url)
+        var light = developing ? held.first(where: { h in
+            h.light != nil && h.scale == scale && EditRenderer.sameLight(h.settings, s, source: source)
+                && h.rect.contains(Self.needed(region, settings: s, extent: h.extent))
+        }).map { ($0.extent, $0.rect, $0.light!) } : nil
+        let made: (extent: CGRect, rect: CGRect, image: CIImage)
+        if let (extent, rect, kept) = light {
+            made = (extent, rect, try Self.inMemory(Self.developed(kept, source: source, settings: s), rect: rect, extent: extent, source: source))
+        } else {
+            // On the iPhone, Core Image now and then gives back an all-black picture from the
+            // full-resolution RAW (docs/render-spike.md, "Black frames"): never held. Decoded once
+            // more; black again, this render fails (the preview shows instead).
+            var found: (extent: CGRect, rect: CGRect, image: CIImage)?
+            for attempt in 0..<2 {
+                let full: CIImage
+                var decodedLight: EditRenderer.DecodedLight?
+                if developing {
+                    decodedLight = try EditRenderer.decodeLight(source, settings: s, scale: scale)
+                    full = decodedLight!.image
+                } else {
+                    full = try EditRenderer.decode(source, settings: s, scale: scale)
+                }
+                decodes += 1
+                let extent = full.extent
+                let rect = Self.needed(region, settings: s, extent: extent)
+                guard !rect.isEmpty, let cg = EditRenderer.context.createCGImage(full, from: rect, format: .RGBAh,
+                                                                                 colorSpace: EditRenderer.linearSRGB)
+                else { throw EditRenderer.RenderError.cannotDecode(source.url.lastPathComponent) }
+                if !Self.isBlack(cg) {
+                    let image = Self.placed(cg, rect: rect, extent: extent)
+                    if let decodedLight {
+                        let kept = EditRenderer.DecodedLight(image: image, scale: decodedLight.scale)
+                        light = (extent, rect, kept)
+                        found = (extent, rect, try Self.inMemory(Self.developed(kept, source: source, settings: s),
+                                                                 rect: rect, extent: extent, source: source))
+                    } else {
+                        found = (extent, rect, image)
+                    }
+                    break
+                }
+                note(attempt == 0 ? "zoomed decode black: decoding again" : "zoomed decode black again: not shown")
             }
-            note(attempt == 0 ? "zoomed decode black: decoding again" : "zoomed decode black again: not shown")
+            guard let found else { throw EditRenderer.RenderError.cannotDecode(source.url.lastPathComponent) }
+            made = found
         }
-        guard let (extent, rect, cg) = made else { throw EditRenderer.RenderError.cannotDecode(source.url.lastPathComponent) }
-        let image = CIImage(cgImage: cg).transformed(by: CGAffineTransform(translationX: rect.minX, y: rect.minY))
-            .clampedToExtent().cropped(to: extent)
-        let new = Held(settings: s, scale: scale, extent: extent, rect: rect, image: image, placed: placed, maps: HeldMaps(rect: rect))
+        let new = Held(settings: s, scale: scale, extent: made.extent, rect: made.rect, image: made.image, placed: placed,
+                       maps: HeldMaps(rect: made.rect), light: light?.2)
         // Replaces the same decode of another area (panned away from), else the least used.
         held = [new] + held.filter { !($0.scale == scale && $0.settings.sameDecode(as: s)) }.prefix(max(capacity, 1) - 1)
         return new
+    }
+
+    /// `light` developed (`EditRenderer.developed`), with the edit's removals put in.
+    private static func developed(_ light: EditRenderer.DecodedLight, source: EditRenderer.Source, settings s: EditSettings) -> CIImage {
+        EditRenderer.withRemovals(EditRenderer.developed(light, source: source, settings: s), source: source, settings: s)
+    }
+
+    /// `image`'s `rect` rendered into memory, placed in `extent` (`placed`).
+    private static func inMemory(_ image: CIImage, rect: CGRect, extent: CGRect, source: EditRenderer.Source) throws -> CIImage {
+        guard let cg = EditRenderer.context.createCGImage(image, from: rect, format: .RGBAh, colorSpace: EditRenderer.linearSRGB)
+        else { throw EditRenderer.RenderError.cannotDecode(source.url.lastPathComponent) }
+        return placed(cg, rect: rect, extent: extent)
+    }
+
+    /// `cg` (the pixels of `rect`) where they sit in `extent`, stretched from its edges beyond.
+    private static func placed(_ cg: CGImage, rect: CGRect, extent: CGRect) -> CIImage {
+        CIImage(cgImage: cg).transformed(by: CGAffineTransform(translationX: rect.minX, y: rect.minY))
+            .clampedToExtent().cropped(to: extent)
     }
 
     /// Whether `image` is all black (nothing over 1/255 in a 16 × 16 draw): what Core Image's
@@ -117,7 +165,9 @@ public final class ZoomedRender: @unchecked Sendable {
     }
 
     /// Bytes the held decodes and their masks take.
-    var heldBytes: Int { held.reduce(0) { $0 + Int($1.rect.width) * Int($1.rect.height) * 8 + $1.maps.bytes } }
+    var heldBytes: Int {
+        held.reduce(0) { $0 + Int($1.rect.width) * Int($1.rect.height) * ($1.light == nil ? 8 : 16) + $1.maps.bytes }
+    }
     /// Masks made over the decode last used (tests).
     var mapsMade: Int { held.first?.maps.made ?? 0 }
 
