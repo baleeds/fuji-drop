@@ -36,7 +36,9 @@ public enum LibRawBacking {
         /// Those and its hue/saturation tables.
         case dcpHueSat = "-mh"
     }
-    nonisolated(unsafe) public static var profileSource = ProfileSource.libRaw
+    /// The two matrices: on the X-T1 they follow Core Image's colour within 3 % at every white
+    /// balance tried, where LibRaw's one matrix was 10 % redder 60 mired cooler.
+    nonisolated(unsafe) public static var profileSource = ProfileSource.dcpMatrices
     /// Folder of DCPs named "<MAKE> <MODEL>.dcp" (RawTherapee's `dcpprofiles`).
     nonisolated(unsafe) public static var profileDirectory = URL(fileURLWithPath:
         "/Applications/RawTherapee.app/Contents/Resources/share/dcpprofiles", isDirectory: true)
@@ -45,13 +47,16 @@ public enum LibRawBacking {
         let parts: DCPProfile.Part
         switch profileSource {
         case .libRaw: return nil
-        case .dcpMatrices: parts = .matrices
+        case .dcpMatrices: return DCPProfile(model: model) ?? fromFile(.matrices)
         case .dcpHueSat: parts = .matricesAndHueSat
         }
+        return fromFile(parts)
+        func fromFile(_ parts: DCPProfile.Part) -> DCPProfile? {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: profileDirectory.path)) ?? []
         let want = "\(make) \(model).dcp".lowercased()
         guard let name = names.first(where: { $0.lowercased() == want }) else { return nil }
         return try? DCPProfile(contentsOf: profileDirectory.appendingPathComponent(name), parts: parts)
+        }
     }
 
     /// A RAW this can back: X-Trans RAFs.
@@ -123,7 +128,7 @@ public enum LibRawBacking {
     /// Deletes backings in an earlier format (v1: uncompressed), which are never read again.
     static func removeOldFormats() {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        for name in names where !name.contains("-v2") && !name.hasSuffix(".partial") {
+        for name in names where !name.hasSuffix("-v2\(profileSource.rawValue).dng") && !name.hasSuffix(".partial") {
             try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
         }
     }
