@@ -5,7 +5,7 @@ import UIKit
 
 /// Navigation values for the Library side.
 struct LibraryDayRef: Hashable, Codable { let id: String }
-/// The gallery, on the keeper `key`.
+/// The gallery, on the photo `key`.
 struct LibraryPhotoRef: Hashable, Codable { let key: String }
 /// The Library's screens over its days, as its navigation path: saved going to the background
 /// and put back at launch (iOS closes apps in the background freely).
@@ -98,7 +98,7 @@ struct LibraryDaysFeed: View {
                 ForEach(library.days) { day in
                     NavigationLink(value: LibraryRoute.day(LibraryDayRef(id: day.id))) {
                         DayCollage(title: day.title, subtitle: day.subtitle, samples: day.sampleIDs) { id in
-                            KeeperImage(picture: id.flatMap { library.keepers[$0]?.picture })
+                            LibraryPhotoImage(picture: id.flatMap { library.libraryPhotos[$0]?.picture })
                         }
                     }
                     .buttonStyle(.plain)
@@ -233,7 +233,7 @@ struct LightsmithIntro: View {
 
 // MARK: - One day
 
-/// A day's keepers: a grid of square tiles in time order, as Photos shows them. A tap opens the
+/// A day's photos: a grid of square tiles in time order, as Photos shows them. A tap opens the
 /// gallery on the photo; in Select mode it picks it (the selection the gallery shares).
 struct LibraryDayGrid: View {
     @ObservedObject var library: LibraryModel
@@ -260,14 +260,14 @@ struct LibraryDayGrid: View {
                         LibraryStoreBanner(showsWaiting: false)
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.spacing), count: columns),
                                   spacing: Self.spacing) {
-                            ForEach(day.keepers, id: \.self) { id in
+                            ForEach(day.libraryPhotos, id: \.self) { id in
                                 cell(id, selecting: selecting)
                             }
                         }
                         // Back from the gallery: the photo last shown, which swiping may have
                         // taken far from the one opened.
                         .onAppear {
-                            if let last = library.lastViewed, day.keepers.contains(last) {
+                            if let last = library.lastViewed, day.libraryPhotos.contains(last) {
                                 proxy.scrollTo(last, anchor: .center)
                             }
                         }
@@ -279,7 +279,7 @@ struct LibraryDayGrid: View {
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button(selecting ? "Cancel" : "Select") {
-                        if selecting { mode.stop() } else { mode.start(in: dayID, keys: library.keepers(in: dayID)) }
+                        if selecting { mode.stop() } else { mode.start(in: dayID, keys: library.libraryPhotos(in: dayID)) }
                     }
                 }
                 if selecting {
@@ -299,7 +299,7 @@ struct LibraryDayGrid: View {
     }
 
     @ViewBuilder private func cell(_ id: String, selecting: Bool) -> some View {
-        let tile = KeeperTile(keeper: library.keepers[id], label: library.timeLabel(id),
+        let tile = LibraryPhotoTile(libraryPhoto: library.libraryPhotos[id], label: library.timeLabel(id),
                               selected: selecting && mode.picked.selected.contains(id), selecting: selecting)
             .equatable()
             .id(id)
@@ -317,11 +317,11 @@ struct LibraryDayGrid: View {
     }
 }
 
-/// A keeper in the day grid: its picture cropped square, its marks (`keeperMarks`), and the
+/// A photo in the day grid: its picture cropped square, its marks (`photoMarks`), and the
 /// select circle in Select mode. Compared as plain values (`.equatable()`), so a tap redraws
 /// only the tiles whose selection changed.
-private struct KeeperTile: View, Equatable {
-    let keeper: LibraryModel.Keeper?
+private struct LibraryPhotoTile: View, Equatable {
+    let libraryPhoto: LibraryModel.LibraryPhoto?
     let label: String
     let selected: Bool
     /// Select mode.
@@ -329,16 +329,16 @@ private struct KeeperTile: View, Equatable {
 
     static func == (a: Self, b: Self) -> Bool {
         a.label == b.label && a.selected == b.selected && a.selecting == b.selecting
-            && a.keeper?.picture.version == b.keeper?.picture.version && a.keeper?.isEdited == b.keeper?.isEdited
-            && a.keeper?.variants.count == b.keeper?.variants.count && a.keeper?.originalStatus == b.keeper?.originalStatus
+            && a.libraryPhoto?.picture.version == b.libraryPhoto?.picture.version && a.libraryPhoto?.isEdited == b.libraryPhoto?.isEdited
+            && a.libraryPhoto?.variants.count == b.libraryPhoto?.variants.count && a.libraryPhoto?.originalStatus == b.libraryPhoto?.originalStatus
     }
 
     var body: some View {
         Color.clear
             .aspectRatio(1, contentMode: .fit)
-            .overlay { KeeperImage(picture: keeper?.picture) }
+            .overlay { LibraryPhotoImage(picture: libraryPhoto?.picture) }
             .clipped()
-            .keeperMarks(keeper, variants: keeper?.variants.count ?? 0)
+            .photoMarks(libraryPhoto, variants: libraryPhoto?.variants.count ?? 0)
             .overlay {
                 if selected { Rectangle().fill(.white.opacity(0.2)) }
             }
@@ -353,13 +353,13 @@ private struct KeeperTile: View, Equatable {
 }
 
 extension View {
-    /// A keeper's marks on a thumbnail, the same in the day grid and the strip: Edited, a stack
+    /// A photo's marks on a thumbnail, the same in the day grid and the strip: Edited, a stack
     /// with the count when it has `variants` (more than one), and the original when it needs
     /// attention.
-    func keeperMarks(_ keeper: LibraryModel.Keeper?, variants: Int) -> some View {
+    func photoMarks(_ libraryPhoto: LibraryModel.LibraryPhoto?, variants: Int) -> some View {
         self
             .overlay(alignment: .topTrailing) {
-                if keeper?.isEdited == true { EditedMark().padding(3) }
+                if libraryPhoto?.isEdited == true { EditedMark().padding(3) }
             }
             .overlay(alignment: .bottomTrailing) {
                 if variants > 1 {
@@ -372,7 +372,7 @@ extension View {
                 }
             }
             .overlay(alignment: .bottomLeading) {
-                if let status = keeper?.originalStatus, status.needsAttention {
+                if let status = libraryPhoto?.originalStatus, status.needsAttention {
                     Image(systemName: status.symbol)
                         .font(.caption2).foregroundStyle(status == .missing ? .yellow : .white)
                         .shadow(color: .black.opacity(0.6), radius: 2)
@@ -382,7 +382,7 @@ extension View {
     }
 }
 
-/// Keepers (and, for one, the variant shown) for the export sheet.
+/// Photos (and, for one, the variant shown) for the export sheet.
 struct ExportRequest: Identifiable {
     let id = UUID()
     let keys: [String]
@@ -393,22 +393,22 @@ struct ExportRequest: Identifiable {
 // MARK: - Viewer
 
 /// The gallery: a kept photo full screen, zoomable, swiping through its whole day. The main
-/// actions float over the bottom of the photo, within thumb's reach; the day's keepers, with the
+/// actions float over the bottom of the photo, within thumb's reach; the day's photos, with the
 /// shown one's variants, in one strip below it. Select mode is the day grid's (one selection).
 struct LibraryViewer: View {
     @ObservedObject var library: LibraryModel
     @ObservedObject private var mode: LibrarySelectMode
-    /// The day it opened in: it swipes through that day only. State, so it outlasts the keeper
+    /// The day it opened in: it swipes through that day only. State, so it outlasts the photo
     /// it opened on (deleted).
     @State private var dayID: String?
     @State private var current: String
-    /// The variant shown per keeper, when it isn't the main one: the Library's copy to begin
+    /// The variant shown per photo, when it isn't the main one: the Library's copy to begin
     /// with, and given back as it changes, so it outlasts this viewer.
     @State private var shownVariants: [String: UUID]
     @Environment(\.dismiss) private var dismiss
     private var actions: PhoneLibraryActions { library.actions }
 
-    /// `start`: the keeper to open on.
+    /// `start`: the photo to open on.
     init(library: LibraryModel, start: String) {
         _library = ObservedObject(wrappedValue: library)
         mode = library.selection
@@ -423,11 +423,11 @@ struct LibraryViewer: View {
         // The whole day, for swiping and for the strip: the day it opened in, else (not in the
         // Library when it opened, or its day changed in a reload) the shown photo's day now.
         let liveDayID = dayID.flatMap { library.day($0) == nil ? nil : $0 } ?? library.dayID(of: current)
-        let day = liveDayID.flatMap { library.day($0)?.keepers } ?? []
+        let day = liveDayID.flatMap { library.day($0)?.libraryPhotos } ?? []
         let shown = day.contains(current) ? current : day.first
         VStack(spacing: 0) {
-            if let shown, let keeper = library.keepers[shown] {
-                let variant = shownVariant(of: keeper)
+            if let shown, let libraryPhoto = library.libraryPhotos[shown] {
+                let variant = shownVariant(of: libraryPhoto)
                 LibraryPager(library: library, day: day, shown: shown,
                              current: Binding(get: { shown }, set: { current = $0 }),
                              picture: { page($0)?.picture },
@@ -437,9 +437,9 @@ struct LibraryViewer: View {
                     LibraryStoreBanner(showsWaiting: false).environment(\.colorScheme, .dark)
                 }
                 .overlay(alignment: .bottom) {
-                    if selecting { SelectionBar(actions: actions) } else { actionBar(keeper, shown: shownRef(keeper)) }
+                    if selecting { SelectionBar(actions: actions) } else { actionBar(libraryPhoto, shown: shownRef(libraryPhoto)) }
                 }
-                if day.count > 1 || keeper.variants.count > 1 { dayStrip(day, shown: shown, variant: variant?.id) }
+                if day.count > 1 || libraryPhoto.variants.count > 1 { dayStrip(day, shown: shown, variant: variant?.id) }
             } else {
                 Spacer()
             }
@@ -476,22 +476,22 @@ struct LibraryViewer: View {
 
     /// The day over the time, like Photos: "Oct 27, 2026" / "6:58 PM · 2 of 5".
     private func header(_ frames: [String], shown: String?) -> some View {
-        PhotoHeader(date: shown.flatMap { library.keepers[$0]?.date }, detail: title(frames, shown: shown))
+        PhotoHeader(date: shown.flatMap { library.libraryPhotos[$0]?.date }, detail: title(frames, shown: shown))
     }
 
     /// Less used actions, top right.
     @ToolbarContentBuilder
     private func moreMenu(shown: String?) -> some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
-            if let shown, let keeper = library.keepers[shown] {
+            if let shown, let libraryPhoto = library.libraryPhotos[shown] {
                 Menu {
                     if let dayID {
                         Button("Select", systemImage: "checkmark.circle") {
-                            mode.start(in: dayID, keys: library.keepers(in: dayID), with: shown)
+                            mode.start(in: dayID, keys: library.libraryPhotos(in: dayID), with: shown)
                         }
                         Divider()
                     }
-                    PhoneActionsMenu(actions: actions, keys: [shown], shown: shownRef(keeper))
+                    PhoneActionsMenu(actions: actions, keys: [shown], shown: shownRef(libraryPhoto))
                 } label: {
                     Label("More", systemImage: "ellipsis")
                 }
@@ -501,26 +501,26 @@ struct LibraryViewer: View {
 
     /// The main actions, floating over the bottom of the photo: the menu's Export, Edit and
     /// Delete (`PhoneLibraryActions`), with Info.
-    private func actionBar(_ keeper: LibraryModel.Keeper, shown: VariantRef?) -> some View {
+    private func actionBar(_ libraryPhoto: LibraryModel.LibraryPhoto, shown: VariantRef?) -> some View {
         PhotoActionBar {
             PhotoBarButton(title: "Export", symbol: "square.and.arrow.up", hint: "To Photos, Files or another app") {
-                actions.perform(.export, [keeper.id], shown: shown)
+                actions.perform(.export, [libraryPhoto.id], shown: shown)
             }
             PhotoBarButton(title: "Edit", symbol: "slider.horizontal.3", hint: "Edits the photo, with scopes") {
-                actions.perform(.edit, [keeper.id], shown: shown)
+                actions.perform(.edit, [libraryPhoto.id], shown: shown)
             }
             PhotoBarButton(title: "Info", symbol: "info.circle", hint: "Camera details, backup and exports") {
-                actions.info = (keeper, shown?.id)
+                actions.info = (libraryPhoto, shown?.id)
             }
             PhotoBarButton(title: "Delete", symbol: "trash",
                            hint: "Deletes it from the Lightsmith Library on every device") {
-                actions.perform(.deleteKeepers, [keeper.id])
+                actions.perform(.deletePhotos, [libraryPhoto.id])
             }
         }
     }
 
     private func dayStrip(_ day: [String], shown: String, variant: UUID?) -> some View {
-        DayStrip(library: library, keepers: day, current: shown, currentVariant: variant,
+        DayStrip(library: library, libraryPhotos: day, current: shown, currentVariant: variant,
                  selected: selecting ? mode.picked.selected : nil,
                  selectFrame: { id in
                      if selecting { mode.toggle(id) }
@@ -529,14 +529,14 @@ struct LibraryViewer: View {
                  selectVariant: { shownVariants[shown] = $0 })
     }
 
-    /// The variant shown of `keeper`, as a ref (library keepers).
-    private func shownRef(_ keeper: LibraryModel.Keeper) -> VariantRef? {
-        shownVariant(of: keeper).map { VariantRef(key: keeper.id, id: $0.id) }
+    /// The variant shown of `libraryPhoto`, as a ref (library photos).
+    private func shownRef(_ libraryPhoto: LibraryModel.LibraryPhoto) -> VariantRef? {
+        shownVariant(of: libraryPhoto).map { VariantRef(key: libraryPhoto.id, id: $0.id) }
     }
 
     /// The variant chosen in the strip if it's still there, else the main one.
-    private func shownVariant(of keeper: LibraryModel.Keeper) -> LibraryModel.VariantInfo? {
-        keeper.variants.first { $0.id == shownVariants[keeper.id] } ?? keeper.variants.first(where: \.isMain)
+    private func shownVariant(of libraryPhoto: LibraryModel.LibraryPhoto) -> LibraryModel.VariantInfo? {
+        libraryPhoto.variants.first { $0.id == shownVariants[libraryPhoto.id] } ?? libraryPhoto.variants.first(where: \.isMain)
     }
 
     /// The photo to show once `id` has gone from `frames`: the nearest of those `still` there,
@@ -548,8 +548,8 @@ struct LibraryViewer: View {
 
     /// A neighbour for the pager: its key and the picture it would show (its chosen variant).
     private func page(_ key: String) -> LibraryPage? {
-        guard let keeper = library.keepers[key] else { return nil }
-        return LibraryPage(key: key, picture: shownVariant(of: keeper)?.picture ?? keeper.picture)
+        guard let libraryPhoto = library.libraryPhotos[key] else { return nil }
+        return LibraryPage(key: key, picture: shownVariant(of: libraryPhoto)?.picture ?? libraryPhoto.picture)
     }
 
     private func title(_ frames: [String], shown: String?) -> String {
@@ -571,12 +571,12 @@ struct FindOriginal: ViewModifier {
     func body(content: Content) -> some View {
         content
             .alert(cantEditTitle, isPresented: cantEditShown, presenting: cantEdit) { key in
-                if library.keepers[key]?.originalStatus == .missing {
+                if library.libraryPhotos[key]?.originalStatus == .missing {
                     Button("Find Original…") { findingOriginal = key }
                 }
                 Button("OK", role: .cancel) {}
             } message: { key in
-                Text(library.keepers[key]?.originalStatus == .missing
+                Text(library.libraryPhotos[key]?.originalStatus == .missing
                      ? "Lightsmith edits from the original, and it isn't in the library. Find it in Files to edit again; exports meanwhile are preview size."
                      : "The original is still uploading from another device. You can edit once it arrives.")
             }
@@ -601,7 +601,7 @@ struct FindOriginal: ViewModifier {
     }
 
     private var cantEditTitle: String {
-        library.keepers[cantEdit ?? ""]?.originalStatus == .missing ? "Original Missing" : "Original Not Here Yet"
+        library.libraryPhotos[cantEdit ?? ""]?.originalStatus == .missing ? "Original Missing" : "Original Not Here Yet"
     }
 
     private var cantEditShown: Binding<Bool> {
@@ -613,12 +613,12 @@ struct FindOriginal: ViewModifier {
     }
 }
 
-/// The day's keepers in one strip, in time order. The photo on screen opens into its variants
+/// The day's photos in one strip, in time order. The photo on screen opens into its variants
 /// when it has several: tap one to show it, long-press to rename, make main or delete. Other
 /// frames with variants carry a stack badge.
 private struct DayStrip: View {
     @ObservedObject var library: LibraryModel
-    let keepers: [String]
+    let libraryPhotos: [String]
     let current: String
     let currentVariant: UUID?
     /// Select mode's picks; nil when not selecting.
@@ -633,8 +633,8 @@ private struct DayStrip: View {
     var body: some View {
         // One height whether or not the photo shown opens into its variants, so the photo
         // above doesn't resize as you page past one that does.
-        ThumbnailStrip(ids: keepers, current: current, height: Self.height) { id in
-            let variants = library.keepers[id]?.variants ?? []
+        ThumbnailStrip(ids: libraryPhotos, current: current, height: Self.height) { id in
+            let variants = library.libraryPhotos[id]?.variants ?? []
             if id == current, variants.count > 1 {
                 variantGroup(variants)
             } else {
@@ -646,16 +646,16 @@ private struct DayStrip: View {
     }
 
     private func frame(_ id: String, variants: Int) -> some View {
-        let keeper = library.keepers[id]
-        return KeeperImage(picture: keeper?.picture)
+        let libraryPhoto = library.libraryPhotos[id]
+        return LibraryPhotoImage(picture: libraryPhoto?.picture)
             .frame(width: 64, height: 64)
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .overlay {
                 if id == current { RoundedRectangle(cornerRadius: 6).strokeBorder(.white, lineWidth: 2.5) }
             }
-            .keeperMarks(keeper, variants: variants)
+            .photoMarks(libraryPhoto, variants: variants)
             .overlay(alignment: .topLeading) {
-                if let selected, keeper != nil {
+                if let selected, libraryPhoto != nil {
                     SelectCheck(selected: selected.contains(id), size: 20).padding(3)
                 }
             }
@@ -672,7 +672,7 @@ private struct DayStrip: View {
         HStack(alignment: .top, spacing: 6) {
             ForEach(variants) { v in
                 VStack(spacing: 3) {
-                    KeeperImage(picture: v.picture)
+                    LibraryPhotoImage(picture: v.picture)
                         .frame(width: 64, height: 64)
                         .clipShape(RoundedRectangle(cornerRadius: 6))
                         .overlay {
@@ -712,8 +712,8 @@ private struct DayStrip: View {
     private func frameLabel(_ id: String, variants: Int) -> String {
         var parts = [library.timeLabel(id)]
         if variants > 1 { parts.append("\(variants) variants") }
-        if library.keepers[id]?.isEdited == true { parts.append("edited") }
-        if let status = library.keepers[id]?.originalStatus, status.needsAttention { parts.append(status.label) }
+        if library.libraryPhotos[id]?.isEdited == true { parts.append("edited") }
+        if let status = library.libraryPhotos[id]?.originalStatus, status.needsAttention { parts.append(status.label) }
         if selected?.contains(id) == true { parts.append("selected") }
         return parts.joined(separator: ", ")
     }
@@ -746,13 +746,13 @@ struct ExportDot: View {
     }
 }
 
-/// A keeper's page: its key and the picture it shows (its chosen variant).
+/// A photo's page: its key and the picture it shows (its chosen variant).
 struct LibraryPage {
     let key: String
     let picture: LibraryPicture
 }
 
-/// The day's keepers in a `PhotoPager`, each with its status marks (original, Edited,
+/// The day's photos in a `PhotoPager`, each with its status marks (original, Edited,
 /// export state) on the photo.
 private struct LibraryPager: View {
     @ObservedObject var library: LibraryModel
@@ -766,36 +766,36 @@ private struct LibraryPager: View {
         PhotoPager(pages: day, current: $current,
                    version: { AnyHashable(picture($0)?.version ?? "") },
                    load: { key, pixels, priority, deliver in
-                       await picture(key).map(PhotoSource.keeper)?.loadPage(pixels: pixels, priority: priority, deliver: deliver)
+                       await picture(key).map(PhotoSource.libraryPhoto)?.loadPage(pixels: pixels, priority: priority, deliver: deliver)
                    },
                    overlay: { key, _, _ in
-                       if let keeper = library.keepers[key] {
-                           KeeperMarks(keeper: keeper, picture: picture(key), findOriginal: { findOriginal(key) })
+                       if let libraryPhoto = library.libraryPhotos[key] {
+                           LibraryPhotoMarks(libraryPhoto: libraryPhoto, picture: picture(key), findOriginal: { findOriginal(key) })
                        }
                    })
     }
 }
 
-/// A keeper's marks on its photo: the original when it needs attention, Edited, and (with
+/// A photo's marks on its photo: the original when it needs attention, Edited, and (with
 /// one variant) Changed since export.
-private struct KeeperMarks: View {
-    let keeper: LibraryModel.Keeper
+private struct LibraryPhotoMarks: View {
+    let libraryPhoto: LibraryModel.LibraryPhoto
     let picture: LibraryPicture?
     let findOriginal: () -> Void
 
     private var variant: LibraryModel.VariantInfo? {
-        picture.flatMap { p in keeper.variants.first { $0.id == p.variant } }
+        picture.flatMap { p in libraryPhoto.variants.first { $0.id == p.variant } }
     }
-    private var isEdited: Bool { variant?.isEdited ?? keeper.isEdited }
+    private var isEdited: Bool { variant?.isEdited ?? libraryPhoto.isEdited }
     /// Edited since its last export (one variant; with several, the strip has their dots). A
     /// photo exported and unchanged needs no mark.
     private var changedSinceExport: Bool {
-        keeper.variants.count == 1 && variant?.state == .changedSinceExport
+        libraryPhoto.variants.count == 1 && variant?.state == .changedSinceExport
     }
 
     /// The original, only when something's worth knowing (`needsAttention`).
     private var originalLine: (text: String, symbol: String)? {
-        guard let status = keeper.originalStatus, status.needsAttention else { return nil }
+        guard let status = libraryPhoto.originalStatus, status.needsAttention else { return nil }
         return (status.label, status.symbol)
     }
 
@@ -804,7 +804,7 @@ private struct KeeperMarks: View {
             if let original = originalLine {
                 HStack(spacing: 8) {
                     Label(original.text, systemImage: original.symbol)
-                    if keeper.originalStatus == .missing {
+                    if libraryPhoto.originalStatus == .missing {
                         Button("Find Original…", action: findOriginal).fontWeight(.bold)
                     }
                 }

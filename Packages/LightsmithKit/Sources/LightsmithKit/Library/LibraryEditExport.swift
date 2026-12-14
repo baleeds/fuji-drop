@@ -10,9 +10,9 @@ public struct EditExport: Sendable {
     /// Edits from before the film engine: they open on Standard, but weren't made on it.
     public var older = 0
     public var failed: [String] = []
-    /// JPEG keepers left out of Auto's export (Auto reads RAWs; a backup has them).
+    /// JPEG photos left out of Auto's export (Auto reads RAWs; a backup has them).
     public var jpegs = 0
-    /// Keepers whose original is only in Google Drive, not downloaded: the cellular setting
+    /// Photos whose original is only in Google Drive, not downloaded: the cellular setting
     /// (Settings › Use Cellular Data) is off and there's no Wi-Fi.
     public var waitingForWiFi = 0
     /// File names used so far, so a second photo with the same name doesn't overwrite the first.
@@ -33,10 +33,10 @@ public struct EditExport: Sendable {
 }
 
 extension LibrarySession {
-    /// Writes each keeper's edit into `directory`: the main variant's when it's on `stock` (nil:
+    /// Writes each photo's edit into `directory`: the main variant's when it's on `stock` (nil:
     /// any) and changes something Auto sets, else the most recently changed variant that does.
     /// Originals in Google Drive are downloaded, over cellular only as its setting allows. JPEG
-    /// keepers are skipped for Auto (`stock` set: Auto reads RAWs), kept in a backup.
+    /// photos are skipped for Auto (`stock` set: Auto reads RAWs), kept in a backup.
     public func exportEdits(stock: String?, into directory: URL,
                             progress: @escaping @Sendable (Int, Int) -> Void) async -> EditExport {
         var result = EditExport()

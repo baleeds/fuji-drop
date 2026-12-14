@@ -69,7 +69,7 @@ public final class LibrarySession: ObservableObject {
     /// Goes up when a sync brings presets another device changed (the Presets lists reload).
     @Published public private(set) var presetsRevision = 0
     /// An editor is open: the editor runs alone. No previews render from originals (any
-    /// keeper's: `LightsmithLibrary.holdPreviewRenders`) and the Library doesn't reload behind it
+    /// photo's: `LightsmithLibrary.holdPreviewRenders`) and the Library doesn't reload behind it
     /// (`LibraryModel`); both catch up when it closes.
     @Published public private(set) var editorOpen = false
     /// Editors open (normally one; a second may open before the last finished closing).
@@ -118,13 +118,13 @@ public final class LibrarySession: ObservableObject {
     /// What the last sync brought from other devices, for an open editor.
     public struct RemoteChanges: Equatable, Sendable {
         public var serial = 0
-        /// Keepers changed or removed.
+        /// Photos changed or removed.
         public var keys: Set<String> = []
         public var variants: Set<VariantRef> = []
     }
     @Published public private(set) var remoteChanges = RemoteChanges()
     /// The library just opened hasn't finished its first sync yet: an empty Library may only
-    /// mean its keepers are still coming (a new device, a reinstall).
+    /// mean its photos are still coming (a new device, a reinstall).
     @Published public private(set) var firstSyncPending = false
 
     /// Why the store can't take or give files right now, for the Library's banner.
@@ -475,7 +475,7 @@ public final class LibrarySession: ObservableObject {
         driveStatus = parts.isEmpty ? "Up to date" : parts.joined(separator: " · ")
     }
 
-    /// Find original: `file` (picked by the owner) is the keeper's original; it goes back into
+    /// Find original: `file` (picked by the owner) is the photo's original; it goes back into
     /// the library and up to the store.
     public func relinkOriginal(of key: String, from file: URL) async throws {
         guard let library else { throw LibraryOriginalError.notInLibrary }
@@ -492,7 +492,7 @@ public final class LibrarySession: ObservableObject {
         if originals { Task { await updateStoreState() } }
     }
 
-    /// Downloads the shared previews of keepers that have none here (a new device or a
+    /// Downloads the shared previews of photos that have none here (a new device or a
     /// reinstall, keeps from another device), newest first, a few at once, refreshing the
     /// Library as they arrive.
     private func fetchMissingPreviews(_ library: LightsmithLibrary) {
@@ -506,9 +506,9 @@ public final class LibrarySession: ObservableObject {
             // says it has them for their recipe as it is (no request otherwise); the rest are
             // made here (below).
             var refs = await fetchFew(await library.variantsMissingPreviews()) { await library.fetchVariantPreview($0) }
-            // Previews only this device can make, from the original (downloaded once per keeper),
-            // sent up for other devices: keepers with none anywhere, and those variants.
-            for key in await library.previewlessKeepers() {
+            // Previews only this device can make, from the original (downloaded once per photo),
+            // sent up for other devices: photos with none anywhere, and those variants.
+            for key in await library.previewlessPhotos() {
                 if let main = await library.mainVariant(of: key) { refs.append(VariantRef(key: key, id: main.id)) }
             }
             // Only once the original has reached the store, and not for a change another device
@@ -530,7 +530,7 @@ public final class LibrarySession: ObservableObject {
                     let masks = await library.masks(for: variant, of: key, original: original, background: true)
                     if library.previewRendersHeld { break render }
                     // The masks it needs aren't to be had (the renderer would measure its own): later
-                    // when the keeper's saved ones aren't here yet; not again this session when
+                    // when the photo's saved ones aren't here yet; not again this session when
                     // measuring them failed.
                     if masks == nil, library.needsMasks(variant, original: original) {
                         if item.measurements == nil { failedRenders.insert(Self.renderSlot(ref, variant)) }
@@ -538,7 +538,7 @@ public final class LibrarySession: ObservableObject {
                     }
                     // Nor its brushes' pixels (not fetched yet): later.
                     if !library.hasDrawn(variant) { continue }
-                    // After the masks: measuring or baking them may have saved the keeper's record.
+                    // After the masks: measuring or baking them may have saved the photo's record.
                     let version = await library.previewVersion(variant, of: key)
                     guard let data = try? await LibraryPreviewRenderer().preview(of: variant, item: item, original: original,
                                                                                   masks: masks) else {
@@ -631,7 +631,7 @@ public final class LibrarySession: ObservableObject {
 
     // MARK: Originals
 
-    /// The keeper's original as a file on this device: the staged copy while it uploads, the
+    /// The photo's original as a file on this device: the staged copy while it uploads, the
     /// downloaded copy, else fetched from Google Drive now (`progress` 0…1). A download cut
     /// short continues from what arrived next time.
     /// `asked`: the owner is waiting for it; otherwise (a missing preview) the download follows
@@ -652,9 +652,9 @@ public final class LibrarySession: ObservableObject {
         return url
     }
 
-    /// A keeper from before camera details were kept, its original here now: record them
+    /// A photo from before camera details were kept, its original here now: record them
     /// (in the background; the Library refreshes only if something was recorded).
-    private func recordCamera(_ item: KeeperItem, from original: URL, in library: LightsmithLibrary) {
+    private func recordCamera(_ item: LibraryPhotoItem, from original: URL, in library: LightsmithLibrary) {
         guard item.camera == nil else { return }
         Task {
             if await library.recordCamera(of: item.key, from: original) != nil { changed() }
@@ -762,7 +762,7 @@ public final class LibrarySession: ObservableObject {
     }
 }
 
-/// A keeper's original can't be had.
+/// A photo's original can't be had.
 public enum LibraryOriginalError: LocalizedError {
     case notInLibrary, originalMissing
     public var errorDescription: String? {
@@ -834,7 +834,7 @@ public struct LibraryPreviewRenderer: LibraryPreviewRendering {
 
     public init() {}
 
-    public func preview(of variant: Variant, item: KeeperItem, original: URL?, masks: EditMasks?) async throws -> Data {
+    public func preview(of variant: Variant, item: LibraryPhotoItem, original: URL?, masks: EditMasks?) async throws -> Data {
         guard let original else { throw NoOriginal() }
         let out = FileManager.default.temporaryDirectory.appendingPathComponent("Preview-\(UUID().uuidString).heic")
         defer { try? FileManager.default.removeItem(at: out) }

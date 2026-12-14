@@ -1,15 +1,15 @@
 import LightsmithKit
 import SwiftUI
 
-/// The editor's side of the photo screen (`KeeperViewer`, docs/DESKTOP-PLAN.md › Editing): the
+/// The editor's side of the photo screen (`LibraryPhotoViewer`, docs/DESKTOP-PLAN.md › Editing): the
 /// picture as the editor renders it, in the viewer's place, while the panel is in. Opens the
 /// editor when it appears and closes it (saving) when the panel goes out; follows the viewer to
-/// each keeper and variant it shows. A photo whose original isn't here stays in view, with why
+/// each photo and variant it shows. A photo whose original isn't here stays in view, with why
 /// and Find Original… over it, and opens for editing once its original is found or arrives.
 struct EditorStage: View {
     @ObservedObject var library: MacLibraryModel
     @ObservedObject var editor: MacEditorModel
-    let keeper: LibraryListing.Keeper
+    let libraryPhoto: LibraryListing.LibraryPhoto
     /// The Library's preview of the variant, shown until the editor's first picture.
     let placeholder: LibraryListing.VariantEntry?
 
@@ -18,19 +18,19 @@ struct EditorStage: View {
             EditorCanvas(model: editor, picture: editor.picture, placeholder: placeholder)
             if let conflict = editor.conflict { ConflictBar(model: editor, conflict: conflict) }
             if case .failed(let reason) = editor.phase {
-                ViewOnlyBar(keeper: keeper, reason: reason,
-                            findOriginal: { library.findOriginal(of: keeper.id) }, retry: { editor.retry(keeper.id) })
+                ViewOnlyBar(libraryPhoto: libraryPhoto, reason: reason,
+                            findOriginal: { library.findOriginal(of: libraryPhoto.id) }, retry: { editor.retry(libraryPhoto.id) })
             }
         }
         .onAppear {
             library.session.editorOpened()
             let library = self.library, editor = self.editor
-            // Loaded ahead: the keepers ← → go to next, as the viewer pages.
+            // Loaded ahead: the photos ← → go to next, as the viewer pages.
             editor.neighbours = { [weak library, weak editor] in
                 guard let library, let key = editor?.photo?.key ?? library.current else { return [] }
                 return [1, -1, 2].compactMap { library.neighbour(of: key, step: $0) }
             }
-            editor.open(keeper.id, variant: library.currentVariant)
+            editor.open(libraryPhoto.id, variant: library.currentVariant)
         }
         .onDisappear {
             editor.close()
@@ -38,14 +38,14 @@ struct EditorStage: View {
             // At once if no preview is being stored; otherwise once it is.
             library.session.catchUpPreviews()
         }
-        .onChange(of: VariantChoice(key: keeper.id, variant: library.currentVariant)) { editor.open(keeper.id, variant: library.currentVariant) }
+        .onChange(of: VariantChoice(key: libraryPhoto.id, variant: library.currentVariant)) { editor.open(libraryPhoto.id, variant: library.currentVariant) }
         // Its original found (Find Original…) or arrived from another device: open it for editing.
-        .onChange(of: keeper.originalStatus) { if keeper.originalStatus.isAvailable { editor.retry(keeper.id) } }
+        .onChange(of: libraryPhoto.originalStatus) { if libraryPhoto.originalStatus.isAvailable { editor.retry(libraryPhoto.id) } }
         // A duplicate made here: the viewer follows to it.
-        .onChange(of: editor.photo) { if let p = editor.photo, p.key == keeper.id, library.currentVariant != p.id { library.currentVariant = p.id } }
+        .onChange(of: editor.photo) { if let p = editor.photo, p.key == libraryPhoto.id, library.currentVariant != p.id { library.currentVariant = p.id } }
     }
 
-    /// The keeper and variant asked for: a change to either opens it in the editor.
+    /// The photo and variant asked for: a change to either opens it in the editor.
     private struct VariantChoice: Equatable {
         let key: String
         let variant: UUID?

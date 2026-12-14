@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 
 // The import and culling flow lives in LightsmithKit (`CullingModel`, shared with the Mac).
-// This file is the iPhone's side of it: where keepers go, the phone's limits, and UIKit
+// This file is the iPhone's side of it: where photos go, the phone's limits, and UIKit
 // images for the views.
 
 extension CullingModel {

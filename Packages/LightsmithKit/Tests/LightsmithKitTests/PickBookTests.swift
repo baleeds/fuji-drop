@@ -38,9 +38,9 @@ final class PickBookTests: XCTestCase {
         let date = Date(timeIntervalSinceReferenceDate: 1000)
         book.remember("k", name: "DSCF0001", date: date, moment: "m1")
         book.remember("k", name: "DSCF0001", date: date, moment: nil)
-        XCTAssertEqual(book.keepers["k"], KeeperRecord(name: "DSCF0001", date: date, moment: "m1"))
+        XCTAssertEqual(book.libraryPhotos["k"], LibraryPhotoRecord(name: "DSCF0001", date: date, moment: "m1"))
         book.remember("k", name: "DSCF0001", date: date, moment: "m2")
-        XCTAssertEqual(book.keepers["k"]?.moment, "m2")
+        XCTAssertEqual(book.libraryPhotos["k"]?.moment, "m2")
     }
 
     func testPersistWritesOnlyWhatChanged() {
@@ -64,7 +64,7 @@ final class PickBookTests: XCTestCase {
         var picks: Set<String> = [] { didSet { writes.append("picks") } }
         var saved: [String: String] = [:] { didSet { writes.append("saved") } }
         var savedFormats: [String: String] = [:] { didSet { writes.append("savedFormats") } }
-        var keepers: [String: KeeperRecord] = [:] { didSet { writes.append("keepers") } }
+        var libraryPhotos: [String: LibraryPhotoRecord] = [:] { didSet { writes.append("keepers") } }
         var grouper = MomentGrouper()
         var merges: Set<String> = []
     }
@@ -89,7 +89,7 @@ final class CullingStoreTests: XCTestCase {
         defaults.set(["a", "b"], forKey: "picks.v2")
         defaults.set(["a": "asset-a"], forKey: "saved.v1")
         defaults.set(["a": "dng"], forKey: "savedFormats.v1")
-        defaults.set(try JSONEncoder().encode(["a": KeeperRecord(name: "DSCF0001", date: date, moment: "a")]),
+        defaults.set(try JSONEncoder().encode(["a": LibraryPhotoRecord(name: "DSCF0001", date: date, moment: "a")]),
                      forKey: "keepers.v1")
         var grouper = MomentGrouper()
         grouper.burstGap = 5
@@ -100,7 +100,7 @@ final class CullingStoreTests: XCTestCase {
         XCTAssertEqual(store.picks, ["a", "b"])
         XCTAssertEqual(store.saved, ["a": "asset-a"])
         XCTAssertEqual(store.savedFormats, ["a": "dng"])
-        XCTAssertEqual(store.keepers, ["a": KeeperRecord(name: "DSCF0001", date: date, moment: "a")])
+        XCTAssertEqual(store.libraryPhotos, ["a": LibraryPhotoRecord(name: "DSCF0001", date: date, moment: "a")])
         XCTAssertEqual(store.grouper, grouper)
         XCTAssertEqual(store.merges, ["m1"])
     }
@@ -110,20 +110,20 @@ final class CullingStoreTests: XCTestCase {
         store.picks = ["a"]
         store.saved = ["a": "asset-a"]
         store.merges = ["m"]
-        store.keepers = ["a": KeeperRecord(name: "DSCF0001", date: nil, moment: nil)]
+        store.libraryPhotos = ["a": LibraryPhotoRecord(name: "DSCF0001", date: nil, moment: nil)]
         XCTAssertEqual(defaults.stringArray(forKey: "picks.v2"), ["a"])
         XCTAssertEqual(defaults.dictionary(forKey: "saved.v1") as? [String: String], ["a": "asset-a"])
         XCTAssertEqual(defaults.stringArray(forKey: "merges.v1"), ["m"])
         let data = try XCTUnwrap(defaults.data(forKey: "keepers.v1"))
-        XCTAssertEqual(try JSONDecoder().decode([String: KeeperRecord].self, from: data),
-                       ["a": KeeperRecord(name: "DSCF0001", date: nil, moment: nil)])
+        XCTAssertEqual(try JSONDecoder().decode([String: LibraryPhotoRecord].self, from: data),
+                       ["a": LibraryPhotoRecord(name: "DSCF0001", date: nil, moment: nil)])
     }
 
     func testEmptyDefaults() {
         let store = UserDefaultsCullingStore(defaults: defaults)
         XCTAssertEqual(store.picks, [])
         XCTAssertEqual(store.saved, [:])
-        XCTAssertEqual(store.keepers, [:])
+        XCTAssertEqual(store.libraryPhotos, [:])
         XCTAssertEqual(store.grouper, MomentGrouper())
         XCTAssertEqual(store.merges, [])
     }

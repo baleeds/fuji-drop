@@ -3,13 +3,13 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// Spike 6: can a Files folder (Google Drive, iCloud Drive, On My iPhone) hold the Keepers
+/// Spike 6: can a Files folder (Google Drive, iCloud Drive, On My iPhone) hold the Photos
 /// library? See docs/KEEPERS-LIBRARY-PLAN.md, "Spikes before building" 1, 2 and 6. No camera
 /// needed: originals are stood in for by 34 MB files of random bytes (random so the provider
 /// can't compress or deduplicate them), and the Mac side of the two-device checks is
 /// `tools/folder-probe/mac-probe.sh`.
 ///
-/// Everything goes in a `Keepers Probe` subfolder of the picked folder, so it's easy to delete.
+/// Everything goes in a `LibraryPhotos Probe` subfolder of the picked folder, so it's easy to delete.
 @MainActor
 final class FolderProbe: ObservableObject {
     struct Line: Identifiable, Codable {
@@ -39,7 +39,7 @@ final class FolderProbe: ObservableObject {
     private var watchTask: Task<Void, Never>?
     private var sequence = 0
 
-    private var probeFolder: URL? { root?.appendingPathComponent("Keepers Probe", isDirectory: true) }
+    private var probeFolder: URL? { root?.appendingPathComponent("Lightsmith Probe", isDirectory: true) }
     /// The shared "variant" both devices write: the conflict and latency check.
     private var sharedRecord: URL? {
         probeFolder?.appendingPathComponent("DSCF0001.keepers", isDirectory: true)
@@ -496,7 +496,7 @@ struct FolderProbeSection: View {
             Text("""
             Pick a folder in Google Drive or iCloud Drive (try both). Write an original, then leave \
             the app open and watch it upload; try again with the provider's app closed. From the \
-            Mac, copy a real RAF into "Keepers Probe" and swipe → Read it here to time a download. \
+            Mac, copy a real RAF into "Lightsmith Probe" and swipe → Read it here to time a download. \
             Two devices: run tools/folder-probe/mac-probe.sh on the Mac, Watch here. Airplane mode \
             and signed out are worth one try each. Quit and relaunch (and reboot once) to check \
             the folder comes back. Swipe a file for Read / Evict (Evict is iCloud only).

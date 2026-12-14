@@ -3,10 +3,10 @@ import SwiftUI
 import UIKit
 
 /// Where a photo's picture comes from, for tiles, strips and the pagers on both sides: a card
-/// shot (its thumbnail at once, then its 1920 px preview), or a keeper (its library preview).
+/// shot (its thumbnail at once, then its 1920 px preview), or a photo (its library preview).
 enum PhotoSource {
     case shot(CullingModel.Shot)
-    case keeper(LibraryPicture)
+    case libraryPhoto(LibraryPicture)
 
     /// Changes when the picture does: keys decoded images and reloads.
     var versionKey: String {
@@ -14,7 +14,7 @@ enum PhotoSource {
         // Not the thumbnail: it's the quick image, read afresh each time, and arriving after the
         // sharp preview mustn't throw that away.
         case .shot(let shot): return "\(shot.id)|\(shot.previewURL?.path ?? "")"
-        case .keeper(let picture): return picture.version
+        case .libraryPhoto(let picture): return picture.version
         }
     }
 
@@ -35,7 +35,7 @@ enum PhotoSource {
                   let image = await PreviewImageLoader.shared.load(url: url, maxPixelSize: min(pixels, 1920),
                                                                    priority: priority) else { return }
             deliver(image)
-        case .keeper(let picture):
+        case .libraryPhoto(let picture):
             if let image = await LibraryImageLoader.load(picture, pixels: pixels, priority: priority) { deliver(image) }
         }
     }
@@ -96,11 +96,11 @@ struct PreviewImage: View {
     }
 }
 
-/// A keeper's tile (Library feeds and strips).
-struct KeeperImage: View {
+/// A photo's tile (Library feeds and strips).
+struct LibraryPhotoImage: View {
     let picture: LibraryPicture?
 
     var body: some View {
-        PhotoTile(source: picture.map(PhotoSource.keeper))
+        PhotoTile(source: picture.map(PhotoSource.libraryPhoto))
     }
 }

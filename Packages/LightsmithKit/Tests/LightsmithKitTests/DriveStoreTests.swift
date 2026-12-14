@@ -130,10 +130,10 @@ final class DriveStoreTests: XCTestCase {
             let state = await library.exportState(of: request.key, variant: item.mainVariant)
             XCTAssertEqual(state, .changedSinceExport)
         }
-        XCTAssertEqual(drive.recordCount, 1, "one file per keeper, whatever its variants")
+        XCTAssertEqual(drive.recordCount, 1, "one file per photo, whatever its variants")
     }
 
-    func testDeletedKeeperGoesEverywhereButNotAKeepMeanwhile() async throws {
+    func testDeletedPhotoGoesEverywhereButNotAKeepMeanwhile() async throws {
         let phone = try library("iPhone"), mac = try library("MacBook")
         let one = try keepRequest(1), two = try keepRequest(2)
         try await phone.keep(one)
@@ -141,13 +141,13 @@ final class DriveStoreTests: XCTestCase {
         await stores["iPhone"]!.waitForUploads()
         try await settle(phone, mac)
 
-        try await mac.deleteKeeper(one.key)
+        try await mac.deletePhoto(one.key)
         let report = try await phone.reconcile()
         XCTAssertEqual(report.removed, [one.key])
         let keys = await phone.keys
         XCTAssertEqual(keys, [two.key])
         XCTAssertEqual(drive.recordCount, 1)
-        XCTAssertEqual(drive.liveFiles(in: "Originals").map(\.name), ["DSCF2.RAF"], "trashed with its keeper")
+        XCTAssertEqual(drive.liveFiles(in: "Originals").map(\.name), ["DSCF2.RAF"], "trashed with its photo")
     }
 
     func testNameTakenByAnotherFrame() async throws {
@@ -353,7 +353,7 @@ final class DriveStoreTests: XCTestCase {
         try await phone.reconcile()
         let written = try await stores["iPhone"]!.writeSnapshot()
         XCTAssertEqual(written, 3)
-        // After the snapshot: one more keeper, and an edit to one already in it.
+        // After the snapshot: one more photo, and an edit to one already in it.
         let late = try await phone.keep(try keepRequest(4))
         clock.advance(10)
         var edit = EditSettings()
@@ -403,7 +403,7 @@ final class DriveStoreTests: XCTestCase {
         // The phone reads the main variant (read → settle → write)…
         let read = try await phoneStore.read(.variant(item.mainVariant), of: item)
         XCTAssertNotNil(read)
-        // …the Mac adds a variant meanwhile, which rewrites the keeper's file…
+        // …the Mac adds a variant meanwhile, which rewrites the photo's file…
         let bw = try await mac.createVariant(of: request.key, name: "B&W", settings: EditSettings())
         // …and the phone's write sees the revision moved, rereads, and keeps the Mac's variant.
         clock.advance(10)
@@ -450,7 +450,7 @@ final class DriveStoreTests: XCTestCase {
         XCTAssertEqual(phoneSees?.settings.exposure, 0.9)
     }
 
-    func testTwoRecordFilesForOneKeeperAreMerged() async throws {
+    func testTwoRecordFilesForOnePhotoAreMerged() async throws {
         let phone = try library("iPhone"), mac = try library("MacBook")
         // Drive's search hasn't caught up: neither device finds the other's file.
         drive.searchLags = true

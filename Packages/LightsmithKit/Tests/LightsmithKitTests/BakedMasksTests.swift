@@ -124,7 +124,7 @@ final class BakedMasksTests: XCTestCase {
         XCTAssertEqual(engine.previewMapsMade, held, "and not held")
     }
 
-    /// Opening a keeper whose saved masks need matting, then its Masks tool or Auto: matted once,
+    /// Opening a photo whose saved masks need matting, then its Masks tool or Auto: matted once,
     /// on open, and saved then, so the Masks tool reads them baked.
     func testOpeningMattesOnce() async throws {
         let source = try ZoomedRenderTests.fixture(width: 2400, height: 1600)

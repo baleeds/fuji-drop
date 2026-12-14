@@ -18,19 +18,19 @@ public struct PickBook: Equatable, Sendable {
     public private(set) var savedFormats: [String: String]
     /// What the Library needs about each selection: name, capture date and the moment it was
     /// picked from. Written when a frame is selected and again when it saves.
-    public private(set) var keepers: [String: KeeperRecord]
+    public private(set) var libraryPhotos: [String: LibraryPhotoRecord]
 
     public init(picks: Set<String> = [], saved: [String: String] = [:],
-                savedFormats: [String: String] = [:], keepers: [String: KeeperRecord] = [:]) {
+                savedFormats: [String: String] = [:], libraryPhotos: [String: LibraryPhotoRecord] = [:]) {
         self.picks = picks
         self.saved = saved
         self.savedFormats = savedFormats
-        self.keepers = keepers
+        self.libraryPhotos = libraryPhotos
     }
 
     /// The book as `store` last saved it.
     public init(store: CullingStore) {
-        self.init(picks: store.picks, saved: store.saved, savedFormats: store.savedFormats, keepers: store.keepers)
+        self.init(picks: store.picks, saved: store.saved, savedFormats: store.savedFormats, libraryPhotos: store.libraryPhotos)
     }
 
     public func isSelected(_ key: String) -> Bool { picks.contains(key) }
@@ -45,10 +45,10 @@ public struct PickBook: Equatable, Sendable {
     /// Remembers a selected frame's name, date and moment. A frame selected again from a view
     /// that doesn't know its moment keeps the one it was first picked from.
     public mutating func remember(_ key: String, name: String, date: Date?, moment: String?) {
-        let old = keepers[key]
-        let record = KeeperRecord(name: name, date: date, moment: moment ?? old?.moment)
+        let old = libraryPhotos[key]
+        let record = LibraryPhotoRecord(name: name, date: date, moment: moment ?? old?.moment)
         guard record != old else { return }
-        keepers[key] = record
+        libraryPhotos[key] = record
     }
 
     /// A save finished. Also (re)selects it: it's kept now, even if it was deselected while
@@ -65,7 +65,7 @@ public struct PickBook: Equatable, Sendable {
             saved[key] = nil
             savedFormats[key] = nil
             picks.remove(key)
-            keepers[key] = nil
+            libraryPhotos[key] = nil
         }
     }
 
@@ -74,6 +74,6 @@ public struct PickBook: Equatable, Sendable {
         if picks != old.picks { store.picks = picks }
         if saved != old.saved { store.saved = saved }
         if savedFormats != old.savedFormats { store.savedFormats = savedFormats }
-        if keepers != old.keepers { store.keepers = keepers }
+        if libraryPhotos != old.libraryPhotos { store.libraryPhotos = libraryPhotos }
     }
 }

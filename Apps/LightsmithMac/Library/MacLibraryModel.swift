@@ -36,21 +36,21 @@ final class MacLibraryModel: ObservableObject {
     @Published private(set) var loaded = false
     /// What the sidebar picked; change it with `choose(_:)`.
     @Published private(set) var scope: Scope = .all { didSet { refreshShown() } }
-    /// The days `scope` covers, newest first, and every keeper in them in time order: what the
+    /// The days `scope` covers, newest first, and every photo in them in time order: what the
     /// grid shows, the gallery pages through and its film strip holds. Kept here, not worked
     /// out on each redraw.
     private(set) var shownDays: [LibraryListing.Day] = []
     private(set) var pageOrder: [String] = []
-    /// Each keeper's place in `pageOrder`, and the shown day it's in.
+    /// Each photo's place in `pageOrder`, and the shown day it's in.
     private var pageIndex: [String: Int] = [:]
     private var dayOf: [String: String] = [:]
-    /// The grid (a tile per keeper) or the gallery (the current photo large, over the film strip).
+    /// The grid (a tile per photo) or the gallery (the current photo large, over the film strip).
     enum Layout: String, Codable { case grid, gallery }
     @Published var layout = Layout.grid
     /// The one selection (`LibrarySelection`: its rules, tested in the kit). Change it through
     /// `select`, `selectAll`, `page` and the rest here, which keep the current variant with it.
     @Published private(set) var picked = LibrarySelection()
-    /// Selected keepers.
+    /// Selected photos.
     var selection: Set<String> { picked.selected }
     /// The current photo: the one the gallery shows, the last clicked in the grid.
     var current: String? { picked.current }
@@ -58,7 +58,7 @@ final class MacLibraryModel: ObservableObject {
     @Published var currentVariant: UUID? {
         didSet {
             // Only a variant other than the main one is worth remembering.
-            if let current { lastVariant[current] = currentVariant == listing.keepers[current]?.mainVariant ? nil : currentVariant }
+            if let current { lastVariant[current] = currentVariant == listing.libraryPhotos[current]?.mainVariant ? nil : currentVariant }
         }
     }
     /// The editor's panel is in (the gallery, editing the current photo).
@@ -68,11 +68,11 @@ final class MacLibraryModel: ObservableObject {
         /// The photo last current there.
         var current: String?
         var selection: Set<String> = []
-        /// The grid's top row (its first keeper).
+        /// The grid's top row (its first photo).
         var top: String?
     }
     private var memory: [Scope: ScopeMemory] = [:]
-    /// The variant last shown of each keeper, when not its main one: shown again when paging
+    /// The variant last shown of each photo, when not its main one: shown again when paging
     /// back to it.
     private var lastVariant: [String: UUID] = [:]
     /// Where Lightsmith was when it last closed, until the first listing.
@@ -123,14 +123,14 @@ final class MacLibraryModel: ObservableObject {
             self.listing = listing
             months = Self.months(listing.days)
             // Culling shows these as kept, wherever they were kept ("kept anywhere counts").
-            let keys = Set(listing.keepers.keys)
+            let keys = Set(listing.libraryPhotos.keys)
             if culling.keptElsewhere != keys { culling.keptElsewhere = keys }
             loaded = true
             // Back where it was at the last quit, on the first listing only: a library that
             // fills later (a first sync) doesn't move the owner somewhere they didn't choose.
             if let place = restoring {
                 restoring = nil
-                if !listing.keepers.isEmpty { restore(place) }
+                if !listing.libraryPhotos.isEmpty { restore(place) }
             }
             // The current photo gone in a sync: `refreshShown` moved to the nearest one left;
             // none left, the grid.
@@ -152,7 +152,7 @@ final class MacLibraryModel: ObservableObject {
 
     /// The sidebar's choice. The same choice again changes nothing (writing it back would
     /// redraw everything). A new one puts back that scope's own selection, as far as it still
-    /// shows those keepers, and keeps the layout: the gallery (and the editor) stay in, on the
+    /// shows those photos, and keeps the layout: the gallery (and the editor) stay in, on the
     /// photo shown if the new scope has it, else the one last current there, else its first.
     func choose(_ new: Scope) {
         guard new != scope else { return }
@@ -176,7 +176,7 @@ final class MacLibraryModel: ObservableObject {
         var current: String?
         var variant: UUID?
         var editing: Bool
-        /// The keeper at the top of the grid.
+        /// The photo at the top of the grid.
         var top: String?
     }
     private static let placeKey = "library.mac.place"
@@ -191,7 +191,7 @@ final class MacLibraryModel: ObservableObject {
     }
 
     /// Puts back the saved place, as far as the library still has it: a day that's gone shows
-    /// All Keepers, a keeper that's gone the grid, a variant that's gone the keeper's main.
+    /// All Photos, a photo that's gone the grid, a variant that's gone the photo's main.
     private func restore(_ place: Place) {
         if case .day(let id) = place.scope, !listing.days.contains(where: { $0.id == id }) {
             scope = .all
@@ -213,9 +213,9 @@ final class MacLibraryModel: ObservableObject {
             case .day(let id): return day.id == id
             }
         }
-        pageOrder = shownDays.flatMap(\.keepers)
+        pageOrder = shownDays.flatMap(\.libraryPhotos)
         pageIndex = Dictionary(pageOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
-        dayOf = Dictionary(shownDays.flatMap { day in day.keepers.map { ($0, day.id) } }, uniquingKeysWith: { a, _ in a })
+        dayOf = Dictionary(shownDays.flatMap { day in day.libraryPhotos.map { ($0, day.id) } }, uniquingKeysWith: { a, _ in a })
         picked.show(pageOrder)
     }
 
@@ -228,20 +228,20 @@ final class MacLibraryModel: ObservableObject {
 
     // MARK: The grid's place
 
-    /// The keeper at the top of the grid in the scope shown: the grid scrolls there as it
+    /// The photo at the top of the grid in the scope shown: the grid scrolls there as it
     /// appears and keeps it up to date as it scrolls. Not published: nothing redraws for it.
     var gridTop: String? {
         get { memory[scope]?.top }
         set { memory[scope, default: ScopeMemory()].top = newValue }
     }
 
-    /// A keeper's place in `pageOrder`.
+    /// A photo's place in `pageOrder`.
     func position(of key: String) -> Int? { pageIndex[key] }
 
-    /// The id of the shown day a keeper is in.
+    /// The id of the shown day a photo is in.
     func day(of key: String) -> String? { dayOf[key] }
 
-    /// The keeper `step` places from `key` in `pageOrder`, if there is one.
+    /// The photo `step` places from `key` in `pageOrder`, if there is one.
     func neighbour(of key: String, step: Int) -> String? {
         guard let i = pageIndex[key], pageOrder.indices.contains(i + step) else { return nil }
         return pageOrder[i + step]
@@ -252,34 +252,34 @@ final class MacLibraryModel: ObservableObject {
     /// A click on `key`, in the grid or the strip alike.
     func select(_ key: String, _ extend: LibrarySelection.Extend = .none) { change { $0.click(key, extend) } }
 
-    /// ⌘A: every keeper the sidebar shows.
+    /// ⌘A: every photo the sidebar shows.
     func selectAll() { change { $0.selectAll() } }
 
     /// A click on the grid's background: nothing selected or current, so nothing for the
     /// toolbar or keys to act on.
     func clearSelection() { change { $0.clear() } }
 
-    /// ← → and ‹ ›: the next keeper, selected alone.
+    /// ← → and ‹ ›: the next photo, selected alone.
     func page(_ step: Int) { change { $0.page(step) } }
 
     /// Whether ‹ or › can go anywhere.
     func canPage(_ step: Int) -> Bool { picked.next(step) != nil }
 
-    /// The keepers selected, in time order.
-    var selectedKeepers: [String] { picked.selectedInOrder }
+    /// The photos selected, in time order.
+    var selectedPhotos: [String] { picked.selectedInOrder }
 
     func isSelected(_ key: String) -> Bool { picked.selected.contains(key) }
 
     /// What an action works on (`LibrarySelection.actionKeys`).
     func actionKeys(clicked: String? = nil) -> [String] { picked.actionKeys(clicked: clicked) }
 
-    /// Each keeper's variant an action works on: the current photo's variant shown, every other
-    /// keeper's main one.
+    /// Each photo's variant an action works on: the current photo's variant shown, every other
+    /// photo's main one.
     func refs(_ keys: [String]) -> [VariantRef] {
         keys.compactMap { key in
-            guard let keeper = listing.keepers[key] else { return nil }
-            let shown = key == current ? currentVariant.flatMap { id in keeper.variants.first { $0.id == id }?.id } : nil
-            return VariantRef(key: key, id: shown ?? keeper.mainVariant)
+            guard let libraryPhoto = listing.libraryPhotos[key] else { return nil }
+            let shown = key == current ? currentVariant.flatMap { id in libraryPhoto.variants.first { $0.id == id }?.id } : nil
+            return VariantRef(key: key, id: shown ?? libraryPhoto.mainVariant)
         }
     }
 
@@ -302,25 +302,25 @@ final class MacLibraryModel: ObservableObject {
             return
         }
         memory[scope, default: ScopeMemory()].current = current
-        let keeper = listing.keepers[current]
+        let libraryPhoto = listing.libraryPhotos[current]
         // Still the same photo, on a variant it still has: it stays.
-        if current == lastShown, let id = currentVariant, keeper?.variants.contains(where: { $0.id == id }) == true { return }
+        if current == lastShown, let id = currentVariant, libraryPhoto?.variants.contains(where: { $0.id == id }) == true { return }
         lastShown = current
-        if let last = lastVariant[current], keeper?.variants.contains(where: { $0.id == last }) == true {
+        if let last = lastVariant[current], libraryPhoto?.variants.contains(where: { $0.id == last }) == true {
             currentVariant = last
         } else {
-            currentVariant = keeper?.mainVariant
+            currentVariant = libraryPhoto?.mainVariant
         }
     }
-    /// The keeper `currentVariant` belongs to.
+    /// The photo `currentVariant` belongs to.
     private var lastShown: String?
 
     // MARK: Layout
 
-    /// The gallery, on `key` (the current photo if nil). A keeper not selected becomes the
+    /// The gallery, on `key` (the current photo if nil). A photo not selected becomes the
     /// selection; one already in it leaves the selection as it was.
     func showGallery(_ key: String? = nil) {
-        if let key = key ?? current ?? selectedKeepers.first ?? pageOrder.first {
+        if let key = key ?? current ?? selectedPhotos.first ?? pageOrder.first {
             layout = .gallery
             change { $0.focus(key) }
         }
@@ -338,7 +338,7 @@ final class MacLibraryModel: ObservableObject {
     /// Edits `key` (the current photo if nil): the gallery with the editor's panel in.
     /// `variant`: that one rather than the one shown.
     func edit(_ key: String? = nil, variant: UUID? = nil) {
-        guard let key = key ?? current ?? selectedKeepers.first else { return }
+        guard let key = key ?? current ?? selectedPhotos.first else { return }
         showGallery(key)
         if let variant { currentVariant = variant }
         editing = true
@@ -357,16 +357,16 @@ final class MacLibraryModel: ObservableObject {
     }
 
     func deleteVariant(_ id: UUID, of key: String) {
-        if currentVariant == id { currentVariant = listing.keepers[key]?.variants.first { $0.id != id }?.id }
+        if currentVariant == id { currentVariant = listing.libraryPhotos[key]?.variants.first { $0.id != id }?.id }
         change("Couldn't delete the variant") { try await $0.deleteVariant(id, of: key) }
     }
 
     /// Deletes `keys` on every device. The current photo among them: the nearest one left, after
     /// it first, becomes current (the gallery stays on it).
-    func deleteKeepers(_ keys: [String]) {
+    func deletePhotos(_ keys: [String]) {
         change { $0.remove(Set(keys)) }
         change("Couldn't delete \(keys.count == 1 ? "the photo" : "the photos")", originals: true) { library in
-            for key in keys { try await library.deleteKeeper(key) }
+            for key in keys { try await library.deletePhoto(key) }
         }
     }
 
@@ -382,19 +382,19 @@ final class MacLibraryModel: ObservableObject {
         }
     }
 
-    /// Find Original…: asks for the keeper's original, then relinks it. The viewer, its menu and
+    /// Find Original…: asks for the photo's original, then relinks it. The viewer, its menu and
     /// the editor's bar all ask from here.
     func findOriginal(of key: String) {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
-        panel.message = "Find the original of \(listing.keepers[key]?.name ?? key)."
+        panel.message = "Find the original of \(listing.libraryPhotos[key]?.name ?? key)."
         panel.prompt = "Use This File"
         if panel.runModal() == .OK, let url = panel.url { relink(key, to: url) }
     }
 
-    /// Find Original…: `file` is the keeper's original.
+    /// Find Original…: `file` is the photo's original.
     func relink(_ key: String, to file: URL) {
         Task {
             do { try await session.relinkOriginal(of: key, from: file) } catch {

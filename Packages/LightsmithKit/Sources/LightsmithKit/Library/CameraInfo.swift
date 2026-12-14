@@ -1,9 +1,9 @@
 import Foundation
 import ImageIO
 
-/// What the camera recorded about a frame, kept in the keeper's record (`KeeperItem.camera`)
+/// What the camera recorded about a frame, kept in the photo's record (`LibraryPhotoItem.camera`)
 /// so Info can show it without the original, which in a cloud library usually isn't on the
-/// device. Read once from the original, when it's kept (or, for keepers from before, the
+/// device. Read once from the original, when it's kept (or, for photos from before, the
 /// first time the original is on the device).
 public struct CameraInfo: Codable, Hashable, Sendable {
     public var make: String?

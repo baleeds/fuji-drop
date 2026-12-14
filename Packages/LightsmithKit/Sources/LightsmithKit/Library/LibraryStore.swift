@@ -1,6 +1,6 @@
 import Foundation
 
-/// One record of a keeper: its item, or one of its variants.
+/// One record of a photo: its item, or one of its variants.
 public enum RecordName: Hashable, Sendable, Codable, CustomStringConvertible {
     case item
     case variant(UUID)
@@ -13,10 +13,10 @@ public enum RecordName: Hashable, Sendable, Codable, CustomStringConvertible {
     }
 }
 
-/// A keeper as a store holds it: its records' bytes (kept exactly, so a newer app's record is
+/// A photo as a store holds it: its records' bytes (kept exactly, so a newer app's record is
 /// never re-encoded) and a tag for its shared preview.
-public struct StoredKeeper: Sendable, Equatable {
-    public var item: KeeperItem
+public struct StoredPhoto: Sendable, Equatable {
+    public var item: LibraryPhotoItem
     public var itemData: Data
     public var variants: [UUID: Data]
     /// Changes whenever the shared preview does; nil while there's none.
@@ -25,7 +25,7 @@ public struct StoredKeeper: Sendable, Equatable {
     /// made from, so a device knows what it can fetch without asking.
     public var variantPreviews: [UUID: String]
 
-    public init(item: KeeperItem, itemData: Data, variants: [UUID: Data], previewTag: String? = nil,
+    public init(item: LibraryPhotoItem, itemData: Data, variants: [UUID: Data], previewTag: String? = nil,
                 variantPreviews: [UUID: String] = [:]) {
         self.item = item
         self.itemData = itemData
@@ -37,9 +37,9 @@ public struct StoredKeeper: Sendable, Equatable {
 
 /// What a store reports from `changes()`.
 public struct StoreChanges: Sendable {
-    /// Keepers new or changed since the last call, with whatever the store settled itself
+    /// Photos new or changed since the last call, with whatever the store settled itself
     /// (a folder's conflict copies, for one) already folded in.
-    public var changed: [StoredKeeper] = []
+    public var changed: [StoredPhoto] = []
     /// Keys gone from the store (deleted on another device).
     public var removed: [String] = []
     /// Library-wide records (presets) new or changed since the last call, as the store has
@@ -74,12 +74,12 @@ public struct OriginalState: Sendable, Equatable {
     public static let absent = OriginalState(exists: false, isDownloaded: false, isStored: false)
 }
 
-/// The result of claiming a name for a new keeper.
+/// The result of claiming a name for a new photo.
 public enum StoreClaim: Sendable {
     /// Free: keep it under this name (the request's, or "DSCF1234-2" when that one is taken).
     case new(name: String)
     /// The store already holds this key (kept on another device): adopt it.
-    case existing(StoredKeeper)
+    case existing(StoredPhoto)
 }
 
 /// Where a library lives: a local folder, iCloud (CloudKit) or Google Drive
@@ -92,15 +92,15 @@ public enum StoreClaim: Sendable {
 /// through the library, which uses the same rules (`LibraryMerge`) on every device.
 ///
 /// Every store keeps the same contract (`StoreContractTests` checks it on each):
-/// - Writing any record of a removed keeper brings the keeper back.
+/// - Writing any record of a removed photo brings the photo back.
 /// - `changes()` may or may not report this device's own writes and removes back; the library
-///   takes either. It never reports a keeper this device removed as changed.
+///   takes either. It never reports a photo this device removed as changed.
 /// - `changes()` reports library-wide records (`shared`) another device wrote, and may report
 ///   this device's own.
 /// - The change position moves in memory with each `changes()` and lasts across a relaunch
 ///   only once `saveState()` has run, so after a relaunch without it changes can come again.
 public protocol LibraryStore: Sendable {
-    /// A name for a new keeper (unique in the store), or the keeper itself if the store
+    /// A name for a new photo (unique in the store), or the photo itself if the store
     /// already has `key` (filed under any date). `date` is the capture date (or when it was
     /// kept), for stores that file by day. Claiming the same key again before it's written
     /// gives the same name.
@@ -112,46 +112,46 @@ public protocol LibraryStore: Sendable {
     func changes() async throws -> StoreChanges
 
     /// A record's bytes as the store has them now; nil if it has none.
-    func read(_ record: RecordName, of item: KeeperItem) async throws -> Data?
-    /// Writes a record. Writing to a keeper that isn't there (removed, or never written)
+    func read(_ record: RecordName, of item: LibraryPhotoItem) async throws -> Data?
+    /// Writes a record. Writing to a photo that isn't there (removed, or never written)
     /// makes it, item record included.
-    func write(_ data: Data, as record: RecordName, of item: KeeperItem) async throws
+    func write(_ data: Data, as record: RecordName, of item: LibraryPhotoItem) async throws
 
     /// Stores an original (written once, never changed). An original already there under the
     /// name is never replaced: the same size is the same frame kept on another device; a
     /// different size is left alone too (and the library keeps its staged copy).
-    func putOriginal(_ file: URL, named fileName: String, of item: KeeperItem) async throws
-    func originalState(named fileName: String, of item: KeeperItem) async -> OriginalState
+    func putOriginal(_ file: URL, named fileName: String, of item: LibraryPhotoItem) async throws
+    func originalState(named fileName: String, of item: LibraryPhotoItem) async -> OriginalState
     /// Where to read the original from on this device (a coordinated read downloads it when
     /// needed); nil when it isn't in the store, or the store has to fetch it first.
-    func originalURL(named fileName: String, of item: KeeperItem) async -> URL?
+    func originalURL(named fileName: String, of item: LibraryPhotoItem) async -> URL?
 
-    /// The keeper's shared preview (`preview.heic`, the main variant's).
-    func putPreview(_ data: Data, of item: KeeperItem) async throws
-    /// The shared preview, if the keeper has one: how a device that didn't make it (a new one,
-    /// a reinstall) shows the keeper without its original.
-    func readPreview(of item: KeeperItem) async throws -> Data?
+    /// The photo's shared preview (`preview.heic`, the main variant's).
+    func putPreview(_ data: Data, of item: LibraryPhotoItem) async throws
+    /// The shared preview, if the photo has one: how a device that didn't make it (a new one,
+    /// a reinstall) shows the photo without its original.
+    func readPreview(of item: LibraryPhotoItem) async throws -> Data?
     /// A variant's own preview, made for its recipe as `version` (its settings hash), so any
     /// device can show any variant without the original. Replaces the variant's earlier one.
-    func putVariantPreview(_ data: Data, variant: UUID, version: String, of item: KeeperItem) async throws
+    func putVariantPreview(_ data: Data, variant: UUID, version: String, of item: LibraryPhotoItem) async throws
     /// The variant's preview if the store has one for exactly `version` (an older recipe's is
     /// no use), else nil.
-    func readVariantPreview(variant: UUID, version: String, of item: KeeperItem) async throws -> Data?
+    func readVariantPreview(variant: UUID, version: String, of item: LibraryPhotoItem) async throws -> Data?
 
-    /// A measurement file of the keeper (`PhotoMeasurements`' record, or a mask as PNG), named
+    /// A measurement file of the photo (`PhotoMeasurements`' record, or a mask as PNG), named
     /// by the hash of its content ("<hash>.json", "<hash>.png"): written once, never changed. A
     /// file already there under the name is left alone (the same content).
-    func putMeasurementFile(_ data: Data, named name: String, of item: KeeperItem) async throws
+    func putMeasurementFile(_ data: Data, named name: String, of item: LibraryPhotoItem) async throws
     /// The measurement file called `name`, if the store has it.
-    func readMeasurementFile(named name: String, of item: KeeperItem) async throws -> Data?
+    func readMeasurementFile(named name: String, of item: LibraryPhotoItem) async throws -> Data?
 
-    /// Removes the keeper: records, previews, measurement files and originals.
-    func remove(_ item: KeeperItem) async throws
+    /// Removes the photo: records, previews, measurement files and originals.
+    func remove(_ item: LibraryPhotoItem) async throws
 
     /// A library-wide record's bytes as the store has them now; nil if it has none.
     func readShared(_ record: SharedRecord) async throws -> Data?
     /// Writes a library-wide record (a preset), replacing the store's copy. The library reads,
-    /// settles and writes, as with a keeper's records.
+    /// settles and writes, as with a photo's records.
     func writeShared(_ data: Data, as record: SharedRecord) async throws
 
     /// Saves the store's sync state (called when the library saves its catalog).
@@ -203,9 +203,9 @@ public enum LibraryMerge {
     }
 
     /// One item from several copies: a newer app's wins, else the newest, then filled with
-    /// what isn't an edit from the others (`KeeperItem.filled`), as `merge` does with export
+    /// what isn't an edit from the others (`LibraryPhotoItem.filled`), as `merge` does with export
     /// histories.
-    public static func pickItem(_ candidates: [(item: KeeperItem, data: Data)]) -> (item: KeeperItem, data: Data) {
+    public static func pickItem(_ candidates: [(item: LibraryPhotoItem, data: Data)]) -> (item: LibraryPhotoItem, data: Data) {
         let readOnly = candidates.filter(\.item.isReadOnly)
         let pool = readOnly.isEmpty ? candidates : readOnly
         guard let winner = pool.max(by: { $0.item.modified < $1.item.modified }) else { preconditionFailure("pickItem needs a candidate") }
@@ -221,8 +221,8 @@ public enum LibraryMerge {
         let decoder = LibraryCoding.decoder()
         switch record {
         case .item:
-            guard let a = try? decoder.decode(KeeperItem.self, from: ours) else { return theirs }
-            guard let b = try? decoder.decode(KeeperItem.self, from: theirs) else { return ours }
+            guard let a = try? decoder.decode(LibraryPhotoItem.self, from: ours) else { return theirs }
+            guard let b = try? decoder.decode(LibraryPhotoItem.self, from: theirs) else { return ours }
             return pickItem([(a, ours), (b, theirs)]).data
         case .variant:
             guard let a = try? decoder.decode(Variant.self, from: ours) else { return theirs }

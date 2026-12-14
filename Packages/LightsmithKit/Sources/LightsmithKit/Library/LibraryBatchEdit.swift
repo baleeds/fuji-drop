@@ -39,12 +39,12 @@ public struct BatchEdit: Sendable {
     }
 
     public var writes: [Write] = []
-    /// Keepers it couldn't change (gone, or a variant from a newer app), and why.
+    /// Photos it couldn't change (gone, or a variant from a newer app), and why.
     public var skipped: [(key: String, reason: String)] = []
 }
 
 extension LightsmithLibrary {
-    /// Writes each change (one keeper failing doesn't stop the rest), then sends them all in
+    /// Writes each change (one photo failing doesn't stop the rest), then sends them all in
     /// one flush. A change that leaves a variant as it was isn't counted.
     public func apply(_ changes: [VariantChange]) async -> BatchEdit {
         var edit = BatchEdit()

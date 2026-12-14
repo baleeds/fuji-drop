@@ -37,7 +37,7 @@ public enum Background {
     public static func editorRAW<T>(_ work: @escaping @Sendable () -> T) async -> T { await run(on: editorRAWQueue, work) }
 
     /// Library previews rendered from originals in the background (another device's edit, a
-    /// keeper with none): one at a time, below anything on screen.
+    /// photo with none): one at a time, below anything on screen.
     private static let previewQueue = DispatchQueue(label: "Lightsmith.preview", qos: .utility)
     public static func preview<T>(_ work: @escaping @Sendable () -> T) async -> T { await run(on: previewQueue, work) }
     /// Measuring ahead of need (`PhotoReading.prime`): below anything on screen.

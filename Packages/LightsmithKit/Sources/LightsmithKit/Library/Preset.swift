@@ -1,8 +1,8 @@
 import CoreGraphics
 import Foundation
 
-/// A record of the whole library, belonging to no keeper (docs/PRESETS-PLAN.md, B5). Stores
-/// keep these apart from keepers' records and report them in `StoreChanges.shared`.
+/// A record of the whole library, belonging to no photo (docs/PRESETS-PLAN.md, B5). Stores
+/// keep these apart from photos' records and report them in `StoreChanges.shared`.
 public enum SharedRecord: Hashable, Sendable, Codable, CustomStringConvertible {
     case preset(UUID)
 

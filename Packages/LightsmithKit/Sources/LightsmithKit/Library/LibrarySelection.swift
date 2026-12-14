@@ -1,17 +1,17 @@
 import Foundation
 
-/// The Library's one selection: which keepers are selected and which is current, the same
+/// The Library's one selection: which photos are selected and which is current, the same
 /// whether the photos are shown as a grid or a gallery, on the Mac or the iPhone. Clicks and
 /// taps, select all, paging and what an action works on are worked out here, and nowhere else,
 /// so every view selects alike. A value: the app holds one and publishes it.
 ///
-/// Keepers are in time order, one by one: the Library shows no moments (they're for culling).
+/// Photos are in time order, one by one: the Library shows no moments (they're for culling).
 public struct LibrarySelection: Equatable, Sendable {
     /// How a click changes the selection: alone, ⌘ or a tap in Select mode (add or take away),
     /// ⇧ (from the current one).
     public enum Extend: Sendable { case none, toggle, range }
 
-    /// Every keeper shown, in time order.
+    /// Every photo shown, in time order.
     public private(set) var order: [String] = []
     public private(set) var selected: Set<String> = []
     /// The one the gallery shows, the last clicked in the grid; ⇧-click extends from it.
@@ -23,8 +23,8 @@ public struct LibrarySelection: Equatable, Sendable {
         show(keys)
     }
 
-    /// The keepers shown changed (a sync, another day): what's gone leaves the selection, and a
-    /// current keeper that's gone gives way to the nearest one left, after it first.
+    /// The photos shown changed (a sync, another day): what's gone leaves the selection, and a
+    /// current photo that's gone gives way to the nearest one left, after it first.
     public mutating func show(_ keys: [String]) {
         guard keys != order else { return }
         let before = order, at = current.flatMap { index[$0] }
@@ -38,7 +38,7 @@ public struct LibrarySelection: Equatable, Sendable {
 
     public func contains(_ key: String) -> Bool { index[key] != nil }
 
-    /// The selected keepers, in time order.
+    /// The selected photos, in time order.
     public var selectedInOrder: [String] { order.filter(selected.contains) }
 
     /// A click on `key`. It becomes current unless ⌘ took it away.
@@ -69,7 +69,7 @@ public struct LibrarySelection: Equatable, Sendable {
         if selected.contains(key) { current = key } else { click(key) }
     }
 
-    /// Puts back a selection and current keeper kept from before (another day picked and back),
+    /// Puts back a selection and current photo kept from before (another day picked and back),
     /// as far as they're still shown.
     public mutating func restore(selected: Set<String>, current: String?) {
         self.selected = selected.filter { index[$0] != nil }
@@ -86,7 +86,7 @@ public struct LibrarySelection: Equatable, Sendable {
         current = nil
     }
 
-    /// Every keeper shown is selected (false when none are shown).
+    /// Every photo shown is selected (false when none are shown).
     public var allSelected: Bool { !order.isEmpty && selected.count == order.count }
 
     /// Select All, or Deselect All when all are selected.

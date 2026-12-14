@@ -232,11 +232,11 @@ struct ExportSheet: View {
     }
 
     private func name(_ target: ExportTarget) -> String {
-        model.listing.keepers[target.key]?.name ?? "Photo"
+        model.listing.libraryPhotos[target.key]?.name ?? "Photo"
     }
 
     private var missingOriginals: Int {
-        targets.filter { model.listing.keepers[$0.key].map { !$0.originalStatus.isAvailable } ?? false }.count
+        targets.filter { model.listing.libraryPhotos[$0.key].map { !$0.originalStatus.isAvailable } ?? false }.count
     }
 
     private func start() {

@@ -2,11 +2,11 @@ import LightsmithKit
 import SwiftUI
 
 /// The export sheet (docs/KEEPERS-LIBRARY-PLAN.md, "Export"): where to, size, format, RAW,
-/// location and which variants, for one keeper from the viewer or a selection. Remembers the
+/// location and which variants, for one photo from the viewer or a selection. Remembers the
 /// last settings on this iPhone. The export itself runs in `LibraryExportQueue`, with a bar.
 struct ExportSheet: View {
     let keys: [String]
-    /// The variant shown in the viewer, for one keeper; nil for a selection.
+    /// The variant shown in the viewer, for one photo; nil for a selection.
     let variant: UUID?
     /// The export started (not called when the sheet is cancelled).
     var onExport: () -> Void = {}
@@ -27,12 +27,12 @@ struct ExportSheet: View {
 
     /// The jobs for each choice of Which, and the earlier Photos exports from this iPhone.
     struct Choices {
-        /// The variant shown (one keeper), or each keeper's main variant.
+        /// The variant shown (one photo), or each photo's main variant.
         var shown: [LibraryExportQueue.Job] = []
         var all: [LibraryExportQueue.Job] = []
         /// Variant → the Photos asset its last export from this iPhone made.
         var inPhotos: [UUID: String] = [:]
-        /// Keepers whose original can't be had: they export their preview.
+        /// Photos whose original can't be had: they export their preview.
         var previewOnly = 0
     }
 
@@ -157,7 +157,7 @@ struct ExportSheet: View {
             let shownID = shown.flatMap { id in variants.contains { $0.id == id } ? id : nil } ?? main.id
             choices.shown.append(.init(key: key, variant: shownID))
             for v in variants {
-                // The main variant keeps the keeper's name; the others add theirs.
+                // The main variant keeps the photo's name; the others add theirs.
                 choices.all.append(.init(key: key, variant: v.id, suffix: v.id == main.id ? nil : v.name))
                 let mine = v.exports.last {
                     if case .photos(let id) = $0.destination { return !id.isEmpty && $0.device.id == library.device.id }

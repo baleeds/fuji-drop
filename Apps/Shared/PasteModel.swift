@@ -121,7 +121,7 @@ final class PasteModel: ObservableObject {
     /// `ref`'s edit as copied: from the editor as it is this moment when it's the photo open,
     /// else from the library (its original downloaded if it isn't here). Nil when the photo or
     /// variant is gone. A new preset is made from this too. `item`: `ref`'s, if it's been looked up.
-    func read(_ ref: VariantRef, library: LightsmithLibrary, item: KeeperItem? = nil) async throws -> Clip? {
+    func read(_ ref: VariantRef, library: LightsmithLibrary, item: LibraryPhotoItem? = nil) async throws -> Clip? {
         var item = item
         if item == nil { item = await library.item(ref.key) }
         guard let item else { return nil }

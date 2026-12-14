@@ -194,7 +194,7 @@ final class RenderPrototype: ObservableObject {
             let analysis = try EditAnalysis.analyze(source, settings: s)
             let full = try EditRenderer.decode(source, settings: s, scale: 1)
             var levels: [(Double, CIImage)] = []
-            // `-cgHeld`: held as ordinary images (CGImage, half float), as Keepers' editor holds its
+            // `-cgHeld`: held as ordinary images (CGImage, half float), as Photos' editor holds its
             // decode, instead of GPU textures. (Black-frame test: the editor never goes black.)
             let cgHeld = ProcessInfo.processInfo.arguments.contains("-cgHeld")
             for scale in [1.0, 0.5, 0.25, 0.125] {

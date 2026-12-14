@@ -4,7 +4,7 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-/// A photo's auto masks and what was measured with them, saved with the keeper
+/// A photo's auto masks and what was measured with them, saved with the photo
 /// (docs/MASKS-PLAN.md M2), so the editor, export and every device render the same masks
 /// without measuring. Measured once from the reference decode
 /// (`ReferenceDecode`); a new model, system or reference decode never replaces them: only
@@ -12,7 +12,7 @@ import UniformTypeIdentifiers
 ///
 /// Saved as files named by their content, written once: this record (JSON, `stored()`; a
 /// photo with faces is a few hundred KB, mostly the face points) and each mask (`MaskFile`,
-/// PNG). The keeper's item holds only a `Ref` to the record, so the item stays small.
+/// PNG). The photo's item holds only a `Ref` to the record, so the item stays small.
 public struct PhotoMeasurements: Codable, Sendable, Equatable {
     public static let currentVersion = 1
 
@@ -169,7 +169,7 @@ public struct PhotoMeasurements: Codable, Sendable, Equatable {
         versions.compactMap { group, v in v != version(of: group) && earlier[group]?.version == v ? group : nil }
     }
 
-    /// What the keeper's item holds (`KeeperItem.measurements`): the record's file and what
+    /// What the photo's item holds (`LibraryPhotoItem.measurements`): the record's file and what
     /// settles two devices' measurements without reading it.
     public struct Ref: Codable, Sendable, Hashable {
         public var generation: Int

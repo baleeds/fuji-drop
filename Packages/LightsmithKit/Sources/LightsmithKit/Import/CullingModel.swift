@@ -86,7 +86,7 @@ public final class CullingModel: ObservableObject {
             key.lastIndex(of: "/").map { String(key[key.index(after: $0)...]) } ?? key
         }
         /// The file name back from a key ("Merged" for a merge), for saves made before
-        /// `KeeperRecord` kept it.
+        /// `LibraryPhotoRecord` kept it.
         public static func name(fromKey key: String) -> String {
             let file = fileIdentity(key)
             if file.hasPrefix("merge-") { return "Merged" }

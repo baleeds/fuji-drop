@@ -225,8 +225,8 @@ final class LightsmithLibraryTests: XCTestCase {
         try provider.sync()
         try await settle(phone, mac, provider)
         for device in [phone, mac] {
-            let keepers = device.files().filter { $0.hasSuffix("item.json") }
-            XCTAssertEqual(keepers.count, 1, "\(device.files())")
+            let libraryPhotos = device.files().filter { $0.hasSuffix("item.json") }
+            XCTAssertEqual(libraryPhotos.count, 1, "\(device.files())")
             XCTAssertEqual(device.files().filter { $0.hasSuffix(".RAF") }.count, 1, "\(device.files())")
             let variants = await device.library.variants(of: request.key)
             XCTAssertEqual(Set(variants.map(\.id)), [a.mainVariant, b.mainVariant])
@@ -288,12 +288,12 @@ final class LightsmithLibraryTests: XCTestCase {
         }
     }
 
-    func testDeletedKeeperGoesEverywhere() async throws {
+    func testDeletedPhotoGoesEverywhere() async throws {
         let (phone, mac, provider) = try pair()
         let request = try keepRequest(1)
         try await phone.library.keep(request)
         try await settle(phone, mac, provider)
-        try await mac.library.deleteKeeper(request.key)
+        try await mac.library.deletePhoto(request.key)
         XCTAssertTrue(mac.files().isEmpty, "\(mac.files())")
         try provider.sync()
         let report = try await phone.library.reconcile()
@@ -596,7 +596,7 @@ final class LightsmithLibraryTests: XCTestCase {
         try await phone.library.updateVariant(otherItem.mainVariant, of: other.key, settings: edit)
         await phone.library.renderDuePreviews(with: StubRenderer())
         let held = await phone.library.previewsDue
-        XCTAssertEqual(held, [openRef, otherRef], "not the open keeper's, nor any other's")
+        XCTAssertEqual(held, [openRef, otherRef], "not the open photo's, nor any other's")
         let recover = await phone.library.shouldRenderFromOriginal(otherRef)
         XCTAssertFalse(recover)
 
@@ -611,7 +611,7 @@ final class LightsmithLibraryTests: XCTestCase {
 
     // MARK: Scale
 
-    func testReconcileTwoThousandKeepers() async throws {
+    func testReconcileTwoThousandPhotos() async throws {
         let (phone, mac, provider) = try pair()
         let sources = temp.appendingPathComponent("sources")
         try FileManager.default.createDirectory(at: sources, withIntermediateDirectories: true)
@@ -658,7 +658,7 @@ final class LightsmithLibraryTests: XCTestCase {
         let load = Date().timeIntervalSince(started)
         XCTAssertEqual(loaded, 2000)
 
-        let line = String(format: "Library timing, 2,000 keepers: keep %.2f s, first reconcile %.2f s, "
+        let line = String(format: "Library timing, 2,000 photos: keep %.2f s, first reconcile %.2f s, "
                           + "unchanged reconcile %.2f s, one change %.2f s, catalog load %.2f s",
                           keeping, full, quiet, one, load)
         print(line)
@@ -893,7 +893,7 @@ final class FakeProvider {
 }
 
 struct StubRenderer: LibraryPreviewRendering {
-    func preview(of variant: Variant, item: KeeperItem, original: URL?, masks: EditMasks?) async throws -> Data {
+    func preview(of variant: Variant, item: LibraryPhotoItem, original: URL?, masks: EditMasks?) async throws -> Data {
         Data("preview of \(variant.id)".utf8)
     }
 }

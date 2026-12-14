@@ -35,7 +35,7 @@ public enum DayGrouping {
 }
 
 extension DayGrouping {
-    /// Days as both feeds show them (a card's shots, the Library's keepers): grouped by day,
+    /// Days as both feeds show them (a card's shots, the Library's photos): grouped by day,
     /// newest first, each day's items in time order with ties broken by `id` (so a burst with
     /// one time always comes out the same), and `samples` of them spread across the day.
     public static func days<T>(

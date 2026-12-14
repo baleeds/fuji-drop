@@ -117,7 +117,7 @@ public enum DriveError: Error, Equatable, Sendable {
     case storageFull
     /// `writeSnapshot()` before this device has synced (no page token yet).
     case notSynced
-    /// A keeper's record file kept moving under a write (other devices writing it too).
+    /// A photo's record file kept moving under a write (other devices writing it too).
     case busy
     /// An original's bytes not sent or fetched: on cellular with "Use Cellular Data" off, or
     /// in Low Data Mode.

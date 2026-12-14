@@ -12,7 +12,7 @@ import Vision
 /// refined with clicks that include or leave out; the selection is them all. Kept as pixels, as a
 /// brush is: its selection at the reference size (1500 px long edge) and, once done, its matte at
 /// the matting size (half the photo's long edge, as the Subject's), both covering the decoded
-/// picture (before the crop, straighten and quarter turns) and saved as files of the keeper named
+/// picture (before the crop, straighten and quarter turns) and saved as files of the photo named
 /// by their content (`MaskFile`). The parts are kept for information only: another model, or a
 /// device without one, can't make the same pixels from them.
 public struct MaskSelected: Codable, Hashable, Sendable {

@@ -1,12 +1,12 @@
 @testable import LightsmithKit
 import XCTest
 
-/// One change written to many keepers (a paste, a preset) and undone in one go
+/// One change written to many photos (a paste, a preset) and undone in one go
 /// (docs/PRESETS-PLAN.md, B2), with `LibraryOutboxTests`' library, clock and helpers.
 extension LibraryOutboxTests {
     func testMainVariantsChangedAndUndoneTogether() async throws {
         let (phone, _) = try library("iPhone")
-        var items: [KeeperItem] = []
+        var items: [LibraryPhotoItem] = []
         for n in 1...3 { items.append(try await phone.keep(try keepRequest(n))) }
         try await phone.updateVariant(items[0].mainVariant, of: items[0].key, settings: exposure(0.2), auto: .some(exposure(0.1)))
 
@@ -51,7 +51,7 @@ extension LibraryOutboxTests {
         }
     }
 
-    func testAKeeperThatFailsDoesNotStopTheRest() async throws {
+    func testAPhotoThatFailsDoesNotStopTheRest() async throws {
         let (phone, _) = try library("iPhone")
         let a = try await phone.keep(try keepRequest(1))
         let edit = await phone.apply([
@@ -122,7 +122,7 @@ extension LibraryOutboxTests {
         XCTAssertEqual(left, [VariantRef(key: a.key, id: second.id)], "the rewritten one can't come back; the made one is just gone")
     }
 
-    /// A keeper gone, and one whose original won't read: both reported, nothing written.
+    /// A photo gone, and one whose original won't read: both reported, nothing written.
     func testPasteReportsWhatItCouldNotPasteOnto() async throws {
         let (phone, _) = try library("iPhone")
         let a = try await phone.keep(try keepRequest(1))
@@ -137,10 +137,10 @@ extension LibraryOutboxTests {
         XCTAssertEqual(main?.settings, EditSettings())
     }
 
-    /// Stopped part way: the keepers it never reached are reported as stopped.
+    /// Stopped part way: the photos it never reached are reported as stopped.
     func testAStoppedPasteReportsTheRestAsStopped() async throws {
         let (phone, _) = try library("iPhone")
-        var items: [KeeperItem] = []
+        var items: [LibraryPhotoItem] = []
         for n in 1...3 { items.append(try await phone.keep(try keepRequest(n))) }
         var edit = EditSettings()
         edit.exposure = 0.5

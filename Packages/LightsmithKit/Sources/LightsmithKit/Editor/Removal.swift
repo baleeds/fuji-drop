@@ -86,7 +86,7 @@ public struct RemovalDraft: Equatable, Sendable {
 
 /// A removal's fill: LaMa's fill of a square crop round the area, in the decode's light at the
 /// model's size (512 px: it has no more detail than that), saved as a half-float OpenEXR file of
-/// the keeper named by its content; and its feathered hole over the crop, at up to 1024 px, an
+/// the photo named by its content; and its feathered hole over the crop, at up to 1024 px, an
 /// 8-bit file as a brush's pixels are. Renders scale the fill to the crop and blend it in with
 /// the hole; the rest of the crop (the "ring") stays the decode's own.
 ///

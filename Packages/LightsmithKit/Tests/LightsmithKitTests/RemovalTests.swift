@@ -214,7 +214,7 @@ final class RemovalTests: XCTestCase {
     }
 
     /// Masks after a removal are kept by its shown fills, in order; none without; and every
-    /// device's copy of the keeper keeps every set measured, the same record for a set.
+    /// device's copy of the photo keeps every set measured, the same record for a set.
     func testMasksAfterRemovalsAreKeptByTheirFills() {
         var s = EditSettings()
         XCTAssertNil(s.removalMasksKey)
@@ -225,7 +225,7 @@ final class RemovalTests: XCTestCase {
         s.toggleRemovalShown(id: s.removals[0].id)
         XCTAssertEqual(s.removalMasksKey, "p2")
 
-        let base = KeeperItem(key: "k", name: "DSCF1", captureDate: nil, moment: nil,
+        let base = LibraryPhotoItem(key: "k", name: "DSCF1", captureDate: nil, moment: nil,
                               original: Original(fileName: "DSCF1.RAF", kind: .raf, size: 1), mainVariant: UUID(),
                               modified: Stamp(date: Date(timeIntervalSince1970: 5), device: DeviceID(name: "x")))
         var a = base, b = base

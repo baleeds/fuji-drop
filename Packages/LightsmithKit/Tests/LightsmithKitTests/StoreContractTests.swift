@@ -44,7 +44,7 @@ final class StoreContractTests: XCTestCase {
 
     // MARK: The contract
 
-    func testWritingAfterARemoveBringsTheKeeperBack() async throws {
+    func testWritingAfterARemoveBringsThePhotoBack() async throws {
         for rig in try rigs() {
             let phone = try rig.device("iPhone"), mac = try rig.device("MacBook")
             let (item, variant) = try await keep(1, on: phone)
@@ -161,14 +161,14 @@ final class StoreContractTests: XCTestCase {
             XCTAssertNil(stale, "\(rig.name): an older recipe's preview")
             let second = try await mac.readVariantPreview(variant: item.mainVariant, version: "b", of: item)
             XCTAssertEqual(second, Data("v2".utf8), rig.name)
-            // Not mistaken for the keeper's shared preview.
+            // Not mistaken for the photo's shared preview.
             let shared = try await mac.readPreview(of: item)
             XCTAssertNil(shared, rig.name)
         }
     }
 
     /// Measurement files (docs/MASKS-PLAN.md M2): written once by name, read on another device
-    /// by name, never mistaken for a preview, and gone with the keeper.
+    /// by name, never mistaken for a preview, and gone with the photo.
     func testMeasurementFilesAreWrittenOnceAndReadByName() async throws {
         for rig in try rigs() {
             let phone = try rig.device("iPhone"), mac = try rig.device("MacBook")
@@ -187,7 +187,7 @@ final class StoreContractTests: XCTestCase {
             XCTAssertNil(shared, rig.name)
             try await phone.remove(item)
             let gone = try await mac.readMeasurementFile(named: "aaa.json", of: item)
-            XCTAssertNil(gone, "\(rig.name): removed with the keeper")
+            XCTAssertNil(gone, "\(rig.name): removed with the photo")
         }
     }
 
@@ -203,7 +203,7 @@ final class StoreContractTests: XCTestCase {
             try await phone.writeShared(Data("one".utf8), as: record)
             let first = try await mac.changes()
             XCTAssertEqual(first.shared, [record: Data("one".utf8)], rig.name)
-            XCTAssertTrue(first.changed.isEmpty, "\(rig.name): not a keeper")
+            XCTAssertTrue(first.changed.isEmpty, "\(rig.name): not a photo")
 
             try await phone.writeShared(Data("two".utf8), as: record)
             let second = try await mac.changes()
@@ -251,14 +251,14 @@ final class StoreContractTests: XCTestCase {
     static let originalSize = 1200
 
     /// Keeps DSCF<n> as the library would: claim, original, variant, item.
-    func keep(_ n: Int, on store: LibraryStore, withOriginal: Bool = true) async throws -> (KeeperItem, Data) {
+    func keep(_ n: Int, on store: LibraryStore, withOriginal: Bool = true) async throws -> (LibraryPhotoItem, Data) {
         let key = "DSCF\(n).RAF-\(Self.originalSize)"
         guard case .new(let name) = try await store.claim(key: key, name: "DSCF\(n)", date: Self.date, fileExtension: "RAF") else {
             throw LibraryError.unknownItem(key)
         }
         let stamp = Stamp(date: Self.date, device: DeviceID(name: "iPhone"))
         let variant = Variant(name: "Auto", settings: EditSettings(), modified: stamp)
-        let item = KeeperItem(key: key, name: name, captureDate: Self.date, moment: nil,
+        let item = LibraryPhotoItem(key: key, name: name, captureDate: Self.date, moment: nil,
                               original: Original(fileName: "\(name).RAF", kind: .raf, size: Int64(Self.originalSize)),
                               mainVariant: variant.id, modified: stamp)
         if withOriginal {

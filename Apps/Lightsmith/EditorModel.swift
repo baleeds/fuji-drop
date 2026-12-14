@@ -6,7 +6,7 @@ import UIKit
 import UniformTypeIdentifiers
 import ImageIO
 
-/// One variant open in the editor: the keeper's original from the library, the settings being edited, and
+/// One variant open in the editor: the photo's original from the library, the settings being edited, and
 /// a live preview with scopes.
 ///
 /// Preview: the RAW is decoded once at screen size (~50 ms on an iPhone 16) and cached; every
@@ -550,7 +550,7 @@ final class EditorModel: ObservableObject {
         queueSave { await $0.saveDrawn(file, png: png, of: key) }
     }
 
-    /// Files of the keeper saved in turn, ahead of the edits that refer to them (`drawnSaving`).
+    /// Files of the photo saved in turn, ahead of the edits that refer to them (`drawnSaving`).
     private func queueSave(_ save: @escaping @Sendable (LightsmithLibrary) async -> Void) {
         guard let library = AppLibrary.shared.library else { return }
         let before = drawnSaving
@@ -992,7 +992,7 @@ final class EditorModel: ObservableObject {
             }
             opened = start
             let engine = PhotoEngine(source: source, baseExposure: start.baseExposure)
-            // The keeper's saved masks (docs/MASKS-PLAN.md M2): never measured again here.
+            // The photo's saved masks (docs/MASKS-PLAN.md M2): never measured again here.
             if let library = AppLibrary.shared.library,
                await library.useSavedMasks(of: key, in: engine.reading, versions: start.maskVersions, saving: !readOnly) {
                 maskLog("Edit \(name): masks saved with the photo, used on open")
@@ -1078,9 +1078,9 @@ final class EditorModel: ObservableObject {
     }
 
     /// Time Paste Reading (docs/PRESETS-PLAN.md, B7): how long a paste's reading takes on this
-    /// iPhone, outside the editor, on up to 8 keepers of the open photo's day (their main
+    /// iPhone, outside the editor, on up to 8 photos of the open photo's day (their main
     /// variants). Each is read twice, as `PasteReading` reads a target: with no Auto baseline
-    /// (Auto runs; masks from the keeper's saved record, else measured), then with the baseline
+    /// (Auto runs; masks from the photo's saved record, else measured), then with the baseline
     /// that made (header and saved masks only). Nothing is saved. Originals not on this iPhone
     /// are downloaded first; the download isn't timed.
     func timePasteReading() {
@@ -1487,7 +1487,7 @@ final class EditorModel: ObservableObject {
             // On the concurrent queue: the reading may already be measuring them (`primeReading`),
             // and waiting for it mustn't hold up the editor's RAW queue (zoomed renders).
             // A library photo's saved masks (fetched if this iPhone has no copies yet), else
-            // measured and saved with the keeper (every variant, device and export then uses
+            // measured and saved with the photo (every variant, device and export then uses
             // them), and used as saved.
             let library = AppLibrary.shared.library
             let measured: Result<EditMasks, Error>
@@ -1549,7 +1549,7 @@ final class EditorModel: ObservableObject {
 
     /// The removals the masks were last asked for with (`EditSettings.removalMasksKey`).
     private var loadedRemovals: String?
-    /// What the masks in hand are: the keeper's at these mask versions, or measured with these
+    /// What the masks in hand are: the photo's at these mask versions, or measured with these
     /// removals (nil: none).
     private var inHand: (versions: [String: Int], removals: String?)?
     /// Masks being measured again with the edit's removals in: the mask list shows it's working.
@@ -1559,7 +1559,7 @@ final class EditorModel: ObservableObject {
     /// before a Regenerate, or back again), or other removals (docs/REMOVE-PLAN.md, "Masks after a
     /// removal": a removed person out of People and the Subject). Saved ones at once; masks with
     /// removals not saved yet are measured only once no fill is under way and draw mode has ended
-    /// (never alongside LaMa), the keeper's until then. While the masks are still loading, they
+    /// (never alongside LaMa), the photo's until then. While the masks are still loading, they
     /// check when they're in (`masksFound`).
     private func reloadMasks() {
         let key = target.key
@@ -1600,7 +1600,7 @@ final class EditorModel: ObservableObject {
         reloadMasks()
     }
 
-    /// Regenerate Masks (docs/MASKS-PLAN.md M3, R6): the keeper's auto masks measured again and
+    /// Regenerate Masks (docs/MASKS-PLAN.md M3, R6): the photo's auto masks measured again and
     /// saved for every variant; `groups` only (a part's, People's: the person, skin and faces), or
     /// all. Every mask on those groups moves, in every variant (`MaskRegion.maskGroup`).
     /// Undo Changes and Undo Auto go back to the masks before. Not while masks are being found.
@@ -1830,9 +1830,9 @@ final class EditorModel: ObservableObject {
 
     // MARK: Saving
 
-    // MARK: Autosave (library keepers)
+    // MARK: Autosave (library photos)
 
-    /// A library keeper's recipe saves itself a moment after each change, and on close: there's
+    /// A library photo's recipe saves itself a moment after each change, and on close: there's
     /// no Save button (docs/KEEPERS-LIBRARY-PLAN.md, "Editing, drafts and variants").
     /// A recipe from a newer version of Lightsmith: shown, never written.
     private(set) var readOnly = false
@@ -1844,7 +1844,7 @@ final class EditorModel: ObservableObject {
     private var libraryVariant: UUID?
     private var unsaved = false
 
-    /// The variant's name, shown with the keeper's.
+    /// The variant's name, shown with the photo's.
     @Published private(set) var variantName: String?
 
     /// The variant changed or was deleted on another device while open here, or a paste (a
@@ -1867,7 +1867,7 @@ final class EditorModel: ObservableObject {
     private var remoteWatch: AnyCancellable?
 
     private func watchOtherDevices(key: String) {
-        // Only syncs that touched this keeper.
+        // Only syncs that touched this photo.
         remoteWatch = AppLibrary.shared.$remoteChanges
             .dropFirst()
             .filter { $0.keys.contains(key) }
@@ -1917,7 +1917,7 @@ final class EditorModel: ObservableObject {
         Task { await writeVariant() }
     }
 
-    /// Deleted elsewhere: keep this recipe as a new variant of the keeper.
+    /// Deleted elsewhere: keep this recipe as a new variant of the photo.
     func keepAsNewVariant() {
         let key = target.key
         guard conflict == .deleted else { return }
@@ -2127,10 +2127,10 @@ final class EditorModel: ObservableObject {
     }
 }
 
-/// What the editor opens: one variant of a Lightsmith Library keeper.
+/// What the editor opens: one variant of a Lightsmith Library photo.
 struct EditTarget: Hashable {
     let key: String
-    /// Nil: the keeper's main variant.
+    /// Nil: the photo's main variant.
     let variant: UUID?
 }
 

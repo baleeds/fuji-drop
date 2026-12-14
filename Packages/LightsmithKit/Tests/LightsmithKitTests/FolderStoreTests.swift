@@ -99,7 +99,7 @@ extension LightsmithLibraryTests {
         XCTAssertEqual(stored.item.key, request.key)
     }
 
-    func testClaimSurvivesChangesBeforeTheKeeperIsWritten() async throws {
+    func testClaimSurvivesChangesBeforeThePhotoIsWritten() async throws {
         let phone = try device("iPhone")
         let store = phone.library.store
         let claim = try await store.claim(key: "DSCF9.RAF-9", name: "DSCF9", date: clock.now, fileExtension: "RAF")
@@ -111,7 +111,7 @@ extension LightsmithLibraryTests {
         XCTAssertEqual(same, name)
     }
 
-    func testWritingAVariantOfADeletedKeeperBringsItBack() async throws {
+    func testWritingAVariantOfADeletedPhotoBringsItBack() async throws {
         let phone = try device("iPhone")
         let request = try keepRequest(1)
         let item = try await phone.library.keep(request)

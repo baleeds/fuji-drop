@@ -22,7 +22,7 @@ struct LibraryKeepDestination: KeepDestination {
         guard let library = await LibrarySession.shared.library else { return false }
         guard await library.item(key) != nil else { return true }
         do {
-            try await library.deleteKeeper(key)
+            try await library.deletePhoto(key)
             await LibrarySession.shared.changed(originals: true)
             return true
         } catch {

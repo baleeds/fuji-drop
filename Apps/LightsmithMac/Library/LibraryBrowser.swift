@@ -11,7 +11,7 @@ enum SidebarItem: Hashable {
 }
 
 /// The Library window (docs/DESKTOP-PLAN.md › Library): each day a collage in the sidebar, by
-/// month; the photos as a grid (a tile per keeper, in rows by day) or a gallery (one photo large,
+/// month; the photos as a grid (a tile per photo, in rows by day) or a gallery (one photo large,
 /// over the film strip), with the editor's panel sliding in over the gallery; the store's state
 /// in one footer line. The grid and the gallery are two ways of looking at the same photos: one
 /// selection (`MacLibraryModel`), one set of actions, one toolbar and one set of keys
@@ -41,12 +41,12 @@ struct LibraryBrowser: View {
                     // Also when the day's session ended (ejected, another camera).
                     ImportScreen(model: culling, camera: culling.camera, openDay: { select(.importDay($0)) })
                 case .library:
-                    if model.layout == .gallery, let key = model.current, let keeper = model.listing.keepers[key] {
+                    if model.layout == .gallery, let key = model.current, let libraryPhoto = model.listing.libraryPhotos[key] {
                         // Viewing and editing alike: editing slides the editor's panel in.
-                        KeeperViewer(model: model, actions: actions, keeper: keeper)
+                        LibraryPhotoViewer(model: model, actions: actions, libraryPhoto: libraryPhoto)
                     } else {
                         // A grid of its own for each scope, so each comes back scrolled where it was.
-                        KeeperGrid(model: model, actions: actions)
+                        LibraryPhotoGrid(model: model, actions: actions)
                             .id(model.scope)
                     }
                 }
@@ -91,7 +91,7 @@ struct LibraryBrowser: View {
         switch item {
         case .library:
             guard model.layout == .gallery else { return model.scopeTitle }
-            return model.current.flatMap { model.listing.keepers[$0]?.name } ?? model.scopeTitle
+            return model.current.flatMap { model.listing.libraryPhotos[$0]?.name } ?? model.scopeTitle
         case .importing: return "Import"
         case .importDay(let id): return culling.days.first { $0.id == id }?.title ?? "Import"
         }
@@ -132,7 +132,7 @@ private struct LibrarySidebar: View {
                     HStack {
                         Label("All Photos", systemImage: "photo.on.rectangle")
                         Spacer()
-                        Text("\(model.listing.keepers.count)").foregroundStyle(.secondary).monospacedDigit()
+                        Text("\(model.listing.libraryPhotos.count)").foregroundStyle(.secondary).monospacedDigit()
                     }
                     .tag(SidebarItem.library(.all))
                 }
@@ -143,7 +143,7 @@ private struct LibrarySidebar: View {
                             collageRow(.library(.day(day.id))) {
                                 DayCollage(title: day.title, subtitle: day.count == 1 ? "1 kept" : "\(day.count) kept", samples: day.sampleIDs,
                                            selected: item == .library(.day(day.id))) { id in
-                                    PreviewImage(entry: id.flatMap { model.listing.keepers[$0]?.main }, pixels: 400)
+                                    PreviewImage(entry: id.flatMap { model.listing.libraryPhotos[$0]?.main }, pixels: 400)
                                 }
                             }
                         }
@@ -205,11 +205,11 @@ private struct LibrarySidebar: View {
 
 // MARK: - Grid
 
-/// The grid: one tile per keeper, in time order, in justified rows by day (as Photos does): each
+/// The grid: one tile per photo, in time order, in justified rows by day (as Photos does): each
 /// picture keeps its own shape, and each full row fills the width. Selecting, the menu and the keys are the
 /// gallery's too (`MacLibraryModel.select`, `PhotoActionsMenu`, `libraryKeys`); double-click
 /// shows the gallery on the photo.
-private struct KeeperGrid: View {
+private struct LibraryPhotoGrid: View {
     @ObservedObject var model: MacLibraryModel
     let actions: LibraryActions
     @FocusState private var focused: Bool
@@ -245,7 +245,7 @@ private struct KeeperGrid: View {
                                     ForEach(rows(day, width: width)) { row in
                                         HStack(spacing: gap) {
                                             ForEach(row.tiles, id: \.id) { tile in
-                                                KeeperTile(keeper: model.listing.keepers[tile.id],
+                                                LibraryPhotoTile(libraryPhoto: model.listing.libraryPhotos[tile.id],
                                                            selected: model.isSelected(tile.id),
                                                            pixels: max(tile.width, row.height) > 300 ? 1024 : 512)
                                                     .equatable()
@@ -287,7 +287,7 @@ private struct KeeperGrid: View {
     }
     struct Row: Identifiable { let id: String; let tiles: [Tile]; let height: CGFloat }
 
-    /// The day's keepers in rows `width` wide: tiles are added at `rowHeight` until the row is
+    /// The day's photos in rows `width` wide: tiles are added at `rowHeight` until the row is
     /// full, then the row is scaled to fill the width exactly. The last row keeps `rowHeight`.
     private func rows(_ day: LibraryListing.Day, width: CGFloat) -> [Row] {
         var rows: [Row] = []
@@ -303,9 +303,9 @@ private struct KeeperGrid: View {
             used = 0
         }
         var used: CGFloat = 0
-        for id in day.keepers {
+        for id in day.libraryPhotos {
             // 3:2 until the preview is here; very tall or wide pictures are kept in bounds.
-            let aspect = CGFloat(min(max(model.listing.keepers[id]?.main?.aspect ?? 1.5, 0.4), 3))
+            let aspect = CGFloat(min(max(model.listing.libraryPhotos[id]?.main?.aspect ?? 1.5, 0.4), 3))
             used += (pending.isEmpty ? 0 : gap) + aspect * rowHeight
             pending.append((id, aspect))
             if used >= width { flush(fill: true) }
@@ -314,7 +314,7 @@ private struct KeeperGrid: View {
         return rows
     }
 
-    /// The id of the row showing the keeper `id`.
+    /// The id of the row showing the photo `id`.
     private func row(holding id: String, in days: [LibraryListing.Day], width: CGFloat) -> String? {
         guard let dayID = model.day(of: id), let day = days.first(where: { $0.id == dayID }) else { return nil }
         return rows(day, width: width).first { $0.tiles.contains { $0.id == id } }?.id
@@ -346,22 +346,22 @@ private struct DayHeader: View {
     }
 }
 
-/// A keeper: its main variant at its own shape, and status only when it means something (✓ exported, ● changed since export,
+/// A photo: its main variant at its own shape, and status only when it means something (✓ exported, ● changed since export,
 /// ⚠ missing). Plain values, compared as they are (`.equatable()`), so a click redraws only the
 /// tiles whose selection changed.
-private struct KeeperTile: View, Equatable {
-    let keeper: LibraryListing.Keeper?
+private struct LibraryPhotoTile: View, Equatable {
+    let libraryPhoto: LibraryListing.LibraryPhoto?
     let selected: Bool
     /// The decode size, from the tile's size (the grid knows it).
     let pixels: Int
 
     var body: some View {
-        PreviewImage(entry: keeper?.main, pixels: pixels)
+        PreviewImage(entry: libraryPhoto?.main, pixels: pixels)
             .overlay(alignment: .bottomTrailing) {
-                if let state = keeper?.main?.state, state != .never { ExportMark(state: state).modifier(Badge()) }
+                if let state = libraryPhoto?.main?.state, state != .never { ExportMark(state: state).modifier(Badge()) }
             }
             .overlay {
-                if keeper?.originalStatus == .missing {
+                if libraryPhoto?.originalStatus == .missing {
                     Label("Original missing", systemImage: "exclamationmark.triangle.fill")
                         .font(.caption.weight(.semibold))
                         .padding(6)
@@ -380,8 +380,8 @@ private struct KeeperTile: View, Equatable {
 
     /// "DSCF3617 · 6:52 PM · 3 variants".
     private var caption: String {
-        let variants = keeper?.variants.count ?? 0
-        return [keeper?.name, keeper?.date?.formatted(date: .omitted, time: .shortened),
+        let variants = libraryPhoto?.variants.count ?? 0
+        return [libraryPhoto?.name, libraryPhoto?.date?.formatted(date: .omitted, time: .shortened),
                 variants > 1 ? "\(variants) variants" : nil].compactMap { $0 }.joined(separator: " · ")
     }
 }

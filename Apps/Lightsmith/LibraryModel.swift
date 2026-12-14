@@ -4,12 +4,12 @@ import ImageIO
 import SwiftUI
 import UIKit
 
-/// The Library: the keepers in the Lightsmith Library, by day, in time order (moments are for
+/// The Library: the photos in the Lightsmith Library, by day, in time order (moments are for
 /// culling; the Library doesn't show them), each with its variants and local previews. Needs no
 /// camera.
 @MainActor
 final class LibraryModel: ObservableObject {
-    struct Keeper: Identifiable {
+    struct LibraryPhoto: Identifiable {
         /// `Shot.key`.
         let id: String
         /// The main variant's local preview.
@@ -25,7 +25,7 @@ final class LibraryModel: ObservableObject {
         var originalStatus: OriginalStatus?
     }
 
-    /// One variant of a library keeper, for the viewer's strip.
+    /// One variant of a library photo, for the viewer's strip.
     struct VariantInfo: Identifiable {
         let id: UUID
         let name: String
@@ -38,19 +38,19 @@ final class LibraryModel: ObservableObject {
     struct Day: Identifiable {
         let id: String
         let title: String
-        /// Keeper ids in time order.
-        let keepers: [String]
+        /// Photo ids in time order.
+        let libraryPhotos: [String]
         let sampleIDs: [String]
         /// "14 kept · 9:12 AM – 5:40 PM".
         let subtitle: String
     }
 
-    @Published private(set) var keepers: [String: Keeper] = [:]
+    @Published private(set) var libraryPhotos: [String: LibraryPhoto] = [:]
     @Published private(set) var days: [Day] = []
     /// False until the library's first look finishes, so the empty state doesn't flash.
     @Published private(set) var loaded = false
     /// A reload is coming or under way: an empty Library may be about to fill (the first sync
-    /// just brought keepers in), so it isn't called empty yet.
+    /// just brought photos in), so it isn't called empty yet.
     @Published private(set) var reloading = false
     /// Something the owner asked for failed (a delete, a variant change): shown, then cleared.
     @Published var failure: Failure?
@@ -65,7 +65,7 @@ final class LibraryModel: ObservableObject {
         model.camera.record("Library: \(title): \(error.localizedDescription)")
         failure = Failure(title: title, message: error.localizedDescription)
     }
-    /// Each keeper's day id, so the gallery finds its day without scanning every day.
+    /// Each photo's day id, so the gallery finds its day without scanning every day.
     private var dayOf: [String: String] = [:]
 
     let model: CullingModel
@@ -123,7 +123,7 @@ final class LibraryModel: ObservableObject {
     /// store's banner says why.
     func reload() {
         guard let library = AppLibrary.shared.library else {
-            if !keepers.isEmpty { show([:]) }
+            if !libraryPhotos.isEmpty { show([:]) }
             if AppLibrary.shared.openError != nil, !loaded { loaded = true }
             if reloading { reloading = false }
             return
@@ -133,18 +133,18 @@ final class LibraryModel: ObservableObject {
         libraryLoad = Task { [weak self] in await self?.reloadLibrary(library) }
     }
 
-    /// Keepers from the Lightsmith Library: each one's main variant and its local preview.
+    /// Photos from the Lightsmith Library: each one's main variant and its local preview.
     private func reloadLibrary(_ library: LightsmithLibrary) async {
-        var found: [String: Keeper] = [:]
-        for (key, keeper) in await LibraryListing.keepers(in: library) {
-            let variants = keeper.variants.map { entry in
+        var found: [String: LibraryPhoto] = [:]
+        for (key, libraryPhoto) in await LibraryListing.libraryPhotos(in: library) {
+            let variants = libraryPhoto.variants.map { entry in
                 VariantInfo(id: entry.id, name: entry.name, picture: LibraryPicture(entry), state: entry.state,
                             isMain: entry.isMain, isEdited: entry.isEdited)
             }
             guard let picture = variants.first(where: \.isMain)?.picture else { continue }
-            found[key] = Keeper(id: key, picture: picture, name: keeper.name, date: keeper.date,
-                                isEdited: keeper.isEdited, camera: keeper.camera?.model, variants: variants,
-                                originalStatus: keeper.originalStatus)
+            found[key] = LibraryPhoto(id: key, picture: picture, name: libraryPhoto.name, date: libraryPhoto.date,
+                                isEdited: libraryPhoto.isEdited, camera: libraryPhoto.camera?.model, variants: variants,
+                                originalStatus: libraryPhoto.originalStatus)
         }
         guard !Task.isCancelled, AppLibrary.shared.library === library else { return }
         // Culling shows these as kept, wherever they were kept.
@@ -155,18 +155,18 @@ final class LibraryModel: ObservableObject {
         if reloading { reloading = false }
     }
 
-    private func show(_ found: [String: Keeper]) {
+    private func show(_ found: [String: LibraryPhoto]) {
         var index: [String: String] = [:]
         let grouped = LibraryListing.days(Array(found.values), samples: DayCollageLayout.samples) { ($0.date, $0.id) }.map { day in
-            for id in day.keepers { index[id] = day.id }
-            return Day(id: day.id, title: day.title, keepers: day.keepers, sampleIDs: day.sampleIDs, subtitle: day.subtitle)
+            for id in day.libraryPhotos { index[id] = day.id }
+            return Day(id: day.id, title: day.title, libraryPhotos: day.libraryPhotos, sampleIDs: day.sampleIDs, subtitle: day.subtitle)
         }
-        keepers = found
+        libraryPhotos = found
         days = grouped
         dayOf = index
         dayIndex = Dictionary(grouped.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
         // What's gone leaves the selection.
-        selection.show { self.keepers(in: $0) }
+        selection.show { self.libraryPhotos(in: $0) }
     }
 
     /// Each day's place in `days`, so a lookup in a view's body doesn't scan every day.
@@ -186,16 +186,16 @@ final class LibraryModel: ObservableObject {
     /// Every action on photos, and its sheets (`PhoneLibraryActions`).
     lazy var actions = PhoneLibraryActions(library: self)
 
-    /// The day's keepers, which select mode picks from.
-    func keepers(in dayID: String) -> [String] { day(dayID)?.keepers ?? [] }
+    /// The day's photos, which select mode picks from.
+    func libraryPhotos(in dayID: String) -> [String] { day(dayID)?.libraryPhotos ?? [] }
 
     // MARK: Where it was
 
-    /// The variant shown of each keeper, when it isn't the main one, as the viewer left it:
-    /// shown again when the keeper is opened again, this launch or the next. Not published:
+    /// The variant shown of each photo, when it isn't the main one, as the viewer left it:
+    /// shown again when the photo is opened again, this launch or the next. Not published:
     /// only the viewer shows it, from its own copy.
     var shownVariants: [String: UUID] = [:]
-    /// The keeper last shown in the viewer: Back to its day scrolls there, and the viewer is
+    /// The photo last shown in the viewer: Back to its day scrolls there, and the viewer is
     /// saved on it.
     var lastViewed: String?
 
@@ -215,8 +215,8 @@ final class LibraryModel: ObservableObject {
     func savePlace(_ path: [LibraryRoute]) {
         guard placeRestored else { return }
         var path = path
-        if case .photo? = path.last, let keeper = lastViewed {
-            path[path.count - 1] = .photo(LibraryPhotoRef(key: keeper))
+        if case .photo? = path.last, let libraryPhoto = lastViewed {
+            path[path.count - 1] = .photo(LibraryPhotoRef(key: libraryPhoto))
         }
         UserDefaults.standard.set(try? JSONEncoder().encode(Place(path: path, variants: shownVariants)), forKey: Self.placeKey)
     }
@@ -235,19 +235,19 @@ final class LibraryModel: ObservableObject {
     }
 
     func timeLabel(_ id: String) -> String {
-        guard let keeper = keepers[id] else { return "" }
-        return keeper.date?.formatted(date: .omitted, time: .shortened) ?? keeper.name
+        guard let libraryPhoto = libraryPhotos[id] else { return "" }
+        return libraryPhoto.date?.formatted(date: .omitted, time: .shortened) ?? libraryPhoto.name
     }
 
-    /// Deletes a keeper from the library: its original and every variant, on every device.
+    /// Deletes a photo from the library: its original and every variant, on every device.
     func delete(_ id: String) async {
-        guard keepers[id] != nil, let library = AppLibrary.shared.library else { return }
+        guard libraryPhotos[id] != nil, let library = AppLibrary.shared.library else { return }
         do {
-            try await library.deleteKeeper(id)
-            model.forgetKeepers([id])
+            try await library.deletePhoto(id)
+            model.forgetPhotos([id])
             AppLibrary.shared.changed(originals: true)
         } catch {
-            report("Couldn't Delete Keeper", error)
+            report("Couldn't Delete Photo", error)
         }
     }
 }
@@ -261,7 +261,7 @@ final class LibrarySelectMode: ObservableObject {
     /// The day `picked` holds.
     private var day: String?
 
-    /// Select mode in `dayID` (its pickable keepers `keys`), with `key` picked if given. Picks
+    /// Select mode in `dayID` (its pickable photos `keys`), with `key` picked if given. Picks
     /// already made in that day stay.
     func start(in dayID: String, keys: [String], with key: String? = nil) {
         if day != dayID {

@@ -1,6 +1,6 @@
 import Foundation
 
-/// One keeper's file in `Records/`: its item and all its variants. Each record is kept as a
+/// One photo's file in `Records/`: its item and all its variants. Each record is kept as a
 /// JSON string holding its exact bytes, so a newer app's record survives a round trip byte
 /// for byte, and top-level fields this app doesn't know are kept when it rewrites the file.
 ///
@@ -65,19 +65,19 @@ struct DriveRecordFile {
         try JSONSerialization.data(withJSONObject: raw, options: [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes])
     }
 
-    /// The keeper as the library reads it; nil without a readable item.
-    func stored(previewTag: String?) -> StoredKeeper? {
-        guard let itemData, let item = try? LibraryCoding.decoder().decode(KeeperItem.self, from: itemData) else { return nil }
-        return StoredKeeper(item: item, itemData: itemData, variants: variants, previewTag: previewTag)
+    /// The photo as the library reads it; nil without a readable item.
+    func stored(previewTag: String?) -> StoredPhoto? {
+        guard let itemData, let item = try? LibraryCoding.decoder().decode(LibraryPhotoItem.self, from: itemData) else { return nil }
+        return StoredPhoto(item: item, itemData: itemData, variants: variants, previewTag: previewTag)
     }
 
-    /// Several files for one keeper (two devices made one each before either saw the other's):
+    /// Several files for one photo (two devices made one each before either saw the other's):
     /// one file holding the item and variants the library's merge rules pick.
     static func merged(_ files: [DriveRecordFile]) -> DriveRecordFile {
         var result = files[0]
         let decoder = LibraryCoding.decoder()
-        let items = files.compactMap { f -> (item: KeeperItem, data: Data)? in
-            guard let data = f.itemData, let item = try? decoder.decode(KeeperItem.self, from: data) else { return nil }
+        let items = files.compactMap { f -> (item: LibraryPhotoItem, data: Data)? in
+            guard let data = f.itemData, let item = try? decoder.decode(LibraryPhotoItem.self, from: data) else { return nil }
             return (item, data)
         }
         if !items.isEmpty { result.set(LibraryMerge.pickItem(items).data, for: .item) }

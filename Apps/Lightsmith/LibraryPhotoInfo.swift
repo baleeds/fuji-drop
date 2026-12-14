@@ -5,17 +5,17 @@ import SwiftUI
 
 /// Info for the photo on screen (the viewer's Info): what the camera recorded, where the
 /// original is backed up, the file, and where this variant has been exported. Camera details
-/// come from the keeper's record, so they show without downloading the original.
-struct KeeperInfoSheet: View {
-    let keeper: LibraryModel.Keeper
-    /// The variant shown (library keepers).
+/// come from the photo's record, so they show without downloading the original.
+struct LibraryPhotoInfoSheet: View {
+    let libraryPhoto: LibraryModel.LibraryPhoto
+    /// The variant shown (library photos).
     let variant: UUID?
     @ObservedObject private var appLibrary = AppLibrary.shared
     @Environment(\.dismiss) private var dismiss
     @State private var info: Loaded?
 
     struct Loaded {
-        var item: KeeperItem?
+        var item: LibraryPhotoItem?
         var variant: Variant?
         var variantCount = 0
         var status: OriginalStatus?
@@ -50,8 +50,8 @@ struct KeeperInfoSheet: View {
     private var header: some View {
         Section {
             VStack(alignment: .leading, spacing: 2) {
-                Text(keeper.name).font(.headline)
-                if let date = keeper.date {
+                Text(libraryPhoto.name).font(.headline)
+                if let date = libraryPhoto.date {
                     Text(date.formatted(date: .complete, time: .shortened)).font(.subheadline).foregroundStyle(.secondary)
                 }
             }
@@ -95,7 +95,7 @@ struct KeeperInfoSheet: View {
         }
     }
 
-    private func fileSection(_ item: KeeperItem, variant: Variant?, count: Int) -> some View {
+    private func fileSection(_ item: LibraryPhotoItem, variant: Variant?, count: Int) -> some View {
         Section("File") {
             row("Original", item.original.fileName)
             row("Kind", kindText(item.original.kind))
@@ -133,7 +133,7 @@ struct KeeperInfoSheet: View {
         Button {
             let item = MKMapItem(location: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude),
                                  address: nil)
-            item.name = keeper.name
+            item.name = libraryPhoto.name
             item.openInMaps()
         } label: {
             LabeledContent("Location") {
@@ -207,14 +207,14 @@ struct KeeperInfoSheet: View {
     private func load() async -> Loaded {
         var loaded = Loaded()
         guard let library = appLibrary.library else { return loaded }
-        loaded.item = await library.item(keeper.id)
-        loaded.variant = if let variant { await library.variant(variant, of: keeper.id) } else { await library.mainVariant(of: keeper.id) }
-        loaded.variantCount = await library.variants(of: keeper.id).count
-        loaded.status = await library.originalStatus(of: keeper.id)
-        // An older keeper whose original is here: record its camera details now.
-        if loaded.item?.camera == nil, let url = await library.originalURL(of: keeper.id),
+        loaded.item = await library.item(libraryPhoto.id)
+        loaded.variant = if let variant { await library.variant(variant, of: libraryPhoto.id) } else { await library.mainVariant(of: libraryPhoto.id) }
+        loaded.variantCount = await library.variants(of: libraryPhoto.id).count
+        loaded.status = await library.originalStatus(of: libraryPhoto.id)
+        // An older photo whose original is here: record its camera details now.
+        if loaded.item?.camera == nil, let url = await library.originalURL(of: libraryPhoto.id),
            FileManager.default.fileExists(atPath: url.path) {
-            loaded.item?.camera = await library.recordCamera(of: keeper.id, from: url)
+            loaded.item?.camera = await library.recordCamera(of: libraryPhoto.id, from: url)
         }
         return loaded
     }

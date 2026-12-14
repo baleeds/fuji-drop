@@ -1,10 +1,10 @@
 import CoreGraphics
 import Foundation
 
-/// A keeper's variant read for a paste or a preset, outside the editor (docs/PRESETS-PLAN.md,
+/// A photo's variant read for a paste or a preset, outside the editor (docs/PRESETS-PLAN.md,
 /// B3): what `CopiedEdit.applied(onto:choices:)` needs of it, with Auto run first when the
 /// paste needs a baseline it doesn't have. The editor's steps: the original's header, the
-/// settings it would open with, the keeper's saved masks (measured and saved when it has none
+/// settings it would open with, the photo's saved masks (measured and saved when it has none
 /// and Auto needs them), Auto's scene and solve, then its region recipe.
 public enum PasteReading {
     /// One target as read.
@@ -19,7 +19,7 @@ public enum PasteReading {
     /// Reads `variant` of `key` from its original `raw`. `auto`: run Auto when the variant has
     /// no baseline. `regions`: find which regions and faces it has (from its saved record, else
     /// its masks measured and saved; nil for a paste that touches neither). `saving`: masks
-    /// measured here are saved with the keeper (not for a variant from a newer app). Blocking
+    /// measured here are saved with the photo (not for a variant from a newer app). Blocking
     /// work runs on the background queues; Vision requests go through `VisionGate` as
     /// everywhere.
     public static func read(_ variant: Variant, of key: String, raw: URL, library: LightsmithLibrary, auto: Bool,
@@ -34,7 +34,7 @@ public enum PasteReading {
         }.get()
         let runAuto = auto && variant.auto == nil
         // Auto needs the masks. A paste without it needs only which regions and faces are
-        // there: from the keeper's saved record (one small file, no mask read), else measured.
+        // there: from the photo's saved record (one small file, no mask read), else measured.
         let record = runAuto || !regions ? nil : await library.savedMeasurements(of: key)
         var newAuto: EditSettings?, found: (regions: Set<MaskRegion>, faces: Bool)?
         if let record {
@@ -60,7 +60,7 @@ public enum PasteReading {
     }
 
     /// Reads every target in turn, the next few originals downloading meanwhile (`original`:
-    /// the keeper's original as a file, fetched if need be), `auto` and `regions` as in `read`.
+    /// the photo's original as a file, fetched if need be), `auto` and `regions` as in `read`.
     /// Returns a result per target, in order; one that can't be read doesn't stop the rest.
     /// `progress` hears how many are done after each. Cancelled, it stops at once, the
     /// downloads with it; the targets not reached are left out.
@@ -107,7 +107,7 @@ public enum PasteReading {
         public var autoFirst: Int
     }
 
-    /// What a paste did: its `BatchEdit` (for undo), and the keepers it couldn't paste onto,
+    /// What a paste did: its `BatchEdit` (for undo), and the photos it couldn't paste onto,
     /// with why.
     public struct Outcome: Sendable {
         public var edit: BatchEdit
@@ -121,7 +121,7 @@ extension LightsmithLibrary {
     /// baseline it hasn't got), the edit worked out (`CopiedEdit.applied`), then all written
     /// in one go (`apply`). Onto a new variant when `choices.newVariant`, which starts with the
     /// photo's baseline; the main one keeps its own unless Auto made one for the paste. One
-    /// keeper failing doesn't stop the rest. A paste and a preset both go through here.
+    /// photo failing doesn't stop the rest. A paste and a preset both go through here.
     public func paste(_ copied: CopiedEdit, choices: PasteChoices, onto refs: [VariantRef],
                       original: @escaping @Sendable (String) async throws -> URL,
                       progress: @escaping @Sendable (PasteReading.Progress) -> Void = { _ in }) async -> PasteReading.Outcome {

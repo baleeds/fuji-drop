@@ -50,7 +50,7 @@ public enum DNGWriter {
         light > 1.01 ? String(format: "%@%.2f frames of light)", mergePrefix, light) : "Lightsmith"
     }
     private static let mergePrefix = "Lightsmith (merge, "
-    /// Merges written before the app was renamed say "Keepers (merge, …".
+    /// Merges written before the app was renamed say "Photos (merge, …".
     private static let mergePrefixes = [mergePrefix, "Keepers (merge, "]
 
     /// A merge's light in frames from its Software tag (1 for anything else).

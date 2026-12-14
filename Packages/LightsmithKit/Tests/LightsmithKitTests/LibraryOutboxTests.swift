@@ -77,7 +77,7 @@ final class LibraryOutboxTests: XCTestCase {
         XCTAssertEqual(stored?.settings.exposure, 0.5)
     }
 
-    func testKeeperDeletedDuringAFlushStaysDeleted() async throws {
+    func testPhotoDeletedDuringAFlushStaysDeleted() async throws {
         let (phone, gate) = try library("iPhone")
         let request = try keepRequest(1)
         let item = try await phone.keep(request)
@@ -91,14 +91,14 @@ final class LibraryOutboxTests: XCTestCase {
         await gate.hold()
         let flush = Task { await phone.flushOutbox() }
         await gate.waitForHeldWrite()
-        try await phone.deleteKeeper(request.key)
+        try await phone.deletePhoto(request.key)
         await gate.release()
         _ = await flush.value
         await phone.flushOutbox()
 
         let local = await phone.item(request.key)
         XCTAssertNil(local)
-        let count = await store.keeperCount
+        let count = await store.photoCount
         XCTAssertEqual(count, 0)
         let pending = await phone.pendingWriteCount
         XCTAssertEqual(pending, 0)
@@ -142,7 +142,7 @@ final class LibraryOutboxTests: XCTestCase {
         try await mac.reconcile()
 
         await gate.setFailWrites(true)
-        try await phone.deleteKeeper(request.key)
+        try await phone.deletePhoto(request.key)
         clock.advance(10)
         try await mac.updateVariant(item.mainVariant, of: request.key, settings: exposure(0.4))
         try await phone.reconcile()
@@ -151,7 +151,7 @@ final class LibraryOutboxTests: XCTestCase {
 
         await gate.setFailWrites(false)
         try await phone.reconcile()
-        let count = await store.keeperCount
+        let count = await store.photoCount
         XCTAssertEqual(count, 0)
         let after = await phone.item(request.key)
         XCTAssertNil(after)
@@ -165,7 +165,7 @@ final class LibraryOutboxTests: XCTestCase {
         try await mac.reconcile()
 
         await gate.setFailWrites(true)
-        try await phone.deleteKeeper(request.key)
+        try await phone.deletePhoto(request.key)
         clock.advance(10)
         let again = try await phone.keep(request)
         XCTAssertNotEqual(again.mainVariant, first.mainVariant, "kept afresh, not the doomed copy")
@@ -175,7 +175,7 @@ final class LibraryOutboxTests: XCTestCase {
         try await phone.reconcile()
         let local = await phone.item(request.key)
         XCTAssertEqual(local, again)
-        let count = await store.keeperCount
+        let count = await store.photoCount
         XCTAssertEqual(count, 1)
         try await mac.reconcile()
         let shared = await mac.variants(of: request.key).map(\.id)
@@ -265,7 +265,7 @@ final class LibraryOutboxTests: XCTestCase {
 
     // MARK: Camera details
 
-    func testCameraDetailsAreKeptWithTheKeeper() async throws {
+    func testCameraDetailsAreKeptWithThePhoto() async throws {
         let (phone, _) = try library("iPhone")
         var request = try keepRequest(1)
         let jpeg = try cameraJPEG()
@@ -336,13 +336,13 @@ final class LibraryOutboxTests: XCTestCase {
         XCTAssertEqual(after, [])
     }
 
-    func testAKeeperWithNoPreviewAnywhereGetsOneRenderedHereAndSent() async throws {
+    func testAPhotoWithNoPreviewAnywhereGetsOneRenderedHereAndSent() async throws {
         let (phone, _) = try library("iPhone")
         let request = try keepRequest(1)
         let item = try await phone.keep(request)
         let (mac, _) = try library("MacBook")
         try await mac.reconcile()
-        let none = await mac.previewlessKeepers()
+        let none = await mac.previewlessPhotos()
         XCTAssertEqual(none, [request.key])
         try await mac.storePreview(Data("rendered".utf8), for: VariantRef(key: request.key, id: item.mainVariant))
         let (pad, _) = try library("iPad")
@@ -572,7 +572,7 @@ final class LibraryOutboxTests: XCTestCase {
         return settings
     }
 
-    func storedVariant(_ id: UUID, of item: KeeperItem) async throws -> Variant? {
+    func storedVariant(_ id: UUID, of item: LibraryPhotoItem) async throws -> Variant? {
         guard let data = try await store.device().read(.variant(id), of: item) else { return nil }
         return try LibraryCoding.decoder().decode(Variant.self, from: data)
     }
@@ -596,7 +596,7 @@ actor GatedStore: LibraryStore {
     private var holding = false
     private var held: [CheckedContinuation<Void, Never>] = []
     private var heldWatchers: [CheckedContinuation<Void, Never>] = []
-    private var replayed: [StoredKeeper] = []
+    private var replayed: [StoredPhoto] = []
 
     init(_ base: LibraryStore) { self.base = base }
 
@@ -619,7 +619,7 @@ actor GatedStore: LibraryStore {
         await withCheckedContinuation { heldWatchers.append($0) }
     }
     /// The next `changes()` reports these as well.
-    func replay(_ keepers: [StoredKeeper]) { replayed = keepers }
+    func replay(_ libraryPhotos: [StoredPhoto]) { replayed = libraryPhotos }
 
     private func gate() async throws {
         if failWrites { throw CocoaError(.fileWriteNoPermission) }
@@ -642,61 +642,61 @@ actor GatedStore: LibraryStore {
         return changes
     }
 
-    func read(_ record: RecordName, of item: KeeperItem) async throws -> Data? {
+    func read(_ record: RecordName, of item: LibraryPhotoItem) async throws -> Data? {
         try await base.read(record, of: item)
     }
 
-    func write(_ data: Data, as record: RecordName, of item: KeeperItem) async throws {
+    func write(_ data: Data, as record: RecordName, of item: LibraryPhotoItem) async throws {
         try await gate()
         try await base.write(data, as: record, of: item)
     }
 
-    func putOriginal(_ file: URL, named fileName: String, of item: KeeperItem) async throws {
+    func putOriginal(_ file: URL, named fileName: String, of item: LibraryPhotoItem) async throws {
         try await gate()
         try await base.putOriginal(file, named: fileName, of: item)
     }
 
-    func originalState(named fileName: String, of item: KeeperItem) async -> OriginalState {
+    func originalState(named fileName: String, of item: LibraryPhotoItem) async -> OriginalState {
         await base.originalState(named: fileName, of: item)
     }
 
-    func originalURL(named fileName: String, of item: KeeperItem) async -> URL? {
+    func originalURL(named fileName: String, of item: LibraryPhotoItem) async -> URL? {
         await base.originalURL(named: fileName, of: item)
     }
 
-    func readPreview(of item: KeeperItem) async throws -> Data? {
+    func readPreview(of item: LibraryPhotoItem) async throws -> Data? {
         try await base.readPreview(of: item)
     }
 
-    func putVariantPreview(_ data: Data, variant: UUID, version: String, of item: KeeperItem) async throws {
+    func putVariantPreview(_ data: Data, variant: UUID, version: String, of item: LibraryPhotoItem) async throws {
         try await gate()
         try await base.putVariantPreview(data, variant: variant, version: version, of: item)
     }
 
     private(set) var variantPreviewReads = 0
 
-    func readVariantPreview(variant: UUID, version: String, of item: KeeperItem) async throws -> Data? {
+    func readVariantPreview(variant: UUID, version: String, of item: LibraryPhotoItem) async throws -> Data? {
         variantPreviewReads += 1
         return try await base.readVariantPreview(variant: variant, version: version, of: item)
     }
 
-    func putPreview(_ data: Data, of item: KeeperItem) async throws {
+    func putPreview(_ data: Data, of item: LibraryPhotoItem) async throws {
         try await gate()
         try await base.putPreview(data, of: item)
     }
 
-    func putMeasurementFile(_ data: Data, named name: String, of item: KeeperItem) async throws {
+    func putMeasurementFile(_ data: Data, named name: String, of item: LibraryPhotoItem) async throws {
         try await gate()
         if failMeasurementFiles { throw CocoaError(.fileWriteNoPermission) }
         try await base.putMeasurementFile(data, named: name, of: item)
     }
 
-    func readMeasurementFile(named name: String, of item: KeeperItem) async throws -> Data? {
+    func readMeasurementFile(named name: String, of item: LibraryPhotoItem) async throws -> Data? {
         if failMeasurementReads { throw URLError(.notConnectedToInternet) }
         return try await base.readMeasurementFile(named: name, of: item)
     }
 
-    func remove(_ item: KeeperItem) async throws {
+    func remove(_ item: LibraryPhotoItem) async throws {
         try await gate()
         try await base.remove(item)
     }

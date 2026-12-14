@@ -40,14 +40,14 @@ final class LibraryExportQueue: ObservableObject {
     struct Job: Equatable {
         let key: String
         let variant: UUID
-        /// Part of the file name after the keeper's ("B&W"), for all-variants exports.
+        /// Part of the file name after the photo's ("B&W"), for all-variants exports.
         var suffix: String?
         /// A Photos asset made by an earlier export on this iPhone, deleted once this one is saved.
         var replacing: String?
 
-        /// The exported file's name: the keeper's, then the suffix.
-        func fileName(_ keeperName: String) -> String {
-            [keeperName, suffix].compactMap { $0 }.joined(separator: " ")
+        /// The exported file's name: the photo's, then the suffix.
+        func fileName(_ photoName: String) -> String {
+            [photoName, suffix].compactMap { $0 }.joined(separator: " ")
         }
     }
 
@@ -62,7 +62,7 @@ final class LibraryExportQueue: ObservableObject {
         var to: To
         var total: Int
         var done = 0
-        /// The keeper being exported, for the bar's thumbnail.
+        /// The photo being exported, for the bar's thumbnail.
         var current: LibraryPicture?
         /// "Getting the original · 40 %" while downloading.
         var status: String?
@@ -227,7 +227,7 @@ final class LibraryExportQueue: ObservableObject {
     /// Writes one variant into `folder` as `base`: rendered from the original, or, without
     /// one, its preview at the preview's size. To Photos, saves it there and records it.
     /// Returns the files made (the picture, then the RAW when included).
-    private func export(_ job: Job, item: KeeperItem, variant: Variant, library: LightsmithLibrary, to: To,
+    private func export(_ job: Job, item: LibraryPhotoItem, variant: Variant, library: LightsmithLibrary, to: To,
                         preset: ExportPreset, into folder: URL, base: String) async throws -> [URL] {
         let picture = folder.appendingPathComponent(base).appendingPathExtension(preset.fileExtension)
         var raw: URL?
@@ -249,7 +249,7 @@ final class LibraryExportQueue: ObservableObject {
             }
             try await LibraryExportRender.write(variant, original: original, masks: masks, preview: preview, to: picture, preset: preset)
             if preset.includeRAW {
-                // Named after the keeper, as Photos and the share sheet show the file's name.
+                // Named after the photo, as Photos and the share sheet show the file's name.
                 let link = folder.appendingPathComponent(base).appendingPathExtension(original.pathExtension)
                 try FileManager.default.linkOrCopy(original, to: link)
                 raw = link
@@ -282,7 +282,7 @@ final class LibraryExportQueue: ObservableObject {
 // MARK: - Bar
 
 /// Exporting, as a job's bar (`ActivityBar`) at the bottom of every screen: progress, the
-/// keeper being exported, Stop; then Open for Photos, the failures with Retry, or Share/Save for
+/// photo being exported, Stop; then Open for Photos, the failures with Retry, or Share/Save for
 /// files waiting for the share sheet or Files.
 struct ExportBar: View {
     @ObservedObject var queue: LibraryExportQueue

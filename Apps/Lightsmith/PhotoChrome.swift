@@ -252,7 +252,7 @@ struct PhotoHeader: View {
 }
 
 extension View {
-    /// A banner over a feed (camera connected, moving keepers, the store): a material card,
+    /// A banner over a feed (camera connected, moving photos, the store): a material card,
     /// full width, with the same insets everywhere.
     func bannerCard() -> some View {
         frame(maxWidth: .infinity, alignment: .leading)

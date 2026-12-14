@@ -12,11 +12,11 @@ final class PhoneLibraryActions: ObservableObject {
     @Published var exporting: ExportRequest?
     /// The editor, full screen.
     @Published var editing: EditorLaunch?
-    /// The keeper whose Info is open, and the variant shown of it.
-    @Published var info: (keeper: LibraryModel.Keeper, variant: UUID?)?
+    /// The photo whose Info is open, and the variant shown of it.
+    @Published var info: (libraryPhoto: LibraryModel.LibraryPhoto, variant: UUID?)?
     @Published var renaming: NamedVariant?
     @Published var confirmDelete: LibraryDelete?
-    /// Find original: the keeper whose original is being picked in Files.
+    /// Find original: the photo whose original is being picked in Files.
     @Published var findingOriginal: String?
     /// Edit with no original here: why, and Find original….
     @Published var cantEdit: String?
@@ -43,20 +43,20 @@ final class PhoneLibraryActions: ObservableObject {
         return clicked.map { [$0] } ?? []
     }
 
-    /// Each keeper's variant an action works on: `shown`'s for its keeper, every other keeper's
+    /// Each photo's variant an action works on: `shown`'s for its photo, every other photo's
     /// main one.
     func refs(_ keys: [String], shown: VariantRef? = nil) -> [VariantRef] {
         keys.compactMap { key in
             if let shown, shown.key == key { return shown }
-            return library.keepers[key]?.variants.first(where: \.isMain).map { VariantRef(key: key, id: $0.id) }
+            return library.libraryPhotos[key]?.variants.first(where: \.isMain).map { VariantRef(key: key, id: $0.id) }
         }
     }
 
-    /// The keeper and variant of `keys` when it's one photo.
-    func single(_ keys: [String], shown: VariantRef? = nil) -> (keeper: LibraryModel.Keeper, variant: LibraryModel.VariantInfo?)? {
-        guard keys.count == 1, let keeper = library.keepers[keys[0]] else { return nil }
+    /// The photo and variant of `keys` when it's one photo.
+    func single(_ keys: [String], shown: VariantRef? = nil) -> (libraryPhoto: LibraryModel.LibraryPhoto, variant: LibraryModel.VariantInfo?)? {
+        guard keys.count == 1, let libraryPhoto = library.libraryPhotos[keys[0]] else { return nil }
         let id = refs(keys, shown: shown).first?.id
-        return (keeper, keeper.variants.first { $0.id == id })
+        return (libraryPhoto, libraryPhoto.variants.first { $0.id == id })
     }
 
     /// What the menu needs to know of `keys` (`PhotoAction.State`).
@@ -64,8 +64,8 @@ final class PhoneLibraryActions: ObservableObject {
         let one = single(keys, shown: shown)
         var s = PhotoAction.State(count: keys.count, one: one.flatMap { one in
             one.variant.map {
-                .init(variantName: $0.name, variants: one.keeper.variants.count, isMain: $0.isMain,
-                      originalMissing: one.keeper.originalStatus == .missing)
+                .init(variantName: $0.name, variants: one.libraryPhoto.variants.count, isMain: $0.isMain,
+                      originalMissing: one.libraryPhoto.originalStatus == .missing)
             }
         })
         s.editing = editing
@@ -84,15 +84,15 @@ final class PhoneLibraryActions: ObservableObject {
         case .export: if !keys.isEmpty { exporting = ExportRequest(keys: keys, variant: keys.count == 1 ? shown?.id : nil) }
         case .rename:
             guard let one = single(keys, shown: shown), let v = one.variant else { return }
-            renaming = NamedVariant(ref: VariantRef(key: one.keeper.id, id: v.id), name: v.name)
+            renaming = NamedVariant(ref: VariantRef(key: one.libraryPhoto.id, id: v.id), name: v.name)
         case .makeMain:
             guard let ref = refs.first else { return }
             variantChange { try await $0.setMainVariant(ref.id, of: ref.key) }
         case .findOriginal: findingOriginal = keys.first
         case .deleteVariant:
-            guard let one = single(keys, shown: shown), let v = one.variant, one.keeper.variants.count > 1 else { return }
-            confirmDelete = .variant(NamedVariant(ref: VariantRef(key: one.keeper.id, id: v.id), name: v.name))
-        case .deleteKeepers: delete(keys)
+            guard let one = single(keys, shown: shown), let v = one.variant, one.libraryPhoto.variants.count > 1 else { return }
+            confirmDelete = .variant(NamedVariant(ref: VariantRef(key: one.libraryPhoto.id, id: v.id), name: v.name))
+        case .deletePhotos: delete(keys)
         case .copyEdit, .choosePaste, .pasteEdit, .applyAuto, .applyPreset, .newPreset: break
         }
     }
@@ -101,25 +101,25 @@ final class PhoneLibraryActions: ObservableObject {
         paste.apply(preset, onto: refs(keys, shown: shown))
     }
 
-    /// Edit: the keeper's variant (`variant`, else its main one), once its original can be had.
+    /// Edit: the photo's variant (`variant`, else its main one), once its original can be had.
     func edit(_ key: String, variant: UUID? = nil) {
-        guard let keeper = library.keepers[key] else { return }
-        if keeper.originalStatus?.isAvailable == false {
+        guard let libraryPhoto = library.libraryPhotos[key] else { return }
+        if libraryPhoto.originalStatus?.isAvailable == false {
             cantEdit = key
         } else {
-            editing = EditorLaunch(target: EditTarget(key: key, variant: variant), name: keeper.name)
+            editing = EditorLaunch(target: EditTarget(key: key, variant: variant), name: libraryPhoto.name)
         }
     }
 
     /// Delete: confirmed first.
     func delete(_ keys: [String]) {
         guard !keys.isEmpty else { return }
-        confirmDelete = .keepers(keys)
+        confirmDelete = .libraryPhotos(keys)
     }
 
     func confirmed(_ request: LibraryDelete) {
         switch request {
-        case .keepers(let keys):
+        case .libraryPhotos(let keys):
             library.selection.stop()
             Task { for key in keys { await library.delete(key) } }
         case .variant(let v):
@@ -187,9 +187,9 @@ struct PhoneActionsMenu: View {
         PhotoActionItems(sections: sections, state: actions.state(keys, shown: shown), presets: presets.presets,
                          perform: { actions.perform($0, keys, shown: shown) },
                          apply: { actions.apply($0, to: keys, shown: shown) })
-        if extras, keys.count == 1, let keeper = actions.library.keepers[keys[0]] {
+        if extras, keys.count == 1, let libraryPhoto = actions.library.libraryPhotos[keys[0]] {
             Divider()
-            Button("Info", systemImage: "info.circle") { actions.info = (keeper, shown?.key == keeper.id ? shown?.id : nil) }
+            Button("Info", systemImage: "info.circle") { actions.info = (libraryPhoto, shown?.key == libraryPhoto.id ? shown?.id : nil) }
         }
     }
 }
@@ -274,7 +274,7 @@ private struct PhoneActionsHost: ViewModifier {
             }
             .sheet(isPresented: flag(actions.info != nil) { actions.info = nil }) {
                 if let info = actions.info {
-                    KeeperInfoSheet(keeper: info.keeper, variant: info.variant).presentationDetents([.medium, .large])
+                    LibraryPhotoInfoSheet(libraryPhoto: info.libraryPhoto, variant: info.variant).presentationDetents([.medium, .large])
                 }
             }
             .alert("Rename Variant", isPresented: flag(actions.renaming != nil) { actions.renaming = nil }, presenting: actions.renaming) { v in
@@ -288,7 +288,7 @@ private struct PhoneActionsHost: ViewModifier {
                 Button(deleteButton(request), role: .destructive) { actions.confirmed(request) }
             } message: { request in
                 switch request {
-                case .keepers: Text("The original and all its variants leave the Lightsmith Library on every device. Photos you exported stay where they are.")
+                case .libraryPhotos: Text("The original and all its variants leave the Lightsmith Library on every device. Photos you exported stay where they are.")
                 case .variant: Text("This variant is deleted on every device. Photos you exported stay where they are.")
                 }
             }
@@ -324,13 +324,13 @@ private struct PhoneActionsHost: ViewModifier {
 
     private func deleteButton(_ request: LibraryDelete) -> String {
         switch request {
-        case .keepers(let keys): return keys.count > 1 ? "Delete \(keys.count) Photos" : "Delete"
+        case .libraryPhotos(let keys): return keys.count > 1 ? "Delete \(keys.count) Photos" : "Delete"
         case .variant(let v): return "Delete “\(v.name)”"
         }
     }
 
     /// The cameras `targets` were taken with, for the mixed-camera warning.
     private func cameras(_ targets: [VariantRef]) -> Set<String> {
-        Set(targets.compactMap { actions.library.keepers[$0.key]?.camera })
+        Set(targets.compactMap { actions.library.libraryPhotos[$0.key]?.camera })
     }
 }

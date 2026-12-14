@@ -5,9 +5,9 @@ import os
 /// `Lightsmith Library` folder in My Drive holding
 ///
 /// - `Originals/`: the RAF/DNG files, flat across all days, each with `appProperties.key`;
-/// - `Records/`: one JSON per keeper with its item and all its variants (`DriveRecordFile`);
-/// - `Previews/`: each keeper's shared `preview.heic`, as `<name>.heic`;
-/// - `Measurements/`: the keepers' measurement files (`PhotoMeasurements`' records and masks),
+/// - `Records/`: one JSON per photo with its item and all its variants (`DriveRecordFile`);
+/// - `Previews/`: each photo's shared `preview.heic`, as `<name>.heic`;
+/// - `Measurements/`: the photos' measurement files (`PhotoMeasurements`' records and masks),
 ///   as `<name>-<file>`, each with `appProperties` key, file and kind "measurement"; looked up
 ///   by key and file anywhere in the library (two devices may each have made the folder), not
 ///   followed in the feed;
@@ -16,8 +16,8 @@ import os
 /// - `snapshot.json`: every record and the change-feed page token it was made at, so a new
 ///   device reads one file instead of thousands.
 ///
-/// The library writes one record at a time, but Drive holds one file per keeper, so `write`
-/// reads that keeper's file, replaces the one record and writes the file back. Drive has no
+/// The library writes one record at a time, but Drive holds one file per photo, so `write`
+/// reads that photo's file, replaces the one record and writes the file back. Drive has no
 /// compare-and-swap, so before rewriting it checks the file's `headRevisionId` against the
 /// last one seen; if it moved, it rereads and replaces again (settling the record with the
 /// library's own merge rules if another device changed that same record meanwhile).
@@ -31,7 +31,7 @@ import os
 ///
 /// Sync state (folder IDs, page token, preview and original file IDs) is saved in
 /// `stateDirectory` by `saveState()`, after the library has saved its catalog, so the page
-/// token never runs ahead of the catalog. Each keeper's record file, as last read or written
+/// token never runs ahead of the catalog. Each photo's record file, as last read or written
 /// with its revision, is kept beside it (`DriveRecords/`) and pending uploads in
 /// `drive-uploads.json`, both written as they change.
 public actor DriveStore: LibraryStore {
@@ -39,7 +39,7 @@ public actor DriveStore: LibraryStore {
     static let originalsName = "Originals"
     static let recordsName = "Records"
     static let previewsName = "Previews"
-    /// Each variant's own preview, apart from `Previews/` (the keepers' shared ones), so the
+    /// Each variant's own preview, apart from `Previews/` (the photos' shared ones), so the
     /// change feed and the shared-preview lookups never mistake one for the other.
     static let variantPreviewsName = "Variant Previews"
     static let measurementsName = "Measurements"
@@ -141,7 +141,7 @@ public actor DriveStore: LibraryStore {
         var presetsListed: Bool?
     }
 
-    /// A keeper's record file as last read or written here.
+    /// A photo's record file as last read or written here.
     struct MirrorEntry: Codable {
         var key: String
         var fileId: String
@@ -153,7 +153,7 @@ public actor DriveStore: LibraryStore {
     private var state = SyncState()
     private var mirror: [String: MirrorEntry] = [:]
     private var uploads: [String: PendingUpload] = [:]
-    /// Names claimed for keepers not yet written (key → name).
+    /// Names claimed for photos not yet written (key → name).
     private var claims: [String: String] = [:]
     private var pump: Task<Void, Never>?
     private var uploadsPaused = false
@@ -258,11 +258,11 @@ public actor DriveStore: LibraryStore {
 
     private func mirrorEntry(key: String, file: DriveFile, data: Data) -> MirrorEntry {
         let name = (try? DriveRecordFile(data: data)).flatMap { $0.itemData }
-            .flatMap { try? LibraryCoding.decoder().decode(KeeperItem.self, from: $0) }?.name
+            .flatMap { try? LibraryCoding.decoder().decode(LibraryPhotoItem.self, from: $0) }?.name
         return MirrorEntry(key: key, fileId: file.id, revision: file.headRevisionId, name: name ?? file.appProperties["name"], file: data)
     }
 
-    private func stored(_ key: String) -> StoredKeeper? {
+    private func stored(_ key: String) -> StoredPhoto? {
         guard let entry = mirror[key] else { return nil }
         guard let file = try? DriveRecordFile(data: entry.file), var stored = file.stored(previewTag: previewTag(key)) else {
             Self.log.error("Unreadable record file for \(key, privacy: .public)")
@@ -377,7 +377,7 @@ public actor DriveStore: LibraryStore {
         }
     }
 
-    /// The keeper's record file as Drive has it now (downloaded only when its revision moved),
+    /// The photo's record file as Drive has it now (downloaded only when its revision moved),
     /// or nil if there's none.
     private func current(_ key: String) async throws -> MirrorEntry? {
         try await ensureFolders()
@@ -394,7 +394,7 @@ public actor DriveStore: LibraryStore {
         return try await lookup(key)
     }
 
-    /// Searches `Records/` for the keeper's file (kept on another device, not yet in the feed).
+    /// Searches `Records/` for the photo's file (kept on another device, not yet in the feed).
     private func lookup(_ key: String) async throws -> MirrorEntry? {
         let query = DriveQuery().inParent(state.records!).property("key", key).notTrashed()
         guard let file = try await client.list(query).min(by: { $0.id < $1.id }) else { return nil }
@@ -403,12 +403,12 @@ public actor DriveStore: LibraryStore {
         return entry
     }
 
-    public func read(_ record: RecordName, of item: KeeperItem) async throws -> Data? {
+    public func read(_ record: RecordName, of item: LibraryPhotoItem) async throws -> Data? {
         guard let entry = try await current(item.key) else { return nil }
         return try DriveRecordFile(data: entry.file).record(record)
     }
 
-    public func write(_ data: Data, as record: RecordName, of item: KeeperItem) async throws {
+    public func write(_ data: Data, as record: RecordName, of item: LibraryPhotoItem) async throws {
         try await ensureFolders()
         let key = item.key
         // What the library saw when it read the record just before (read → settle → write).
@@ -425,8 +425,8 @@ public actor DriveStore: LibraryStore {
                 return
             }
             guard let meta = try await liveFile(entry.fileId) else {
-                // Deleted on another device: writing brings the keeper back (the library only
-                // writes to a keeper it still has).
+                // Deleted on another device: writing brings the photo back (the library only
+                // writes to a photo it still has).
                 dropMirror(key)
                 continue
             }
@@ -455,7 +455,7 @@ public actor DriveStore: LibraryStore {
         throw DriveError.busy
     }
 
-    private func createRecordFile(_ data: Data, as record: RecordName, of item: KeeperItem) async throws {
+    private func createRecordFile(_ data: Data, as record: RecordName, of item: LibraryPhotoItem) async throws {
         var file = DriveRecordFile(key: item.key)
         file.set(record == .item ? data : try LibraryCoding.encoder().encode(item), for: .item)
         if record != .item { file.set(data, for: record) }
@@ -572,7 +572,7 @@ public actor DriveStore: LibraryStore {
         var sharedRead: [String: SharedFile] = [:]
         var out = StoreChanges()
 
-        /// The keeper's record copy as this pass sees it.
+        /// The photo's record copy as this pass sees it.
         func known(_ key: String, in mirror: [String: MirrorEntry]) -> MirrorEntry? {
             drops.contains(key) ? nil : mirror[key]
         }
@@ -695,7 +695,7 @@ public actor DriveStore: LibraryStore {
         if let entry = mirror.values.first(where: { $0.fileId == fileId && !pass.drops.contains($0.key) }) {
             pass.drops.insert(entry.key)
             if var others = pass.duplicates[entry.key], !others.isEmpty {
-                // Another device merged the keeper's files into one and trashed this one.
+                // Another device merged the photo's files into one and trashed this one.
                 let next = others.removeFirst()
                 pass.duplicates[entry.key] = others
                 pass.fetch[next.id] = (entry.key, next.headRevisionId)
@@ -744,7 +744,7 @@ public actor DriveStore: LibraryStore {
         }
     }
 
-    /// Two record files for one keeper (two devices kept the same frame before either saw the
+    /// Two record files for one photo (two devices kept the same frame before either saw the
     /// other's, or Drive's search hadn't caught up): merged into the one with the lowest ID, by
     /// the library's rules, and the others trashed. Every device picks the same one.
     private func settleDuplicates(_ pass: inout Pass) async throws {
@@ -984,7 +984,7 @@ public actor DriveStore: LibraryStore {
     /// Writes `snapshot.json`: every record file, preview and original this device knows, and
     /// the page token they're current to, for a new device to start from. Call it after a
     /// `changes()` (a reconcile), when the device has been quiet for a while, or after a bulk
-    /// job. Returns how many keepers it holds.
+    /// job. Returns how many photos it holds.
     @discardableResult
     public func writeSnapshot() async throws -> Int {
         guard let token = state.pageToken else { throw DriveError.notSynced }
@@ -1032,7 +1032,7 @@ public actor DriveStore: LibraryStore {
 
     // MARK: Previews
 
-    public func putPreview(_ data: Data, of item: KeeperItem) async throws {
+    public func putPreview(_ data: Data, of item: LibraryPhotoItem) async throws {
         try await ensureFolders()
         let file = try await updateOrCreate(
             known: state.previewFiles[item.key]?.id,
@@ -1057,8 +1057,8 @@ public actor DriveStore: LibraryStore {
         return try await create()
     }
 
-    /// The keeper's shared preview (`preview.heic`, the main variant's), if it has one.
-    public func readPreview(of item: KeeperItem) async throws -> Data? {
+    /// The photo's shared preview (`preview.heic`, the main variant's), if it has one.
+    public func readPreview(of item: LibraryPhotoItem) async throws -> Data? {
         try await ensureFolders()
         var id = state.previewFiles[item.key]?.id
         if id == nil {
@@ -1071,7 +1071,7 @@ public actor DriveStore: LibraryStore {
 
     /// A variant's preview: one file per variant in `Variant Previews/`, its recipe's version in
     /// its properties.
-    public func putVariantPreview(_ data: Data, variant: UUID, version: String, of item: KeeperItem) async throws {
+    public func putVariantPreview(_ data: Data, variant: UUID, version: String, of item: LibraryPhotoItem) async throws {
         try await ensureFolders()
         let file = try await updateOrCreate(
             known: state.variantPreviewsByKey?[item.key]?[variant]?.id,
@@ -1086,7 +1086,7 @@ public actor DriveStore: LibraryStore {
         setVariantPreview(VariantPreviewRef(id: file.id, key: item.key, variant: variant, version: version))
     }
 
-    public func readVariantPreview(variant: UUID, version: String, of item: KeeperItem) async throws -> Data? {
+    public func readVariantPreview(variant: UUID, version: String, of item: LibraryPhotoItem) async throws -> Data? {
         // As of the last sync: no request unless the feed said there's one for this recipe.
         guard let ref = state.variantPreviewsByKey?[item.key]?[variant], ref.version == version else { return nil }
         do { return try await client.download(ref.id) } catch DriveError.notFound { return nil }
@@ -1109,13 +1109,13 @@ public actor DriveStore: LibraryStore {
 
     /// The file by key and name in whichever `Measurements/` it went to; the lowest ID, as
     /// everywhere, if two devices wrote it at once.
-    private func measurementFile(_ name: String, of item: KeeperItem) async throws -> DriveFile? {
+    private func measurementFile(_ name: String, of item: LibraryPhotoItem) async throws -> DriveFile? {
         try await client.list(DriveQuery().property("key", item.key).property("file", name)
             .property("kind", Self.measurementKind).notTrashed())
             .min(by: { $0.id < $1.id })
     }
 
-    public func putMeasurementFile(_ data: Data, named name: String, of item: KeeperItem) async throws {
+    public func putMeasurementFile(_ data: Data, named name: String, of item: LibraryPhotoItem) async throws {
         guard try await measurementFile(name, of: item) == nil else { return }
         let folder = try await measurementsFolder()
         let mimeType = name.hasSuffix(".png") ? "image/png" : "application/json"
@@ -1124,7 +1124,7 @@ public actor DriveStore: LibraryStore {
                                     data: data, mimeType: mimeType)
     }
 
-    public func readMeasurementFile(named name: String, of item: KeeperItem) async throws -> Data? {
+    public func readMeasurementFile(named name: String, of item: LibraryPhotoItem) async throws -> Data? {
         try await ensureFolders()
         guard let file = try await measurementFile(name, of: item) else { return nil }
         do { return try await client.download(file.id) } catch DriveError.notFound { return nil }
@@ -1132,7 +1132,7 @@ public actor DriveStore: LibraryStore {
 
     // MARK: Removing
 
-    public func remove(_ item: KeeperItem) async throws {
+    public func remove(_ item: LibraryPhotoItem) async throws {
         try await ensureFolders()
         let key = item.key
         var ids = Set<String>()
@@ -1159,7 +1159,7 @@ public actor DriveStore: LibraryStore {
 
     // MARK: Originals
 
-    public func originalState(named fileName: String, of item: KeeperItem) async -> OriginalState {
+    public func originalState(named fileName: String, of item: LibraryPhotoItem) async -> OriginalState {
         let slot = Self.slot(item.key, fileName)
         guard let ref = state.originalFiles[slot] else { return .absent }
         let downloaded = FileManager.default.fileExists(atPath: cachedOriginalURL(item.key, fileName).path)
@@ -1167,7 +1167,7 @@ public actor DriveStore: LibraryStore {
     }
 
     /// The downloaded copy, if this device has one; nil means `downloadOriginal` first.
-    public func originalURL(named fileName: String, of item: KeeperItem) async -> URL? {
+    public func originalURL(named fileName: String, of item: LibraryPhotoItem) async -> URL? {
         let url = cachedOriginalURL(item.key, fileName)
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
@@ -1176,7 +1176,7 @@ public actor DriveStore: LibraryStore {
     /// download cut short continues from what arrived.
     /// `asked`: the owner is waiting for it (open, edit, export), so it comes over cellular too;
     /// otherwise (making a missing preview) it follows the cellular setting.
-    public func downloadOriginal(named fileName: String, of item: KeeperItem, asked: Bool = true,
+    public func downloadOriginal(named fileName: String, of item: LibraryPhotoItem, asked: Bool = true,
                                  progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> URL {
         // Asked twice at once (the viewer and an export, say): one download, both wait for it.
         let slot = Self.slot(item.key, fileName)
@@ -1187,7 +1187,7 @@ public actor DriveStore: LibraryStore {
         return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
 
-    private func fetchOriginal(named fileName: String, of item: KeeperItem, asked: Bool,
+    private func fetchOriginal(named fileName: String, of item: LibraryPhotoItem, asked: Bool,
                                progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         let destination = cachedOriginalURL(item.key, fileName)
         let fm = FileManager.default
@@ -1232,7 +1232,7 @@ public actor DriveStore: LibraryStore {
     /// Queues the original for upload and returns; it goes up in the foreground, one at a
     /// time, and `originalState` says stored once Google has all of it. An original already
     /// in `Originals/` with the same size (the frame kept on another device) isn't sent again.
-    public func putOriginal(_ file: URL, named fileName: String, of item: KeeperItem) async throws {
+    public func putOriginal(_ file: URL, named fileName: String, of item: LibraryPhotoItem) async throws {
         let slot = Self.slot(item.key, fileName)
         guard let size = ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value else {
             throw DriveError.sourceMissing
@@ -1421,7 +1421,7 @@ public actor DriveStore: LibraryStore {
     private func upload(_ id: String) async throws {
         guard let first = uploads[id] else { return }
         guard FileManager.default.fileExists(atPath: first.source.path) else {
-            // Staged copy gone (the keeper was deleted, or kept from another device).
+            // Staged copy gone (the photo was deleted, or kept from another device).
             uploads[id] = nil
             saveUploads()
             throw DriveError.sourceMissing

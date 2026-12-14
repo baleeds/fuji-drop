@@ -15,7 +15,7 @@ extension CullingModel {
     /// The `SaveFormat` each keep used, by `Shot.key`.
     public var savedFormats: [String: String] { book.savedFormats }
     /// Name, date and moment of each selection, by `Shot.key`.
-    public var keepers: [String: KeeperRecord] { book.keepers }
+    public var libraryPhotos: [String: LibraryPhotoRecord] { book.libraryPhotos }
 
     public func isSelected(_ id: String) -> Bool {
         shots[id].map { book.isSelected($0.key) || keptElsewhereKey($0.key) != nil } ?? false
@@ -55,19 +55,19 @@ extension CullingModel {
         // Kept only in the library (on another device, say): deselecting removes it there. Not
         // while it's being kept here: that keep finishes and the frame counts as kept.
         if saved[key] == nil, let libraryKey = keptElsewhereKey(key), !book.isWaiting(key) {
-            Task { await deleteKeeper(key: libraryKey) }
+            Task { await deletePhoto(key: libraryKey) }
             return
         }
         guard book.isSelected(key) else {
             book.select(key)
-            recordKeeper(id)
+            recordPhoto(id)
             saves.save([id])
             return
         }
         if saved[key] != nil {
-            Task { await deleteKeeper(key: key) }
+            Task { await deletePhoto(key: key) }
         } else {
-            forgetKeepers([key])
+            forgetPhotos([key])
             saves.unqueue(key: key)
         }
     }
@@ -75,23 +75,23 @@ extension CullingModel {
     /// Asks the destination to remove a kept photo; if it goes, it's forgotten (unsaved on the
     /// card again). Returns whether it was removed.
     @discardableResult
-    public func deleteKeeper(key: String) async -> Bool {
+    public func deletePhoto(key: String) async -> Bool {
         guard await destination.remove(key: key) else { return false }
         keptElsewhere.remove(key)
-        forgetKeepers([key])
+        forgetPhotos([key])
         return true
     }
 
     /// Forgets kept photos (deleted from the library): they show as unsaved next time their
     /// card is plugged in. The destination is untouched.
-    public func forgetKeepers(_ keys: [String]) {
+    public func forgetPhotos(_ keys: [String]) {
         guard !keys.isEmpty else { return }
         book.forget(keys)
     }
 
     /// Remembers a selected frame's name, date and moment for the Library. The moment is the
     /// one on screen when it was picked; a save that finishes later keeps it.
-    private func recordKeeper(_ id: String) {
+    private func recordPhoto(_ id: String) {
         guard let shot = shots[id] else { return }
         let moment = moments.first { $0.contains(id) }?.first.flatMap { shots[$0]?.key }
         book.remember(shot.key, name: id, date: shot.date, moment: moment)
@@ -100,7 +100,7 @@ extension CullingModel {
     /// A save finished. Also (re)selects it: it's kept now, even if it was deselected while
     /// being written.
     public func markSaved(id: String, key: String, keptAs: String, format: SaveFormat) {
-        if shots[id]?.key == key { recordKeeper(id) }
+        if shots[id]?.key == key { recordPhoto(id) }
         book.markSaved(key, id: keptAs, format: format)
     }
 
@@ -220,7 +220,7 @@ extension CullingModel: KeepQueueHost {
         }
         try Task.checkCancellation()
 
-        let frame = KeptFrame(key: key, name: shot.id, date: shot.date, moment: keepers[key]?.moment,
+        let frame = KeptFrame(key: key, name: shot.id, date: shot.date, moment: libraryPhotos[key]?.moment,
                               jpeg: jpeg, raw: raw, format: format, keptRAF: keptRAF)
         let keptAs = try await destination.keep(frame)
         markSaved(id: id, key: key, keptAs: keptAs, format: format)

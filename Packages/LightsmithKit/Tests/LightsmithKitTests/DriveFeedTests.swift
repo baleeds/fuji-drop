@@ -29,9 +29,9 @@ extension DriveStoreTests {
         let other = try await phone.keep(two)
         try await mac.reconcile()
 
-        // The phone deletes one keeper and edits the other; the Mac's pass sees the delete,
+        // The phone deletes one photo and edits the other; the Mac's pass sees the delete,
         // then fails downloading the edit.
-        try await phone.deleteKeeper(one.key)
+        try await phone.deletePhoto(one.key)
         clock.advance(10)
         var edit = EditSettings()
         edit.exposure = 0.5

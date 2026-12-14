@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 // The library's records (docs/KEEPERS-LIBRARY-PLAN.md, "Records"): small JSON files in each
-// keeper's `<name>.keepers` folder, shared by every device that opens the library folder.
+// photo's `<name>.keepers` folder, shared by every device that opens the library folder.
 // Each carries a version, and decoding is lenient (missing keys take defaults, unknown values
 // are kept as strings) so a record from a newer app still opens; what this app can't
 // represent is never written back.
@@ -70,7 +70,7 @@ public struct Stamp: Codable, Hashable, Sendable, Comparable {
     }
 }
 
-/// The keeper's original file, beside its `.keepers` folder.
+/// The photo's original file, beside its `.keepers` folder.
 public struct Original: Codable, Hashable, Sendable {
     /// What the original is. A string underneath, so a kind from a newer app still decodes.
     public struct Kind: RawRepresentable, Codable, Hashable, Sendable {
@@ -110,11 +110,11 @@ public struct Original: Codable, Hashable, Sendable {
     }
 }
 
-/// `<name>.keepers/item.json`: one keeper.
-public struct KeeperItem: Codable, Hashable, Sendable {
+/// `<name>.keepers/item.json`: one photo.
+public struct LibraryPhotoItem: Codable, Hashable, Sendable {
     public static let currentVersion = 1
 
-    public var version = KeeperItem.currentVersion
+    public var version = LibraryPhotoItem.currentVersion
     /// `Shot.key` (camera, name and size). A frame kept anywhere is kept: the camera part is as each device named it, so devices match on `Shot.fileIdentity` (`CullingModel.keptElsewhereKey`).
     public let key: String
     /// DSCF1234 / DSCF2729-merged.
@@ -161,7 +161,7 @@ public struct KeeperItem: Codable, Hashable, Sendable {
     /// original (camera details, the measurements), which any device may fill in without a new
     /// stamp, so they never compete with a real change made elsewhere. Of several copies'
     /// measurements, every device keeps the same (`PhotoMeasurements.preferred`).
-    public func filled(from others: [KeeperItem]) -> KeeperItem {
+    public func filled(from others: [LibraryPhotoItem]) -> LibraryPhotoItem {
         var item = self
         if item.camera == nil { item.camera = others.lazy.compactMap(\.camera).first }
         item.measurements = ([measurements] + others.map(\.measurements)).compactMap { $0 }
@@ -196,7 +196,7 @@ public struct Variant: Codable, Equatable, Sendable {
     public var modified: Stamp
     /// The recipe (or the record) comes from a newer app: shown, exported from its preview,
     /// never edited or written back, so this device can't downgrade it ("Edited in a newer
-    /// Keepers"). Not stored.
+    /// Photos"). Not stored.
     public private(set) var isReadOnly = false
 
     public init(id: UUID = UUID(), name: String, settings: EditSettings, auto: EditSettings? = nil,
@@ -432,12 +432,12 @@ public enum LibraryError: Error, Equatable, Sendable {
     case unknownItem(String)
     case unknownVariant(UUID)
     case unknownPreset(UUID)
-    /// A keeper keeps at least one variant; delete the keeper instead.
+    /// A photo keeps at least one variant; delete the photo instead.
     case lastVariant
     /// The library folder can't be listed (signed out, bookmark broken, offline and not cached).
     case folderUnavailable
     case unreadableRecord(String)
-    /// Find original: the picked file isn't the keeper's original (its size differs).
+    /// Find original: the picked file isn't the photo's original (its size differs).
     case notTheSameFile
 }
 

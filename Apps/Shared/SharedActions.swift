@@ -43,12 +43,12 @@ struct NamedVariant: Identifiable {
 
 /// A Delete waiting to be confirmed.
 enum LibraryDelete: Identifiable {
-    case keepers([String])
+    case libraryPhotos([String])
     case variant(NamedVariant)
 
     var id: String {
         switch self {
-        case .keepers(let keys): return keys.joined(separator: ",")
+        case .libraryPhotos(let keys): return keys.joined(separator: ",")
         case .variant(let v): return v.id
         }
     }

@@ -6,7 +6,7 @@ import SwiftUI
 struct LibraryStatusView: View {
     @ObservedObject var session: LibrarySession
     @Environment(\.webAuthenticationSession) private var webAuth
-    @State private var keepers: Int?
+    @State private var libraryPhotos: Int?
     @State private var signingIn = false
     @State private var folderError: String?
 
@@ -45,7 +45,7 @@ struct LibraryStatusView: View {
             }
             if session.isEnabled {
                 Section("Sync") {
-                    LabeledContent("Photos", value: keepers.map { "\($0)" } ?? "—")
+                    LabeledContent("Photos", value: libraryPhotos.map { "\($0)" } ?? "—")
                     if session.firstSyncPending { LabeledContent("Status", value: "Getting your library…") }
                     if let status = session.driveStatus { LabeledContent("Google Drive", value: status) }
                     if let last = session.lastSync {
@@ -64,7 +64,7 @@ struct LibraryStatusView: View {
             }
         }
         .formStyle(.grouped)
-        .task(id: session.revision) { keepers = await session.library?.count }
+        .task(id: session.revision) { libraryPhotos = await session.library?.count }
     }
 
     private func chooseFolder() {

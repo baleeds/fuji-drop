@@ -3,7 +3,7 @@ import Foundation
 import os
 import Synchronization
 
-/// One variant of one keeper.
+/// One variant of one photo.
 public struct VariantRef: Hashable, Sendable {
     public var key: String
     public var id: UUID
@@ -14,7 +14,7 @@ public struct VariantRef: Hashable, Sendable {
     }
 }
 
-/// Where a keeper's original is, as the viewer's info line shows it (plan: "Original status").
+/// Where a photo's original is, as the viewer's info line shows it (plan: "Original status").
 /// The Library-wide "store unavailable" state is `LibraryError.folderUnavailable` from
 /// `reconcile()`.
 public enum OriginalStatus: Sendable, Equatable {
@@ -34,7 +34,7 @@ public enum OriginalStatus: Sendable, Equatable {
     public var isAvailable: Bool { self != .missing && self != .notArrivedYet }
 }
 
-/// What `keep` stores for a new keeper.
+/// What `keep` stores for a new photo.
 public struct KeepRequest: Sendable {
     /// `Shot.key`: camera, name and size; the camera part is as each device named it, so devices match on `Shot.fileIdentity` (`CullingModel.keptElsewhereKey`).
     public var key: String
@@ -79,7 +79,7 @@ public struct ReconcileReport: Sendable {
     public var removed: [String] = []
     /// Variants that changed elsewhere (their local previews are due again).
     public var changedVariants: [VariantRef] = []
-    /// Keepers whose shared preview changed.
+    /// Photos whose shared preview changed.
     public var previewsChanged: [String] = []
     /// Conflicts the store settled (a folder's conflict copies and versions).
     public var conflictsResolved = 0
@@ -94,8 +94,8 @@ public struct ReconcileReport: Sendable {
 /// lives with the editor; the library only tracks which previews are due.
 public protocol LibraryPreviewRendering: Sendable {
     /// `original` is nil when it isn't on this device; render from the base preview then.
-    /// `masks`: the keeper's saved masks when the recipe uses them (`LightsmithLibrary.masks(for:of:original:)`).
-    func preview(of variant: Variant, item: KeeperItem, original: URL?, masks: EditMasks?) async throws -> Data
+    /// `masks`: the photo's saved masks when the recipe uses them (`LightsmithLibrary.masks(for:of:original:)`).
+    func preview(of variant: Variant, item: LibraryPhotoItem, original: URL?, masks: EditMasks?) async throws -> Data
 }
 
 /// The library on this device (docs/KEEPERS-LIBRARY-PLAN.md, "Sync engine"): a catalog that
@@ -124,7 +124,7 @@ public actor LightsmithLibrary {
 
     /// Variants whose local preview needs rendering: changed here, or arrived from elsewhere.
     public private(set) var previewsDue: Set<VariantRef> = []
-    /// Keepers whose shared preview this device should write: only the device that changed
+    /// Photos whose shared preview this device should write: only the device that changed
     /// the main variant writes it.
     public private(set) var sharedPreviewsDue: Set<String> = []
     /// Editors open, counted (`holdPreviewRenders`). Locked, so an editor takes and releases
@@ -149,7 +149,7 @@ public actor LightsmithLibrary {
     private var nextSequence = 1
     private var flushing = false
     private var keeping: Set<String> = []
-    /// Keepers whose camera details are being read (`recordCamera`), so they're read once.
+    /// Photos whose camera details are being read (`recordCamera`), so they're read once.
     private var readingCamera: Set<String> = []
     /// Keeps of a key waiting for the one under way.
     private var keepWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
@@ -205,14 +205,14 @@ public actor LightsmithLibrary {
 
     public var count: Int { entries.count }
 
-    /// Keepers by capture date.
-    public var items: [KeeperItem] {
+    /// Photos by capture date.
+    public var items: [LibraryPhotoItem] {
         entries.values.map(\.item).sorted { ($0.captureDate ?? .distantPast, $0.key) < ($1.captureDate ?? .distantPast, $1.key) }
     }
 
-    public func item(_ key: String) -> KeeperItem? { entries[key]?.item }
+    public func item(_ key: String) -> LibraryPhotoItem? { entries[key]?.item }
 
-    /// The keeper's variants in the order they were made; tombstones only if asked.
+    /// The photo's variants in the order they were made; tombstones only if asked.
     public func variants(of key: String, includingDeleted: Bool = false) -> [Variant] {
         guard let entry = entries[key] else { return [] }
         return entry.variants.values.filter { includingDeleted || !$0.deleted }
@@ -273,7 +273,7 @@ public actor LightsmithLibrary {
     /// Idempotent by key: a key already in the catalog, or already in the store (kept on
     /// another device), is adopted as it is, with no new variant.
     @discardableResult
-    public func keep(_ request: KeepRequest) async throws -> KeeperItem {
+    public func keep(_ request: KeepRequest) async throws -> LibraryPhotoItem {
         while keeping.contains(request.key) {
             await withCheckedContinuation { keepWaiters[request.key, default: []].append($0) }
         }
@@ -288,8 +288,8 @@ public actor LightsmithLibrary {
         let ext = request.original.pathExtension
         // Deleted here and the store doesn't know yet: the store's copy is about to go, so
         // keep it afresh under the same name. The remove goes first; writing after it brings
-        // the keeper back.
-        let doomed = pendingRemove(request.key).flatMap { try? decoder.decode(KeeperItem.self, from: $0) }
+        // the photo back.
+        let doomed = pendingRemove(request.key).flatMap { try? decoder.decode(LibraryPhotoItem.self, from: $0) }
         let claim: StoreClaim
         if let doomed {
             claim = .new(name: doomed.name)
@@ -322,7 +322,7 @@ public actor LightsmithLibrary {
         // off the actor (`keeping` holds this key meanwhile).
         let cameraSource = request.keptRAF ?? request.original
         let camera = await Background.decode { CameraInfo.read(from: cameraSource) }
-        let item = KeeperItem(key: request.key, name: name, captureDate: request.captureDate, moment: request.moment,
+        let item = LibraryPhotoItem(key: request.key, name: name, captureDate: request.captureDate, moment: request.moment,
                               original: Original(fileName: originalName, kind: request.kind, size: size, keptRAF: rawName),
                               mainVariant: variant.id, modified: stamp, camera: camera)
         let itemData = try encoder.encode(item)
@@ -343,10 +343,10 @@ public actor LightsmithLibrary {
         return entries[request.key]?.item ?? item
     }
 
-    /// Camera details for a keeper kept before they were recorded, read from its original (a
+    /// Camera details for a photo kept before they were recorded, read from its original (a
     /// merge's kept RAF if it's staged) now that it's on this device. Called wherever the
     /// original becomes local. Not an edit: the stamp stays, and other copies take the
-    /// details on merging (`KeeperItem.filled`). Returns the keeper's camera details,
+    /// details on merging (`LibraryPhotoItem.filled`). Returns the photo's camera details,
     /// recorded now or before; nil if there are none to read.
     @discardableResult
     public func recordCamera(of key: String, from original: URL) async -> CameraInfo? {
@@ -366,7 +366,7 @@ public actor LightsmithLibrary {
         return camera
     }
 
-    /// Find original: `file` is the keeper's original, found again (renamed, or gone from the
+    /// Find original: `file` is the photo's original, found again (renamed, or gone from the
     /// store). Checked by size, then staged and sent to the store as a new keep's would be.
     public func relinkOriginal(of key: String, from file: URL) async throws {
         guard let entry = entries[key] else { throw LibraryError.unknownItem(key) }
@@ -381,9 +381,9 @@ public actor LightsmithLibrary {
         await recordCamera(of: key, from: staging.url(key: key, fileName: name))
     }
 
-    /// Removes the keeper from the store (records, preview and originals), so it's gone on
+    /// Removes the photo from the store (records, preview and originals), so it's gone on
     /// every device, and its local previews. Exports already made aren't touched.
-    public func deleteKeeper(_ key: String) async throws {
+    public func deletePhoto(_ key: String) async throws {
         guard let entry = entries[key] else { throw LibraryError.unknownItem(key) }
         // Pending writes for it would bring it back.
         for slot in outbox.keys where slot.hasPrefix("\(key)/") { dropOutbox(slot) }
@@ -424,7 +424,7 @@ public actor LightsmithLibrary {
     }
 
     /// A new variant's name: its look ("Classic Chrome", a custom look's name), else
-    /// "Edit 2", "Edit 3"…; never one a live variant of the keeper already has.
+    /// "Edit 2", "Edit 3"…; never one a live variant of the photo already has.
     public func defaultVariantName(for settings: EditSettings, of key: String) -> String {
         let taken = Set(variants(of: key).map(\.name))
         let look = settings.look?.name
@@ -462,7 +462,7 @@ public actor LightsmithLibrary {
     }
 
     /// Deletes a variant, leaving a tombstone so a sync doesn't bring it back. The last live
-    /// variant can't go (delete the keeper instead); deleting the main makes the first
+    /// variant can't go (delete the photo instead); deleting the main makes the first
     /// remaining one main. `flush` as in `updateVariant`.
     public func deleteVariant(_ id: UUID, of key: String, flush: Bool = true) async throws {
         guard let entry = entries[key], let variant = entry.variants[id], !variant.deleted else {
@@ -527,7 +527,7 @@ public actor LightsmithLibrary {
 
     /// Stores a rendered preview locally and sends it as the variant's own preview, so other
     /// devices can show the variant without its original (`share` false: it came from the
-    /// store, or another device has sent it). If this device owes the store the keeper's
+    /// store, or another device has sent it). If this device owes the store the photo's
     /// shared preview and this is the main variant, sends that too.
     /// `version`: the recipe hash the picture was rendered from, when it may be older than the
     /// variant now (an edit that didn't save, a render that took a while). Its preview is only
@@ -559,7 +559,7 @@ public actor LightsmithLibrary {
     }
 
     /// What a variant's own preview is shared under: its recipe, and for a recipe that uses masks
-    /// the keeper's saved masks too (`KeeperItem.measurements`), so a preview made with older
+    /// the photo's saved masks too (`LibraryPhotoItem.measurements`), so a preview made with older
     /// masks (before Regenerate) is never fetched for the new ones.
     func previewVersion(_ variant: Variant, of key: String) -> String {
         guard !variant.isUnedited, variant.settings.needsMasks else { return variant.settingsHash }
@@ -571,12 +571,12 @@ public actor LightsmithLibrary {
         return "\(variant.settingsHash)+\(ref.file.prefix(16))"
     }
 
-    /// Whether rendering `variant` from `original` lays the keeper's masks (`masks(for:…)`).
+    /// Whether rendering `variant` from `original` lays the photo's masks (`masks(for:…)`).
     nonisolated func needsMasks(_ variant: Variant, original: URL?) -> Bool {
         original != nil && !variant.isUnedited && variant.settings.needsMasks
     }
 
-    /// The keeper's saved masks changed (Regenerate, here or on another device): previews of the
+    /// The photo's saved masks changed (Regenerate, here or on another device): previews of the
     /// variants that use them are made again.
     /// `removed`: only those with these removals (`EditSettings.removalMasksKey`) use the masks that changed.
     private func masksChanged(_ key: String, removed: String? = nil) {
@@ -601,7 +601,7 @@ public actor LightsmithLibrary {
         return (try? await storePreview(data, for: ref, share: false)) ?? false
     }
 
-    /// Keepers whose main variant has no preview on this device but whose store has a shared
+    /// Photos whose main variant has no preview on this device but whose store has a shared
     /// one: a new device, a reinstall, or keeps from another device. Fetch them with
     /// `fetchSharedPreview`.
     public func missingPreviews() -> [String] {
@@ -643,8 +643,8 @@ public actor LightsmithLibrary {
     }
 
     /// An editor opened: until the hold is released, no previews render from originals, of any
-    /// keeper. Each decodes a whole RAW, measures it and renders it on the same GPU as the
-    /// editor, which must never wait for anything else. The editor stores its own keeper's
+    /// photo. Each decodes a whole RAW, measures it and renders it on the same GPU as the
+    /// editor, which must never wait for anything else. The editor stores its own photo's
     /// preview when it closes; everything still due renders then (`AppLibrary.catchUpPreviews`).
     /// Previews another device sent are still fetched.
     public nonisolated func holdPreviewRenders() -> PreviewRenderHold {
@@ -664,10 +664,10 @@ public actor LightsmithLibrary {
     /// How long another device's change waits for its preview before this device makes one.
     static let previewWait: TimeInterval = 10 * 60
 
-    /// Keepers with no preview anywhere (none here, none in the store: kept somewhere that never
+    /// Photos with no preview anywhere (none here, none in the store: kept somewhere that never
     /// sent one). They're marked as owing the store its shared preview, so the first one
     /// rendered here (`storePreview`) goes up for other devices too.
-    public func previewlessKeepers() -> [String] {
+    public func previewlessPhotos() -> [String] {
         let keys = entries.compactMap { key, entry -> String? in
             guard entry.previewTag == nil, let main = mainVariant(of: key) else { return nil }
             let url = previewURL(for: VariantRef(key: key, id: main.id))
@@ -677,7 +677,7 @@ public actor LightsmithLibrary {
         return keys.sorted()
     }
 
-    /// Recovery: keepers whose store has no shared preview but this device has one for the main
+    /// Recovery: photos whose store has no shared preview but this device has one for the main
     /// variant (its send was lost: a failed keep, a lost catalog). Sends them. Returns how many.
     @discardableResult
     public func sendMissingSharedPreviews() async -> Int {
@@ -693,7 +693,7 @@ public actor LightsmithLibrary {
         return sent
     }
 
-    /// Downloads the keeper's shared preview as its main variant's local one (until a preview
+    /// Downloads the photo's shared preview as its main variant's local one (until a preview
     /// is rendered here, if one is due). True if it arrived.
     @discardableResult
     public func fetchSharedPreview(of key: String) async -> Bool {
@@ -730,7 +730,7 @@ public actor LightsmithLibrary {
                 // (the renderer would measure its own).
                 // So are its brushes' pixels.
                 if previewRendersHeld || masks == nil && needsMasks(variant, original: original) || !hasDrawn(variant) { continue }
-                // After the masks: measuring or baking them may have saved the keeper's record.
+                // After the masks: measuring or baking them may have saved the photo's record.
                 let version = previewVersion(variant, of: ref.key)
                 let data = try await renderer.preview(of: variant, item: item, original: original, masks: masks)
                 // The variant, or the masks it uses (Regenerate), may have changed while
@@ -750,14 +750,14 @@ public actor LightsmithLibrary {
 
     // MARK: Measurements
 
-    /// This device's copies of the keeper's measurement files (the record and its masks, by name).
+    /// This device's copies of the photo's measurement files (the record and its masks, by name).
     private func measurementFolder(_ key: String) -> URL {
         catalogDirectory.appendingPathComponent("Measurements").appendingPathComponent(LibraryCoding.digest(key))
     }
 
-    /// A measurement file of the keeper: this device's copy, else (`fetching`) the store's, then
+    /// A measurement file of the photo: this device's copy, else (`fetching`) the store's, then
     /// kept here.
-    private func measurementFile(_ name: String, of item: KeeperItem, fetching: Bool) async -> Data? {
+    private func measurementFile(_ name: String, of item: LibraryPhotoItem, fetching: Bool) async -> Data? {
         let url = measurementFolder(item.key).appendingPathComponent(name)
         if let data = try? Data(contentsOf: url) { return data }
         guard fetching else { return nil }
@@ -770,10 +770,10 @@ public actor LightsmithLibrary {
         return data
     }
 
-    /// The keeper's saved auto masks (docs/MASKS-PLAN.md M2), from this device's copies of
+    /// The photo's saved auto masks (docs/MASKS-PLAN.md M2), from this device's copies of
     /// their files or else (`fetching`) the store's, each group at the version `versions` names
     /// (an edit's, `EditSettings.maskVersions`) when the record keeps it, else the current. Nil
-    /// when the keeper has none yet, or a file isn't to be had.
+    /// when the photo has none yet, or a file isn't to be had.
     public func savedMasks(of key: String, fetching: Bool = true,
                            versions: [String: Int] = [:]) async -> (masks: EditMasks, measurements: PhotoMeasurements)? {
         guard let measurements = await savedMeasurements(of: key, fetching: fetching),
@@ -784,7 +784,7 @@ public actor LightsmithLibrary {
 
     /// `record`'s masks from their files (`measurementFile`), each group at the version
     /// `versions` names when kept. Nil if a file isn't to be had or doesn't read back.
-    private func masks(of record: PhotoMeasurements, item: KeeperItem, versions: [String: Int] = [:],
+    private func masks(of record: PhotoMeasurements, item: LibraryPhotoItem, versions: [String: Int] = [:],
                        fetching: Bool) async -> EditMasks? {
         var files: [String: Data] = [:]
         for name in record.files(for: versions) {
@@ -799,28 +799,28 @@ public actor LightsmithLibrary {
         return masks
     }
 
-    /// The measurements record in the keeper's file `name`, if here (or `fetching`) and readable.
-    private func measurementRecord(_ name: String, of item: KeeperItem, fetching: Bool) async -> PhotoMeasurements? {
+    /// The measurements record in the photo's file `name`, if here (or `fetching`) and readable.
+    private func measurementRecord(_ name: String, of item: LibraryPhotoItem, fetching: Bool) async -> PhotoMeasurements? {
         guard let data = await measurementFile(name, of: item, fetching: fetching),
               let record = try? decoder.decode(PhotoMeasurements.self, from: data), record.isReadable else { return nil }
         return record
     }
 
-    /// Saves a brush's or smart selection's pixels (docs/MASKS-PLAN.md M5 steps 3, 4) as a measurement file of the keeper,
+    /// Saves a brush's or smart selection's pixels (docs/MASKS-PLAN.md M5 steps 3, 4) as a measurement file of the photo,
     /// named by content: kept here, and sent to the store ahead of the variant that refers to it
-    /// (the outbox goes in order; the keeper's writes wait while a file of it isn't there).
+    /// (the outbox goes in order; the photo's writes wait while a file of it isn't there).
     public func saveDrawn(_ file: MaskFile, png: Data, of key: String) {
         saveNamedByContent(file.fileName, data: png, of: key)
     }
 
-    /// Saves a removal's fill (docs/REMOVE-PLAN.md) as files of the keeper, as `saveDrawn` does:
+    /// Saves a removal's fill (docs/REMOVE-PLAN.md) as files of the photo, as `saveDrawn` does:
     /// its EXR and its hole, ahead of the variant that refers to them.
     public func saveRemoval(_ made: RemovalFill.Made, of key: String) {
         if let png = made.holePNG { saveDrawn(made.patch.hole, png: png, of: key) }
         saveNamedByContent(made.patch.fileName, data: made.exr, of: key)
     }
 
-    /// A measurement file named by its content, put (`putMeasurementFile`) unless the keeper is
+    /// A measurement file named by its content, put (`putMeasurementFile`) unless the photo is
     /// read-only or already has it.
     private func saveNamedByContent(_ name: String, data: Data, of key: String) {
         guard let item = entries[key]?.item, !item.isReadOnly,
@@ -828,7 +828,7 @@ public actor LightsmithLibrary {
         putMeasurementFile(name, data: data, of: key)
     }
 
-    /// A measurement file of the keeper kept here and queued to the store.
+    /// A measurement file of the photo kept here and queued to the store.
     private func putMeasurementFile(_ name: String, data: Data, of key: String) {
         let folder = measurementFolder(key)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -853,7 +853,7 @@ public actor LightsmithLibrary {
 
     /// One of `loadDrawn`'s files, put in by `add` (false: unreadable); asked of the store only
     /// now and then while it hasn't it.
-    private func fetchDrawn(_ hash: String, _ name: String, of item: KeeperItem, add: (Data) -> Bool) async {
+    private func fetchDrawn(_ hash: String, _ name: String, of item: LibraryPhotoItem, add: (Data) -> Bool) async {
         let fetching = drawnMissing[hash].map { now().timeIntervalSince($0) > Self.drawnRetryInterval } ?? true
         if let data = await measurementFile(name, of: item, fetching: fetching), add(data) {
             drawnMissing[hash] = nil
@@ -881,14 +881,14 @@ public actor LightsmithLibrary {
         }
     }
 
-    /// The keeper's measurements record, without its masks.
+    /// The photo's measurements record, without its masks.
     public func savedMeasurements(of key: String, fetching: Bool = true) async -> PhotoMeasurements? {
         guard let item = entries[key]?.item, let ref = item.measurements else { return nil }
         return await measurementRecord(ref.file, of: item, fetching: fetching)
     }
 
     /// The masks to render `variant` with from `original`: none if its recipe doesn't use them
-    /// (or there's no original), else the keeper's saved masks, else measured now and saved, so
+    /// (or there's no original), else the photo's saved masks, else measured now and saved, so
     /// every render and device after this one uses the same (docs/MASKS-PLAN.md M2).
     /// `background` (previews made while the app syncs): measured on the preview queue, and not
     /// at all while an editor holds preview renders (nil then: skip the render).
@@ -896,7 +896,7 @@ public actor LightsmithLibrary {
     public func masks(for variant: Variant, of key: String, original: URL?, background: Bool = false) async -> EditMasks? {
         if !variant.isUnedited { await loadDrawn(variant.settings, of: key) }
         guard let original, !variant.isUnedited, variant.settings.needsMasks else { return nil }
-        // With removals: the masks measured with them in, else (they can't be measured) the keeper's.
+        // With removals: the masks measured with them in, else (they can't be measured) the photo's.
         if variant.settings.removalMasksKey != nil, !(background && previewRendersHeld) {
             let removed = await removalMasks(of: key, settings: variant.settings, measuring: true,
                                              source: { try EditRenderer.Source(url: original) },
@@ -909,9 +909,9 @@ public actor LightsmithLibrary {
     // MARK: Masks after removals
 
     /// The masks an editor renders `settings` with: with removals, those measured with them in
-    /// (`removalMasks`), else the keeper's saved ones at the edit's mask versions. `removals` says
+    /// (`removalMasks`), else the photo's saved ones at the edit's mask versions. `removals` says
     /// which: the removals they were measured with (`EditSettings.removalMasksKey`), nil for the
-    /// keeper's. Nil when neither is to be had.
+    /// photo's. Nil when neither is to be had.
     public func editMasks(of key: String, settings: EditSettings, measuring: Bool,
                           source: EditRenderer.Source) async -> (masks: EditMasks, removals: String?)? {
         if let removals = settings.removalMasksKey,
@@ -922,9 +922,9 @@ public actor LightsmithLibrary {
         return await savedMasks(of: key, versions: settings.maskVersions).map { ($0.masks, nil) }
     }
 
-    /// The keeper's masks measured again with `settings`' removals in (docs/REMOVE-PLAN.md, "Masks
+    /// The photo's masks measured again with `settings`' removals in (docs/REMOVE-PLAN.md, "Masks
     /// after a removal"), so a removed person is out of People, the Subject and the faces, and the
-    /// scene masks cover where it was: saved ones (`KeeperItem.removalMeasurements`, fetched when
+    /// scene masks cover where it was: saved ones (`LibraryPhotoItem.removalMeasurements`, fetched when
     /// this device has no copies), else, `measuring`, measured now from the photo (`source`, by
     /// work run `on` a background queue) and saved, shared by every variant with the same removals.
     /// Nil without removals, when none are saved and not `measuring`, or when they can't be
@@ -965,7 +965,7 @@ public actor LightsmithLibrary {
     }
 
     /// What masks measured with `removals` (`EditSettings.removalMasksKey`) are kept under in the
-    /// keeper's `removalMeasurements`: "<generation> <removals>", with the generation of its own
+    /// photo's `removalMeasurements`: "<generation> <removals>", with the generation of its own
     /// masks, so Regenerate measures them again too.
     private func removalSlot(_ removals: String, of key: String) -> String {
         "\(entries[key]?.item.measurements?.generation ?? 0) \(removals)"
@@ -977,11 +977,11 @@ public actor LightsmithLibrary {
     /// Masks measured with removals, and their record and files to save.
     public typealias RemovalMeasured = (EditMasks, (PhotoMeasurements, [String: Data])?)
 
-    /// Masks with removals being measured, by keeper and slot: a second caller waits for them.
+    /// Masks with removals being measured, by photo and slot: a second caller waits for them.
     private var removalMeasuring: [String: Task<EditMasks?, Never>] = [:]
 
     /// Saves masks measured with `removals`: the record and its files as measurement files of the
-    /// keeper, then the item's reference to them under `slot`. One saved already (another
+    /// photo, then the item's reference to them under `slot`. One saved already (another
     /// device's) is kept.
     private func recordRemovalMeasurements(_ record: PhotoMeasurements, files: [String: Data], slot: String,
                                            removals: String, of key: String) {
@@ -997,7 +997,7 @@ public actor LightsmithLibrary {
         Task { await self.flushOutbox() }
     }
 
-    /// The keeper's saved masks, else measured from `original` now and saved. The masks returned
+    /// The photo's saved masks, else measured from `original` now and saved. The masks returned
     /// are always the saved ones (read back), as every device will render them.
     public func masks(of key: String, original: URL, background: Bool = false, versions: [String: Int] = [:]) async -> EditMasks? {
         let read = entries[key]?.item.measurements
@@ -1012,7 +1012,7 @@ public actor LightsmithLibrary {
                                 on: { background ? await Background.preview($0) : await Background.raw($0) })
         }
         guard entries[key] != nil, !(background && previewRendersHeld) else { return nil }
-        // The keeper has saved masks this device can't read yet (not fetched, offline): a
+        // The photo has saved masks this device can't read yet (not fetched, offline): a
         // background render waits for them rather than measuring its own, which would differ
         // and be shared under the saved masks' version. Export measures, for that render only.
         if background, read != nil { return nil }
@@ -1025,7 +1025,7 @@ public actor LightsmithLibrary {
         return await saveMeasured(masks, source: source, of: key)
     }
 
-    /// For an editor opening the keeper: gives `reading` the keeper's saved masks, so it never
+    /// For an editor opening the photo: gives `reading` the photo's saved masks, so it never
     /// measures them. `fetching` false (opening the photo): only this device's copies, so opening
     /// never waits on the network. False when there are none to be had (then `editorMasks`).
     /// `saving` (not a read-only edit): masks saved before the current bake are baked now and
@@ -1042,7 +1042,7 @@ public actor LightsmithLibrary {
         return reading.use(savedMasks: masks)
     }
 
-    /// The masks for an editor's Masks tool and Auto: the keeper's saved ones (fetched from the
+    /// The masks for an editor's Masks tool and Auto: the photo's saved ones (fetched from the
     /// store if this device has no copies yet), else measured by `reading` and saved
     /// (`saveMeasured`). The work runs on the editor's queue, or `background` (a paste's, which
     /// mustn't hold up an open editor's renders) on `Background.decode`.
@@ -1066,11 +1066,11 @@ public actor LightsmithLibrary {
     /// Saved masks from before the current bake baked now over the reference decode and matted
     /// over its half-size one (`reference`: the decode and its photo, made by work run `on` a
     /// background queue; docs/MASKS-PLAN.md M4), so renders lay them as they are. When `saving`
-    /// and they're the current versions, the keeper's record is saved again with the baked masks
+    /// and they're the current versions, the photo's record is saved again with the baked masks
     /// in it, so later renders, here and on every device, don't bake them. As saved when there's
-    /// nothing to bake or the decode fails. `read`: the keeper's reference before `saved` was
+    /// nothing to bake or the decode fails. `read`: the photo's reference before `saved` was
     /// read; the record is saved only over that one.
-    /// Keepers whose matting failed this session (`baking`): background renders don't try again.
+    /// Photos whose matting failed this session (`baking`): background renders don't try again.
     private var unmattable: Set<String> = []
 
     private func baking(_ saved: (masks: EditMasks, measurements: PhotoMeasurements), read: PhotoMeasurements.Ref?,
@@ -1103,8 +1103,8 @@ public actor LightsmithLibrary {
         return baked
     }
 
-    /// Masks measured from `source`'s reference decode, saved as the keeper's if it has none
-    /// yet. Returns the keeper's saved masks (read back, as every device renders them: these, or
+    /// Masks measured from `source`'s reference decode, saved as the photo's if it has none
+    /// yet. Returns the photo's saved masks (read back, as every device renders them: these, or
     /// ones another device saved meanwhile), or `masks` when there are none to be had (measured
     /// already, but a file isn't here yet: then they're for this render only).
     public func saveMeasured(_ masks: EditMasks, source: EditRenderer.Source, of key: String) async -> EditMasks {
@@ -1117,7 +1117,7 @@ public actor LightsmithLibrary {
         return await savedMasks(of: key)?.masks ?? masks
     }
 
-    /// Regenerate (docs/MASKS-PLAN.md M3, R6): measures `groups` of the keeper's masks again
+    /// Regenerate (docs/MASKS-PLAN.md M3, R6): measures `groups` of the photo's masks again
     /// from `source` (nil: all of them), each a version on, for every variant: layers on the
     /// current version move with it, and variants that name an earlier version (kept from an
     /// undo) are moved back to the current, all but `editing`'s (its editor does that, as an
@@ -1179,13 +1179,13 @@ public actor LightsmithLibrary {
         public var errorDescription: String? { "The masks couldn't be measured again: \(reason)" }
     }
 
-    /// Saves measurements of the keeper: the record and its mask files as measurement files
+    /// Saves measurements of the photo: the record and its mask files as measurement files
     /// (named by their content, kept here and sent to the store first: the item's write waits
     /// until they're there, `flushOutbox`), then the item's reference to them. They stay until Regenerate: `regenerated` false keeps measurements the
-    /// keeper already has (another device's, say); true replaces them if `measurements` is a
-    /// later generation. `replacing`: the keeper's reference that `measurements` replaces whatever
-    /// its generation (the same masks baked, `baking`). Returns the keeper's reference after; nil for an unknown or read-only
-    /// keeper, or a record that won't encode.
+    /// photo already has (another device's, say); true replaces them if `measurements` is a
+    /// later generation. `replacing`: the photo's reference that `measurements` replaces whatever
+    /// its generation (the same masks baked, `baking`). Returns the photo's reference after; nil for an unknown or read-only
+    /// photo, or a record that won't encode.
     @discardableResult
     public func recordMeasurements(_ measurements: PhotoMeasurements, files: [String: Data], of key: String,
                                    regenerated: Bool = false, replacing: PhotoMeasurements.Ref? = nil) async -> PhotoMeasurements.Ref? {
@@ -1234,7 +1234,7 @@ public actor LightsmithLibrary {
         let decoder = LibraryCoding.decoder()
         var entries: [String: Entry] = [:]
         for s in stored.entries {
-            guard let item = try? decoder.decode(KeeperItem.self, from: s.itemData) else { continue }
+            guard let item = try? decoder.decode(LibraryPhotoItem.self, from: s.itemData) else { continue }
             var variants: [UUID: Variant] = [:]
             var variantData: [UUID: Data] = [:]
             for (id, data) in s.variantData {
@@ -1268,7 +1268,7 @@ public actor LightsmithLibrary {
         // Writes queued while flushing are taken in the next round; a failed one waits for the
         // next flush.
         var done = 0
-        // Keepers whose measurement files didn't go: their item (which refers to them) waits,
+        // Photos whose measurement files didn't go: their item (which refers to them) waits,
         // so no device sees measurements whose files aren't in the store.
         var filesMissing = Set<String>()
         while true {
@@ -1276,9 +1276,9 @@ public actor LightsmithLibrary {
             guard let last = round.last else { break }
             done = last.sequence
             for pending in round {
-                // Replaced by a newer write to the same record, or dropped (keeper deleted).
+                // Replaced by a newer write to the same record, or dropped (photo deleted).
                 guard isCurrent(pending) else { continue }
-                // The keeper's record and variants refer to its measurement files (masks, brushes):
+                // The photo's record and variants refer to its measurement files (masks, brushes):
                 // not sent while one of them isn't there.
                 if filesMissing.contains(pending.key), case .write = pending.operation { continue }
                 do {
@@ -1326,7 +1326,7 @@ public actor LightsmithLibrary {
         outbox[OutboxEntry.slot(key: key, operation: operation)] != nil
     }
 
-    /// The keeper's item, when a remove of it is waiting for the store.
+    /// The photo's item, when a remove of it is waiting for the store.
     private func pendingRemove(_ key: String) -> Data? {
         guard case .remove(let itemData)? = outbox[OutboxEntry.slot(key: key, operation: .remove(itemData: Data()))]?.operation
         else { return nil }
@@ -1364,8 +1364,8 @@ public actor LightsmithLibrary {
 
     private func perform(_ pending: OutboxEntry) async throws {
         let key = pending.key
-        let queuedItem = pending.item.flatMap { try? decoder.decode(KeeperItem.self, from: $0) }
-        // The catalog wasn't saved before the app quit: the outbox brings the keeper back, as
+        let queuedItem = pending.item.flatMap { try? decoder.decode(LibraryPhotoItem.self, from: $0) }
+        // The catalog wasn't saved before the app quit: the outbox brings the photo back, as
         // the store will report its writes as already known.
         if entries[key] == nil, let queuedItem, let data = pending.item, pendingRemove(key) == nil {
             if case .remove = pending.operation {} else {
@@ -1375,22 +1375,22 @@ public actor LightsmithLibrary {
         }
         switch pending.operation {
         case .writeShared(let record, let ours):
-            // As a keeper's record: read, settle, write, so it never undoes a newer change.
+            // As a photo's record: read, settle, write, so it never undoes a newer change.
             let theirs = try await store.readShared(record)
             let settled = theirs.map { LibraryMerge.settle(ours: ours, theirs: $0, shared: record) } ?? ours
             if settled != theirs { try await store.writeShared(settled, as: record) }
             if isCurrent(pending) { _ = adoptShared(settled, record: record) }
         case .write(let record, let ours):
-            // The item the store files it under; a deleted keeper's leftovers just go.
+            // The item the store files it under; a deleted photo's leftovers just go.
             guard let item = entries[key]?.item
-                    ?? (record == .item ? try? decoder.decode(KeeperItem.self, from: ours) : nil) ?? queuedItem
+                    ?? (record == .item ? try? decoder.decode(LibraryPhotoItem.self, from: ours) : nil) ?? queuedItem
             else { return }
             // Something may be there already: another device may have written since. Settle
             // it as reconcile would, so this write never undoes a newer one.
             let theirs = try await store.read(record, of: item)
             let settled = theirs.map { LibraryMerge.settle(ours: ours, theirs: $0, record: record) } ?? ours
             if settled != theirs {
-                let filedAs = record == .item ? ((try? decoder.decode(KeeperItem.self, from: settled)) ?? item) : item
+                let filedAs = record == .item ? ((try? decoder.decode(LibraryPhotoItem.self, from: settled)) ?? item) : item
                 try await store.write(settled, as: record, of: filedAs)
             }
             // Written meanwhile (or deleted): the newer write in the outbox settles it next.
@@ -1422,7 +1422,7 @@ public actor LightsmithLibrary {
             guard let item = entries[key]?.item ?? queuedItem else { return }
             try await store.putMeasurementFile(data, named: name, of: item)
         case .remove(let itemData):
-            guard let item = try? decoder.decode(KeeperItem.self, from: itemData) else { return }
+            guard let item = try? decoder.decode(LibraryPhotoItem.self, from: itemData) else { return }
             try await store.remove(item)
             // Gone from the catalog too (a reconcile may have brought it in meanwhile), unless
             // it was kept again since.
@@ -1441,7 +1441,7 @@ public actor LightsmithLibrary {
         guard var entry = entries[key] else { return }
         switch record {
         case .item:
-            guard let item = try? decoder.decode(KeeperItem.self, from: data), item.key == key else { return }
+            guard let item = try? decoder.decode(LibraryPhotoItem.self, from: data), item.key == key else { return }
             entry.item = item
             entry.itemData = data
         case .variant(let id):
@@ -1455,7 +1455,7 @@ public actor LightsmithLibrary {
 
     // MARK: Presets
 
-    /// The key library-wide records are queued under in the outbox: never a keeper's (keys
+    /// The key library-wide records are queued under in the outbox: never a photo's (keys
     /// are "<file name>-<size>").
     static let sharedKey = "~library"
 
@@ -1554,7 +1554,7 @@ public actor LightsmithLibrary {
         enqueue(key, .write(.variant(variant.id), data))
     }
 
-    private func storeItem(_ item: KeeperItem) throws {
+    private func storeItem(_ item: LibraryPhotoItem) throws {
         guard var entry = entries[item.key] else { throw LibraryError.unknownItem(item.key) }
         guard !item.isReadOnly else { throw LibraryError.readOnly }
         let data = try encoder.encode(item)
@@ -1566,9 +1566,9 @@ public actor LightsmithLibrary {
 
     // MARK: Reconcile
 
-    /// Brings in what changed in the store: settles each changed keeper with the catalog's copy
+    /// Brings in what changed in the store: settles each changed photo with the catalog's copy
     /// by `Stamp` (a store may report an older copy, its own echo of a write, say), removes
-    /// keepers deleted elsewhere, and tidies the staging folder. Throws
+    /// photos deleted elsewhere, and tidies the staging folder. Throws
     /// `folderUnavailable` (catalog untouched) when the store can't be reached.
     @discardableResult
     public func reconcile() async throws -> ReconcileReport {
@@ -1632,7 +1632,7 @@ public actor LightsmithLibrary {
                 }
                 // Not in the catalog (it wasn't saved before the app quit, say): the files go
                 // only once the store says it has them.
-                guard let data = staged.itemData, let item = try? decoder.decode(KeeperItem.self, from: data) else { continue }
+                guard let data = staged.itemData, let item = try? decoder.decode(LibraryPhotoItem.self, from: data) else { continue }
                 for file in staged.files where await store.originalState(named: file.lastPathComponent, of: item).isStored {
                     staging.remove(key: staged.key, fileName: file.lastPathComponent)
                 }
@@ -1650,10 +1650,10 @@ public actor LightsmithLibrary {
         }
     }
 
-    /// Takes a keeper as the store has it into the catalog, settling each record with the
-    /// catalog's copy by `Stamp` (the outbox sends this device's pending writes). A keeper
+    /// Takes a photo as the store has it into the catalog, settling each record with the
+    /// catalog's copy by `Stamp` (the outbox sends this device's pending writes). A photo
     /// deleted here and not yet removed from the store is left out.
-    private func ingest(_ stored: StoredKeeper) {
+    private func ingest(_ stored: StoredPhoto) {
         let key = stored.item.key
         guard pendingRemove(key) == nil else { return }
         let old = entries[key]
@@ -1725,7 +1725,7 @@ public actor LightsmithLibrary {
     // MARK: Catalog types
 
     struct Entry {
-        var item: KeeperItem
+        var item: LibraryPhotoItem
         /// The records' bytes as in the store, so a newer app's record is kept exactly.
         var itemData: Data
         var variants: [UUID: Variant]
@@ -1766,7 +1766,7 @@ public actor LightsmithLibrary {
             case putPreview(Data)
             /// A variant's own preview, for its recipe as `version`.
             case putVariantPreview(variant: UUID, version: String, data: Data)
-            /// A measurement file of the keeper (`PhotoMeasurements`' record, a mask), by name.
+            /// A measurement file of the photo (`PhotoMeasurements`' record, a mask), by name.
             case putMeasurementFile(name: String, data: Data)
             case remove(itemData: Data)
             /// A library-wide record (a preset), queued under `LightsmithLibrary.sharedKey`.
@@ -1774,7 +1774,7 @@ public actor LightsmithLibrary {
         }
         var sequence: Int
         var key: String
-        /// The keeper's item when it was queued, so the store can file the write even if the
+        /// The photo's item when it was queued, so the store can file the write even if the
         /// catalog wasn't saved before the app quit.
         var item: Data?
         var operation: Operation

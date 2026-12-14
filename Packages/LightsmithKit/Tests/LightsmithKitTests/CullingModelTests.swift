@@ -51,7 +51,7 @@ final class CullingModelTests: XCTestCase {
         try await until("the keep", timeout: 120) { model.isSaved(id) }
         let kept = await destination.frames
         XCTAssertEqual(kept.map(\.name), [id])
-        XCTAssertEqual(kept.first?.moment, model.keepers[model.shots[id]!.key]?.moment)
+        XCTAssertEqual(kept.first?.moment, model.libraryPhotos[model.shots[id]!.key]?.moment)
 
         // Ejecting (ending the session on purpose) clears the copies.
         let copy = try XCTUnwrap(model.cachedRawURL(model.order[1]))
@@ -72,7 +72,7 @@ final class CullingModelTests: XCTestCase {
         model.keptElsewhere = [there]
         XCTAssertTrue(model.isSelected(id))
         XCTAssertTrue(model.isSaved(id))
-        XCTAssertEqual(model.keptElsewhereKey(here), there, "deselecting removes the library's keeper")
+        XCTAssertEqual(model.keptElsewhereKey(here), there, "deselecting removes the library's photo")
         XCTAssertEqual(model.shots.keys.filter(model.isSelected).count, 1, "only that file")
     }
 

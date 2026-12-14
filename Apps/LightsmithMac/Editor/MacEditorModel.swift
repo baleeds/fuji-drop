@@ -5,7 +5,7 @@ import CoreImage
 import LightsmithKit
 import SwiftUI
 
-/// The Mac editor (docs/DESKTOP-PLAN.md › Editing one photo after another): one library keeper's
+/// The Mac editor (docs/DESKTOP-PLAN.md › Editing one photo after another): one library photo's
 /// variant at a time, paged with ← → through what the viewer shows. Every change saves itself (no Save step);
 /// moving on saves what's left and stores the picture as the variant's preview. The photos either
 /// side are loaded ahead (original downloaded, RAW decoded, masks, faces and Auto's scene
@@ -63,7 +63,7 @@ final class MacEditorModel: ObservableObject {
 
     let session: LibrarySession
     @Published private(set) var phase = Phase.idle
-    /// The keeper and variant open.
+    /// The photo and variant open.
     @Published private(set) var photo: VariantRef?
     @Published private(set) var name = ""
     @Published private(set) var variantName: String?
@@ -369,7 +369,7 @@ final class MacEditorModel: ObservableObject {
                 }.get()
                 guard generation == self.generation else { return }
                 let (engine, start, notes) = opened
-                // The keeper's saved masks (docs/MASKS-PLAN.md M2): never measured again here.
+                // The photo's saved masks (docs/MASKS-PLAN.md M2): never measured again here.
                 await library.useSavedMasks(of: key, in: engine.reading, versions: start.maskVersions,
                                             saving: !variant.isReadOnly)
                 guard generation == self.generation else { return }
@@ -986,7 +986,7 @@ final class MacEditorModel: ObservableObject {
         let generation = self.generation, key = photo?.key, library = session.library, readOnly = self.readOnly
         let versions = settings.maskVersions
         let task = Task { () -> EditMasks? in
-            // The keeper's saved masks (fetched if this Mac has no copies yet), else measured and
+            // The photo's saved masks (fetched if this Mac has no copies yet), else measured and
             // saved with it (every variant, device and export then uses them), used as saved.
             let measured: Result<EditMasks, Error>
             if let key, let library {
@@ -1027,7 +1027,7 @@ final class MacEditorModel: ObservableObject {
 
     /// The removals the masks were last asked for with (`EditSettings.removalMasksKey`).
     private var loadedRemovals: String?
-    /// What the masks in hand are: the keeper's at these mask versions, or measured with these
+    /// What the masks in hand are: the photo's at these mask versions, or measured with these
     /// removals (nil: none).
     private var inHand: (versions: [String: Int], removals: String?)?
     /// Masks being measured again with the edit's removals in: the mask list shows it's working.
@@ -1036,7 +1036,7 @@ final class MacEditorModel: ObservableObject {
     /// The edit names other masks than those asked for: other mask versions (an undo back to
     /// before a Regenerate, or a redo), or other removals (docs/REMOVE-PLAN.md, "Masks after a
     /// removal": a removed person out of People and the Subject). Saved ones at once; masks with
-    /// removals not saved yet are measured once no fill is under way, the keeper's until then.
+    /// removals not saved yet are measured once no fill is under way, the photo's until then.
     /// While the masks are still loading, they check when they're in (`masksFound`).
     private func reloadMasks() {
         guard masks.masks != nil, let key = photo?.key, let library = session.library, let source else { return }
@@ -1276,7 +1276,7 @@ final class MacEditorModel: ObservableObject {
         queueSave { await $0.saveDrawn(file, png: png, of: key) }
     }
 
-    /// Files of the keeper sent to the store in order, ahead of the edits that refer to them
+    /// Files of the photo sent to the store in order, ahead of the edits that refer to them
     /// (`drawnSaving`).
     private func queueSave(_ save: @escaping @Sendable (LightsmithLibrary) async -> Void) {
         guard let library = session.library else { return }
@@ -1953,12 +1953,12 @@ final class MacEditorModel: ObservableObject {
 
     // MARK: Loading ahead
 
-    /// The keepers to load ahead of the one open (the next first), set by the editor screen.
+    /// The photos to load ahead of the one open (the next first), set by the editor screen.
     var neighbours: () -> [String] = { [] }
     private var preloading: Task<Void, Never>?
     private var preloadedFor: VariantRef?
 
-    /// Regenerate Masks (docs/MASKS-PLAN.md M3, R6): the keeper's auto masks measured again and
+    /// Regenerate Masks (docs/MASKS-PLAN.md M3, R6): the photo's auto masks measured again and
     /// saved for every variant; `groups` only (a part's, People's: the person, skin and faces), or
     /// all. Every mask on those groups moves, in every variant (`MaskRegion.maskGroup`). Undo goes
     /// back to the masks before.

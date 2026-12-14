@@ -5,7 +5,7 @@ import Foundation
 /// A brush selection (docs/MASKS-PLAN.md M5 step 3): what's been painted, baked into pixels (nobody
 /// edits a stroke as a parameter). Its pixels cover the decoded picture (before the crop,
 /// straighten and quarter turns, as a gradient's points do) at the reference size (1500 px long
-/// edge, `EditAnalysis.decodeLongEdge`), 8-bit, saved as a file of the keeper named by its content
+/// edge, `EditAnalysis.decodeLongEdge`), 8-bit, saved as a file of the photo named by its content
 /// (`MaskFile`), which the edit refers to. Each stroke makes a new file, so undo goes back to the
 /// file before it.
 public struct MaskBrush: Codable, Hashable, Sendable {
@@ -305,7 +305,7 @@ public final class BrushStrokes {
 
     public var isPainting: Bool { current != nil }
 
-    /// Starts a stroke on `brush` (the part `layer`, `selection` of the keeper `key`) at `size`,
+    /// Starts a stroke on `brush` (the part `layer`, `selection` of the photo `key`) at `size`,
     /// `feather` (`BrushCanvas.begin`). False if one is under way, or the brush's pixels aren't
     /// here (`DrawnMasks`).
     public func begin(_ brush: MaskBrush, key: String, layer: UUID, selection: UUID, decodedSize: CGSize,

@@ -602,8 +602,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var renderedRemovals: [Removal] { removals.filter(\.renders) }
     /// Their fills, in order.
     public var renderedPatches: [RemovalPatch] { removals.filter(\.shown).compactMap(\.patch) }
-    /// What the masks measured with the removals in are kept under (`KeeperItem.removalMeasurements`):
-    /// their fills' hashes, in order; nil when none renders (the keeper's own masks then).
+    /// What the masks measured with the removals in are kept under (`LibraryPhotoItem.removalMeasurements`):
+    /// their fills' hashes, in order; nil when none renders (the photo's own masks then).
     public var removalMasksKey: String? {
         let hashes = renderedPatches.map(\.hash)
         return hashes.isEmpty ? nil : hashes.joined(separator: "+")

@@ -5,14 +5,14 @@ import Security
 import SwiftUI
 import UIKit
 
-/// Spike 8: can Keepers talk to Google Drive directly, the way the library's Google Drive
+/// Spike 8: can Photos talk to Google Drive directly, the way the library's Google Drive
 /// backend would? See docs/KEEPERS-LIBRARY-PLAN.md, "Spikes before building" 8. No camera
 /// needed: originals are stood in for by 34 MB files of random bytes.
 ///
 /// It signs in with Google (OAuth with PKCE, `drive.file` scope: only files this app made),
 /// uploads an original with a resumable upload handed to a background `URLSession`, resumes
 /// it after an interruption, writes and lists many small records, checks Drive's change feed,
-/// and reads the storage quota. Everything goes in a `Keepers Probe` folder in My Drive.
+/// and reads the storage quota. Everything goes in a `LibraryPhotos Probe` folder in My Drive.
 ///
 /// Setup (once): a Google Cloud project with the Drive API enabled and an OAuth client of type
 /// iOS for bundle ID `<prefix>.fujidrop.spike`. Paste its client ID into the section.
@@ -230,7 +230,7 @@ final class DriveProbe: ObservableObject {
     }
 
     private func probeFolder() async throws -> String {
-        try await folder(Keys.folderID, name: "Keepers Probe", parent: nil)
+        try await folder(Keys.folderID, name: "Lightsmith Probe", parent: nil)
     }
 
     // MARK: Resumable upload of an original

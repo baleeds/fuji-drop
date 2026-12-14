@@ -2,7 +2,7 @@
 import CoreImage
 import XCTest
 
-/// Auto masks saved with the keeper (docs/MASKS-PLAN.md M2): mask files come back exactly,
+/// Auto masks saved with the photo (docs/MASKS-PLAN.md M2): mask files come back exactly,
 /// every device keeps the same measurements, and saved ones are used whatever the models,
 /// system or reference decode now.
 final class PhotoMeasurementsTests: XCTestCase {
@@ -119,7 +119,7 @@ final class PhotoMeasurementsTests: XCTestCase {
         XCTAssertEqual(PhotoMeasurements.Ref.preferred(early, regenerated), regenerated)
 
         // Through the item merge, whichever copy wins on its stamp.
-        let base = KeeperItem(key: "k", name: "DSCF1", captureDate: nil, moment: nil,
+        let base = LibraryPhotoItem(key: "k", name: "DSCF1", captureDate: nil, moment: nil,
                               original: Original(fileName: "DSCF1.RAF", kind: .raf, size: 1), mainVariant: UUID(),
                               modified: Stamp(date: Date(timeIntervalSince1970: 5), device: DeviceID(name: "x")))
         var a = base, b = base
@@ -353,7 +353,7 @@ final class PhotoMeasurementsTests: XCTestCase {
         XCTAssertTrue(dueOnMac.contains(ref), "the other device makes it again too")
     }
 
-    /// A keeper's first masks, measured for its preview, save its record (a new preview
+    /// A photo's first masks, measured for its preview, save its record (a new preview
     /// version): the preview made with them is kept, not thrown away and made again.
     func testThePreviewMadeWithTheFirstMasksIsKept() async throws {
         let source = try ZoomedRenderTests.fixture()
@@ -374,7 +374,7 @@ final class PhotoMeasurementsTests: XCTestCase {
         XCTAssertFalse(still.contains(ref), "the preview was kept")
     }
 
-    /// A keeper whose saved masks can't be read here (offline): background renders wait for them
+    /// A photo whose saved masks can't be read here (offline): background renders wait for them
     /// rather than measuring their own, and Regenerate of one mask doesn't save a record of it
     /// alone over the others.
     func testSavedMasksThatCantBeReadAreWaitedFor() async throws {
@@ -503,12 +503,12 @@ final class PhotoMeasurementsTests: XCTestCase {
         XCTAssertEqual(saved?.measurements.measured.key.system, "Version 1.0")
     }
 
-    /// Measurement files are in the folder store's keeper folder, and gone with the keeper.
+    /// Measurement files are in the folder store's photo folder, and gone with the photo.
     func testFolderStoreKeepsMaskFiles() async throws {
         let root = temp.appendingPathComponent("Library")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let folder = FolderStore(folder: LibraryFolder(root: root), stateDirectory: nil)
-        let item = KeeperItem(key: "k", name: "DSCF1", captureDate: clock.now, moment: nil,
+        let item = LibraryPhotoItem(key: "k", name: "DSCF1", captureDate: clock.now, moment: nil,
                               original: Original(fileName: "DSCF1.RAF", kind: .raf, size: 1), mainVariant: UUID(),
                               modified: Stamp(date: clock.now, device: DeviceID(name: "x")))
         try await folder.write(LibraryCoding.encoder().encode(item), as: .item, of: item)

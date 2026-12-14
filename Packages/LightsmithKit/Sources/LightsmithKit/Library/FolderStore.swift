@@ -7,7 +7,7 @@ import os
 /// one frame filed under two days, second copies of originals), though sharing a folder
 /// between devices isn't a supported setup (docs/KEEPERS-LIBRARY-PLAN.md, "Stores").
 ///
-/// Its sync state is an index of each keeper's location and its files' modification dates, so
+/// Its sync state is an index of each photo's location and its files' modification dates, so
 /// `changes()` only reads the folders that changed. It's saved in `stateDirectory`.
 public actor FolderStore: LibraryStore {
     public nonisolated let folder: LibraryFolder
@@ -25,8 +25,8 @@ public actor FolderStore: LibraryStore {
 
     private var index: [String: IndexEntry] = [:]
     private var keyByLocation: [String: String] = [:]
-    /// Locations claimed for keepers not yet written (key → location). Kept out of the index,
-    /// so `changes()` doesn't take a claim with no folder yet for a deleted keeper.
+    /// Locations claimed for photos not yet written (key → location). Kept out of the index,
+    /// so `changes()` doesn't take a claim with no folder yet for a deleted photo.
     private var claims: [String: String] = [:]
     /// What the `changes()` under way has found.
     private var tally = StoreChanges()
@@ -67,12 +67,12 @@ public actor FolderStore: LibraryStore {
 
     // MARK: Layout
 
-    /// The keeper's `.keepers` folder: where the index has it, else where a keep files it.
-    private func location(of item: KeeperItem) -> String {
+    /// The photo's `.keepers` folder: where the index has it, else where a keep files it.
+    private func location(of item: LibraryPhotoItem) -> String {
         if let entry = index[item.key] { return entry.location }
         if let claimed = claims[item.key] { return claimed }
         let day = LibraryFolder.dayFolder(for: item.captureDate ?? item.modified.date)
-        return "\(day)/\(item.name).\(LibraryFolder.keepersExtension)"
+        return "\(day)/\(item.name).\(LibraryFolder.folderExtension)"
     }
 
     private static func fileName(_ record: RecordName) -> String {
@@ -82,12 +82,12 @@ public actor FolderStore: LibraryStore {
         }
     }
 
-    private func originalPath(_ fileName: String, of item: KeeperItem) -> String {
+    private func originalPath(_ fileName: String, of item: LibraryPhotoItem) -> String {
         "\((location(of: item) as NSString).deletingLastPathComponent)/\(fileName)"
     }
 
-    /// Makes sure the index has the keeper (a write after the index was lost, say).
-    private func ensureIndexed(_ item: KeeperItem) -> String {
+    /// Makes sure the index has the photo (a write after the index was lost, say).
+    private func ensureIndexed(_ item: LibraryPhotoItem) -> String {
         let location = location(of: item)
         if index[item.key] == nil {
             index[item.key] = IndexEntry(location: location, dates: [:], original: item.original)
@@ -120,12 +120,12 @@ public actor FolderStore: LibraryStore {
         var name = base
         var attempt = 1
         while true {
-            let location = "\(day)/\(name).\(LibraryFolder.keepersExtension)"
+            let location = "\(day)/\(name).\(LibraryFolder.folderExtension)"
             let itemURL = folder.url("\(location)/\(LibraryFolder.itemFileName)")
             let holder = keyByLocation[location] ?? claims.first { $0.value == location }?.key
             if holder == nil || holder == key {
                 if fs.exists(itemURL) {
-                    if let data = try? fs.read(itemURL), let item = try? LibraryCoding.decoder().decode(KeeperItem.self, from: data),
+                    if let data = try? fs.read(itemURL), let item = try? LibraryCoding.decoder().decode(LibraryPhotoItem.self, from: data),
                        item.key == key,
                        case .read(let result) = readFolder(location, files: (try? fs.list(folder.url(location))) ?? []) {
                         // Kept before (on another device, or with a lost catalog): adopt it.
@@ -143,19 +143,19 @@ public actor FolderStore: LibraryStore {
         }
     }
 
-    public func read(_ record: RecordName, of item: KeeperItem) throws -> Data? {
+    public func read(_ record: RecordName, of item: LibraryPhotoItem) throws -> Data? {
         let url = folder.url("\(location(of: item))/\(Self.fileName(record))")
         guard folder.fileSystem.exists(url) else { return nil }
         return try folder.fileSystem.read(url)
     }
 
-    public func write(_ data: Data, as record: RecordName, of item: KeeperItem) throws {
+    public func write(_ data: Data, as record: RecordName, of item: LibraryPhotoItem) throws {
         let location = ensureIndexed(item)
         let name = Self.fileName(record)
         let url = folder.url("\(location)/\(name)")
         let itemURL = folder.url("\(location)/\(LibraryFolder.itemFileName)")
         if record != .item, !folder.fileSystem.exists(itemURL) {
-            // Deleted (or never written): writing a variant brings the keeper back.
+            // Deleted (or never written): writing a variant brings the photo back.
             try folder.fileSystem.write(try LibraryCoding.encoder().encode(item), to: itemURL)
             noteDate(LibraryFolder.itemFileName, key: item.key, url: itemURL)
         }
@@ -164,7 +164,7 @@ public actor FolderStore: LibraryStore {
         if record == .item { index[item.key]?.original = item.original }
     }
 
-    public func putOriginal(_ file: URL, named fileName: String, of item: KeeperItem) throws {
+    public func putOriginal(_ file: URL, named fileName: String, of item: LibraryPhotoItem) throws {
         _ = ensureIndexed(item)
         let fs = folder.fileSystem
         let url = folder.url(originalPath(fileName, of: item))
@@ -178,19 +178,19 @@ public actor FolderStore: LibraryStore {
         }
     }
 
-    public func originalState(named fileName: String, of item: KeeperItem) -> OriginalState {
+    public func originalState(named fileName: String, of item: LibraryPhotoItem) -> OriginalState {
         let state = folder.fileSystem.state(of: folder.url(originalPath(fileName, of: item)))
         guard state.exists else { return .absent }
         return OriginalState(exists: true, size: state.size, isDownloaded: state.isDownloaded,
                              isStored: !state.isUbiquitous || state.isUploaded)
     }
 
-    public func originalURL(named fileName: String, of item: KeeperItem) -> URL? {
+    public func originalURL(named fileName: String, of item: LibraryPhotoItem) -> URL? {
         let url = folder.url(originalPath(fileName, of: item))
         return folder.fileSystem.state(of: url).exists ? url : nil
     }
 
-    public func putPreview(_ data: Data, of item: KeeperItem) throws {
+    public func putPreview(_ data: Data, of item: LibraryPhotoItem) throws {
         let location = ensureIndexed(item)
         let url = folder.url("\(location)/\(LibraryFolder.previewFileName)")
         try folder.fileSystem.write(data, to: url)
@@ -198,7 +198,7 @@ public actor FolderStore: LibraryStore {
     }
 
     /// `<name>.keepers/preview-<variant>.heic`, with its version in `preview-<variant>.version`.
-    public func putVariantPreview(_ data: Data, variant: UUID, version: String, of item: KeeperItem) throws {
+    public func putVariantPreview(_ data: Data, variant: UUID, version: String, of item: LibraryPhotoItem) throws {
         let location = ensureIndexed(item)
         try folder.fileSystem.write(data, to: folder.url("\(location)/\(LibraryFolder.variantPreviewName(variant))"))
         let name = LibraryFolder.variantPreviewVersionName(variant)
@@ -207,7 +207,7 @@ public actor FolderStore: LibraryStore {
         noteDate(name, key: item.key, url: url)
     }
 
-    public func readVariantPreview(variant: UUID, version: String, of item: KeeperItem) throws -> Data? {
+    public func readVariantPreview(variant: UUID, version: String, of item: LibraryPhotoItem) throws -> Data? {
         let location = location(of: item)
         let versionURL = folder.url("\(location)/\(LibraryFolder.variantPreviewVersionName(variant))")
         let url = folder.url("\(location)/\(LibraryFolder.variantPreviewName(variant))")
@@ -217,25 +217,25 @@ public actor FolderStore: LibraryStore {
     }
 
     /// `<name>.keepers/measured-<hash>.json` and `measured-<hash>.png`.
-    public func putMeasurementFile(_ data: Data, named name: String, of item: KeeperItem) throws {
+    public func putMeasurementFile(_ data: Data, named name: String, of item: LibraryPhotoItem) throws {
         let url = folder.url("\(ensureIndexed(item))/\(LibraryFolder.measurementFileName(name))")
         guard !folder.fileSystem.exists(url) else { return }
         try folder.fileSystem.write(data, to: url)
     }
 
-    public func readMeasurementFile(named name: String, of item: KeeperItem) throws -> Data? {
+    public func readMeasurementFile(named name: String, of item: LibraryPhotoItem) throws -> Data? {
         let url = folder.url("\(location(of: item))/\(LibraryFolder.measurementFileName(name))")
         guard folder.fileSystem.exists(url) else { return nil }
         return try folder.fileSystem.read(url)
     }
 
-    public func readPreview(of item: KeeperItem) throws -> Data? {
+    public func readPreview(of item: LibraryPhotoItem) throws -> Data? {
         let url = folder.url("\(location(of: item))/\(LibraryFolder.previewFileName)")
         guard folder.fileSystem.exists(url) else { return nil }
         return try folder.fileSystem.read(url)
     }
 
-    public func remove(_ item: KeeperItem) throws {
+    public func remove(_ item: LibraryPhotoItem) throws {
         let fs = folder.fileSystem
         let location = location(of: item)
         try fs.remove(folder.url(location))
@@ -249,7 +249,7 @@ public actor FolderStore: LibraryStore {
 
     /// Lists every `.keepers` folder, reads the ones whose files changed, settles conflicts
     /// (provider copies merged and deleted, one frame under two days made one), reports
-    /// keepers whose folder is gone, and tidies second copies of originals.
+    /// photos whose folder is gone, and tidies second copies of originals.
     public func changes() throws -> StoreChanges {
         tally = StoreChanges()
         let days = try folder.scan()
@@ -260,7 +260,7 @@ public actor FolderStore: LibraryStore {
         // Folders that couldn't be read this time: not deleted, just not reported.
         var unreadable = Set<String>()
         for day in days {
-            for (dirName, files) in day.keepers {
+            for (dirName, files) in day.libraryPhotos {
                 let location = "\(day.path)/\(dirName)"
                 tally.looked += 1
                 if let key = keyByLocation[location], let entry = index[key], entry.location == location,
@@ -292,7 +292,7 @@ public actor FolderStore: LibraryStore {
             finals.append(group.count == 1 ? group[0] : mergeLocations(group, dayFiles: dayFiles, mergedAway: &mergedAway))
         }
 
-        // 3. Into the index; keepers whose folder is gone were deleted elsewhere.
+        // 3. Into the index; photos whose folder is gone were deleted elsewhere.
         var live = Set(unchanged.keys).union(unreadable)
         for result in finals { live.insert(result.location) }
         live.subtract(mergedAway)
@@ -331,7 +331,7 @@ public actor FolderStore: LibraryStore {
     }
 
     /// Reads the records in `Presets/` whose files changed, settling a provider's copies and
-    /// conflict versions into the record's own file as a keeper's records are.
+    /// conflict versions into the record's own file as a photo's records are.
     private func readSharedRecords() {
         let fs = folder.fileSystem
         let decoder = LibraryCoding.decoder()
@@ -399,11 +399,11 @@ public actor FolderStore: LibraryStore {
 
     // MARK: Reading folders
 
-    /// A keepers folder as read from the folder.
+    /// A photos folder as read from the folder.
     struct FolderResult {
         var location: String
         var key: String
-        var item: KeeperItem
+        var item: LibraryPhotoItem
         var itemData: Data
         var variants: [UUID: LibraryMerge.Candidate]
         /// Modification dates of the record files and preview, as last listed.
@@ -421,12 +421,12 @@ public actor FolderStore: LibraryStore {
         keyByLocation[result.location] = result.key
     }
 
-    private func stored(_ result: FolderResult) -> StoredKeeper {
+    private func stored(_ result: FolderResult) -> StoredPhoto {
         var tag: String?
         if let date = result.dates[LibraryFolder.previewFileName] {
             tag = date.map { String(LibraryCoding.millis($0)) } ?? "present"
         }
-        return StoredKeeper(item: result.item, itemData: result.itemData, variants: result.variants.mapValues(\.data),
+        return StoredPhoto(item: result.item, itemData: result.itemData, variants: result.variants.mapValues(\.data),
                             previewTag: tag, variantPreviews: result.variantPreviews)
     }
 
@@ -453,7 +453,7 @@ public actor FolderStore: LibraryStore {
         /// Its `item.json` hasn't arrived yet.
         case noItemYet
         /// A record couldn't be read, or the settled item couldn't be written back: tried again
-        /// next time, and the keeper isn't taken as deleted meanwhile.
+        /// next time, and the photo isn't taken as deleted meanwhile.
         case failed
     }
 
@@ -476,20 +476,20 @@ public actor FolderStore: LibraryStore {
         // The item: item.json, its copies and any iCloud conflict versions.
         let itemName = LibraryFolder.itemFileName
         let itemURL = folder.url("\(location)/\(itemName)")
-        var items: [(name: String?, item: KeeperItem, data: Data)] = []
+        var items: [(name: String?, item: LibraryPhotoItem, data: Data)] = []
         var itemVersions = 0
         var itemFiles = 0
         for file in files where LibraryFolder.isItemFile(file.name) {
             itemFiles += 1
             guard let d = data(file) else { continue }
-            guard let item = try? decoder.decode(KeeperItem.self, from: d) else {
+            guard let item = try? decoder.decode(LibraryPhotoItem.self, from: d) else {
                 Self.log.error("Unreadable \(location, privacy: .public)/\(file.name, privacy: .public)")
                 continue
             }
             items.append((file.name, item, d))
             if file.name == itemName, changed(file) {
                 for v in fs.conflictVersions(of: itemURL) {
-                    if let item = try? decoder.decode(KeeperItem.self, from: v) { items.append((nil, item, v)) }
+                    if let item = try? decoder.decode(LibraryPhotoItem.self, from: v) { items.append((nil, item, v)) }
                     itemVersions += 1
                 }
             }
@@ -521,7 +521,7 @@ public actor FolderStore: LibraryStore {
         for candidate in items where candidate.item.key != key {
             // Two different frames' records under one name: not expected, since names are
             // made unique when kept. Left alone for the owner to sort out.
-            Self.log.error("\(location, privacy: .public) holds another keeper's record (\(candidate.item.key, privacy: .public))")
+            Self.log.error("\(location, privacy: .public) holds another photo's record (\(candidate.item.key, privacy: .public))")
         }
 
         // The variants, grouped by the ID inside (a copy's name says little).

@@ -11,7 +11,7 @@ private final class AppState: ObservableObject {
     lazy var library = LibraryModel(model: model)
 }
 
-/// Which photos the browser shows: your keepers, or the camera's card.
+/// Which photos the browser shows: your photos, or the camera's card.
 enum BrowseMode: Hashable { case library, camera }
 
 /// The app: the Library (what you've kept) by default, and the camera's card when one is

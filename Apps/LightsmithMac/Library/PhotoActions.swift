@@ -2,8 +2,8 @@ import LightsmithKit
 import SwiftUI
 
 /// Pieces of the Library's toolbar (`LibraryToolbar`) and the gallery's bars.
-extension LibraryListing.Keeper {
-    /// Why this keeper can only be viewed, not edited, right now: the editor works on the
+extension LibraryListing.LibraryPhoto {
+    /// Why this photo can only be viewed, not edited, right now: the editor works on the
     /// original RAW only. Nil when it can be edited (an original in the cloud is downloaded first).
     var viewOnlyReason: String? {
         guard !originalStatus.isAvailable else { return nil }
@@ -65,7 +65,7 @@ struct EditModeButton: View {
 /// The bar over a photo the editor can't open: the picture stays in view (the Library's
 /// preview), with what's wrong and the way to fix it.
 struct ViewOnlyBar: View {
-    let keeper: LibraryListing.Keeper
+    let libraryPhoto: LibraryListing.LibraryPhoto
     /// Why opening failed, when it wasn't the original's status.
     let reason: String
     let findOriginal: () -> Void
@@ -75,11 +75,11 @@ struct ViewOnlyBar: View {
         VStack {
             Spacer()
             HStack(spacing: 12) {
-                Image(systemName: keeper.originalStatus == .notArrivedYet ? "clock" : "exclamationmark.triangle.fill")
-                    .foregroundStyle(keeper.originalStatus == .notArrivedYet ? Color.secondary : Color.orange)
-                Text(keeper.viewOnlyReason ?? "Can't edit this photo: \(reason)")
+                Image(systemName: libraryPhoto.originalStatus == .notArrivedYet ? "clock" : "exclamationmark.triangle.fill")
+                    .foregroundStyle(libraryPhoto.originalStatus == .notArrivedYet ? Color.secondary : Color.orange)
+                Text(libraryPhoto.viewOnlyReason ?? "Can't edit this photo: \(reason)")
                     .fixedSize(horizontal: false, vertical: true)
-                switch keeper.originalStatus {
+                switch libraryPhoto.originalStatus {
                 case .missing: Button("Find Original…", action: findOriginal)
                 case .notArrivedYet: EmptyView()
                 case .onDevice, .inCloud, .waitingToUpload: Button("Try Again", action: retry)

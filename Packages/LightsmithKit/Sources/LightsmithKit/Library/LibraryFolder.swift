@@ -57,7 +57,7 @@ public struct LibraryFolder: Sendable {
 
     // MARK: Layout
 
-    public static let keepersExtension = "keepers"
+    public static let folderExtension = "keepers"
     public static let itemFileName = "item.json"
     public static let previewFileName = "preview.heic"
     /// The library-wide records' folder (`SharedRecord.fileName` inside).
@@ -68,7 +68,7 @@ public struct LibraryFolder: Sendable {
     static func variantPreviewName(_ id: UUID) -> String { "preview-\(id.uuidString).heic" }
     static func variantPreviewVersionName(_ id: UUID) -> String { "preview-\(id.uuidString).version" }
 
-    /// A measurement file of the keeper (`PhotoMeasurements`' record, or a mask).
+    /// A measurement file of the photo (`PhotoMeasurements`' record, or a mask).
     static func measurementFileName(_ name: String) -> String { "measured-\(name)" }
     static func isMeasurementFile(_ name: String) -> Bool { name.hasPrefix("measured-") }
     /// The variant a `preview-<id>.version` file is for.
@@ -89,7 +89,7 @@ public struct LibraryFolder: Sendable {
     /// The item record, or a conflict copy of it.
     static func isItemFile(_ name: String) -> Bool { (originalName(ofCopy: name) ?? name) == itemFileName }
 
-    /// "2026/2026-12-03": a keeper's year and day folders, from its capture date in the
+    /// "2026/2026-12-03": a photo's year and day folders, from its capture date in the
     /// device's time zone, as the Library groups days. (Two devices in different time zones
     /// can file the same frame under two days; reconcile merges them by key.)
     public static func dayFolder(for date: Date, calendar: Calendar = .current) -> String {
@@ -130,7 +130,7 @@ public struct LibraryFolder: Sendable {
     struct Day {
         var path: String
         var files: [String: LibraryFileEntry]
-        var keepers: [String: [LibraryFileEntry]]
+        var libraryPhotos: [String: [LibraryFileEntry]]
     }
 
     /// Every day folder. Throws `folderUnavailable` when the root itself isn't there, so a
@@ -143,17 +143,17 @@ public struct LibraryFolder: Sendable {
             for day in try fs.list(url(year.name)) where day.isDirectory && Self.isDayFolder(day.name) {
                 let path = "\(year.name)/\(day.name)"
                 var files: [String: LibraryFileEntry] = [:]
-                var keepers: [String: [LibraryFileEntry]] = [:]
+                var libraryPhotos: [String: [LibraryFileEntry]] = [:]
                 for entry in try fs.list(url(path)) {
                     if entry.isDirectory {
-                        if (entry.name as NSString).pathExtension == Self.keepersExtension {
-                            keepers[entry.name] = try fs.list(url("\(path)/\(entry.name)")).filter { !$0.isDirectory }
+                        if (entry.name as NSString).pathExtension == Self.folderExtension {
+                            libraryPhotos[entry.name] = try fs.list(url("\(path)/\(entry.name)")).filter { !$0.isDirectory }
                         }
                     } else {
                         files[entry.name] = entry
                     }
                 }
-                days.append(Day(path: path, files: files, keepers: keepers))
+                days.append(Day(path: path, files: files, libraryPhotos: libraryPhotos))
             }
         }
         return days
@@ -170,8 +170,8 @@ struct LibraryStaging {
         var key: String
         var files: [URL]
         var date: Date
-        /// The keeper's item as it was kept (`remember`), so the store can be asked about the
-        /// files even when the catalog has lost the keeper.
+        /// The photo's item as it was kept (`remember`), so the store can be asked about the
+        /// files even when the catalog has lost the photo.
         var itemData: Data?
     }
 
@@ -222,7 +222,7 @@ struct LibraryStaging {
 
     func remove(key: String) { try? FileManager.default.removeItem(at: folder(for: key)) }
 
-    /// How many files are staged (without reading each keeper's `.key` and `.item`).
+    /// How many files are staged (without reading each photo's `.key` and `.item`).
     func fileCount() -> Int {
         let fm = FileManager.default
         guard let dirs = try? fm.contentsOfDirectory(atPath: directory.path) else { return 0 }

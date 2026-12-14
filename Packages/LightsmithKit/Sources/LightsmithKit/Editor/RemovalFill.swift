@@ -43,7 +43,7 @@ public enum RemovalFill {
         }
     }
 
-    /// A fill made: the patch for the edit, and its files' bytes for the keeper (the library's
+    /// A fill made: the patch for the edit, and its files' bytes for the photo (the library's
     /// `saveRemoval`). Already in `RemovalPatches` and `DrawnMasks`, so it renders at once.
     public struct Made: Sendable {
         public var patch: RemovalPatch

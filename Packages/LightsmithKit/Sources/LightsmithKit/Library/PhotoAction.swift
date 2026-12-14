@@ -9,7 +9,7 @@ public enum PhotoAction: String, CaseIterable, Sendable {
     case copyEdit, choosePaste, pasteEdit
     case applyAuto, applyPreset, newPreset
     case rename, makeMain, findOriginal
-    case deleteVariant, deleteKeepers
+    case deleteVariant, deletePhotos
 
     /// The menu, section by section (a divider between each).
     public static let menu: [[PhotoAction]] = [
@@ -17,7 +17,7 @@ public enum PhotoAction: String, CaseIterable, Sendable {
         [.copyEdit, .choosePaste, .pasteEdit],
         [.applyAuto, .applyPreset, .newPreset],
         [.rename, .makeMain, .findOriginal],
-        [.deleteVariant, .deleteKeepers],
+        [.deleteVariant, .deletePhotos],
     ]
 
     /// Apply Auto, Apply Preset ▸ and New Preset…: the Presets menu, and a section of the menu.
@@ -25,9 +25,9 @@ public enum PhotoAction: String, CaseIterable, Sendable {
 
     /// What the actions would work on, and what's going on, for titles and availability.
     public struct State: Equatable, Sendable {
-        /// How many keepers the actions work on (the selection, or what a menu was opened on).
+        /// How many photos the actions work on (the selection, or what a menu was opened on).
         public var count: Int
-        /// The one keeper's variant they work on, when `count` is 1.
+        /// The one photo's variant they work on, when `count` is 1.
         public var one: One?
         /// The editor is in (Edit reads Done).
         public var editing = false
@@ -75,7 +75,7 @@ public enum PhotoAction: String, CaseIterable, Sendable {
         case .makeMain: return s.one.map { !$0.isMain } ?? false
         case .findOriginal: return s.one?.originalMissing ?? false
         case .deleteVariant: return (s.one?.variants ?? 0) > 1
-        case .deleteKeepers: return some
+        case .deletePhotos: return some
         }
     }
 
@@ -96,7 +96,7 @@ public enum PhotoAction: String, CaseIterable, Sendable {
         case .deleteVariant:
             guard let one = s.one, one.variants > 1 else { return "Delete Variant…" }
             return "Delete Variant “\(one.variantName)”…"
-        case .deleteKeepers: return s.count > 1 ? "Delete \(s.count) Photos…" : "Delete Photo…"
+        case .deletePhotos: return s.count > 1 ? "Delete \(s.count) Photos…" : "Delete Photo…"
         }
     }
 
@@ -120,11 +120,11 @@ public enum PhotoAction: String, CaseIterable, Sendable {
         case .makeMain: return "star"
         case .findOriginal: return "magnifyingglass"
         case .deleteVariant: return "square.slash"
-        case .deleteKeepers: return "trash"
+        case .deletePhotos: return "trash"
         }
     }
 
-    public var isDestructive: Bool { self == .deleteKeepers }
+    public var isDestructive: Bool { self == .deletePhotos }
 
     /// A key and whether ⇧ goes with ⌘ (the Mac's; a keyboard on the iPad too).
     public struct Shortcut: Equatable, Sendable {
@@ -140,7 +140,7 @@ public enum PhotoAction: String, CaseIterable, Sendable {
         case .copyEdit: return Shortcut(key: .character("c"))
         case .choosePaste: return Shortcut(key: .character("v"))
         case .pasteEdit: return Shortcut(key: .character("v"), shift: true)
-        case .deleteKeepers: return Shortcut(key: .delete)
+        case .deletePhotos: return Shortcut(key: .delete)
         default: return nil
         }
     }

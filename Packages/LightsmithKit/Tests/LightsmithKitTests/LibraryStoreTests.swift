@@ -59,7 +59,7 @@ final class LibraryStoreTests: XCTestCase {
             let variants = await library.variants(of: request.key)
             XCTAssertEqual(Set(variants.map(\.id)), [a.mainVariant, b.mainVariant])
         }
-        let count = await store.keeperCount
+        let count = await store.photoCount
         XCTAssertEqual(count, 1)
     }
 
@@ -114,19 +114,19 @@ final class LibraryStoreTests: XCTestCase {
         }
     }
 
-    func testDeletedKeeperGoesEverywhereButNotAKeepMeanwhile() async throws {
+    func testDeletedPhotoGoesEverywhereButNotAKeepMeanwhile() async throws {
         let phone = try library("iPhone"), mac = try library("MacBook")
         let one = try keepRequest(1), two = try keepRequest(2)
         try await phone.keep(one)
         try await phone.keep(two)
         try await settle(phone, mac)
 
-        try await mac.deleteKeeper(one.key)
+        try await mac.deletePhoto(one.key)
         let report = try await phone.reconcile()
         XCTAssertEqual(report.removed, [one.key])
         let keys = await phone.keys
         XCTAssertEqual(keys, [two.key])
-        let left = await store.keeperCount
+        let left = await store.photoCount
         XCTAssertEqual(left, 1)
     }
 
@@ -176,7 +176,7 @@ final class LibraryStoreTests: XCTestCase {
         try await phone.keep(request)
         let pending = await phone.pendingWriteCount
         XCTAssertEqual(pending, 3)   // original, variant, item
-        let none = await store.keeperCount
+        let none = await store.photoCount
         XCTAssertEqual(none, 0)
 
         await store.setFailWrites(false)
@@ -184,7 +184,7 @@ final class LibraryStoreTests: XCTestCase {
         XCTAssertTrue(left.removed.isEmpty)
         let after = await phone.pendingWriteCount
         XCTAssertEqual(after, 0)
-        let count = await store.keeperCount
+        let count = await store.photoCount
         XCTAssertEqual(count, 1)
     }
 

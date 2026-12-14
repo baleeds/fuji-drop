@@ -55,6 +55,6 @@ final class PhotoActionTests: XCTestCase {
         let several = PhotoAction.State(count: 2, one: one)
         XCTAssertNil(several.one, "one is only for one")
         XCTAssertFalse(PhotoAction.rename.isEnabled(several))
-        XCTAssertEqual(PhotoAction.deleteKeepers.title(several), "Delete 2 Photos…")
+        XCTAssertEqual(PhotoAction.deletePhotos.title(several), "Delete 2 Photos…")
     }
 }

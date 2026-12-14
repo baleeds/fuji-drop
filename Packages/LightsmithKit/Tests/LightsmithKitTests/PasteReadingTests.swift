@@ -17,7 +17,7 @@ final class PasteReadingTests: XCTestCase {
         try? FileManager.default.removeItem(at: temp)
     }
 
-    /// The Mac's ⌘C then the sheet's Paste, on two sample keepers: an edited photo with no
+    /// The Mac's ⌘C then the sheet's Paste, on two sample photos: an edited photo with no
     /// Auto baseline copied from the library, pasted with the default choices (every group
     /// Fixed, as there's no Auto to compare with) onto an unedited one.
     func testACopiedEditWithNoBaselinePastesItsValues() async throws {
@@ -65,7 +65,7 @@ final class PasteReadingTests: XCTestCase {
         XCTAssertEqual(pasted.settings.vibrance, 0.25, accuracy: 1e-9)
     }
 
-    /// Apply Auto on two sample keepers, one edited: each is set to its own Auto (settings and
+    /// Apply Auto on two sample photos, one edited: each is set to its own Auto (settings and
     /// baseline alike), in one undo.
     func testApplyAutoSetsEachToItsOwnAuto() async throws {
         let folder = (("~/code/fuji-drop/samples") as NSString).expandingTildeInPath
@@ -111,8 +111,8 @@ final class PasteReadingTests: XCTestCase {
         XCTAssertNil(try XCTUnwrap(back).auto)
     }
 
-    /// Three passes over the same keepers, as a paste meets them:
-    /// 1. new keepers: masks measured and saved, then Auto;
+    /// Three passes over the same photos, as a paste meets them:
+    /// 1. new photos: masks measured and saved, then Auto;
     /// 2. masks saved, no baseline (opened before, Auto never run): Auto alone;
     /// 3. a baseline already there: nothing runs but the header and the saved masks.
     func testSpikeSecondsPerPhoto() async throws {
@@ -164,7 +164,7 @@ final class PasteReadingTests: XCTestCase {
             return reads
         }
 
-        let cold = try await pass("1. new keepers (masks measured, then Auto)")
+        let cold = try await pass("1. new photos (masks measured, then Auto)")
         for key in keys {
             XCTAssertNotNil(cold[key]?.newAuto, "Auto ran on \(key)")
             XCTAssertNotNil(cold[key]?.target.regions, "regions read from the masks")

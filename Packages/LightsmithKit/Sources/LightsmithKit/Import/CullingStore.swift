@@ -2,7 +2,7 @@ import Foundation
 
 /// What the culling flow remembers across launches: picks, what's kept and where, the moment
 /// grouping setting and which groups were merged. Behind a protocol so the coming library can
-/// take over `saved` and `keepers` (they become records in the library folder) while the rest
+/// take over `saved` and `libraryPhotos` (they become records in the library folder) while the rest
 /// stays on the device.
 public protocol CullingStore: AnyObject {
     /// Selected frames, by `Shot.key`.
@@ -12,7 +12,7 @@ public protocol CullingStore: AnyObject {
     /// The `SaveFormat` each keep used, by `Shot.key`. Absent = RAF.
     var savedFormats: [String: String] { get set }
     /// Name, date and moment of each selection, by `Shot.key`.
-    var keepers: [String: KeeperRecord] { get set }
+    var libraryPhotos: [String: LibraryPhotoRecord] { get set }
     /// Settings › Moments.
     var grouper: MomentGrouper { get set }
     /// Groups merged at some point, by merge key.
@@ -20,7 +20,7 @@ public protocol CullingStore: AnyObject {
 }
 
 /// What culling remembers of a kept photo (`keepers.v1`).
-public struct KeeperRecord: Codable, Equatable, Sendable {
+public struct LibraryPhotoRecord: Codable, Equatable, Sendable {
     /// The camera's file name, e.g. DSCF3650 (or DSCF2729-merged for a merge).
     public var name: String
     /// When it was taken (the camera's clock).
@@ -36,12 +36,12 @@ public struct KeeperRecord: Codable, Equatable, Sendable {
 }
 
 /// The store the iPhone app has always used: one UserDefaults key each, read and written in
-/// the same formats, so existing installs carry on with their picks and keepers.
+/// the same formats, so existing installs carry on with their picks and photos.
 public final class UserDefaultsCullingStore: CullingStore {
     public static let picksKey = "picks.v2"
     public static let savedKey = "saved.v1"
     public static let savedFormatsKey = "savedFormats.v1"
-    public static let keepersKey = "keepers.v1"
+    public static let photosKey = "keepers.v1"
     public static let grouperKey = "grouping.v1"
     public static let mergesKey = "merges.v1"
 
@@ -66,12 +66,12 @@ public final class UserDefaultsCullingStore: CullingStore {
         set { defaults.set(newValue, forKey: Self.savedFormatsKey) }
     }
 
-    public var keepers: [String: KeeperRecord] {
+    public var libraryPhotos: [String: LibraryPhotoRecord] {
         get {
-            defaults.data(forKey: Self.keepersKey)
-                .flatMap { try? JSONDecoder().decode([String: KeeperRecord].self, from: $0) } ?? [:]
+            defaults.data(forKey: Self.photosKey)
+                .flatMap { try? JSONDecoder().decode([String: LibraryPhotoRecord].self, from: $0) } ?? [:]
         }
-        set { defaults.set(try? JSONEncoder().encode(newValue), forKey: Self.keepersKey) }
+        set { defaults.set(try? JSONEncoder().encode(newValue), forKey: Self.photosKey) }
     }
 
     public var grouper: MomentGrouper {
@@ -93,7 +93,7 @@ public final class MemoryCullingStore: CullingStore {
     public var picks: Set<String> = []
     public var saved: [String: String] = [:]
     public var savedFormats: [String: String] = [:]
-    public var keepers: [String: KeeperRecord] = [:]
+    public var libraryPhotos: [String: LibraryPhotoRecord] = [:]
     public var grouper = MomentGrouper()
     public var merges: Set<String> = []
 

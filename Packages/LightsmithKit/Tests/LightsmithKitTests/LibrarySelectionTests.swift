@@ -2,14 +2,14 @@
 import XCTest
 
 /// The Library's one selection (`LibrarySelection`): the grid and the gallery share the same
-/// selection, current keeper, paging and what an action works on, one keeper at a time.
+/// selection, current photo, paging and what an action works on, one photo at a time.
 final class LibrarySelectionTests: XCTestCase {
     let keys = ["a", "b1", "b2", "b3", "c"]
 
-    func testAClickSelectsOneKeeper() {
+    func testAClickSelectsOnePhoto() {
         var s = LibrarySelection(keys)
         s.click("b1")
-        XCTAssertEqual(s.selectedInOrder, ["b1"], "no moments: just the keeper")
+        XCTAssertEqual(s.selectedInOrder, ["b1"], "no moments: just the photo")
         XCTAssertEqual(s.current, "b1")
     }
 
@@ -33,7 +33,7 @@ final class LibrarySelectionTests: XCTestCase {
         XCTAssertEqual(s.selectedInOrder, ["a", "b1", "b2", "b3", "c"], "from the new current one")
     }
 
-    func testPagingGoesOneKeeperAtATime() {
+    func testPagingGoesOnePhotoAtATime() {
         var s = LibrarySelection(keys)
         s.page(1)
         XCTAssertEqual(s.current, "a", "nothing current: the first")
@@ -50,7 +50,7 @@ final class LibrarySelectionTests: XCTestCase {
         s.click("a")
         s.add("c")
         s.add("zz")
-        XCTAssertEqual(s.selectedInOrder, ["a", "c"], "a keeper not shown isn't added")
+        XCTAssertEqual(s.selectedInOrder, ["a", "c"], "a photo not shown isn't added")
         XCTAssertEqual(s.current, "a")
         s.toggleAll()
         XCTAssertTrue(s.allSelected)
@@ -77,7 +77,7 @@ final class LibrarySelectionTests: XCTestCase {
         XCTAssertEqual(s.actionKeys(clicked: "a"), ["a"], "a menu still works on what it was opened on")
     }
 
-    func testFocusKeepsTheSelectionWhenTheKeeperIsInIt() {
+    func testFocusKeepsTheSelectionWhenThePhotoIsInIt() {
         var s = LibrarySelection(keys)
         s.click("b1")
         s.click("b3", .toggle)

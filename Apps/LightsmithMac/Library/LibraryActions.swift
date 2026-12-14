@@ -46,20 +46,20 @@ final class LibraryActions: ObservableObject {
         return key.flatMap { refs([$0], variant: variant).first }
     }
 
-    /// The keeper and variant of `keys` when it's one photo (Rename, Make Main, Find Original,
+    /// The photo and variant of `keys` when it's one photo (Rename, Make Main, Find Original,
     /// Delete Variant need one).
-    func single(_ keys: [String], variant: UUID? = nil) -> (keeper: LibraryListing.Keeper, variant: LibraryListing.VariantEntry)? {
-        guard keys.count == 1, let ref = refs(keys, variant: variant).first, let keeper = model.listing.keepers[ref.key],
-              let entry = keeper.variants.first(where: { $0.id == ref.id }) else { return nil }
-        return (keeper, entry)
+    func single(_ keys: [String], variant: UUID? = nil) -> (libraryPhoto: LibraryListing.LibraryPhoto, variant: LibraryListing.VariantEntry)? {
+        guard keys.count == 1, let ref = refs(keys, variant: variant).first, let libraryPhoto = model.listing.libraryPhotos[ref.key],
+              let entry = libraryPhoto.variants.first(where: { $0.id == ref.id }) else { return nil }
+        return (libraryPhoto, entry)
     }
 
     /// What the menu needs to know of `keys` to title and grey its items (`PhotoAction.State`).
     func state(_ keys: [String], variant: UUID? = nil) -> PhotoAction.State {
         let one = single(keys, variant: variant)
         var s = PhotoAction.State(count: keys.count, one: one.map {
-            .init(variantName: $0.variant.name, variants: $0.keeper.variants.count, isMain: $0.variant.isMain,
-                  originalMissing: $0.keeper.originalStatus == .missing)
+            .init(variantName: $0.variant.name, variants: $0.libraryPhoto.variants.count, isMain: $0.variant.isMain,
+                  originalMissing: $0.libraryPhoto.originalStatus == .missing)
         })
         s.editing = model.editing
         s.exporting = exports.isRunning
@@ -75,16 +75,16 @@ final class LibraryActions: ObservableObject {
         case .export: export(keys, variant: variant)
         case .rename:
             guard let one = single(keys, variant: variant) else { return }
-            renaming = NamedVariant(ref: VariantRef(key: one.keeper.id, id: one.variant.id), name: one.variant.name)
+            renaming = NamedVariant(ref: VariantRef(key: one.libraryPhoto.id, id: one.variant.id), name: one.variant.name)
         case .makeMain:
             guard let one = single(keys, variant: variant) else { return }
-            model.makeMain(one.variant.id, of: one.keeper.id)
+            model.makeMain(one.variant.id, of: one.libraryPhoto.id)
         case .findOriginal:
-            if let one = single(keys) { model.findOriginal(of: one.keeper.id) }
+            if let one = single(keys) { model.findOriginal(of: one.libraryPhoto.id) }
         case .deleteVariant:
-            guard let one = single(keys, variant: variant), one.keeper.variants.count > 1 else { return }
-            confirmDelete = .variant(NamedVariant(ref: VariantRef(key: one.keeper.id, id: one.variant.id), name: one.variant.name))
-        case .deleteKeepers: delete(keys)
+            guard let one = single(keys, variant: variant), one.libraryPhoto.variants.count > 1 else { return }
+            confirmDelete = .variant(NamedVariant(ref: VariantRef(key: one.libraryPhoto.id, id: one.variant.id), name: one.variant.name))
+        case .deletePhotos: delete(keys)
         case .copyEdit, .choosePaste, .pasteEdit, .applyAuto, .applyPreset, .newPreset: break
         }
     }
@@ -110,14 +110,14 @@ final class LibraryActions: ObservableObject {
 
     func delete(_ keys: [String]) {
         guard !keys.isEmpty else { return }
-        confirmDelete = .keepers(keys)
+        confirmDelete = .libraryPhotos(keys)
     }
 
     /// Delete confirmed. The editor goes out first: it holds the photo open.
     func confirmed(_ request: LibraryDelete) {
         if model.editing { model.editing = false }
         switch request {
-        case .keepers(let keys): model.deleteKeepers(keys)
+        case .libraryPhotos(let keys): model.deletePhotos(keys)
         case .variant(let v): model.deleteVariant(v.ref.id, of: v.ref.key)
         }
     }
@@ -237,8 +237,8 @@ struct LibraryToolbar: ToolbarContent {
         ToolbarSpacer(.fixed)
         ToolbarItem {
             let keys = model.actionKeys()
-            let keeper = (keys.first { $0 == model.current } ?? keys.first).flatMap { model.listing.keepers[$0] }
-            EditModeButton(editing: model.editing, help: keeper?.editHelp ?? "Select a photo to edit it (E)") {
+            let libraryPhoto = (keys.first { $0 == model.current } ?? keys.first).flatMap { model.listing.libraryPhotos[$0] }
+            EditModeButton(editing: model.editing, help: libraryPhoto?.editHelp ?? "Select a photo to edit it (E)") {
                 actions.toggleEditing(keys)
             }
             .disabled(!model.editing && keys.isEmpty)
@@ -357,7 +357,7 @@ private struct LibraryActionsHost: ViewModifier {
     func body(content: Content) -> some View {
         let model = actions.model
         content
-            .pasteSheet(actions.paste) { refs in Set(refs.compactMap { model.listing.keepers[$0.key]?.camera?.model }) }
+            .pasteSheet(actions.paste) { refs in Set(refs.compactMap { model.listing.libraryPhotos[$0.key]?.camera?.model }) }
             .presetSheet(actions.presets)
             .sheet(item: Binding(get: { actions.exporting.map(ExportRequest.init) }, set: { if $0 == nil { actions.exporting = nil } })) { request in
                 ExportSheet(targets: request.targets, queue: actions.exports, model: model)
@@ -375,7 +375,7 @@ private struct LibraryActionsHost: ViewModifier {
             } message: { request in
                 switch request {
                 case .variant: Text("It's deleted on every device. Files you exported stay where you put them.")
-                case .keepers(let keys):
+                case .libraryPhotos(let keys):
                     Text("\(keys.count == 1 ? "Its original and every variant are" : "Their originals and every variant are") deleted on every device. Files you exported stay where you put them.")
                 }
             }
@@ -385,8 +385,8 @@ private struct LibraryActionsHost: ViewModifier {
     private var deleteTitle: String {
         switch actions.confirmDelete {
         case .variant(let v)?: return "Delete “\(v.name)”?"
-        case .keepers(let keys)?:
-            return keys.count == 1 ? "Delete \(actions.model.listing.keepers[keys[0]]?.name ?? "this photo")?" : "Delete \(keys.count) photos?"
+        case .libraryPhotos(let keys)?:
+            return keys.count == 1 ? "Delete \(actions.model.listing.libraryPhotos[keys[0]]?.name ?? "this photo")?" : "Delete \(keys.count) photos?"
         case nil: return ""
         }
     }

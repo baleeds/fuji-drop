@@ -8,7 +8,7 @@ public struct KeptFrame: Sendable {
     /// The shot's name (DSCF1234), which the library names the files after.
     public var name: String
     public var date: Date?
-    /// The key of the moment's first frame, as `KeeperRecord.moment`.
+    /// The key of the moment's first frame, as `LibraryPhotoRecord.moment`.
     public var moment: String?
     public var jpeg: URL
     public var raw: URL

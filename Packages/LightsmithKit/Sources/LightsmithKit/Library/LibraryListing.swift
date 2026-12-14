@@ -1,12 +1,12 @@
 import CoreImage
 import Foundation
 
-/// The Lightsmith Library as the Library screens list it, on the iPhone and the Mac: every keeper
+/// The Lightsmith Library as the Library screens list it, on the iPhone and the Mac: every photo
 /// with its variants and their local previews, grouped into days (newest first), each in time order. The Library shows no moments:
 /// they're for culling.
 public struct LibraryListing: Sendable {
-    /// One keeper: its main variant first among `variants` is what the Library shows.
-    public struct Keeper: Identifiable, Equatable, Sendable {
+    /// One photo: its main variant first among `variants` is what the Library shows.
+    public struct LibraryPhoto: Identifiable, Equatable, Sendable {
         /// `Shot.key`.
         public let id: String
         public let name: String
@@ -68,35 +68,35 @@ public struct LibraryListing: Sendable {
         }
     }
 
-    /// A day of keepers.
+    /// A day of photos.
     public struct Day: Identifiable, Sendable {
         /// `DayGroup.id`: the day's start in seconds, or "undated".
         public let id: String
-        /// Start of the day; nil for undated keepers.
+        /// Start of the day; nil for undated photos.
         public let date: Date?
         /// "Friday, Nov 28".
         public let title: String
-        /// Keeper ids in time order (ties by id).
-        public let keepers: [String]
-        /// A few keepers spread across the day (the iPhone's collage).
+        /// Photo ids in time order (ties by id).
+        public let libraryPhotos: [String]
+        /// A few photos spread across the day (the iPhone's collage).
         public let sampleIDs: [String]
         /// "14 kept · 9:12 AM – 5:40 PM".
         public let subtitle: String
 
-        public var count: Int { keepers.count }
+        public var count: Int { libraryPhotos.count }
     }
 
-    public var keepers: [String: Keeper] = [:]
+    public var libraryPhotos: [String: LibraryPhoto] = [:]
     public var days: [Day] = []
 
-    public init(keepers: [String: Keeper] = [:], days: [Day] = []) {
-        self.keepers = keepers
+    public init(libraryPhotos: [String: LibraryPhoto] = [:], days: [Day] = []) {
+        self.libraryPhotos = libraryPhotos
         self.days = days
     }
 
-    /// Every keeper in the library with a main variant.
-    public static func keepers(in library: LightsmithLibrary) async -> [String: Keeper] {
-        var found: [String: Keeper] = [:]
+    /// Every photo in the library with a main variant.
+    public static func libraryPhotos(in library: LightsmithLibrary) async -> [String: LibraryPhoto] {
+        var found: [String: LibraryPhoto] = [:]
         for item in await library.items {
             guard let main = await library.mainVariant(of: item.key) else { continue }
             var variants: [VariantEntry] = []
@@ -104,7 +104,7 @@ public struct LibraryListing: Sendable {
                 let url = await library.previewURL(for: VariantRef(key: item.key, id: variant.id))
                 variants.append(VariantEntry(key: item.key, variant: variant, previewURL: url, isMain: variant.id == main.id))
             }
-            found[item.key] = Keeper(id: item.key, name: item.name, date: item.captureDate,
+            found[item.key] = LibraryPhoto(id: item.key, name: item.name, date: item.captureDate,
                                      mainVariant: main.id, variants: variants,
                                      originalStatus: await library.originalStatus(of: item.key), camera: item.camera)
         }
@@ -113,8 +113,8 @@ public struct LibraryListing: Sendable {
 
     /// Reads the library and groups it.
     public static func load(_ library: LightsmithLibrary, samples: Int = 4) async -> LibraryListing {
-        let keepers = await keepers(in: library)
-        return LibraryListing(keepers: keepers, days: days(keepers.values.map { $0 }, samples: samples) {
+        let libraryPhotos = await libraryPhotos(in: library)
+        return LibraryListing(libraryPhotos: libraryPhotos, days: days(libraryPhotos.values.map { $0 }, samples: samples) {
             (date: $0.date, id: $0.id)
         })
     }
@@ -124,7 +124,7 @@ public struct LibraryListing: Sendable {
         DayGrouping.days(items, date: { fields($0).date }, id: { fields($0).id }, samples: samples).map { day in
             let count = day.items.count == 1 ? "1 kept" : "\(day.items.count) kept"
             return Day(id: day.id, date: day.day, title: DayGrouping.title(day.day),
-                       keepers: day.items.map { fields($0).id },
+                       libraryPhotos: day.items.map { fields($0).id },
                        sampleIDs: day.samples.map { fields($0).id },
                        subtitle: [count, DayGrouping.timeSpan(day.items.compactMap { fields($0).date })].compactMap { $0 }
                            .joined(separator: " · "))
@@ -136,7 +136,7 @@ public struct LibraryListing: Sendable {
 public enum LibraryExportRender {
     /// Writes `variant` to `picture`: rendered from `original` as `preset` asks, or, without the
     /// original, from its preview at the preview's size (without location). `masks`: the
-    /// keeper's saved masks when the recipe uses them (`LightsmithLibrary.masks(for:of:original:)`).
+    /// photo's saved masks when the recipe uses them (`LightsmithLibrary.masks(for:of:original:)`).
     public static func write(_ variant: Variant, original: URL?, masks: EditMasks?, preview: URL, to picture: URL,
                              preset: ExportPreset) async throws {
         if let original {
