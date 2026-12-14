@@ -176,14 +176,14 @@ extension EditRenderer {
     /// `CIRAWFilter` for `source` with the edit's exposure, white balance and noise reduction,
     /// highlight headroom kept, at `scale`.
     static func rawFilter(_ source: Source, settings: EditSettings, scale: Double) throws -> CIRAWFilter {
-        let backing = LibRawBacking.backing(for: source.url)
+        let backing = LibRawBacking.backing(for: source.url, settings)
         guard let f = CIRAWFilter(imageURL: backing ?? source.url) else { throw RenderError.cannotDecode(source.url.lastPathComponent) }
         f.scaleFactor = Float(min(1, max(scale, 0.01)))
         f.extendedDynamicRangeAmount = 1
         f.exposure = Float(settings.baseExposure + settings.exposure)
         let kelvin = settings.temperature ?? source.asShotTemperature, tint = settings.tint ?? source.asShotTint
         if backing != nil {
-            // SPIKE: the same light reads as another Kelvin and tint through the backing's colour
+            // The same light reads as another Kelvin and tint through the backing's colour
             // matrix (LibRaw's) than through Core Image's profile for the RAF (an X-T4 frame: 5051 K
             // tint 2.3 against 5070 K tint 19.7), so the edit's white balance is carried over as its
             // change from as shot (mireds, tint units), from the backing's own as-shot.
@@ -194,8 +194,8 @@ extension EditRenderer {
             f.neutralTint = Float(tint)
         }
         if let n = settings.noise { f.apply(n) }
-        if backing == nil, LibRawBacking.ownsDetail(source.url) {
-            // SPIKE: our noise reduction and sharpening stand in for Core Image's (`decodeLinear`).
+        if backing == nil, LibRawBacking.ownsDetail(source.url, settings) {
+            // Our noise reduction and sharpening stand in for Core Image's (`decodeLinear`).
             f.apply(EditSettings.Noise(luminance: 0, color: 0, sharpness: 0))
             if f.isMoireReductionSupported { f.moireReductionAmount = 0 }
         }
@@ -227,8 +227,8 @@ extension EditRenderer {
         f.localToneMapAmount = 0
         f.shadowBias = 0
         guard var image = f.outputImage else { throw RenderError.cannotDecode(source.url.lastPathComponent) }
-        // SPIKE: a LibRaw-backed RAF gets our noise reduction and sharpening (`LibRawBacking`).
-        if LibRawBacking.ownsDetail(source.url) {
+        // An edit on LibRaw gets our noise reduction and sharpening (`LibRawBacking`).
+        if LibRawBacking.ownsDetail(source.url, settings) {
             image = LibRawBacking.detail(image, noise: settings.noise ?? source.tunedNoise, scale: Double(f.scaleFactor), gain: gain)
         }
         guard gain > 0 else { return image }

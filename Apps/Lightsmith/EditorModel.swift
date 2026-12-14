@@ -50,6 +50,7 @@ final class EditorModel: ObservableObject {
             if !dragging { updateAdjustedTools() }
             if settings.maskVersions != loadedMaskVersions || settings.removalMasksKey != loadedRemovals { reloadMasks() }
             if settings.noise != oldValue.noise { fills.noiseChanged() }
+            if settings.rawDecoder != oldValue.rawDecoder { backingForDecoderChange() }
             // Lens Blur needs the Subject (`EditSettings.usesMeasuredMasks`), from any tool.
             if settings.usesLensBlur, !oldValue.usesLensBlur { findMasks() }
             loadDrawn()
@@ -966,23 +967,9 @@ final class EditorModel: ObservableObject {
                 Task { @MainActor [weak self] in self?.downloadProgress = fraction }
             }
             downloadProgress = nil
-            // SPIKE: with LibRaw decoding on, a RAF is edited from its LibRaw backing, made now
-            // if it isn't cached (`LibRawBacking`).
-            if LibRawBacking.needsPreparing(raw) {
-                makingBacking = true
-                let meter = MemoryMeter.start()
-                let made = await Background.editorRAW { () -> Result<String, Error> in
-                    Result { try LibRawBacking.prepare(raw).report }
-                }
-                let reading = meter.stop()
-                makingBacking = false
-                switch made {
-                case .success(let report): log("\(report); \(reading)")
-                case .failure(let error): log("LibRaw backing failed for \(name): \(error)")
-                }
-                RenderLog.write("libraw backing \(name): \(reading)")
-            }
             saved = variant.isUnedited ? nil : variant.settings
+            // An edit on LibRaw is made from the RAF's LibRaw DNG, made now if it isn't cached.
+            if LibRawBacking.needsPreparing(raw, saved) { _ = await makeBacking(raw) }
             autoBaseline = variant.auto
             openedAuto = variant.auto
             if variant.isReadOnly {
@@ -1856,8 +1843,37 @@ final class EditorModel: ObservableObject {
     private var autosaveTask: Task<Void, Never>?
     /// Fetching the original from Google Drive while opening (0…1); nil otherwise.
     @Published private(set) var downloadProgress: Double?
-    /// SPIKE: the RAF's LibRaw backing is being made (`LibRawBacking.prepare`).
+    /// The RAF's LibRaw backing is being made (`LibRawBacking.prepare`).
     @Published private(set) var makingBacking = false
+
+    /// Makes `raw`'s LibRaw DNG (`LibRawBacking.prepare`) off the main thread, logging its time
+    /// and memory. Whether it was made; if not, the edit shows Core Image's decode with our noise
+    /// reduction and sharpening.
+    private func makeBacking(_ raw: URL) async -> Bool {
+        makingBacking = true
+        defer { makingBacking = false }
+        let meter = MemoryMeter.start()
+        let made = await Background.editorRAW { () -> Result<String, Error> in
+            Result { try LibRawBacking.prepare(raw).report }
+        }
+        let reading = meter.stop()
+        RenderLog.write("libraw backing \(name): \(reading)")
+        switch made {
+        case .success(let report): log("\(report); \(reading)"); return true
+        case .failure(let error): log("LibRaw backing failed for \(name): \(error)"); return false
+        }
+    }
+
+    /// Moved onto LibRaw without a backing: makes it, then decodes again from it (the engine's
+    /// decodes so far are Core Image's).
+    private func backingForDecoderChange() {
+        guard let raw = source?.url, LibRawBacking.needsPreparing(raw, settings), !makingBacking else { return }
+        Task {
+            guard await makeBacking(raw), source?.url == raw else { return }
+            engine?.releaseMemory()
+            pictureChanged()
+        }
+    }
     /// The variant being edited (resolved from the target when it named the main one).
     private var libraryVariant: UUID?
     private var unsaved = false

@@ -11,11 +11,8 @@ final class LibRawBackingProbeTests: XCTestCase {
         guard let list = ProcessInfo.processInfo.environment["LIGHTSMITH_RAFS"] else {
             throw XCTSkip("Set LIGHTSMITH_RAFS to RAF paths.")
         }
-        let was = LibRawBacking.isEnabled
-        defer { LibRawBacking.isEnabled = was }
         for path in list.split(separator: ":") {
             let raw = URL(fileURLWithPath: String(path))
-            LibRawBacking.isEnabled = true
             if let cached = LibRawBacking.cacheURL(for: raw) { try? FileManager.default.removeItem(at: cached) }
             let (_, report) = try LibRawBacking.prepare(raw)
             print(report)
@@ -23,8 +20,9 @@ final class LibRawBackingProbeTests: XCTestCase {
             var settings = EditSettings()
             settings.noise = nil
             let backed = try EditRenderer.decodeLinear(source, settings: settings)
-            LibRawBacking.isEnabled = false
-            let apple = try EditRenderer.decodeLinear(source, settings: settings)
+            var onApple = settings
+            onApple.rawDecoder = .apple
+            let apple = try EditRenderer.decodeLinear(source, settings: onApple)
             print("  extents: Apple \(apple.extent.size), backed \(backed.extent.size), source \(source.size)")
             XCTAssertEqual(apple.extent.size, backed.extent.size)
 
@@ -55,9 +53,8 @@ final class LibRawBackingProbeTests: XCTestCase {
                 var moved = settings
                 moved.temperature = source.kelvin(miredOffset: mireds)
                 moved.tint = source.asShotTint + tint
-                LibRawBacking.isEnabled = true
                 let mbm = mean(try EditRenderer.decodeLinear(source, settings: moved, scale: 0.25))
-                LibRawBacking.isEnabled = false
+                moved.rawDecoder = .apple
                 let mam = mean(try EditRenderer.decodeLinear(source, settings: moved, scale: 0.25))
                 print(String(format: "  %@, backed/Apple: R/G %.3f, B/G %.3f", label,
                              (mbm[0] / mbm[1]) / (mam[0] / mam[1]), (mbm[2] / mbm[1]) / (mam[2] / mam[1])))
@@ -95,8 +92,6 @@ final class LibRawBackingMemoryProbeTests: XCTestCase {
             throw XCTSkip("Set LIGHTSMITH_MEM_PHASE and LIGHTSMITH_RAF.")
         }
         let raw = URL(fileURLWithPath: path)
-        let was = LibRawBacking.isEnabled
-        defer { LibRawBacking.isEnabled = was }
         report("\(phase): start")
         switch phase {
         case "steps":
@@ -139,15 +134,14 @@ final class LibRawBackingMemoryProbeTests: XCTestCase {
             let freed = malloc_zone_pressure_relief(nil, 0)
             report("release: after malloc_zone_pressure_relief (\(freed / 1_048_576) MB handed back)")
         case "prepare":
-            LibRawBacking.isEnabled = true
             if let cached = LibRawBacking.cacheURL(for: raw) { try? FileManager.default.removeItem(at: cached) }
             try LibRawBacking.prepare(raw)
             report("\(phase): after prepare")
         default:
-            LibRawBacking.isEnabled = phase == "backed"
-            XCTAssertEqual(LibRawBacking.backing(for: raw) != nil, phase == "backed")
-            let source = try EditRenderer.Source(url: raw)
             var settings = EditSettings()
+            if phase != "backed" { settings.rawDecoder = .apple }
+            XCTAssertEqual(LibRawBacking.backing(for: raw, settings) != nil, phase == "backed")
+            let source = try EditRenderer.Source(url: raw)
             settings.noise = EditSettings.Noise(luminance: 0, color: 0.6, sharpness: 0.85)
             let ctx = EditRenderer.context
             for (label, scale) in [("preview 1500 px", source.scale(forLongEdge: 1500)), ("full size", 1.0)] {
@@ -177,9 +171,8 @@ final class LibRawBackingCompressionProbeTests: XCTestCase {
     func testCompression() throws {
         guard let path = ProcessInfo.processInfo.environment["LIGHTSMITH_RAF"] else { throw XCTSkip("Set LIGHTSMITH_RAF.") }
         let raw = URL(fileURLWithPath: path)
-        let was = (LibRawBacking.isEnabled, LibRawBacking.compression)
-        defer { (LibRawBacking.isEnabled, LibRawBacking.compression) = was }
-        LibRawBacking.isEnabled = true
+        let was = LibRawBacking.compression
+        defer { LibRawBacking.compression = was }
         let source = try EditRenderer.Source(url: raw)
         var settings = EditSettings()
         settings.noise = EditSettings.Noise(luminance: 0, color: 0.6, sharpness: 0.85)
@@ -228,9 +221,6 @@ final class LibRawBackingDetailProbeTests: XCTestCase {
         }
         let c = crop.split(separator: ",").compactMap { Double($0) }
         let raw = URL(fileURLWithPath: path)
-        let was = LibRawBacking.isEnabled
-        defer { LibRawBacking.isEnabled = was }
-        LibRawBacking.isEnabled = true
         try LibRawBacking.prepare(raw)
         let source = try EditRenderer.Source(url: raw)
         var s = EditSettings()

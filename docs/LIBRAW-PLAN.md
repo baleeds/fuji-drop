@@ -6,7 +6,8 @@ controls) and `docs/HDR-PLAN.md` (`XTransDecoder`, `DNGWriter`) first.
 
 ## Status: spike, on branch `claude/beautiful-pascal-2tgx6t`
 
-The spike works on the Mac and the phone, behind a switch. It is not pushed. The owner's
+It works on the Mac and the phone, as the decoder of every X-Trans RAF edit (step 2). It is
+not pushed. The owner's
 verdict on DSCF2826 (Mac): "It looks as good" as Capture One. On the phone: "The results are
 significantly better for my x-t1 files."
 
@@ -55,7 +56,7 @@ Measured Dec 13 (renders adjusted to the same tone, high-pass RMS of brightness)
     `halo`, decoded if present).
   - The Noise Reduction and RAW Sharpening steps are skipped below half size, where the
     resampling removes them.
-  - With the switch on but no backing yet, Apple's noise reduction, sharpening and moiré
+  - On an edit on LibRaw with no backing yet, Apple's noise reduction, sharpening and moiré
     reduction are turned off and this step stands in (`LibRawBacking.ownsDetail`).
 - **Sharpening map** (Mac): an eye beside RAW Sharpening shows mid grey plus 4 × what the
   sharpener adds. It still goes through the rest of the edit.
@@ -66,11 +67,19 @@ Measured Dec 13 (renders adjusted to the same tone, high-pass RMS of brightness)
   - Backings in an older format are deleted.
 - **Export** (`LibraryExportRender.write` through `LibRawBacking.exporting`) uses the cached
   backing, or one made for the export in the temporary folder and deleted after.
-- **Switches.**
-  - Mac: Spike menu › Decode RAFs with LibRaw (⌃⌥L). The backing is made in the background,
-    then the photo reopens on it. Radius, Threshold and Halo Suppression show for backed RAFs.
-  - Phone: Settings › Spike › Decode RAFs with LibRaw. The backing is made on open, before
-    the editor shows ("Decoding with LibRaw…"); its time and memory go to the log.
+- **The decoder is the edit's** (`EditSettings.rawDecoder`, edit version 27;
+  `LibRawBacking.decoder(for:_:)`). No decoder named (every edit before 27, and unedited
+  photos) means LibRaw for an X-Trans RAF; Apple for any other RAW. Apple is stored only when
+  picked. Every render reads it: the editors, export, paste, Auto, previews.
+  - Detail tool › Decoder (LibRaw | Apple), at the top, on both devices, per photo.
+  - Mac: the backing is made in the background on open (or on moving to LibRaw); meanwhile
+    Core Image's decode shows with our noise step, and the photo reopens on the backing when
+    it's ready. Radius, Threshold and Halo Suppression show on LibRaw.
+  - Phone: the backing is made on open, before the editor shows ("Decoding with LibRaw…"),
+    or on moving to LibRaw (the picture decodes again when it's ready); time and memory go to
+    the log.
+  - Library previews of variants changed on another device don't make a backing: without a
+    cached one they use Core Image's decode with our noise step.
 
 ### Measured
 
@@ -94,6 +103,10 @@ Not yet measured: an X-T4 backing on the phone.
   "removes a whole class of 'why does this look different' bugs". Export still decodes with
   LibRaw: from the cached backing, or a temporary one.
 - Order of the next steps (Dec 14): 1, then 2, then 3 below.
+- **Every X-Trans RAF edit decodes with LibRaw, existing edits included (Dec 14).** The owner
+  chose this over new edits only. A photo goes back to Apple through a Decoder row at the top
+  of the Detail tool, on the Mac and the phone. Step 1's daylight-only matrices for the X-E1
+  and X-T4 accepted "for now".
 
 ## Next
 
@@ -139,16 +152,15 @@ Not yet measured: an X-T4 backing on the phone.
   those bodies would show whether a Standard A fit can work. Other X-Trans bodies (X-T2, X-T3,
   X-Pro, …) have no fit yet and use LibRaw's matrix.
 
-### 2. The decoder as a property of the photo
+### 2. The decoder as a property of the photo: built (Dec 14)
 
-- The edit records the decoder it was made on, and export always uses it. Today export uses
-  whatever the switch says.
-- The switch and the Spike menu go away.
-- **Proposed, not decided:**
-  - New RAF edits start on LibRaw; existing edits stay on Apple until moved.
-  - An edit-version bump for this.
-- The per-ISO starting values (`NoiseTuning`) were tuned for Apple's noise reduction, so they
-  need tuning again for ours.
+- Built as described under "The decoder is the edit's". The switches and the Spike menu are
+  gone; the old phone switch's stored value is ignored.
+- Edits only name a decoder when it's Apple, saved as version 27 so older apps leave them
+  alone. Older apps render every RAF edit on Apple, as before.
+- **Still to do:** the per-ISO starting values (`NoiseTuning`) were tuned for Apple's noise
+  reduction, so they need tuning again for ours. Existing edits' noise values, set on Apple's,
+  now drive ours too.
   - On DSCF2826 the owner set the Detail tool's Sharpening from 17 to 0 and kept RAW
     Sharpening at 85.
 

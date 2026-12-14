@@ -1,7 +1,7 @@
 import CoreImage
 import Foundation
 
-/// SPIKE (Dec 13, 2026): edit RAFs from LibRaw's X-Trans demosaic instead of Core Image's.
+/// Edits X-Trans RAFs from LibRaw's demosaic instead of Core Image's (docs/LIBRAW-PLAN.md).
 ///
 /// Core Image paints fine, low-contrast detail on X-T1 files (fur, foliage) even with its noise
 /// reduction and sharpening off; its moiré reduction (0.7 by default) and colour noise reduction
@@ -10,19 +10,20 @@ import Foundation
 ///
 /// How: a RAF is converted once (`prepare`, ~2–3 s on a Mac) to a linear DNG in Caches, the way
 /// "Save RAW as DNG" converts one (`XTransDecoder`, `ColorCleanup`), cropped to Core Image's own
-/// frame so masks, crops and removals line up. While the switch is on and that DNG exists,
-/// `EditRenderer.rawFilter` decodes it instead of the RAF: white balance, exposure and headroom
-/// work as before. Core Image has no noise controls for a linear DNG, so the edit's Color Noise
-/// and RAW Sharpening drive our own (`detail`): colour-only noise reduction, and sharpening of
-/// brightness only. Luminance Noise Reduction does nothing yet.
+/// frame so masks, crops and removals line up. For an edit on LibRaw (`decoder(for:_:)`) whose
+/// DNG exists, `EditRenderer.rawFilter` decodes it instead of the RAF: white balance, exposure and
+/// headroom work as before. Core Image has no noise controls for a linear DNG, so the edit's
+/// noise controls drive our own (`detail`).
 public enum LibRawBacking {
-    public static let enabledKey = "LibRawBacking.enabled"
-
-    /// The switch (persisted).
-    public static var isEnabled: Bool {
-        get { UserDefaults.standard.bool(forKey: enabledKey) }
-        set { UserDefaults.standard.set(newValue, forKey: enabledKey) }
+    /// The decoder `settings` (nil: an unedited photo) uses on `raw`: the one it names, else
+    /// LibRaw for a RAF this can back; Apple for any other RAW.
+    public static func decoder(for raw: URL, _ settings: EditSettings?) -> EditSettings.RAWDecoder {
+        guard canBack(raw) else { return .apple }
+        return settings?.rawDecoder ?? .libRaw
     }
+
+    /// Whether `settings` decodes `raw` with LibRaw.
+    public static func uses(_ raw: URL, _ settings: EditSettings?) -> Bool { decoder(for: raw, settings) == .libRaw }
 
     /// How backings are stored: lossless JPEG, about half the size of uncompressed.
     nonisolated(unsafe) static var compression = DNGWriter.Compression.losslessJPEG
@@ -49,10 +50,16 @@ public enum LibRawBacking {
     /// The format's part of a backing's name; a backing in any other is deleted (`removeOldFormats`).
     static var formatSuffix: String { "-v4.dng" }
 
-    /// The DNG to decode in place of `raw`: when the switch is on and it has been prepared. Marks
-    /// it used (its modification date, at most hourly) for `trim`.
-    public static func backing(for raw: URL) -> URL? {
-        guard isEnabled, canBack(raw) else { return nil }
+    /// The DNG to decode in place of `raw` for `settings`: when they're on LibRaw and it has been
+    /// prepared. Marks it used (its modification date, at most hourly) for `trim`.
+    public static func backing(for raw: URL, _ settings: EditSettings?) -> URL? {
+        guard uses(raw, settings) else { return nil }
+        return backing(for: raw)
+    }
+
+    /// `raw`'s prepared DNG, if there is one.
+    static func backing(for raw: URL) -> URL? {
+        guard canBack(raw) else { return nil }
         if let temporary = exportLock.withLock({ exportBackings[raw.standardizedFileURL.path] }) { return temporary }
         guard let url = cacheURL(for: raw),
               let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
@@ -71,25 +78,25 @@ public enum LibRawBacking {
     nonisolated(unsafe) public static var cacheLimit: Int64 = 3 << 30
     #endif
 
-    /// Whether `raw` would be backed if prepared (switch on, a RAF) but isn't yet.
-    public static func needsPreparing(_ raw: URL) -> Bool {
-        isEnabled && canBack(raw) && backing(for: raw) == nil
+    /// Whether `settings` would decode `raw` from a backing that isn't made yet.
+    public static func needsPreparing(_ raw: URL, _ settings: EditSettings?) -> Bool {
+        uses(raw, settings) && backing(for: raw) == nil
     }
 
-    /// Whether our noise reduction and sharpening (`detail`) stand in for Core Image's on `raw`:
-    /// the switch on and a RAF, backed or not. Unbacked (the phone's editor, or the Mac's before
-    /// its backing is ready), Core Image's own noise reduction, sharpening and moiré reduction
-    /// are turned off on its decode, so the controls mean the same as on the backing.
-    public static func ownsDetail(_ raw: URL) -> Bool { isEnabled && canBack(raw) }
+    /// Whether our noise reduction and sharpening (`detail`) stand in for Core Image's: an edit
+    /// on LibRaw, backed or not. Unbacked (a library render before the backing is made, the Mac's
+    /// editor while it's being made), Core Image's own noise reduction, sharpening and moiré
+    /// reduction are turned off on its decode, so the controls mean the same as on the backing.
+    public static func ownsDetail(_ raw: URL, _ settings: EditSettings?) -> Bool { uses(raw, settings) }
 
     private static let exportLock = NSLock()
     nonisolated(unsafe) private static var exportBackings: [String: URL] = [:]
 
-    /// Runs `body` (an export of `raw`) with `raw` backed: by its cached backing if there is one,
-    /// else (the phone: none are kept) by one made now in the temporary folder and deleted after.
-    /// Without the switch, or for a RAW it can't back, just runs `body`.
-    public static func exporting<T>(_ raw: URL, _ body: () throws -> T) throws -> T {
-        guard needsPreparing(raw) else { return try body() }
+    /// Runs `body` (an export of `raw` with `settings`) with `raw` backed: by its cached backing
+    /// if there is one, else by one made now in the temporary folder and deleted after. For an
+    /// edit on Apple, or a RAW it can't back, just runs `body`.
+    public static func exporting<T>(_ raw: URL, _ settings: EditSettings?, _ body: () throws -> T) throws -> T {
+        guard needsPreparing(raw, settings) else { return try body() }
         let key = raw.standardizedFileURL.path
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("LibRawExport-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

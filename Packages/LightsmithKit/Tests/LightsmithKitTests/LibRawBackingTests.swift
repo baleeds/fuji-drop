@@ -3,6 +3,33 @@ import CoreImage
 import XCTest
 
 final class LibRawBackingTests: XCTestCase {
+    func testDecoderIsLibRawForRAFsUnlessTheEditSaysApple() throws {
+        let raf = URL(fileURLWithPath: "/x/DSCF0001.RAF"), nef = URL(fileURLWithPath: "/x/DSC_0001.NEF")
+        // An edit from before version 27 has no decoder: LibRaw on a RAF.
+        let old = try XCTUnwrap(EditSettings.decode(Data(#"{"version":26,"exposure":0.5}"#.utf8)))
+        XCTAssertNil(old.rawDecoder)
+        XCTAssertEqual(LibRawBacking.decoder(for: raf, old), .libRaw)
+        XCTAssertEqual(LibRawBacking.decoder(for: raf, nil), .libRaw, "unedited")
+        XCTAssertEqual(LibRawBacking.decoder(for: nef, old), .apple)
+        var apple = old
+        apple.rawDecoder = .apple
+        XCTAssertEqual(LibRawBacking.decoder(for: raf, apple), .apple)
+        XCTAssertFalse(LibRawBacking.ownsDetail(raf, apple))
+        XCTAssertFalse(old.sameDecode(as: apple))
+    }
+
+    func testOnlyAnEditNamingADecoderSavesAsVersion27() throws {
+        var s = EditSettings()
+        XCTAssertLessThan(s.forStorage.version, EditSettings.rawDecoderVersion)
+        s.rawDecoder = .apple
+        XCTAssertEqual(s.forStorage.version, EditSettings.rawDecoderVersion)
+        let back = try XCTUnwrap(EditSettings.decode(s.encoded()))
+        XCTAssertEqual(back.rawDecoder, .apple)
+        // A newer app's decoder opens on the default.
+        let newer = try XCTUnwrap(EditSettings.decode(Data(#"{"version":27,"rawDecoder":"other"}"#.utf8)))
+        XCTAssertNil(newer.rawDecoder)
+    }
+
     func testNoiseFromBeforeTheSharpenerControlsGetsTheirDefaults() throws {
         let old = #"{"luminance":0.2,"color":0.6,"sharpness":0.85}"#
         let n = try JSONDecoder().decode(EditSettings.Noise.self, from: Data(old.utf8))

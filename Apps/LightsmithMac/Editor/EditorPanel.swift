@@ -665,7 +665,22 @@ private struct DetailControls: View {
     @ObservedObject var model: MacEditorModel
 
     var body: some View {
-        SectionHeader("Structure", first: true)
+        // An X-Trans RAF's decoder, for this photo (docs/LIBRAW-PLAN.md).
+        if let url = model.source?.url, LibRawBacking.canBack(url) {
+            SectionHeader("Decoder", first: true)
+            Picker("Decoder", selection: Binding(
+                get: { LibRawBacking.decoder(for: url, model.settings) },
+                // LibRaw is the default: stored as none, so the edit stays readable by older apps.
+                set: { model.settings.rawDecoder = $0 == .libRaw ? nil : $0 })) {
+                Text("LibRaw").tag(EditSettings.RAWDecoder.libRaw)
+                Text("Apple").tag(EditSettings.RAWDecoder.apple)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .disabled(model.readOnly)
+            .help("LibRaw keeps the finest detail on X-Trans RAFs; Apple is Core Image's own decode")
+        }
+        SectionHeader("Structure", first: !(model.source.map { LibRawBacking.canBack($0.url) } ?? false))
         EditSlider("Texture", value: $model.settings.texture, model: model)
         EditSlider("Clarity", value: $model.settings.clarity, model: model)
         EditSlider("Sharpening", value: $model.settings.sharpening, model: model)
@@ -683,9 +698,9 @@ private struct DetailControls: View {
         if let tuned = model.source?.tunedNoise {
             slider("Noise Reduction", \.luminance, tuned)
             slider("Color Noise", \.color, tuned)
-            // SPIKE: with a LibRaw backing, RAW Sharpening is our capture sharpener, with
-            // Capture One's other three controls and an eye showing what it adds.
-            if model.libRawBacking, let url = model.source?.url, LibRawBacking.canBack(url) {
+            // On LibRaw, RAW Sharpening is our capture sharpener, with Capture One's other three
+            // controls and an eye showing what it adds.
+            if let url = model.source?.url, LibRawBacking.uses(url, model.settings) {
                 HStack(spacing: 6) {
                     slider("RAW Sharpening", \.sharpness, tuned)
                     Button { model.showSharpening.toggle() } label: {

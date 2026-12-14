@@ -77,6 +77,10 @@ final class MacEditorModel: ObservableObject {
             if !dragging, replacing == nil { commit() }
             // The scopes' area is a place in the finished picture: re-framed, it's somewhere else.
             if scopeRegion != nil, settings.differs(in: .geometry, from: oldValue) { scopeRegion = nil }
+            // Moved onto LibRaw: its DNG, if it isn't made yet.
+            if settings.rawDecoder != oldValue.rawDecoder, let raw = source?.url, LibRawBacking.needsPreparing(raw, settings) {
+                prepareBacking(raw)
+            }
             if settings.maskVersions != loadedMaskVersions || settings.removalMasksKey != loadedRemovals { reloadMasks() }
             if settings.noise != oldValue.noise { fills.noiseChanged() }
             // Lens Blur needs the Subject (`EditSettings.usesMeasuredMasks`), from any tool.
@@ -227,17 +231,9 @@ final class MacEditorModel: ObservableObject {
             pictureChanged()
         }
     }
-    /// SPIKE: decode RAFs from LibRaw (`LibRawBacking`): the Spike menu's switch (⌃⌥L).
-    /// Changing it opens the photo again on the other decoder.
-    @Published var libRawBacking = LibRawBacking.isEnabled {
-        didSet {
-            guard libRawBacking != oldValue else { return }
-            LibRawBacking.isEnabled = libRawBacking
-            reopenForBacking()
-        }
-    }
+    /// RAFs whose LibRaw DNG is being made (`prepareBacking`).
     private var backingsPreparing: Set<URL> = []
-    /// SPIKE: the picture as what the capture sharpener adds (`LibRawBacking.showsSharpening`),
+    /// The picture as what the capture sharpener adds (`LibRawBacking.showsSharpening`),
     /// the eye beside RAW Sharpening. Off when leaving Detail.
     @Published var showSharpening = false {
         didSet {
@@ -248,22 +244,21 @@ final class MacEditorModel: ObservableObject {
         }
     }
 
-    /// Opens the current photo again (a new engine, so a new decode), on whichever decoder the
-    /// switch and the cache give it now; prepares its LibRaw DNG first if it needs one.
+    /// Opens the current photo again (a new engine, so a new decode) once its LibRaw DNG is made:
+    /// until then it showed Core Image's decode of the RAF.
     private func reopenForBacking() {
         guard let photo, let raw = source?.url else { return }
-        if LibRawBacking.needsPreparing(raw) { prepareBacking(raw); return }
         let ref = photo
         leave()
         engines.remove(raw)
         self.photo = nil
         open(ref.key, variant: ref.id)
-        say(LibRawBacking.backing(for: raw) != nil ? "Decoded with LibRaw." : "Decoded with Core Image.")
     }
 
-    /// Converts `raw` to its LibRaw DNG in the background, then reopens it if it's still shown.
+    /// Converts `raw` to its LibRaw DNG in the background, then reopens it if it's still shown
+    /// on LibRaw.
     private func prepareBacking(_ raw: URL) {
-        guard LibRawBacking.needsPreparing(raw), !backingsPreparing.contains(raw) else { return }
+        guard LibRawBacking.needsPreparing(raw, settings), !backingsPreparing.contains(raw) else { return }
         backingsPreparing.insert(raw)
         say("Decoding with LibRaw…")
         Task {
@@ -272,7 +267,7 @@ final class MacEditorModel: ObservableObject {
             switch result {
             case .success(let made):
                 Self.log.notice("\(made.report, privacy: .public)")
-                if source?.url == raw, libRawBacking { reopenForBacking() }
+                if source?.url == raw, LibRawBacking.uses(raw, settings) { reopenForBacking() }
             case .failure(let error):
                 say("LibRaw couldn't decode this photo: \(error.localizedDescription)", error: true)
             }
@@ -442,7 +437,7 @@ final class MacEditorModel: ObservableObject {
                 if tool == .masks { findMasks() }
                 if tool == .remove { beginRemoving() }
                 requestRender()
-                if LibRawBacking.needsPreparing(raw) { prepareBacking(raw) }
+                if LibRawBacking.needsPreparing(raw, start) { prepareBacking(raw) }
             } catch {
                 guard generation == self.generation else { return }
                 downloadProgress = nil

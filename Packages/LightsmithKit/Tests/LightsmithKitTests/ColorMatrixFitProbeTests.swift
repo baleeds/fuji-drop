@@ -32,8 +32,7 @@ final class ColorMatrixFitProbeTests: XCTestCase {
             let blocks = try cameraBlocks(raw)
             byModel[blocks.model, default: []].append((raw, blocks))
         }
-        let was = LibRawBacking.isEnabled
-        defer { LibRawBacking.isEnabled = was; DCPProfile.fitted = [:] }
+        defer { DCPProfile.fitted = [:] }
         for (model, shots) in byModel.sorted(by: { $0.key < $1.key }) {
             print("=== \(model): \(shots.map { $0.0.lastPathComponent }.joined(separator: ", "))")
             if ProcessInfo.processInfo.environment["LIGHTSMITH_FIT_SCAN"] != nil {
@@ -303,7 +302,6 @@ final class ColorMatrixFitProbeTests: XCTestCase {
     // MARK: Verify
 
     func verify(_ raw: URL) throws {
-        LibRawBacking.isEnabled = true
         if let cached = LibRawBacking.cacheURL(for: raw) { try? FileManager.default.removeItem(at: cached) }
         try LibRawBacking.prepare(raw)
         defer { if let cached = LibRawBacking.cacheURL(for: raw) { try? FileManager.default.removeItem(at: cached) } }
@@ -315,9 +313,8 @@ final class ColorMatrixFitProbeTests: XCTestCase {
             var s = EditSettings()
             s.noise = nil
             if let mireds { s.temperature = source.kelvin(miredOffset: mireds); s.tint = source.asShotTint + tint }
-            LibRawBacking.isEnabled = true
             let backed = try EditRenderer.decodeLinear(source, settings: s, scale: 0.25)
-            LibRawBacking.isEnabled = false
+            s.rawDecoder = .apple
             let apple = try EditRenderer.decodeLinear(source, settings: s, scale: 0.25)
             let mb = mean(backed), ma = mean(apple)
             let rg = (mb[0] / mb[1]) / (ma[0] / ma[1]), bg = (mb[2] / mb[1]) / (ma[2] / ma[1])
