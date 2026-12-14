@@ -85,6 +85,14 @@ extension EditSettings.MaskAdjustments {
     }
 }
 
+/// Each pixel's Texture, Clarity and Sharpening: the whole frame's, and the masks' own added by
+/// their masks (`DetailBands.adding`), for `DetailBands.apply(_: DetailAmounts)`.
+struct DetailAmounts {
+    var whole: EditSettings.MaskAdjustments
+    /// The masks' own, summed (red Sharpening, green Texture, blue Clarity); nil with none.
+    var masked: CIImage?
+}
+
 extension EditRenderer {
     /// One picture's detail bands, built once and shared by every region that uses them.
     struct DetailBands {
@@ -181,6 +189,33 @@ extension EditRenderer {
             return out.applyingFilter("CISRGBToneCurveToLinear").cropped(to: extent)
         }
 
+        /// The picture (linear) with every region's Texture, Clarity and Sharpening at once: at each
+        /// pixel, the whole frame's (`amounts.whole`) plus each mask's own by its mask
+        /// (`amounts.masked`), so overlapping masks add up and nothing is detailed twice.
+        func apply(_ amounts: DetailAmounts) -> CIImage {
+            let t = DetailTuning.self
+            let placeholder = encoded
+            let w = amounts.whole
+            let arguments: [Any] = [
+                encoded, sharp ?? placeholder, texture ?? placeholder, clarity ?? placeholder, colourMean ?? placeholder,
+                amounts.masked ?? CIImage(color: .black).cropped(to: extent),
+                CIVector(x: w.sharpening, y: w.texture, z: w.clarity, w: 0),
+                CIVector(x: t.sharpeningGain * noiseLimit, y: t.textureGain * noiseLimit, z: t.clarityGain, w: t.soften),
+                CIVector(x: sharp == nil ? 0 : 1, y: texture == nil ? 0 : 1, z: clarity == nil ? 0 : 1, w: colourMean == nil ? 0 : 1),
+                CIVector(x: t.chromaGain, y: t.chromaThreshold, z: 0, w: 0),
+            ]
+            let out = Self.kernels["dtSummed"]?.apply(extent: extent, arguments: arguments) ?? encoded
+            return out.applyingFilter("CISRGBToneCurveToLinear").cropped(to: extent)
+        }
+
+        /// `masked` with `own`'s Texture, Clarity and Sharpening added where `mask` is.
+        func adding(_ own: EditSettings.MaskAdjustments, mask: CIImage, to masked: CIImage?) -> CIImage {
+            let base = masked ?? CIImage(color: .black).cropped(to: extent)
+            return Self.kernels["dtAddAmount"]?.apply(extent: extent, arguments: [
+                base, mask, CIVector(x: own.sharpening, y: own.texture, z: own.clarity, w: 0),
+            ]) ?? base
+        }
+
         /// A kernel taking (the picture so far, the original encoded, `arguments`…).
         private func run(_ name: String, _ image: CIImage, _ arguments: [Any]) -> CIImage {
             Self.kernels[name]?.apply(extent: extent, arguments: [image, encoded] + arguments) ?? image
@@ -223,6 +258,36 @@ extension EditRenderer {
             float3 c = px.rgb - luma(px.rgb), m = mean.rgb - luma(mean.rgb), d = m - c;
             float w = clamp(1.0 - length(d) / limit, 0.0, 1.0);
             return float4(image.rgb + share * w * d, image.a);
+        }
+        // Each pixel's amounts (red Sharpening, green Texture, blue Clarity) with `own`'s added by
+        // the mask.
+        [[stitchable]] float4 dtAddAmount(coreimage::sample_t amount, coreimage::sample_t mask, float4 own) {
+            return float4(amount.rgb + mask.r * own.rgb, 1.0);
+        }
+        static float dtK(float a, float gain, float soften) {
+            a = clamp(a, -1.0, 1.0);
+            return a > 0.0 ? a * gain : a * soften;
+        }
+        // Every band at once, each from the original picture (as `apply` one region at a time),
+        // at this pixel's amounts: `whole` plus `masked` (red Sharpening, green Texture, blue
+        // Clarity). `gains`: theirs, with `soften` in w. `have`: which bands (and, in w, the
+        // colour mean) were made. `chroma`: Texture's colour smoothing gain and limit.
+        [[stitchable]] float4 dtSummed(coreimage::sample_t px, coreimage::sample_t blur, coreimage::sample_t tex,
+                                       coreimage::sample_t clar, coreimage::sample_t mean, coreimage::sample_t masked,
+                                       float4 whole, float4 gains, float4 have, float4 chroma) {
+            float3 a = whole.rgb + masked.rgb;
+            float l = luma(px.rgb), d = l - 0.5;
+            float add = 0.0;
+            if (have.x > 0.0) add += dtK(a.x, gains.x, gains.w) * (l - luma(blur.rgb));
+            if (have.y > 0.0) add += dtK(a.y, gains.y, gains.w) * (d - (tex.r * d + tex.g));
+            if (have.z > 0.0) add += dtK(a.z, gains.z, gains.w) * (d - (clar.r * d + clar.g));
+            float3 out = px.rgb + add;
+            if (have.w > 0.0 && a.y < -0.001) {
+                float3 c = px.rgb - l, m = mean.rgb - luma(mean.rgb), dd = m - c;
+                float w = clamp(1.0 - length(dd) / chroma.y, 0.0, 1.0);
+                out += min(-a.y * chroma.x, 1.0) * w * dd;
+            }
+            return float4(out, px.a);
         }
         // image + k × (luminance − its blur).
         [[stitchable]] float4 dtPlain(coreimage::sample_t image, coreimage::sample_t px, coreimage::sample_t blur, float k, float dark) {

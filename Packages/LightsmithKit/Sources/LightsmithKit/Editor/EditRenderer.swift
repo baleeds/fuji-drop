@@ -377,19 +377,29 @@ extension EditRenderer {
             picture = table.apply(to: picture, amount: s.lookAmount, white: StockLibrary.standardWhite)
             monochrome = table.isMonochrome
         }
-        // Detail: the Detail tool's on the whole frame, and in each mask that has its own, the
-        // two added (a mask's sliders are offsets on the whole frame's) and applied once, all from
-        // the same picture: sky −0.05 under a whole-frame +0.05 is exactly none, not a boost and
-        // then a cut.
+        // Detail: the Detail tool's on the whole frame, and in each mask that has its own, all
+        // added at each pixel (a mask's sliders are offsets on the whole frame's, overlapping
+        // masks add up) and applied once from the same picture: sky −0.05 under a whole-frame
+        // +0.05 is exactly none, not a boost and then a cut.
         let noiseLimit = DetailTuning.noiseLimit(noise, exposure: s.exposure)
         let whole = s.detail
         // A mask's own detail; an edit from version 12 or earlier keeps its masks' Clarity as it
         // made it (below), the rest goes through the bands like any edit's.
         func own(_ layer: Mask) -> EditSettings.MaskAdjustments { s.bandDetail(layer.adjustments) }
         let detailed = layers == nil ? [] : s.activeLayers.filter { own($0).usesDetail }
+        // The most and least any pixel can get, so the bands made cover every sum.
+        func extreme(_ pick: (Double) -> Double) -> EditSettings.MaskAdjustments {
+            detailed.map(own).reduce(whole) { sum, a in
+                var sum = sum
+                sum.detail = .init(clarity: sum.clarity + pick(a.clarity), texture: sum.texture + pick(a.texture),
+                                   sharpening: sum.sharpening + pick(a.sharpening))
+                return sum
+            }
+        }
         if whole.usesDetail || !detailed.isEmpty,
-           let bands = DetailBands(picture, using: [whole] + detailed.map { own($0).addingDetail(whole) }, noiseLimit: noiseLimit) {
-            if whole.usesDetail { picture = bands.apply(whole) }
+           let bands = DetailBands(picture, using: [whole, extreme { max($0, 0) }, extreme { min($0, 0) }]
+                                       + detailed.map { own($0).addingDetail(whole) }, noiseLimit: noiseLimit) {
+            var amounts = DetailAmounts(whole: whole)
             if let layers {
                 // Skin is left to Face Enhance: a mask's detail stops at it (the subject's Texture
                 // for clothes and hair made faces' pores show; owner, Dec 2). It keeps the whole
@@ -397,9 +407,10 @@ extension EditRenderer {
                 let skin = layers.mask(.skin)
                 for layer in detailed {
                     guard let mask = layers.mask(layer).map({ layers.minus($0, skin) }) else { continue }
-                    picture = blend(bands.apply(own(layer).addingDetail(whole)), over: picture, mask: mask)
+                    amounts.masked = bands.adding(own(layer), mask: mask, to: amounts.masked)
                 }
             }
+            picture = bands.apply(amounts)
         }
         if let layers {
             if s.unsharpClarity {

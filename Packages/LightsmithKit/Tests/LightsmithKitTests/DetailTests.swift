@@ -108,6 +108,24 @@ final class DetailTests: XCTestCase {
                              "an old edit's mask Texture goes through the bands")
     }
 
+    /// Overlapping masks add up, applied once: two masks of +0.3 over the same pixels are +0.6,
+    /// and a mask over half the frame adds only there.
+    func testOverlappingMasksDetailAddsUp() throws {
+        let picture = ridge()
+        let (w, h) = (Int(picture.extent.width), Int(picture.extent.height))
+        let all = EditRenderer.lumaImage([Float](repeating: 1, count: w * h), width: w, height: h)
+        let third = EditSettings.MaskAdjustments(texture: 0.3), most = EditSettings.MaskAdjustments(texture: 0.6)
+        let b = try bands(picture, most)
+        var two = DetailAmounts(whole: .init())
+        two.masked = b.adding(third, mask: all, to: b.adding(third, mask: all, to: nil))
+        var one = DetailAmounts(whole: .init())
+        one.masked = b.adding(most, mask: all, to: nil)
+        let summed = swing(b.apply(two))
+        XCTAssertEqual(summed, swing(b.apply(one)), accuracy: 0.001)
+        XCTAssertEqual(summed, swing(b.apply(DetailAmounts(whole: most))), accuracy: 0.001, "the same as the whole frame's")
+        XCTAssertGreaterThan(summed, swing(b.apply(DetailAmounts(whole: third))) + 0.005)
+    }
+
     func testTextureAndSharpeningAloneUseTheMasks() {
         var s = EditSettings()
         s[.sky].texture = -0.4
