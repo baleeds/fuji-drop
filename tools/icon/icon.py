@@ -1,6 +1,6 @@
 """Draws the app icon (three ridges, blue, green and red, each outlined like a histogram channel, seen
-through a hexagon like an aperture) as SVG: the night artwork, which iOS shows in both light and dark mode and the Mac
-uses too, the tinted appearance, and the artwork in a rounded tile ("mark") the connect screen shows. Render with render.sh.
+through a hexagon like an aperture) as SVG: the day artwork for iOS in light mode, the night artwork for iOS in dark mode
+and for the Mac, the tinted appearance, and the artwork in a rounded tile ("mark") the connect screen shows. Render with render.sh.
 
 The ridges are smooth curves through a handful of points (Catmull-Rom, written out as cubic Beziers),
 so the SVG stays small and opens cleanly in a vector editor."""
@@ -20,17 +20,22 @@ STROKE = 14
 FRAME_R = 430
 FRAME = [(512 + FRAME_R * math.cos(math.radians(-90 + 60 * i)), 512 + FRAME_R * math.sin(math.radians(-90 + 60 * i)))
          for i in range(6)]
-FRAME_STROKE = 24
+FRAME_STROKE = 30
 # Each corner is rounded off along a fifth of each side it joins.
 FRAME_ROUND = 0.2
 
-# Colours: night for the icon in light and dark mode, greys on black for tinted (iOS tints by luminance).
+# Colours: day for iOS light mode, night for dark mode and the Mac, greys on black for tinted (iOS tints by luminance).
 PALETTES = {
     "night": dict(
         sky='<radialGradient id="sky" cx=".48" cy=".28" r=".75"><stop offset="0" stop-color="#2E2F47"/>'
             '<stop offset=".6" stop-color="#1B2040"/><stop offset="1" stop-color="#11142A"/></radialGradient>',
         inside=("#34365A", "#1E2244"), frame="#FFA500",
         blue=("#3236A6", "#4F86FF"), green=("#178890", "#5BEB9A"), red=("#B0607F", "#653652", "#FF6680")),
+    "day": dict(
+        sky='<radialGradient id="sky" cx=".48" cy=".28" r=".75"><stop offset="0" stop-color="#FFFFFF"/>'
+            '<stop offset=".6" stop-color="#F3F1EC"/><stop offset="1" stop-color="#E6E3DC"/></radialGradient>',
+        inside=("#FFF6E3", "#FBE9C8"), frame="#F29500",
+        blue=("#8FA8FF", "#2E6BFF"), green=("#7FDDB8", "#17B565"), red=("#F5A3B5", "#E07A93", "#F0365A")),
     "tinted": dict(
         sky='<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000"/>'
             '<stop offset="1" stop-color="#000"/></linearGradient>',
@@ -74,7 +79,7 @@ def artwork(mode):
     sx = w / 1000
     sy = sx * 1.2
     tx, ty = x0 - 10 * sx, y0 + 0.25 * h - 458 * sy  # 458: the blue summit
-    stroke = STROKE * 1.2 / sx  # in the ridges' own units, so it stays a line at icon scale
+    stroke = STROKE * 1.5 / sx  # in the ridges' own units, so it stays a line at icon scale
     frame = rounded(FRAME, FRAME_ROUND)
 
     def band(pts, fill):  # closed far below the frame, which clips it
@@ -114,5 +119,5 @@ def icon(mode):
 
 
 if __name__ == "__main__":
-    for mode in ("night", "tinted", "mark"):
+    for mode in ("day", "night", "tinted", "mark"):
         open(f"{sys.argv[1]}/icon-{mode}.svg", "w").write(icon(mode))

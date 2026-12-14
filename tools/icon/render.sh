@@ -5,8 +5,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 out="$here/../../Apps/Lightsmith/Assets.xcassets/AppIcon.appiconset"
 tmp=$(mktemp -d)
 python3 "$here/icon.py" "$tmp"
-# The night artwork in light and dark mode (the catalog has no separate dark image), and the tinted one.
-for m in night tinted; do
+# The day artwork (light mode), the night artwork (dark mode) and the tinted one.
+for m in day night tinted; do
   rsvg-convert -w 1024 -h 1024 "$tmp/icon-$m.svg" -o "$tmp/$m.png"
   # App icons must be opaque RGB (no alpha channel).
   magick "$tmp/$m.png" -background black -alpha remove -alpha off "PNG24:$out/icon-$m.png"
