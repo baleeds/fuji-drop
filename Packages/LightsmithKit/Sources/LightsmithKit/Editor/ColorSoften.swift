@@ -8,8 +8,13 @@ import Foundation
 /// `(max − c) / max`, the largest of the three. 0 is grey, 1 sRGB's edge (a channel at zero), more
 /// a colour outside sRGB (a channel below zero). Distances below the threshold are left alone;
 /// above it they're compressed so the limit lands on the edge, `power` setting the knee (ACES's
-/// 1.2 is sharper: it barely moves a colour just above the threshold). The
-/// brightest channel never moves, so a colour keeps its hue roughly and only loses saturation.
+/// 1.2 is sharper: it barely moves a colour just above the threshold). The curve raises the weak
+/// channels under a fixed brightest one, which lightens what it softens (a red like DSCF2826's
+/// leash +0.3 stop at 100), so each softened colour is then scaled back to its own luminance: it
+/// keeps its brightness and roughly its hue, and only loses saturation. Through a stock it comes
+/// out slightly darker than before (the leash L* −1.2 at 50 and 100), which the owner liked; a
+/// further darkening by how much was taken off (2 stops per unit) was too heavy on colours
+/// outside sRGB and was dropped (Dec 14). Colours under the threshold are untouched, exactly.
 ///
 /// One slider moves both ends: threshold 1 − 0.45·amount, limit 1 + amount. The owner liked ACES's
 /// own curve (0.8 → 1.2, power 1.2) on the before/after sheet (Dec 14), where it took the edge off
@@ -59,7 +64,10 @@ enum ColorSoften {
             let x = (d - t) / s
             return m - (t + s * x / pow(1 + pow(x, power), 1 / power)) * m
         }
-        return SIMD3(one(c.x), one(c.y), one(c.z))
+        let soft = SIMD3(one(c.x), one(c.y), one(c.z))
+        let before = SRGB.luma(c.x, c.y, c.z), after = SRGB.luma(soft.x, soft.y, soft.z)
+        // A colour far outside sRGB can have no luminance to keep (negative): it stays as softened.
+        return before > 1e-6 && after > 1e-6 ? soft * (before / after) : soft
     }
 
     private static let kernel: CIColorKernel? = MetalKernels.colorKernels(source, label: "Soften")["colorSoften"]
@@ -75,8 +83,10 @@ enum ColorSoften {
         float3 d = (m - c) / m;
         float3 x = max(d - threshold, 0.0) / scale;
         float3 dc = threshold + scale * x / pow(1.0 + pow(x, \(Float(power))), \(Float(1 / power)));
-        float3 soft = m - dc * m;
-        return float4(select(c, soft, d > threshold), p.a);
+        float3 soft = select(c, m - dc * m, d > threshold);
+        float3 w = float3(0.2126, 0.7152, 0.0722);
+        float before = dot(c, w), after = dot(soft, w);
+        return float4(before > 1e-6 && after > 1e-6 ? soft * (before / after) : soft, p.a);
     }
     """
 }

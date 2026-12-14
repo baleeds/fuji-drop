@@ -20,7 +20,7 @@ final class ColorSoftenTests: XCTestCase {
 
     let samples: [SIMD3<Double>] = [
         SIMD3(0.5, 0.5, 0.5), SIMD3(0.9, 0.05, 0.04), SIMD3(0.02, 0.4, 0.6), SIMD3(0.3, 0.25, 0.2),
-        SIMD3(0.8, -0.05, 0.1), SIMD3(-0.03, 0.2, 0.7), SIMD3(2.5, 0.2, 0.1), SIMD3(0.6, 0.55, 0.08),
+        SIMD3(0.8, -0.05, 0.1), SIMD3(-0.03, 0.2, 0.7), SIMD3(2.5, 0.2, 0.1), SIMD3(0.6, 0.55, 0.08), SIMD3(0.2, -0.3, 1.0),
     ]
 
     func testKernelMatchesReference() {
@@ -34,14 +34,30 @@ final class ColorSoftenTests: XCTestCase {
         }
     }
 
+    /// A softened colour keeps its luminance (the curve alone would lighten it); one under the
+    /// threshold is untouched.
+    func testKeepsLuminance() {
+        let leash = SIMD3(1, 0.14, 0.14), soft = ColorSoften.reference(leash, amount: 1)
+        XCTAssertEqual(SRGB.luma(soft.x, soft.y, soft.z), SRGB.luma(leash.x, leash.y, leash.z), accuracy: 1e-9)
+        XCTAssertLessThan(distance(soft), distance(leash) - 0.05)
+        XCTAssertLessThan(soft.x, leash.x, "the brightest channel comes down to keep the luminance")
+        let skin = SIMD3(1, 0.5, 0.46)
+        XCTAssertEqual(ColorSoften.reference(skin, amount: 1), skin, "untouched colours stay exactly")
+        // No luminance to keep (far outside sRGB): softened, not blacked out.
+        let deep = SIMD3(0.2, -0.3, 1.0)
+        let softened = ColorSoften.reference(deep, amount: 1)
+        XCTAssertGreaterThan(softened.max(), 0.5)
+        XCTAssertLessThan(distance(softened), distance(deep))
+    }
+
     func testNoneChangesNothing() {
         for c in samples { XCTAssertEqual(ColorSoften.reference(c, amount: 0), c) }
         let image = CIImage(color: .red).cropped(to: CGRect(x: 0, y: 0, width: 2, height: 2))
         XCTAssertTrue(ColorSoften.apply(image, amount: 0) === image)
     }
 
-    /// The default: nothing below 0.775, 1.5 lands on sRGB's edge; the brightest channel stays, so
-    /// only saturation moves. And at 100 skin (under 0.55) is left alone.
+    /// The default: nothing below 0.775, 1.5 lands on sRGB's edge; a channel under the threshold
+    /// keeps its share of the brightest. And at 100 skin (under 0.55) is left alone.
     func testDefaultCurve() {
         let (t, l) = ColorSoften.curve(EditSettings.defaultSoften)
         XCTAssertEqual(t, 0.775, accuracy: 1e-9)
@@ -51,8 +67,7 @@ final class ColorSoftenTests: XCTestCase {
         let atLimit = SIMD3(1.0, -0.5, 0.5) // distance 1.5
         let soft = ColorSoften.reference(atLimit, amount: 0.5)
         XCTAssertEqual(distance(soft), 1, accuracy: 1e-6)
-        XCTAssertEqual(soft.x, 1, "the brightest channel stays")
-        XCTAssertEqual(soft.z, 0.5, "a channel under the threshold stays")
+        XCTAssertEqual(soft.z / soft.x, 0.5, accuracy: 1e-9, "a channel under the threshold keeps its share")
         // The table the curve was picked from: the leash's 0.86 → 0.84 at 50, 0.76 at 100.
         let leash = SIMD3(1, 0.14, 0.5)
         XCTAssertEqual(distance(ColorSoften.reference(leash, amount: 0.5)), 0.84, accuracy: 0.005)
