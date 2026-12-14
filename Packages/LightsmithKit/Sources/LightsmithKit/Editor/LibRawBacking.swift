@@ -232,51 +232,51 @@ public enum LibRawBacking {
         return i.applyingFilter("CIColorMatrix", parameters: ["inputRVector": w, "inputGVector": w, "inputBVector": w])
     }
 
-    private static let lumaKeep = CIColorKernel(source: """
-        kernel vec4 lumaKeep(__sample detail, __sample colour) {
-          vec3 w = vec3(0.2126, 0.7152, 0.0722);
-          return vec4(colour.rgb + (dot(detail.rgb, w) - dot(colour.rgb, w)), detail.a);
-        }
-        """)!
+    private static let kernels = MetalKernels.colorKernels(source, label: "LibRaw detail")
 
+    static let source = """
+    #include <CoreImage/CoreImage.h>
+    using namespace metal;
+
+    static float luma(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
+
+    // `colour`'s colour with `detail`'s brightness.
+    [[stitchable]] float4 lrLumaKeep(coreimage::sample_t detail, coreimage::sample_t colour) {
+        return float4(colour.rgb + (luma(detail.rgb) - luma(colour.rgb)), detail.a);
+    }
     // Guided filter (He et al.) on brightness, self-guided: smooths where the local variance is
     // about the noise's, keeps edges and texture where it's well above. Variance is taken about
     // the local mean (not E[x²] − E[x]²), so the half-float working format keeps its precision.
-    private static let squaredDeviation = CIColorKernel(source: """
-        kernel vec4 lnrDeviation(__sample image, __sample mean) {
-          vec3 w = vec3(0.2126, 0.7152, 0.0722);
-          float d = dot(image.rgb, w) - mean.r;
-          return vec4(d * d, 0.0, 0.0, 1.0);
-        }
-        """)!
-    private static let coefficients = CIColorKernel(source: """
-        kernel vec4 lnrCoefficients(__sample mean, __sample variance, float eps) {
-          float a = variance.r / (variance.r + eps);
-          return vec4(a, mean.r * (1.0 - a), 0.0, 1.0);
-        }
-        """)!
-    private static let applyCoefficients = CIColorKernel(source: """
-        kernel vec4 lnrApply(__sample image, __sample ab) {
-          vec3 w = vec3(0.2126, 0.7152, 0.0722);
-          float l = dot(image.rgb, w);
-          return vec4(image.rgb + (ab.r * l + ab.g - l), image.a);
-        }
-        """)!
-    /// Capture sharpening on brightness: unsharp mask (`detail` against `blurred`), edges below
-    /// `threshold` faded out, and with `halo` the result held toward the 3×3 neighbourhood's own
-    /// range (`low`, `high`: brightness) so edges don't overshoot into bright and dark rims.
-    private static let captureSharpen = CIColorKernel(source: """
-        kernel vec4 capSharpen(__sample image, __sample blurred, __sample low, __sample high,
-                               float amount, float threshold, float halo) {
-          vec3 w = vec3(0.2126, 0.7152, 0.0722);
-          float l = dot(image.rgb, w);
-          float d = l - dot(blurred.rgb, w);
-          float k = threshold > 0.0 ? smoothstep(0.5 * threshold, 1.5 * threshold, abs(d)) : 1.0;
-          float s = l + amount * k * d;
-          s = mix(s, clamp(s, low.r, high.r), halo);
-          return vec4(image.rgb + (s - l), image.a);
-        }
-        """)!
+    [[stitchable]] float4 lrDeviation(coreimage::sample_t image, coreimage::sample_t mean) {
+        float d = luma(image.rgb) - mean.r;
+        return float4(d * d, 0.0, 0.0, 1.0);
+    }
+    [[stitchable]] float4 lrCoefficients(coreimage::sample_t mean, coreimage::sample_t variance, float eps) {
+        float a = variance.r / (variance.r + eps);
+        return float4(a, mean.r * (1.0 - a), 0.0, 1.0);
+    }
+    [[stitchable]] float4 lrApply(coreimage::sample_t image, coreimage::sample_t ab) {
+        float l = luma(image.rgb);
+        return float4(image.rgb + (ab.r * l + ab.g - l), image.a);
+    }
+    // Capture sharpening on brightness: unsharp mask (`image` against `blurred`), edges below
+    // `threshold` faded out, and with `halo` the result held toward the 3×3 neighbourhood's own
+    // range (`low`, `high`: brightness) so edges don't overshoot into bright and dark rims.
+    [[stitchable]] float4 lrSharpen(coreimage::sample_t image, coreimage::sample_t blurred, coreimage::sample_t low,
+                                    coreimage::sample_t high, float amount, float threshold, float halo) {
+        float l = luma(image.rgb);
+        float d = l - luma(blurred.rgb);
+        float k = threshold > 0.0 ? smoothstep(0.5 * threshold, 1.5 * threshold, fabs(d)) : 1.0;
+        float s = l + amount * k * d;
+        s = mix(s, clamp(s, low.r, high.r), halo);
+        return float4(image.rgb + (s - l), image.a);
+    }
+    """
+
+    /// `name`'s kernel on `arguments` over `extent`; nil if it's missing.
+    private static func run(_ name: String, _ extent: CGRect, _ arguments: [Any]) -> CIImage? {
+        kernels[name]?.apply(extent: extent, arguments: arguments)
+    }
 
     /// Our noise reduction and sharpening on a backed decode at `scale` (of full size), driven by
     /// the edit's `noise` (each 0…1, Core Image's scale), on the sRGB-encoded picture:
@@ -305,10 +305,10 @@ public enum LibRawBacking {
                 i.clampedToExtent().applyingFilter("CIBoxBlur", parameters: [kCIInputRadiusKey: 2 * radius + 1]).cropped(to: e)
             }
             let mean = box(luma(enc))
-            if let dev = squaredDeviation.apply(extent: e, arguments: [enc, mean]) {
+            if let dev = run("lrDeviation", e, [enc, mean]) {
                 let sigma = 0.02 * noise.luminance
-                if let ab = coefficients.apply(extent: e, arguments: [mean, box(dev), sigma * sigma]),
-                   let out = applyCoefficients.apply(extent: e, arguments: [enc, box(ab)]) {
+                if let ab = run("lrCoefficients", e, [mean, box(dev), sigma * sigma]),
+                   let out = run("lrApply", e, [enc, box(ab)]) {
                     enc = out
                 }
             }
@@ -318,7 +318,7 @@ public enum LibRawBacking {
             var colour = enc.clampedToExtent()
             if full { colour = colour.applyingFilter("CIMedianFilter") }
             if radius > 0.3 { colour = colour.applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: radius]) }
-            enc = lumaKeep.apply(extent: e, arguments: [enc, colour.cropped(to: e)]) ?? enc
+            enc = run("lrLumaKeep", e, [enc, colour.cropped(to: e)]) ?? enc
         }
         if noise.sharpness > 0.001, full {
             let blurred = enc.clampedToExtent()
@@ -331,7 +331,7 @@ public enum LibRawBacking {
                 high = gray.applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: 1]).cropped(to: e)
             }
             let args: [Any] = [enc, blurred, low, high, 1.6 * noise.sharpness, noise.threshold / 255, noise.halo]
-            enc = captureSharpen.apply(extent: e, arguments: args) ?? enc
+            enc = run("lrSharpen", e, args) ?? enc
         }
         return expose(enc.applyingFilter("CISRGBToneCurveToLinear"), -gain).cropped(to: e)
     }

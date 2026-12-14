@@ -27,7 +27,7 @@ enum MetalKernels {
          ("Film light", FilmLight.source), ("Color tools", ColorTools.source),
          ("Detail", EditRenderer.DetailBands.source), ("Dehaze", EditRenderer.dehazeSource),
          ("Scene model input", SceneModelInput.logLumaSource), ("Lens blur", LensBlur.source),
-         ("Sharpening map", SharpeningMap.source)]
+         ("Sharpening map", SharpeningMap.source), ("LibRaw detail", LibRawBacking.source)]
     }
 
     /// The source's kernel names, in order: its `[[stitchable]]` functions.
