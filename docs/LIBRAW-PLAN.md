@@ -41,13 +41,10 @@ Measured Dec 13 (renders adjusted to the same tone, high-pass RMS of brightness)
   - White balance is carried as a change from as-shot (mireds and tint units). The same light
     reads as different Kelvin and tint through the two colour paths: on an X-T4 frame,
     5051 K tint 2.3 against Apple's 5070 K tint 19.7, which turned 7335 green before the fix.
-- **Colour matrices.** The backing carries a DCP's two colour and forward matrices
-  (`DCPProfile`; `ProfileSource.dcpMatrices`), built into the code for the X-T1 and X-T4 from
-  RawTherapee's profiles.
-  - X-T1: within 3 % of Apple's colour at every white balance tried. LibRaw's single matrix was
-    10 % redder 60 mired cooler.
-  - X-T4: the profile overshoots, with R/G 0.83 at 60 mired cooler. **Open.**
-  - Core Image appears to ignore a DCP's hue/saturation map.
+- **Colour matrices.** The backing carries our own colour and forward matrices
+  (`DCPProfile.builtIn`), fitted to Core Image's colour (step 1, below), for the X-T1, X-E2, X-E1
+  and X-T4. Other bodies get LibRaw's single (Adobe) matrix. Backings made with RawTherapee's
+  matrices (format v3) are deleted.
 - **Our detail step** (`detail`), on the sRGB-encoded picture, brightened first by the
   exposure still to come so strengths match the final photo:
   - **Noise Reduction:** a guided filter on brightness, 5×5, with ε = (0.02 × slider)².
@@ -100,18 +97,47 @@ Not yet measured: an X-T4 backing on the phone.
 
 ## Next
 
-### 1. Our own colour matrices
+### 1. Our own colour matrices: done (Dec 14)
 
-- **Why:** the X-T1 matrices come from a profile copyrighted by its author, Maciej Dworak, with
-  no licence on record, so they can't ship. The X-T4 profile (CC0) overshoots when cooled.
-- **Approach:** fit each camera's two matrices (tungsten, daylight) to Apple's own colour.
-  - Both decodes of the same RAF are at hand: LibRaw's camera RGB and Apple's output.
-  - The fit makes the matrices ours, matches the colour edits were made in, and works for any
-    X-Trans camera.
-- **Measure it the way the X-T1 profile was checked:** R/G and B/G against Apple at as-shot and
-  at ±60 mired, on the samples (DSCF2826, 7335 X-T4, others).
-  - Then replace the built-in RawTherapee matrices and delete the file fallback
-    (`profileDirectory`).
+- **Why:** the X-T1 matrices came from a profile copyrighted by its author, Maciej Dworak, with no
+  licence on record, so they couldn't ship. The X-T4 profile (CC0) overshot when cooled.
+- **How** (`ColorMatrixFitProbeTests`, gated by `LIGHTSMITH_RAFS`): LibRaw's camera RGB (the
+  backing's samples) and Core Image's linear decode of the same RAF, with its white balance set
+  to each illuminant (Standard A, D65), averaged over 16 px blocks. A 3×3 fit of one to the
+  other gives the illuminant's camera neutral, forward matrix and colour matrix. Blocks Core
+  Image renders with a channel under 15 % of the brightest are left out (it clamps there).
+- **Fits:**
+  - X-T1: Standard A and D65, pooled over seven frames (daylight, shade, a night interior).
+  - X-E2: the X-T1's matrices. Same sensor; its camera neutrals measured the same as the
+    X-T1's at every temperature where they could be measured.
+  - X-E1, X-T4: D65 only. Their Standard A fits failed: 15–25 % median error in the fit (against
+    1.3 % and 2.9 % at D65), and the X-T4's camera neutral came out negative. A second matrix made from the D65 colour and a
+    Standard A neutral extrapolated from grey blocks did no better than none. Only one X-T4
+    RAF is on hand, a daylight portrait.
+- **Measured** against Core Image through the editor's own path (the backing decoded with the
+  edit's white balance carried as a change from as shot). Median per-block chroma error, %:
+
+  | Frame | As shot | +60 mired | −60 mired | Tint +20 | 3000 K | 4500 K | 6500 K | 8000 K |
+  |---|---|---|---|---|---|---|---|---|
+  | X-T1 DSCF2826 | 0.5 | 0.6 | 0.7 | 0.6 | 1.8 | 0.7 | 0.6 | 0.6 |
+  | X-T1 DSCF7134 | 0.4 | 0.3 | 1.1 | 0.5 | 3.9 | 0.8 | 0.4 | 0.3 |
+  | X-T1 DSCF3734 | 3.8 | 3.2 | 4.8 | 3.7 | 7.2 | 4.2 | 3.3 | 3.2 |
+  | X-T1 DSCF3828 (night) | 2.8 | 3.1 | 2.8 | 2.7 | 2.8 | 3.1 | 3.9 | 9.2 |
+  | X-T1 DSCF1817 (not in the fit) | 2.0 | 1.6 | 2.1 | 2.0 | 1.7 | 2.0 | 1.7 | 1.6 |
+  | X-E2 DSCF6313 (not in the fit) | 0.9 | 0.9 | 1.1 | 0.9 | 2.4 | 1.0 | 0.9 | 0.9 |
+  | X-E2 DSCF6405 (not in the fit) | 0.2 | 0.3 | 0.6 | 0.2 | 3.3 | 0.8 | 0.2 | 0.2 |
+  | X-E1 DSCF0003 | 1.0 | 3.0 | 4.9 | 2.4 | 24.0 | 3.7 | 1.8 | 2.6 |
+  | X-E1 DSCF0575 | 2.7 | 3.4 | 4.8 | 3.7 | 6.8 | 2.8 | 3.6 | 5.6 |
+  | X-T4 9228767335 | 4.3 | 6.5 | 6.2 | 4.3 | 14.4 | 5.0 | 6.6 | 7.1 |
+
+  RawTherapee's matrices, for comparison: X-T1 DSCF2826 2.6 / 1.7 / 3.8 / 2.4 / 1.5 / 3.5 /
+  2.8 / 1.7, DSCF7134 3.0 / 1.6 / 4.2 / 2.7 / 9.3 / 3.5 / 2.7 / 1.6, DSCF3734 7.5 / 9.3 /
+  6.2 / 7.2 / 12.9 / 5.3 / 9.4 / 9.2; X-T4 5.4 / 7.2 / 23.8 / 6.8 / 73.0 / 10.6 / 6.6 / 8.0.
+- Brightness (G) matches within 0.01 stops on the X-T1 and X-E2. The X-T4 is 0.15 stops darker
+  and X-E1 DSCF0003 0.11 stops darker.
+- **Open:** the X-E1 and X-T4 at warm white balances (14–24 % at 3000 K). Warm-lit RAFs from
+  those bodies would show whether a Standard A fit can work. Other X-Trans bodies (X-T2, X-T3,
+  X-Pro, …) have no fit yet and use LibRaw's matrix.
 
 ### 2. The decoder as a property of the photo
 
