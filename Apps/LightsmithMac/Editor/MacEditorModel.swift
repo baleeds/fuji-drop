@@ -244,11 +244,10 @@ final class MacEditorModel: ObservableObject {
     /// until then it showed Core Image's decode of the RAF.
     private func reopenForBacking() {
         guard let photo, let raw = source?.url else { return }
-        let ref = photo
         leave()
         engines.remove(raw)
         self.photo = nil
-        open(ref.key, variant: ref.id)
+        open(photo.key, variant: photo.id)
     }
 
     /// Converts `raw` to its LibRaw DNG in the background, then reopens it if it's still shown.
@@ -257,7 +256,8 @@ final class MacEditorModel: ObservableObject {
         backingsPreparing.insert(raw)
         say("Decoding with LibRaw…")
         Task {
-            let result = await Task.detached(priority: .userInitiated) { Result { try LibRawBacking.prepare(raw) } }.value
+            // One at a time with the library's other full-size RAW decodes (hundreds of MB each).
+            let result = await Background.raw { Result { try LibRawBacking.prepare(raw) } }
             backingsPreparing.remove(raw)
             switch result {
             case .success(let made):
@@ -432,7 +432,7 @@ final class MacEditorModel: ObservableObject {
                 if tool == .masks { findMasks() }
                 if tool == .remove { beginRemoving() }
                 requestRender()
-                if LibRawBacking.needsPreparing(raw) { prepareBacking(raw) }
+                prepareBacking(raw)
             } catch {
                 guard generation == self.generation else { return }
                 downloadProgress = nil

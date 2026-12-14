@@ -107,8 +107,6 @@ final class ColorMatrixFitProbeTests: XCTestCase {
                 print("  -- backed with the \(label) matrices / Apple")
                 for (raw, _) in shots {
                     DCPProfile.fitted[model] = fitted
-                    DCPProfile.useFitted = fitted != nil
-                    defer { DCPProfile.useFitted = false }
                     try verify(raw)
                 }
             }

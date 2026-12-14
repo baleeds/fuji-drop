@@ -54,11 +54,10 @@ public struct DCPProfile: Sendable {
 
     /// Probe only (`ColorMatrixFitProbeTests`): matrices to use in place of `builtIn`.
     nonisolated(unsafe) static var fitted: [String: Matrices] = [:]
-    nonisolated(unsafe) static var useFitted = false
 
     /// The built-in matrices for `model` (e.g. "X-T1"), nil if there are none.
     public init?(model: String) {
-        guard let m = Self.useFitted ? Self.fitted[model] : Self.builtIn[model] else { return nil }
+        guard let m = Self.fitted[model] ?? Self.builtIn[model] else { return nil }
         func srational(_ tag: UInt16, _ v: [(Int32, Int32)]) -> Entry {
             var d = Data()
             for (n, q) in v {

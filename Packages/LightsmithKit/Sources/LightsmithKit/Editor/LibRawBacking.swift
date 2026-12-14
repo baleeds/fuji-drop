@@ -16,20 +16,13 @@ import Foundation
 /// noise controls drive our own (`detail`). Other RAWs decode with Core Image.
 public enum LibRawBacking {
     /// Whether `raw` decodes with LibRaw: an X-Trans RAF.
-    public static func uses(_ raw: URL) -> Bool { canBack(raw) && !forcesApple }
+    public static func uses(_ raw: URL) -> Bool { raw.pathExtension.lowercased() == "raf" && !forcesApple }
 
     /// Probes only: Core Image's decode of every RAW, to compare with LibRaw's.
     nonisolated(unsafe) static var forcesApple = false
 
     /// How backings are stored: lossless JPEG, about half the size of uncompressed.
     nonisolated(unsafe) static var compression = DNGWriter.Compression.losslessJPEG
-
-    /// The backing's colour matrices: our own for the bodies we've fitted (`DCPProfile.builtIn`),
-    /// else LibRaw's single (Adobe, D65) matrix.
-    static func profile(model: String) -> DCPProfile? { DCPProfile(model: model) }
-
-    /// A RAW this can back: X-Trans RAFs.
-    public static func canBack(_ raw: URL) -> Bool { raw.pathExtension.lowercased() == "raf" }
 
     static var directory: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -44,7 +37,7 @@ public enum LibRawBacking {
     }
 
     /// The format's part of a backing's name; a backing in any other is deleted (`removeOldFormats`).
-    static var formatSuffix: String { "-v4.dng" }
+    static let formatSuffix = "-v4.dng"
 
     /// The DNG to decode in place of `raw`, once it has been prepared. Marks it used (its
     /// modification date, at most hourly) for `trim`.
@@ -63,22 +56,15 @@ public enum LibRawBacking {
     /// The most the backings may take together; past it the least recently used go (`trim`).
     /// 3 GB on a Mac, 1 GB on the phone.
     #if os(iOS)
-    nonisolated(unsafe) public static var cacheLimit: Int64 = 1 << 30
+    static let cacheLimit: Int64 = 1 << 30
     #else
-    nonisolated(unsafe) public static var cacheLimit: Int64 = 3 << 30
+    static let cacheLimit: Int64 = 3 << 30
     #endif
 
     /// Whether `raw` decodes from a backing that isn't made yet.
     public static func needsPreparing(_ raw: URL) -> Bool {
         uses(raw) && backing(for: raw) == nil
     }
-
-    /// Whether our noise reduction and sharpening (`detail`) stand in for Core Image's: a RAF on
-    /// LibRaw, backed or not. Unbacked (a library render before the backing is made, the Mac's
-    /// editor while it's being made, a RAF LibRaw can't decode), Core Image's own noise
-    /// reduction, sharpening and moiré reduction are turned off on its decode, so the controls
-    /// mean the same as on the backing.
-    public static func ownsDetail(_ raw: URL) -> Bool { uses(raw) }
 
     private static let exportLock = NSLock()
     nonisolated(unsafe) private static var exportBackings: [String: URL] = [:]
@@ -95,13 +81,11 @@ public enum LibRawBacking {
             exportLock.withLock { exportBackings[key] = nil }
             try? FileManager.default.removeItem(at: folder)
         }
-        let made = try write(raw, to: folder.appendingPathComponent("backing.dng"))
-        lastExportReport = made
-        exportLock.withLock { exportBackings[key] = folder.appendingPathComponent("backing.dng") }
+        let dng = folder.appendingPathComponent("backing.dng")
+        try write(raw, to: dng)
+        exportLock.withLock { exportBackings[key] = dng }
         return try body()
     }
-    /// The last export backing's line for the log (`write`'s report).
-    nonisolated(unsafe) public static var lastExportReport: String?
 
     /// Converts `raw` to its cached DNG (blocking, heavy: hundreds of MB, ~2–3 s on a Mac).
     /// Returns the DNG and a line for the log.
@@ -118,6 +102,7 @@ public enum LibRawBacking {
 
     /// Converts `raw` to a backing DNG at `url` (through a ".partial" beside it). Returns a line
     /// for the log.
+    @discardableResult
     static func write(_ raw: URL, to url: URL) throws -> String {
         let start = Date()
         // Core Image's frame for this RAF (upright), which the edit's geometry is measured on.
@@ -140,7 +125,7 @@ public enum LibRawBacking {
         // The RAF's own BaselineExposure only: the editor adds the DR stops itself
         // (`Source.filmBaseExposure`), from the RAF.
         try DNGWriter.write(image, to: partial, baselineExposure: baseline, preview: nil, compression: compression,
-                            profile: profile(model: frame.model))
+                            profile: DCPProfile(model: frame.model))
         try? FileManager.default.removeItem(at: url)
         try FileManager.default.moveItem(at: partial, to: url)
         return String(format: "LibRaw backing for %@: decode %.1f s, cleanup + write %.1f s, crop %d,%d %d×%d of %d×%d",
@@ -199,6 +184,12 @@ public enum LibRawBacking {
 
     // MARK: Detail on the backed decode
 
+    /// Rec. 709 brightness, as the kernels below weigh it.
+    private static func luma(_ i: CIImage) -> CIImage {
+        let w = CIVector(x: 0.2126, y: 0.7152, z: 0.0722, w: 0)
+        return i.applyingFilter("CIColorMatrix", parameters: ["inputRVector": w, "inputGVector": w, "inputBVector": w])
+    }
+
     private static let lumaKeep = CIColorKernel(source: """
         kernel vec4 lumaKeep(__sample detail, __sample colour) {
           vec3 w = vec3(0.2126, 0.7152, 0.0722);
@@ -232,24 +223,11 @@ public enum LibRawBacking {
     /// Capture sharpening on brightness: unsharp mask (`detail` against `blurred`), edges below
     /// `threshold` faded out, and with `halo` the result held toward the 3×3 neighbourhood's own
     /// range (`low`, `high`: brightness) so edges don't overshoot into bright and dark rims.
+    /// With `map` 1, what it adds as a picture instead: mid grey where it adds nothing, lighter or
+    /// darker by 4 × what it adds to brightness (encoded).
     private static let captureSharpen = CIColorKernel(source: """
         kernel vec4 capSharpen(__sample image, __sample blurred, __sample low, __sample high,
-                               float amount, float threshold, float halo) {
-          vec3 w = vec3(0.2126, 0.7152, 0.0722);
-          float l = dot(image.rgb, w);
-          float d = l - dot(blurred.rgb, w);
-          float k = threshold > 0.0 ? smoothstep(0.5 * threshold, 1.5 * threshold, abs(d)) : 1.0;
-          float s = l + amount * k * d;
-          s = mix(s, clamp(s, low.r, high.r), halo);
-          return vec4(image.rgb + (s - l), image.a);
-        }
-        """)!
-
-    /// What the capture sharpener adds, as a picture: mid grey where it adds nothing, lighter
-    /// or darker by 4 × what it adds to brightness (encoded).
-    private static let sharpeningMap = CIColorKernel(source: """
-        kernel vec4 capSharpenMap(__sample image, __sample blurred, __sample low, __sample high,
-                                  float amount, float threshold, float halo) {
+                               float amount, float threshold, float halo, float map) {
           vec3 w = vec3(0.2126, 0.7152, 0.0722);
           float l = dot(image.rgb, w);
           float d = l - dot(blurred.rgb, w);
@@ -257,11 +235,11 @@ public enum LibRawBacking {
           float s = l + amount * k * d;
           s = mix(s, clamp(s, low.r, high.r), halo);
           float g = clamp(0.5 + 4.0 * (s - l), 0.0, 1.0);
-          return vec4(g, g, g, image.a);
+          return map > 0.5 ? vec4(g, g, g, image.a) : vec4(image.rgb + (s - l), image.a);
         }
         """)!
 
-    /// SPIKE: `detail` returns `sharpeningMap` in place of the picture (the Mac's eye beside
+    /// `detail` returns the sharpening map in place of the picture (the Mac's eye beside
     /// RAW Sharpening).
     nonisolated(unsafe) public static var showsSharpening = false
 
@@ -291,10 +269,7 @@ public enum LibRawBacking {
             func box(_ i: CIImage) -> CIImage {
                 i.clampedToExtent().applyingFilter("CIBoxBlur", parameters: [kCIInputRadiusKey: 2 * radius + 1]).cropped(to: e)
             }
-            let luma = enc.applyingFilter("CIColorMatrix", parameters: [
-                "inputRVector": CIVector(x: 0.2126, y: 0.7152, z: 0.0722, w: 0),
-                "inputGVector": CIVector(x: 0, y: 0, z: 0, w: 0), "inputBVector": CIVector(x: 0, y: 0, z: 0, w: 0)])
-            let mean = box(luma)
+            let mean = box(luma(enc))
             if let dev = squaredDeviation.apply(extent: e, arguments: [enc, mean]) {
                 let sigma = 0.02 * noise.luminance
                 if let ab = coefficients.apply(extent: e, arguments: [mean, box(dev), sigma * sigma]),
@@ -310,23 +285,20 @@ public enum LibRawBacking {
             if radius > 0.3 { colour = colour.applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: radius]) }
             enc = lumaKeep.apply(extent: e, arguments: [enc, colour.cropped(to: e)]) ?? enc
         }
-        if noise.sharpness > 0.001, full || showsSharpening {
+        // With nothing to sharpen the map comes out mid grey all over.
+        if (noise.sharpness > 0.001 && full) || showsSharpening {
             let blurred = enc.clampedToExtent()
                 .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: max(0.3, noise.radius * scale)]).cropped(to: e)
-            let gray = enc.applyingFilter("CIColorMatrix", parameters: [
-                "inputRVector": CIVector(x: 0.2126, y: 0.7152, z: 0.0722, w: 0),
-                "inputGVector": CIVector(x: 0.2126, y: 0.7152, z: 0.0722, w: 0),
-                "inputBVector": CIVector(x: 0.2126, y: 0.7152, z: 0.0722, w: 0)]).clampedToExtent()
-            let low = gray.applyingFilter("CIMorphologyMinimum", parameters: [kCIInputRadiusKey: 1]).cropped(to: e)
-            let high = gray.applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: 1]).cropped(to: e)
-            let args: [Any] = [enc, blurred, low, high, 1.6 * noise.sharpness, noise.threshold / 255, noise.halo]
-            if showsSharpening, let map = sharpeningMap.apply(extent: e, arguments: args) {
-                return expose(map.applyingFilter("CISRGBToneCurveToLinear"), -gain).cropped(to: e)
+            // The neighbourhood's range only matters with Halo Suppression on.
+            var (low, high) = (enc, enc)
+            if noise.halo > 0 {
+                let gray = luma(enc).clampedToExtent()
+                low = gray.applyingFilter("CIMorphologyMinimum", parameters: [kCIInputRadiusKey: 1]).cropped(to: e)
+                high = gray.applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: 1]).cropped(to: e)
             }
+            let amount = noise.sharpness > 0.001 ? 1.6 * noise.sharpness : 0
+            let args: [Any] = [enc, blurred, low, high, amount, noise.threshold / 255, noise.halo, showsSharpening ? 1.0 : 0.0]
             enc = captureSharpen.apply(extent: e, arguments: args) ?? enc
-        } else if showsSharpening {
-            let grey = CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5)).cropped(to: e)
-            return expose(grey.applyingFilter("CISRGBToneCurveToLinear"), -gain)
         }
         return expose(enc.applyingFilter("CISRGBToneCurveToLinear"), -gain).cropped(to: e)
     }

@@ -5,7 +5,7 @@ import XCTest
 final class LibRawBackingTests: XCTestCase {
     func testRAFsDecodeWithLibRawOtherRAWsWithApple() {
         XCTAssertTrue(LibRawBacking.uses(URL(fileURLWithPath: "/x/DSCF0001.RAF")))
-        XCTAssertTrue(LibRawBacking.ownsDetail(URL(fileURLWithPath: "/x/DSCF0001.raf")))
+        XCTAssertTrue(LibRawBacking.uses(URL(fileURLWithPath: "/x/DSCF0001.raf")))
         XCTAssertFalse(LibRawBacking.uses(URL(fileURLWithPath: "/x/DSC_0001.NEF")))
     }
 

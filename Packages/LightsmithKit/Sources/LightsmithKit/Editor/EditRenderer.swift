@@ -194,8 +194,10 @@ extension EditRenderer {
             f.neutralTint = Float(tint)
         }
         if let n = settings.noise { f.apply(n) }
-        if backing == nil, LibRawBacking.ownsDetail(source.url) {
-            // Our noise reduction and sharpening stand in for Core Image's (`decodeLinear`).
+        if backing == nil, LibRawBacking.uses(source.url) {
+            // Our noise reduction and sharpening stand in for Core Image's (`decodeLinear`): its
+            // own are off on the RAF's decode before the backing is made, so the controls mean
+            // the same as on the backing.
             f.apply(EditSettings.Noise(luminance: 0, color: 0, sharpness: 0))
             if f.isMoireReductionSupported { f.moireReductionAmount = 0 }
         }
@@ -228,7 +230,7 @@ extension EditRenderer {
         f.shadowBias = 0
         guard var image = f.outputImage else { throw RenderError.cannotDecode(source.url.lastPathComponent) }
         // A RAF on LibRaw gets our noise reduction and sharpening (`LibRawBacking`).
-        if LibRawBacking.ownsDetail(source.url) {
+        if LibRawBacking.uses(source.url) {
             image = LibRawBacking.detail(image, noise: settings.noise ?? source.tunedNoise, scale: Double(f.scaleFactor), gain: gain)
         }
         guard gain > 0 else { return image }
