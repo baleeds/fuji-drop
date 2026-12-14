@@ -21,6 +21,15 @@ public final class ZoomedRender: @unchecked Sendable {
     }
     /// The decodes held, the last used first.
     private var held: [Held] = []
+    /// The finished picture without sharpening (`SharpeningMap`) around the last area mapped, in
+    /// memory: `rect` (pixels of `extent`, the finished picture's) rendered with `settings`
+    /// (`SharpeningMap.decodedWithoutSharpening`). It stays while any sharpening slider moves.
+    private struct Plain {
+        let settings: EditSettings, scale: Double, hasMasks: Bool, placed: [String], extent: CGRect, rect: CGRect, image: CIImage
+    }
+    private var plain: Plain?
+    /// Plain pictures made (tests).
+    private(set) var plainPictures = 0
     /// How many decodes are held (at least one); lowered, the extra go at the next decode.
     var capacity = 1
 
@@ -44,18 +53,37 @@ public final class ZoomedRender: @unchecked Sendable {
             try EditRenderer.render(source, decoded: decoded.image, settings: s, analysis: analysis, masks: masks)
         }
         if sharpeningMap {
-            // The same without sharpening (`SharpeningMap`): its decode not held, and finished
-            // with the edit's own decode settings, so the analysis given still fits.
-            let plain = try decode(source, settings: SharpeningMap.decodedWithoutSharpening(s, source: source), scale: scale,
-                                   region: region, note: note, holding: false)
-            let plainFinished = try EditRenderer.$heldMaps.withValue(HeldMaps(readingFrom: decoded.maps)) {
-                try EditRenderer.render(source, decoded: plain.image, settings: SharpeningMap.finishedWithoutSharpening(s),
-                                        analysis: analysis, masks: masks)
-            }
-            finished = SharpeningMap.compose(sharpened: finished, plain: plainFinished)
+            finished = SharpeningMap.compose(sharpened: finished, plain: try plainPicture(
+                source, settings: s, scale: scale, region: region, extent: finished.extent, maps: decoded.maps,
+                analysis: analysis, masks: masks, note: note))
         }
         let e = finished.extent
         return (finished, region.denormalized(in: e).integral.intersection(e))
+    }
+
+    /// `s` finished without sharpening (`SharpeningMap`) around `region`, in memory: held
+    /// (`plain`) while only sharpening changes, else made from a decode of its own (not held),
+    /// finished with the edit's own decode settings, so the analysis given still fits.
+    /// `extent`: the finished picture's.
+    private func plainPicture(_ source: EditRenderer.Source, settings s: EditSettings, scale: Double, region: CGRect,
+                              extent: CGRect, maps: HeldMaps, analysis: EditAnalysis?, masks: EditMasks?,
+                              note: (String) -> Void) throws -> CIImage {
+        let settings = SharpeningMap.decodedWithoutSharpening(s, source: source)
+        let rect = region.denormalized(in: extent).integral.intersection(extent)
+        let placed = s.placedPatches
+        if let p = plain, p.settings == settings, p.scale == scale, p.hasMasks == (masks != nil), p.placed == placed,
+           p.extent == extent, p.rect.contains(rect) {
+            return p.image
+        }
+        let decoded = try decode(source, settings: settings, scale: scale, region: region, note: note, holding: false)
+        let finished = try EditRenderer.$heldMaps.withValue(HeldMaps(readingFrom: maps)) {
+            try EditRenderer.render(source, decoded: decoded.image, settings: SharpeningMap.finishedWithoutSharpening(s),
+                                    analysis: analysis, masks: masks)
+        }
+        let image = try Self.inMemory(finished, rect: rect, extent: extent, source: source)
+        plain = Plain(settings: settings, scale: scale, hasMasks: masks != nil, placed: placed, extent: extent, rect: rect, image: image)
+        plainPictures += 1
+        return image
     }
 
     /// The decode for `s` at `scale`, right (in memory) around the part `region` shows, and
@@ -180,12 +208,16 @@ public final class ZoomedRender: @unchecked Sendable {
     /// Bytes the held decodes and their masks take.
     var heldBytes: Int {
         held.reduce(0) { $0 + Int($1.rect.width) * Int($1.rect.height) * ($1.light == nil ? 8 : 16) + $1.maps.bytes }
+            + (plain.map { Int($0.rect.width) * Int($0.rect.height) * 8 } ?? 0)
     }
     /// Masks made over the decode last used (tests).
     var mapsMade: Int { held.first?.maps.made ?? 0 }
 
     /// Lets go of the held decodes and their masks.
-    func release() { held = [] }
+    func release() {
+        held = []
+        plain = nil
+    }
 
     /// The pixels of the decode (`extent`) that the finished picture's `region` shows, with the
     /// margin: straighten, crop, mirror and quarter turns undone.

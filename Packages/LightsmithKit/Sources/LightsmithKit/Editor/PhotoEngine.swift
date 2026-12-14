@@ -125,6 +125,7 @@ public final class PhotoEngine: @unchecked Sendable {
                 guard edge != _previewLongEdge else { return }
                 _previewLongEdge = edge
                 recent = []
+                plain = nil
                 updatePreviewBytes()
             }
         }
@@ -225,22 +226,34 @@ public final class PhotoEngine: @unchecked Sendable {
     }
 
     /// `s` finished with no sharpening (`SharpeningMap`), from a decode at the preview's size
-    /// (developed from the held light, on a RAF on LibRaw), not held. Nil if it can't be made
-    /// without decoding while the request may not, or `base` isn't at that size (resampled
-    /// mid-drag). Lock held.
+    /// (developed from the held light, on a RAF on LibRaw), held (`plain`) until something
+    /// other than sharpening changes. Nil if it can't be made without decoding while the request
+    /// may not, or `base` isn't at that size (resampled mid-drag). Lock held.
+    ///
+    /// `analysis` (the picture's) isn't in the key: it's measured at `EditAnalysis.decodeLongEdge`,
+    /// below half scale, where RAW Sharpening isn't applied (`LibRawBacking.detail`), so a change
+    /// to it alone measures the same.
     private func plainPicture(_ s: EditSettings, like base: CIImage, maps: HeldMaps?, analysis: EditAnalysis?,
                               request: RenderRequest) -> CIImage? {
         let decoding = SharpeningMap.decodedWithoutSharpening(s, source: source)
+        let key = Key(settings: decoding, quality: request.quality, overlay: nil, hasMasks: request.masks != nil,
+                      sharpeningMap: false)
+        if let plain, plain.key == key, plain.decodeExtent == base.extent { return plain.image }
         guard let decoded = decodeLocked(decoding, longEdge: _previewLongEdge, decoding: request.allowDecode),
               decoded.extent == base.extent
         else { return nil }
         let reading = maps.map { HeldMaps(readingFrom: $0) }
-        return EditRenderer.$quality.withValue(request.quality) {
+        let finished = EditRenderer.$quality.withValue(request.quality) {
             EditRenderer.$heldMaps.withValue(reading) {
                 EditRenderer.finishWithGuide(decoded, settings: SharpeningMap.finishedWithoutSharpening(s), analysis: analysis,
                                              masks: request.masks, noise: source.frameNoise, keepGuide: false).0
             }
         }
+        let image = AutoAdjust.Scene.held(finished)
+        plain = (key, decoded.extent, image)
+        plainPictures += 1
+        updatePreviewBytes()
+        return image
     }
 
     /// The analysis for `s` (measured from its decode at `EditAnalysis.decodeLongEdge`), or nil
@@ -407,6 +420,7 @@ public final class PhotoEngine: @unchecked Sendable {
             held = []
             lights = []
             recent = []
+            plain = nil
             updatePreviewBytes()
         }
         detailLock.withLock {
@@ -470,9 +484,17 @@ public final class PhotoEngine: @unchecked Sendable {
     /// The last two pictures, newest first: with and without a mask tint, so Show Mask toggled
     /// back and forth costs one render, not two.
     private var recent: [(key: Key, image: CGImage, measured: CIImage)] = []
+    /// The last plain picture (`plainPicture`), in memory. Keyed on the settings with every
+    /// sharpening off, so it stays while any sharpening slider moves: the map then costs the
+    /// picture's render and a compose, not a second develop and finish.
+    private var plain: (key: Key, decodeExtent: CGRect, image: CIImage)?
+    /// Plain pictures made (tests).
+    private(set) var plainPictures = 0
 
     private let detailLock = NSLock()
     private let zoomed = ZoomedRender()
+    /// The zoomed area's plain pictures made (`ZoomedRender.plainPictures`, tests).
+    var zoomedPlainPictures: Int { detailLock.withLock { zoomed.plainPictures } }
 
     /// What `memoryCost` reports, kept apart so asking never waits for a render.
     private let costLock = NSLock()
@@ -492,6 +514,7 @@ public final class PhotoEngine: @unchecked Sendable {
             held.removeAll { $0.settings.sameDecode(as: s) && $0.placed != placed }
             if heldAnalysis?.matches(s) == true { heldAnalysis = nil }
             recent = []
+            plain = nil
         }
         if let i = held.firstIndex(where: { $0.longEdge == target && $0.settings.sameDecode(as: s) }) {
             let hit = held.remove(at: i)
@@ -583,6 +606,7 @@ public final class PhotoEngine: @unchecked Sendable {
         var bytes = held.reduce(0) { $0 + Self.bytes($1.image.extent, perPixel: 8) + $1.maps.bytes }
             + lights.reduce(0) { $0 + Self.bytes($1.light.image.extent, perPixel: 8) }
         for r in recent { bytes += r.image.bytesPerRow * r.image.height }
+        if let plain { bytes += Self.bytes(plain.image.extent, perPixel: 8) }
         costLock.withLock { previewBytes = bytes }
     }
 
