@@ -28,7 +28,7 @@ PALETTES = {
         sky='<radialGradient id="sky" cx=".48" cy=".28" r=".75"><stop offset="0" stop-color="#2E2F47"/>'
             '<stop offset=".6" stop-color="#1B2040"/><stop offset="1" stop-color="#11142A"/></radialGradient>',
         inside=("#34365A", "#1E2244"), frame="#FFA500",
-        blue=("#24267F", "#2E6BFF"), green=("#10666D", "#3ED682"), red=("#8F4D69", "#4A2840", "#FF4A6A")),
+        blue=("#3236A6", "#4F86FF"), green=("#178890", "#5BEB9A"), red=("#B0607F", "#653652", "#FF6680")),
     "tinted": dict(
         sky='<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000"/>'
             '<stop offset="1" stop-color="#000"/></linearGradient>',
