@@ -24,7 +24,7 @@ enum MetalKernels {
     static var allSources: [(label: String, source: String)] {
         [("Guided mask", GuidedMask.Kernels.source), ("Guided matte", GuidedMatte.Kernels.source),
          ("Edge blend", EdgeBlend.source), ("Window mask", WindowMask.source),
-         ("Film light", FilmLight.source), ("Color tools", ColorTools.source),
+         ("Film light", FilmLight.source), ("Color tools", ColorTools.source), ("Soften", ColorSoften.source),
          ("Detail", EditRenderer.DetailBands.source), ("Dehaze", EditRenderer.dehazeSource),
          ("Scene model input", SceneModelInput.logLumaSource), ("Lens blur", LensBlur.source),
          ("Sharpening map", SharpeningMap.source), ("LibRaw detail", LibRawBacking.source)]

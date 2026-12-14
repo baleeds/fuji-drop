@@ -410,6 +410,8 @@ extension EditRenderer {
                 }
             }
         }
+        // Soften: the most saturated colours eased in, last before the stock reads the light.
+        light = ColorSoften.apply(light, amount: s.soften)
         var picture = stock.render(light, amount: s.stockAmount, standard: standard,
                                    exposure: s.baseExposure + s.exposure, contrast: s.contrast)
         picture = FilmLight.levels(picture, whites: s.whites, blacks: s.blacks)

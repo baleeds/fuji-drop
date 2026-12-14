@@ -39,6 +39,7 @@ extension CopiedEdit {
         case .colour:
             add("Vibrance", \.vibrance)
             add("Saturation", \.saturation)
+            if abs(s.soften - EditSettings.defaultSoften) > 0.005 { parts.append(String(format: "Soften %.0f", s.soften * 100)) }
             if s.colorMixer != ColorMixer() { parts.append("Color Mixer") }
             if s.colorGrading != ColorGrading() { parts.append("Color Grading") }
         case .faces:

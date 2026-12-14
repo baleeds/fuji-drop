@@ -817,6 +817,8 @@ private struct ColorControls: View {
             SectionHeader("Saturation")
             EditSlider("Vibrance", value: $model.settings.vibrance, model: model)
             EditSlider("Saturation", value: $model.settings.saturation, model: model)
+            EditSlider("Soften", value: $model.settings.soften, range: SliderRange.unit,
+                       defaultValue: EditSettings.defaultSoften, model: model)
         case .mixer:
             MixerControls(model: model, mixer: $model.settings.colorMixer)
         case .wheels:

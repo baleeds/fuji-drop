@@ -98,8 +98,13 @@ import Foundation
 ///   (`rawDecoder`). The choice was removed: every X-Trans RAF decodes with LibRaw
 ///   (docs/LIBRAW-PLAN.md). Such an edit opens as any other, its `rawDecoder` ignored; nothing
 ///   is saved as 27.
+/// - 28: Soften (`soften`, `ColorSoften`): the most saturated colours eased in before the stock.
+///   New edits start at `defaultSoften`; earlier edits open at none, so render as they did. Only
+///   edits that use it are saved as 28, so older apps, which would drop it, leave those alone.
 public struct EditSettings: Codable, Equatable, Sendable {
-    public static let currentVersion = 27
+    public static let currentVersion = 28
+    /// The first version with Soften; edits without it save as an earlier one.
+    static let softenVersion = 28
     /// The first version with Skin's Uniformity; edits without it save as an earlier one.
     static let skinUniformityVersion = 26
     /// The first version with the mixer and wheels in a mask; edits without them save as an earlier one.
@@ -333,6 +338,11 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// Colour, −1…1 each.
     public var saturation: Double = 0
     public var vibrance: Double = 0
+    /// Soften, 0…1 (`ColorSoften`): the most saturated colours eased in before the stock. None in
+    /// `EditSettings()` and earlier edits; new edits start at `defaultSoften`.
+    public var soften: Double = 0
+    /// Where a new edit's Soften starts (`ColorSoften`: 0.78 → 1.5).
+    public static let defaultSoften = 0.5
     /// The colour mixer and the colour wheels (`ColorTools.swift`). Nil when unused, so they're
     /// saved only by edits that use them: set through `colorMixer` and `colorGrading`, which
     /// keep nothing for an untouched one.
@@ -666,11 +676,13 @@ public struct EditSettings: Codable, Equatable, Sendable {
         return s
     }
 
-    /// These settings on the default stock and Intensity. (`EditSettings()` stays on Standard:
-    /// it is what an edit saved without a stock means, and what Auto and the masks measure on.)
+    /// These settings on the default stock and Intensity, with a new edit's Soften.
+    /// (`EditSettings()` stays on Standard with no Soften: it is what an edit saved without them
+    /// means, and what Auto and the masks measure on.)
     var onDefaultStock: EditSettings {
         var s = self
         (s.stock, s.stockAmount) = (StockLibrary.defaultID, StockLibrary.defaultAmount)
+        s.soften = Self.defaultSoften
         return s
     }
 
@@ -699,7 +711,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
             (exposure, contrast, highlights, shadows) = (o.exposure, o.contrast, o.highlights, o.shadows)
             (whites, blacks, dehaze) = (o.whites, o.blacks, o.dehaze)
         case .color:
-            (temperature, tint, vibrance, saturation) = (o.temperature, o.tint, o.vibrance, o.saturation)
+            (temperature, tint, vibrance, saturation, soften) = (o.temperature, o.tint, o.vibrance, o.saturation, o.soften)
             (mixer, grading) = (o.mixer, o.grading)
         case .masks:
             layers = o.layers
@@ -745,7 +757,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case version, baseExposure, exposure, temperature, tint, highlights, shadows, whites, blacks
         case shadowsLocal, highlightsLocal, contrast, unsharpClarity, linearMaskBlend
-        case saturation, vibrance, look, lookAmount, grain, grainSize, halation, vignette, straighten, crop, dehaze
+        case saturation, vibrance, soften, look, lookAmount, grain, grainSize, halation, vignette, straighten, crop, dehaze
         case vertical, horizontal, focal35
         case rotation, mirrored
         case layers, removals
@@ -789,6 +801,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         contrast = try c.decodeIfPresent(Double.self, forKey: .contrast) ?? 0
         saturation = try c.decodeIfPresent(Double.self, forKey: .saturation) ?? 0
         vibrance = try c.decodeIfPresent(Double.self, forKey: .vibrance) ?? 0
+        soften = try c.decodeIfPresent(Double.self, forKey: .soften) ?? 0
         // Before version 9 `look` was also a built-in look's name: dropped.
         look = try? c.decodeIfPresent(CustomLookRef.self, forKey: .look)
         lookAmount = try c.decodeIfPresent(Double.self, forKey: .lookAmount) ?? 1
@@ -872,7 +885,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
     var forStorage: EditSettings {
         var s = self
         // The newest feature it uses, else the oldest version this format is still read as.
-        let uses = [(Self.skinUniformityVersion, activeLayers.contains { $0.adjustments.usesUniformity }),
+        let uses = [(Self.softenVersion, soften > 0.001), (Self.skinUniformityVersion, activeLayers.contains { $0.adjustments.usesUniformity }),
                     (Self.maskColorToolsVersion, activeLayers.contains { $0.adjustments.usesColorTools }),
                     (Self.drawnHighlightsVersion, activeLayers.contains { $0.region.isDrawn && $0.adjustments.usesHighlights }),
                     (Self.lensBlurVersion, abs(lensBlur) > 0.001 || activeLayers.contains { $0.adjustments.usesLensBlur }), (Self.removalsVersion, !removals.isEmpty), (Self.uprightVersion, usesUpright), (Self.maskSelectionsVersion, layers.contains { $0.isCombined || $0.isDrawn }),
