@@ -191,4 +191,3 @@ LibRaw. The map is turned off when leaving Detail and Masks.
 
 - An XPC helper on the Mac for making backings, so a bad file can't take the app down.
 - Measure an X-T4 backing on the phone.
-- Optional: a blend spike, Apple's colour with LibRaw's detail.
