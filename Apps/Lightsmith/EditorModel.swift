@@ -103,7 +103,7 @@ final class EditorModel: ObservableObject {
             // white balance.
             pickingNeutral = false
             if tool != .masks { selectionOpen = false; showMask = false }
-            if tool != .detail { showBlurMap = false }
+            if tool != .detail { showBlurMap = false; showSharpening = false }
             if tool == .remove { beginRemoving() } else { doneRemoving() }
             pictureChanged()
         }
@@ -150,6 +150,18 @@ final class EditorModel: ObservableObject {
             guard showBlurMap != oldValue else { return }
             if showBlurMap { findMasks() }
             overlayChanged()
+        }
+    }
+    /// The RAW Sharpening eye (an edit on LibRaw): the picture as what the capture sharpener
+    /// adds (`LibRawBacking.showsSharpening`), mid grey where nothing. Off when leaving Detail,
+    /// and before the edit's preview is made, so it's never saved as the photo.
+    @Published var showSharpening = false {
+        didSet {
+            guard showSharpening != oldValue else { return }
+            LibRawBacking.showsSharpening = showSharpening
+            // The decodes held were made with the map, or without it.
+            engine?.releaseMemory()
+            pictureChanged()
         }
     }
     /// The Selection strip under the mask chips is open (docs/MASKS-PLAN.md, Masks panel): the
@@ -2022,6 +2034,7 @@ final class EditorModel: ObservableObject {
         let key = target.key
         guard !readOnly, conflict == nil, let id = libraryVariant else { return }
         autosaveTask?.cancel()
+        showSharpening = false
         Task {
             guard let library = AppLibrary.shared.library else { return }
             guard await writeVariant() else { return }
@@ -2125,6 +2138,7 @@ final class EditorModel: ObservableObject {
         // A fill still under way is dropped: it would hold the photo's decode, and its removal
         // isn't in the edit being written.
         fills.reset()
+        showSharpening = false
         defer {
             releaseLibrary()
             AppLibrary.shared.catchUpPreviews()

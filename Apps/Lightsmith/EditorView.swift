@@ -2058,7 +2058,22 @@ private struct DetailControls: View {
             if let tuned = model.tunedNoise {
                 slider("Noise Reduction", \.luminance, tuned)
                 slider("Color Noise", \.color, tuned)
-                slider("RAW Sharpening", \.sharpness, tuned)
+                // On LibRaw, RAW Sharpening is our capture sharpener, with Capture One's other
+                // three controls and an eye showing what it adds (as on the Mac).
+                if let url = model.source?.url, LibRawBacking.uses(url, model.settings) {
+                    HStack(spacing: 8) {
+                        slider("RAW Sharpening", \.sharpness, tuned)
+                        IconButton(model.showSharpening ? "eye.fill" : "eye", on: model.showSharpening,
+                                   label: model.showSharpening ? "Show the Photo" : "Show What RAW Sharpening Adds") {
+                            model.showSharpening.toggle()
+                        }
+                    }
+                    slider("Radius", \.radius, tuned, range: 0.3...2, format: "%.1f px")
+                    slider("Threshold", \.threshold, tuned, range: 0...10, format: "%.1f")
+                    slider("Halo Suppression", \.halo, tuned)
+                } else {
+                    slider("RAW Sharpening", \.sharpness, tuned)
+                }
                 Caption(caption)
             } else {
                 Caption("This RAW is a DNG: Core Image has no noise reduction or sharpening for it. A merged photo's noise was already averaged out by Merge.")
@@ -2072,14 +2087,14 @@ private struct DetailControls: View {
     }
 
     private func slider(_ title: String, _ path: WritableKeyPath<EditSettings.Noise, Double>,
-                        _ tuned: EditSettings.Noise) -> some View {
+                        _ tuned: EditSettings.Noise, range: ClosedRange<Double> = 0...1, format: String? = nil) -> some View {
         EditSlider(title, value: Binding(
             get: { (model.settings.noise ?? tuned)[keyPath: path] },
             set: {
                 var n = model.settings.noise ?? tuned
                 n[keyPath: path] = $0
                 model.settings.noise = n
-            }), range: 0...1, defaultValue: tuned[keyPath: path], model: model)
+            }), range: range, format: format, defaultValue: tuned[keyPath: path], model: model)
     }
 }
 

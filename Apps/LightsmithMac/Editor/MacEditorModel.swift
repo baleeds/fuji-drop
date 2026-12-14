@@ -529,6 +529,8 @@ final class MacEditorModel: ObservableObject {
     /// preview, and the store gets both with one flush. The Library's other previews wait for
     /// it (`LibrarySession.storingPreview`).
     func leave() {
+        // The picture on screen was the sharpening map, not the edit: never its preview.
+        let showedMap = showSharpening
         showSharpening = false
         guard let photo, phase == .ready else { return }
         saveHistory()
@@ -538,7 +540,7 @@ final class MacEditorModel: ObservableObject {
         let edit = current, needsWrite = unsaved
         unsaved = false
         guard needsWrite || edited else { return }
-        let shown = lastExact?.settings == edit.settings ? lastExact?.image : nil
+        let shown = lastExact?.settings == edit.settings && !showedMap ? lastExact?.image : nil
         let engine = self.engine, masks = self.masks.masks, session = self.session
         session.storingPreview()
         Task {
