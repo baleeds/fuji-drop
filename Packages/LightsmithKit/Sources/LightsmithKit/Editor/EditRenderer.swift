@@ -176,13 +176,23 @@ extension EditRenderer {
     /// `CIRAWFilter` for `source` with the edit's exposure, white balance and noise reduction,
     /// highlight headroom kept, at `scale`.
     static func rawFilter(_ source: Source, settings: EditSettings, scale: Double) throws -> CIRAWFilter {
-        let url = LibRawBacking.backing(for: source.url) ?? source.url
-        guard let f = CIRAWFilter(imageURL: url) else { throw RenderError.cannotDecode(source.url.lastPathComponent) }
+        let backing = LibRawBacking.backing(for: source.url)
+        guard let f = CIRAWFilter(imageURL: backing ?? source.url) else { throw RenderError.cannotDecode(source.url.lastPathComponent) }
         f.scaleFactor = Float(min(1, max(scale, 0.01)))
         f.extendedDynamicRangeAmount = 1
         f.exposure = Float(settings.baseExposure + settings.exposure)
-        f.neutralTemperature = Float(settings.temperature ?? source.asShotTemperature)
-        f.neutralTint = Float(settings.tint ?? source.asShotTint)
+        let kelvin = settings.temperature ?? source.asShotTemperature, tint = settings.tint ?? source.asShotTint
+        if backing != nil {
+            // SPIKE: the same light reads as another Kelvin and tint through the backing's colour
+            // matrix (LibRaw's) than through Core Image's profile for the RAF (an X-T4 frame: 5051 K
+            // tint 2.3 against 5070 K tint 19.7), so the edit's white balance is carried over as its
+            // change from as shot (mireds, tint units), from the backing's own as-shot.
+            f.neutralTemperature = Float(Source.kelvin(Double(f.neutralTemperature), miredOffset: source.miredOffset(of: kelvin)))
+            f.neutralTint = Float(Double(f.neutralTint) + tint - source.asShotTint)
+        } else {
+            f.neutralTemperature = Float(kelvin)
+            f.neutralTint = Float(tint)
+        }
         if let n = settings.noise { f.apply(n) }
         return f
     }

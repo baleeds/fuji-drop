@@ -47,9 +47,21 @@ final class LibRawBackingProbeTests: XCTestCase {
             XCTAssertEqual(best.dx, 0); XCTAssertEqual(best.dy, 0)
 
             let ma = mean(apple), mb = mean(backed)
-            print(String(format: "  backed/Apple: R %.3f G %.3f B %.3f (%+.2f stops in G); R/G %.3f, B/G %.3f",
+            print(String(format: "  as shot, backed/Apple: R %.3f G %.3f B %.3f (%+.2f stops in G); R/G %.3f, B/G %.3f",
                          mb[0] / ma[0], mb[1] / ma[1], mb[2] / ma[2], log2(mb[1] / ma[1]),
                          (mb[0] / mb[1]) / (ma[0] / ma[1]), (mb[2] / mb[1]) / (ma[2] / ma[1])))
+            // White balance moved: does the backed decode follow Apple's?
+            for (label, mireds, tint) in [("warmer 60 mired", 60.0, 0.0), ("cooler 60 mired", -60.0, 0.0), ("tint +20", 0.0, 20.0)] {
+                var moved = settings
+                moved.temperature = source.kelvin(miredOffset: mireds)
+                moved.tint = source.asShotTint + tint
+                LibRawBacking.isEnabled = true
+                let mbm = mean(try EditRenderer.decodeLinear(source, settings: moved, scale: 0.25))
+                LibRawBacking.isEnabled = false
+                let mam = mean(try EditRenderer.decodeLinear(source, settings: moved, scale: 0.25))
+                print(String(format: "  %@, backed/Apple: R/G %.3f, B/G %.3f", label,
+                             (mbm[0] / mbm[1]) / (mam[0] / mam[1]), (mbm[2] / mbm[1]) / (mam[2] / mam[1])))
+            }
         }
     }
 
