@@ -189,7 +189,7 @@ final class FilmLightTests: XCTestCase {
     /// without a stock means, and a stock picked later keeps the Intensity.
     func testNewEditsOpenOnClassicAtSeventyPercent() throws {
         XCTAssertEqual(StockLibrary.defaultID, "classic")
-        var s = EditSettings().onDefaultStock
+        var s = EditSettings().withNewEditDefaults
         XCTAssertEqual(s.stock, "classic")
         XCTAssertEqual(s.stockAmount, 0.7)
         XCTAssertEqual(EditSettings().stock, StockLibrary.standardID)

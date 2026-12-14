@@ -10,12 +10,13 @@ extension CopiedEdit {
     public func summary(_ group: EditSettings.Group, mode: GroupMode) -> String {
         let s = settings, a = auto ?? settings, onAuto = mode == .auto && auto != nil
         var parts: [String] = []
-        /// A slider's value (or offset from Auto) when it isn't zero, as the slider shows it.
-        func add(_ name: String, _ path: KeyPath<EditSettings, Double>, format: String = "%+.0f", scale: Double = 100) {
+        /// A slider's value (or offset from Auto) when it isn't at `baseline` (a new edit's value;
+        /// Auto's offsets are from zero), as the slider shows it.
+        func add(_ name: String, _ path: KeyPath<EditSettings, Double>, format: String = "%+.0f", scale: Double = 100,
+                 baseline: Double = 0) {
             let v = onAuto ? s[keyPath: path] - a[keyPath: path] : s[keyPath: path]
-            let text = String(format: format, v * scale)
-            guard !Self.isZero(text) else { return }
-            parts.append("\(name) \(text)")
+            guard !Self.isZero(String(format: format, (v - (onAuto ? 0 : baseline)) * scale)) else { return }
+            parts.append("\(name) \(String(format: format, v * scale))")
         }
         switch group {
         case .look:
@@ -39,7 +40,7 @@ extension CopiedEdit {
         case .colour:
             add("Vibrance", \.vibrance)
             add("Saturation", \.saturation)
-            if abs(s.soften - EditSettings.defaultSoften) > 0.005 { parts.append(String(format: "Soften %.0f", s.soften * 100)) }
+            add("Soften", \.soften, format: "%.0f", baseline: EditSettings.defaultSoften)
             if s.colorMixer != ColorMixer() { parts.append("Color Mixer") }
             if s.colorGrading != ColorGrading() { parts.append("Color Grading") }
         case .faces:

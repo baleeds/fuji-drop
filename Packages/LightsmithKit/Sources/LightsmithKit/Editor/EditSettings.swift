@@ -656,7 +656,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// at 70 %) at its starting exposure, with its starting noise reduction. What the editor opens
     /// with and what an unedited save renders (`RAWRenderer`).
     public static func unedited(_ source: EditRenderer.Source) -> EditSettings {
-        neutralStart(source).onDefaultStock
+        neutralStart(source).withNewEditDefaults
     }
 
     /// A new edit of `source` on Neutral at full Intensity: for measurements fitted there.
@@ -671,15 +671,15 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// No edits, on the default stock (as a new edit opens), keeping this edit's base exposure
     /// and lens (Reset).
     public var cleared: EditSettings {
-        var s = EditSettings().onDefaultStock
+        var s = EditSettings().withNewEditDefaults
         (s.baseExposure, s.focal35) = (baseExposure, focal35)
         return s
     }
 
-    /// These settings on the default stock and Intensity, with a new edit's Soften.
+    /// These settings with a new edit's defaults: the default stock and Intensity, and Soften.
     /// (`EditSettings()` stays on Standard with no Soften: it is what an edit saved without them
     /// means, and what Auto and the masks measure on.)
-    var onDefaultStock: EditSettings {
+    var withNewEditDefaults: EditSettings {
         var s = self
         (s.stock, s.stockAmount) = (StockLibrary.defaultID, StockLibrary.defaultAmount)
         s.soften = Self.defaultSoften

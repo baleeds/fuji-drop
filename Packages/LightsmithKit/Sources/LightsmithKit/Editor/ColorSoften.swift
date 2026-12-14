@@ -2,45 +2,34 @@ import CoreImage
 import Foundation
 
 /// Soften (the Color tool's Basic page): the most saturated colours eased in before the film stock,
-/// on the scene's linear light, with ACES Reference Gamut Compression's curve, its knee softened.
+/// on the scene's linear light (linear sRGB, whatever the working space).
 ///
-/// A colour's distance is how far each channel is below the brightest, as a share of it:
-/// `(max − c) / max`, the largest of the three. 0 is grey, 1 sRGB's edge (a channel at zero), more
-/// a colour outside sRGB (a channel below zero). Distances below the threshold are left alone;
-/// above it they're compressed so the limit lands on the edge, `power` setting the knee (ACES's
-/// 1.2 is sharper: it barely moves a colour just above the threshold). The curve raises the weak
-/// channels under a fixed brightest one, which lightens what it softens (a red like DSCF2826's
-/// leash +0.3 stop at 100), so each softened colour is then scaled back to its own luminance: it
-/// keeps its brightness and roughly its hue, and only loses saturation. Through a stock it comes
-/// out slightly darker than before (the leash L* −1.2 at 50 and 100), which the owner liked; a
-/// further darkening by how much was taken off (2 stops per unit) was too heavy on colours
-/// outside sRGB and was dropped (Dec 14). Colours under the threshold are untouched, exactly.
+/// A colour's distance is how far each channel is below the brightest, as a share of it (`distance`):
+/// 0 is grey, 1 sRGB's edge, more a colour outside sRGB. Each channel's distance above the threshold
+/// is compressed with ACES Reference Gamut Compression's curve, its knee softened to power 1 (ACES's
+/// 1.2 barely moves a colour just above the threshold), so the limit lands on the edge. That raises
+/// the weak channels under the brightest, which lightens the colour, so it is then scaled back to its
+/// own luminance: it only loses saturation. Colours under the threshold are untouched.
 ///
-/// One slider moves both ends: threshold 1 − 0.45·amount, limit 1 + amount. The owner liked ACES's
-/// own curve (0.8 → 1.2, power 1.2) on the before/after sheet (Dec 14), where it took the edge off
-/// a pool and snow-tubing gear, then asked for more at 50 and a good bit more at 100: at 0.5 (new
-/// edits' start) this is 0.78 → 1.5, at 1, 0.55 → 2. DSCF2826's skin measured at most 0.57 (99 %
-/// under 0.49), its red leash 0.86 (median), so the threshold stops above the skin. Measured first:
-/// out-of-sRGB light at the stock's input is rare and only slightly out (`GamutProbeTests`), so
-/// this is a look, not a fix for clipping.
-///
-/// Linear sRGB (extended), whatever the working space: the distances are sRGB's.
+/// The slider moves both ends: threshold 1 − 0.45·amount, limit 1 + amount (new edits start at 0.5:
+/// 0.775 → 1.5). The threshold stops above skin (DSCF2826's at most 0.57; its red leash 0.86).
+/// `GamutProbeTests` holds the measurements and sheets the curve was picked from (Dec 14).
 enum ColorSoften {
-    /// The curve's knee (ACES's is 1.2).
-    static let power = 1.0
-    /// How far the threshold comes down, and the limit goes out, per unit of the slider.
-    static let thresholdReach = 0.45
-    static let limitReach = 1.0
-
     /// Where compression starts and the distance that lands on sRGB's edge, for `amount` (0…1).
     static func curve(_ amount: Double) -> (threshold: Double, limit: Double) {
         let a = min(max(amount, 0), 1)
-        return (1 - thresholdReach * a, 1 + limitReach * a)
+        return (1 - 0.45 * a, 1 + a)
     }
 
-    /// ACES's scale for the curve: the factor that puts `limit` on 1.
+    /// The curve's scale, which puts `limit` on 1: ACES's with power 1. Needs limit > 1 (amount > 0).
     static func scale(threshold t: Double, limit l: Double) -> Double {
-        (l - t) / pow(pow((1 - t) / (l - t), -power) - 1, 1 / power)
+        (l - t) * (1 - t) / (l - 1)
+    }
+
+    /// The largest of a colour's three distances from its brightest channel.
+    static func distance<T: BinaryFloatingPoint & SIMDScalar>(_ c: SIMD3<T>) -> T {
+        let m = c.max()
+        return ((SIMD3(repeating: m) - c) / m).max()
     }
 
     static func apply(_ light: CIImage, amount: Double) -> CIImage {
@@ -62,7 +51,7 @@ enum ColorSoften {
             let d = (m - v) / m
             guard d > t else { return v }
             let x = (d - t) / s
-            return m - (t + s * x / pow(1 + pow(x, power), 1 / power)) * m
+            return m - (t + s * x / (1 + x)) * m
         }
         let soft = SIMD3(one(c.x), one(c.y), one(c.z))
         let before = SRGB.luma(c.x, c.y, c.z), after = SRGB.luma(soft.x, soft.y, soft.z)
@@ -82,9 +71,8 @@ enum ColorSoften {
         if (m <= 1e-6) { return p; }
         float3 d = (m - c) / m;
         float3 x = max(d - threshold, 0.0) / scale;
-        float3 dc = threshold + scale * x / pow(1.0 + pow(x, \(Float(power))), \(Float(1 / power)));
-        float3 soft = select(c, m - dc * m, d > threshold);
-        float3 w = float3(0.2126, 0.7152, 0.0722);
+        float3 soft = select(c, m - (threshold + scale * x / (1.0 + x)) * m, d > threshold);
+        float3 w = float3(0.2126, 0.7152, 0.0722); // SRGB.luma's
         float before = dot(c, w), after = dot(soft, w);
         return float4(before > 1e-6 && after > 1e-6 ? soft * (before / after) : soft, p.a);
     }

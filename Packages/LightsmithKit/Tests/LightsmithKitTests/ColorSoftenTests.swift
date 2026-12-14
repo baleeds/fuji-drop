@@ -8,15 +8,12 @@ final class ColorSoftenTests: XCTestCase {
     func kernel(_ c: SIMD3<Double>, amount: Double) -> SIMD3<Double> {
         let image = CIImage(color: CIColor(red: c.x, green: c.y, blue: c.z, alpha: 1, colorSpace: EditRenderer.linearSRGB)!)
             .cropped(to: CGRect(x: 0, y: 0, width: 4, height: 4))
-        let out = ColorSoften.apply(image, amount: amount)
-        var px = [Float](repeating: 0, count: 4)
-        EditRenderer.context.render(out, toBitmap: &px, rowBytes: 16, bounds: CGRect(x: 1, y: 1, width: 1, height: 1),
-                                    format: .RGBAf, colorSpace: EditRenderer.linearSRGB)
+        let px = EditRenderer.rgbaFloats(ColorSoften.apply(image, amount: amount), bounds: CGRect(x: 1, y: 1, width: 1, height: 1),
+                                         colorSpace: EditRenderer.linearSRGB)
         return SIMD3(Double(px[0]), Double(px[1]), Double(px[2]))
     }
 
-    /// The largest of a colour's three distances from its brightest channel (1 = sRGB's edge).
-    func distance(_ c: SIMD3<Double>) -> Double { ((SIMD3(repeating: c.max()) - c) / c.max()).max() }
+    func distance(_ c: SIMD3<Double>) -> Double { ColorSoften.distance(c) }
 
     let samples: [SIMD3<Double>] = [
         SIMD3(0.5, 0.5, 0.5), SIMD3(0.9, 0.05, 0.04), SIMD3(0.02, 0.4, 0.6), SIMD3(0.3, 0.25, 0.2),
@@ -41,7 +38,7 @@ final class ColorSoftenTests: XCTestCase {
         XCTAssertEqual(SRGB.luma(soft.x, soft.y, soft.z), SRGB.luma(leash.x, leash.y, leash.z), accuracy: 1e-9)
         XCTAssertLessThan(distance(soft), distance(leash) - 0.05)
         XCTAssertLessThan(soft.x, leash.x, "the brightest channel comes down to keep the luminance")
-        let skin = SIMD3(1, 0.5, 0.46)
+        let skin = SIMD3(1, 0.5, 0.46) // distance 0.54, under 100's threshold
         XCTAssertEqual(ColorSoften.reference(skin, amount: 1), skin, "untouched colours stay exactly")
         // No luminance to keep (far outside sRGB): softened, not blacked out.
         let deep = SIMD3(0.2, -0.3, 1.0)
@@ -57,7 +54,7 @@ final class ColorSoftenTests: XCTestCase {
     }
 
     /// The default: nothing below 0.775, 1.5 lands on sRGB's edge; a channel under the threshold
-    /// keeps its share of the brightest. And at 100 skin (under 0.55) is left alone.
+    /// keeps its share of the brightest.
     func testDefaultCurve() {
         let (t, l) = ColorSoften.curve(EditSettings.defaultSoften)
         XCTAssertEqual(t, 0.775, accuracy: 1e-9)
@@ -72,8 +69,6 @@ final class ColorSoftenTests: XCTestCase {
         let leash = SIMD3(1, 0.14, 0.5)
         XCTAssertEqual(distance(ColorSoften.reference(leash, amount: 0.5)), 0.84, accuracy: 0.005)
         XCTAssertEqual(distance(ColorSoften.reference(leash, amount: 1)), 0.76, accuracy: 0.005)
-        let skin = SIMD3(1, 0.5, 0.46) // distance 0.54
-        XCTAssertEqual(ColorSoften.reference(skin, amount: 1), skin)
     }
 
     /// More Soften never makes a colour more saturated, and never moves one past grey.
