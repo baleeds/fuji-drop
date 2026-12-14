@@ -65,8 +65,8 @@ Measured Dec 13 (renders adjusted to the same tone, high-pass RMS of brightness)
   where a drag used to keep the old picture), Exposure 48 ms, white balance 164 ms (reads the
   file); developed and from-scratch pictures identical.
 - **Sharpening map** (`SharpeningMap`, Mac and phone): one eye beside RAW Sharpening, Sharpening
-  and a mask's Sharpening. The finished edit with every sharpening off, in grey, with what all of
-  it adds to brightness boosted 10×. A render option (`RenderRequest.sharpeningMap`,
+  and a mask's Sharpening. Mid grey, lighter and darker by what all of it adds to the finished
+  edit's brightness, boosted 10×. A render option (`RenderRequest.sharpeningMap`,
   `renderDetail`): nothing the engine holds is made from it. 133 ms at 4000 px on the Mac.
 - **Cache.** Backings are stored in Caches/LibRawBacking, named by file name and size, so a
   RAF purged and downloaded again finds its backing.

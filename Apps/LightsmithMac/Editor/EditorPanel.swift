@@ -675,7 +675,7 @@ private struct SharpeningEye: View {
         }
         .buttonStyle(.borderless)
         .help(model.showSharpening ? "Show the photo"
-              : "Show what sharpening adds (RAW Sharpening, Sharpening and the masks'): the photo in grey with its sharpened edges boosted 10× (best at 100 %)")
+              : "Show what sharpening adds (RAW Sharpening, Sharpening and the masks'): grey, with the sharpened edges boosted 10× (best at 100 %)")
     }
 }
 

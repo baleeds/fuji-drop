@@ -2,7 +2,7 @@ import CoreImage
 @testable import LightsmithKit
 import XCTest
 
-/// The sharpening map (`SharpeningMap`): grey, brighter and darker where sharpening acts, made only
+/// The sharpening map (`SharpeningMap`): mid grey, brighter and darker where sharpening acts, made only
 /// when a render asks for it and never held in the picture's place.
 final class SharpeningMapTests: XCTestCase {
     func testWithoutSharpeningTurnsEverySharpeningOff() {
@@ -33,7 +33,7 @@ final class SharpeningMapTests: XCTestCase {
         var colour: Float = 0
         for i in stride(from: 0, to: px.count, by: 4) { colour = max(colour, abs(px[i] - px[i + 1]), abs(px[i + 1] - px[i + 2])) }
         XCTAssertLessThan(colour, 0.01, "grey")
-        // With no sharpening at all, the map is the plain picture in grey; with it, edges move.
+        // With no sharpening at all, the map is mid grey all over; with it, edges show.
         var none = s
         none.sharpening = 0
         none.noise?.sharpness = 0
@@ -41,6 +41,8 @@ final class SharpeningMapTests: XCTestCase {
         let a = EditRenderer.rgbaFloats(CIImage(cgImage: map), bounds: CGRect(x: 0, y: 0, width: map.width, height: map.height), colorSpace: nil)
         let b = EditRenderer.rgbaFloats(CIImage(cgImage: flat), bounds: CGRect(x: 0, y: 0, width: flat.width, height: flat.height), colorSpace: nil)
         XCTAssertGreaterThan(zip(a, b).map { abs($0 - $1) }.max() ?? 0, 0.05, "sharpening shows, boosted")
+        let grey = b.enumerated().filter { $0.offset % 4 != 3 }.map(\.element)
+        XCTAssertLessThan((grey.max() ?? 1) - (grey.min() ?? 0), 0.01, "nothing sharpened: flat grey")
         // The picture is still the picture.
         let again = try XCTUnwrap(engine.render(.init(settings: s, scopes: false))?.image)
         let c = EditRenderer.rgbaFloats(CIImage(cgImage: again), bounds: CGRect(x: 0, y: 0, width: again.width, height: again.height), colorSpace: nil)
