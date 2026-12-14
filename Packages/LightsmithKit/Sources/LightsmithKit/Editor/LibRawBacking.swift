@@ -16,7 +16,7 @@ import Foundation
 /// and RAW Sharpening drive our own (`detail`): colour-only noise reduction, and sharpening of
 /// brightness only. Luminance Noise Reduction does nothing yet.
 public enum LibRawBacking {
-    private static let enabledKey = "LibRawBacking.enabled"
+    public static let enabledKey = "LibRawBacking.enabled"
 
     /// The switch (persisted).
     public static var isEnabled: Bool {
@@ -80,7 +80,9 @@ public enum LibRawBacking {
     /// The DNG to decode in place of `raw`: when the switch is on and it has been prepared. Marks
     /// it used (its modification date, at most hourly) for `trim`.
     public static func backing(for raw: URL) -> URL? {
-        guard isEnabled, canBack(raw), let url = cacheURL(for: raw),
+        guard isEnabled, canBack(raw) else { return nil }
+        if let temporary = exportLock.withLock({ exportBackings[raw.standardizedFileURL.path] }) { return temporary }
+        guard let url = cacheURL(for: raw),
               let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
         else { return nil }
         if modified.timeIntervalSinceNow < -3600 {
@@ -90,12 +92,46 @@ public enum LibRawBacking {
     }
 
     /// The most the backings may take together; past it the least recently used go (`trim`).
+    /// 3 GB on a Mac, 1 GB on the phone.
+    #if os(iOS)
+    nonisolated(unsafe) public static var cacheLimit: Int64 = 1 << 30
+    #else
     nonisolated(unsafe) public static var cacheLimit: Int64 = 3 << 30
+    #endif
 
     /// Whether `raw` would be backed if prepared (switch on, a RAF) but isn't yet.
     public static func needsPreparing(_ raw: URL) -> Bool {
         isEnabled && canBack(raw) && backing(for: raw) == nil
     }
+
+    /// Whether our noise reduction and sharpening (`detail`) stand in for Core Image's on `raw`:
+    /// the switch on and a RAF, backed or not. Unbacked (the phone's editor, or the Mac's before
+    /// its backing is ready), Core Image's own noise reduction, sharpening and moiré reduction
+    /// are turned off on its decode, so the controls mean the same as on the backing.
+    public static func ownsDetail(_ raw: URL) -> Bool { isEnabled && canBack(raw) }
+
+    private static let exportLock = NSLock()
+    nonisolated(unsafe) private static var exportBackings: [String: URL] = [:]
+
+    /// Runs `body` (an export of `raw`) with `raw` backed: by its cached backing if there is one,
+    /// else (the phone: none are kept) by one made now in the temporary folder and deleted after.
+    /// Without the switch, or for a RAW it can't back, just runs `body`.
+    public static func exporting<T>(_ raw: URL, _ body: () throws -> T) throws -> T {
+        guard needsPreparing(raw) else { return try body() }
+        let key = raw.standardizedFileURL.path
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("LibRawExport-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer {
+            exportLock.withLock { exportBackings[key] = nil }
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let made = try write(raw, to: folder.appendingPathComponent("backing.dng"))
+        lastExportReport = made
+        exportLock.withLock { exportBackings[key] = folder.appendingPathComponent("backing.dng") }
+        return try body()
+    }
+    /// The last export backing's line for the log (`write`'s report).
+    nonisolated(unsafe) public static var lastExportReport: String?
 
     /// Converts `raw` to its cached DNG (blocking, heavy: hundreds of MB, ~2–3 s on a Mac).
     /// Returns the DNG and a line for the log.
@@ -103,6 +139,16 @@ public enum LibRawBacking {
     public static func prepare(_ raw: URL) throws -> (dng: URL, report: String) {
         guard let url = cacheURL(for: raw) else { throw EditRenderer.RenderError.cannotDecode(raw.lastPathComponent) }
         if FileManager.default.fileExists(atPath: url.path) { return (url, "cached") }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        removeOldFormats()
+        let report = try write(raw, to: url)
+        trim(keeping: url)
+        return (url, report)
+    }
+
+    /// Converts `raw` to a backing DNG at `url` (through a ".partial" beside it). Returns a line
+    /// for the log.
+    static func write(_ raw: URL, to url: URL) throws -> String {
         let start = Date()
         // Core Image's frame for this RAF (upright), which the edit's geometry is measured on.
         guard let apple = CIRAWFilter(imageURL: raw), let appleImage = apple.outputImage else {
@@ -120,8 +166,6 @@ public enum LibRawBacking {
         let image = LinearImage(width: frame.width, height: frame.height, samples: .integer(native), crop: crop,
                                 wb: frame.wb, camXYZ: frame.camXYZ, make: frame.make, model: frame.model,
                                 properties: frame.properties)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        removeOldFormats()
         let partial = url.appendingPathExtension("partial")
         // The RAF's own BaselineExposure only: the editor adds the DR stops itself
         // (`Source.filmBaseExposure`), from the RAF.
@@ -129,11 +173,9 @@ public enum LibRawBacking {
                             profile: profile(make: frame.make, model: frame.model))
         try? FileManager.default.removeItem(at: url)
         try FileManager.default.moveItem(at: partial, to: url)
-        trim(keeping: url)
-        let report = String(format: "LibRaw backing for %@: decode %.1f s, cleanup + write %.1f s, crop %d,%d %d×%d of %d×%d",
+        return String(format: "LibRaw backing for %@: decode %.1f s, cleanup + write %.1f s, crop %d,%d %d×%d of %d×%d",
                             raw.lastPathComponent, decoded.timeIntervalSince(start), Date().timeIntervalSince(decoded),
                             crop.x, crop.y, crop.width, crop.height, frame.width, frame.height)
-        return (url, report)
     }
 
     /// Deletes backings in an earlier format (v1: uncompressed), which are never read again.

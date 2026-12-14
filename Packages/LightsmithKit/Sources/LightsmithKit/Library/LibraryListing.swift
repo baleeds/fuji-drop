@@ -142,7 +142,12 @@ public enum LibraryExportRender {
         if let original {
             let settings = variant.isUnedited ? nil : variant.settings
             try await Background.raw { () -> Result<Void, Error> in
-                Result { try RecipeRender.write(original: original, settings: settings, masks: masks, to: picture, preset: preset) }
+                Result {
+                    // SPIKE: with LibRaw decoding on, a RAF exports from a LibRaw backing.
+                    try LibRawBacking.exporting(original) {
+                        try RecipeRender.write(original: original, settings: settings, masks: masks, to: picture, preset: preset)
+                    }
+                }
             }.get()
         } else {
             try await Background.decode { () -> Result<Void, Error> in

@@ -63,7 +63,8 @@ struct EditorView: View {
                     .padding(.horizontal, 40)
                     .frame(maxWidth: .infinity, maxHeight: .infinity).tint(.white)
             } else {
-                ProgressView("Opening RAW…").frame(maxWidth: .infinity, maxHeight: .infinity).tint(.white)
+                ProgressView(model.makingBacking ? "Decoding with LibRaw…" : "Opening RAW…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity).tint(.white)
             }
         case .failed(let reason):
             ContentUnavailableView("Can't edit this photo", systemImage: "exclamationmark.triangle", description: Text(reason))

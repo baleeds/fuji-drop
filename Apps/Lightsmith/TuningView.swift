@@ -20,6 +20,7 @@ struct TuningView: View {
     @AppStorage("showGroupingDetails") private var showDetails = false
     @AppStorage(SaveFormat.key) private var saveFormat = SaveFormat.raf
     @AppStorage(SaveFormat.keepRAFKey) private var keepRAF = false
+    @AppStorage(LibRawBacking.enabledKey) private var libRaw = false
     @State private var confirmClear = false
     @State private var exportStatus: String?
     @State private var exporting = false
@@ -49,6 +50,14 @@ struct TuningView: View {
                     Text(presetDescription)
                 }
                 if showDetails { details }
+                // SPIKE: LibRaw's X-Trans decode at export (`LibRawBacking`).
+                Section {
+                    Toggle("Decode RAFs with LibRaw", isOn: $libRaw)
+                } header: {
+                    Text("Spike")
+                } footer: {
+                    Text("Edits and exports Fujifilm RAFs from LibRaw's X-Trans decode, as the Mac's Spike menu does: finer detail. Opening a RAF the first time takes several seconds more while it converts; conversions are kept (up to 1 GB) and the oldest go first. Reopen a photo after switching.")
+                }
                 if offersDNG {
                     savingSection
                 } else {

@@ -194,6 +194,11 @@ extension EditRenderer {
             f.neutralTint = Float(tint)
         }
         if let n = settings.noise { f.apply(n) }
+        if backing == nil, LibRawBacking.ownsDetail(source.url) {
+            // SPIKE: our noise reduction and sharpening stand in for Core Image's (`decodeLinear`).
+            f.apply(EditSettings.Noise(luminance: 0, color: 0, sharpness: 0))
+            if f.isMoireReductionSupported { f.moireReductionAmount = 0 }
+        }
         return f
     }
 
@@ -223,7 +228,7 @@ extension EditRenderer {
         f.shadowBias = 0
         guard var image = f.outputImage else { throw RenderError.cannotDecode(source.url.lastPathComponent) }
         // SPIKE: a LibRaw-backed RAF gets our noise reduction and sharpening (`LibRawBacking`).
-        if LibRawBacking.backing(for: source.url) != nil {
+        if LibRawBacking.ownsDetail(source.url) {
             image = LibRawBacking.detail(image, noise: settings.noise ?? source.tunedNoise, scale: Double(f.scaleFactor), gain: gain)
         }
         guard gain > 0 else { return image }

@@ -966,6 +966,22 @@ final class EditorModel: ObservableObject {
                 Task { @MainActor [weak self] in self?.downloadProgress = fraction }
             }
             downloadProgress = nil
+            // SPIKE: with LibRaw decoding on, a RAF is edited from its LibRaw backing, made now
+            // if it isn't cached (`LibRawBacking`).
+            if LibRawBacking.needsPreparing(raw) {
+                makingBacking = true
+                let meter = MemoryMeter.start()
+                let made = await Background.editorRAW { () -> Result<String, Error> in
+                    Result { try LibRawBacking.prepare(raw).report }
+                }
+                let reading = meter.stop()
+                makingBacking = false
+                switch made {
+                case .success(let report): log("\(report); \(reading)")
+                case .failure(let error): log("LibRaw backing failed for \(name): \(error)")
+                }
+                RenderLog.write("libraw backing \(name): \(reading)")
+            }
             saved = variant.isUnedited ? nil : variant.settings
             autoBaseline = variant.auto
             openedAuto = variant.auto
@@ -1840,6 +1856,8 @@ final class EditorModel: ObservableObject {
     private var autosaveTask: Task<Void, Never>?
     /// Fetching the original from Google Drive while opening (0…1); nil otherwise.
     @Published private(set) var downloadProgress: Double?
+    /// SPIKE: the RAF's LibRaw backing is being made (`LibRawBacking.prepare`).
+    @Published private(set) var makingBacking = false
     /// The variant being edited (resolved from the target when it named the main one).
     private var libraryVariant: UUID?
     private var unsaved = false
