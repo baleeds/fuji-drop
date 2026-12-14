@@ -277,7 +277,7 @@ final class ColorMatrixFitProbeTests: XCTestCase {
             print(String(format: "  %@ camera neutral (R, G, B): %.4f %.4f %.4f", ill.name, neutral[0], neutral[1], neutral[2]))
             cms.append(cm); fms.append(fm)
         }
-        func r(_ m: M3) -> [(Int32, Int32)] { m.map { (Int32(($0 * 10000).rounded()), 10000) } }
+        func r(_ m: M3) -> [Double] { m.map { ($0 * 10000).rounded() / 10000 } }
         let two = fits.count > 1
         return DCPProfile.Matrices(illuminants: (fits[0].0.code, two ? fits[1].0.code : 0),
                                    colorMatrix1: r(cms[0]), colorMatrix2: two ? r(cms[1]) : [],
@@ -285,7 +285,7 @@ final class ColorMatrixFitProbeTests: XCTestCase {
     }
 
     func swift(_ model: String, _ m: DCPProfile.Matrices) -> String {
-        func row(_ v: [(Int32, Int32)]) -> String { "[" + v.map { "(\($0.0), \($0.1))" }.joined(separator: ", ") + "]" }
+        func row(_ v: [Double]) -> String { "r([" + v.map { String(Int(($0 * 10000).rounded())) }.joined(separator: ", ") + "])" }
         return """
                 // Fitted to Core Image's colour (ColorMatrixFitProbeTests)
                 "\(model)": Matrices(illuminants: (\(m.illuminants.0), \(m.illuminants.1)),

@@ -191,8 +191,8 @@ public enum DNGWriter {
         ifd0.srational(50730, [baselineExposure])
         ifd0.short(50778, [21]) // CalibrationIlluminant1: D65 (LibRaw's Adobe matrices)
         ifd0.long(50970, [1]) // PreviewColorSpace: sRGB
-        // SPIKE: a camera profile's matrices (and tables) in place of LibRaw's single one.
-        for e in profile?.entries ?? [] { ifd0.add(e.tag, type: e.type, count: Int(e.count), e.value) }
+        // Our own matrices for the body, in place of LibRaw's single one.
+        profile?.write(to: &ifd0)
 
         // Serialize: EXIF, main, then IFD0 (which points at both).
         let exifOffset = offset

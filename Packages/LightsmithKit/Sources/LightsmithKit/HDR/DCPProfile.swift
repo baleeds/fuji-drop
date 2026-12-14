@@ -1,23 +1,17 @@
 import Foundation
 
-/// SPIKE: a camera's colour matrices for the LibRaw backing (`LibRawBacking`), written into its
-/// DNG (`DNGWriter.write(…, profile:)`) in place of LibRaw's single (Adobe) matrix, as a camera
-/// profile's tags: colour matrices, calibration illuminants, forward matrices. Entries are kept
-/// as raw little-endian TIFF values.
+/// A camera's colour matrices for the LibRaw backing (`LibRawBacking`), written into its DNG
+/// (`DNGWriter.write(…, profile:)`) in place of LibRaw's single (Adobe) matrix, as a camera
+/// profile's tags: colour matrices, calibration illuminants, forward matrices.
 public struct DCPProfile: Sendable {
-    public struct Entry: Sendable {
-        public let tag: UInt16, type: UInt16, count: UInt32
-        public let value: Data
-    }
+    let matrices: Matrices
 
-    public let entries: [Entry]
-
-    /// A profile's matrices as rationals (numerator, denominator), XYZ → camera (`colorMatrix`)
-    /// and white-balanced camera → XYZ D50 (`forwardMatrix`), for the illuminants' EXIF codes
-    /// (17: Standard A, 21: D65). One illuminant when the second matrices are empty.
+    /// A profile's matrices, row by row: XYZ → camera (`colorMatrix`) and white-balanced camera →
+    /// XYZ D50 (`forwardMatrix`), for the illuminants' EXIF codes (17: Standard A, 21: D65). One
+    /// illuminant when the second matrices are empty.
     struct Matrices: Sendable {
         let illuminants: (Int, Int)
-        let colorMatrix1, colorMatrix2, forwardMatrix1, forwardMatrix2: [(Int32, Int32)]
+        let colorMatrix1, colorMatrix2, forwardMatrix1, forwardMatrix2: [Double]
         let defaultBlackRender: Int
     }
 
@@ -49,7 +43,7 @@ public struct DCPProfile: Sendable {
                              forwardMatrix1: r([6631, 4114, -1104, 2591, 11252, -3842, 628, -1206, 8828]), forwardMatrix2: [],
                              defaultBlackRender: 1),
         ]
-        func r(_ v: [Int32]) -> [(Int32, Int32)] { v.map { ($0, 10000) } }
+        func r(_ v: [Int32]) -> [Double] { v.map { Double($0) / 10000 } }
     }()
 
     /// Probe only (`ColorMatrixFitProbeTests`): matrices to use in place of `builtIn`.
@@ -58,23 +52,20 @@ public struct DCPProfile: Sendable {
     /// The built-in matrices for `model` (e.g. "X-T1"), nil if there are none.
     public init?(model: String) {
         guard let m = Self.fitted[model] ?? Self.builtIn[model] else { return nil }
-        func srational(_ tag: UInt16, _ v: [(Int32, Int32)]) -> Entry {
-            var d = Data()
-            for (n, q) in v {
-                withUnsafeBytes(of: n.littleEndian) { d.append(contentsOf: $0) }
-                withUnsafeBytes(of: q.littleEndian) { d.append(contentsOf: $0) }
-            }
-            return Entry(tag: tag, type: 10, count: UInt32(v.count), value: d)
+        matrices = m
+    }
+
+    /// Its tags in a DNG's main IFD.
+    func write(to ifd: inout DNGWriter.IFD) {
+        let m = matrices
+        ifd.srational(50721, m.colorMatrix1) // ColorMatrix1
+        ifd.short(50778, [UInt16(m.illuminants.0)]) // CalibrationIlluminant1
+        ifd.srational(50964, m.forwardMatrix1) // ForwardMatrix1
+        if !m.colorMatrix2.isEmpty {
+            ifd.srational(50722, m.colorMatrix2)
+            ifd.short(50779, [UInt16(m.illuminants.1)])
+            ifd.srational(50965, m.forwardMatrix2)
         }
-        func short(_ tag: UInt16, _ v: Int) -> Entry {
-            Entry(tag: tag, type: 3, count: 1, value: withUnsafeBytes(of: UInt16(v).littleEndian) { Data($0) })
-        }
-        func long(_ tag: UInt16, _ v: Int) -> Entry {
-            Entry(tag: tag, type: 4, count: 1, value: withUnsafeBytes(of: UInt32(v).littleEndian) { Data($0) })
-        }
-        let two = !m.colorMatrix2.isEmpty
-        entries = [srational(50721, m.colorMatrix1), short(50778, m.illuminants.0), srational(50964, m.forwardMatrix1)]
-            + (two ? [srational(50722, m.colorMatrix2), short(50779, m.illuminants.1), srational(50965, m.forwardMatrix2)] : [])
-            + [long(51110, m.defaultBlackRender)]
+        ifd.long(51110, [UInt32(m.defaultBlackRender)]) // DefaultBlackRender
     }
 }
