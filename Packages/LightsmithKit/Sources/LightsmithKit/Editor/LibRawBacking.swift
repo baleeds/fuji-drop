@@ -24,6 +24,9 @@ public enum LibRawBacking {
         set { UserDefaults.standard.set(newValue, forKey: enabledKey) }
     }
 
+    /// How backings are stored: lossless JPEG, about half the size of uncompressed.
+    nonisolated(unsafe) static var compression = DNGWriter.Compression.losslessJPEG
+
     /// A RAW this can back: X-Trans RAFs.
     public static func canBack(_ raw: URL) -> Bool { raw.pathExtension.lowercased() == "raf" }
 
@@ -37,7 +40,7 @@ public enum LibRawBacking {
         guard let values = try? raw.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
               let size = values.fileSize else { return nil }
         let stamp = Int(values.contentModificationDate?.timeIntervalSince1970 ?? 0)
-        return directory.appendingPathComponent("\(raw.deletingPathExtension().lastPathComponent)-\(size)-\(stamp)-v1.dng")
+        return directory.appendingPathComponent("\(raw.deletingPathExtension().lastPathComponent)-\(size)-\(stamp)-v2.dng")
     }
 
     /// The DNG to decode in place of `raw`: when the switch is on and it has been prepared.
@@ -76,16 +79,25 @@ public enum LibRawBacking {
                                 wb: frame.wb, camXYZ: frame.camXYZ, make: frame.make, model: frame.model,
                                 properties: frame.properties)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        removeOldFormats()
         let partial = url.appendingPathExtension("partial")
         // The RAF's own BaselineExposure only: the editor adds the DR stops itself
         // (`Source.filmBaseExposure`), from the RAF.
-        try DNGWriter.write(image, to: partial, baselineExposure: baseline, preview: nil, compression: .none)
+        try DNGWriter.write(image, to: partial, baselineExposure: baseline, preview: nil, compression: compression)
         try? FileManager.default.removeItem(at: url)
         try FileManager.default.moveItem(at: partial, to: url)
         let report = String(format: "LibRaw backing for %@: decode %.1f s, cleanup + write %.1f s, crop %d,%d %d×%d of %d×%d",
                             raw.lastPathComponent, decoded.timeIntervalSince(start), Date().timeIntervalSince(decoded),
                             crop.x, crop.y, crop.width, crop.height, frame.width, frame.height)
         return (url, report)
+    }
+
+    /// Deletes backings in an earlier format (v1: uncompressed), which are never read again.
+    static func removeOldFormats() {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        for name in names where !name.hasSuffix("-v2.dng") && !name.hasSuffix(".partial") {
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+        }
     }
 
     /// Core Image's frame within LibRaw's (both upright): the maker's recommended crop, keeping
