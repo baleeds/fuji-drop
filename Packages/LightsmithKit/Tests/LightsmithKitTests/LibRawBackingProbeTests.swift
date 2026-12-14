@@ -223,3 +223,47 @@ final class LibRawBackingCompressionProbeTests: XCTestCase {
         }
     }
 }
+
+/// SPIKE: the backed decode of LIGHTSMITH_RAF with the detail controls varied, as 8-bit crops of
+/// LIGHTSMITH_CROP ("x,y,size", top-left origin) into LIGHTSMITH_OUT, and full-size timings.
+final class LibRawBackingDetailProbeTests: XCTestCase {
+    func testDetailVariants() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let path = env["LIGHTSMITH_RAF"], let out = env["LIGHTSMITH_OUT"], let crop = env["LIGHTSMITH_CROP"] else {
+            throw XCTSkip("Set LIGHTSMITH_RAF, LIGHTSMITH_OUT and LIGHTSMITH_CROP.")
+        }
+        let c = crop.split(separator: ",").compactMap { Double($0) }
+        let raw = URL(fileURLWithPath: path)
+        let was = LibRawBacking.isEnabled
+        defer { LibRawBacking.isEnabled = was }
+        LibRawBacking.isEnabled = true
+        try LibRawBacking.prepare(raw)
+        let source = try EditRenderer.Source(url: raw)
+        var s = EditSettings()
+        s.exposure = 3.2
+        let base = EditSettings.Noise(luminance: 0, color: 0.6, sharpness: 0.85)
+        var variants: [(String, EditSettings.Noise)] = []
+        func add(_ name: String, _ change: (inout EditSettings.Noise) -> Void) { var n = base; change(&n); variants.append((name, n)) }
+        add("a-base") { _ in }
+        add("b-lnr30") { $0.luminance = 0.3 }
+        add("c-lnr60") { $0.luminance = 0.6 }
+        add("d-lnr100") { $0.luminance = 1 }
+        add("e-sharp-off") { $0.sharpness = 0 }
+        add("f-radius1.5") { $0.radius = 1.5 }
+        add("g-threshold6") { $0.threshold = 6 }
+        add("h-halo100") { $0.halo = 1 }
+        let ctx = EditRenderer.context
+        let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
+        for (name, n) in variants {
+            s.noise = n
+            let t = Date()
+            let image = try EditRenderer.decodeLinear(source, settings: s, scale: 1)
+            _ = ctx.createCGImage(image, from: image.extent, format: .RGBA8, colorSpace: srgb)
+            let seconds = Date().timeIntervalSince(t)
+            let r = CGRect(x: c[0], y: image.extent.height - c[1] - c[2], width: c[2], height: c[2])
+            try ctx.writePNGRepresentation(of: image.cropped(to: r), to: URL(fileURLWithPath: "\(out)/\(name).png"),
+                                           format: .RGBA8, colorSpace: srgb)
+            print(String(format: "DETAIL %@: full-size decode + render %.2f s", name, seconds))
+        }
+    }
+}

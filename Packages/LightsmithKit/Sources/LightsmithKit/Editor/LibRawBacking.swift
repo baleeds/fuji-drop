@@ -67,20 +67,30 @@ public enum LibRawBacking {
             .appendingPathComponent("LibRawBacking", isDirectory: true)
     }
 
-    /// Where `raw`'s DNG is (or would be) cached: by name, size and modification date.
+    /// Where `raw`'s DNG is (or would be) cached: by name and size, as `RawCache` keys RAWs, so a
+    /// RAF purged and downloaded again (a new modification date) finds its backing.
     static func cacheURL(for raw: URL) -> URL? {
-        guard let values = try? raw.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
-              let size = values.fileSize else { return nil }
-        let stamp = Int(values.contentModificationDate?.timeIntervalSince1970 ?? 0)
-        return directory.appendingPathComponent("\(raw.deletingPathExtension().lastPathComponent)-\(size)-\(stamp)-v2\(profileSource.rawValue).dng")
+        guard let size = try? raw.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return nil }
+        return directory.appendingPathComponent("\(raw.deletingPathExtension().lastPathComponent)-\(size)\(formatSuffix)")
     }
 
-    /// The DNG to decode in place of `raw`: when the switch is on and it has been prepared.
+    /// The format's part of a backing's name; a backing in any other is deleted (`removeOldFormats`).
+    static var formatSuffix: String { "-v3\(profileSource.rawValue).dng" }
+
+    /// The DNG to decode in place of `raw`: when the switch is on and it has been prepared. Marks
+    /// it used (its modification date, at most hourly) for `trim`.
     public static func backing(for raw: URL) -> URL? {
         guard isEnabled, canBack(raw), let url = cacheURL(for: raw),
-              FileManager.default.fileExists(atPath: url.path) else { return nil }
+              let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        else { return nil }
+        if modified.timeIntervalSinceNow < -3600 {
+            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
+        }
         return url
     }
+
+    /// The most the backings may take together; past it the least recently used go (`trim`).
+    nonisolated(unsafe) public static var cacheLimit: Int64 = 3 << 30
 
     /// Whether `raw` would be backed if prepared (switch on, a RAF) but isn't yet.
     public static func needsPreparing(_ raw: URL) -> Bool {
@@ -119,6 +129,7 @@ public enum LibRawBacking {
                             profile: profile(make: frame.make, model: frame.model))
         try? FileManager.default.removeItem(at: url)
         try FileManager.default.moveItem(at: partial, to: url)
+        trim(keeping: url)
         let report = String(format: "LibRaw backing for %@: decode %.1f s, cleanup + write %.1f s, crop %d,%d %d×%d of %d×%d",
                             raw.lastPathComponent, decoded.timeIntervalSince(start), Date().timeIntervalSince(decoded),
                             crop.x, crop.y, crop.width, crop.height, frame.width, frame.height)
@@ -128,8 +139,26 @@ public enum LibRawBacking {
     /// Deletes backings in an earlier format (v1: uncompressed), which are never read again.
     static func removeOldFormats() {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        for name in names where !name.hasSuffix("-v2\(profileSource.rawValue).dng") && !name.hasSuffix(".partial") {
+        for name in names where !name.hasSuffix(formatSuffix) && !name.hasSuffix(".partial") {
             try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+        }
+    }
+
+    /// Deletes the least recently used backings (by modification date) until the rest fit
+    /// `cacheLimit`; never `keeping`.
+    static func trim(in folder: URL = directory, keeping: URL? = nil, limit: Int64 = cacheLimit) {
+        let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey]
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys)) ?? []
+        var entries = files.filter { $0.pathExtension == "dng" }.compactMap { url -> (URL, Int64, Date)? in
+            guard let v = try? url.resourceValues(forKeys: Set(keys)), let size = v.fileSize else { return nil }
+            return (url, Int64(size), v.contentModificationDate ?? .distantPast)
+        }.sorted { $0.2 < $1.2 }
+        var total = entries.reduce(0) { $0 + $1.1 }
+        while total > limit, let oldest = entries.first {
+            entries.removeFirst()
+            if oldest.0.standardizedFileURL == keeping?.standardizedFileURL { continue }
+            try? FileManager.default.removeItem(at: oldest.0)
+            total -= oldest.1
         }
     }
 
@@ -164,29 +193,102 @@ public enum LibRawBacking {
         }
         """)!
 
+    // Guided filter (He et al.) on brightness, self-guided: smooths where the local variance is
+    // about the noise's, keeps edges and texture where it's well above. Variance is taken about
+    // the local mean (not E[x²] − E[x]²), so the half-float working format keeps its precision.
+    private static let squaredDeviation = CIColorKernel(source: """
+        kernel vec4 lnrDeviation(__sample image, __sample mean) {
+          vec3 w = vec3(0.2126, 0.7152, 0.0722);
+          float d = dot(image.rgb, w) - mean.r;
+          return vec4(d * d, 0.0, 0.0, 1.0);
+        }
+        """)!
+    private static let coefficients = CIColorKernel(source: """
+        kernel vec4 lnrCoefficients(__sample mean, __sample variance, float eps) {
+          float a = variance.r / (variance.r + eps);
+          return vec4(a, mean.r * (1.0 - a), 0.0, 1.0);
+        }
+        """)!
+    private static let applyCoefficients = CIColorKernel(source: """
+        kernel vec4 lnrApply(__sample image, __sample ab) {
+          vec3 w = vec3(0.2126, 0.7152, 0.0722);
+          float l = dot(image.rgb, w);
+          return vec4(image.rgb + (ab.r * l + ab.g - l), image.a);
+        }
+        """)!
+    /// Capture sharpening on brightness: unsharp mask (`detail` against `blurred`), edges below
+    /// `threshold` faded out, and with `halo` the result held toward the 3×3 neighbourhood's own
+    /// range (`low`, `high`: brightness) so edges don't overshoot into bright and dark rims.
+    private static let captureSharpen = CIColorKernel(source: """
+        kernel vec4 capSharpen(__sample image, __sample blurred, __sample low, __sample high,
+                               float amount, float threshold, float halo) {
+          vec3 w = vec3(0.2126, 0.7152, 0.0722);
+          float l = dot(image.rgb, w);
+          float d = l - dot(blurred.rgb, w);
+          float k = threshold > 0.0 ? smoothstep(0.5 * threshold, 1.5 * threshold, abs(d)) : 1.0;
+          float s = l + amount * k * d;
+          s = mix(s, clamp(s, low.r, high.r), halo);
+          return vec4(image.rgb + (s - l), image.a);
+        }
+        """)!
+
     /// Our noise reduction and sharpening on a backed decode at `scale` (of full size), driven by
-    /// the edit's `noise` (Core Image's 0…1 scale): colour blurred with brightness kept
-    /// (`color` 0.6 ≈ 3.5 px at full size); brightness-only unsharp mask at 0.8 px
-    /// (`sharpness` 0.85 ≈ Capture One's Amount 140). Works on the sRGB-encoded picture.
-    static func detail(_ image: CIImage, noise: EditSettings.Noise?, scale: Double) -> CIImage {
-        guard let noise, noise.color > 0.001 || noise.sharpness > 0.001 else { return image }
+    /// the edit's `noise` (each 0…1, Core Image's scale), on the sRGB-encoded picture:
+    /// 1. **Noise Reduction**: the guided filter on brightness, 2 px at full size, smoothing
+    ///    variation up to about 0.02 × the slider (encoded).
+    /// 2. **Color Noise**: colour blurred with brightness kept (0.6 ≈ 3.5 px at full size).
+    /// 3. **RAW Sharpening**: the capture sharpener, `sharpness` 0.85 ≈ Capture One's Amount 140,
+    ///    with `radius`, `threshold` and `halo`.
+    /// Below half size the noise and sharpening bands are gone in the resampling: steps 1 and 3,
+    /// and the median in 2, are skipped.
+    /// `gain` (stops) is exposure still to come after this step: the picture is brightened by it
+    /// first (and back after), so the strengths match what the photo will look like.
+    static func detail(_ image: CIImage, noise: EditSettings.Noise?, scale: Double, gain: Double = 0) -> CIImage {
+        guard let noise else { return image }
         let e = image.extent
         guard !e.isInfinite, e.width >= 8, e.height >= 8 else { return image }
-        var enc = image.applyingFilter("CILinearToSRGBToneCurve")
+        func expose(_ i: CIImage, _ stops: Double) -> CIImage {
+            stops == 0 ? i : i.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: stops])
+        }
+        var enc = expose(image, gain).applyingFilter("CILinearToSRGBToneCurve")
+        let full = scale > 0.5
+        if noise.luminance > 0.001, full {
+            let radius = max(1, (2 * scale).rounded())
+            // CIBoxBlur's "radius" is a box about that wide (1, 2: none; 3: 3×3; 5: 5×5; 10: 9×9).
+            func box(_ i: CIImage) -> CIImage {
+                i.clampedToExtent().applyingFilter("CIBoxBlur", parameters: [kCIInputRadiusKey: 2 * radius + 1]).cropped(to: e)
+            }
+            let luma = enc.applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": CIVector(x: 0.2126, y: 0.7152, z: 0.0722, w: 0),
+                "inputGVector": CIVector(x: 0, y: 0, z: 0, w: 0), "inputBVector": CIVector(x: 0, y: 0, z: 0, w: 0)])
+            let mean = box(luma)
+            if let dev = squaredDeviation.apply(extent: e, arguments: [enc, mean]) {
+                let sigma = 0.02 * noise.luminance
+                if let ab = coefficients.apply(extent: e, arguments: [mean, box(dev), sigma * sigma]),
+                   let out = applyCoefficients.apply(extent: e, arguments: [enc, box(ab)]) {
+                    enc = out
+                }
+            }
+        }
         if noise.color > 0.001 {
             let radius = 6 * noise.color * scale
             var colour = enc.clampedToExtent()
-            if scale > 0.5 { colour = colour.applyingFilter("CIMedianFilter") }
+            if full { colour = colour.applyingFilter("CIMedianFilter") }
             if radius > 0.3 { colour = colour.applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: radius]) }
             enc = lumaKeep.apply(extent: e, arguments: [enc, colour.cropped(to: e)]) ?? enc
         }
-        // Below half size the 0.8 px band is gone in the resampling: no sharpening.
-        if noise.sharpness > 0.001, scale > 0.5 {
-            let sharp = enc.clampedToExtent().applyingFilter("CIUnsharpMask", parameters: [
-                kCIInputRadiusKey: 0.8 * scale, kCIInputIntensityKey: 1.6 * noise.sharpness,
-            ]).cropped(to: e)
-            enc = lumaKeep.apply(extent: e, arguments: [sharp, enc]) ?? enc
+        if noise.sharpness > 0.001, full {
+            let blurred = enc.clampedToExtent()
+                .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: max(0.3, noise.radius * scale)]).cropped(to: e)
+            let gray = enc.applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": CIVector(x: 0.2126, y: 0.7152, z: 0.0722, w: 0),
+                "inputGVector": CIVector(x: 0.2126, y: 0.7152, z: 0.0722, w: 0),
+                "inputBVector": CIVector(x: 0.2126, y: 0.7152, z: 0.0722, w: 0)]).clampedToExtent()
+            let low = gray.applyingFilter("CIMorphologyMinimum", parameters: [kCIInputRadiusKey: 1]).cropped(to: e)
+            let high = gray.applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: 1]).cropped(to: e)
+            enc = captureSharpen.apply(extent: e, arguments: [enc, blurred, low, high, 1.6 * noise.sharpness,
+                                                             noise.threshold / 255, noise.halo]) ?? enc
         }
-        return enc.applyingFilter("CISRGBToneCurveToLinear").cropped(to: e)
+        return expose(enc.applyingFilter("CISRGBToneCurveToLinear"), -gain).cropped(to: e)
     }
 }

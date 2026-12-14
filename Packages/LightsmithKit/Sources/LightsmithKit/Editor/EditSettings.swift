@@ -230,16 +230,43 @@ public struct EditSettings: Codable, Equatable, Sendable {
         }
     }
 
-    /// Apple's noise reduction and sharpening for a RAF (`CIRAWFilter`), each 0…1.
+    /// Noise reduction and capture sharpening for a RAF, each 0…1: Apple's (`CIRAWFilter`), or
+    /// on a LibRaw-backed RAF our own (`LibRawBacking.detail`), which also reads the sharpener's
+    /// radius, threshold and halo suppression (Capture One's controls; Apple's sharpening has
+    /// none). Those three default to Capture One's defaults, also in edits made before them.
     public struct Noise: Codable, Equatable, Sendable {
         public var luminance: Double
         public var color: Double
         public var sharpness: Double
+        /// The sharpener's radius, pixels at full size.
+        public var radius: Double
+        /// Edges fainter than this (8-bit levels) aren't sharpened: noise stays put.
+        public var threshold: Double
+        /// 0…1: how far overshoot past an edge's own light and dark is held back.
+        public var halo: Double
 
-        public init(luminance: Double, color: Double, sharpness: Double) {
+        public static let defaultRadius = 0.8, defaultThreshold = 1.0, defaultHalo = 0.0
+
+        public init(luminance: Double, color: Double, sharpness: Double, radius: Double = Noise.defaultRadius,
+                    threshold: Double = Noise.defaultThreshold, halo: Double = Noise.defaultHalo) {
             self.luminance = luminance
             self.color = color
             self.sharpness = sharpness
+            self.radius = radius
+            self.threshold = threshold
+            self.halo = halo
+        }
+
+        private enum CodingKeys: String, CodingKey { case luminance, color, sharpness, radius, threshold, halo }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            luminance = try c.decode(Double.self, forKey: .luminance)
+            color = try c.decode(Double.self, forKey: .color)
+            sharpness = try c.decode(Double.self, forKey: .sharpness)
+            radius = try c.decodeIfPresent(Double.self, forKey: .radius) ?? Self.defaultRadius
+            threshold = try c.decodeIfPresent(Double.self, forKey: .threshold) ?? Self.defaultThreshold
+            halo = try c.decodeIfPresent(Double.self, forKey: .halo) ?? Self.defaultHalo
         }
     }
 

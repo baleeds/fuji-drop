@@ -684,20 +684,28 @@ private struct DetailControls: View {
             slider("Noise Reduction", \.luminance, tuned)
             slider("Color Noise", \.color, tuned)
             slider("RAW Sharpening", \.sharpness, tuned)
+            // SPIKE: with a LibRaw backing, RAW Sharpening is our capture sharpener, with
+            // Capture One's other three controls.
+            if model.libRawBacking, let url = model.source?.url, LibRawBacking.canBack(url) {
+                slider("Radius", \.radius, tuned, range: 0.3...2, format: "%.1f px")
+                slider("Threshold", \.threshold, tuned, range: 0...10, format: "%.1f")
+                slider("Halo Suppression", \.halo, tuned)
+            }
             Note("Starts tuned for \(model.source?.iso.map { "ISO \(Int($0))" } ?? "this ISO"). Texture and Sharpening hold back on noisy frames. Click the photo to judge at 100 %.")
         } else {
             Note("This RAW is a DNG: there's no noise reduction or RAW sharpening for it.")
         }
     }
 
-    private func slider(_ title: String, _ path: WritableKeyPath<EditSettings.Noise, Double>, _ tuned: EditSettings.Noise) -> some View {
+    private func slider(_ title: String, _ path: WritableKeyPath<EditSettings.Noise, Double>, _ tuned: EditSettings.Noise,
+                        range: ClosedRange<Double> = 0...1, format: String? = nil) -> some View {
         EditSlider(title, value: Binding(
             get: { (model.settings.noise ?? tuned)[keyPath: path] },
             set: {
                 var n = model.settings.noise ?? tuned
                 n[keyPath: path] = $0
                 model.settings.noise = n
-            }), range: 0...1, defaultValue: tuned[keyPath: path], model: model)
+            }), range: range, format: format, defaultValue: tuned[keyPath: path], model: model)
     }
 }
 
