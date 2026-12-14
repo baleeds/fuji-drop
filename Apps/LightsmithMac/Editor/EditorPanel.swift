@@ -79,6 +79,7 @@ private struct ScopesBlock: View {
             if model.shownScopes.contains(.histogram) {
                 HistogramGraph(histogram: traces.current.histogram)
                     .equatable()
+                    .overlay { ProbeMark(probe: model.probe, graph: .histogram) }
                     .frame(height: 74)
                     .help("Red, green and blue, with luma in white")
             }
@@ -94,12 +95,14 @@ private struct ScopesBlock: View {
                     HStack(spacing: 8) {
                         if vector {
                             Vectorscope(trace: traces.current.vector, zoom: model.scopeZoom)
+                                .overlay { ProbeMark(probe: model.probe, graph: .vectorscope(zoom: model.scopeZoom)) }
                                 .aspectRatio(1, contentMode: .fit)
                                 .onTapGesture { model.scopeZoom = model.scopeZoom == 1 ? 2 : 1 }
                                 .help("Vectorscope (click for 2×)")
                         }
                         if wave {
                             Waveform(trace: traces.current.waveform)
+                                .overlay { ProbeMark(probe: model.probe, graph: .waveform) }
                                 .help("Luma waveform")
                         }
                     }
@@ -111,6 +114,24 @@ private struct ScopesBlock: View {
         .padding(.bottom, 12)
         .frame(maxWidth: .infinity)
         .background(Color(white: 0.11))
+    }
+}
+
+/// The pixel under the pointer, over a scope: on its own, so a move of the mouse redraws only
+/// the mark.
+private struct ProbeMark: View {
+    enum Graph { case vectorscope(zoom: Double), waveform, histogram }
+    @ObservedObject var probe: PixelProbe
+    let graph: Graph
+
+    var body: some View {
+        if let current = probe.current {
+            switch graph {
+            case .vectorscope(let zoom): VectorscopeProbeMark(probe: current, zoom: zoom)
+            case .waveform: ScopeProbeLine(probe: current, graph: .waveform)
+            case .histogram: ScopeProbeLine(probe: current, graph: .histogram)
+            }
+        }
     }
 }
 

@@ -118,6 +118,12 @@ struct EditorCanvas: View {
         .position(x: frame.midX, y: frame.midY)
         .contentShape(Rectangle())
         .gesture(model.cropping ? nil : pointer(frame: frame, fitted: fitted, view: size))
+        // The pixel under the pointer, marked on the scopes (none outside the picture).
+        .onContinuousHover(coordinateSpace: .named(Self.space)) { phase in
+            guard case .active(let p) = phase, !model.shownScopes.isEmpty else { return model.probe.point = nil }
+            model.probe.area = model.scopeTarget
+            model.probe.point = p.relative(to: frame)
+        }
         .onChange(of: Self.visibleRect(frame, view: size), initial: true) { _, rect in model.setVisibleRect(rect) }
         .pointerStyle(model.pickingNeutral || model.selectingScopeRegion ? .rectSelection : nil)
         if splitBefore != nil { divider(frame: frame, view: size) }
@@ -232,9 +238,7 @@ struct EditorCanvas: View {
         // `g.location` is in the canvas's space (the gesture is on the positioned picture, which
         // fills the canvas), so it's taken from the picture's frame there: a picture narrower
         // than the canvas (portrait) sits away from its left edge.
-        func inPicture(_ point: CGPoint) -> CGPoint {
-            CGPoint(x: (point.x - frame.minX) / frame.width, y: (point.y - frame.minY) / frame.height)
-        }
+        func inPicture(_ point: CGPoint) -> CGPoint { point.relative(to: frame) }
         func clamped(_ p: CGPoint) -> CGPoint { CGPoint(x: min(max(p.x, 0), 1), y: min(max(p.y, 0), 1)) }
         func area(_ g: DragGesture.Value) -> CGRect {
             let a = clamped(inPicture(g.startLocation)), b = clamped(inPicture(g.location))

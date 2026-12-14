@@ -161,6 +161,21 @@ final class ScopesTests: XCTestCase {
         XCTAssertLessThan(hypot(r.x, r.y), 1)
     }
 
+    func testPixelReadsTheColourUnderAPoint() throws {
+        // Two pixels across, two down: red, green over blue, white (row 0 at the top).
+        let px = pixels([(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255)])
+        let provider = try XCTUnwrap(CGDataProvider(data: Data(px) as CFData))
+        let image = try XCTUnwrap(CGImage(width: 2, height: 2, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 8,
+                                          space: SRGB.space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                                          provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+        let topRight = try XCTUnwrap(Scopes.pixel(of: image, at: CGPoint(x: 0.9, y: 0.1)))
+        XCTAssertEqual(topRight.g, 1); XCTAssertEqual(topRight.r, 0)
+        let bottomLeft = try XCTUnwrap(Scopes.pixel(of: image, at: CGPoint(x: 0.1, y: 0.9)))
+        XCTAssertEqual(bottomLeft.b, 1); XCTAssertEqual(bottomLeft.r, 0)
+        XCTAssertEqual(Scopes.pixel(of: image, at: CGPoint(x: 1, y: 1))?.r, 1)
+        XCTAssertNil(Scopes.pixel(of: image, at: CGPoint(x: -0.1, y: 0.5)))
+    }
+
     func testHistogramCountsEachChannelAndLuma() {
         let h = Scopes(rgba: pixels([(255, 0, 0), (0, 0, 0), (128, 128, 128)]), width: 3, height: 1).histogram
         XCTAssertEqual(h.red[255], 1)

@@ -98,6 +98,8 @@ final class MacEditorModel: ObservableObject {
     /// the panel.
     let picture = MacEditorPicture()
     let scopes = ScopeTraces()
+    /// Where the pixel under the pointer lands on the vectorscope.
+    lazy var probe = PixelProbe(picture: picture)
     /// The scopes shown above the panel, each turned on or off there; remembered on this Mac.
     /// None shown: none are measured.
     @Published var shownScopes: Set<ScopeKind> = MacEditorModel.savedScopes {
@@ -148,7 +150,7 @@ final class MacEditorModel: ObservableObject {
     }
 
     /// What the scopes measure now, in the picture shown (normalized).
-    private var scopeTarget: CGRect {
+    var scopeTarget: CGRect {
         if cropping { return PhotoEngine.wholePicture }
         return scopeRegion ?? visible
     }
@@ -1774,7 +1776,7 @@ final class MacEditorModel: ObservableObject {
         }
         guard let result else { return }
         analysis = result.analysis
-        picture.show(result.image)
+        picture.show(result.image, tinted: request.overlay != nil)
         // Not over the zoomed render's sharper measure of the same thing, if that came first.
         let sharper = picture.detail != nil && sharpScopes.map {
             $0.area == request.scopeRegion && $0.settings == request.settings && $0.zoom == request.scopeZoom
@@ -2172,6 +2174,8 @@ final class MacEditorModel: ObservableObject {
 @MainActor
 final class MacEditorPicture: ObservableObject {
     @Published private(set) var preview: CGImage?
+    /// A mask's tint is over `preview` (the scopes measure the picture without it).
+    @Published private(set) var tinted = false
     /// The visible area at full resolution, over the preview (normalized rect).
     @Published var detail: (image: CGImage, rect: CGRect)?
 
@@ -2180,13 +2184,62 @@ final class MacEditorPicture: ObservableObject {
     /// Before's part of the visible area at full resolution, over `before` (normalized rect).
     @Published var beforeDetail: (image: CGImage, rect: CGRect)?
 
-    func show(_ image: CGImage) { if preview !== image { preview = image } }
+    func show(_ image: CGImage, tinted: Bool) {
+        if preview !== image { preview = image }
+        if self.tinted != tinted { self.tinted = tinted }
+    }
     func clearDetail() { if detail != nil { detail = nil } }
     func clearBefore() { if before != nil { before = nil }; clearBeforeDetail() }
     func clearBeforeDetail() { if beforeDetail != nil { beforeDetail = nil } }
     func clear() { preview = nil; clearDetail(); clearBefore() }
 }
 
+
+/// The pixel under the pointer, on the vectorscope: watched only by its marker, as it changes
+/// with every move of the mouse. Read from what's on screen (the sharp zoomed area where it
+/// covers the point), again whenever the picture changes under a still pointer; none while a
+/// mask's tint is over the picture.
+@MainActor
+final class PixelProbe: ObservableObject {
+    @Published private(set) var current: Vectorscope.Probe?
+    /// The pointer's place over the picture (normalized; nil: elsewhere).
+    @Published var point: CGPoint?
+    /// The area the scopes measure (`MacEditorModel.scopeTarget`), for the waveform's column.
+    var area = PhotoEngine.wholePicture
+    private var watch: AnyCancellable?
+
+    init(picture: MacEditorPicture) {
+        watch = Publishers.CombineLatest4(picture.$preview, picture.$detail, picture.$tinted, $point)
+            .sink { [weak self] preview, detail, tinted, point in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    let probe = tinted ? nil : Self.probe(preview: preview, detail: detail, at: point, area: self.area)
+                    if self.current != probe { self.current = probe }
+                }
+            }
+    }
+
+    private static func probe(preview: CGImage?, detail: (image: CGImage, rect: CGRect)?, at point: CGPoint?,
+                              area: CGRect) -> Vectorscope.Probe? {
+        guard let point, let preview else { return nil }
+        let sharp = detail.flatMap { d in
+            d.rect.contains(point) ? Scopes.pixel(of: d.image, at: point.relative(to: d.rect)) : nil
+        }
+        guard let c = sharp ?? Scopes.pixel(of: preview, at: point) else { return nil }
+        let inArea = point.relative(to: area)
+        return Vectorscope.Probe(position: Scopes.vectorPosition(c.r, c.g, c.b),
+                                 color: Color(.sRGB, red: c.r, green: c.g, blue: c.b),
+                                 luma: 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b,
+                                 column: (0...1).contains(inArea.x) && (0...1).contains(inArea.y) ? inArea.x : nil)
+    }
+}
+
+extension CGPoint {
+    /// Where this point sits within `rect`, 0…1 across each side (top-left origin, unclamped).
+    func relative(to rect: CGRect) -> CGPoint {
+        CGPoint(x: (x - rect.minX) / rect.width, y: (y - rect.minY) / rect.height)
+    }
+}
 
 extension MacEditorModel: MaskPartEditing {}
 

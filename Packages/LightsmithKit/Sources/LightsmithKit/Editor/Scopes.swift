@@ -74,6 +74,25 @@ public struct Scopes: Sendable {
         return CGPoint(x: c.cb / 0.5, y: c.cr / 0.5)
     }
 
+    /// The sRGB-encoded colour (0…1) of the pixel of `image` at `point` (normalized, top-left
+    /// origin), as the scopes read it; nil outside the image.
+    public static func pixel(of image: CGImage, at point: CGPoint) -> (r: Double, g: Double, b: Double)? {
+        guard point.x >= 0, point.x <= 1, point.y >= 0, point.y <= 1, image.width > 0, image.height > 0 else { return nil }
+        let x = min(image.width - 1, Int(point.x * CGFloat(image.width)))
+        let y = min(image.height - 1, Int(point.y * CGFloat(image.height)))
+        guard let one = image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)) else { return nil }
+        var px = [UInt8](repeating: 0, count: 4)
+        let drawn: Bool = px.withUnsafeMutableBytes { buffer in
+            guard let ctx = CGContext(data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                      space: SRGB.space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+            ctx.interpolationQuality = .none
+            ctx.draw(one, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            return true
+        }
+        guard drawn else { return nil }
+        return (Double(px[0]) / 255, Double(px[1]) / 255, Double(px[2]) / 255)
+    }
+
     /// The six 75 % targets, labelled as on a scope.
     public static let targets: [(label: String, position: CGPoint)] = [
         ("R", vectorPosition(0.75, 0, 0)), ("Mg", vectorPosition(0.75, 0, 0.75)),

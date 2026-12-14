@@ -4,14 +4,27 @@ import SwiftUI
 /// Cb to the right, Cr up. A thin hue ring at full saturation, square 75 % targets, the
 /// skin-tone line, and the trace in the colours it measures.
 struct Vectorscope: View {
+    /// One pixel's place on the scope (`Scopes.vectorPosition`, before zoom) and its colour;
+    /// its Rec.709 luma (0…1), for the histogram and waveform; and its column across the area the
+    /// scopes measure (0…1; nil outside it), for the waveform.
+    struct Probe: Equatable {
+        let position: CGPoint
+        let color: Color
+        var luma: Double = 0
+        var column: Double?
+    }
+
     let trace: CGImage?
     let zoom: Double
 
+    /// The scope's centre and radius in a canvas of `size`.
+    static func plot(in size: CGSize) -> (center: CGPoint, radius: CGFloat) {
+        (CGPoint(x: size.width / 2, y: size.height / 2), min(size.width, size.height) / 2 - 4)
+    }
+
     var body: some View {
         Canvas { ctx, size in
-            let side = min(size.width, size.height)
-            let c = CGPoint(x: size.width / 2, y: size.height / 2)
-            let r = side / 2 - 4
+            let (c, r) = Self.plot(in: size)
 
             // Hue ring: one stroke, each angle in the hue that sits there.
             ctx.stroke(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)),
@@ -97,14 +110,66 @@ struct Vectorscope: View {
     }
 }
 
+/// A ring where one pixel lands on a `Vectorscope` of the same size and zoom (laid over it, so
+/// the scope itself isn't redrawn as it moves), filled with the pixel's colour. Past the rim at
+/// 2×: pinned to it, dashed.
+struct VectorscopeProbeMark: View {
+    let probe: Vectorscope.Probe
+    let zoom: Double
+
+    var body: some View {
+        Canvas { ctx, size in
+            let (c, r) = Vectorscope.plot(in: size)
+            let v = CGPoint(x: probe.position.x * zoom * r, y: -probe.position.y * zoom * r)
+            let d = hypot(v.x, v.y), out = d > r, k = out ? r / d : 1
+            let p = CGPoint(x: c.x + v.x * k, y: c.y + v.y * k)
+            let ring = Path(ellipseIn: CGRect(x: p.x - 5, y: p.y - 5, width: 10, height: 10))
+            ctx.fill(ring, with: .color(probe.color))
+            ctx.stroke(ring, with: .color(.black.opacity(0.8)), lineWidth: 3)
+            ctx.stroke(ring, with: .color(.white), style: StrokeStyle(lineWidth: 1.5, dash: out ? [2, 2] : []))
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// The pointer's pixel over a `Waveform` (its column, and a dot at its luma) or a
+/// `HistogramGraph` (a line at its luma), laid over the graph so only the mark redraws.
+struct ScopeProbeLine: View {
+    enum Graph { case waveform, histogram }
+    let probe: Vectorscope.Probe
+    let graph: Graph
+
+    var body: some View {
+        Canvas { ctx, size in
+            let plot = graph == .waveform ? Waveform.plot(in: size) : HistogramGraph.plot(in: size)
+            let column = graph == .waveform ? probe.column : probe.luma
+            guard let column else { return }
+            let x = plot.minX + plot.width * min(max(column, 0), 1)
+            let line = Path { $0.move(to: CGPoint(x: x, y: plot.minY)); $0.addLine(to: CGPoint(x: x, y: plot.maxY)) }
+            ctx.stroke(line, with: .color(.black.opacity(0.35)), lineWidth: 2)
+            ctx.stroke(line, with: .color(.white.opacity(0.45)), lineWidth: 0.75)
+            if graph == .waveform {
+                let y = plot.maxY - plot.height * min(max(probe.luma, 0), 1)
+                let dot = Path(ellipseIn: CGRect(x: x - 4, y: y - 4, width: 8, height: 8))
+                ctx.fill(dot, with: .color(probe.color))
+                ctx.stroke(dot, with: .color(.black.opacity(0.8)), lineWidth: 2.5)
+                ctx.stroke(dot, with: .color(.white), lineWidth: 1.2)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
 /// Image columns left to right, luma 0–100 % bottom to top: solid lines at the ends, dotted
 /// ones every 20 % and at 50 %, no numbers.
 struct Waveform: View {
     let trace: CGImage?
 
+    static func plot(in size: CGSize) -> CGRect { CGRect(x: 6, y: 6, width: size.width - 12, height: size.height - 12) }
+
     var body: some View {
         Canvas { ctx, size in
-            let plot = CGRect(x: 6, y: 6, width: size.width - 12, height: size.height - 12)
+            let plot = Self.plot(in: size)
             for step in 0...10 where step % 2 == 0 || step == 5 {
                 let edge = step == 0 || step == 10
                 let y = plot.maxY - plot.height * Double(step) / 10
@@ -130,9 +195,11 @@ struct Waveform: View {
 struct HistogramGraph: View, Equatable {
     let histogram: Scopes.Histogram?
 
+    static func plot(in size: CGSize) -> CGRect { CGRect(x: 6, y: 6, width: size.width - 12, height: size.height - 10) }
+
     var body: some View {
         Canvas { ctx, size in
-            let plot = CGRect(x: 6, y: 6, width: size.width - 12, height: size.height - 10)
+            let plot = Self.plot(in: size)
             // Quarter lines.
             for i in 1..<4 {
                 let x = plot.minX + plot.width * CGFloat(i) / 4
