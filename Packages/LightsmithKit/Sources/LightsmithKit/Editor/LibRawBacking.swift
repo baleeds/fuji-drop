@@ -27,6 +27,33 @@ public enum LibRawBacking {
     /// How backings are stored: lossless JPEG, about half the size of uncompressed.
     nonisolated(unsafe) static var compression = DNGWriter.Compression.losslessJPEG
 
+    /// SPIKE: where the backing's colour matrices come from.
+    public enum ProfileSource: String, Sendable {
+        /// LibRaw's single (Adobe, D65) matrix.
+        case libRaw = ""
+        /// A DCP's two matrices (tungsten and daylight) and forward matrices.
+        case dcpMatrices = "-m"
+        /// Those and its hue/saturation tables.
+        case dcpHueSat = "-mh"
+    }
+    nonisolated(unsafe) public static var profileSource = ProfileSource.libRaw
+    /// Folder of DCPs named "<MAKE> <MODEL>.dcp" (RawTherapee's `dcpprofiles`).
+    nonisolated(unsafe) public static var profileDirectory = URL(fileURLWithPath:
+        "/Applications/RawTherapee.app/Contents/Resources/share/dcpprofiles", isDirectory: true)
+
+    static func profile(make: String, model: String) -> DCPProfile? {
+        let parts: DCPProfile.Part
+        switch profileSource {
+        case .libRaw: return nil
+        case .dcpMatrices: parts = .matrices
+        case .dcpHueSat: parts = .matricesAndHueSat
+        }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: profileDirectory.path)) ?? []
+        let want = "\(make) \(model).dcp".lowercased()
+        guard let name = names.first(where: { $0.lowercased() == want }) else { return nil }
+        return try? DCPProfile(contentsOf: profileDirectory.appendingPathComponent(name), parts: parts)
+    }
+
     /// A RAW this can back: X-Trans RAFs.
     public static func canBack(_ raw: URL) -> Bool { raw.pathExtension.lowercased() == "raf" }
 
@@ -40,7 +67,7 @@ public enum LibRawBacking {
         guard let values = try? raw.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
               let size = values.fileSize else { return nil }
         let stamp = Int(values.contentModificationDate?.timeIntervalSince1970 ?? 0)
-        return directory.appendingPathComponent("\(raw.deletingPathExtension().lastPathComponent)-\(size)-\(stamp)-v2.dng")
+        return directory.appendingPathComponent("\(raw.deletingPathExtension().lastPathComponent)-\(size)-\(stamp)-v2\(profileSource.rawValue).dng")
     }
 
     /// The DNG to decode in place of `raw`: when the switch is on and it has been prepared.
@@ -83,7 +110,8 @@ public enum LibRawBacking {
         let partial = url.appendingPathExtension("partial")
         // The RAF's own BaselineExposure only: the editor adds the DR stops itself
         // (`Source.filmBaseExposure`), from the RAF.
-        try DNGWriter.write(image, to: partial, baselineExposure: baseline, preview: nil, compression: compression)
+        try DNGWriter.write(image, to: partial, baselineExposure: baseline, preview: nil, compression: compression,
+                            profile: profile(make: frame.make, model: frame.model))
         try? FileManager.default.removeItem(at: url)
         try FileManager.default.moveItem(at: partial, to: url)
         let report = String(format: "LibRaw backing for %@: decode %.1f s, cleanup + write %.1f s, crop %d,%d %d×%d of %d×%d",
@@ -95,7 +123,7 @@ public enum LibRawBacking {
     /// Deletes backings in an earlier format (v1: uncompressed), which are never read again.
     static func removeOldFormats() {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        for name in names where !name.hasSuffix("-v2.dng") && !name.hasSuffix(".partial") {
+        for name in names where !name.contains("-v2") && !name.hasSuffix(".partial") {
             try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
         }
     }

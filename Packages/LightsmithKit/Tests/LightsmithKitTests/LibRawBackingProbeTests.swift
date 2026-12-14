@@ -12,7 +12,10 @@ final class LibRawBackingProbeTests: XCTestCase {
             throw XCTSkip("Set LIGHTSMITH_RAFS to RAF paths.")
         }
         let was = LibRawBacking.isEnabled
-        defer { LibRawBacking.isEnabled = was }
+        defer { LibRawBacking.isEnabled = was; LibRawBacking.profileSource = .libRaw }
+        let source = ProcessInfo.processInfo.environment["LIGHTSMITH_PROFILE"] ?? ""
+        LibRawBacking.profileSource = LibRawBacking.ProfileSource(rawValue: source) ?? .libRaw
+        print("PROFILE \(LibRawBacking.profileSource)")
         for path in list.split(separator: ":") {
             let raw = URL(fileURLWithPath: String(path))
             LibRawBacking.isEnabled = true

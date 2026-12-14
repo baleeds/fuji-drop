@@ -65,7 +65,7 @@ public enum DNGWriter {
     ///   - baselineExposure: stops a converter should add by default (BaselineExposure).
     ///   - compression: `.losslessJPEG` for integer images; half floats are stored uncompressed.
     public static func write(_ image: LinearImage, to url: URL, baselineExposure: Double,
-                             preview: Preview?, compression: Compression = .none) throws {
+                             preview: Preview?, compression: Compression = .none, profile: DCPProfile? = nil) throws {
         precondition(compression != .losslessJPEG || !image.samples.isFloat, "lossless JPEG needs integer samples")
         try? FileManager.default.removeItem(at: url)
         guard FileManager.default.createFile(atPath: url.path, contents: nil),
@@ -191,6 +191,8 @@ public enum DNGWriter {
         ifd0.srational(50730, [baselineExposure])
         ifd0.short(50778, [21]) // CalibrationIlluminant1: D65 (LibRaw's Adobe matrices)
         ifd0.long(50970, [1]) // PreviewColorSpace: sRGB
+        // SPIKE: a camera profile's matrices (and tables) in place of LibRaw's single one.
+        for e in profile?.entries ?? [] { ifd0.add(e.tag, type: e.type, count: Int(e.count), e.value) }
 
         // Serialize: EXIF, main, then IFD0 (which points at both).
         let exifOffset = offset
