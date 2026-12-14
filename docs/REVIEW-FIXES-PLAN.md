@@ -7,7 +7,7 @@ before it. Run `swift test` in Packages/LightsmithKit after each step (396 tests
 at d018ad5); `xcodegen generate` if files are added; release build + Stocks check before
 installing on the phone.
 
-## Step 1: Engine outbox (KeepersLibrary.swift)
+## Step 1: Engine outbox (LightsmithLibrary.swift)
 
 **1a. Skip superseded writes.** `flushOutbox` (~:479) iterates a snapshot. Before each
 `perform`, `continue` unless `outbox[pending.slot]?.sequence == pending.sequence`. After the
@@ -20,7 +20,7 @@ local value).
 
 **1b. Deleted keepers stay deleted.** In `perform`, don't rebuild a missing catalog entry
 from `pending.item` when the keeper was deleted (1a's check covers the case where
-`deleteKeeper` dropped the slot). `perform(.remove)` clears `entries[key]` and its preview.
+`deletePhoto` dropped the slot). `perform(.remove)` clears `entries[key]` and its preview.
 - Test: delete during a slow flush; the keeper is not rewritten to the store and is gone
   from the catalog after the flush.
 
@@ -81,7 +81,7 @@ pass succeeds, together with the token. (Mirror files and token are then consist
   Relaunch-before-`saveState` variant with a new DriveStore on the same directory.
 
 **3c. One folder setup.** `ensureFolders` (~:240) shares a single in-flight `Task`.
-- Test: concurrent `claim` + `changes()` on an empty FakeDrive → one "Keepers Library".
+- Test: concurrent `claim` + `changes()` on an empty FakeDrive → one "Lightsmith Library".
 
 ## Step 4: Folder store (FolderStore.swift)
 

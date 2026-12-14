@@ -1,7 +1,7 @@
 import Foundation
 
 /// The library folder the owner picked: the truth that every device's catalog caches
-/// (docs/KEEPERS-LIBRARY-PLAN.md, "The shape"). Knows the layout, finds conflict copies by
+/// (docs/LIBRARY-FORMAT-PLAN.md, "The shape"). Knows the layout, finds conflict copies by
 /// name, and lists what's there; all file access goes through its `LibraryFileSystem`.
 ///
 /// ```

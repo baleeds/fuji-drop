@@ -5,7 +5,7 @@ import os
 /// in the layout `LibraryFolder` describes. Settles what a sync provider leaves behind if the
 /// folder happens to be synced by something else (conflict copies, iCloud conflict versions,
 /// one frame filed under two days, second copies of originals), though sharing a folder
-/// between devices isn't a supported setup (docs/KEEPERS-LIBRARY-PLAN.md, "Stores").
+/// between devices isn't a supported setup (docs/LIBRARY-FORMAT-PLAN.md, "Stores").
 ///
 /// Its sync state is an index of each photo's location and its files' modification dates, so
 /// `changes()` only reads the folders that changed. It's saved in `stateDirectory`.

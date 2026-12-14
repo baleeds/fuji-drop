@@ -1,8 +1,8 @@
 #!/bin/bash
-# The Mac half of the Spike app's "6. Library folder" checks (docs/KEEPERS-LIBRARY-PLAN.md,
+# The Mac half of the Spike app's "6. Library folder" checks (docs/LIBRARY-FORMAT-PLAN.md,
 # spike 2). Point it at the same folder you picked on the iPhone (the one that contains
-# "Keepers Probe"), e.g. ~/Library/CloudStorage/GoogleDrive-you@example.com/My\ Drive/Keepers
-# or ~/Library/Mobile\ Documents/com~apple~CloudDocs/Keepers.
+# "Lightsmith Probe"), e.g. ~/Library/CloudStorage/GoogleDrive-you@example.com/My\ Drive/Lightsmith
+# or ~/Library/Mobile\ Documents/com~apple~CloudDocs/Lightsmith.
 #
 #   mac-probe.sh once  <folder>   write the shared record once as "mac" (latency: Watch on the phone)
 #   mac-probe.sh race  <folder>   write it 10x fast; tap "Write shared record 10x fast" on the phone
@@ -14,7 +14,7 @@ set -euo pipefail
 
 cmd=${1:-}; root=${2:-}
 [[ -n "$cmd" && -d "$root" ]] || { sed -n 2,14p "$0"; exit 1; }
-probe="$root/Keepers Probe"
+probe="$root/Lightsmith Probe"
 shared="$probe/DSCF0001.keepers/variant-shared.json"
 mkdir -p "$(dirname "$shared")"
 

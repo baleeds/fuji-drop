@@ -6,7 +6,7 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// The Lightsmith Library on this iPhone (docs/KEEPERS-LIBRARY-PLAN.md): where keeps go. The
+/// The Lightsmith Library on this iPhone (docs/LIBRARY-FORMAT-PLAN.md): where keeps go. The
 /// session itself is `LibrarySession` in LightsmithKit, shared with the Mac; this is what only the
 /// iPhone does. Always on once the first-run choice is made (`LibraryChoiceView`). One of two
 /// stores for now:

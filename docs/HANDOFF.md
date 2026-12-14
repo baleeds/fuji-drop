@@ -1,13 +1,14 @@
-# Handoff: continuing Fuji Drop locally
+# Handoff: continuing Fuji Drop (now Lightsmith) locally
 
 Written Nov 27, 2026 when development moved from a cloud session (no Mac, builds via GitHub
 Actions) to Claude Code running on the owner's Mac.
 
 ## Name and look (Nov 27, 2026)
 
-The app is called **Keepers** on the home screen and in the UI. Targets, the `LightsmithKit`
-module, the log subsystem and the bundle ID (`$(BUNDLE_ID_PREFIX).fujidrop`) stay "Fuji Drop" on
-purpose: a new bundle ID would install as a separate app and lose picks/saved state. The icon
+The app is called **Lightsmith** (Keepers until Dec 13, 2026). The bundle IDs
+(`$(BUNDLE_ID_PREFIX).fujidrop`) stay "fujidrop" on purpose: a new bundle ID would install as a
+separate app and lose picks/saved state. Targets, the `LightsmithKit` module and the log subsystem
+were renamed with the app. The icon
 (stacked prints, the top one lifted out with a green check) is drawn in `tools/icon/icon.py`;
 run `tools/icon/render.sh` after changing it. Accent colour is the icon's green (`AccentColor`).
 The connect screen walks through the three plug-in steps; a TipKit tip on the moments feed
@@ -37,7 +38,7 @@ Branch: `main` (the trunk since Nov 27, 2026; it replaced `claude/optimistic-mei
 
 ```sh
 xcodegen generate            # after adding/removing files; Config/Local.xcconfig holds team + bundle prefix
-xcodebuild -project Lightsmith.xcodeproj -scheme FujiDrop -destination 'generic/platform=iOS' build
+xcodebuild -project Lightsmith.xcodeproj -scheme Lightsmith -destination 'generic/platform=iOS' build
 swift test --package-path Packages/LightsmithKit
 ```
 
@@ -46,7 +47,7 @@ Install/launch on the iPhone over Wi-Fi with `xcrun devicectl` (list devices wit
 (`-configuration Release`): Debug compiles Swift with `-Onone` and LibRaw with `-O0`, and the
 pixel loops (sharpness, LibRaw, HDR merge, DNG writing) run many times slower, enough to heat
 the phone. Debug is only for stepping through code in Xcode. The camera can only be tested on the phone, by the owner.
-The app's log mirrors to the console under subsystem `FujiDrop`, and to Settings › Log in the app.
+The app's log mirrors to the console under subsystem `Lightsmith`, and to Settings › Log in the app.
 
 ## Layout
 

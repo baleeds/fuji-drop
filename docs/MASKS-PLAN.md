@@ -5,7 +5,7 @@ photo**, measured once from a fixed **reference decode**, refined with editable 
 and rendered **the same in the editor and in export**. Models supply **starting values that
 persist** with an edit; they are not re-run behind its back.
 
-Read `docs/AUTO-PLAN.md` (Auto writes mask values) and `docs/KEEPERS-LIBRARY-PLAN.md`
+Read `docs/AUTO-PLAN.md` (Auto writes mask values) and `docs/LIBRARY-FORMAT-PLAN.md`
 (variants, sync, export) first.
 
 ## Status
@@ -217,7 +217,7 @@ edit-version bump: 16 → 17 or later, whatever's current when this lands.
   group is regenerated again. Records from M2 read with every group at 1.
   `masks(for: versions)` takes a group's earlier version when an edit names it, and otherwise
   the current one.
-- **Regenerate per mask:** `KeepersLibrary.regenerateMasks(of:groups:source:editing:)`
+- **Regenerate per mask:** `LightsmithLibrary.regenerateMasks(of:groups:source:editing:)`
   measures only what the groups need (the scene model, the subject, faces). It fails without
   changing anything if the scene model fails on a scene group. Each regenerated group moves a
   version on; the rest are untouched. Other variants that pin a version of those groups go
@@ -864,13 +864,13 @@ over 8 levels (6 masks); hair strands and branches stay, a little softer
   is the radius as a share of the long edge.
 - **Files:** each stroke's end makes a new file of the whole brush (`MaskFile.make`: cropped to
   what's painted, PNG, named by content), saved as a measurement file of the keeper
-  (`KeepersLibrary.saveDrawn`): kept on the device and queued to the store. Undo goes back to
+  (`LightsmithLibrary.saveDrawn`): kept on the device and queued to the store. Undo goes back to
   the file before. Nothing removes them yet (as with other measurement files, until the keeper
   goes).
 - **Sync:** the outbox already held a keeper's item back while one of its measurement files
   failed to upload; now its variants' writes wait too (`testBrushFilesGoAheadOfTheVariant`).
 - **Rendering:** the renders read a brush's pixels from `DrawnMasks.shared`, keyed by the file:
-  PNGs kept, the last 6 decoded pictures kept. `KeepersLibrary.masks(for:…)` (export, the
+  PNGs kept, the last 6 decoded pictures kept. `LightsmithLibrary.masks(for:…)` (export, the
   library's previews) first puts in the variant's (`loadDrawn`: this device's copies, else
   fetched); both editors do whenever their edit names pixels not here (opened, undone, another
   device's). The library's preview
@@ -890,7 +890,7 @@ over 8 levels (6 masks); hair strands and branches stay, a little softer
   away (another tool, Before); a gradient drag ends when its handles go; changing photo clears a
   drag left over. Brush files are queued in order and every write of the edit waits for them.
   Export (both apps) fails when a brush's pixels aren't to be had
-  (`KeepersLibrary.BrushesMissing`); a file the store hadn't isn't asked for again for 10 minutes.
+  (`LightsmithLibrary.BrushesMissing`); a file the store hadn't isn't asked for again for 10 minutes.
   While painting, a mask combining the stroke isn't held, and a render asking for an earlier
   state of it gets the latest; an unpainted brush is the same empty image each render, so a mask
   combining it is held.
@@ -918,7 +918,7 @@ over 8 levels (6 masks); hair strands and branches stay, a little softer
   On DSCF0003 (a tap at the middle: the person, 44.4 %): 2.6 s on the Mac; the matte 44.5 %, the
   mug and hands (partly below full in Vision's) filled, loose hair kept soft
   (`build/smart-select/DSCF0003-selected.jpg`, `-matted.jpg`).
-- **Files:** both kept and synced as a brush's are (`DrawnMasks`, `KeepersLibrary.saveDrawn`).
+- **Files:** both kept and synced as a brush's are (`DrawnMasks`, `LightsmithLibrary.saveDrawn`).
   Renders and the library load only the one that renders (`EditSettings.drawnFiles`, renamed from
   `brushFiles`: the matte once there, else the selection). `BrushesMissing`'s message names
   selections too.
@@ -1353,7 +1353,7 @@ regions' adjusted pictures and blends, Face Enhance and the masks' detail over t
   planes (coverage, tones, faces, classes, scene error; its `MeasurementKey` kept as
   provenance), and each mask's `MaskFile` (hash, frame, crop box). Each mask is a grayscale PNG
   cropped to what's over 0 plus 8 px, named `<sha256>.png` from its frame, box and pixels; an
-  all-0 mask has no file. The record is itself a file, `<sha256>.json`. `KeeperItem.measurements`
+  all-0 mask has no file. The record is itself a file, `<sha256>.json`. `LibraryPhotoItem.measurements`
   holds only a `PhotoMeasurements.Ref` (generation, made, device, the record's file name):
   163 bytes in the item for DSCF0765, against 409 KB for the record (mostly face points) and
   810 KB for its 21 mask files.
@@ -1368,20 +1368,20 @@ regions' adjusted pictures and blends, Face Enhance and the masks' detail over t
   followed in the change feed; older apps ignore it). Memory store too. Outbox operation
   `putMeasurementFile`, sent in the background; the item's write waits until its measurement
   files are in the store. This device keeps copies in the catalog's `Measurements/`.
-- **Sync rule:** `KeeperItem.filled(from:)` keeps, of every copy's reference, the latest
+- **Sync rule:** `LibraryPhotoItem.filled(from:)` keeps, of every copy's reference, the latest
   generation, then the first measured, then the lowest device ID (`Ref.preferred`), on every
   merge path (`LibraryMerge.pickItem`). Measuring writes no new stamp, as camera details don't.
 - **Never replaced by a model or system change:** saved masks load whatever the system, models
   or `ReferenceDecode.version` now (`EditMasks(restoring:)`, no key check). Only Regenerate
   replaces them.
-- **Editor (iPhone library photos, Mac):** on open, `KeepersLibrary.useSavedMasks` gives the
+- **Editor (iPhone library photos, Mac):** on open, `LightsmithLibrary.useSavedMasks` gives the
   reading the saved masks from this device's copies (`PhotoReading.use(savedMasks:)`), so
   neither the masks nor, when primed, Vision's people or the scene model run; opening never
   waits on the store. When the masks are first needed (`editorMasks`), copies missing here are
   fetched from the store; without saved masks the editor measures as before, saves them and
   uses the copy read back, as every other device and export will. The Mac's neighbour preload uses saved masks too. Photos opened from
   Apple Photos don't save masks. Auto still measures faces and subject itself (M6).
-- **Export and previews from the original:** `KeepersLibrary.masks(for:of:original:)` gives
+- **Export and previews from the original:** `LightsmithLibrary.masks(for:of:original:)` gives
   `RecipeRender` the saved masks; it measures (and saves) only for a keeper with none yet,
   previews on the preview queue and not while an editor is open. A variant's shared preview is
   versioned by its recipe and, when it uses masks, the saved masks' record, so changed masks
@@ -1396,7 +1396,7 @@ regions' adjusted pictures and blends, Face Enhance and the masks' detail over t
   priming skips people and scene; DSCF0765's real masks come back exactly and render the same
   pixels read back twice; the item waits for its files; Regenerate makes previews again here
   and on the other device); `StoreContractTests.testMeasurementFilesAreWrittenOnceAndReadByName`
-  on the memory, folder and Drive stores; `KeepersLibraryTests.testMergingTwoDayFoldersKeepsMeasurementFiles`.
+  on the memory, folder and Drive stores; `LightsmithLibraryTests.testMergingTwoDayFoldersKeepsMeasurementFiles`.
   Full kit suite: 524 tests, 0 failures (57 skipped: samples). Not yet run on a device.
 
 ### M1 results (Dec 6)

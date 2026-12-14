@@ -86,9 +86,9 @@ enum Cameras { static func profile(make: String?, model: String?) -> CameraProfi
 | `RAWHeader` enum over `RAFHeader` / `TIFFRAWHeader`; `ShotPairing.rawExtensions` | Two `RAWContainer`s in a registry; pairing takes its extensions from it |
 | `NoiseTuning.appleDefault` and rows; `EditDetail` `cleanISO` / `noisyISO` | `profile.noise(iso:)`; the sensor's detail points |
 | `standard.stock` `exposureConstant` / `blackOffset` (`StockLibrary.startExposure`, `EditRenderer.Source.filmBaseExposure`) | `profile.rendering` |
-| Connect-sheet steps (`ImportView.swift`, `ImportScreen.swift`); `KeeperInfo.kindText` | The make's connect steps and display name |
+| Connect-sheet steps (`ImportView.swift`, `ImportScreen.swift`); `LibraryPhotoInfo.kindText` | The make's connect steps and display name |
 | `LocalFiles.rawExtensions` (lists DNG, ARW, CR2, CR3, ORF, RW2 for `preferred` and `isRAW`) | The container registry, as pairing |
-| `CameraInfo.filmSimulation` / `dynamicRange` (Fujifilm only, stored in each keeper's record), `KeeperInfo.swift:77-78` | The make's `MakerNotes`; Nikon adds Picture Control and Active D-Lighting |
+| `CameraInfo.filmSimulation` / `dynamicRange` (Fujifilm only, stored in each keeper's record), `LibraryPhotoInfo.swift:77-78` | The make's `MakerNotes`; Nikon adds Picture Control and Active D-Lighting |
 | `MomentViewer.swift:751` merge warning (`fujiCamera.isHighResolution`, `.model`) | The sensor's resolution, for the group's frames |
 | `TuningView` (`camera: FujiCamera`; "Save RAW as", "Also keep RAF files") | Profiles of the session's shots |
 | `PhotoSaver.swift:62` fallback type `com.fuji.raw-image`; `DNGWriter.swift:114` default make `FUJIFILM` | The container's type; the profile's make |
@@ -98,8 +98,8 @@ enum Cameras { static func profile(make: String?, model: String?) -> CameraProfi
 
 ### Stays as is
 
-- **Code name:** `FujiDrop` targets, module, bundle ID, queue labels, `LIGHTSMITH_*` environment
-  variables, `fujidrop.keepers.edit` (README: the code name stays).
+- **Code name:** the bundle IDs and `fujidrop.keepers.edit` keep the old code name (targets,
+  module, queue labels and `LIGHTSMITH_*` environment variables were renamed Dec 13).
 - **Stored values:** `SaveFormat.raf` ("raf" in picks and `CullingStore`), `Original.Kind.raf`.
 - **The X-Trans pipeline** (`XTransDecoder`, `XTransImage`, `FrameMerger`, `HDRMerger`,
   `ColorCleanup`, `LinearRenderer`'s curve choice, `DNGConverter`): reached only through

@@ -72,7 +72,7 @@ measure again.
   The scene model's own input (a metered RAW render, not the decode) gets the patches scaled to
   its ring's light there (`RemovalPatches.applyMatched`).
 - **Saved** as a `PhotoMeasurements` record of the keeper, by "<the keeper's masks' generation>
-  <the fills' hashes, in order>" (`KeeperItem.removalMeasurements`), so variants with the same
+  <the fills' hashes, in order>" (`LibraryPhotoItem.removalMeasurements`), so variants with the same
   removals share it, the eye and Undo switch back without measuring, and Regenerate measures them
   again. Every device keeps every set; of two devices' records for one set, the first by name.
   Never pruned yet.
@@ -80,7 +80,7 @@ measure again.
   until measured. The phone measures only once the fills are done and Remove's draw mode has
   ended (never alongside LaMa), and holds Remove and Fill Again while it measures; the Mac
   measures as soon as no fill is under way. The mask list's spinner shows meanwhile.
-- **Previews and exports** (`KeepersLibrary.masks(for:)`) measure and save them if they aren't
+- **Previews and exports** (`LightsmithLibrary.masks(for:)`) measure and save them if they aren't
   saved, as for the keeper's own masks; with the fills' files missing, the keeper's masks.
 - An edit's mask versions (from undoing a Regenerate) don't apply to them: always the latest.
 - Auto still reads the photo without removals.

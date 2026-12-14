@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-// The library's records (docs/KEEPERS-LIBRARY-PLAN.md, "Records"): small JSON files in each
+// The library's records (docs/LIBRARY-FORMAT-PLAN.md, "Records"): small JSON files in each
 // photo's `<name>.keepers` folder, shared by every device that opens the library folder.
 // Each carries a version, and decoding is lenient (missing keys take defaults, unknown values
 // are kept as strings) so a record from a newer app still opens; what this app can't

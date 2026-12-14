@@ -829,7 +829,7 @@ private struct LibraryPhotoMarks: View {
 
 // MARK: - Images
 
-/// The library's one banner when its store can't be used (docs/KEEPERS-LIBRARY-PLAN.md,
+/// The library's one banner when its store can't be used (docs/LIBRARY-FORMAT-PLAN.md,
 /// "Library and viewer"): signed out of Google (Sign in again), full (Manage storage), or
 /// unreachable (Try again). Otherwise, while originals wait to upload, a quiet line says so.
 struct LibraryStoreBanner: View {

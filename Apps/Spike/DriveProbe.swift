@@ -6,7 +6,7 @@ import SwiftUI
 import UIKit
 
 /// Spike 8: can Photos talk to Google Drive directly, the way the library's Google Drive
-/// backend would? See docs/KEEPERS-LIBRARY-PLAN.md, "Spikes before building" 8. No camera
+/// backend would? See docs/LIBRARY-FORMAT-PLAN.md, "Spikes before building" 8. No camera
 /// needed: originals are stood in for by 34 MB files of random bytes.
 ///
 /// It signs in with Google (OAuth with PKCE, `drive.file` scope: only files this app made),

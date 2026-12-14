@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-/// The Google Drive store (docs/KEEPERS-LIBRARY-PLAN.md, "Stores › Google Drive"): a visible
+/// The Google Drive store (docs/LIBRARY-FORMAT-PLAN.md, "Stores › Google Drive"): a visible
 /// `Lightsmith Library` folder in My Drive holding
 ///
 /// - `Originals/`: the RAF/DNG files, flat across all days, each with `appProperties.key`;

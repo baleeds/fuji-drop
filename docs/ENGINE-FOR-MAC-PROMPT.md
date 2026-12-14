@@ -1,4 +1,4 @@
-While you refactor the editor engine for bigger renders, please also shape it so the Mac app (branch `claude/mac-app`, `Apps/KeepersMac`, Phase 3 of the desktop plan) can use the same engine. The Mac will edit library keepers one after another in a large window. Here is what it needs from the engine.
+While you refactor the editor engine for bigger renders, please also shape it so the Mac app (branch `claude/mac-app`, `Apps/LightsmithMac`, Phase 3 of the desktop plan) can use the same engine. The Mac will edit library keepers one after another in a large window. Here is what it needs from the engine.
 
 ## 1. Move the render state into the kit, with no UIKit
 Today the parts the Mac needs are private to `Apps/Lightsmith/EditorModel.swift`:

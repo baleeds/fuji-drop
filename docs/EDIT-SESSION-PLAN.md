@@ -15,7 +15,7 @@ photo on screen and makes a new one for each photo it opens.
 
 ## Where things stand (at 9cb3fa1)
 
-- `Apps/Lightsmith/EditorModel.swift`: 1155 lines. `Apps/KeepersMac/Editor/MacEditorModel.swift`:
+- `Apps/Lightsmith/EditorModel.swift`: 1155 lines. `Apps/LightsmithMac/Editor/MacEditorModel.swift`:
   1108 lines.
 - **Already shared:**
   - the engine (`PhotoEngine`, `PhotoEngines`, `RenderLoop`, `EnginePriority`);
@@ -50,7 +50,7 @@ photo on screen and makes a new one for each photo it opens.
   `generation == self.generation` appears in 8 async paths: opening, the dropper, Auto, masks,
   rendering, and others.
 - **Tests:** the kit has 491 tests. Neither editor model has tests. `MemoryStore` and the
-  library tests (`KeepersLibraryTests`, `LibraryStoreTests`) give a store for autosave and
+  library tests (`LightsmithLibraryTests`, `LibraryStoreTests`) give a store for autosave and
   conflict tests. `ZoomedRenderTests.fixture` makes a small DNG for render tests.
 
 ## Shape
@@ -106,7 +106,7 @@ generation counter. A session that's been replaced simply has nobody watching it
 
 Each step lands on its own with its tests. Run `swift test` in Packages/LightsmithKit after
 each (491 tests at 9cb3fa1, one intermittent: `ZoomedRenderTests`), and build both apps
-(KeepersMac, FujiDrop), with `xcodegen generate` when files are added.
+(LightsmithMac, Lightsmith), with `xcodegen generate` when files are added.
 
 ### Step 1: The edit and its rules (kit, no engine)
 
@@ -163,7 +163,7 @@ each (491 tests at 9cb3fa1, one intermittent: `ZoomedRenderTests`), and build bo
   the iPhone gains too).
 - Other devices: `conflict`, `loadTheirs`, `keepMine`, `keepAsNewVariant`,
   `duplicateAsVariant`.
-- Tests with `MemoryStore` and two `KeepersLibrary` instances:
+- Tests with `MemoryStore` and two `LightsmithLibrary` instances:
   - one write for a burst of changes;
   - `finish()` writes and stores a preview only when edited;
   - a change from the other device with nothing unsaved here, and one with something
@@ -238,7 +238,7 @@ each (491 tests at 9cb3fa1, one intermittent: `ZoomedRenderTests`), and build bo
 
 `claude/ecstatic-bohr-cwehhw` is off `main` (d5581ec) and isn't merged into `main` or
 `claude/mac-app` yet. It changes `Apps/Lightsmith/AppLibrary.swift`, `EditorModel.swift`,
-`LibraryModel.swift`, and the kit's `ImageLoading.swift` and `KeepersLibrary.swift`.
+`LibraryModel.swift`, and the kit's `ImageLoading.swift` and `LightsmithLibrary.swift`.
 - Merge it into `claude/mac-app` first.
 - On `claude/mac-app`, `AppLibrary` is a typealias for the kit's `LibrarySession`, so its
   `AppLibrary.swift` changes are applied to `LibrarySession.swift`, as main's editor-hold

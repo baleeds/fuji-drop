@@ -5,7 +5,7 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// Exports from the Lightsmith Library (docs/KEEPERS-LIBRARY-PLAN.md, "Export"): renders each
+/// Exports from the Lightsmith Library (docs/LIBRARY-FORMAT-PLAN.md, "Export"): renders each
 /// variant as the export sheet asked, one at a time in the background, with a bar like the
 /// SaveBar so the screen can be left. Photos saves (and records) each as it goes; Share and
 /// Files collect the files and open the share sheet or the Files picker at the end.

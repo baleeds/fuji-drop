@@ -1,4 +1,4 @@
-# Keepers owns the library (draft, Dec 3, 2026; storage reworked Dec 2)
+# Lightsmith owns the library (draft, Dec 3, 2026; storage reworked Dec 2)
 
 Today a keeper *is* a Photos asset: RAW+JPEG saved as one asset (`PhotoSaver.savePair`), edits
 written back as a Photos edit (`PhotoEditor.commit`: `PHAdjustmentData` plus a full-size render).
@@ -6,10 +6,10 @@ Apple Photos handles that as one photo with history, but Google Photos backs up 
 as another photo and never sees the RAF. Photos also allows one edit per photo, so there's no room
 for variants.
 
-This plan moves the library into Keepers:
+This plan moves the library into Lightsmith:
 
 - Originals and edit recipes live in a **library store** the owner chooses: a **local folder**,
-  **iCloud**, or **Google Drive**. Keepers talks to iCloud and Google Drive directly, with its
+  **iCloud**, or **Google Drive**. Lightsmith talks to iCloud and Google Drive directly, with its
   own sync engine, not through a synced folder in Files.
 - With iCloud or Google Drive, the **iPhone app and the coming Mac app share one library**.
 - Finished images leave the app only by **exporting**, to Photos or the share sheet, with export
@@ -17,7 +17,7 @@ This plan moves the library into Keepers:
 
 ## Decisions so far (from the owner)
 
-- The library lives in Keepers. Photos becomes an export destination, not storage.
+- The library lives in Lightsmith. Photos becomes an export destination, not storage.
 - **The owner picks one of three stores per library: Local folder, iCloud or Google Drive.**
   Everything in a library (originals, records, previews) goes to that one store; there's no
   splitting originals and records across services. (Dec 2, replacing "any synced folder,
@@ -27,7 +27,7 @@ This plan moves the library into Keepers:
   - **iCloud:** CloudKit, in the owner's private database. Counts against their iCloud
     storage.
   - **Google Drive:** the Drive API with a Google sign-in. The library is a visible
-    `Keepers Library` folder in My Drive. Counts against their Google storage.
+    `Lightsmith Library` folder in My Drive. Counts against their Google storage.
 - Google Drive is the owner's own setup (their iCloud has about 20 GB free, roughly 580
   keepers at ~34 MB each), so it gets built and proven first.
 - A library can be **moved** between the three stores later.
@@ -48,7 +48,7 @@ This plan moves the library into Keepers:
 - **Google Drive through Files doesn't work for this.** Files couldn't open Drive at all at
   first ("Content Unavailable"). Once Drive listed in Files, it was still **greyed out in the
   folder picker** (`UIDocumentPickerViewController(forOpeningContentTypes: [.folder])`), in
-  both the spike and Keepers. The Drive app seems to let other apps open single files but not
+  both the spike and Lightsmith. The Drive app seems to let other apps open single files but not
   folders. The owner's other app that syncs to Drive "basically never fails"; it presumably
   uses the Drive API, which is what the Google Drive store now does.
 - **iCloud Drive through Files is slow for many small files.** "Make 2,000 .keepers folders"
@@ -76,7 +76,7 @@ This plan moves the library into Keepers:
                │   sync engine: outbox, change feed, merge by Stamp  │
                ▼                                                   ▼
 ┌──────── Library store: the truth (Local folder / iCloud / Google Drive) ─────────┐
-│ Keepers Library/2026/2026-12-03/                                                 │
+│ Lightsmith Library/2026/2026-12-03/                                                 │
 │   DSCF1234.RAF                       original, never rewritten                   │
 │   DSCF1234.keepers/                                                              │
 │     item.json                        name, date, moment, original, main variant  │
@@ -127,7 +127,7 @@ their own shape (see Technical › Stores).
   and network (the owner's home Wi-Fi) measured ~4 Mbps (0.5 MB/s) up, so the foreground
   upload used about 60% of it: the connection is the main limit, and iOS's background pacing
   roughly halves it again. Decision:
-  the Drive store uploads originals in the foreground while Keepers is open and hands any
+  the Drive store uploads originals in the foreground while Lightsmith is open and hands any
   unfinished upload to the background session (resuming from Google's offset) when it
   leaves.
 - **Sign-in lasting a week** can only be checked by waiting: open the spike after Dec 10. If
@@ -158,14 +158,14 @@ A setup sheet asks **Where should your library live?**
 - **iCloud**: shares with the Mac app signed in to the same Apple Account. Nothing to sign
   in to. Shows the iCloud space left ("About 580 keepers fit in your 20 GB free").
 - **Google Drive**: **Sign in with Google**, then shares with the Mac app signed in to the same
-  Google account. The library appears in My Drive as `Keepers Library`. Shows the Drive space
+  Google account. The library appears in My Drive as `Lightsmith Library`. Shows the Drive space
   left.
 - **On this iPhone** (Local folder): no sharing, and its only backup is the phone's backup.
 
 Each option has one line on backup and phone space. Settings › Library shows the store and
 account and offers **Move library…** (to another store, with progress, resumable) and
 **Open existing library…** (a Google account or iCloud that already has one, or a folder with
-Keepers in it from the Mac or an old phone). The Mac app has the same choices, with a Finder
+Lightsmith in it from the Mac or an old phone). The Mac app has the same choices, with a Finder
 folder picker for Local folder.
 
 **Store full:** new keeps still go into staging on the device and count as kept. A Library
@@ -189,7 +189,7 @@ service's own page) and **Move library…**.
 
 Mostly unchanged: days → moments → viewer, with the edited look shown. New things:
 
-- **Keepers from other devices** appear when the app comes to the foreground (keeps made on the
+- **Lightsmith from other devices** appear when the app comes to the foreground (keeps made on the
   Mac, edits, new variants). This happens quietly, with no banner.
 - **Variant strip** under the photo in the viewer, shown only when a keeper has 2 or more
   variants. Tap to switch, long-press to rename, delete or **Make main**. The main variant is
@@ -207,7 +207,7 @@ Mostly unchanged: days → moments → viewer, with the edited look shown. New t
   feed, so nothing is asked for that isn't there. A missing preview is made here from the
   original only once the original has reached the store, and not for a change another device
   made in the last 10 minutes (its preview comes with it).
-- **Use Cellular Data (Dec 3).** Settings › Keepers Library, off by default. Off, originals'
+- **Use Cellular Data (Dec 3).** Settings › Lightsmith Library, off by default. Off, originals'
   bytes (uploads, and downloads for making previews) wait for Wi-Fi; records and previews
   always sync, and an original the owner opens, edits or exports downloads on cellular too.
   Low Data Mode always waits. iOS refuses those requests at once on such networks
@@ -269,7 +269,7 @@ Mostly unchanged: days → moments → viewer, with the edited look shown. New t
 - **Delete keeper** removes the original and its records from the store, so
   it's gone on every device. It also removes local previews. Exports already in Photos or
   Google Photos aren't touched.
-- *Open:* is the provider's trash enough, or do we want a Keepers "Recently deleted"
+- *Open:* is the provider's trash enough, or do we want a Lightsmith "Recently deleted"
   (originals moved to a `.trash` folder for 30 days)?
 
 ## Technical
@@ -294,7 +294,7 @@ purgeable, camera-session working files.
 
 ```swift
 /// <name>.keepers/item.json
-struct KeeperItem: Codable {
+struct LibraryPhotoItem: Codable {
     var version = 1
     let key: String                 // Shot.key (name + size): the same on every device
     var name: String                // DSCF1234 / DSCF2729-merged
@@ -334,7 +334,7 @@ struct ExportRecord: Codable {
 
 ### Sync engine
 
-There's no Keepers server. One engine in `LightsmithKit` does the bookkeeping, and a **store**
+There's no Lightsmith server. One engine in `LightsmithKit` does the bookkeeping, and a **store**
 protocol does the moving. Each store implements the same small interface:
 
 ```swift
@@ -387,14 +387,14 @@ protocol LibraryStore {
 
 **iCloud** (CloudKit, private database, one custom zone `Library`, `CKSyncEngine`)
 
-- Record types: `Item` (the `KeeperItem` fields, plus the original and `preview.heic` as
+- Record types: `Item` (the `LibraryPhotoItem` fields, plus the original and `preview.heic` as
   `CKAsset`s) and `Variant` (a reference to its `Item`, settings as JSON). One CloudKit record
   per variant keeps the per-variant merge natural.
 - `CKSyncEngine` schedules sends and fetches, batches them, retries, receives pushes, and
-  keeps its own state, which the engine saves in `Sync/`. Keepers handles what it reports
+  keeps its own state, which the engine saves in `Sync/`. Lightsmith handles what it reports
   back: `serverRecordChanged` (merge and resend), `quotaExceeded` (store full),
   `zoneNotFound` / account changes (reconnect).
-- Originals upload through iOS's CloudKit daemon, so they continue after Keepers is
+- Originals upload through iOS's CloudKit daemon, so they continue after Lightsmith is
   suspended. Force-quitting stops them until next launch.
 - Same container on the Mac (`iCloud.<prefix>.fujidrop`, same team), so both apps share it with
   no setup. The data isn't visible in Files or Finder: getting files out is Export.
@@ -403,10 +403,10 @@ protocol LibraryStore {
 **Google Drive** (Drive API v3, `drive.file` scope)
 
 - **Sign-in:** OAuth with PKCE through `ASWebAuthenticationSession` (or Google's sign-in
-  library), refresh token in the Keychain. `drive.file` only lets Keepers see files it made
+  library), refresh token in the Keychain. `drive.file` only lets Lightsmith see files it made
   (or the owner opened with it), which keeps Google's app review light. The OAuth app must be
   **published**: in "testing" status, refresh tokens can expire after 7 days (spike 8 checks).
-- **Layout in My Drive:** `Keepers Library/` with `Originals/` (the RAF/DNG files, flat,
+- **Layout in My Drive:** `Lightsmith Library/` with `Originals/` (the RAF/DNG files, flat,
   `appProperties.key` = `Shot.key`), `Records/` (one JSON per keeper holding the item and all
   its variants: a few thousand small files, not three per keeper), `Previews/`, and
   `snapshot.json`. The owner can see and download originals in Drive. Files added to the folder
@@ -421,10 +421,10 @@ protocol LibraryStore {
   downloads, merges and writes. A race in the gap is caught by the next change-feed pass (the
   other device's change shows up and is merged back). Drive keeps revisions, so nothing is lost
   outright. Spike 8 measures how often this matters.
-- **Originals:** Keepers manages these uploads. A resumable upload session is started with
-  Google, the bytes go through a background `URLSession` (so they continue while Keepers is
+- **Originals:** Lightsmith manages these uploads. A resumable upload session is started with
+  Google, the bytes go through a background `URLSession` (so they continue while Lightsmith is
   suspended, and iOS relaunches it in the background when they finish), and the session URI is
-  saved. After a failure, a quit or a reboot, Keepers asks Google how much arrived and sends the
+  saved. After a failure, a quit or a reboot, Lightsmith asks Google how much arrived and sends the
   rest from the staged file. Session URIs last about a week. Force-quitting stops transfers
   until next launch.
 - **Downloads:** `files.get?alt=media`, with HTTP range requests available, so an original
@@ -447,7 +447,7 @@ the current save. So:
 
 - **Shared, in `LightsmithKit`, with no UIKit (images as `CGImage`):**
   - **Library:**
-    - `KeepersLibrary`: catalog, index, records, the sync engine (outbox, change
+    - `LightsmithLibrary`: catalog, index, records, the sync engine (outbox, change
       feed, merge), staging.
     - `LibraryStore` and its three stores: `FolderStore`, `CloudKitStore`, `DriveStore`
       (Drive sign-in, REST calls, background uploads). All three build for iOS and macOS.
@@ -479,7 +479,7 @@ the current save. So:
   versions. Masks are rebuilt per device, so a small difference stays small and is never
   stored in a recipe. Spike 3 measures it.
 - **Versions:** a recipe written by a newer app (a higher `EditSettings` version) opens
-  **read-only** on the older one ("Edited in a newer Keepers"). This is the existing
+  **read-only** on the older one ("Edited in a newer Lightsmith"). This is the existing
   `hasNewerEdit` idea, so an un-updated device never downgrades an edit.
 
 ### Code changes (iPhone)
@@ -494,12 +494,12 @@ the current save. So:
   open variant for remote changes.
 - `LibraryModel` reads the catalog instead of `PHAsset.fetchAssets`. `AssetImageLoader` is
   replaced by preview files. The Photos change observer is only needed during migration.
-- `ImportModel`: `saved`/`keepers`/`markSaved`/`forgetKeepers` go through the catalog, keyed by
+- `ImportModel`: `saved`/`keepers`/`markSaved`/`forgetPhotos` go through the catalog, keyed by
   `Shot.key` as now.
 
 ### Migration from Photos (iPhone)
 
-- When the update first launches, a Library banner reads **"Move your library into Keepers"**.
+- When the update first launches, a Library banner reads **"Move your library into Lightsmith"**.
   It opens the library setup, then runs in the background, can be resumed, and shows progress.
 - For each asset in `saved.v1`:
   1. Copy the RAW resource out (as `PhotoEditor.open` does, with network allowed for iCloud
@@ -514,10 +514,10 @@ the current save. So:
 - Migration ships **with** the switch, so the Library never has to read from two sources.
   Once it's done, a Mac signed in to the same iCloud or Google Drive sees the whole library.
 - **Removed (Dec 13, owner):** with every keeper moved in, the iPhone no longer reads Photos as
-  a source. Gone: the migration and its banner, keepers read from Photos (Remove from Keepers,
+  a source. Gone: the migration and its banner, keepers read from Photos (Remove from Lightsmith,
   the editor's Photos mode with Save and Revert, the `-editLatestRAW` debug launch), keeping
   into Photos, and `PhotoEditor`. Both apps keep through one `LibraryKeepDestination`: while
-  the library isn't open nothing is kept, and the keep line says "Can't reach the Keepers
+  the library isn't open nothing is kept, and the keep line says "Can't reach the Lightsmith
   Library" with Try Again. Export to Photos stays (`PhotoSaver`).
 
 ## Spikes before building
@@ -569,7 +569,7 @@ Dec 2 findings: they're what moved the plan to direct stores). Spike 8 runs from
 
 1. Spike 8 (Google Drive direct). Spikes 3 and 7 can run on the Mac at any point; spike 9
    (CloudKit) before the iCloud store is built.
-2. **Done (Dec 2, `claude/library-integration`):** in `LightsmithKit`, `KeepersLibrary`, records,
+2. **Done (Dec 2, `claude/library-integration`):** in `LightsmithKit`, `LightsmithLibrary`, records,
    the sync engine and `LibraryStore` (`Library/LibraryStore.swift`), with `MemoryStore` for
    tests and previews and `FolderStore` for Local folder. The culling model and keep queue are
    extracted from `ImportModel`/`SaveQueue` into the kit, with no behaviour change.
@@ -588,7 +588,7 @@ Dec 2 findings: they're what moved the plan to direct stores). Spike 8 runs from
    the original. Not built: preview editing (see below) and opening an existing library.
 - **Dec 3: the library is the app's only mode.** The Developer switch is gone: a first-run
   choice picks Google Drive (after signing in) or On this iPhone (with a warning that it isn't
-  in the phone's backup), and Settings › Keepers Library can change it. Keepers still in Photos
+  in the phone's backup), and Settings › Lightsmith Library can change it. Lightsmith still in Photos
   show until they're moved in. Signing out with originals waiting to upload asks first.
 9. The Mac app on the shared engine: library, editor, import and culling. Its UI is a
    separate plan.
@@ -596,13 +596,13 @@ Dec 2 findings: they're what moved the plan to direct stores). Spike 8 runs from
 ## Open questions for the owner
 
 - Keep the camera's in-camera JPEG as well? (Today's saves render their own JPEG from the RAF.
-  The plan keeps only the RAW and regenerates everything else. Nothing in Keepers reads a
+  The plan keeps only the RAW and regenerates everything else. Nothing in Lightsmith reads a
   separate camera JPEG: import previews come from the JPEG embedded in each RAF, Library
-  previews are Keepers' own renders.)
+  previews are Lightsmith' own renders.)
 
 ### Answered by the owner (Dec 3)
 
-- **Delete:** the store's own trash is enough (Drive has one); no Keepers "Recently deleted".
+- **Delete:** the store's own trash is enough (Drive has one); no Lightsmith "Recently deleted".
 - **Re-export to Photos:** Add as new by default.
 - **Local folder:** organised by year/day, as proposed.
 - **Merges:** keep only the merged DNG, not the source frames.
@@ -610,7 +610,7 @@ Dec 2 findings: they're what moved the plan to direct stores). Spike 8 runs from
 
 ### Decided while building the engine (to confirm)
 
-The library engine (`Packages/LightsmithKit/Sources/LightsmithKit/Library/KeepersLibrary.swift` and
+The library engine (`Packages/LightsmithKit/Sources/LightsmithKit/Library/LightsmithLibrary.swift` and
 friends, merged from `claude/library-engine`) had to settle some things the plan left open.
 Each is easy to change. It was built for the earlier "one synced folder" plan, so it reads and
 wrote a folder directly. Since Dec 2 the folder parts live in `FolderStore` behind
@@ -632,7 +632,7 @@ marked *(folder)* only matter to the Local folder store now; the rest apply to e
   "edit on the preview"; export still offers preview size.
 - **The last variant can't be deleted.** Delete the keeper instead. Deleting the main variant
   makes the first remaining one main.
-- **`LibraryItem` is called `KeeperItem`** in code: Apple's DeveloperToolsSupport has a
+- **`LibraryItem` is called `LibraryPhotoItem`** in code: Apple's DeveloperToolsSupport has a
   `LibraryItem`, which SwiftUI and XCTest bring in, so the plan's name was ambiguous.
 - **Variants carry a `created` date** (for the strip's order) and a `version`, beyond the
   plan's sketch.
@@ -657,7 +657,7 @@ marked *(folder)* only matter to the Local folder store now; the rest apply to e
   ID. That only affects tie-breaks within the same millisecond.
 
 Measured with `swift test` on the CI Mac (debug build, 2,000 keepers, tiny originals, a plain
-folder, `testReconcileTwoThousandKeepers`): keeping all 2,000 took 43.6 s (about 22 ms each, mostly
+folder, `testReconcileTwoThousandPhotos`): keeping all 2,000 took 43.6 s (about 22 ms each, mostly
 coordinated writes), a first reconcile on a fresh catalog 13.3 s, an unchanged reconcile 1.1 s,
 one change 1.0 s, and loading the catalog 0.7 s. Unchanged reconciles are the common case; a
 first reconcile on a new device wants a progress bar. These are Local folder numbers. iCloud

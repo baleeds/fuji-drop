@@ -1,7 +1,7 @@
 import Foundation
 
 /// Renders a recipe on its original without an editor open: export from the Lightsmith Library
-/// (docs/KEEPERS-LIBRARY-PLAN.md, "Export"). Decodes the RAW, measures the analysis, and writes
+/// (docs/LIBRARY-FORMAT-PLAN.md, "Export"). Decodes the RAW, measures the analysis, and writes
 /// the picture the editor would save. Masks are the photo's saved ones when given
 /// (docs/MASKS-PLAN.md M2); measured only when the recipe uses them and none are given. Blocking and memory-heavy: run it on `Background.raw` (or `.preview`), one at a time.
 public enum RecipeRender {

@@ -1,7 +1,7 @@
 import LightsmithKit
 import SwiftUI
 
-/// The export sheet (docs/KEEPERS-LIBRARY-PLAN.md, "Export"): where to, size, format, RAW,
+/// The export sheet (docs/LIBRARY-FORMAT-PLAN.md, "Export"): where to, size, format, RAW,
 /// location and which variants, for one photo from the viewer or a selection. Remembers the
 /// last settings on this iPhone. The export itself runs in `LibraryExportQueue`, with a bar.
 struct ExportSheet: View {

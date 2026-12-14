@@ -4,7 +4,7 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// Spike 6: can a Files folder (Google Drive, iCloud Drive, On My iPhone) hold the Photos
-/// library? See docs/KEEPERS-LIBRARY-PLAN.md, "Spikes before building" 1, 2 and 6. No camera
+/// library? See docs/LIBRARY-FORMAT-PLAN.md, "Spikes before building" 1, 2 and 6. No camera
 /// needed: originals are stood in for by 34 MB files of random bytes (random so the provider
 /// can't compress or deduplicate them), and the Mac side of the two-device checks is
 /// `tools/folder-probe/mac-probe.sh`.

@@ -178,12 +178,12 @@ None at the moment.
        `MaskSlider.range(in:)` gives a layer's.
      - Which sliders Auto sets is one table in the paste (`autoSets`). If Auto starts setting
        another slider, add it there.
-2. **B2: applying to many photos, in the library.** `KeepersLibrary` writes one edit to many
+2. **B2: applying to many photos, in the library.** `LightsmithLibrary` writes one edit to many
    keepers (the main variant, or a new one) and returns what's needed to undo it: each
    variant's settings and baseline before, and the variants it made. Undoing restores those
    and removes the new variants. A two-device test on `MemoryStore`: a paste on one device
    while the other edits one of the same photos.
-   - **Done (Dec 10):** `Library/LibraryBatchEdit.swift`: `KeepersLibrary.apply([VariantChange])`
+   - **Done (Dec 10):** `Library/LibraryBatchEdit.swift`: `LightsmithLibrary.apply([VariantChange])`
      returns a `BatchEdit`, and `undo(_:)` takes it back. `LibraryBatchEditTests` has 4 tests. As built:
      - A change names a variant, or nil for a new one, named after its look. A new variant
        isn't made main. A change can also set or clear the baseline, for one Auto made for the
@@ -250,9 +250,9 @@ None at the moment.
      is a target, the editor reloads its edit.
    - One ⌘Z undoes the whole paste (B2). The paste queue shows progress while B3 runs.
    - Owner checks it on a real day.
-   - **Built (Dec 11), not yet checked in the app:** `Apps/KeepersMac/Library/MacPaste.swift`
+   - **Built (Dec 11), not yet checked in the app:** `Apps/LightsmithMac/Library/MacPaste.swift`
      (`MacPasteModel`, `PasteSheet`, the footer line) on the kit's:
-     - `KeepersLibrary.paste`: reads every target, runs Auto where needed, works out each
+     - `LightsmithLibrary.paste`: reads every target, runs Auto where needed, works out each
        edit, writes them in one go, and returns the batch for undo plus what wasn't pasted.
        Presets (B6) and the phone (B7) use the same call.
      - `PasteReading.copy`: a variant as copied, from its original's header.
@@ -314,7 +314,7 @@ None at the moment.
      - `Preset` holds a name, `PasteChoices` and a `CopiedEdit` (settings, Auto baseline, as
        shot, size, camera), plus `deleted` and `modified: Stamp`. Settings are stored as a
        variant's are.
-     - `KeepersLibrary`:
+     - `LightsmithLibrary`:
        - Calls: `presets()`, `preset(id)`, `createPreset`, `updatePreset`, `deletePreset`.
        - Presets go in `catalog.plist` and through the outbox (read, settle, write), as
          records do.
@@ -327,7 +327,7 @@ None at the moment.
 6. **B6: presets on the Mac.** The Presets panel in the editor's side panel: + makes a preset
    from the open photo; a click applies it to the open photo; Edit and Delete. In the
    browser, a Presets menu applies one to the selection. One undo, as with a paste.
-   - **Built (Dec 11), not yet checked in the app:** `Apps/KeepersMac/Library/MacPresets.swift`
+   - **Built (Dec 11), not yet checked in the app:** `Apps/LightsmithMac/Library/MacPresets.swift`
      (`MacPresetsModel`, the Presets popover, `PresetSheet`, `PresetMenuItems`). As built:
      - In the editor, Presets is a button beside Auto that opens a list. The tool tabs are the
        kit's `EditorTool`, which the phone shares. + makes a preset from the photo open; a
@@ -350,7 +350,7 @@ None at the moment.
      - Apply Auto (Dec 11, owner's request) is beside Apply Preset in the same menus. It sets
        each photo to its own Auto, as the editor's Auto button does: Auto runs afresh from the
        photo's settings, and its result becomes both the settings and the baseline
-       (`KeepersLibrary.applyAuto`). Same progress and one Undo as a paste.
+       (`LightsmithLibrary.applyAuto`). Same progress and one Undo as a paste.
      - The footer shows what ⌘C copied ("Copied the edit of …"), and a paste that changes
        nothing says so.
    - **One selection, one set of actions (Dec 11, owner's request; built, not yet checked in the
@@ -393,14 +393,14 @@ None at the moment.
      between the apps; one selection and one menu on the phone; then copy, paste, presets and
      Auto on the phone.
    - **Built (Dec 12), not yet checked in the apps:**
-     - No moments in the Library. `LibraryListing.Day.keepers` is the day in time order (ties by
+     - No moments in the Library. `LibraryListing.Day.libraryPhotos` is the day in time order (ties by
        key); `KeeperGrouping` is gone. `LibrarySelection` takes a flat list of keepers; Select All
        / Deselect All (`allSelected`, `toggleAll`) and `add` are its too.
      - Mac: the grid has a tile per keeper (justified rows by day, no stack count); the day
        header reads "14 keepers"; the strip has a gap between days only.
      - iPhone: a day is a grid of square tiles (`LibraryDayGrid`: three across in portrait, more
        as the screen widens), with Edited, a variants stack, the original's state and the
-       select circle (the marks are the strip's: `keeperMarks`). A tap opens the gallery (`LibraryRoute.photo`) on that photo, swiping
+       select circle (the marks are the strip's: `photoMarks`). A tap opens the gallery (`LibraryRoute.photo`) on that photo, swiping
        through its day. Select mode and its picks are one object (`LibrarySelectMode`), shared by the day
        grid and the gallery: Select in the gallery, then Back, and the grid is selecting the
        same photos. The gallery keeps Back while selecting; Select All and Cancel are top

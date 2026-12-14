@@ -1833,7 +1833,7 @@ final class EditorModel: ObservableObject {
     // MARK: Autosave (library photos)
 
     /// A library photo's recipe saves itself a moment after each change, and on close: there's
-    /// no Save button (docs/KEEPERS-LIBRARY-PLAN.md, "Editing, drafts and variants").
+    /// no Save button (docs/LIBRARY-FORMAT-PLAN.md, "Editing, drafts and variants").
     /// A recipe from a newer version of Lightsmith: shown, never written.
     private(set) var readOnly = false
     private var loadingSettings = false

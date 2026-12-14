@@ -10,7 +10,7 @@ Apple Photos as RAW+JPEG. Background and API research: [docs/leverage-research.m
 | --- | --- |
 | `project.yml` | XcodeGen spec (source of truth for the Xcode project) |
 | `Apps/Spike` | **X-T1 Spike** app: runs the four risk checks on a real camera |
-| `Apps/Lightsmith` | Main app: your Library of keepers (no camera needed), and the camera's card (or RAFs picked on the phone) for moments, compare and save, behind a Library \| Camera switch |
+| `Apps/Lightsmith` | Main app: your Library of photos (no camera needed), and the camera's card (or RAFs picked on the phone) for moments, compare and save, behind a Library \| Camera switch |
 | `Packages/LightsmithKit` | Shared code: ImageCaptureCore session, PTP helpers, RAF/JPEG pairing, moment grouping, Photos saving, HDR bracket merge (LibRaw, vendored in `Sources/CLibRaw`) |
 | `Config/Signing.xcconfig` | Team / bundle ID; override in `Config/Local.xcconfig` |
 | `tools/icon` | The app icon (light, dark, tinted) as generated SVG; `tools/icon/render.sh` rewrites the asset catalog PNGs |
@@ -70,12 +70,12 @@ LIGHTSMITH_SAMPLES=1 swift test --filter 'FilmPathProbeTests|FilmLightProbeTests
      To run the same check on the Mac against RAFs on disk:
      `cd tools/rawprobe && swift run -c release rawprobe <output dir> <RAF>...`
    - **6. Library folder** (no camera needed): checks a Files folder can hold the Lightsmith
-     library ([docs/KEEPERS-LIBRARY-PLAN.md](docs/KEEPERS-LIBRARY-PLAN.md), spikes 1, 2 and 6).
+     library ([docs/LIBRARY-FORMAT-PLAN.md](docs/LIBRARY-FORMAT-PLAN.md), spikes 1, 2 and 6).
      Pick a folder in Google Drive, then repeat with iCloud Drive. Everything goes in a
-     `Keepers Probe` subfolder.
+     `Lightsmith Probe` subfolder.
      - *Write a 34 MB original* and watch the log until it says uploaded; again with the
        provider's app closed.
-     - From the Mac, copy a real RAF into `Keepers Probe`, then swipe it here → **Read** to time
+     - From the Mac, copy a real RAF into `Lightsmith Probe`, then swipe it here → **Read** to time
        the download. **Evict** (iCloud only) makes a file download again.
      - Two devices: on the Mac, run `tools/folder-probe/mac-probe.sh once|race|order|scan <folder>`
        (instructions at the top of the script) while **Watch for changes** runs on the phone.
@@ -85,8 +85,8 @@ LIGHTSMITH_SAMPLES=1 swift test --filter 'FilmPathProbeTests|FilmLightProbeTests
      - Quit and relaunch (and reboot once): the folder should come back by itself. Try airplane
        mode once.
    - **7. Google Drive direct** (no camera needed): checks Lightsmith can use Google Drive through
-     its API instead of Files ([docs/KEEPERS-LIBRARY-PLAN.md](docs/KEEPERS-LIBRARY-PLAN.md),
-     spike 8). Everything goes in a `Keepers Probe` folder in My Drive.
+     its API instead of Files ([docs/LIBRARY-FORMAT-PLAN.md](docs/LIBRARY-FORMAT-PLAN.md),
+     spike 8). Everything goes in a `Lightsmith Probe` folder in My Drive.
      - One-time setup at console.cloud.google.com: make a project, enable the **Google Drive
        API**, set up the OAuth consent screen (External, add yourself as a test user, add the
        `drive.file` scope), then create an **OAuth client ID** of type **iOS** with bundle ID

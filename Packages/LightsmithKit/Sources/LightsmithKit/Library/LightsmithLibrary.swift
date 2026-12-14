@@ -98,7 +98,7 @@ public protocol LibraryPreviewRendering: Sendable {
     func preview(of variant: Variant, item: LibraryPhotoItem, original: URL?, masks: EditMasks?) async throws -> Data
 }
 
-/// The library on this device (docs/KEEPERS-LIBRARY-PLAN.md, "Sync engine"): a catalog that
+/// The library on this device (docs/LIBRARY-FORMAT-PLAN.md, "Sync engine"): a catalog that
 /// caches the store, the outbox of writes not yet in it, and reconcile, which brings in what
 /// other devices wrote.
 ///

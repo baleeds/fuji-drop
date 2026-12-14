@@ -35,7 +35,7 @@ public extension LibrarySessionHost {
     func beginBackgroundWork(_ name: String) -> () -> Void { {} }
 }
 
-/// The Lightsmith Library open on this device (docs/KEEPERS-LIBRARY-PLAN.md): where keeps go.
+/// The Lightsmith Library open on this device (docs/LIBRARY-FORMAT-PLAN.md): where keeps go.
 /// Always on once the first-run choice is made; one of two stores for now:
 /// - **Local folder** (`FolderStore`): a folder on this device, from `LibrarySessionHost.localFolder()`.
 /// - **Google Drive**: `Lightsmith Library` in My Drive, through the Drive API (`DriveStore`), after
