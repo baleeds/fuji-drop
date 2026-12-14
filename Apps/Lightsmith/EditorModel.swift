@@ -160,8 +160,11 @@ final class EditorModel: ObservableObject {
             pictureChanged()
         }
     }
-    /// The picture shown is the sharpening map: the edit's, not Before's or while cropping.
-    private var showsSharpeningMap: Bool { showSharpening && !showingOriginal && tool != .crop }
+    /// The picture shown is the sharpening map: the edit's, not Before's or while cropping; on a
+    /// RAF on LibRaw only, where it's developed from the held light rather than decoded twice.
+    private var showsSharpeningMap: Bool {
+        showSharpening && !showingOriginal && tool != .crop && source.map { LibRawBacking.uses($0.url) } == true
+    }
     /// The Selection strip under the mask chips is open (docs/MASKS-PLAN.md, Masks panel): the
     /// selected mask's parts and their edges show, and the mask with them.
     @Published var selectionOpen = false {

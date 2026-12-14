@@ -23,6 +23,9 @@ import Foundation
 /// again (`EditRenderer.approximate`); the exact picture follows when the drag ends.
 public final class PhotoEngine: @unchecked Sendable {
     public let source: EditRenderer.Source
+    /// Whether the photo decodes from its LibRaw backing (`LibRawBacking.backing`) here: made
+    /// once it existed. An engine made before decodes the RAF itself.
+    public let decodesBacking: Bool
     /// What's measured of the photo, shared by the preview, the thumbnails, Masks, Auto and
     /// saving.
     public let reading: PhotoReading
@@ -31,6 +34,7 @@ public final class PhotoEngine: @unchecked Sendable {
     public init(source: EditRenderer.Source, baseExposure: Double,
                 previewLongEdge: Double = EditAnalysis.decodeLongEdge) {
         self.source = source
+        decodesBacking = LibRawBacking.backing(for: source.url) != nil
         reading = PhotoReading(source, baseExposure: baseExposure)
         _previewLongEdge = Self.validLongEdge(previewLongEdge)
     }
@@ -38,6 +42,7 @@ public final class PhotoEngine: @unchecked Sendable {
     /// For a photo opened with `reading` already made.
     public init(reading: PhotoReading, previewLongEdge: Double = EditAnalysis.decodeLongEdge) {
         source = reading.source
+        decodesBacking = LibRawBacking.backing(for: source.url) != nil
         self.reading = reading
         _previewLongEdge = Self.validLongEdge(previewLongEdge)
     }
@@ -178,18 +183,24 @@ public final class PhotoEngine: @unchecked Sendable {
                 }
             }
             var shown = finished
+            var madeMap = false
             if request.sharpeningMap, let plain = plainPicture(s, like: base, maps: maps, analysis: analysis, request: request) {
                 shown = SharpeningMap.compose(sharpened: finished, plain: plain)
+                madeMap = true
             } else if let overlay = request.overlay, let tint = overlay.tint(request.masks ?? .unmeasured, guide: guide) {
                 // Straightened and cropped like the picture so it lines up.
                 shown = EditRenderer.geometry(tint, settings: s).composited(over: finished)
             }
             guard let image = EditRenderer.cgImage(shown) else { return nil }
             // Scopes read the rendered picture, not a second pass through the chain, unless it
-            // carries the mask tint.
-            picture = (image, request.overlay != nil ? finished : CIImage(cgImage: image))
-            recent = [(key, picture.image, picture.measured)] + recent.prefix(1)
-            updatePreviewBytes()
+            // carries the mask tint or is the sharpening map: then the photo's.
+            picture = (image, request.overlay != nil || madeMap ? finished : CIImage(cgImage: image))
+            // A map asked for but not made (mid-drag, nothing to develop it from) isn't kept as
+            // the map.
+            if madeMap == request.sharpeningMap {
+                recent = [(key, picture.image, picture.measured)] + recent.prefix(1)
+                updatePreviewBytes()
+            }
         }
 
         var traces: (CGImage?, CGImage?) = (nil, nil)

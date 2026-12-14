@@ -15,8 +15,34 @@ import Foundation
 /// and headroom work as before. Core Image has no noise controls for a linear DNG, so the edit's
 /// noise controls drive our own (`detail`). Other RAWs decode with Core Image.
 public enum LibRawBacking {
-    /// Whether `raw` decodes with LibRaw: an X-Trans RAF.
-    public static func uses(_ raw: URL) -> Bool { raw.pathExtension.lowercased() == "raf" && !forcesApple }
+    /// Whether `raw` decodes with LibRaw: an X-Trans RAF. A RAF from a Fuji without an X-Trans
+    /// sensor (an X-A body, a GFX) is found out at its first conversion (`cannotBack`).
+    public static func uses(_ raw: URL) -> Bool {
+        raw.pathExtension.lowercased() == "raf" && !forcesApple && !cannotBack(raw)
+    }
+
+    private static let stateLock = NSLock()
+    /// Whether each RAF asked about can't be backed, by path: looked up once a session.
+    nonisolated(unsafe) private static var unbackable: [String: Bool] = [:]
+
+    /// Whether `raw` was found not to be X-Trans (a marker beside where its backing would be).
+    public static func cannotBack(_ raw: URL) -> Bool {
+        let key = raw.standardizedFileURL.path
+        if let known = stateLock.withLock({ unbackable[key] }) { return known }
+        let marked = markerURL(for: raw).map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+        stateLock.withLock { unbackable[key] = marked }
+        return marked
+    }
+
+    /// Records that `raw` can't be backed, for this session and the next.
+    private static func markUnbackable(_ raw: URL) {
+        stateLock.withLock { unbackable[raw.standardizedFileURL.path] = true }
+        guard let marker = markerURL(for: raw) else { return }
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: marker.path, contents: nil)
+    }
+
+    static func markerURL(for raw: URL) -> URL? { cacheURL(for: raw)?.appendingPathExtension("none") }
 
     /// Probes only: Core Image's decode of every RAW, to compare with LibRaw's.
     nonisolated(unsafe) static var forcesApple = false
@@ -43,7 +69,7 @@ public enum LibRawBacking {
     /// modification date, at most hourly) for `trim`.
     public static func backing(for raw: URL) -> URL? {
         guard uses(raw) else { return nil }
-        if let temporary = exportLock.withLock({ exportBackings[raw.standardizedFileURL.path] }) { return temporary }
+        if let export = exportBacking, export.raw == raw.standardizedFileURL.path { return export.dng }
         guard let url = cacheURL(for: raw),
               let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
         else { return nil }
@@ -66,8 +92,11 @@ public enum LibRawBacking {
         uses(raw) && backing(for: raw) == nil
     }
 
-    private static let exportLock = NSLock()
-    nonisolated(unsafe) private static var exportBackings: [String: URL] = [:]
+    /// The backing an export made for itself (`exporting`): seen by its own decodes only.
+    struct ExportBacking: Sendable {
+        let raw: String, dng: URL
+    }
+    @TaskLocal static var exportBacking: ExportBacking?
 
     /// Runs `body` (an export of `raw`) with `raw` backed: by its cached backing if there is one,
     /// else by one made now in the temporary folder and deleted after: never cached, so exporting
@@ -75,17 +104,17 @@ public enum LibRawBacking {
     /// RAW it can't back, just runs `body`.
     public static func exporting<T>(_ raw: URL, _ body: () throws -> T) throws -> T {
         guard needsPreparing(raw) else { return try body() }
-        let key = raw.standardizedFileURL.path
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("LibRawExport-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer {
-            exportLock.withLock { exportBackings[key] = nil }
-            try? FileManager.default.removeItem(at: folder)
-        }
+        defer { try? FileManager.default.removeItem(at: folder) }
         let dng = folder.appendingPathComponent("backing.dng")
-        try write(raw, to: dng)
-        exportLock.withLock { exportBackings[key] = dng }
-        return try body()
+        do {
+            try write(raw, to: dng)
+        } catch where cannotBack(raw) {
+            // Not X-Trans: exported from Core Image's decode, as any other RAW.
+            return try body()
+        }
+        return try $exportBacking.withValue(ExportBacking(raw: raw.standardizedFileURL.path, dng: dng)) { try body() }
     }
 
     /// Converts `raw` to its cached DNG (blocking, heavy: hundreds of MB, ~2–3 s on a Mac).
@@ -114,7 +143,13 @@ public enum LibRawBacking {
         let baseline = Double(apple.baselineExposure)
         let layout = try XTransDecoder.layout(raw)
 
-        var frame = try XTransDecoder.decode(raw)
+        var frame: XTransImage
+        do {
+            frame = try XTransDecoder.decode(raw)
+        } catch XTransDecoder.DecodeError.notXTrans(let why) {
+            markUnbackable(raw)
+            throw XTransDecoder.DecodeError.notXTrans(why)
+        }
         let decoded = Date()
         let native = ColorCleanup.clean(frame)
         frame.pixels = []
@@ -135,11 +170,17 @@ public enum LibRawBacking {
     }
 
     /// Deletes backings in an earlier format (v1: uncompressed; v3: RawTherapee's matrices), which
-    /// are never read again.
-    static func removeOldFormats() {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        for name in names where !name.hasSuffix(formatSuffix) && !name.hasSuffix(".partial") {
-            try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+    /// are never read again, and conversions cut short (a crash, the app killed) over 10 minutes
+    /// ago, which nothing else would remove.
+    static func removeOldFormats(in folder: URL = directory) {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        for name in names where !name.hasSuffix(formatSuffix) && !name.hasSuffix(formatSuffix + ".none") {
+            let url = folder.appendingPathComponent(name)
+            if name.hasSuffix(".partial") {
+                let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+                guard let modified, modified.timeIntervalSinceNow < -600 else { continue }
+            }
+            try? FileManager.default.removeItem(at: url)
         }
     }
 

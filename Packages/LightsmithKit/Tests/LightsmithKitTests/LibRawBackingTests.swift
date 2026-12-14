@@ -92,6 +92,57 @@ final class LibRawBackingTests: XCTestCase {
     }
 }
 
+final class LibRawBackingCacheTests: XCTestCase {
+    private func temporaryFolder() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("LibRawBackingTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        return folder
+    }
+
+    /// A RAF found not to be X-Trans (its marker) decodes with Core Image, as any other RAW.
+    func testARAFMarkedNotXTransDecodesWithApple() throws {
+        let raw = try temporaryFolder().appendingPathComponent("DSCF\(UInt32.random(in: 0...UInt32.max)).RAF")
+        try Data(count: 1234).write(to: raw)
+        let marker = try XCTUnwrap(LibRawBacking.markerURL(for: raw))
+        try FileManager.default.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: marker.path, contents: nil)
+        defer { try? FileManager.default.removeItem(at: marker) }
+        XCTAssertTrue(LibRawBacking.cannotBack(raw))
+        XCTAssertFalse(LibRawBacking.uses(raw))
+        XCTAssertFalse(LibRawBacking.needsPreparing(raw))
+    }
+
+    /// An export's own backing is seen by its own decodes, not by anyone else's.
+    func testAnExportsBackingIsItsOwn() throws {
+        let folder = try temporaryFolder()
+        let raw = folder.appendingPathComponent("DSCF\(UInt32.random(in: 0...UInt32.max)).RAF")
+        try Data(count: 99).write(to: raw)
+        let dng = folder.appendingPathComponent("backing.dng")
+        try Data(count: 1).write(to: dng)
+        XCTAssertNil(LibRawBacking.backing(for: raw))
+        let seen = LibRawBacking.$exportBacking.withValue(.init(raw: raw.standardizedFileURL.path, dng: dng)) {
+            LibRawBacking.backing(for: raw)
+        }
+        XCTAssertEqual(seen, dng)
+        XCTAssertNil(LibRawBacking.backing(for: raw), "gone after the export")
+    }
+
+    /// A conversion cut short is deleted once it's old; one under way is left alone.
+    func testOldPartialConversionsAreDeleted() throws {
+        let folder = try temporaryFolder()
+        let old = folder.appendingPathComponent("A-1\(LibRawBacking.formatSuffix).partial")
+        let fresh = folder.appendingPathComponent("B-2\(LibRawBacking.formatSuffix).partial")
+        let marker = folder.appendingPathComponent("C-3\(LibRawBacking.formatSuffix).none")
+        for url in [old, fresh, marker] { try Data(count: 1).write(to: url) }
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3600)], ofItemAtPath: old.path)
+        LibRawBacking.removeOldFormats(in: folder)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: old.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fresh.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: marker.path), "markers of this format stay")
+    }
+}
+
 extension LibRawBacking {
     /// Runs `body` with every RAW on Core Image's decode (`forcesApple`), for probes comparing.
     static func onApple<T>(_ body: () throws -> T) rethrows -> T {

@@ -660,11 +660,15 @@ private struct WheelControls: View {
 }
 
 /// The eye beside each sharpening slider: the picture as what all sharpening adds
-/// (`SharpeningMap`), one switch for all of them.
+/// (`SharpeningMap`), one switch for all of them. On a RAF on LibRaw only.
 private struct SharpeningEye: View {
     @ObservedObject var model: MacEditorModel
 
     var body: some View {
+        if let url = model.source?.url, LibRawBacking.uses(url) { eye }
+    }
+
+    private var eye: some View {
         Button { model.showSharpening.toggle() } label: {
             Image(systemName: model.showSharpening ? "eye.fill" : "eye")
                 .foregroundStyle(model.showSharpening ? Color.accentColor : .secondary)

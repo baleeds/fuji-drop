@@ -1704,11 +1704,15 @@ private struct EyeButton: View {
 
 /// A small icon button with a finger-sized target: accent when `on`.
 /// The eye beside each sharpening slider: the picture as what all sharpening adds
-/// (`SharpeningMap`), one switch for all of them.
+/// (`SharpeningMap`), one switch for all of them. On a RAF on LibRaw only.
 private struct SharpeningEye: View {
     @ObservedObject var model: EditorModel
 
     var body: some View {
+        if let url = model.source?.url, LibRawBacking.uses(url) { eye }
+    }
+
+    private var eye: some View {
         IconButton(model.showSharpening ? "eye.fill" : "eye", on: model.showSharpening,
                    label: model.showSharpening ? "Show the Photo" : "Show What Sharpening Adds") {
             model.showSharpening.toggle()

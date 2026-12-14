@@ -238,13 +238,18 @@ final class MacEditorModel: ObservableObject {
             pictureChanged()
         }
     }
-    /// The picture shown is the sharpening map: the edit's, not Before's or while cropping.
-    private var showsSharpeningMap: Bool { showSharpening && !showingOriginal && !cropping }
+    /// The picture shown is the sharpening map: the edit's, not Before's or while cropping; on a
+    /// RAF on LibRaw only, where it's developed from the held light rather than decoded twice.
+    private var showsSharpeningMap: Bool {
+        showSharpening && !showingOriginal && !cropping && source.map { LibRawBacking.uses($0.url) } == true
+    }
 
     /// Puts a new engine (a new decode and reading) under the photo open once its LibRaw DNG is
-    /// made: until then it showed Core Image's decode of the RAF. The edit, history, zoom and the
-    /// pictures on screen stay until the new ones replace them, so nothing flashes.
-    private func useBacking(_ raw: URL) {
+    /// made (until then it showed Core Image's decode of the RAF), or once it's found LibRaw can't
+    /// back it (not X-Trans: Core Image's own noise reduction and sharpening from now on). The
+    /// edit, history, zoom and the pictures on screen stay until the new ones replace them, so
+    /// nothing flashes.
+    private func replaceEngine(_ raw: URL) {
         guard let photo, phase == .ready, let library = session.library else { return }
         let generation = self.generation, engines = self.engines, edge = previewLongEdge
         let baseExposure = settings.baseExposure, versions = settings.maskVersions, readOnly = self.readOnly
@@ -264,19 +269,28 @@ final class MacEditorModel: ObservableObject {
         }
     }
 
-    /// Converts `raw` to its LibRaw DNG in the background, then reopens it if it's still shown.
+    /// Converts `raw` to its LibRaw DNG in the background, then puts it under the photo if it's
+    /// still shown. Skipped if, when its turn comes, the photo isn't shown any more (paging
+    /// through a day): opened again, it's asked for again.
     private func prepareBacking(_ raw: URL) {
         guard LibRawBacking.needsPreparing(raw), !backingsPreparing.contains(raw) else { return }
         backingsPreparing.insert(raw)
         say("Decoding with LibRaw…")
+        let shown = shownRAW
         Task {
             // One at a time with the library's other full-size RAW decodes (hundreds of MB each).
-            let result = await Background.raw { Result { try LibRawBacking.prepare(raw) } }
+            let result = await Background.raw { () -> Result<String, Error>? in
+                guard shown.get() == raw else { return nil }
+                return Result { try LibRawBacking.prepare(raw).report }
+            }
             backingsPreparing.remove(raw)
             switch result {
-            case .success(let made):
-                Self.log.notice("\(made.report, privacy: .public)")
-                if source?.url == raw { useBacking(raw) }
+            case nil: break
+            case .success(let report):
+                Self.log.notice("\(report, privacy: .public)")
+                if source?.url == raw { replaceEngine(raw) }
+            case .failure where LibRawBacking.cannotBack(raw):
+                if source?.url == raw { replaceEngine(raw) }
             case .failure(let error):
                 say("LibRaw couldn't decode this photo: \(error.localizedDescription)", error: true)
             }
@@ -365,7 +379,11 @@ final class MacEditorModel: ObservableObject {
     var canUndo: Bool { canUndoMark || !undoStack.isEmpty || (phase == .ready && current != committed) }
     var canRedo: Bool { !redoStack.isEmpty }
 
-    private(set) var source: EditRenderer.Source?
+    private(set) var source: EditRenderer.Source? {
+        didSet { shownRAW.set(source?.url) }
+    }
+    /// `source`'s RAW, readable from the RAW queue: a backing is made only for the photo shown.
+    private let shownRAW = ShownRAW()
     private var engine: PhotoEngine?
     /// The photo open and its neighbours, within about 2 GB.
     private let engines = PhotoEngines(memoryBudget: 2 << 30)
@@ -446,7 +464,12 @@ final class MacEditorModel: ObservableObject {
                 if tool == .masks { findMasks() }
                 if tool == .remove { beginRemoving() }
                 requestRender()
-                prepareBacking(raw)
+                // A backing made while this opened (its engine made before) goes under it now.
+                if LibRawBacking.uses(raw), !engine.decodesBacking, LibRawBacking.backing(for: raw) != nil {
+                    replaceEngine(raw)
+                } else {
+                    prepareBacking(raw)
+                }
             } catch {
                 guard generation == self.generation else { return }
                 downloadProgress = nil
@@ -2303,3 +2326,11 @@ extension CGPoint {
 extension MacEditorModel: MaskPartEditing {}
 
 extension MacEditorModel: PasteEditor {}
+
+/// The RAW shown in the editor, readable from any queue.
+private final class ShownRAW: @unchecked Sendable {
+    private let lock = NSLock()
+    private var url: URL?
+    func set(_ url: URL?) { lock.withLock { self.url = url } }
+    func get() -> URL? { lock.withLock { url } }
+}
