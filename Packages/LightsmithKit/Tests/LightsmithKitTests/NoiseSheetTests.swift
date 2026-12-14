@@ -131,10 +131,8 @@ final class NoiseSheetTests: XCTestCase {
         let e = image.extent, scale = 1.0 / 8
         let small = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         let w = Int(small.extent.width), h = Int(small.extent.height)
-        var buf = [Float](repeating: 0, count: w * h * 4)
-        EditRenderer.context.render(small, toBitmap: &buf, rowBytes: w * 16,
-                                    bounds: CGRect(x: small.extent.minX, y: small.extent.minY, width: CGFloat(w), height: CGFloat(h)),
-                                    format: .RGBAf, colorSpace: SRGB.space)
+        let buf = EditRenderer.rgbaFloats(small, bounds: CGRect(x: small.extent.minX, y: small.extent.minY,
+                                                                width: CGFloat(w), height: CGFloat(h)), colorSpace: SRGB.space)
         func luma(_ x: Int, _ y: Int) -> Float { let o = (y * w + x) * 4; return 0.2126 * buf[o] + 0.7152 * buf[o + 1] + 0.0722 * buf[o + 2] }
         let box = Int(side * scale)  // the patch at 1/8 size
         var cells: [(x: Int, y: Int, mean: Float, grad: Float)] = []
@@ -169,9 +167,6 @@ final class NoiseSheetTests: XCTestCase {
     private func write(_ image: CIImage, _ rect: CGRect, to url: URL) throws {
         let tile = image.cropped(to: rect).transformed(by: CGAffineTransform(translationX: -rect.minX, y: -rect.minY)).samplingNearest()
             .transformed(by: CGAffineTransform(scaleX: zoom, y: zoom))
-        let cg = try XCTUnwrap(EditRenderer.context.createCGImage(tile, from: tile.extent, format: .RGBA8, colorSpace: SRGB.space))
-        let dest = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil))
-        CGImageDestinationAddImage(dest, cg, nil)
-        XCTAssertTrue(CGImageDestinationFinalize(dest), url.lastPathComponent)
+        try EditRenderer.context.writePNGRepresentation(of: tile, to: url, format: .RGBA8, colorSpace: SRGB.space)
     }
 }

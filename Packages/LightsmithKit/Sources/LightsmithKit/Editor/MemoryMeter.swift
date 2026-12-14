@@ -75,7 +75,12 @@ public final class MemoryMeter: @unchecked Sendable {
     public static func mb(_ bytes: Int) -> String { String(format: "%.0f MB", Double(bytes) / 1_048_576) }
 
     /// The process's physical footprint (what the system counts against it).
-    public static func footprint() -> Int {
+    public static func footprint() -> Int { vmInfo().map { Int($0.phys_footprint) } ?? 0 }
+
+    /// The highest `footprint` the process has reached.
+    public static func peakFootprint() -> Int { vmInfo().map { Int($0.ledger_phys_footprint_peak) } ?? 0 }
+
+    private static func vmInfo() -> task_vm_info_data_t? {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
         let result = withUnsafeMutablePointer(to: &info) {
@@ -83,7 +88,7 @@ public final class MemoryMeter: @unchecked Sendable {
                 task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
             }
         }
-        return result == KERN_SUCCESS ? Int(info.phys_footprint) : 0
+        return result == KERN_SUCCESS ? info : nil
     }
 
     private static func available() -> Int? {

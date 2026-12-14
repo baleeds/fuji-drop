@@ -59,22 +59,16 @@ final class LibRawBackingProbeTests: XCTestCase {
         }
     }
 
-    private let ctx = CIContext(options: [.cacheIntermediates: false, .workingFormat: CIFormat.RGBAh])
-    private let linear = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
-
     private func luma(_ image: CIImage, _ rect: CGRect) -> [Float] {
-        var buf = [Float](repeating: 0, count: Int(rect.width * rect.height) * 4)
-        ctx.render(image, toBitmap: &buf, rowBytes: Int(rect.width) * 16, bounds: rect, format: .RGBAf, colorSpace: linear)
+        let buf = EditRenderer.rgbaFloats(image, bounds: rect, colorSpace: EditRenderer.linearSRGB)
         return stride(from: 0, to: buf.count, by: 4).map {
             log(1 + 50 * max(0, 0.2126 * buf[$0] + 0.7152 * buf[$0 + 1] + 0.0722 * buf[$0 + 2]))
         }
     }
 
     private func mean(_ image: CIImage) -> [Float] {
-        var px = [Float](repeating: 0, count: 4)
         let avg = image.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: image.extent)])
-        ctx.render(avg, toBitmap: &px, rowBytes: 16, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBAf, colorSpace: linear)
-        return px
+        return EditRenderer.rgbaFloats(avg, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), colorSpace: EditRenderer.linearSRGB)
     }
 }
 
@@ -152,14 +146,7 @@ final class LibRawBackingMemoryProbeTests: XCTestCase {
     }
 
     private func report(_ step: String) {
-        var info = task_vm_info_data_t()
-        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
-        let ok = withUnsafeMutablePointer(to: &info) {
-            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
-        }
-        guard ok == KERN_SUCCESS else { return print("MEM \(step): unavailable") }
-        print(String(format: "MEM %@: now %.0f MB, peak %.0f MB", step,
-                     Double(info.phys_footprint) / 1_048_576, Double(info.ledger_phys_footprint_peak) / 1_048_576))
+        print("MEM \(step): now \(MemoryMeter.mb(MemoryMeter.footprint())), peak \(MemoryMeter.mb(MemoryMeter.peakFootprint()))")
     }
 }
 
@@ -174,7 +161,6 @@ final class LibRawBackingCompressionProbeTests: XCTestCase {
         let source = try EditRenderer.Source(url: raw)
         var settings = EditSettings()
         settings.noise = EditSettings.Noise(luminance: 0, color: 0.6, sharpness: 0.85)
-        let ctx = CIContext(options: [.cacheIntermediates: false, .workingFormat: CIFormat.RGBAh])
         var renders: [String: [Float]] = [:]
         for (name, compression) in [("uncompressed", DNGWriter.Compression.none), ("lossless JPEG", .losslessJPEG)] {
             LibRawBacking.compression = compression
@@ -190,9 +176,7 @@ final class LibRawBackingCompressionProbeTests: XCTestCase {
                 for _ in 0..<3 {
                     let t = Date()
                     let image = try EditRenderer.decodeLinear(source, settings: settings, scale: scale)
-                    var buf = [Float](repeating: 0, count: Int(image.extent.width * image.extent.height) * 4)
-                    ctx.render(image, toBitmap: &buf, rowBytes: Int(image.extent.width) * 16, bounds: image.extent,
-                               format: .RGBAf, colorSpace: EditRenderer.linearSRGB)
+                    let buf = EditRenderer.rgbaFloats(image, bounds: image.extent, colorSpace: EditRenderer.linearSRGB)
                     times.append(Date().timeIntervalSince(t))
                     if label == "full" { renders[name] = buf }
                 }

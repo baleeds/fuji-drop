@@ -1,4 +1,5 @@
 import CoreImage
+import simd
 @testable import LightsmithKit
 import XCTest
 
@@ -371,19 +372,16 @@ final class ColorMatrixFitProbeTests: XCTestCase {
 
     // MARK: 3×3
 
-    func mul(_ a: M3, _ b: M3) -> M3 {
-        (0..<9).map { k in (0..<3).reduce(0) { $0 + a[(k / 3) * 3 + $1] * b[$1 * 3 + k % 3] } }
+    // Row-major `M3`s through simd.
+    func simd(_ a: M3) -> simd_double3x3 {
+        simd_double3x3(rows: [SIMD3(a[0], a[1], a[2]), SIMD3(a[3], a[4], a[5]), SIMD3(a[6], a[7], a[8])])
     }
-    func apply(_ a: M3, _ v: [Double]) -> [Double] { (0..<3).map { i in (0..<3).reduce(0) { $0 + a[i * 3 + $1] * v[$1] } } }
+    func m3(_ s: simd_double3x3) -> M3 { (0..<9).map { s[$0 % 3][$0 / 3] } }
+    func mul(_ a: M3, _ b: M3) -> M3 { m3(simd(a) * simd(b)) }
+    func apply(_ a: M3, _ v: [Double]) -> [Double] { let r = simd(a) * SIMD3(v[0], v[1], v[2]); return [r.x, r.y, r.z] }
     func diag(_ v: [Double]) -> M3 { [v[0], 0, 0, 0, v[1], 0, 0, 0, v[2]] }
-    func transpose(_ a: M3) -> M3 { (0..<9).map { a[($0 % 3) * 3 + $0 / 3] } }
-    func inv(_ m: M3) -> M3 {
-        let (a, b, c, d, e, f, g, h, i) = (m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8])
-        let det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)
-        return [e * i - f * h, c * h - b * i, b * f - c * e,
-                f * g - d * i, a * i - c * g, c * d - a * f,
-                d * h - e * g, b * g - a * h, a * e - b * d].map { $0 / det }
-    }
+    func transpose(_ a: M3) -> M3 { m3(simd(a).transpose) }
+    func inv(_ m: M3) -> M3 { m3(simd(m).inverse) }
     /// Bradford adaptation from white `s` to white `d` (XYZ).
     func bradford(from s: [Double], to d: [Double]) -> M3 {
         let b: M3 = [0.8951, 0.2664, -0.1614, -0.7502, 1.7135, 0.0367, 0.0389, -0.0685, 1.0296]
