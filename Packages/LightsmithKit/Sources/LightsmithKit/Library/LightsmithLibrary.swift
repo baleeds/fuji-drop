@@ -1566,14 +1566,15 @@ public actor LightsmithLibrary {
     /// A refined stock's version, if this library has it (deleted stocks' versions stay).
     public func stockVersion(_ id: String) -> StockVersion? { stockVersionRecords[id].map(\.version) }
 
-    /// Makes a refined stock from `base` (a built-in stock) at `baseAmount`, refined by `studio`:
-    /// its first version, then its name, synced to every device in that order.
+    /// Makes a refined stock from `base` (a built-in stock) at `baseAmount`, refined by `studio`
+    /// and `grading`: its first version, then its name, synced to every device in that order.
+    /// `id`: the stock's, when a draft's versions already name it (the Refinery's).
     @discardableResult
-    public func createRefinedStock(name: String, base: String, baseAmount: Double,
-                                   studio: ColorStudio) async throws -> (stock: RefinedStock, version: StockVersion) {
+    public func createRefinedStock(id: UUID = UUID(), name: String, base: String, baseAmount: Double, studio: ColorStudio,
+                                   grading: ColorGrading = ColorGrading(),
+                                   tones: ToneCurves = ToneCurves()) async throws -> (stock: RefinedStock, version: StockVersion) {
         guard StockLibrary.stock(base) != nil else { throw LibraryError.unknownStock(base) }
-        let id = UUID()
-        let version = StockVersion(stock: id, base: base, baseAmount: baseAmount, studio: studio)
+        let version = StockVersion(stock: id, base: base, baseAmount: baseAmount, studio: studio, grading: grading, tones: tones)
         try storeStockVersion(version)
         let stock = RefinedStock(id: id, name: name, version: version.id, modified: newStamp())
         try storeRefinedStock(stock)
@@ -1584,12 +1585,13 @@ public actor LightsmithLibrary {
     /// Saves a refined stock's settings: a new version (unless they're its latest's), which its
     /// name then points at. Photos and presets stay on the version they have until updated.
     @discardableResult
-    public func saveRefinedStock(_ id: UUID, base: String, baseAmount: Double,
-                                 studio: ColorStudio) async throws -> (stock: RefinedStock, version: StockVersion) {
+    public func saveRefinedStock(_ id: UUID, base: String, baseAmount: Double, studio: ColorStudio,
+                                 grading: ColorGrading = ColorGrading(),
+                                 tones: ToneCurves = ToneCurves()) async throws -> (stock: RefinedStock, version: StockVersion) {
         guard let stock = refinedStockRecords[id]?.stock, !stock.deleted else { throw LibraryError.unknownRefinedStock(id) }
         guard !stock.isReadOnly else { throw LibraryError.readOnly }
         guard StockLibrary.stock(base) != nil else { throw LibraryError.unknownStock(base) }
-        let version = StockVersion(stock: id, base: base, baseAmount: baseAmount, studio: studio)
+        let version = StockVersion(stock: id, base: base, baseAmount: baseAmount, studio: studio, grading: grading, tones: tones)
         guard version.id != stock.version else { return (stock, stockVersionRecords[version.id]?.version ?? version) }
         try storeStockVersion(version)
         var updated = stock

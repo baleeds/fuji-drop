@@ -149,6 +149,19 @@ public struct ColorGrading: Codable, Equatable, Sendable {
     /// Nothing set at all: the edit stores none.
     public var isIdentity: Bool { isNeutral && abs(balance) <= 0.001 }
 
+    /// Each wheel's tint and lift, and Balance, at `amount` (0…1) of their strength: a refined
+    /// stock's at the photo's Intensity.
+    public func faded(_ amount: Double) -> ColorGrading {
+        let k = min(max(amount, 0), 1)
+        var g = self
+        for range in Range.allCases {
+            g[range].saturation *= k
+            g[range].luminance *= k
+        }
+        g.balance *= k
+        return g
+    }
+
     private enum CodingKeys: String, CodingKey { case shadows, midtones, highlights, balance }
 
     public init(from decoder: Decoder) throws {

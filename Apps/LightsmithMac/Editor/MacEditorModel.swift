@@ -31,8 +31,15 @@ final class MacEditorModel: ObservableObject {
         var id: String { rawValue }
     }
 
-    /// What the colour dropper (`pickingColor`) adds.
-    enum ColorPick { case range }
+    /// What the colour dropper (`pickingColor`) adds: a range, or a point on the Refinery's curve.
+    enum ColorPick { case range, curvePoint }
+
+    /// The Refinery's pages (docs/STOCK-REFINERY-PLAN.md): the colour editor's ranges, the balance
+    /// wheels with Density, the curves (tone and colour) and the warp mesh.
+    enum RefineryPage: String, CaseIterable, Identifiable {
+        case editor = "Editor", balance = "Balance", curves = "Curves", warp = "Warp"
+        var id: String { rawValue }
+    }
 
     /// The masks of the photo open, found the first time they're needed.
     enum MasksState {
@@ -90,6 +97,7 @@ final class MacEditorModel: ObservableObject {
             pickedChanged()
             pictureChanged()
             refreshStudioProbe()
+            followDraft()
             // Mid-drag only marked: the save is scheduled when it ends (`setDragging`).
             if dragging { unsaved = true } else { scheduleAutosave(); fillStale() }
         }
@@ -177,7 +185,7 @@ final class MacEditorModel: ObservableObject {
         didSet {
             guard tool != oldValue else { return }
             if tool == .masks { findMasks() }
-            if tool == .stock { scheduleThumbnails() }
+            if tool == .stock { scheduleThumbnails(); Task { await refreshRefinedStocks() } }
             if tool != .masks { selectionOpen = false; showMask = false }
             if tool != .detail { showBlurMap = false }
             if tool != .detail, tool != .masks { showSharpening = false }
@@ -192,6 +200,14 @@ final class MacEditorModel: ObservableObject {
             if colorPage != .basic { pickingNeutral = false }
             if colorPage != .editor { showRange = false }
             if colorPage != .editor { pickingColor = nil }
+            refreshStudioProbe()
+        }
+    }
+    @Published var refineryPage = RefineryPage.editor {
+        didSet {
+            if refineryPage != .editor { showRange = false }
+            if pickingColor == .range, refineryPage != .editor { pickingColor = nil }
+            if pickingColor == .curvePoint, refineryPage != .curves { pickingColor = nil }
             refreshStudioProbe()
         }
     }
@@ -214,19 +230,51 @@ final class MacEditorModel: ObservableObject {
     lazy var studioProbe = StudioProbe(pointer: probe)
     private var studioProbeTask: Task<Void, Never>?
 
+    /// The colour editor the pages edit: the Refinery's draft stock's while it's open (curves and
+    /// warp too), else the photo's own.
+    var studio: ColorStudio {
+        get { refinery?.draft.studio ?? settings.colorStudio }
+        set {
+            if refinery != nil { changeDraft { $0.studio = newValue } } else { settings.colorStudio = newValue }
+        }
+    }
+
     /// The pages that read the photo's colours are showing.
-    var readsPhotoColours: Bool { tool == .color && colorPage == .editor }
+    var readsPhotoColours: Bool {
+        if refinery != nil { return refineryPage != .balance }
+        return tool == .color && colorPage == .editor
+    }
+
+    /// The editor page with a range to show: the Color tool's, or the Refinery's.
+    private var onRangesPage: Bool { refinery != nil ? refineryPage == .editor : tool == .color && colorPage == .editor }
 
     private var showsRange: Bool {
-        showRange && tool == .color && colorPage == .editor && !showingOriginal
-            && settings.colorStudio.ranges.contains { $0.id == selectedRange }
+        showRange && onRangesPage && !showingOriginal && studio.ranges.contains { $0.id == selectedRange }
+    }
+
+    /// The picture as the colour editor gets it: the photo's edit without its colour editor; in
+    /// the Refinery, the base stock and the draft's wheels without the draft's colour editor or the
+    /// photo's colour tools (the photo's go on top of the stock's).
+    private var beforeStudio: EditSettings {
+        var s = settings
+        if let r = refinery, refining != nil {
+            let d = r.draft
+            // On a tone curve, the picture before the tone curves: what the curve reads.
+            let tones = refineryPage == .curves && curveChoice.isTone ? ToneCurves() : d.tones
+            let bare = StockVersion(stock: d.stock, base: d.base, baseAmount: d.baseAmount, studio: ColorStudio(), grading: d.grading,
+                                    tones: tones)
+            RefinedStocks.shared.register(bare)
+            s.stock = RefinedStocks.stockID(forVersion: bare.id)
+            s.colorGrading = ColorGrading()
+        }
+        s.colorStudio = ColorStudio()
+        return s
     }
 
     /// Renders the picture as the colour editor gets it (`StudioProbe`), when what's before it changed.
     private func refreshStudioProbe() {
         guard readsPhotoColours, phase == .ready, !dragging, let engine else { return }
-        var s = settings
-        s.colorStudio = ColorStudio()
+        let s = beforeStudio
         guard studioProbe.settings != s else { return }
         studioProbeTask?.cancel()
         let masks = masks.masks, generation = self.generation
@@ -247,39 +295,82 @@ final class MacEditorModel: ObservableObject {
             say("The photo's colours aren't read yet. Try again in a moment.")
             return
         }
+        let p = Oklab.lch(linear: linear)
         switch pick {
         case .range:
             let encoded = SIMD3(SRGB.encode(max(linear.x, 0)), SRGB.encode(max(linear.y, 0)), SRGB.encode(max(linear.z, 0)))
-            let p = Oklab.lch(linear: linear)
             guard p.c > 0.012 else {
                 say("That's nearly grey: pick something with some colour.")
                 return
             }
             addRange(ColorRange.picked(encoded, name: Self.colourName(hue: p.h)))
+        case .curvePoint:
+            addCurvePoint(x: curveChoice.x(linear: linear))
         }
     }
 
     func addRange(_ range: ColorRange) {
-        var studio = settings.colorStudio
+        var studio = self.studio
         guard studio.ranges.count < ColorStudio.maxRanges else {
             say("The editor holds \(ColorStudio.maxRanges) ranges. Delete one first.")
             return
         }
         studio.ranges.append(range)
-        settings.colorStudio = studio
+        self.studio = studio
         selectedRange = range.id
     }
 
     func deleteRange(_ id: UUID) {
-        var studio = settings.colorStudio
+        var studio = self.studio
         guard let i = studio.ranges.firstIndex(where: { $0.id == id }) else { return }
         studio.ranges.remove(at: i)
-        settings.colorStudio = studio
+        self.studio = studio
         if selectedRange == id { selectedRange = studio.ranges.indices.contains(i) ? studio.ranges[i].id : studio.ranges.last?.id }
     }
 
+    /// The Refinery's curve shown (`StudioCurvesPage`).
+    @Published var curveChoice = CurveChoice.tone(.luma) {
+        didSet { if curveChoice.isTone != oldValue.isTone { refreshStudioProbe() } }
+    }
+
+    /// A curve in the Refinery: the stock's tone curves or the colour editor's.
+    func curve(_ choice: CurveChoice) -> ColorCurve {
+        switch choice {
+        case .tone(let kind): return draft.tones[kind]
+        case .colour(let kind): return studio[kind]
+        }
+    }
+
+    func setCurve(_ choice: CurveChoice, _ curve: ColorCurve) {
+        switch choice {
+        case .tone(let kind): changeDraft { $0.tones[kind] = curve }
+        case .colour(let kind):
+            var studio = self.studio
+            studio[kind] = curve
+            self.studio = studio
+        }
+    }
+
+    /// A point on `choice`'s curve (the one shown) at `x`, on the curve as it is (a flat curve
+    /// gets its anchors first, so the point bends only its neighbourhood).
+    func addCurvePoint(x: Double, on choice: CurveChoice? = nil) {
+        let choice = choice ?? curveChoice
+        var curve = self.curve(choice)
+        let periodic = choice.periodic
+        let x = periodic ? x - floor(x) : min(max(x, 0), 1)
+        if curve.points.isEmpty {
+            let anchors = periodic ? ColorCurve.hueAnchors : [0, 1]
+            curve.points = anchors.filter { abs(periodic ? ColorStudio.hueOffset($0, x) : $0 - x) > 0.05 }
+                .map { .init(x: $0, y: 0) }
+        }
+        guard !curve.points.contains(where: { abs($0.x - x) < 0.005 }) else { return }
+        curve.points.append(.init(x: x, y: curve.value(at: x, periodic: periodic)))
+        curve.points.sort { $0.x < $1.x }
+        setCurve(choice, curve)
+    }
+
     func duplicateRange(_ id: UUID) {
-        guard var copy = settings.colorStudio.ranges.first(where: { $0.id == id }) else { return }
+        guard var copy = studio.ranges.first(where: { $0.id == id }) else { return }
         copy.id = UUID()
         copy.name += " Copy"
         addRange(copy)
@@ -290,6 +381,394 @@ final class MacEditorModel: ObservableObject {
         let names: [(Double, String)] = [(15, "Magenta"), (45, "Red"), (75, "Orange"), (100, "Yellow"), (125, "Lime"),
                                          (165, "Green"), (220, "Aqua"), (250, "Sky"), (285, "Blue"), (330, "Purple"), (360, "Magenta")]
         return names.first { h < $0.0 }?.1 ?? "Picked"
+    }
+
+    // MARK: Refinery
+
+    /// The Refinery (docs/STOCK-REFINERY-PLAN.md, milestone 4): a refined stock being made or
+    /// changed, shown on the photo open. Its draft is a `StockVersion` registered on this Mac
+    /// only (`RefinedStocks`), never written until saved: the photo's edit points at it while
+    /// the Refinery is open, so the picture, zoom and scopes show it as any stock. Autosave waits
+    /// (`refining`); Cancel, or leaving the photo, puts the photo's edit back; Save writes the
+    /// stock and keeps the photo on it as one undo step. Paging on, the draft goes on the next photo.
+    struct Refinery: Equatable {
+        /// The refined stock's id: made when the Refinery opened for a new one.
+        let stock: UUID
+        /// Changing a saved stock (Save makes a new version); else making one.
+        let existing: Bool
+        var name: String
+        var draft: StockVersion
+        /// The draft as it opened, for whether there's anything to save.
+        let opened: StockVersion
+        /// Save Colour as Stock: the photo whose own colour moved into the draft (cleared from its
+        /// edit while the draft is on it, so it isn't there twice).
+        let colourFrom: VariantRef?
+    }
+
+    @Published private(set) var refinery: Refinery?
+    /// The open photo's edit before the draft went on it: what Cancel or leaving puts back. Set
+    /// while the draft is on the photo; autosave waits meanwhile.
+    private var refining: Checkpoint?
+    /// The saved refined stocks, for the stock grid (`LightsmithLibrary.refinedStocks`).
+    @Published private(set) var refinedStocks: [RefinedStock] = []
+    /// The last update of photos to a stock's new version, until undone or another is made.
+    @Published private(set) var lastStockUpdate: (edit: BatchEdit, name: String)?
+    /// The Refinery's Save is writing: its controls wait.
+    @Published private(set) var savingRefinery = false
+
+    /// A new refined stock, starting from the photo's stock: a built-in stock at its Intensity
+    /// (a custom LUT: Standard), or a copy of a refined stock's settings.
+    func newStock() {
+        let id = UUID()
+        if let version = EditRenderer.refinedStock(settings) {
+            let name = RefinedStocks.shared.name(ofVersion: version.id) ?? "Refined"
+            openRefinery(Refinery(stock: id, existing: false, name: "\(name) Copy",
+                                  draft: copy(version, stock: id), opened: copy(version, stock: id), colourFrom: nil))
+        } else {
+            let base = settings.look == nil ? StockLibrary.stock(settings.stock) ?? StockLibrary.standard : StockLibrary.standard
+            guard let base else { return }
+            let amount = settings.look == nil ? settings.stockAmount : 1
+            let draft = StockVersion(stock: id, base: base.id, baseAmount: amount, studio: ColorStudio())
+            openRefinery(Refinery(stock: id, existing: false, name: "\(base.name) Refined", draft: draft, opened: draft,
+                                  colourFrom: nil))
+        }
+    }
+
+    /// Save Colour as Stock: the photo's ranges, Density, Offset and wheels made into a new
+    /// refined stock on its built-in stock. Only on a built-in stock.
+    var canSaveColourAsStock: Bool {
+        settings.look == nil && settings.refinedVersion == nil && StockLibrary.stock(settings.stock) != nil
+            && !(settings.colorStudio.isNeutral && settings.colorGrading.isNeutral)
+    }
+
+    func saveColourAsStock() {
+        guard canSaveColourAsStock, let base = StockLibrary.stock(settings.stock) else { return }
+        let id = UUID()
+        let draft = StockVersion(stock: id, base: base.id, baseAmount: settings.stockAmount, studio: settings.colorStudio,
+                                 grading: settings.colorGrading)
+        openRefinery(Refinery(stock: id, existing: false, name: "\(base.name) Refined", draft: draft,
+                              opened: StockVersion(stock: id, base: base.id, baseAmount: settings.stockAmount, studio: ColorStudio()),
+                              colourFrom: photo))
+    }
+
+    /// Edit in Refinery: a saved stock's latest version.
+    func editInRefinery(_ stock: UUID) {
+        guard let saved = refinedStocks.first(where: { $0.id == stock }) ?? (settings.refinedVersion
+                .flatMap { RefinedStocks.shared.version($0) }.flatMap { v in refinedStocks.first { $0.id == v.stock } }),
+              let version = RefinedStocks.shared.version(saved.version), version.isReadable
+        else {
+            say("That stock can't be changed here.")
+            return
+        }
+        guard !saved.isReadOnly else {
+            say("\(saved.displayName) was made by a newer Lightsmith: update this Mac to change it.")
+            return
+        }
+        openRefinery(Refinery(stock: saved.id, existing: true, name: saved.name, draft: version, opened: version, colourFrom: nil))
+    }
+
+    /// The refined stock the photo is on, if it's a saved one this Mac can change.
+    var editableStock: RefinedStock? {
+        guard let version = EditRenderer.refinedStock(settings) else { return nil }
+        return refinedStocks.first { $0.id == version.stock && !$0.isReadOnly }
+    }
+
+    private func copy(_ v: StockVersion, stock: UUID) -> StockVersion {
+        StockVersion(stock: stock, base: v.base, baseAmount: v.baseAmount, studio: v.studio, grading: v.grading, tones: v.tones)
+    }
+
+    private func openRefinery(_ r: Refinery) {
+        guard phase == .ready, !readOnly, refinery == nil else { return }
+        RefinedStocks.shared.register(r.draft)
+        selectedRange = nil
+        showRange = false
+        pickingColor = nil
+        refineryPage = .editor
+        refinery = r
+        applyDraft()
+        refreshStudioProbe()
+    }
+
+    /// The draft onto the photo open: its edit kept first (what Cancel puts back), the change
+    /// still waiting written, then the stock pointed at the draft at full Intensity.
+    private func applyDraft() {
+        guard let r = refinery, phase == .ready, !readOnly else { return }
+        if refining == nil {
+            if unsaved, let photo, let library = session.library {
+                // Written now, as the draft's never is; if it fails, it's written again once the
+                // draft comes off (`takeDraftOff`).
+                let edit = current
+                unsaved = false
+                autosaveTask?.cancel()
+                writeBeforeDraftFailed = false
+                Task { if await !write(edit, to: photo, in: library) { writeBeforeDraftFailed = true } }
+            }
+            refining = checkpoint()
+            var s = settings
+            s.look = nil
+            s.stockAmount = 1
+            if r.colourFrom == photo {
+                s.colorStudio = ColorStudio()
+                s.colorGrading = ColorGrading()
+            }
+            s.stock = RefinedStocks.stockID(forVersion: r.draft.id)
+            settings = s
+            draftFloor = undoStack.count
+        } else {
+            settings.stock = RefinedStocks.stockID(forVersion: r.draft.id)
+        }
+    }
+
+    /// Changes the draft: a new version (never written), the photo pointed at it.
+    func changeDraft(_ change: (inout DraftSettings) -> Void) {
+        guard let r = refinery else { return }
+        let d = r.draft
+        var parts = DraftSettings(base: d.base, baseAmount: d.baseAmount, studio: d.studio, grading: d.grading, tones: d.tones)
+        change(&parts)
+        let next = StockVersion(stock: r.stock, base: parts.base, baseAmount: parts.baseAmount, studio: parts.studio,
+                                grading: parts.grading, tones: parts.tones)
+        guard next != d else { return }
+        RefinedStocks.shared.register(next)
+        refinery?.draft = next
+        if refining != nil { settings.stock = RefinedStocks.stockID(forVersion: next.id) }
+    }
+
+    /// What the Refinery's controls change.
+    struct DraftSettings {
+        var base: String
+        var baseAmount: Double
+        var studio: ColorStudio
+        var grading: ColorGrading
+        var tones: ToneCurves
+    }
+
+    /// The draft's settings, for the Refinery's controls.
+    var draft: DraftSettings {
+        get {
+            let d = refinery?.draft
+            return DraftSettings(base: d?.base ?? StockLibrary.standardID, baseAmount: d?.baseAmount ?? 1,
+                                 studio: d?.studio ?? ColorStudio(), grading: d?.grading ?? ColorGrading(),
+                                 tones: d?.tones ?? ToneCurves())
+        }
+        set { changeDraft { $0 = newValue } }
+    }
+
+    /// Undo and redo step through the draft's versions: the Refinery follows the photo's stock.
+    private func followDraft() {
+        guard let r = refinery, refining != nil, let v = EditRenderer.refinedStock(settings), v.stock == r.stock,
+              v != r.draft else { return }
+        refinery?.draft = v
+    }
+
+    var refineryChanged: Bool {
+        guard let r = refinery else { return false }
+        return r.draft != r.opened || r.colourFrom != nil
+    }
+
+    func renameDraft(_ name: String) { refinery?.name = name }
+
+    /// A new stock can always be saved; a changed one once its settings or name differ.
+    var canSaveRefinery: Bool {
+        guard let r = refinery else { return false }
+        guard !savingRefinery else { return false }
+        return !r.existing || refineryChanged || refinedStocks.first { $0.id == r.stock }?.name != r.name
+    }
+
+    /// Cancel: the photo's edit as it was, the draft gone.
+    func cancelRefinery() {
+        takeDraftOff()
+        refinery = nil
+        selectedRange = nil
+        showRange = false
+        pickingColor = nil
+        refreshStudioProbe()
+    }
+
+    /// The photo's edit as before the draft went on it, its undo steps since gone; nothing to save.
+    private func takeDraftOff() {
+        guard let checkpoint = refining else { return }
+        refining = nil
+        rollBack(to: checkpoint)
+        autosaveTask?.cancel()
+        unsaved = false
+        if writeBeforeDraftFailed {
+            writeBeforeDraftFailed = false
+            scheduleAutosave()
+        }
+    }
+
+    /// The edit's change waiting when the draft went on couldn't be written: it's tried again
+    /// when the draft comes off.
+    private var writeBeforeDraftFailed = false
+    /// The undo steps before the draft's first change (and that change): ⌘Z in the Refinery
+    /// stops there. Kept as old steps drop off the history's end (`pushUndo`).
+    private var draftFloor = 0
+
+    /// Save: the stock written (a new one, or a new version of the one changed), the photo kept on
+    /// it as one undo step; then, for a stock changed, whether to update the photos and presets on
+    /// its older versions.
+    func saveRefinery() {
+        guard let r = refinery, let library = session.library else { return }
+        let name = r.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else {
+            say("Name the stock first.")
+            return
+        }
+        let d = r.draft
+        savingRefinery = true
+        Task {
+            defer { savingRefinery = false }
+            do {
+                if r.existing {
+                    if await library.refinedStock(r.stock)?.name != name { try await library.renameRefinedStock(r.stock, to: name) }
+                    try await library.saveRefinedStock(r.stock, base: d.base, baseAmount: d.baseAmount, studio: d.studio,
+                                                       grading: d.grading, tones: d.tones)
+                } else {
+                    try await library.createRefinedStock(id: r.stock, name: name, base: d.base, baseAmount: d.baseAmount,
+                                                         studio: d.studio, grading: d.grading, tones: d.tones)
+                }
+            } catch {
+                say("Couldn't save the stock: \(error.localizedDescription)", error: true)
+                return
+            }
+            guard refinery?.stock == r.stock else { return }
+            // The photo on the saved version, as one step from its edit before the Refinery (at
+            // its own Intensity if it was on this stock already).
+            if let checkpoint = refining {
+                // On the version written, whatever the draft became meanwhile.
+                var final = settings
+                final.stock = RefinedStocks.stockID(forVersion: d.id)
+                let before = checkpoint.edit.settings
+                if let was = EditRenderer.refinedStock(before), was.stock == r.stock { final.stockAmount = before.stockAmount }
+                refining = nil
+                rollBack(to: checkpoint)
+                settings = final
+            }
+            refinery = nil
+            selectedRange = nil
+            showRange = false
+            pickingColor = nil
+            refreshStudioProbe()
+            await refreshRefinedStocks()
+            say(r.existing ? "Saved \(name)." : "Saved \(name): it's in the stock grid.")
+            guard r.existing else { return }
+            await saveNow()
+            await askToUpdate(r.stock, name: name, in: library)
+        }
+    }
+
+    /// The update prompt (docs/STOCK-REFINERY-PLAN.md, "Stock versions"): the photos and presets
+    /// on an older version of the stock moved to its latest in one step, or left.
+    private func askToUpdate(_ stock: UUID, name: String, in library: LightsmithLibrary) async {
+        let (variants, presets) = await library.onOlderVersions(of: stock)
+        guard !variants.isEmpty || !presets.isEmpty else { return }
+        var counts: [String] = []
+        if !variants.isEmpty { counts.append(variants.count == 1 ? "1 photo" : "\(variants.count) photos") }
+        if !presets.isEmpty { counts.append(presets.count == 1 ? "1 preset" : "\(presets.count) presets") }
+        let alert = NSAlert()
+        alert.messageText = "Update \(counts.joined(separator: " and ")) to the new \(name)?"
+        alert.informativeText = "They use an earlier version of \(name). Update moves them all to this one (their other settings stay); Leave keeps them as they are."
+        alert.addButton(withTitle: "Update")
+        alert.addButton(withTitle: "Leave Them")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let edit = await library.updateToLatestVersion(of: stock)
+        lastStockUpdate = (edit, name)
+        session.changed()
+        var done = "Updated \(counts.joined(separator: " and ")) to the new \(name)."
+        if !edit.skipped.isEmpty { done += " \(edit.skipped.count) couldn't be: \(edit.skipped.map(\.0).joined(separator: ", "))." }
+        say(done)
+    }
+
+    /// Takes back the last update to a stock's new version. The photo open, if it was one, takes
+    /// its earlier recipe as an undo step (as a paste's undo does, `PasteModel`).
+    func undoStockUpdate() {
+        guard let (edit, name) = lastStockUpdate, let library = session.library else { return }
+        lastStockUpdate = nil
+        Task {
+            if let photo, edit.writes.contains(where: { $0.ref == photo }) { await saveNow() }
+            let left = Set(await library.undo(edit))
+            if let photo, !left.contains(photo), let before = edit.writes.first(where: { $0.ref == photo })?.before {
+                takeFromLibrary(settings: before.settings, auto: before.auto)
+            }
+            session.changed()
+            say("Put the photos back on their earlier \(name).")
+        }
+    }
+
+    func refreshRefinedStocks() async {
+        guard let library = session.library else { return }
+        let stocks = await library.refinedStocks()
+        guard stocks != refinedStocks else { return }
+        refinedStocks = stocks
+        thumbnailsFor = nil
+        scheduleThumbnails()
+    }
+
+    func renameStock(_ stock: RefinedStock) {
+        guard let name = Self.askName("Rename \(stock.displayName)", initial: stock.name), let library = session.library else { return }
+        Task {
+            do { try await library.renameRefinedStock(stock.id, to: name) } catch {
+                say("Couldn't rename: \(error.localizedDescription)", error: true)
+            }
+            await refreshRefinedStocks()
+        }
+    }
+
+    /// Deletes the stock's name: the photos and presets on it keep rendering as they are.
+    func deleteStock(_ stock: RefinedStock) {
+        let alert = NSAlert()
+        alert.messageText = "Delete \(stock.displayName)?"
+        alert.informativeText = "It leaves the stock grid on every device. Photos and presets on it keep their look."
+        alert.addButton(withTitle: "Delete")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn, let library = session.library else { return }
+        Task {
+            do { try await library.deleteRefinedStock(stock.id) } catch {
+                say("Couldn't delete: \(error.localizedDescription)", error: true)
+            }
+            await refreshRefinedStocks()
+        }
+    }
+
+    private static func askName(_ title: String, initial: String) -> String? {
+        let alert = NSAlert()
+        alert.messageText = title
+        let field = NSTextField(string: initial)
+        field.frame = NSRect(x: 0, y: 0, width: 240, height: 24)
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Rename")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? nil : name
+    }
+
+    /// The Refinery page's Reset: its values back to none.
+    func resetRefineryPage() {
+        changeDraft { d in
+            switch refineryPage {
+            case .editor: d.studio.ranges = []
+            case .balance:
+                d.grading = ColorGrading()
+                d.studio.master = ColorGrading.Wheel()
+                d.studio.density = 0
+            case .curves:
+                for kind in ColorCurve.Kind.allCases { d.studio[kind] = ColorCurve() }
+                d.tones = ToneCurves()
+            case .warp: d.studio.warp = ColorWarp()
+            }
+        }
+    }
+
+    func isAdjusted(_ page: RefineryPage) -> Bool {
+        guard let d = refinery?.draft else { return false }
+        switch page {
+        case .editor: return !d.studio.ranges.isEmpty
+        case .balance: return !d.grading.isIdentity || !d.studio.master.isIdentity || abs(d.studio.density) > 0.001
+        case .curves: return d.studio.usesCurves || !d.tones.isIdentity
+        case .warp: return !d.studio.warp.isIdentity
+        }
     }
 
     /// Crop mode (C, the toolbar's Crop, or picking an aspect): the whole picture under the crop
@@ -572,6 +1051,9 @@ final class MacEditorModel: ObservableObject {
                 if !notes.isEmpty { say(notes.joined(separator: " ")) }
                 if tool == .masks { findMasks() }
                 if tool == .remove { beginRemoving() }
+                // The Refinery open: its draft on this photo too.
+                applyDraft()
+                Task { await refreshRefinedStocks() }
                 requestRender()
                 refreshStudioProbe()
                 // A backing made while this opened (its engine made before) goes under it now.
@@ -647,6 +1129,7 @@ final class MacEditorModel: ObservableObject {
         scopes.clear()
         undoStack = []
         redoStack = []
+        refining = nil
         // A drag the last photo's overlay didn't see end (it went with the photo).
         strokes.reset()
         activeControl = nil
@@ -671,6 +1154,8 @@ final class MacEditorModel: ObservableObject {
     func leave() {
         showSharpening = false
         guard let photo, phase == .ready else { return }
+        // The Refinery's draft comes off (it goes on the next photo); this photo's edit as it was.
+        takeDraftOff()
         saveHistory()
         autosaveTask?.cancel()
         guard !readOnly, conflict == nil, let library = session.library else { return }
@@ -733,6 +1218,7 @@ final class MacEditorModel: ObservableObject {
     /// The editor closed: saves, and lets the photos it held go.
     func close() {
         leave()
+        refinery = nil
         asked = nil
         generation += 1
         photo = nil
@@ -797,7 +1283,10 @@ final class MacEditorModel: ObservableObject {
     /// A new undo step back to `s` (at most 200 kept); redo's steps go.
     private func pushUndo(_ s: Snapshot) {
         undoStack.append(s)
-        if undoStack.count > 200 { undoStack.removeFirst() }
+        if undoStack.count > 200 {
+            undoStack.removeFirst()
+            if refining != nil { draftFloor = max(draftFloor - 1, 0) }
+        }
         redoStack = []
     }
 
@@ -830,6 +1319,8 @@ final class MacEditorModel: ObservableObject {
         if undoMark() { return }
         endStroke()
         commit()
+        // In the Refinery, back to the draft's first step at most: Cancel takes the draft off.
+        if refining != nil, savingRefinery || undoStack.count <= draftFloor { return }
         guard let previous = undoStack.popLast() else { return }
         redoStack.append(current)
         replaceEdit(previous, saves: true)
@@ -1074,6 +1565,9 @@ final class MacEditorModel: ObservableObject {
         }
         pendingFromLibrary = nil
         endStroke()
+        // Over the edit as saved, not the Refinery's draft, which goes back on after.
+        takeDraftOff()
+        defer { applyDraft() }
         commit()
         autosaveTask?.cancel()
         unsaved = false
@@ -1129,7 +1623,8 @@ final class MacEditorModel: ObservableObject {
         (shared.stock, shared.look) = (StockLibrary.standardID, nil)
         let key = shared
         guard key != thumbnailsFor else { return }
-        let choices = StockLibrary.all.map { StockChoice.stock($0.id) } + customLooks.map { StockChoice.custom($0) }
+        let choices = StockLibrary.all.map { StockChoice.stock($0.id) } + refinedStocks.map { StockChoice.refined($0.version) }
+            + customLooks.map { StockChoice.custom($0) }
         let settle = stockThumbnails.isEmpty ? nil : Duration.milliseconds(300)
         thumbnailTask?.cancel()
         thumbnailTask = Task { [weak self] in
@@ -1976,8 +2471,12 @@ final class MacEditorModel: ObservableObject {
     /// What the picture shows now: the edit, or Before; uncropped while cropping.
     private var shownSettings: EditSettings {
         var s = showingOriginal ? settings.before : settings
+        if showsRange {
+            // In the Refinery, the draft's ranges in the photo's half, on the picture as they get it.
+            if refinery != nil { s = beforeStudio; s.colorStudio = studio.forPhoto }
+            s.colorStudio.showing = selectedRange
+        }
         if cropping { s.crop = .full }
-        if showsRange { s.colorStudio.showing = selectedRange }
         return s
     }
 
@@ -2383,7 +2882,8 @@ final class MacEditorModel: ObservableObject {
     private var autosaveTask: Task<Void, Never>?
 
     private func scheduleAutosave() {
-        guard !readOnly, replacing != .unsaved, phase == .ready, conflict == nil else { return }
+        // The Refinery's draft is never written: its stock isn't saved (`refining`).
+        guard !readOnly, replacing != .unsaved, phase == .ready, conflict == nil, refining == nil else { return }
         unsaved = true
         autosaveTask?.cancel()
         autosaveTask = Task { [weak self] in
@@ -2395,7 +2895,7 @@ final class MacEditorModel: ObservableObject {
 
     private func writeVariant() async {
         // Mid-drag (a slider, a handle, a brush stroke): saved when it ends (`setDragging`).
-        guard unsaved, !dragging, conflict == nil, let photo, let library = session.library else { return }
+        guard unsaved, !dragging, conflict == nil, refining == nil, let photo, let library = session.library else { return }
         unsaved = false
         if await !write(current, to: photo, in: library) { unsaved = true }
     }

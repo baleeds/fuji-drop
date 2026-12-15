@@ -13,20 +13,36 @@ struct EditorPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             ScopesBlock(model: model, traces: model.scopes)
-            VStack(alignment: .leading, spacing: 10) {
-                AutoRow(model: model, presets: presets)
-                ToolTabs(model: model)
-            }
-            .padding(.horizontal, 14)
-            .padding(.top, 14)
-            .padding(.bottom, 8)
-            Divider()
-            ScrollView {
-                ToolPanel(model: model)
+            if model.refinery != nil {
+                // The Refinery in place of the tools, until it's saved or cancelled.
+                RefineryHeader(model: model)
                     .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
+                    .padding(.top, 14)
+                    .padding(.bottom, 8)
+                Divider()
+                ScrollView {
+                    RefineryPanel(model: model)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                }
+                .scrollIndicators(.automatic)
+                .disabled(model.savingRefinery)
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    AutoRow(model: model, presets: presets)
+                    ToolTabs(model: model)
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 14)
+                .padding(.bottom, 8)
+                Divider()
+                ScrollView {
+                    ToolPanel(model: model)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                }
+                .scrollIndicators(.automatic)
             }
-            .scrollIndicators(.automatic)
         }
         .disabled(model.phase != .ready)
         .background(Neutral.raised)
@@ -458,6 +474,27 @@ private struct StockControls: View {
             ForEach(StockLibrary.all) { stock in
                 card(stock.name, choice: .stock(stock.id), selected: choice == .stock(stock.id))
             }
+            // Refined stocks: a photo on an older version of one still shows it chosen.
+            ForEach(model.refinedStocks) { stock in
+                card(stock.displayName, choice: .refined(stock.version), selected: onStock(choice, stock.id))
+                    .contextMenu {
+                        Button("Edit in Refinery") { model.editInRefinery(stock.id) }.disabled(stock.isReadOnly)
+                        Button("Rename…") { model.renameStock(stock) }.disabled(stock.isReadOnly)
+                        Divider()
+                        Button("Delete…", role: .destructive) { model.deleteStock(stock) }
+                    }
+            }
+            Button { model.newStock() } label: {
+                VStack(spacing: 3) {
+                    RoundedRectangle(cornerRadius: 6).fill(.quaternary)
+                        .overlay(Image(systemName: "slider.horizontal.3").foregroundStyle(.secondary))
+                        .aspectRatio(1, contentMode: .fit)
+                    Text("New Stock").font(.caption).lineLimit(1)
+                }
+            }
+            .buttonStyle(.plain)
+            .disabled(model.readOnly)
+            .help("Make a stock of your own in the Refinery, starting from this one")
             ForEach(model.customLooks) { ref in
                 card(ref.name, choice: .custom(ref), selected: choice == .custom(ref))
                     .contextMenu { Button("Remove Look", role: .destructive) { model.removeLook(ref) } }
@@ -473,6 +510,10 @@ private struct StockControls: View {
             .buttonStyle(.plain)
         }
         Note(caption(choice))
+        if let update = model.lastStockUpdate {
+            Button("Undo Update to the New \(update.name)") { model.undoStockUpdate() }
+                .controlSize(.small)
+        }
         if let path = choice.intensity {
             EditSlider("Intensity", value: Binding(get: { model.settings[keyPath: path] }, set: { model.settings[keyPath: path] = $0 }),
                        range: 0...1, defaultValue: choice.defaultIntensity,
@@ -497,12 +538,20 @@ private struct StockControls: View {
             guard let made = RefinedStocks.shared.version(version) else {
                 return "This refined stock hasn't reached this Mac yet: shown as Neutral until it does."
             }
+            let older = model.refinedStocks.first { $0.id == made.stock }.map { $0.version != version } == true
             return "Refined from \(made.baseStock?.name ?? "a stock") in the Refinery."
+                + (older ? " This photo is on an earlier version: click the card for the latest." : " Right-click it to change it.")
         case .custom(let ref):
             return model.customLookMissing
                 ? "\(ref.name) isn't on this Mac (imported on another device): import it again to see it."
                 : "Imported LUT, after Neutral. Made for Rec.709 / sRGB pictures. Right-click to remove."
         }
+    }
+
+    /// The photo is on one of `stock`'s versions.
+    private func onStock(_ choice: StockChoice, _ stock: UUID) -> Bool {
+        guard case .refined(let version) = choice else { return false }
+        return RefinedStocks.shared.version(version)?.stock == stock
     }
 
     private func card(_ title: String, choice: StockChoice, selected: Bool) -> some View {
@@ -558,9 +607,16 @@ private struct ColorControls: View {
         }
         .controlSize(.small)
         // The stock's own settings are never controls here (docs/STOCK-REFINERY-PLAN.md).
-        if let version = EditRenderer.refinedStock(model.settings), case let parts = version.studio.parts, !parts.isEmpty {
+        if let version = EditRenderer.refinedStock(model.settings) {
             let name = RefinedStocks.shared.name(ofVersion: version.id) ?? "The stock"
-            Note("\(name) also adjusts colour (\(parts.joined(separator: ", "))). This page's settings go on top.")
+            let parts = version.parts
+            Note(parts.isEmpty ? "\(name) is a refined stock. This page's settings go on top of it."
+                 : "\(name) also adjusts colour (\(parts.joined(separator: ", "))). This page's settings go on top.")
+            if let stock = model.editableStock {
+                Button("Edit \(stock.displayName) in Refinery") { model.editInRefinery(stock.id) }
+                    .controlSize(.small)
+                    .disabled(model.readOnly)
+            }
         }
         switch model.colorPage {
         case .basic:
@@ -576,6 +632,88 @@ private struct ColorControls: View {
             StudioRangesPage(model: model)
         case .balance:
             BalanceControls(model: model, grading: $model.settings.colorGrading, master: $model.settings.colorStudio.master)
+        }
+        if model.colorPage != .basic {
+            Button("Save Colour as Stock…") { model.saveColourAsStock() }
+                .controlSize(.small)
+                .disabled(!model.canSaveColourAsStock || model.readOnly)
+                .help(model.settings.refinedVersion != nil || model.settings.look != nil
+                      ? "Works on a built-in stock: this photo's is refined or a LUT"
+                      : "This photo's ranges, Density, Offset and wheels as a new stock, in the Refinery")
+                .padding(.top, 10)
+        }
+    }
+}
+
+/// The Refinery's top: what's being made, Cancel and Save.
+private struct RefineryHeader: View {
+    @ObservedObject var model: MacEditorModel
+
+    var body: some View {
+        let r = model.refinery
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("Refinery", systemImage: "slider.horizontal.3").font(.headline)
+                Spacer()
+                Button("Cancel") { model.cancelRefinery() }.disabled(model.savingRefinery)
+                Button("Save") { model.saveRefinery() }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color.lightsmith)
+                    .disabled(!model.canSaveRefinery)
+            }
+            .controlSize(.small)
+            TextField("Stock name", text: Binding(get: { model.refinery?.name ?? "" }, set: { model.renameDraft($0) }))
+                .textFieldStyle(.roundedBorder)
+            Note(r?.existing == true
+                 ? "Changing a stock: Save makes a new version; photos on the earlier one stay there unless you update them."
+                 : "A new stock, shown on this photo with the rest of its edit on top.")
+        }
+    }
+}
+
+/// The Refinery's controls: the base stock and its Intensity, then the pages (ranges, balance
+/// wheels with Density, curves, warp) on the draft (`MacEditorModel.studio`), and the page's Reset.
+private struct RefineryPanel: View {
+    @ObservedObject var model: MacEditorModel
+
+    private func draft<T>(_ path: WritableKeyPath<MacEditorModel.DraftSettings, T>) -> Binding<T> {
+        Binding(get: { model.draft[keyPath: path] }, set: { model.draft[keyPath: path] = $0 })
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionHeader("Base", first: true)
+            Picker("Stock", selection: draft(\.base)) {
+                ForEach(StockLibrary.all) { Text($0.name).tag($0.id) }
+            }
+            .controlSize(.small)
+            EditSlider("Intensity", value: draft(\.baseAmount), range: 0...1, defaultValue: 1, model: model,
+                       display: { "\(Int(($0 * 100).rounded()))%" })
+            HStack(spacing: 4) {
+                ForEach(MacEditorModel.RefineryPage.allCases) { page in
+                    Chip(title: page.rawValue, selected: model.refineryPage == page, dot: model.isAdjusted(page)) {
+                        model.refineryPage = page
+                    }
+                }
+            }
+            .controlSize(.small)
+            .padding(.top, 10)
+            switch model.refineryPage {
+            case .editor:
+                StudioRangesPage(model: model)
+            case .balance:
+                BalanceControls(model: model, grading: draft(\.grading), master: draft(\.studio.master))
+                EditSlider("Density", value: draft(\.studio.density), model: model)
+                    .help("Resolve's Color Density: rich colours deeper, as film dyes are (or, below 0, lighter and paler)")
+            case .curves:
+                StudioCurvesPage(model: model)
+            case .warp:
+                StudioWarpPage(model: model)
+            }
+            Button("Reset \(model.refineryPage.rawValue)") { model.resetRefineryPage() }
+                .disabled(!model.isAdjusted(model.refineryPage))
+                .frame(maxWidth: .infinity)
+                .padding(.top, 14)
         }
     }
 }

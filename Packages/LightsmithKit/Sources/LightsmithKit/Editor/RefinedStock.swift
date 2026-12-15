@@ -8,12 +8,15 @@ import Synchronization
 // uses, as its stock: "refined:<version id>" (`RefinedStocks.stockID`). An app from before
 // refined stocks doesn't have that stock, so it opens the edit read-only, as a newer app's.
 
-/// One version of a refined stock: its base stock, the base's own Intensity and the colour
-/// editor's settings. Never changes once made; its `id` is a hash of everything else.
+/// One version of a refined stock: its base stock, the base's own Intensity, its tone curves, the
+/// colour editor's settings and the Shadows, Midtones and Highlights wheels. Never changes once made; its `id` is
+/// a hash of everything else.
 public struct StockVersion: Codable, Equatable, Sendable, Identifiable {
     /// Bumped when what a version holds changes meaning; a version from a newer format can't be
-    /// rendered here, and edits on it open read-only.
-    public static let currentFormat = 1
+    /// rendered here, and edits on it open read-only. Format 2 added the wheels (`grading`) and
+    /// tone curves (`tones`); a version without either is still written as format 1, so it reads
+    /// (and hashes) as before.
+    public static let currentFormat = 2
 
     public let format: Int
     /// A hash of the rest: the same settings make the same version on every device.
@@ -24,17 +27,26 @@ public struct StockVersion: Codable, Equatable, Sendable, Identifiable {
     public let base: String
     /// The base stock's own Intensity, 0…1: part of the refined stock, under the photo's.
     public let baseAmount: Double
-    /// The colour editor's settings: ranges, wheels, curves, warp, Density and the Offset wheel.
+    /// The colour editor's settings: ranges, curves, warp, Density and the Offset wheel.
     public let studio: ColorStudio
+    /// The Shadows, Midtones and Highlights wheels and Balance, before the editor (as a photo's).
+    public let grading: ColorGrading
+    /// Luma and the channels' curves, first after the base stock.
+    public let tones: ToneCurves
 
-    /// A new version: its id is worked out from its settings.
-    public init(stock: UUID, base: String, baseAmount: Double, studio: ColorStudio) {
+    /// A new version: its id is worked out from its settings. `studio` keeps its curves and warp.
+    public init(stock: UUID, base: String, baseAmount: Double, studio: ColorStudio, grading: ColorGrading = ColorGrading(),
+                tones: ToneCurves = ToneCurves()) {
         let amount = min(max(baseAmount.isFinite ? baseAmount : 1, 0), 1)
-        format = Self.currentFormat
+        format = grading.isIdentity && tones.isIdentity ? 1 : Self.currentFormat
         self.stock = stock
         self.base = base
         self.baseAmount = amount
+        var studio = studio
+        studio.showing = nil
         self.studio = studio
+        self.grading = grading
+        self.tones = tones.isIdentity ? ToneCurves() : tones
         // The hash of everything else, as stored (sorted keys), with the id blank.
         id = ""
         id = LibraryCoding.hash((try? LibraryCoding.encoder().encode(self)) ?? Data())
@@ -46,7 +58,11 @@ public struct StockVersion: Codable, Equatable, Sendable, Identifiable {
     /// The version can be rendered here: its format is known and its base stock is in the app.
     public var isReadable: Bool { format <= Self.currentFormat && baseStock != nil }
 
-    private enum CodingKeys: String, CodingKey { case format, id, stock, base, baseAmount, studio }
+    /// Its colour settings in words, for a line under the stock ("3 ranges", "curves", "wheels",
+    /// …): empty when it changes no colour of its base's.
+    public var parts: [String] { (tones.isIdentity ? [] : ["tone curves"]) + studio.parts + (grading.isNeutral ? [] : ["wheels"]) }
+
+    private enum CodingKeys: String, CodingKey { case format, id, stock, base, baseAmount, studio, grading, tones }
 
     /// The id is read as stored (the file's name), not worked out again: a newer format's
     /// settings may not survive this app's reading.
@@ -59,6 +75,21 @@ public struct StockVersion: Codable, Equatable, Sendable, Identifiable {
         let amount = (try? c.decodeIfPresent(Double.self, forKey: .baseAmount)) ?? 1
         baseAmount = amount.isFinite ? min(max(amount, 0), 1) : 1
         studio = (try? c.decodeIfPresent(ColorStudio.self, forKey: .studio)) ?? ColorStudio()
+        grading = (try? c.decodeIfPresent(ColorGrading.self, forKey: .grading)) ?? ColorGrading()
+        tones = (try? c.decodeIfPresent(ToneCurves.self, forKey: .tones)) ?? ToneCurves()
+    }
+
+    /// The wheels and tone curves only when set: a version without them is stored as before they existed.
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(format, forKey: .format)
+        try c.encode(id, forKey: .id)
+        try c.encode(stock, forKey: .stock)
+        try c.encode(base, forKey: .base)
+        try c.encode(baseAmount, forKey: .baseAmount)
+        try c.encode(studio, forKey: .studio)
+        if !grading.isIdentity { try c.encode(grading, forKey: .grading) }
+        if !tones.isIdentity { try c.encode(tones, forKey: .tones) }
     }
 }
 

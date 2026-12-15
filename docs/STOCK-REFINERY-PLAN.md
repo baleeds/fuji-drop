@@ -14,6 +14,7 @@ answered on Dec 14, 2026 (Decisions), and the two left under question 1 on Dec 1
 Milestone 2 (the engine on RAFs) is under way: measured, with two kernel changes, and the
 scales set to defaults (no Capture One comparison); the iPhone's render times remain.
 Milestone 3 (the Color tool) is built (below); the old whole-frame mixer is dropped.
+Milestone 4 (Refinery v1, Mac) is built (below), not yet checked on screen.
 
 ## Decisions (owner, Dec 14, 2026)
 
@@ -238,8 +239,90 @@ Milestone 3 (the Color tool) is built (below); the old whole-frame mixer is drop
   `.stock` file changes, is removed, or is added without its SHA-256 pinned. The pin covers the
   file only; the app's code that renders a stock (its header's middle grey, black offset,
   effects) isn't pinned.
-- **Not built in milestone 1**: picker cards for refined stocks (with the Refinery, milestone 4,
-  and the iPhone, milestone 5).
+- **Not built in milestone 1**: picker cards for refined stocks (the Mac's in milestone 4; the
+  iPhone's in milestone 5).
+
+## Milestone 4: Refinery v1 on the Mac (Dec 15, 2026)
+
+- **Wheels in a stock** (`StockVersion.grading`, format 2): a refined stock holds the Shadows,
+  Midtones and Highlights wheels and Balance beside its colour editor.
+  - A version without them is still written as format 1, with no `grading` key, so its id
+    doesn't change. One with them is format 2, which an app from milestones 1–3 opens read-only.
+  - They render before the photo's Vibrance, Saturation and wheels, faded by the photo's
+    Intensity (`ColorGrading.faded`). The order is: the base stock, the stock's tone curves, the
+    stock's wheels, the photo's Vibrance, Saturation and wheels, then one pass with the stock's
+    colour editor and the photo's. So the photo's Vibrance, Saturation and wheels come before
+    the stock's ranges, curves and warp, not after them (`testAStocksOwnGoesBeforeThePhotos`).
+- **Tone curves in a stock** (`ToneCurves`, `StockVersion.tones`, format 2; owner, Dec 15,
+  2026: "Luma and color channel curves", keeping the horizontal layout):
+  - Luma, Red, Green and Blue, on sRGB-encoded values, first after the base stock and faded by
+    the photo's Intensity. The channels go first; then Luma scales each colour by the change in
+    its Rec.709 luma, so hue and saturation stay. Luma never goes below black
+    (`testLumaNeverGoesBelowBlack`).
+  - Stored as the colour curves are, as offsets: flat through the middle is no change, and a
+    point at the box's edge moves its value by half the range (`ToneCurves.reach`).
+  - A kernel of its own (`toneCurves`, dedaeee601296270), so no other kernel changed.
+  - Tested: the kernel against its Swift reference within 0.01 on five colours; Luma keeps a
+    colour's channel ratios exactly; the version's format and id (`testToneCurves`).
+- **Where it opens** (`MacEditorModel`, "Refinery"):
+  - **New Stock**, a card in the stock grid. It starts from the photo's built-in stock at its
+    Intensity (a LUT starts from Standard), or as a copy of a refined stock ("<name> Copy").
+  - **Edit in Refinery**, from a refined card's right-click menu or a button under the Color
+    tool's note. It opens the stock's latest version.
+  - **Save Colour as Stock…**, under the Color tool's Editor and Balance pages. It starts a new
+    stock on the photo's built-in stock with the photo's ranges, Density, Offset and wheels; the
+    photo's own copy of them is cleared while the draft is on it, so the look isn't applied twice.
+    It isn't offered on a refined stock or a LUT.
+- **The draft** is a `StockVersion` registered on this Mac only, never written until saved.
+  - While the Refinery is open, the photo's edit points at the draft, so the picture, zoom and
+    scopes show it as they would any stock, and the photo shows at full Intensity.
+  - Autosave waits. Undo steps through the draft's changes, no further back than its first,
+    and not while Save is writing. A change still waiting when the draft went on is written
+    then; if that fails, it's written again when the draft comes off.
+  - Cancel, or paging to another photo, puts the photo's edit back as it was. Paging on, the
+    draft goes on the next photo, so it can be checked on several.
+  - A paste onto the open photo goes onto its edit as saved, then the draft goes back on.
+- **The panel** replaces Auto and the tool tabs until Save or Cancel:
+  - A name field, then the base stock (a menu of built-in stocks) and its Intensity.
+  - Four pages: Editor (ranges), Balance (the four wheels and Density), Curves and Warp. Curves
+    and Warp are the prototype's pages, recovered from 5e8c0d4. Each page has its own Reset.
+  - Curves has two rows of chips: Tone (Luma, Red, Green, Blue), then the six colour curves. All
+    are drawn in the same wide box, flat through the middle. While a point is dragged, a tone
+    curve reads "In 50 · out 58".
+  - A range's Uniformity, Skin's included, is offered in the Refinery.
+  - The page's colour wheel shows the photo's colours as the stock's editor gets them: the base
+    stock with the draft's wheels, without the photo's colour tools.
+  - Show Range runs the draft's ranges on that picture.
+  - That picture includes the draft's tone curves, except while a tone curve is shown: then the
+    line under the pointer, and a point added from the photo, sit at the value the curve reads.
+- **Save:**
+  - A new stock: `createRefinedStock(id:)` with the draft's id, so the saved version is the
+    draft's (`testSavingADraftKeepsItsVersion`).
+  - A changed stock: `saveRefinedStock`, plus a rename if the name changed.
+  - The photo stays on the saved version (the one written, even if the draft changed during the
+    save) as one undo step from its edit before the Refinery,
+    at its own Intensity if it was already on that stock.
+  - For a changed stock, the update prompt follows: "Update 12 photos and 2 presets to the new
+    <name>?" with Update or Leave Them (`onOlderVersions`, `updateToLatestVersion`). Undo Update
+    shows under the stock grid until it's used or the next update.
+- **The stock grid** shows the library's refined stocks (`refinedStocks()`), with thumbnails,
+  after the built-in stocks. A photo on an older version shows the card chosen, and its caption
+  says so. The right-click menu has Edit in Refinery, Rename… and Delete…; Delete leaves photos
+  and presets on the stock as they are.
+- **Not built:**
+  - A refined stock from another device appears when the Stock tool is next shown or a photo
+    opens, not live.
+  - Duplicate as Variant (⌘D) while the Refinery is open isn't handled.
+- **Checked:**
+  - A code review (Dec 15) found six faults in this milestone, all fixed: the tone-curve
+    dropper, Save during undo, undo at the history's 200-step limit, Luma below black, the
+    stock's place before the photo's Saturation, and a failed write before the draft.
+  - Kit tests: `RefinedStockTests` (20, including the wheels' format and render, the tone
+    curves, and the draft's id), `ColorStudioTests`, `ColorToolsTests`, `StockTests`, `EditTransferTests`,
+    `EditorTests`, `EditSettingsTests`, `LibraryPresetTests`, `PasteTests`,
+    `KernelLibraryTests`, `LightsmithLibraryTests` and `ColorStudioProbeTests` pass.
+  - The Mac and iOS apps build.
+  - The panel itself hasn't been used on screen.
 
 ## Milestone 3: the Color tool (Dec 15, 2026)
 
@@ -263,9 +346,8 @@ Milestone 3 (the Color tool) is built (below); the old whole-frame mixer is drop
   - On a refined stock, the Mac Color tool says, under its page chips, what the stock also
     adjusts: "<name> also adjusts colour (3 ranges, curves, …). This page's settings go on
     top." (`ColorStudio.parts`).
-  - Edit in Refinery comes with milestone 4.
-  - Refined stocks can't be picked in the apps yet (picker cards, milestones 4 and 5), so the
-    line shows only for an edit made on one elsewhere.
+  - Edit in Refinery: built in milestone 4 (below the note).
+  - Picker cards: the Mac's came in milestone 4; the iPhone's come in milestone 5.
 - **Measured:** nothing: with the mixer dropped there's no conversion to measure.
 
 ## Milestone 2: the engine on RAFs (Dec 15, 2026, in progress)
@@ -383,10 +465,39 @@ also found copies of 5 in its subfolders: 40 renders. Each is rendered at half s
 3. **Color tool.** Curves and Warp out; Basic, Editor and Balance stay; the old mixer dropped
    (built Dec 15, above).
 4. **Refinery v1 (Mac).** Its own tool; a base stock and every page; saved as a stock in the
-   stock grid with Intensity; Save Colour as Stock.
+   stock grid with Intensity; Save Colour as Stock (built Dec 15, above).
 5. **iPhone.** Refined stocks in the stock grid; the Color tool's wheels (Offset, sliders)
    and ranges (tap and drag on the photo); render times on the phone.
-6. **Later:** the Refinery's reference strip; the new colour tools in masks.
+6. **Later:** the Refinery's reference strip; the new colour tools in masks; the follow-ups
+   below.
+
+## Follow-ups (owner, Dec 15, 2026)
+
+Picked from a list of what LUT tools (Capture One, Resolve, 3D LUT Creator, Lattice) offer
+beyond the Refinery. Not scheduled; none is built.
+
+- **Film tone: shadow and highlight rendering.** Controls for how a stock draws its tones, which
+  curves make fiddly: contrast about a pivot, the toe (shadow roll-off), the shoulder
+  (highlight roll-off), fade (lifted blacks) and the white point.
+- **Comparing versions.** Switch back and forth between the draft and the stock's previous
+  version, or the draft and its base stock.
+- **Before and after for one tool** (Capture One's per-tool before/after). An idea to look at:
+  a hotkey that turns the most recently used tool off and on.
+- **A colour-checker chart to judge against.** A reference chart shown through the stock, to
+  see how it treats known colours and greys. (Calibrating to a photographed chart stays a
+  separate feature, as decided under "Where it runs".)
+- **A stock's own film effects.** A refined stock sets its own grain, halation and other
+  effects, where now it takes its base's (`FilmStock.Header.effects`, through `StockChoice`).
+
+Also on the list, not picked:
+- `.cube` export, and an imported LUT as a base.
+- Saturation and Vibrance held in the stock.
+- An RGB channel mixer, with a monochrome mode.
+- Test charts (grey ramp, hue and saturation sweeps), and overlays for clipping, out-of-gamut
+  and banding.
+- Matching a reference photo.
+- Strength sliders per page.
+- Descriptions, favourites or folders in the stock grid, and a version history.
 
 ## Known gaps in the prototype
 

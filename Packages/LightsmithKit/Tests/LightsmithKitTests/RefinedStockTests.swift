@@ -44,6 +44,121 @@ final class RefinedStockTests: XCTestCase {
         XCTAssertLessThan(data.count, 5000, "a version is its settings: \(data.count) bytes")
     }
 
+    /// Format 2 added the wheels: a version without them is written as before (format 1, no
+    /// `grading`), so its id doesn't move; one with them is format 2, which a format-1 app can't render.
+    func testAVersionsWheels() throws {
+        let stock = UUID()
+        let plain = StockVersion(stock: stock, base: "classic", baseAmount: 0.8, studio: Self.stockStudio)
+        XCTAssertEqual(plain.format, 1)
+        let plainJSON = try XCTUnwrap(String(data: try LibraryCoding.encoder().encode(plain), encoding: .utf8))
+        XCTAssertFalse(plainJSON.contains("grading"))
+
+        var grading = ColorGrading()
+        grading.shadows = .init(hue: 200, saturation: 0.3, luminance: -0.1)
+        let wheels = StockVersion(stock: stock, base: "classic", baseAmount: 0.8, studio: Self.stockStudio, grading: grading)
+        XCTAssertEqual(wheels.format, 2)
+        XCTAssertNotEqual(wheels.id, plain.id)
+        XCTAssertTrue(wheels.isReadable)
+        XCTAssertEqual(wheels.parts.last, "wheels")
+        let read = try LibraryCoding.decoder().decode(StockVersion.self, from: try LibraryCoding.encoder().encode(wheels))
+        XCTAssertEqual(read, wheels)
+        XCTAssertEqual(StockVersion(stock: stock, base: "classic", baseAmount: 0.8, studio: read.studio, grading: read.grading).id,
+                       wheels.id)
+
+        var faded = grading.faded(0.5)
+        XCTAssertEqual(faded.shadows.saturation, 0.15, accuracy: 1e-12)
+        XCTAssertEqual(faded.shadows.hue, 200)
+        faded = grading.faded(0)
+        XCTAssertTrue(faded.isNeutral, "at Intensity 0 the stock's wheels do nothing")
+    }
+
+    /// The tone curves: an S on Luma, the blue channel lifted. The kernel matches its reference;
+    /// Luma keeps a colour's channel ratios; at strength 0 nothing changes.
+    func testToneCurves() throws {
+        var tones = ToneCurves()
+        tones[.luma] = ColorCurve(points: [.init(x: 0, y: 0), .init(x: 0.25, y: -0.1), .init(x: 0.75, y: 0.1), .init(x: 1, y: 0)])
+        tones[.blue] = ColorCurve(points: [.init(x: 0, y: 0), .init(x: 0.5, y: 0.2), .init(x: 1, y: 0)])
+        XCTAssertFalse(tones.isIdentity)
+        let colours: [SIMD3<Double>] = [[0.2, 0.2, 0.2], [0.8, 0.3, 0.1], [0.1, 0.5, 0.9], [0.95, 0.95, 0.9], [0.02, 0.01, 0.03]]
+        for c in colours {
+            let image = CIImage(color: CIColor(red: c.x, green: c.y, blue: c.z, colorSpace: SRGB.extended)!)
+                .cropped(to: CGRect(x: 0, y: 0, width: 4, height: 4))
+            let out = tones.apply(image)
+            // `pixels` reads sRGB-encoded, as the curves work.
+            let px = ZoomedRenderTests.pixels(out, image.extent)
+            let got = SIMD3(Double(px[0]), Double(px[1]), Double(px[2]))
+            let want = tones.reference(encoded: c)
+            XCTAssertLessThan(simd_length(got - want), 0.01, "\(c): \(got) against \(want)")
+            XCTAssertGreaterThan(simd_length(want - c), 0.001, "the curves change \(c)")
+            XCTAssertEqual(tones.reference(encoded: c, strength: 0), c)
+        }
+        // Luma alone keeps the channels' ratios.
+        var luma = ToneCurves()
+        luma[.luma] = tones[.luma]
+        let o = luma.reference(encoded: [0.6, 0.3, 0.15])
+        XCTAssertEqual(o.x / o.y, 2, accuracy: 1e-9)
+        XCTAssertEqual(o.y / o.z, 2, accuracy: 1e-9)
+        let red = CIImage(color: .red)
+        XCTAssertTrue(ToneCurves().apply(red) === red)
+        XCTAssertTrue(tones.apply(red, strength: 0) === red)
+
+        let version = StockVersion(stock: UUID(), base: "classic", baseAmount: 1, studio: ColorStudio(), tones: tones)
+        XCTAssertEqual(version.format, 2)
+        XCTAssertEqual(version.parts, ["tone curves"])
+        let read = try LibraryCoding.decoder().decode(StockVersion.self, from: try LibraryCoding.encoder().encode(version))
+        XCTAssertEqual(read.tones, tones)
+        XCTAssertEqual(StockVersion(stock: read.stock, base: read.base, baseAmount: 1, studio: ColorStudio(), tones: read.tones).id,
+                       version.id)
+    }
+
+    /// A Luma curve pulled hard down in the shadows takes them to black, never below (a negative
+    /// luma would flip the colour).
+    func testLumaNeverGoesBelowBlack() {
+        var tones = ToneCurves()
+        tones[.luma] = ColorCurve(points: [.init(x: 0, y: 0), .init(x: 0.15, y: -1), .init(x: 1, y: 0)])
+        let out = tones.reference(encoded: [0.2, 0.15, 0.1])
+        XCTAssertGreaterThanOrEqual(out.min(), 0, "\(out)")
+    }
+
+    /// A refined stock's tone curves and wheels come before the photo's Vibrance and Saturation:
+    /// the stock's look is the same under any photo's settings.
+    func testAStocksOwnGoesBeforeThePhotos() throws {
+        var tones = ToneCurves()
+        tones[.red] = ColorCurve(points: [.init(x: 0, y: 0), .init(x: 0.5, y: 0.3), .init(x: 1, y: 0)])
+        let version = StockVersion(stock: UUID(), base: "classic", baseAmount: 1, studio: ColorStudio(), tones: tones)
+        RefinedStocks.shared.register(version)
+        var s = StockChoice.refined(version.id).applied(to: EditSettings())
+        (s.grain, s.halation, s.vignette) = (0, 0, 0)
+        s.saturation = 0.5
+        let image = CIImage(color: CIColor(red: 0.5, green: 0.35, blue: 0.3, colorSpace: SRGB.extended)!)
+            .cropped(to: CGRect(x: 0, y: 0, width: 4, height: 4))
+        let got = ZoomedRenderTests.pixels(EditRenderer.colourAndEffects(image, settings: s, refined: version, monochrome: false),
+                                           image.extent)
+        let want = ZoomedRenderTests.pixels(tones.apply(image).applyingFilter("CIColorControls",
+                                                                              parameters: [kCIInputSaturationKey: 1.5]), image.extent)
+        for i in 0..<3 { XCTAssertEqual(got[i], want[i], accuracy: 0.002, "channel \(i)") }
+    }
+
+    /// A refined stock's wheels render before the photo's, faded by the photo's Intensity.
+    func testAStocksWheelsRender() throws {
+        var grading = ColorGrading()
+        grading.midtones = .init(hue: 30, saturation: 0.5, luminance: 0.2)
+        let version = StockVersion(stock: UUID(), base: "classic", baseAmount: 1, studio: ColorStudio(), grading: grading)
+        let plain = StockVersion(stock: version.stock, base: "classic", baseAmount: 1, studio: ColorStudio())
+        RefinedStocks.shared.register(version)
+        RefinedStocks.shared.register(plain)
+        let grey = CIImage(color: CIColor(red: 0.4, green: 0.4, blue: 0.4)).cropped(to: CGRect(x: 0, y: 0, width: 4, height: 4))
+        func render(_ v: StockVersion, amount: Double) -> SIMD3<Double> {
+            var s = StockChoice.refined(v.id).applied(to: EditSettings())
+            s.stockAmount = amount
+            let out = EditRenderer.colourAndEffects(grey, settings: s, refined: v, monochrome: false)
+            let p = ZoomedRenderTests.pixels(out, grey.extent)
+            return SIMD3(Double(p[0]), Double(p[1]), Double(p[2]))
+        }
+        XCTAssertGreaterThan(simd_length(render(version, amount: 1) - render(plain, amount: 1)), 0.02, "the wheels tint it")
+        XCTAssertLessThan(simd_length(render(version, amount: 0) - render(plain, amount: 0)), 1e-4, "faded out at 0")
+    }
+
     func testSharedRecordNames() {
         let id = UUID(), version = String(repeating: "ab", count: 16)
         for record in [SharedRecord.preset(id), .refinedStock(id), .stockVersion(version)] {
@@ -320,6 +435,29 @@ final class RefinedStockTests: XCTestCase {
         XCTAssertEqual(left, 0)
         let now = try await store.device().read(.variant(variant.id), of: kept)
         XCTAssertEqual(try now.map { try LibraryCoding.decoder().decode(Variant.self, from: $0).settings.stock }, s.stock)
+    }
+
+    /// The Refinery's draft is a version made on the Mac alone, which the photo points at; saving
+    /// writes the same version (the same id), so the photo stays on what it showed.
+    func testSavingADraftKeepsItsVersion() async throws {
+        let (mac, _) = try library("MacBook")
+        var grading = ColorGrading()
+        grading.highlights = .init(hue: 60, saturation: 0.2, luminance: 0)
+        let id = UUID()
+        let draft = StockVersion(stock: id, base: "classic", baseAmount: 0.9, studio: Self.stockStudio, grading: grading)
+        let made = try await mac.createRefinedStock(id: id, name: "Mine", base: "classic", baseAmount: 0.9,
+                                                     studio: Self.stockStudio, grading: grading)
+        XCTAssertEqual(made.stock.id, id)
+        XCTAssertEqual(made.version.id, draft.id)
+        let stored = await mac.stockVersion(draft.id)
+        XCTAssertEqual(stored?.grading, grading)
+
+        var studio = Self.stockStudio
+        studio.density = -0.2
+        let next = StockVersion(stock: id, base: "classic", baseAmount: 0.9, studio: studio, grading: grading)
+        let saved = try await mac.saveRefinedStock(id, base: "classic", baseAmount: 0.9, studio: studio, grading: grading)
+        XCTAssertEqual(saved.version.id, next.id)
+        XCTAssertEqual(saved.stock.version, next.id)
     }
 
     func testARefinedStockStartsFromABuiltInStock() async throws {

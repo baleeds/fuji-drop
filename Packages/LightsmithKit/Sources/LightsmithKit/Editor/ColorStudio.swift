@@ -450,7 +450,7 @@ public struct ColorStudio: Codable, Equatable, Sendable {
             && master.isIdentity && showing == nil
     }
 
-    var usesCurves: Bool { curveTable.values.contains { !$0.isFlat } }
+    public var usesCurves: Bool { curveTable.values.contains { !$0.isFlat } }
 
     private enum CodingKeys: String, CodingKey { case ranges, curves, warp, density, master }
 

@@ -487,7 +487,7 @@ extension EditRenderer {
             picture = faceEnhance(picture, guide: guide, skin: s.faceSkin, eyes: s.faceEyes, teeth: s.faceTeeth,
                                   lips: s.faceLips, hair: s.faceHair, faces: faces, noiseLimit: noiseLimit)
         }
-        return (colourAndEffects(picture, settings: s, refined: refined?.studio, monochrome: monochrome), guide)
+        return (colourAndEffects(picture, settings: s, refined: refined, monochrome: monochrome), guide)
     }
 
     /// The refined stock version `s` is on, when it's here and this app can render it.
@@ -506,10 +506,16 @@ extension EditRenderer {
 
     /// Vibrance, Saturation, the colour wheels, the colour editor, halation, grain, straighten and crop,
     /// vignette.
-    /// `refined`: the colour settings of the refined stock `s` is on (`refinedStock`).
-    static func colourAndEffects(_ image: CIImage, settings s: EditSettings, refined: ColorStudio?,
+    /// `refined`: the refined stock version `s` is on (`refinedStock`): its tone curves first,
+    /// its wheels before the photo's, its colour editor before the photo's, each faded by Intensity.
+    static func colourAndEffects(_ image: CIImage, settings s: EditSettings, refined: StockVersion?,
                                  monochrome: Bool) -> CIImage {
         var image = image
+        // The stock's own first, so it looks the same under every photo's settings.
+        if let refined { image = refined.tones.apply(image, strength: s.stockAmount) }
+        if let refined, !refined.grading.isNeutral {
+            image = ColorTools.apply(image, grading: refined.grading.faded(s.stockAmount))
+        }
         if abs(s.vibrance) > 0.001 {
             image = image.applyingFilter("CIVibrance", parameters: [kCIInputAmountKey: s.vibrance])
         }
@@ -518,7 +524,7 @@ extension EditRenderer {
         }
         image = ColorTools.apply(image, grading: s.colorGrading)
         // A refined stock's colour settings, faded by Intensity, then the photo's: one pass.
-        image = ColorStudio.apply(image, stock: refined, strength: s.stockAmount, photo: s.studio)
+        image = ColorStudio.apply(image, stock: refined?.studio, strength: s.stockAmount, photo: s.studio)
         // Last, on the finished tones, and before straighten and crop so its size is a fraction
         // of the whole frame at every render scale.
         if s.halation > 0.001 {
