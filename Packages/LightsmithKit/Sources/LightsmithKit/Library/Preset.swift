@@ -2,24 +2,53 @@ import CoreGraphics
 import Foundation
 
 /// A record of the whole library, belonging to no photo (docs/PRESETS-PLAN.md, B5). Stores
-/// keep these apart from photos' records and report them in `StoreChanges.shared`.
+/// keep these apart from photos' records and report them in `StoreChanges.shared`. A store that
+/// meets a kind it doesn't know (from a newer app) leaves it alone.
 public enum SharedRecord: Hashable, Sendable, Codable, CustomStringConvertible {
     case preset(UUID)
+    /// A refined stock's name (`RefinedStock`).
+    case refinedStock(UUID)
+    /// One version of a refined stock (`StockVersion`), by its id. Never changes.
+    case stockVersion(String)
 
     public var description: String {
         switch self {
         case .preset(let id): return "preset-\(id.uuidString)"
+        case .refinedStock(let id): return "stock-\(id.uuidString)"
+        case .stockVersion(let id): return "stockversion-\(id)"
         }
     }
+
+    /// Taken in before the others: a variant on a refined stock needs its version
+    /// (`EditSettings.isFromNewerApp`).
+    var isStockVersion: Bool { if case .stockVersion = self { return true } else { return false } }
 
     /// Its file name in a store that keeps one file per record: "preset-<id>.json".
     public var fileName: String { "\(description).json" }
 
     /// The record a file name ("preset-<id>.json") is for; nil for any other name.
     public init?(fileName name: String) {
-        guard let id = LibraryFolder.uuid(in: name, between: "preset-", and: ".json") else { return nil }
-        self = .preset(id)
+        if let id = LibraryFolder.uuid(in: name, between: "preset-", and: ".json") {
+            self = .preset(id)
+        } else if let id = LibraryFolder.uuid(in: name, between: "stock-", and: ".json") {
+            self = .refinedStock(id)
+        } else if name.hasPrefix("stockversion-"), name.hasSuffix(".json") {
+            let id = String(name.dropFirst("stockversion-".count).dropLast(".json".count))
+            guard id.count == 32, id.allSatisfy(\.isHexDigit) else { return nil }
+            self = .stockVersion(id)
+        } else {
+            return nil
+        }
     }
+}
+
+/// A library-wide record synced by `Stamp` (`LibraryMerge.pick`): presets and refined stocks' names.
+protocol StampedRecord {
+    var name: String { get }
+    var created: Date { get }
+    var modified: Stamp { get }
+    var deleted: Bool { get }
+    var isReadOnly: Bool { get }
 }
 
 /// A preset (docs/PRESETS-PLAN.md, "Presets"): a name, Off · Fixed · Auto for each group, and
@@ -29,7 +58,7 @@ public enum SharedRecord: Hashable, Sendable, Codable, CustomStringConvertible {
 ///
 /// Synced like a variant: the newest `Stamp` wins, deleting leaves a marker so another device
 /// doesn't bring it back, and one from a newer app is shown and applied but never written back.
-public struct Preset: Codable, Equatable, Sendable, Identifiable {
+public struct Preset: Codable, Equatable, Sendable, Identifiable, StampedRecord {
     public static let currentVersion = 1
 
     public var version = Preset.currentVersion
@@ -140,15 +169,35 @@ public struct Preset: Codable, Equatable, Sendable, Identifiable {
 }
 
 extension LibraryMerge {
-    /// One preset from several copies: the newest, deletions included, except that this app's
-    /// edits never beat a newer app's preset (this app can't edit one, only delete it).
+    /// One preset from several copies (`pick`).
     public static func pickPreset(_ candidates: [(preset: Preset, data: Data)]) -> (preset: Preset, data: Data) {
-        let hasReadOnly = candidates.contains { $0.preset.isReadOnly }
-        let pool = hasReadOnly ? candidates.filter { $0.preset.isReadOnly || $0.preset.deleted } : candidates
-        guard let winner = pool.max(by: { $0.preset.modified < $1.preset.modified }) else {
-            preconditionFailure("pickPreset needs a candidate")
+        let winner = pick(candidates.map { ($0.preset, $0.data) })
+        return (winner.0, winner.1)
+    }
+
+    /// One record from several copies: the newest, deletions included, except that this app's
+    /// edits never beat a newer app's record (this app can't edit one, only delete it).
+    static func pick<R: StampedRecord>(_ candidates: [(R, Data)]) -> (R, Data) {
+        let hasReadOnly = candidates.contains { $0.0.isReadOnly }
+        let pool = hasReadOnly ? candidates.filter { $0.0.isReadOnly || $0.0.deleted } : candidates
+        guard let winner = pool.max(by: { $0.0.modified < $1.0.modified }) else {
+            preconditionFailure("pick needs a candidate")
         }
         return winner
+    }
+
+    /// `theirs` settled with the catalog's copy (`old`): the winner, or nil when that's `old`.
+    static func newer<R: StampedRecord>(_ theirs: R, _ data: Data, than old: (R, Data)?) -> (R, Data)? {
+        let winner = old.map { pick([$0, (theirs, data)]) } ?? (theirs, data)
+        return winner.1 == old?.1 ? nil : winner
+    }
+
+    /// By name, then oldest first; `includingDeleted` keeps deletion markers.
+    static func byName<R: StampedRecord>(_ records: some Sequence<R>, includingDeleted: Bool) -> [R] {
+        records.filter { includingDeleted || !$0.deleted }.sorted {
+            let order = $0.name.localizedStandardCompare($1.name)
+            return order == .orderedSame ? $0.created < $1.created : order == .orderedAscending
+        }
     }
 
     /// The shared record to keep when ours meets theirs: the bytes of whichever wins.
@@ -160,6 +209,13 @@ extension LibraryMerge {
             guard let a = try? decoder.decode(Preset.self, from: ours) else { return theirs }
             guard let b = try? decoder.decode(Preset.self, from: theirs) else { return ours }
             return pickPreset([(a, ours), (b, theirs)]).data
+        case .refinedStock:
+            guard let a = try? decoder.decode(RefinedStock.self, from: ours) else { return theirs }
+            guard let b = try? decoder.decode(RefinedStock.self, from: theirs) else { return ours }
+            return pick([(a, ours), (b, theirs)]).1
+        case .stockVersion:
+            // Never changes: any readable copy is the version.
+            return (try? decoder.decode(StockVersion.self, from: theirs)) != nil ? theirs : ours
         }
     }
 }

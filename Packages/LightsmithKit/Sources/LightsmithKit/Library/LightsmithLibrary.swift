@@ -87,6 +87,10 @@ public struct ReconcileReport: Sendable {
     public var duplicateOriginalsRemoved = 0
     /// Presets added, changed or deleted on another device.
     public var changedPresets: [UUID] = []
+    /// Refined stocks added, renamed, moved to a new version or deleted on another device.
+    public var changedRefinedStocks: [UUID] = []
+    /// Refined stock versions that arrived (their photos' previews are due again).
+    public var arrivedStockVersions: [String] = []
     public var duration: TimeInterval = 0
 }
 
@@ -142,6 +146,10 @@ public actor LightsmithLibrary {
     /// The library's presets, deleted ones included (their markers), with their bytes as in
     /// the store.
     private var presetRecords: [UUID: (preset: Preset, data: Data)] = [:]
+    /// Refined stocks' names (deleted ones' markers included) and their versions, with their
+    /// bytes as in the store; registered with `RefinedStocks.shared` for the renderer.
+    private var refinedStockRecords: [UUID: (stock: RefinedStock, data: Data)] = [:]
+    private var stockVersionRecords: [String: (version: StockVersion, data: Data)] = [:]
     /// The catalog was read at open. False until the first reconcile has had the store forget
     /// what it read (`LibraryStore.forgetReads`), so nothing the catalog lost stays missing.
     private var catalogRead: Bool
@@ -179,6 +187,8 @@ public actor LightsmithLibrary {
         entries = catalog.entries
         sharedPreviewsDue = catalog.sharedPreviewsDue
         presetRecords = catalog.presets
+        refinedStockRecords = catalog.refinedStocks
+        stockVersionRecords = catalog.stockVersions
         let pending = Self.loadOutbox(catalogDirectory.appendingPathComponent("Outbox"))
         outbox = pending
         nextSequence = (pending.values.map(\.sequence).max() ?? 0) + 1
@@ -427,8 +437,7 @@ public actor LightsmithLibrary {
     /// "Edit 2", "Edit 3"…; never one a live variant of the photo already has.
     public func defaultVariantName(for settings: EditSettings, of key: String) -> String {
         let taken = Set(variants(of: key).map(\.name))
-        let look = settings.look?.name
-            ?? (settings.stock == StockLibrary.standardID ? nil : StockLibrary.stock(settings.stock)?.name)
+        let look = settings.stock == StockLibrary.standardID && settings.look == nil ? nil : StockChoice(settings).name
         if let look {
             if !taken.contains(look) { return look }
             var n = 2
@@ -1219,19 +1228,34 @@ public actor LightsmithLibrary {
                         previewTag: $0.previewTag, originalSeen: $0.originalSeen, firstSeen: $0.firstSeen,
                         variantPreviews: Dictionary(uniqueKeysWithValues: $0.variantPreviews.map { ($0.key.uuidString, $0.value) }))
         }, sharedPreviewsDue: sharedPreviewsDue.sorted(),
-           presets: presetRecords.values.sorted { $0.preset.id.uuidString < $1.preset.id.uuidString }.map(\.data))
+           presets: presetRecords.values.sorted { $0.preset.id.uuidString < $1.preset.id.uuidString }.map(\.data),
+           refinedStocks: refinedStockRecords.values.sorted { $0.stock.id.uuidString < $1.stock.id.uuidString }.map(\.data),
+           stockVersions: stockVersionRecords.values.sorted { $0.version.id < $1.version.id }.map(\.data))
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
         try encoder.encode(stored).write(to: catalogDirectory.appendingPathComponent("catalog.plist"), options: .atomic)
         try await store.saveState()
     }
 
-    private static func loadCatalog(_ url: URL)
-        -> (read: Bool, entries: [String: Entry], sharedPreviewsDue: Set<String>, presets: [UUID: (preset: Preset, data: Data)]) {
+    private static func loadCatalog(_ url: URL) -> LoadedCatalog {
         guard let data = try? Data(contentsOf: url),
               let stored = try? PropertyListDecoder().decode(StoredCatalog.self, from: data),
-              stored.version == StoredCatalog.currentVersion else { return (false, [:], [], [:]) }
+              stored.version == StoredCatalog.currentVersion else { return LoadedCatalog() }
         let decoder = LibraryCoding.decoder()
+        // Refined stocks first: whether a variant on one opens read-only depends on its version
+        // (`EditSettings.isFromNewerApp`).
+        var stockVersions: [String: (version: StockVersion, data: Data)] = [:]
+        for data in stored.stockVersions ?? [] {
+            guard let version = try? decoder.decode(StockVersion.self, from: data) else { continue }
+            stockVersions[version.id] = (version, data)
+            RefinedStocks.shared.register(version)
+        }
+        var refinedStocks: [UUID: (stock: RefinedStock, data: Data)] = [:]
+        for data in stored.refinedStocks ?? [] {
+            guard let stock = try? decoder.decode(RefinedStock.self, from: data) else { continue }
+            refinedStocks[stock.id] = (stock, data)
+            RefinedStocks.shared.register(stock)
+        }
         var entries: [String: Entry] = [:]
         for s in stored.entries {
             guard let item = try? decoder.decode(LibraryPhotoItem.self, from: s.itemData) else { continue }
@@ -1253,7 +1277,18 @@ public actor LightsmithLibrary {
         for data in stored.presets ?? [] {
             if let preset = try? decoder.decode(Preset.self, from: data) { presets[preset.id] = (preset, data) }
         }
-        return (true, entries, Set(stored.sharedPreviewsDue ?? []).intersection(entries.keys), presets)
+        return LoadedCatalog(read: true, entries: entries,
+                             sharedPreviewsDue: Set(stored.sharedPreviewsDue ?? []).intersection(entries.keys),
+                             presets: presets, refinedStocks: refinedStocks, stockVersions: stockVersions)
+    }
+
+    private struct LoadedCatalog {
+        var read = false
+        var entries: [String: Entry] = [:]
+        var sharedPreviewsDue: Set<String> = []
+        var presets: [UUID: (preset: Preset, data: Data)] = [:]
+        var refinedStocks: [UUID: (stock: RefinedStock, data: Data)] = [:]
+        var stockVersions: [String: (version: StockVersion, data: Data)] = [:]
     }
 
     // MARK: Outbox
@@ -1271,6 +1306,9 @@ public actor LightsmithLibrary {
         // Photos whose measurement files didn't go: their item (which refers to them) waits,
         // so no device sees measurements whose files aren't in the store.
         var filesMissing = Set<String>()
+        // A refined stock's version that didn't go: photos' records wait, so no device sees an
+        // edit before the version it's on (docs/STOCK-REFINERY-PLAN.md, "Stock versions").
+        var versionMissing = false
         while true {
             let round = outbox.values.filter { $0.sequence > done }.sorted { $0.sequence < $1.sequence }
             guard let last = round.last else { break }
@@ -1281,11 +1319,13 @@ public actor LightsmithLibrary {
                 // The photo's record and variants refer to its measurement files (masks, brushes):
                 // not sent while one of them isn't there.
                 if filesMissing.contains(pending.key), case .write = pending.operation { continue }
+                if versionMissing, case .write = pending.operation { continue }
                 do {
                     try await perform(pending)
                     if isCurrent(pending) { dropOutbox(pending.slot) }
                 } catch {
                     if case .putMeasurementFile = pending.operation { filesMissing.insert(pending.key) }
+                    if case .writeShared(.stockVersion, _) = pending.operation { versionMissing = true }
                     lastWriteError = error
                     Self.log.error("Write of \(pending.slot, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
                 }
@@ -1461,11 +1501,7 @@ public actor LightsmithLibrary {
 
     /// Every preset, by name; `includingDeleted` adds the markers of deleted ones.
     public func presets(includingDeleted: Bool = false) -> [Preset] {
-        presetRecords.values.map(\.preset).filter { includingDeleted || !$0.deleted }
-            .sorted {
-                let order = $0.name.localizedStandardCompare($1.name)
-                return order == .orderedSame ? $0.created < $1.created : order == .orderedAscending
-            }
+        LibraryMerge.byName(presetRecords.values.map(\.preset), includingDeleted: includingDeleted)
     }
 
     public func preset(_ id: UUID) -> Preset? { presetRecords[id].map(\.preset) }
@@ -1518,6 +1554,148 @@ public actor LightsmithLibrary {
         enqueue(Self.sharedKey, .writeShared(preset.record, data))
     }
 
+    // MARK: Refined stocks
+
+    /// Every refined stock, by name; `includingDeleted` adds the markers of deleted ones.
+    public func refinedStocks(includingDeleted: Bool = false) -> [RefinedStock] {
+        LibraryMerge.byName(refinedStockRecords.values.map(\.stock), includingDeleted: includingDeleted)
+    }
+
+    public func refinedStock(_ id: UUID) -> RefinedStock? { refinedStockRecords[id].map(\.stock) }
+
+    /// A refined stock's version, if this library has it (deleted stocks' versions stay).
+    public func stockVersion(_ id: String) -> StockVersion? { stockVersionRecords[id].map(\.version) }
+
+    /// Makes a refined stock from `base` (a built-in stock) at `baseAmount`, refined by `studio`:
+    /// its first version, then its name, synced to every device in that order.
+    @discardableResult
+    public func createRefinedStock(name: String, base: String, baseAmount: Double,
+                                   studio: ColorStudio) async throws -> (stock: RefinedStock, version: StockVersion) {
+        guard StockLibrary.stock(base) != nil else { throw LibraryError.unknownStock(base) }
+        let id = UUID()
+        let version = StockVersion(stock: id, base: base, baseAmount: baseAmount, studio: studio)
+        try storeStockVersion(version)
+        let stock = RefinedStock(id: id, name: name, version: version.id, modified: newStamp())
+        try storeRefinedStock(stock)
+        await flushOutbox()
+        return (stock, version)
+    }
+
+    /// Saves a refined stock's settings: a new version (unless they're its latest's), which its
+    /// name then points at. Photos and presets stay on the version they have until updated.
+    @discardableResult
+    public func saveRefinedStock(_ id: UUID, base: String, baseAmount: Double,
+                                 studio: ColorStudio) async throws -> (stock: RefinedStock, version: StockVersion) {
+        guard let stock = refinedStockRecords[id]?.stock, !stock.deleted else { throw LibraryError.unknownRefinedStock(id) }
+        guard !stock.isReadOnly else { throw LibraryError.readOnly }
+        guard StockLibrary.stock(base) != nil else { throw LibraryError.unknownStock(base) }
+        let version = StockVersion(stock: id, base: base, baseAmount: baseAmount, studio: studio)
+        guard version.id != stock.version else { return (stock, stockVersionRecords[version.id]?.version ?? version) }
+        try storeStockVersion(version)
+        var updated = stock
+        updated.version = version.id
+        updated.modified = newStamp(replacing: stock.modified)
+        try storeRefinedStock(updated)
+        await flushOutbox()
+        return (updated, version)
+    }
+
+    /// Renames a refined stock (its versions are untouched).
+    @discardableResult
+    public func renameRefinedStock(_ id: UUID, to name: String) async throws -> RefinedStock {
+        guard let stock = refinedStockRecords[id]?.stock, !stock.deleted else { throw LibraryError.unknownRefinedStock(id) }
+        guard !stock.isReadOnly else { throw LibraryError.readOnly }
+        guard stock.name != name else { return stock }
+        var updated = stock
+        updated.name = name
+        updated.modified = newStamp(replacing: stock.modified)
+        try storeRefinedStock(updated)
+        await flushOutbox()
+        return updated
+    }
+
+    /// Deletes a refined stock's name on every device, leaving a marker. Its versions stay, so
+    /// the photos and presets on them render as before.
+    public func deleteRefinedStock(_ id: UUID) async throws {
+        guard let stock = refinedStockRecords[id]?.stock, !stock.deleted else { throw LibraryError.unknownRefinedStock(id) }
+        // A newer app's name can't be written back: its marker is written as this app's.
+        var marker = stock.isReadOnly
+            ? RefinedStock(id: id, name: stock.name, version: stock.version, created: stock.created, modified: stock.modified)
+            : stock
+        marker.deleted = true
+        marker.modified = newStamp(replacing: stock.modified)
+        try storeRefinedStock(marker)
+        await flushOutbox()
+    }
+
+    /// What saving `stock` asks to update: the live variants and presets on one of its versions
+    /// other than its latest (the prompt's "200 photos and 2 presets").
+    public func onOlderVersions(of stock: UUID) -> (variants: [VariantRef], presets: [UUID]) {
+        guard let latest = refinedStockRecords[stock]?.stock.version else { return ([], []) }
+        let older = { (s: EditSettings) in self.isOlderVersion(s, of: stock, latest: latest) }
+        var variants: [VariantRef] = []
+        for (key, entry) in entries {
+            for (id, variant) in entry.variants where !variant.deleted && older(variant.settings) {
+                variants.append(VariantRef(key: key, id: id))
+            }
+        }
+        let presets = presetRecords.values.map(\.preset).filter { !$0.deleted && older($0.edit.settings) }.map(\.id)
+        return (variants, presets)
+    }
+
+    /// The update prompt's yes: every variant and preset on an older version of `stock` moved
+    /// to its latest (their Auto baselines too), other settings untouched, in one `BatchEdit`
+    /// that `undo` takes back. A read-only one (a newer app's) is skipped.
+    public func updateToLatestVersion(of stock: UUID) async -> BatchEdit {
+        guard let latest = refinedStockRecords[stock]?.stock.version else { return BatchEdit() }
+        let move = { (s: EditSettings) -> EditSettings in
+            guard self.isOlderVersion(s, of: stock, latest: latest) else { return s }
+            var s = s
+            s.stock = RefinedStocks.stockID(forVersion: latest)
+            return s
+        }
+        let (refs, presets) = onOlderVersions(of: stock)
+        let changes = refs.compactMap { ref -> VariantChange? in
+            guard let v = variant(ref.id, of: ref.key) else { return nil }
+            return VariantChange(key: ref.key, variant: ref.id, settings: move(v.settings), auto: .some(v.auto.map(move)),
+                                 expected: BatchEdit.Recipe(v))
+        }
+        var edit = await apply(changes)
+        for id in presets {
+            guard let preset = presetRecords[id]?.preset else { continue }
+            var moved = preset.edit
+            moved.settings = move(moved.settings)
+            moved.auto = moved.auto.map(move)
+            do {
+                let written = try await updatePreset(id, edit: moved)
+                edit.presetWrites.append(.init(id: id, before: preset.edit, after: written.edit))
+            } catch {
+                edit.skipped.append((preset.name, error.localizedDescription))
+            }
+        }
+        return edit
+    }
+
+    private func isOlderVersion(_ s: EditSettings, of stock: UUID, latest: String) -> Bool {
+        guard let version = s.refinedVersion, version != latest else { return false }
+        return stockVersionRecords[version]?.version.stock == stock
+    }
+
+    private func storeStockVersion(_ version: StockVersion) throws {
+        guard stockVersionRecords[version.id] == nil else { return }
+        let data = try encoder.encode(version)
+        stockVersionRecords[version.id] = (version, data)
+        RefinedStocks.shared.register(version)
+        enqueue(Self.sharedKey, .writeShared(.stockVersion(version.id), data))
+    }
+
+    private func storeRefinedStock(_ stock: RefinedStock) throws {
+        let data = try encoder.encode(stock)
+        refinedStockRecords[stock.id] = (stock, data)
+        RefinedStocks.shared.register(stock)
+        enqueue(Self.sharedKey, .writeShared(stock.record, data))
+    }
+
     /// Takes a library-wide record as the store has it into the catalog, settled with the
     /// catalog's copy by `Stamp`. True when the catalog's copy changed.
     private func adoptShared(_ data: Data, record: SharedRecord) -> Bool {
@@ -1527,11 +1705,42 @@ public actor LightsmithLibrary {
                 Self.log.error("Unreadable \(record, privacy: .public)")
                 return false
             }
-            let old = presetRecords[id]
-            let winner = old.map { LibraryMerge.pickPreset([$0, (theirs, data)]) } ?? (preset: theirs, data: data)
-            guard winner.data != old?.data else { return false }
+            guard let winner = LibraryMerge.newer(theirs, data, than: presetRecords[id]) else { return false }
             presetRecords[id] = winner
             return true
+        case .refinedStock(let id):
+            guard let theirs = try? decoder.decode(RefinedStock.self, from: data), theirs.id == id else {
+                Self.log.error("Unreadable \(record, privacy: .public)")
+                return false
+            }
+            guard let winner = LibraryMerge.newer(theirs, data, than: refinedStockRecords[id]) else { return false }
+            refinedStockRecords[id] = winner
+            RefinedStocks.shared.register(winner.0)
+            return true
+        case .stockVersion(let id):
+            // Never changes: the first readable copy is kept.
+            guard stockVersionRecords[id] == nil else { return false }
+            guard let version = try? decoder.decode(StockVersion.self, from: data), version.id == id else {
+                Self.log.error("Unreadable \(record, privacy: .public)")
+                return false
+            }
+            stockVersionRecords[id] = (version, data)
+            RefinedStocks.shared.register(version)
+            return true
+        }
+    }
+
+    /// Refined stocks' versions came: the variants on them were shown on Standard until now, so
+    /// their previews are made again.
+    private func stockVersionsArrived(_ ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        for (key, entry) in entries {
+            for (variantID, variant) in entry.variants
+            where !variant.deleted && variant.settings.refinedVersion.map(ids.contains) == true {
+                let ref = VariantRef(key: key, id: variantID)
+                previewsDue.insert(ref)
+                tally.changedVariants.append(ref)
+            }
         }
     }
 
@@ -1587,10 +1796,18 @@ public actor LightsmithLibrary {
         tally.conflictsResolved = changes.conflictsResolved
         tally.duplicateOriginalsRemoved = changes.duplicateOriginalsRemoved
 
-        for stored in changes.changed { ingest(stored) }
-        for (record, data) in changes.shared where adoptShared(data, record: record) {
-            if case .preset(let id) = record { tally.changedPresets.append(id) }
+        // Library-wide records first: a refined stock's version decides whether the variants on
+        // it open read-only (`EditSettings.isFromNewerApp`). Versions before names.
+        let shared = changes.shared.sorted { $0.key.isStockVersion && !$1.key.isStockVersion }
+        for (record, data) in shared where adoptShared(data, record: record) {
+            switch record {
+            case .preset(let id): tally.changedPresets.append(id)
+            case .refinedStock(let id): tally.changedRefinedStocks.append(id)
+            case .stockVersion(let id): tally.arrivedStockVersions.append(id)
+            }
         }
+        stockVersionsArrived(Set(tally.arrivedStockVersions))
+        for stored in changes.changed { ingest(stored) }
         for key in changes.removed {
             guard entries[key] != nil else { continue }
             // Kept again here, or edited, since: the outbox will put it back.
@@ -1757,6 +1974,9 @@ public actor LightsmithLibrary {
         var sharedPreviewsDue: [String]?
         /// The presets' records, as in the store. Added later, so optional.
         var presets: [Data]?
+        /// Refined stocks' names and versions, as in the store. Added later, so optional.
+        var refinedStocks: [Data]?
+        var stockVersions: [Data]?
     }
 
     struct OutboxEntry: Codable {

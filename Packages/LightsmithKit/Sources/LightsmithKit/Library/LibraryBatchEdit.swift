@@ -38,8 +38,16 @@ public struct BatchEdit: Sendable {
         public var after: Recipe
     }
 
+    /// A preset the change rewrote (`updateToLatestVersion`): its edit before and after.
+    public struct PresetWrite: Sendable {
+        public var id: UUID
+        public var before: CopiedEdit
+        public var after: CopiedEdit
+    }
+
     public var writes: [Write] = []
-    /// Photos it couldn't change (gone, or a variant from a newer app), and why.
+    public var presetWrites: [PresetWrite] = []
+    /// Photos (or presets, by name) it couldn't change (gone, or a variant from a newer app), and why.
     public var skipped: [(key: String, reason: String)] = []
 }
 
@@ -101,6 +109,11 @@ extension LightsmithLibrary {
             } catch {
                 left.append(write.ref)
             }
+        }
+        // A preset changed or deleted since is left as it is.
+        for write in edit.presetWrites {
+            guard let now = preset(write.id), !now.deleted, !now.isReadOnly, now.edit == write.after else { continue }
+            _ = try? await updatePreset(write.id, edit: write.before)
         }
         await flushOutbox()
         return left

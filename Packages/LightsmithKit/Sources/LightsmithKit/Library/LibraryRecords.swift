@@ -432,6 +432,9 @@ public enum LibraryError: Error, Equatable, Sendable {
     case unknownItem(String)
     case unknownVariant(UUID)
     case unknownPreset(UUID)
+    case unknownRefinedStock(UUID)
+    /// Not a built-in stock a refined stock can start from.
+    case unknownStock(String)
     /// A photo keeps at least one variant; delete the photo instead.
     case lastVariant
     /// The library folder can't be listed (signed out, bookmark broken, offline and not cached).
@@ -448,6 +451,8 @@ extension LibraryError: LocalizedError {
         case .unknownItem: return "It isn't in the Lightsmith Library any more."
         case .unknownVariant: return "That variant isn't in the library any more."
         case .unknownPreset: return "That preset isn't in the library any more."
+        case .unknownRefinedStock: return "That stock isn't in the library any more."
+        case .unknownStock: return "A refined stock starts from one of the app's own stocks."
         case .lastVariant: return "A photo keeps at least one variant."
         case .folderUnavailable: return "The library's folder can't be reached."
         case .unreadableRecord(let name): return "Couldn't read \(name)."
@@ -519,9 +524,11 @@ public enum LibraryCoding {
     /// A stable hash of a recipe: the same settings give the same hash on every device and in
     /// every launch (unlike `Hasher`). From the stored JSON, sorted keys, so it covers exactly
     /// what's saved.
-    public static func hash(_ settings: EditSettings) -> String {
-        let data = (try? settings.encoded()) ?? Data()
-        return SHA256.hash(data: data).prefix(16).map { String(format: "%02x", $0) }.joined()
+    public static func hash(_ settings: EditSettings) -> String { hash((try? settings.encoded()) ?? Data()) }
+
+    /// The first 128 bits of `data`'s SHA-256, hex.
+    static func hash(_ data: Data) -> String {
+        SHA256.hash(data: data).prefix(16).map { String(format: "%02x", $0) }.joined()
     }
 
     /// A short stable name for a string (outbox and staging entries).

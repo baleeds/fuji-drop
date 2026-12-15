@@ -368,7 +368,11 @@ extension EditRenderer {
         }
 
         let standard = StockLibrary.standard
-        guard let stock = StockLibrary.stock(s.stock) ?? standard else {
+        // A refined stock renders its base stock at the base's own Intensity times the photo's,
+        // so Intensity fades the whole look toward Standard; its colour settings come after
+        // (`colourAndEffects`). Its version not here yet: Standard meanwhile.
+        let refined = refinedStock(s)
+        guard let stock = refined?.baseStock ?? StockLibrary.stock(s.stock) ?? standard else {
             assertionFailure("No Standard stock: the bundled stocks didn't load")
             return (light, guide)
         }
@@ -412,7 +416,7 @@ extension EditRenderer {
         }
         // Soften: the most saturated colours eased in, last before the stock reads the light.
         light = ColorSoften.apply(light, amount: s.soften)
-        var picture = stock.render(light, amount: s.stockAmount, standard: standard,
+        var picture = stock.render(light, amount: (refined?.baseAmount ?? 1) * s.stockAmount, standard: standard,
                                    exposure: s.baseExposure + s.exposure, contrast: s.contrast)
         picture = FilmLight.levels(picture, whites: s.whites, blacks: s.blacks)
         // A custom stock: Standard, then the imported table (made for a finished Rec.709/sRGB
@@ -483,7 +487,12 @@ extension EditRenderer {
             picture = faceEnhance(picture, guide: guide, skin: s.faceSkin, eyes: s.faceEyes, teeth: s.faceTeeth,
                                   lips: s.faceLips, hair: s.faceHair, faces: faces, noiseLimit: noiseLimit)
         }
-        return (colourAndEffects(picture, settings: s, monochrome: monochrome), guide)
+        return (colourAndEffects(picture, settings: s, refined: refined?.studio, monochrome: monochrome), guide)
+    }
+
+    /// The refined stock version `s` is on, when it's here and this app can render it.
+    static func refinedStock(_ s: EditSettings) -> StockVersion? {
+        s.refinedVersion.flatMap { RefinedStocks.shared.version($0) }.flatMap { $0.isReadable ? $0 : nil }
     }
 
     /// A mask region's mid-tone (`RegionTones`, measured on Apple's render at the base exposure)
@@ -497,7 +506,9 @@ extension EditRenderer {
 
     /// Vibrance, Saturation, the colour mixer and wheels, the colour editor, halation, grain, straighten and crop,
     /// vignette.
-    static func colourAndEffects(_ image: CIImage, settings s: EditSettings, monochrome: Bool) -> CIImage {
+    /// `refined`: the colour settings of the refined stock `s` is on (`refinedStock`).
+    static func colourAndEffects(_ image: CIImage, settings s: EditSettings, refined: ColorStudio?,
+                                 monochrome: Bool) -> CIImage {
         var image = image
         if abs(s.vibrance) > 0.001 {
             image = image.applyingFilter("CIVibrance", parameters: [kCIInputAmountKey: s.vibrance])
@@ -506,7 +517,8 @@ extension EditRenderer {
             image = image.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1 + s.saturation])
         }
         image = ColorTools.apply(image, mixer: s.colorMixer, grading: s.colorGrading)
-        if let studio = s.studio { image = studio.apply(image) }
+        // A refined stock's colour settings, faded by Intensity, then the photo's: one pass.
+        image = ColorStudio.apply(image, stock: refined, strength: s.stockAmount, photo: s.studio)
         // Last, on the finished tones, and before straighten and crop so its size is a fraction
         // of the whole frame at every render scale.
         if s.halation > 0.001 {

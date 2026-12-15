@@ -601,6 +601,9 @@ actor GatedStore: LibraryStore {
     init(_ base: LibraryStore) { self.base = base }
 
     func setFailWrites(_ fail: Bool) { failWrites = fail }
+    /// Only the library's own records fail (presets, refined stocks).
+    private var failSharedWrites = false
+    func setFailSharedWrites(_ fail: Bool) { failSharedWrites = fail }
     /// Only measurement files fail (an upload blip while the rest goes through).
     private var failMeasurementFiles = false
     func setFailMeasurementFiles(_ fail: Bool) { failMeasurementFiles = fail }
@@ -707,6 +710,7 @@ actor GatedStore: LibraryStore {
 
     func writeShared(_ data: Data, as record: SharedRecord) async throws {
         try await gate()
+        if failSharedWrites { throw CocoaError(.fileWriteNoPermission) }
         try await base.writeShared(data, as: record)
     }
 

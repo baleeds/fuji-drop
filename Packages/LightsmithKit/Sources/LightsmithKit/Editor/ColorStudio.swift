@@ -122,6 +122,46 @@ public struct ColorRange: Codable, Equatable, Sendable, Identifiable {
         self.hue = hue
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case id, name, isEnabled, hue, width, falloff, chromaLow, chromaHigh, lightLow, lightHigh, softness
+        case hueShift, saturation, lightness, hueUniformity, saturationUniformity, lightnessUniformity
+        case targetChroma, targetLightness
+    }
+
+    /// Safe to read whatever another app wrote: a field missing or unreadable takes its default,
+    /// each value is held to its range, and only a range without a hue fails (`LossyRanges`
+    /// leaves it out).
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func value(_ key: CodingKeys, _ fallback: Double, _ range: ClosedRange<Double>) -> Double {
+            guard let v = try? c.decodeIfPresent(Double.self, forKey: key), v.isFinite else { return fallback }
+            return min(max(v, range.lowerBound), range.upperBound)
+        }
+        guard let hue = try? c.decode(Double.self, forKey: .hue), hue.isFinite else {
+            throw DecodingError.dataCorruptedError(forKey: .hue, in: c, debugDescription: "A colour range needs a hue")
+        }
+        self.init(name: (try? c.decodeIfPresent(String.self, forKey: .name)) ?? "Range",
+                  hue: hue - 360 * floor(hue / 360))
+        id = (try? c.decodeIfPresent(UUID.self, forKey: .id)) ?? UUID()
+        isEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .isEnabled)) ?? true
+        // Each falls back to its default, which `init(name:hue:)` has just set.
+        width = value(.width, width, 0...90)
+        falloff = value(.falloff, falloff, 2...120)
+        chromaLow = value(.chromaLow, chromaLow, 0...ColorStudio.maxChroma)
+        chromaHigh = value(.chromaHigh, chromaHigh, 0...ColorStudio.maxChroma)
+        lightLow = value(.lightLow, lightLow, 0...1)
+        lightHigh = value(.lightHigh, lightHigh, 0...1)
+        softness = value(.softness, softness, 0...1)
+        hueShift = value(.hueShift, hueShift, -1...1)
+        saturation = value(.saturation, saturation, -1...1)
+        lightness = value(.lightness, lightness, -1...1)
+        hueUniformity = value(.hueUniformity, hueUniformity, 0...1)
+        saturationUniformity = value(.saturationUniformity, saturationUniformity, 0...1)
+        lightnessUniformity = value(.lightnessUniformity, lightnessUniformity, 0...1)
+        targetChroma = value(.targetChroma, targetChroma, 0...ColorStudio.maxChroma)
+        targetLightness = value(.targetLightness, targetLightness, 0...1)
+    }
+
     /// Changes no colour.
     public var isNeutral: Bool {
         [hueShift, saturation, lightness, hueUniformity, saturationUniformity, lightnessUniformity]
@@ -232,6 +272,16 @@ public struct ColorCurve: Codable, Equatable, Sendable {
 
     public var points: [Point] = []
 
+    private enum CodingKeys: String, CodingKey { case points }
+
+    /// Points that can't be read are left out; the rest are held to 0…1 across, −1…1 up.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let read = (try? c.decodeIfPresent(LossyArray<Point>.self, forKey: .points))?.elements ?? []
+        self.init(points: read.filter { $0.x.isFinite && $0.y.isFinite }
+            .map { Point(x: min(max($0.x, 0), 1), y: min(max($0.y, -1), 1)) })
+    }
+
     /// Where Resolve pins a hue curve's first bend: the six main hues (red, yellow, green, cyan,
     /// blue, magenta), as fractions of the Oklab wheel.
     public static let hueAnchors: [Double] = [29.2, 109.8, 142.5, 194.8, 264.1, 328.4].map { $0 / 360 }
@@ -321,11 +371,13 @@ public struct ColorWarp: Codable, Equatable, Sendable {
     public var isIdentity: Bool { offsets.isEmpty }
     public var movedNodes: Int { offsets.count }
 
+    /// Nodes that can't be read are left out.
     public init(from decoder: Decoder) throws {
-        let all = try decoder.singleValueContainer().decode([String: [Double]].self)
-        for (key, v) in all {
+        let all = (try? decoder.singleValueContainer().decode([String: LossyValue<[Double]>].self)) ?? [:]
+        for (key, read) in all {
+            guard let v = read.value else { continue }
             let parts = key.split(separator: ",").compactMap { Int($0) }
-            guard parts.count == 2, v.count == 3, (1...Self.rings).contains(parts[1]) else { continue }
+            guard parts.count == 2, v.count == 3, v.allSatisfy(\.isFinite), (1...Self.rings).contains(parts[1]) else { continue }
             self[Node(spoke: parts[0], ring: parts[1])] = SIMD3(v[0], v[1], v[2])
         }
     }
@@ -378,14 +430,21 @@ public struct ColorStudio: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey { case ranges, curves, warp, density, master }
 
+    /// Safe to read whatever another app wrote (docs/STOCK-REFINERY-PLAN.md, milestone 1): a part
+    /// that can't be read is left out (a range, a curve, a warp node) or takes its default, and
+    /// never stops the edit opening.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        ranges = try c.decodeIfPresent([ColorRange].self, forKey: .ranges) ?? []
-        let curves = try c.decodeIfPresent([String: ColorCurve].self, forKey: .curves) ?? [:]
-        curveTable = curves.filter { ColorCurve.Kind(rawValue: $0.key) != nil }
-        warp = try c.decodeIfPresent(ColorWarp.self, forKey: .warp) ?? ColorWarp()
-        density = try c.decodeIfPresent(Double.self, forKey: .density) ?? 0
-        master = try c.decodeIfPresent(ColorGrading.Wheel.self, forKey: .master) ?? ColorGrading.Wheel()
+        ranges = (try? c.decodeIfPresent(LossyArray<ColorRange>.self, forKey: .ranges))?.elements ?? []
+        let curves = (try? c.decodeIfPresent([String: LossyValue<ColorCurve>].self, forKey: .curves)) ?? [:]
+        for (key, curve) in curves {
+            guard let kind = ColorCurve.Kind(rawValue: key), let curve = curve.value else { continue }
+            self[kind] = curve
+        }
+        warp = (try? c.decodeIfPresent(ColorWarp.self, forKey: .warp)) ?? ColorWarp()
+        let d = (try? c.decodeIfPresent(Double.self, forKey: .density)) ?? 0
+        density = d.isFinite ? min(max(d, -1), 1) : 0
+        master = (try? c.decodeIfPresent(ColorGrading.Wheel.self, forKey: .master)) ?? ColorGrading.Wheel()
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -447,15 +506,21 @@ extension ColorStudio {
         return t
     }
 
-    func tableImage() -> CIImage {
+    /// The kernel's table for a stock's settings and a photo's: the stock's `table` in rows
+    /// 0–11, the photo's in rows 12–23 (from `tableHeight`).
+    static func tableImage(stock: ColorStudio?, photo: ColorStudio?) -> CIImage {
+        let w = Self.tableWidth
+        let t = (stock?.table() ?? blankTable) + (photo?.table() ?? blankTable)
         // A bitmap's first row is the image's top: rows reversed, so row r sits at y = r + ½.
-        let t = table(), w = Self.tableWidth
-        let rows = (0..<Self.tableHeight).reversed().flatMap { t[($0 * w)..<($0 * w + w)] }
+        let rows = (0..<(2 * tableHeight)).reversed().flatMap { t[($0 * w)..<($0 * w + w)] }
         let floats = rows.flatMap { [Float($0.x), Float($0.y), Float($0.z), Float($0.w)] }
         let data = floats.withUnsafeBufferPointer { Data(buffer: $0) }
-        return CIImage(bitmapData: data, bytesPerRow: Self.tableWidth * 16,
-                       size: CGSize(width: Self.tableWidth, height: Self.tableHeight), format: .RGBAf, colorSpace: nil)
+        return CIImage(bitmapData: data, bytesPerRow: w * 16,
+                       size: CGSize(width: w, height: 2 * tableHeight), format: .RGBAf, colorSpace: nil)
     }
+
+    /// A half of the table that's not used.
+    private static let blankTable = [SIMD4<Double>](repeating: .zero, count: tableWidth * tableHeight)
 
     /// The Offset wheel's tint and lift, sRGB-encoded, as the other wheels' (`ColorTools`).
     var masterOffset: SIMD4<Double> {
@@ -467,23 +532,40 @@ extension ColorStudio {
     static let guideBlur = 0.0015
 
     /// `image` through the editor; `image` unchanged when it does nothing.
-    public func apply(_ image: CIImage) -> CIImage {
-        guard !isNeutral, let kernel = Self.kernel else { return image }
+    public func apply(_ image: CIImage) -> CIImage { Self.apply(image, stock: nil, photo: self) }
+
+    /// `image` through a refined stock's settings (`stock`, faded toward none by `strength`,
+    /// 0…1: its Intensity), then the photo's on top, in one pass (docs/STOCK-REFINERY-PLAN.md,
+    /// "Stock and photo together"). The blurred copy that decides which colours each part takes
+    /// is carried through the stock's half as the picture is, and read by the photo's.
+    public static func apply(_ image: CIImage, stock: ColorStudio?, strength: Double = 1, photo: ColorStudio?) -> CIImage {
+        let stock = stock.flatMap { $0.isNeutral || strength <= 0.001 ? nil : $0 }
+        let photo = photo.flatMap { $0.isNeutral ? nil : $0 }
+        guard stock != nil || photo != nil, let kernel = Self.kernel else { return image }
         let e = image.extent
         guard let linear = image.matchedFromWorkingSpace(to: EditRenderer.linearSRGB) else { return image }
-        let table = tableImage(), tableExtent = table.extent
-        let shown = showing.flatMap { id in activeRanges.firstIndex { $0.id == id } } ?? -1
-        let info = CIVector(x: CGFloat(activeRanges.count), y: CGFloat(shown), z: CGFloat(min(max(density, -1), 1)), w: 0)
-        let m = masterOffset
-        let use = CIVector(x: usesCurves ? 1 : 0, y: warp.isIdentity ? 0 : 1, z: master.isIdentity ? 0 : 1, w: 0)
+        let table = tableImage(stock: stock, photo: photo), tableExtent = table.extent
         // Read through a light blur, as Resolve's qualifier is: a pale sky's hue jumps between
         // neighbouring 8-bit values, and a range's falloff would show each jump as a band.
         let guide = linear.clampedToExtent()
             .applyingGaussianBlur(sigma: max(1, Self.guideBlur * max(e.width, e.height))).cropped(to: e)
-        guard let out = kernel.apply(extent: e, roiCallback: { i, r in i == 2 ? tableExtent : r },
-                                     arguments: [linear, guide, table, info, CIVector(x: m.x, y: m.y, z: m.z, w: m.w), use])
+        var arguments: [Any] = [linear, guide, table]
+        arguments += (stock ?? ColorStudio()).stageArguments(active: stock != nil)
+        arguments += (photo ?? ColorStudio()).stageArguments(active: photo != nil)
+        arguments.append(Float(min(max(strength, 0), 1)))
+        guard let out = kernel.apply(extent: e, roiCallback: { i, r in i == 2 ? tableExtent : r }, arguments: arguments)
         else { return image }
         return out.matchedToWorkingSpace(from: EditRenderer.linearSRGB)?.cropped(to: e) ?? image
+    }
+
+    /// One half's info (ranges, the range shown, Density, active), Offset and which parts it uses.
+    private func stageArguments(active: Bool) -> [CIVector] {
+        let shown = showing.flatMap { id in activeRanges.firstIndex { $0.id == id } } ?? -1
+        let info = CIVector(x: CGFloat(activeRanges.count), y: CGFloat(shown), z: CGFloat(min(max(density, -1), 1)),
+                            w: active ? 1 : 0)
+        let m = masterOffset
+        let use = CIVector(x: usesCurves ? 1 : 0, y: warp.isIdentity ? 0 : 1, z: master.isIdentity ? 0 : 1, w: 0)
+        return [info, CIVector(x: m.x, y: m.y, z: m.z, w: m.w), use]
     }
 
     // MARK: Reference
@@ -529,11 +611,29 @@ extension ColorStudio {
     /// `guide`: the colour round it as the kernel reads it (`apply`'s blurred copy); the value
     /// itself when nil.
     public func reference(linear input: SIMD3<Double>, guide: SIMD3<Double>? = nil) -> SIMD3<Double> {
-        guard !isNeutral else { return input }
+        Self.reference(linear: input, guide: guide, stock: nil, photo: self)
+    }
+
+    /// `apply(_:stock:strength:photo:)`, one linear sRGB value at a time.
+    public static func reference(linear input: SIMD3<Double>, guide: SIMD3<Double>? = nil, stock: ColorStudio?,
+                                 strength: Double = 1, photo: ColorStudio?) -> SIMD3<Double> {
+        var value = input, g = guide ?? input
+        if let stock, !stock.isNeutral, strength > 0.001 {
+            let k = min(max(strength, 0), 1)
+            value += (stock.stage(value, guide: g) - value) * k
+            // The guide only matters to the photo's half.
+            if photo != nil { g += (stock.stage(g, guide: g) - g) * k }
+        }
+        if let photo, !photo.isNeutral { value = photo.stage(value, guide: g) }
+        return value
+    }
+
+    /// One half of the kernel (`csStage`).
+    func stage(_ input: SIMD3<Double>, guide: SIMD3<Double>) -> SIMD3<Double> {
         let t = table()
         var (l, c, h) = Self.lct(input)
         // What decides how much each part takes: the guide, moved along with the value.
-        var (gl, gc, gh) = Self.lct(guide ?? input)
+        var (gl, gc, gh) = Self.lct(guide)
         let (l0, c0) = (l, c)
         var dh = 0.0, ds = 0.0, dl = 0.0, dc = 0.0, dL = 0.0, shown = 0.0
         let showIndex = showing.flatMap { id in activeRanges.firstIndex { $0.id == id } } ?? -1
@@ -653,11 +753,9 @@ extension ColorStudio {
 
     float4 csTex(coreimage::sampler t, float x, float y) { return t.sample(t.transform(float2(x, y))); }
 
-    [[stitchable]] float4 colorStudio(coreimage::sampler src, coreimage::sampler guide, coreimage::sampler lut,
-                                      float4 info, float4 master, float4 use) {
-        float4 p = src.sample(src.coord());
-        float3 input = p.rgb;
-        float3 lab = csToLab(input), glab = csToLab(guide.sample(guide.coord()).rgb);
+    // One half of the editor: the stock's settings (table rows from `row` 0) or the photo's (12).
+    float3 csStage(float3 input, float3 g, coreimage::sampler lut, float row, float4 info, float4 master, float4 use) {
+        float3 lab = csToLab(input), glab = csToLab(g);
         float l = lab.x, c = length(lab.yz), h = atan2(lab.z, lab.y) / 6.2831853;
         float gl = glab.x, gc = length(glab.yz), gh = atan2(glab.z, glab.y) / 6.2831853;
         if (h < 0.0) { h += 1.0; }
@@ -668,8 +766,8 @@ extension ColorStudio {
         float grey = smoothstep(0.0, 0.03, gc);
         for (int k = 0; k < n; k++) {
             float x = float(k * 4) + 0.5;
-            float4 a = csTex(lut, x, 11.5), b = csTex(lut, x + 1.0, 11.5);
-            float4 cc = csTex(lut, x + 2.0, 11.5), d = csTex(lut, x + 3.0, 11.5);
+            float4 a = csTex(lut, x, row + 11.5), b = csTex(lut, x + 1.0, row + 11.5);
+            float4 cc = csTex(lut, x + 2.0, row + 11.5), d = csTex(lut, x + 3.0, row + 11.5);
             float off = csOffset(gh, a.x);
             float wh = 1.0 - smoothstep(a.y * 360.0, (a.y + a.z) * 360.0, abs(off) * 360.0);
             float fc = 0.05 * a.w + 0.005, fl = 0.15 * a.w + 0.005;
@@ -692,8 +790,8 @@ extension ColorStudio {
         if (use.x > 0.5) {
             float hx = (gh - floor(gh)) * 64.0 + 0.5;
             float lx = clamp(gl, 0.0, 1.0) * 64.0 + 0.5, sx = clamp(gc / \(Float(maxChroma)), 0.0, 1.0) * 64.0 + 0.5;
-            float hh = csTex(lut, hx, 0.5).r, hs = csTex(lut, hx, 1.5).r, hl = csTex(lut, hx, 2.5).r;
-            float ls = csTex(lut, lx, 3.5).r, ss = csTex(lut, sx, 4.5).r, sl = csTex(lut, sx, 5.5).r;
+            float hh = csTex(lut, hx, row + 0.5).r, hs = csTex(lut, hx, row + 1.5).r, hl = csTex(lut, hx, row + 2.5).r;
+            float ls = csTex(lut, lx, row + 3.5).r, ss = csTex(lut, sx, row + 4.5).r, sl = csTex(lut, sx, row + 5.5).r;
             float lf = exp2((hl + sl) * smoothstep(0.0, 0.06, gc) / 3.0);
             float cf = max(1.0 + hs, 0.0) * max(1.0 + ls, 0.0) * max(1.0 + ss, 0.0);
             h += hh / 6.0;
@@ -706,7 +804,7 @@ extension ColorStudio {
         float a = c * cos(an), b = c * sin(an);
         if (use.y > 0.5) {
             float ring = clamp(gc / \(Float(ColorWarp.ringChroma)), 0.0, \(Float(ColorWarp.rings)));
-            float4 o = csTex(lut, (gh - floor(gh)) * 12.0 + 0.5, 6.5 + ring);
+            float4 o = csTex(lut, (gh - floor(gh)) * 12.0 + 0.5, row + 6.5 + ring);
             a += o.r;
             b += o.g;
             l *= exp2(o.b / 3.0);
@@ -736,7 +834,50 @@ extension ColorStudio {
             float3 gr = float3(dot(input, float3(0.2126, 0.7152, 0.0722)) * 0.3);
             lin = gr + (lin - gr) * shown;
         }
-        return float4(lin, p.a);
+        return lin;
+    }
+
+    // The stock's settings faded in by `strength` (its guide moved along with it, when the
+    // photo's half reads it), then the photo's.
+    [[stitchable]] float4 colorStudio(coreimage::sampler src, coreimage::sampler guide, coreimage::sampler lut,
+                                      float4 info0, float4 master0, float4 use0,
+                                      float4 info1, float4 master1, float4 use1, float strength) {
+        float4 p = src.sample(src.coord());
+        float3 x = p.rgb, g = guide.sample(guide.coord()).rgb;
+        if (info0.w > 0.5) {
+            float3 moved = csStage(x, g, lut, 0.0, info0, master0, use0);
+            if (info1.w > 0.5) { g = mix(g, csStage(g, g, lut, 0.0, info0, master0, use0), strength); }
+            x = mix(x, moved, strength);
+        }
+        if (info1.w > 0.5) { x = csStage(x, g, lut, \(Float(tableHeight)), info1, master1, use1); }
+        return float4(x, p.a);
     }
     """
+}
+
+// MARK: - Reading what can be read
+
+/// An array whose elements that can't be decoded are left out.
+struct LossyArray<Element: Decodable>: Decodable {
+    var elements: [Element] = []
+
+    init(from decoder: Decoder) throws {
+        var c = try decoder.unkeyedContainer()
+        while !c.isAtEnd {
+            if let element = try? c.decode(Element.self) {
+                elements.append(element)
+            } else {
+                _ = try? c.decode(Skipped.self)
+            }
+        }
+    }
+
+    /// Anything, read past.
+    private struct Skipped: Decodable { init(from decoder: Decoder) throws {} }
+}
+
+/// A value, or nil when it can't be decoded.
+struct LossyValue<Value: Decodable>: Decodable {
+    var value: Value?
+    init(from decoder: Decoder) throws { value = try? Value(from: decoder) }
 }

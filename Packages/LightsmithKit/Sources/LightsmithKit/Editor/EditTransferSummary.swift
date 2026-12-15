@@ -20,7 +20,7 @@ extension CopiedEdit {
         }
         switch group {
         case .look:
-            let name = s.look?.name ?? StockLibrary.stock(s.stock)?.name ?? "Neutral"
+            let name = StockChoice(s).name ?? "Neutral"
             let amount = s.look == nil ? s.stockAmount : s.lookAmount
             parts.append(amount < 0.995 ? "\(name) \(Int((amount * 100).rounded())) %" : name)
             add("Grain", \.grain, format: "%.0f")

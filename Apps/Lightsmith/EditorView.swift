@@ -1246,7 +1246,7 @@ private struct StockControls: View {
         Caption(caption(choice))
         if let path = choice.intensity {
             EditSlider("Intensity", value: Binding(get: { model.settings[keyPath: path] }, set: { model.settings[keyPath: path] = $0 }),
-                       range: 0...1, defaultValue: path == \EditSettings.stockAmount ? StockLibrary.defaultAmount : 1,
+                       range: 0...1, defaultValue: choice.defaultIntensity,
                        model: model, display: { "\(Int(($0 * 100).rounded()))%" })
         }
         EffectsControls(model: model)
@@ -1256,6 +1256,11 @@ private struct StockControls: View {
         switch choice {
         case .stock(let id):
             return StockLibrary.stock(id)?.header.description ?? "Not on this device: shown as Neutral."
+        case .refined(let version):
+            guard let made = RefinedStocks.shared.version(version) else {
+                return "This refined stock hasn't reached this device yet: shown as Neutral until it does."
+            }
+            return "Refined from \(made.baseStock?.name ?? "a stock") in the Refinery on the Mac."
         case .custom(let ref):
             return model.customLookMissing
                 ? "\(ref.name) isn't on this device (removed, or imported on another one): import it again to see it."

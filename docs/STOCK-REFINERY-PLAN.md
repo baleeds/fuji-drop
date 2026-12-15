@@ -7,9 +7,10 @@ Mac first. Grew out of the colour editor prototype of Dec 14, 2026 (below).
 
 ## Status
 
-Prototype of the colour editor built on `claude/wizardly-rubin-9zc13t`, not committed. It
-lives in the Color tool today; nothing of the Refinery itself is built. The plan's questions were
-answered on Dec 14, 2026 (Decisions); two small ones remain under question 1.
+The colour editor prototype is committed on `claude/wizardly-rubin-9zc13t` (Dec 15, 2026, on
+top of `claude/zoom-render-speed`). It lives in the Color tool today. The plan's questions were
+answered on Dec 14, 2026 (Decisions), and the two left under question 1 on Dec 15. Milestone 1
+(Format) is built in LightsmithKit (below, "Milestone 1: what's built"); the Refinery's UI isn't.
 
 ## Decisions (owner, Dec 14, 2026)
 
@@ -38,6 +39,11 @@ answered on Dec 14, 2026 (Decisions); two small ones remain under question 1.
 - **Updating photos is an explicit batch.** Saving a stock that photos use asks whether to
   update them; yes moves them all to the new version in one undo step, no leaves them where
   they are. A photo held on an old version is one that wasn't updated.
+- **Built-in stocks never change either** (owner, Dec 15, 2026). A refined stock names its
+  base by id, so a retuned built-in stock ships under a new id, as a new file; none is removed.
+  `StockTests.testBuiltInStocksNeverChange` pins each bundled file's SHA-256.
+- **An edit file moved to another library on its own**, without its stock version: not needed
+  (owner, Dec 15, 2026).
 - **Old versions are kept** while anything might use them. Deleting a stock hides its name;
   its versions stay.
 - **Versions live in the library and sync ahead of the edits that use them.** Versions never
@@ -127,8 +133,9 @@ answered on Dec 14, 2026 (Decisions); two small ones remain under question 1.
 - **Warp** (Resolve's Color Warper): 12 spokes × 4 rings over the a–b plane; each node moves
   in a and b and has a lightness in stops.
 - **Density** (Resolve's Color Density) and an **Offset** wheel (one tint over every tone).
-- The kernel reads its parameters from a small table image; it's a sampling kernel, so
-  `tools/build-kernels.sh` now links every kernel with `-framework CoreImage`.
+- The kernel reads its parameters from a small table image. It's a sampling kernel, so
+  `tools/build-kernels.sh` links it with `-framework CoreImage`; a kernel that links without it
+  is linked as before.
 - Which pixels a range, curve or node affects is read from a lightly blurred copy of the
   picture (σ = 0.15 % of the long edge); the change is applied to the sharp pixel.
 - Saved in the edit as `studio`, version 30 (`EditSettings.studioVersion`), only when used.
@@ -158,6 +165,61 @@ answered on Dec 14, 2026 (Decisions); two small ones remain under question 1.
   at 126.5°, where the scope shows it at 126.4° (its skin line is drawn at 123°); pure sRGB
   blue 22° off and pure red 8° off.
 - Three Lens Blur tests fail; they fail the same way on HEAD without these changes.
+- After the rebase onto `claude/zoom-render-speed` (Dec 15): `PhotoEngineTests`'
+  `testThePreviewHoldsItsMasks` fails when run with the rest of its suite (passes alone), and
+  `EditRendererTests.testPartsCoverEveryToolValue` fails; both fail the same way on that branch
+  before the colour editor commit.
+
+## Milestone 1: what's built (Dec 15, 2026)
+
+- **Format** (`Editor/RefinedStock.swift`):
+  - `StockVersion`: the refined stock's id, its base stock, the base's Intensity and the
+    editor's settings, never changed. Its id is the first 128 bits of a SHA-256 of the version
+    as stored (sorted keys), its id left blank. The test version is under 5 KB.
+  - `RefinedStock`: the name, pointing at its latest version, with a `Stamp` and a deleted
+    marker, merged as presets are (newest wins; a newer app's is never written back).
+  - An edit on one stores `stock = "refined:<version id>"`, saved as version 30, the same
+    version as the colour editor. An app from before it doesn't have that stock, so it opens
+    the edit read-only.
+  - `RefinedStocks.shared`: the versions and names the library has read, for the renderer
+    and pickers.
+- **Rendering**:
+  - A refined stock renders its base stock at (base Intensity × the photo's Intensity), then
+    the stock's colour settings faded by the photo's Intensity, then the photo's own.
+  - It's one kernel pass with a 65 × 24 table: the stock's rows 0–11, the photo's 12–23. The
+    blurred copy is put through the stock's half (faded the same) and read by the photo's;
+    with no photo half, it isn't.
+  - A version not on the device yet renders on Standard (`refinedStockMissing`); the edit
+    still opens. A version this app can't render (newer format, or a base stock it lacks)
+    opens the edit read-only.
+- **Reading safely**:
+  - Every field of a range reads with a default when missing or unreadable, held to its
+    range; a range without a hue is left out.
+  - Unreadable curves, curve points and warp nodes are left out.
+  - A `studio` that can't be read at all opens the edit without it.
+- **Library**:
+  - Versions and names are shared records (`stockversion-<id>.json`, `stock-<uuid>.json`
+    beside the presets), kept in the catalog and registered at open.
+  - Reconcile takes them before photos' records. A version that arrives marks the previews
+    of the variants on it due again.
+  - While a version's write to the store is failing, photos' records wait in the outbox.
+  - API: `createRefinedStock`, `saveRefinedStock` (a new version only when the settings
+    changed), `renameRefinedStock`, `deleteRefinedStock` (the versions stay).
+  - The update prompt: `onOlderVersions(of:)` gives the variants and presets on a stock's
+    older versions (its count); `updateToLatestVersion(of:)` moves them all to the latest
+    (their Auto baselines too, Intensity and every other setting kept) as one `BatchEdit`,
+    which `undo` takes back, presets included. A variant or preset changed since is left.
+- **Measured** (`RefinedStockTests`):
+  - The stacked kernel matches the Swift reference within 0.006 on the flat test colours at
+    Intensity 1, 0.6 and 0.
+  - One pass against two (stock, then photo, each with its own blur) on the 768 px test
+    landscape, sRGB-encoded: mean difference 0.00028, worst 0.053, 0.47 % of pixels over 1/255.
+- **Built-in stocks pinned**: `StockTests.testBuiltInStocksNeverChange` fails when a bundled
+  `.stock` file changes, is removed, or is added without its SHA-256 pinned. The pin covers the
+  file only; the app's code that renders a stock (its header's middle grey, black offset,
+  effects) isn't pinned.
+- **Not built in milestone 1**: picker cards for refined stocks (with the Refinery, milestone 4,
+  and the iPhone, milestone 5).
 
 ## How stocks work today
 
@@ -171,10 +233,8 @@ answered on Dec 14, 2026 (Decisions); two small ones remain under question 1.
 
 ## Open questions
 
-1. ~~Linked or copied~~ and 2. ~~where a refined stock lives~~: decided (Stock versions, above).
-   Still open within them: a copy inside an edit file moved to another library on its own
-   (not needed so far), and the built-in base stocks changing in an app update, which moves
-   every refined stock on them.
+1. ~~Linked or copied~~ and 2. ~~where a refined stock lives~~: decided (Stock versions, above),
+   with the two left within them on Dec 15.
 3. ~~Intensity~~: decided (above).
 4. ~~Ranges and wheels in both places~~: decided (above).
 5. ~~Where the editor runs~~: decided (above).
@@ -203,7 +263,6 @@ answered on Dec 14, 2026 (Decisions); two small ones remain under question 1.
 
 ## Known gaps in the prototype
 
-- Ranges are read with every field required: a range missing one fails the whole edit.
 - No range rename or reorder; slices are symmetric; a hue curve's point can't be dragged across
   0°; no pinned warp nodes.
 - Not checked on screen by its author; no VoiceOver or keyboard control; undo steps per drag

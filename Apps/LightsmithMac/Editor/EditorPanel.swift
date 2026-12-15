@@ -475,7 +475,7 @@ private struct StockControls: View {
         Note(caption(choice))
         if let path = choice.intensity {
             EditSlider("Intensity", value: Binding(get: { model.settings[keyPath: path] }, set: { model.settings[keyPath: path] = $0 }),
-                       range: 0...1, defaultValue: path == \EditSettings.stockAmount ? StockLibrary.defaultAmount : 1,
+                       range: 0...1, defaultValue: choice.defaultIntensity,
                        model: model, display: { "\(Int(($0 * 100).rounded()))%" })
         }
         SectionHeader("Optics")
@@ -493,6 +493,11 @@ private struct StockControls: View {
         switch choice {
         case .stock(let id):
             return StockLibrary.stock(id)?.header.description ?? "Not on this Mac: shown as Neutral."
+        case .refined(let version):
+            guard let made = RefinedStocks.shared.version(version) else {
+                return "This refined stock hasn't reached this Mac yet: shown as Neutral until it does."
+            }
+            return "Refined from \(made.baseStock?.name ?? "a stock") in the Refinery."
         case .custom(let ref):
             return model.customLookMissing
                 ? "\(ref.name) isn't on this Mac (imported on another device): import it again to see it."

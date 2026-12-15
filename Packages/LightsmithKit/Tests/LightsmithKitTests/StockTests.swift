@@ -1,4 +1,5 @@
 import CoreImage
+import CryptoKit
 import CoreImage.CIFilterBuiltins
 @testable import LightsmithKit
 import simd
@@ -106,6 +107,46 @@ final class StockTests: XCTestCase {
             let got = Self.render(light) { portra.render($0, amount: amount, standard: standard) }
             let worst = zip(got, want).map { simd_reduce_max(abs($0 - $1)) }.max() ?? .infinity
             XCTAssertLessThan(worst, 2e-3, "amount \(amount)")
+        }
+    }
+
+    /// A built-in stock never changes (owner, Dec 15, 2026): refined stocks and edits name it by id
+    /// and must render the same in every app. A retuned stock ships under a new id, as a new
+    /// file; one is never removed. Each file's SHA-256, pinned when it was added.
+    static let pinnedStocks: [String: String] = [
+        "c200": "8c504563c164d6554f78350765f5e7e83d62c69cec6c2b2142911459e62718aa",
+        "classic": "3a89c8d40d619bb9d84d38b9c80aa4ec493c8409cf7dd1bbd5238141671e5e9d",
+        "ektachrome100": "221107fa52c327620662492c1fe420aaa34a414c435749ff9655ceca7f886ba3",
+        "ektar100": "065864d6b30bf86387d3b0826121b7b236a4bc17d627ed347a587ec2bcf05837",
+        "gold200": "3902bf3b47828a752055e51d128983715e42ac02f0d32ceb5f0f6d49952c4212",
+        "kodachrome64": "f7bcfe531eb1bcde144cb86cd07b96c5c427abf3eb87c08893ba62268d7dc4a0",
+        "portra160": "86b230d70bfb2b7cde0ec5f8514931da94b49b6b06b897bb339bf27ab6a9b4e0",
+        "portra400": "77c799bb5a7403afb68ef4fe1f98c1cab24acaecff4d35187697f096dcf840f8",
+        "portra800": "281bfcbd9e922bee0559da14e471e1a22771baaaf06949829ab48cf3c9a8a8b9",
+        "pro400h": "5cc2f3f098ccf61fdbfd0fd7e83501bc3cdc05ac8aace2a567520fe540bb79a8",
+        "provia100f": "1f554490baeb2b0759369ce53ce97c65354f485725da41c4c4df4e4ee1115eb0",
+        "standard": "caeb062e1180d404953d7d812866f49f3b7ccb83bb3bb7518b3bb997bdf0823e",
+        "superia400": "6d7395ec21de013b51ed7adba8905597701a7ec6443d7976c257e55122c57ecc",
+        "ultramax400": "3438a7cd6eda7da05d86439e1305de05b16f4228e81405174677002d1d314057",
+        "velvia100": "bad79e6d2728565214bb8285d7e1d255a0cd4e1b5ba9562e690fd21a585e9d7d",
+        "vision3_250d": "2df93bc38162a0fc4d942b13976a467336f36f735b346f07f7843bdbd04054b1",
+        "vision3_500t": "e89dd9a12b43988881349e701b34f317911eae3bc16901cedf742640ced60789",
+    ]
+
+    func testBuiltInStocksNeverChange() throws {
+        var found: [String: String] = [:]
+        for url in StockLibrary.files {
+            let digest = SHA256.hash(data: try Data(contentsOf: url)).map { String(format: "%02x", $0) }.joined()
+            found[url.deletingPathExtension().lastPathComponent] = digest
+        }
+        for (id, pinned) in Self.pinnedStocks {
+            XCTAssertNotNil(found[id], "\(id).stock was removed: edits and refined stocks on it would open read-only")
+            if let digest = found[id] {
+                XCTAssertEqual(digest, pinned, "\(id).stock changed: a built-in stock never changes; ship it under a new id")
+            }
+        }
+        for id in Set(found.keys).subtracting(Self.pinnedStocks.keys) {
+            XCTFail("\(id).stock is new: pin its SHA-256 (\(found[id]!)) in StockTests.pinnedStocks")
         }
     }
 

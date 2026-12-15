@@ -104,9 +104,11 @@ import Foundation
 /// - 29: the sharpener's Radius, Threshold and Halo Suppression (`Noise.radius`, `threshold`,
 ///   `halo`), for our own sharpening on a RAF on LibRaw. Only edits that move one off its default
 ///   are saved as 29, so older apps, which would drop them, leave those alone.
-/// - 30: the colour editor (`studio`, `ColorStudio`; prototype): ranges, curves, the warp mesh,
-///   Density and the Offset wheel, after the Color tool's mixer. Only edits that use it are saved
-///   as 30, so older apps, which would drop it, leave those alone.
+/// - 30: the colour editor (`studio`, `ColorStudio`): ranges, curves, the warp mesh, Density and
+///   the Offset wheel, after the Color tool's mixer; and refined stocks (`stock` naming a
+///   `StockVersion`, "refined:<id>"; docs/STOCK-REFINERY-PLAN.md), the stock's own colour
+///   settings applied before the photo's in the same pass. Only edits that use either are saved
+///   as 30, so older apps, which would drop the editor or not know the stock, leave those alone.
 public struct EditSettings: Codable, Equatable, Sendable {
     public static let currentVersion = 30
     /// The first version with the colour editor; edits without it save as an earlier one.
@@ -381,10 +383,19 @@ public struct EditSettings: Codable, Equatable, Sendable {
         set { studio = newValue.isIdentity ? nil : newValue }
     }
 
-    /// The film stock's id (`StockLibrary`). The decode is linear and the stock does all the tone
-    /// mapping. An edit with a stock this app doesn't have comes from a newer app (`decode`);
-    /// rendered anyway, it shows Standard.
+    /// The film stock's id (`StockLibrary`), or a refined stock's version ("refined:<id>",
+    /// `RefinedStocks`). The decode is linear and the stock does all the tone mapping. An edit
+    /// with a built-in stock this app doesn't have comes from a newer app (`decode`); rendered
+    /// anyway, it shows Standard. A refined stock's version that hasn't arrived yet renders as
+    /// Standard until it does (`refinedStockMissing`).
     public var stock: String = StockLibrary.standardID
+    /// The refined stock version `stock` names; nil on a built-in stock.
+    public var refinedVersion: String? { RefinedStocks.versionID(inStock: stock) }
+    /// On a refined stock whose version isn't on this device yet (it syncs ahead of the edits
+    /// that use it, but may not have come): shown as Standard meanwhile.
+    public var refinedStockMissing: Bool {
+        refinedVersion.map { RefinedStocks.shared.version($0) == nil } ?? false
+    }
     /// Intensity: the stock mixed with Standard, 0…1.
     public var stockAmount: Double = 1
 
@@ -862,7 +873,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
         stockAmount = try c.decodeIfPresent(Double.self, forKey: .stockAmount) ?? 1
         colorMixer = try c.decodeIfPresent(ColorMixer.self, forKey: .mixer) ?? ColorMixer()
         colorGrading = try c.decodeIfPresent(ColorGrading.self, forKey: .grading) ?? ColorGrading()
-        colorStudio = try c.decodeIfPresent(ColorStudio.self, forKey: .studio) ?? ColorStudio()
+        // Read part by part (`ColorStudio.init(from:)`): what can't be read never stops the edit opening.
+        colorStudio = (try? c.decodeIfPresent(ColorStudio.self, forKey: .studio)) ?? ColorStudio()
         let removed = try decoder.container(keyedBy: RemovedKeys.self)
         // Before version 10 teeth and lips were one amount.
         if let mouth = try removed.decodeIfPresent(Double.self, forKey: .faceMouth) {
@@ -907,7 +919,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
     var forStorage: EditSettings {
         var s = self
         // The newest feature it uses, else the oldest version this format is still read as.
-        let uses = [(Self.studioVersion, studio != nil), (Self.sharpenerVersion, noise?.usesSharpenerControls == true), (Self.softenVersion, soften > 0.001), (Self.skinUniformityVersion, activeLayers.contains { $0.adjustments.usesUniformity }),
+        let uses = [(Self.studioVersion, studio != nil || refinedVersion != nil), (Self.sharpenerVersion, noise?.usesSharpenerControls == true), (Self.softenVersion, soften > 0.001), (Self.skinUniformityVersion, activeLayers.contains { $0.adjustments.usesUniformity }),
                     (Self.maskColorToolsVersion, activeLayers.contains { $0.adjustments.usesColorTools }),
                     (Self.drawnHighlightsVersion, activeLayers.contains { $0.region.isDrawn && $0.adjustments.usesHighlights }),
                     (Self.lensBlurVersion, abs(lensBlur) > 0.001 || activeLayers.contains { $0.adjustments.usesLensBlur }), (Self.removalsVersion, !removals.isEmpty), (Self.uprightVersion, usesUpright), (Self.maskSelectionsVersion, layers.contains { $0.isCombined || $0.isDrawn }),
@@ -938,10 +950,16 @@ public struct EditSettings: Codable, Equatable, Sendable {
         return opened(s)
     }
 
-    /// An edit from a newer app (a newer version, or a stock this app doesn't have): shown as it
-    /// is, never written back, so an older app can't downgrade it.
+    /// An edit from a newer app (a newer version, a stock this app doesn't have, or a refined
+    /// stock's version it can't render): shown as it is, never written back, so an older app
+    /// can't downgrade it. A refined stock's version not arrived yet isn't one: it's on its way.
     public var isFromNewerApp: Bool {
-        version > Self.currentVersion || StockLibrary.stock(stock) == nil || hasUnreadableLayers
+        version > Self.currentVersion || !knowsStock || hasUnreadableLayers
+    }
+
+    private var knowsStock: Bool {
+        guard let id = refinedVersion else { return StockLibrary.stock(stock) != nil }
+        return RefinedStocks.shared.version(id)?.isReadable ?? true
     }
 
     /// `decode` for an edit already decoded (as a library variant's recipe is, inside its file).

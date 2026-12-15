@@ -5,10 +5,13 @@ import XCTest
 /// The colour editor (`ColorStudio`): its kernel against the reference, and what it stores.
 final class ColorStudioTests: XCTestCase {
     /// A flat linear sRGB colour through the kernel, read back linear.
-    func kernel(_ c: SIMD3<Double>, _ studio: ColorStudio) -> SIMD3<Double> {
+    func kernel(_ c: SIMD3<Double>, _ studio: ColorStudio) -> SIMD3<Double> { Self.kernel(c, studio.apply) }
+
+    /// A flat linear sRGB colour through `apply`, read back linear.
+    static func kernel(_ c: SIMD3<Double>, _ apply: (CIImage) -> CIImage) -> SIMD3<Double> {
         let image = CIImage(color: CIColor(red: c.x, green: c.y, blue: c.z, alpha: 1, colorSpace: EditRenderer.linearSRGB)!)
             .cropped(to: CGRect(x: 0, y: 0, width: 4, height: 4))
-        let out = studio.apply(image)
+        let out = apply(image)
         var px = [Float](repeating: 0, count: 4)
         EditRenderer.context.render(out, toBitmap: &px, rowBytes: 16, bounds: CGRect(x: 1, y: 1, width: 1, height: 1),
                                     format: .RGBAf, colorSpace: EditRenderer.linearSRGB)

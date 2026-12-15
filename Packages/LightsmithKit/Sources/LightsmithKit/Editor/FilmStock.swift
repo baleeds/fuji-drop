@@ -325,8 +325,7 @@ public enum StockLibrary {
     /// Loaded on first use (the editor warms it off the main thread). A stock that doesn't load
     /// is left out and logged; Standard missing is a build error (`StockTests`).
     public static let all: [FilmStock] = {
-        let urls = Bundle.module.urls(forResourcesWithExtension: "stock", subdirectory: "Stocks") ?? []
-        let stocks = urls.compactMap { url -> FilmStock? in
+        let stocks = files.compactMap { url -> FilmStock? in
             do { return try FilmStock(contentsOf: url) } catch {
                 log.error("Film stock \(url.lastPathComponent, privacy: .public) didn't load: \(String(describing: error), privacy: .public)")
                 return nil
@@ -336,6 +335,9 @@ public enum StockLibrary {
         let rank = { (s: FilmStock) in s.id == standardID ? 0 : s.header.isStandard ? 1 : 2 }
         return stocks.sorted { a, b in rank(a) != rank(b) ? rank(a) < rank(b) : a.name < b.name }
     }()
+
+    /// The bundled stock files.
+    static var files: [URL] { Bundle.module.urls(forResourcesWithExtension: "stock", subdirectory: "Stocks") ?? [] }
 
     private static let byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
 
@@ -353,51 +355,91 @@ public enum StockLibrary {
     static let log = Logger(subsystem: "LightsmithKit", category: "FilmStock")
 }
 
-/// One choice in the stock picker: a bundled stock, or a custom stock (an imported `.cube`
-/// table after Standard, kept in `EditSettings.look`).
+/// One choice in the stock picker: a bundled stock, a refined stock's version (the Refinery's,
+/// `RefinedStocks`), or a custom stock (an imported `.cube` table after Standard, kept in
+/// `EditSettings.look`).
 public enum StockChoice: Hashable, Identifiable, Sendable {
     case stock(String)
+    /// A refined stock's version, by its id (`StockVersion.id`).
+    case refined(String)
     case custom(CustomLookRef)
 
     public var id: String {
         switch self {
         case .stock(let id): return id
+        case .refined(let version): return RefinedStocks.stockID(forVersion: version)
         case .custom(let ref): return "custom:" + ref.id
         }
     }
 
     /// What `s` has chosen.
     public init(_ s: EditSettings) {
-        self = s.look.map { .custom($0) } ?? .stock(s.stock)
+        if let ref = s.look {
+            self = .custom(ref)
+        } else if let version = s.refinedVersion {
+            self = .refined(version)
+        } else {
+            self = .stock(s.stock)
+        }
     }
 
     /// `s` on this choice, its other settings kept (Intensity too, so choices compare at the same
-    /// strength); grain and halation start at the stock's own (none on Standard and custom
-    /// stocks: `FilmStock.Header.effects`), unless it's the choice `s` already has.
+    /// strength, except that a refined stock starts at full: its base's own Intensity is part of
+    /// it); grain and halation start at the stock's own (a refined stock's base's; none on
+    /// Standard and custom stocks: `FilmStock.Header.effects`), unless it's the choice `s`
+    /// already has.
     public func applied(to s: EditSettings) -> EditSettings {
         guard StockChoice(s) != self else { return s }
         var s = s
+        let wasRefined = s.refinedVersion != nil
         switch self {
         case .stock(let id):
             s.stock = id
             s.look = nil
+        case .refined(let version):
+            s.stock = RefinedStocks.stockID(forVersion: version)
+            s.look = nil
+            if !wasRefined { s.stockAmount = defaultIntensity }
         case .custom(let ref):
             s.stock = StockLibrary.standardID
             s.look = ref
         }
-        let effects = { if case .stock(let id) = self { return StockLibrary.stock(id)?.header.effects } else { return nil } }()
+        let effects: FilmStock.Header.Effects? = {
+            switch self {
+            case .stock(let id): return StockLibrary.stock(id)?.header.effects
+            case .refined(let version): return RefinedStocks.shared.version(version)?.baseStock?.header.effects
+            case .custom: return nil
+            }
+        }()
         s.grain = effects?.grain ?? 0
         s.grainSize = effects?.grainSize ?? EditSettings.defaultGrainSize
         s.halation = effects?.halation ?? 0
         return s
     }
 
-    /// Intensity's setting for this choice: the stock's mix with Standard, or the imported
-    /// table's amount. Nil for Standard (nothing to mix).
+    /// Intensity's setting for this choice: the stock's mix with Standard (a refined stock's
+    /// whole look), or the imported table's amount. Nil for Standard (nothing to mix).
     public var intensity: WritableKeyPath<EditSettings, Double>? {
         switch self {
         case .stock(let id): return id == StockLibrary.standardID ? nil : \.stockAmount
+        case .refined: return \.stockAmount
         case .custom: return \.lookAmount
         }
+    }
+
+    /// Its name: the stock's ("Neutral" for Standard), the refined stock's, or the imported
+    /// table's; nil for a stock or refined version this device doesn't have.
+    public var name: String? {
+        switch self {
+        case .stock(let id): return StockLibrary.stock(id)?.name
+        case .refined(let version): return RefinedStocks.shared.name(ofVersion: version)
+        case .custom(let ref): return ref.name
+        }
+    }
+
+    /// Where Intensity starts, and what double-clicking it goes back to.
+    public var defaultIntensity: Double {
+        if case .stock = self { return StockLibrary.defaultAmount }
+        return 1
     }
 }
