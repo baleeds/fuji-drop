@@ -963,10 +963,13 @@ final class EditorModel: ObservableObject {
     }
 
     /// The preview decode's long edge (`PhotoEngine.previewLongEdge`): 1500 px, or while zoomed
-    /// in `zoomedPreview`'s (over half: `Source.zoomedPreviewLongEdge`).
+    /// in `zoomedPreview`'s (over half: `Source.zoomedPreviewLongEdge`). A slider drags at
+    /// 1500 px even zoomed in (the engine keeps that decode, with its masks, beside the bigger
+    /// one): at half size each frame took 330–560 ms on an iPhone 16. Released, the bigger one
+    /// renders.
     private var previewLongEdge: Double {
         let standard = EditAnalysis.decodeLongEdge
-        guard zoomed, let source else { return standard }
+        guard zoomed, !dragging, let source else { return standard }
         switch zoomedPreview {
         case .standard: return standard
         case .px2048: return min(2048, Double(max(source.size.width, source.size.height)))
@@ -1103,7 +1106,9 @@ final class EditorModel: ObservableObject {
             if unsaved { scheduleAutosave() }
             fillStale()
             requestRender()
-            scheduleDetail(settle: .zero)
+            // The sharp area after the release's exact picture (`rendered`), not beside it:
+            // together they shared the GPU and each took about a second (Dec 14 log).
+            detailAfterPicture = true
             scheduleThumbnails()
         }
     }
@@ -1752,6 +1757,7 @@ final class EditorModel: ObservableObject {
 
     func setVisibleRect(_ rect: CGRect) {
         guard rect != visible else { return }
+        let edge = previewLongEdge
         visible = rect
         let isZoomed = rect.width < 0.95 || rect.height < 0.95
         if isZoomed != zoomed {
@@ -1761,9 +1767,25 @@ final class EditorModel: ObservableObject {
         // Panning or zooming: the sharp area was made for the view that was, and its edges show
         // against the softer preview as the view moves. A new one comes when the view settles.
         dropDetail()
-        requestRender()
+        // The picture is the same; the scopes measure the view. A zoom past where the preview's
+        // size changes (`previewLongEdge`) renders at once; otherwise, with the scopes showing,
+        // once the view is still a moment: rendering on every scroll (up to 120 a second) kept
+        // the GPU busy all pan.
+        scopeSettleTask?.cancel()
+        if previewLongEdge != edge {
+            requestRender()
+        } else if measuresScopes {
+            scopeSettleTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled, let self, self.visible == rect else { return }
+                self.requestRender()
+            }
+        }
         scheduleDetail()
     }
+
+    /// A pan's or pinch's render (and scopes), once the view is still (`setVisibleRect`).
+    private var scopeSettleTask: Task<Void, Never>?
 
     /// The sharp zoomed area is stale: gone at once, along with any render of it under way.
     private func dropDetail() {
@@ -1843,6 +1865,8 @@ final class EditorModel: ObservableObject {
     /// The zoomed render is waiting for the analysis or masks: the preview's next render
     /// (`renderLoop`) or the masks arriving (`masksFound`) schedule it again.
     private var detailWaiting = false
+    /// A slider was let go: the sharp area is asked for once the exact picture is shown.
+    private var detailAfterPicture = false
 
     /// The analysis does for `s`: measured from the same decode, or not needed.
     nonisolated private static func analysisFits(_ analysis: EditAnalysis?, _ s: EditSettings) -> Bool {
@@ -1883,13 +1907,19 @@ final class EditorModel: ObservableObject {
             // For the intermittent black frames (`RenderLog`): measured off this queue.
             let ms = Double(took.components.seconds) * 1000 + Double(took.components.attoseconds) / 1e15
             if drag { dragFrames.withLock { $0.append(ms) } }
-            RenderLog.render(String(format: "render %@ stock=%@ %.0f ms preview %.0f px footprint ", "\(request.quality)", s.stock, ms, edge)
+            RenderLog.render(String(format: "render %@ stock=%@ %.0f ms (%@) preview %.0f px footprint ", "\(request.quality)", s.stock, ms,
+                                    result?.timing ?? "none", edge)
                                 + MemoryMeter.mb(MemoryMeter.footprint()), image: result?.image)
             return result
         }
     }
 
     private func rendered(_ result: PhotoEngine.RenderResult?) {
+        // The release's exact picture is shown (or failed): now the sharp area.
+        if detailAfterPicture, !dragging, result == nil || result?.quality == .exact {
+            detailAfterPicture = false
+            scheduleDetail(settle: .zero)
+        }
         guard let result else { return }
         // First paint done: with the Stock tool open, its thumbnails come next.
         if tool != .stock { primeReading() }

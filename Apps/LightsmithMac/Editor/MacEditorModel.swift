@@ -208,18 +208,7 @@ final class MacEditorModel: ObservableObject {
     @Published var straightening = false
     var dragging: Bool { activeControl != nil }
 
-    /// The exact picture for what's shown hasn't come yet (`isWorking`).
-    @Published private(set) var picturePending = false
-    /// The sharp zoomed area is on its way, or waiting for the analysis or masks (`isWorking`).
-    @Published private(set) var detailPending = false
 
-    /// The editor is still getting the picture ready: its exact render, the masks the edit needs,
-    /// or the sharp zoomed area. Not while a control drags (its frames are quick approximations;
-    /// the exact picture follows on release). For a small indicator over the picture.
-    var isWorking: Bool {
-        guard phase == .ready, !dragging else { return false }
-        return picturePending || detailPending || beforeDetailPending || (settings.needsMasks && masks.isFinding)
-    }
     /// The picture before this edit (`\`), the whole of it. Turns off the split.
     @Published var showingOriginal = false {
         didSet {
@@ -384,7 +373,10 @@ final class MacEditorModel: ObservableObject {
     }
     /// `source`'s RAW, readable from the RAW queue: a backing is made only for the photo shown.
     private let shownRAW = ShownRAW()
-    private var engine: PhotoEngine?
+    private var engine: PhotoEngine? {
+        // Another photo: the last one's whole frame (`prepareFullSize`, `Widening`) stops.
+        didSet { if engine !== oldValue { wantedEdit.withLock { $0 = nil } } }
+    }
     /// The photo open and its neighbours, within about 2 GB.
     private let engines = PhotoEngines(memoryBudget: 2 << 30)
     /// A new edit of this photo: what Reset goes back to and the tabs' dots compare with.
@@ -398,6 +390,8 @@ final class MacEditorModel: ObservableObject {
     /// What `open` was last asked for, for `retry`.
     private var asked: (key: String, variant: UUID?)?
     private static let log = Logger(subsystem: "Lightsmith", category: "editor")
+    /// The last sharp render asked for, to log what changed (zoom, pan, edit).
+    private var detailAsked: (region: CGRect, settings: EditSettings)?
 
     init(session: LibrarySession) {
         self.session = session
@@ -508,8 +502,6 @@ final class MacEditorModel: ObservableObject {
         thumbnailTask?.cancel()
         detailTask?.cancel()
         dropBefore()
-        picturePending = false
-        detailPending = false
         remoteWatch = nil
         engine?.heldDecodes = 1
         engine = nil
@@ -778,7 +770,9 @@ final class MacEditorModel: ObservableObject {
         if unsaved { scheduleAutosave() }
         fillStale()
         requestRender()
-        scheduleDetail(settle: .zero)
+        // The edit's sharp area was asked for by the drag's last change (`pictureChanged`);
+        // Before's waits for the release.
+        scheduleBeforeDetail(settle: .zero)
         scheduleThumbnails()
     }
 
@@ -1762,40 +1756,59 @@ final class MacEditorModel: ObservableObject {
     /// they have an area of their own (`scopeRegion`).
     private var visible = PhotoEngine.wholePicture
 
-    func setViewPixels(_ size: CGSize) {
+    func setViewPixels(_ size: CGSize, canvas: CGSize) {
+        canvasPixels = canvas
         guard size.width > 1, size.height > 1, size != viewPixels else { return }
         viewPixels = size
         requestRender()
     }
+    /// The whole canvas in pixels, margins too: zoomed in, the picture fills it, so the sharp
+    /// area is rendered for this (at 100 %, full size). `viewPixels` (inside the margins) asked
+    /// for 0.87 of full size (Dec 14), missing the frame held at full size.
+    private var canvasPixels = CGSize(width: 2400, height: 1600)
 
     func setVisibleRect(_ rect: CGRect) {
         guard rect != visible else { return }
-        let measured = scopeTarget, edge = previewLongEdge
+        let measured = scopeTarget, edge = previewLongEdge, zooming = rect.size != visible.size
         visible = rect
         // Panning or zooming: the sharp area was made for the view that was, and its edges show
         // against the softer preview as the view moves. A new one comes when the view settles.
         dropDetail()
         dropBeforeDetail()
-        // The picture is the same: rendered again only if the scopes measure the view.
-        // Or zoomed in or out past where the preview's size changes (`previewLongEdge`).
-        if scopeTarget != measured || previewLongEdge != edge { requestRender() }
-        scheduleDetail()
+        // The picture is the same: rendered again only if the scopes measure the view (a pan's
+        // once it's still, `holdSettle`: measuring every move made panning choppy), or zoomed in
+        // or out past where the preview's size changes (`previewLongEdge`).
+        scopeSettleTask?.cancel()
+        if zooming || previewLongEdge != edge {
+            requestRender()
+        } else if scopeTarget != measured {
+            scopeSettleTask = Task { [weak self] in
+                try? await Task.sleep(for: Self.holdSettle)
+                guard !Task.isCancelled, let self, self.visible == rect else { return }
+                self.requestRender()
+            }
+        }
+        // A click zooms in one step: at once. A pan waits until it's still (`holdSettle`).
+        scheduleDetail(settle: zooming ? .zero : Self.holdSettle)
     }
 
     /// The sharp zoomed area is stale: gone at once, along with any render of it under way.
     private func dropDetail() {
         latestDetail.set(latestDetail.get() + 1)
         detailTask?.cancel()
-        if detailPending { detailPending = false }
         picture.clearDetail()
     }
 
     /// The preview decode's long edge for the picture shown: `fittedLongEdge`, and zoomed in,
     /// over half size whatever the window (`Source.zoomedPreviewLongEdge`).
-    private var previewLongEdge: Double {
-        let zoomed = isZoomedIn ? source?.zoomedPreviewLongEdge ?? 0 : 0
-        return min(max(fittedLongEdge, zoomed), source.map { Double(max($0.size.width, $0.size.height)) } ?? 8000)
+    private var previewLongEdge: Double { isZoomedIn ? zoomedPreviewEdge : min(fittedLongEdge, fullLongEdge) }
+
+    /// The preview's long edge zoomed in: over half size whatever the window, never under the
+    /// fitted size.
+    private var zoomedPreviewEdge: Double {
+        min(max(fittedLongEdge, source?.zoomedPreviewLongEdge ?? 0), fullLongEdge)
     }
+    private var fullLongEdge: Double { source.map { Double(max($0.size.width, $0.size.height)) } ?? 8000 }
 
     /// The preview decode's long edge as the photo fits the view, in steps of 256 px so resizing
     /// the window doesn't decode again at every step: what photos opening or loaded ahead decode
@@ -1817,15 +1830,13 @@ final class MacEditorModel: ObservableObject {
         // Before's sharp area stays through any change but the crop's.
         if let shown = beforeDetailFor, shown.settings != settings.before { dropBeforeDetail() }
         requestRender()
-        // Mid-drag there's no zoomed render: the drag's end schedules one (`setDragging`).
-        guard !dragging else { return }
-        scheduleDetail(settle: .zero)
-        scheduleThumbnails()
+        // Mid-drag, the sharp area comes once the control is held still (`holdSettle`).
+        scheduleDetail(settle: dragging ? Self.holdSettle : .zero)
+        if !dragging { scheduleThumbnails() }
     }
 
     private func requestRender() {
         guard phase == .ready, engine != nil else { return }
-        if !picturePending { picturePending = true }
         renderLoop.setNeedsRender()
         scheduleBefore()
     }
@@ -1852,19 +1863,19 @@ final class MacEditorModel: ObservableObject {
             settings: shownSettings, quality: allowDecode ? .exact : .interactive, allowDecode: allowDecode,
             masks: masks.masks, overlay: overlay, scopeRegion: scopeTarget, scopeZoom: scopeZoom, scopes: showScopes,
             sharpeningMap: showsSharpeningMap)
-        let edge = previewLongEdge, generation = self.generation
+        let edge = previewLongEdge, generation = self.generation, zoomed = isZoomedIn
         return {
             engine.previewLongEdge = edge
-            return (engine.render(request), request, generation)
+            let started = ContinuousClock.now
+            let result = engine.render(request)
+            MacRenderLog.write("render \(request.quality) \(PhotoEngine.ms(since: started)) ms (\(result?.timing ?? "none")) "
+                               + "preview \(Int(edge)) px\(zoomed ? " (zoomed)" : "")")
+            return (result, request, generation)
         }
     }
 
     private func rendered(_ result: PhotoEngine.RenderResult?, request: PhotoEngine.RenderRequest, generation: Int) {
         guard generation == self.generation else { return }
-        // The exact picture of what's shown now (or its render failed): nothing more is coming.
-        if request.quality == .exact, request.settings == shownSettings, request.overlay == overlay, picturePending {
-            picturePending = false
-        }
         guard let result else { return }
         analysis = result.analysis
         picture.show(result.image, tinted: request.overlay != nil)
@@ -1875,6 +1886,7 @@ final class MacEditorModel: ObservableObject {
         if request.scopes, !sharper { scopes.set(vector: result.vectorTrace, waveform: result.waveformTrace, histogram: result.histogram) }
         if request.quality == .exact, request.settings == settings, showsEditAsIs, !request.sharpeningMap {
             lastExact = (result.image, settings)
+            prepareFullSize()
         }
         if detailWaiting, Self.analysisFits(result.analysis, settings) {
             detailWaiting = false
@@ -1894,46 +1906,87 @@ final class MacEditorModel: ObservableObject {
     /// same, landing after it, doesn't replace them with its coarser measure.
     private var sharpScopes: (area: CGRect, settings: EditSettings, zoom: Double)?
 
-    /// Once zoom and pan have been still a moment, renders the visible area from the full RAW.
-    private func scheduleDetail(settle: Duration = .milliseconds(200)) {
+    /// How long zoom and pan, or a dragged control, are still before the sharp area is rendered:
+    /// the mouse may still be down (Capture One's way). Each move before then starts it again.
+    static let holdSettle = Duration.milliseconds(100)
+    /// A pan's scopes, measured once the view is still (`setVisibleRect`).
+    private var scopeSettleTask: Task<Void, Never>?
+    /// How long the sharp area stays as it is before the whole frame is held (`Widening`): it
+    /// takes the RAW queue a few hundred ms, which a pan or edit straight after shouldn't wait for.
+    static let widenSettle = Duration.milliseconds(300)
+
+    /// Once zoom and pan (or a dragged control) have been still a moment, renders the visible area
+    /// from the full RAW.
+    private func scheduleDetail(settle: Duration = holdSettle) {
         scheduleBeforeDetail(settle: settle)
         detailTask?.cancel()
         detailWaiting = false
-        guard isZoomedIn, showsEditAsIs, let engine else {
-            if detailPending { detailPending = false }
-            return
-        }
+        let wanted = WantedEdit(engine: engine.map(ObjectIdentifier.init), settings: settings)
+        wantedEdit.withLock { $0 = wanted }
+        guard isZoomedIn, showsEditAsIs, let engine else { return }
         let generation = latestDetail.get() + 1
         latestDetail.set(generation)
-        if !detailPending { detailPending = true }
         let region = visible, s = settings
-        let longEdge = Double(max(viewPixels.width, viewPixels.height))
+        let longEdge = Double(max(canvasPixels.width, canvasPixels.height))
+        // Timing log (`MacRenderLog`): what changed since the last sharp render asked for, and when.
+        let changed = ContinuousClock.now
+        let why = region.size != detailAsked?.region.size ? "zoom" : region != detailAsked?.region ? "pan"
+            : s != detailAsked?.settings ? "edit" : "same"
+        detailAsked = (region, s)
+        let held = dragging
         detailTask = Task { [weak self] in
             if settle > .zero { try? await Task.sleep(for: settle) }
-            guard let self, !Task.isCancelled, !self.dragging, generation == self.latestDetail.get() else { return }
-            // Done (shown, failed or stale) unless it waits for the analysis or masks below; a
-            // newer render, if any, has set it again.
-            defer { if generation == self.latestDetail.get(), !self.detailWaiting { self.detailPending = false } }
-            let analysis = self.analysis, masks = self.masks.masks, scopes = self.showScopes
+            guard let self, !Task.isCancelled, generation == self.latestDetail.get() else { return }
+            // Mid-drag, no scopes: the release's exact preview measures them.
+            let analysis = self.analysis, masks = self.masks.masks, scopes = self.showScopes && !self.dragging
             let scopeRegion = self.scopeRegion, zoom = self.scopeZoom, map = self.showsSharpeningMap
             let masksFinding = if case .finding = self.masks { true } else { false }
-            guard Self.analysisFits(analysis, s), !(masksFinding && s.needsMasks) else {
+            // Held still mid-drag with the decode changed (Exposure, white balance, noise), the
+            // drag's frames don't measure the analysis for it: measured here, on the RAW queue,
+            // rather than waiting for the release's exact picture.
+            let measuresOwn = !Self.analysisFits(analysis, s)
+            guard self.dragging || !measuresOwn, !(masksFinding && s.needsMasks) else {
                 self.detailWaiting = true
                 return
             }
             let latest = self.latestDetail
-            let rendered = await Background.editorRAW {
-                engine.renderDetail(settings: s, region: region, longEdge: longEdge, analysis: analysis, masks: masks,
+            let asked = ContinuousClock.now
+            let timing = OSAllocatedUnfairLock(initialState: [String]())
+            let rendered = await Background.editorRAW { () -> PhotoEngine.DetailResult? in
+                guard latest.get() == generation else { return nil }
+                let started = ContinuousClock.now
+                timing.withLock { $0.append("queued \(PhotoEngine.ms(since: asked)) ms") }
+                let analysis = measuresOwn ? engine.analysis(for: s) : analysis
+                if measuresOwn { timing.withLock { $0.append("analysis \(PhotoEngine.ms(since: started)) ms") } }
+                let result = engine.renderDetail(settings: s, region: region, longEdge: longEdge, analysis: analysis, masks: masks,
                                     scopeRegion: scopeRegion, scopeZoom: zoom, scopes: scopes, sharpeningMap: map,
-                                    isCurrent: { latest.get() == generation })
+                                    isCurrent: { latest.get() == generation },
+                                    note: { line in timing.withLock { $0.append(line) } })
+                timing.withLock { $0.append("render \(PhotoEngine.ms(since: started)) ms") }
+                return result
             }
-            guard !Task.isCancelled, generation == latest.get(), self.engine === engine, let rendered else { return }
+            let notes = timing.withLock { $0.joined(separator: ", ") }
+            guard !Task.isCancelled, generation == latest.get(), self.engine === engine, let rendered else {
+                MacRenderLog.write("sharp \(why)\(held ? " (held)" : ""): dropped, newer asked; \(notes)")
+                return
+            }
             self.picture.detail = (rendered.image, rendered.rect)
-            // Then the whole frame held at this zoom, so pans after are finish-only; skipped if a
-            // newer render is already wanted. Its own task, so this one (and `detailPending`)
-            // ends with the area shown.
+            MacRenderLog.write("""
+                sharp \(why)\(held ? " (held)" : ""): shown \(PhotoEngine.ms(since: changed)) ms \
+                after the change (settle \(PhotoEngine.ms(settle)) ms); \(notes)
+                """)
+            // Then, once view and edit stay put (`widenSettle`), the whole frame held at this zoom
+            // so later pans are finish-only; its own task, so this one ends with the area shown.
+            // Only an edit stops it, never a pan or zoom: pans are what it's for (Dec 14: stopped
+            // by pans, each pan read the file again for 10 s).
             let widening = rendered.widening
-            Task { await Background.editorRAW { widening.run(isCurrent: { latest.get() == generation }) } }
+            let stillWanted = self.isStillWanted(engine: engine, settings: s)
+            Task { [weak self] in
+                try? await Task.sleep(for: Self.widenSettle)
+                guard stillWanted(), self?.isZoomedIn == true else { return }
+                let took = await Self.timed(on: Background.editorRAW) { widening.run(isCurrent: stillWanted) }
+                MacRenderLog.write("whole frame held: \(took)\(stillWanted() ? "" : " (the edit changed: stopped)")")
+            }
             // Scopes from the full-resolution pixels while the view and area stay put; none if
             // the area isn't within the zoomed view (the preview's measure stands).
             if region == self.visible, scopeRegion == self.scopeRegion, zoom == self.scopeZoom, scopes,
@@ -1942,6 +1995,64 @@ final class MacEditorModel: ObservableObject {
                 self.sharpScopes = (scopeRegion ?? region, s, zoom)
             }
         }
+    }
+
+    /// Not zoomed in, once the exact picture is shown and the editor has been still a moment
+    /// (`widenSettle`): the whole frame held at full size (`PhotoEngine.prepareFullSize`), so a
+    /// click to 100 % is finish-only. Skipped if anything changes first (`latestDetail`).
+    private func prepareFullSize() {
+        guard !isZoomedIn, let engine, Self.analysisFits(analysis, settings), !(masks.isFinding && settings.needsMasks)
+        else { return }
+        let s = settings, analysis = self.analysis, masks = self.masks.masks
+        // Only an edit (or another photo) stops it: zooming in is what it's for.
+        let wanted = WantedEdit(engine: ObjectIdentifier(engine), settings: s)
+        wantedEdit.withLock { $0 = wanted }
+        let stillWanted = isStillWanted(engine: engine, settings: s)
+        // The zoomed preview too, held beside the fitted one (`PhotoEngine.preparePreview`):
+        // zooming in then neither decodes nor makes masks.
+        let fitted = previewLongEdge, zoomedEdge = zoomedPreviewEdge
+        engine.keptPreviewEdges = [fitted, zoomedEdge]
+        Task {
+            try? await Task.sleep(for: Self.widenSettle)
+            guard stillWanted() else { return }
+            if zoomedEdge != fitted {
+                let took = await Self.timed(on: Background.prime) {
+                    engine.preparePreview(longEdge: zoomedEdge, settings: s, masks: masks, isCurrent: stillWanted)
+                }
+                MacRenderLog.write("zoomed preview \(Int(zoomedEdge)) px prepared: \(took)")
+                guard stillWanted() else { return }
+            }
+            let took = await Self.timed(on: Background.editorRAW) {
+                engine.prepareFullSize(settings: s, analysis: analysis, masks: masks, isCurrent: stillWanted)
+            }
+            MacRenderLog.write("full size prepared: \(took)\(stillWanted() ? "" : " (the edit changed: stopped)")")
+        }
+    }
+
+    /// `work` on a background queue (`Background.editorRAW`, `.prime`), for the render log:
+    /// "queued N ms, took N ms".
+    private static func timed(on queue: (@escaping @Sendable () -> String) async -> String,
+                              _ work: @escaping @Sendable () -> Void) async -> String {
+        let asked = ContinuousClock.now
+        return await queue {
+            let started = ContinuousClock.now
+            work()
+            return "queued \(PhotoEngine.ms(since: asked)) ms, took \(PhotoEngine.ms(since: started)) ms"
+        }
+    }
+
+    /// The photo (its engine) and edit the sharp area is wanted for now, readable from the RAW
+    /// queue: the whole frame held (`Widening`, `prepareFullSize`) stops only if these change.
+    private struct WantedEdit: Equatable {
+        let engine: ObjectIdentifier?
+        let settings: EditSettings
+    }
+    private let wantedEdit = OSAllocatedUnfairLock<WantedEdit?>(initialState: nil)
+
+    /// Whether `settings` on `engine` is still the edit wanted (`wantedEdit`): any thread.
+    private func isStillWanted(engine: PhotoEngine, settings: EditSettings) -> @Sendable () -> Bool {
+        let wanted = WantedEdit(engine: ObjectIdentifier(engine), settings: settings), box = wantedEdit
+        return { box.withLock { $0 } == wanted }
     }
 
     /// Zoomed in far enough that a sharp render of the visible area is drawn over the preview.
@@ -1998,17 +2109,15 @@ final class MacEditorModel: ObservableObject {
     private var beforeDetailFor: BeforeKey?
     private var beforeDetailAsked: BeforeKey?
     private let latestBeforeDetail = LatestGeneration()
-    /// Before's sharp zoomed area is on its way (`isWorking`).
-    @Published private(set) var beforeDetailPending = false
 
     /// Once zoom and pan have been still a moment, renders Before's part of the visible area
     /// from the full RAW, as `scheduleDetail` does the edit's.
-    private func scheduleBeforeDetail(settle: Duration = .milliseconds(200)) {
+    private func scheduleBeforeDetail(settle: Duration = holdSettle) {
         guard comparing, isZoomedIn, !dragging, let engine else {
             if !(comparing && isZoomedIn) { dropBeforeDetail() }
             return
         }
-        let key = BeforeKey(settings: settings.before, longEdge: Double(max(viewPixels.width, viewPixels.height)),
+        let key = BeforeKey(settings: settings.before, longEdge: Double(max(canvasPixels.width, canvasPixels.height)),
                             region: visible)
         // Shown, or on its way: a change to the edit doesn't start it again.
         guard key != beforeDetailFor, key != beforeDetailAsked else { return }
@@ -2016,12 +2125,10 @@ final class MacEditorModel: ObservableObject {
         beforeDetailTask?.cancel()
         let generation = latestBeforeDetail.get() + 1
         latestBeforeDetail.set(generation)
-        if !beforeDetailPending { beforeDetailPending = true }
         let latest = latestBeforeDetail
         beforeDetailTask = Task { [weak self] in
             if settle > .zero { try? await Task.sleep(for: settle) }
             guard let self, !Task.isCancelled, generation == latest.get() else { return }
-            defer { if generation == latest.get() { self.beforeDetailPending = false } }
             // A drag began while it settled: asked again when the drag ends.
             guard !self.dragging else { self.beforeDetailAsked = nil; return }
             let rendered = await Background.editorRAW {
@@ -2041,7 +2148,6 @@ final class MacEditorModel: ObservableObject {
         beforeDetailTask?.cancel()
         beforeDetailFor = nil
         beforeDetailAsked = nil
-        if beforeDetailPending { beforeDetailPending = false }
         picture.clearBeforeDetail()
     }
 
@@ -2347,4 +2453,38 @@ private final class ShownRAW: @unchecked Sendable {
     private var url: URL?
     func set(_ url: URL?) { lock.withLock { self.url = url } }
     func get() -> URL? { lock.withLock { url } }
+}
+
+/// The Mac editor's render timings (preview renders, slider frames, the sharp zoomed area, the
+/// whole frame held), in ~/Library/Logs/Lightsmith/render.log: the unified log needs admin
+/// rights to read. Past 2 MB it becomes render.old.log and starts again (`RollingLogFile`). On its
+/// own queue, never the render's or the main thread.
+enum MacRenderLog {
+    private static let file = RollingLogFile(
+        folder: FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Logs/Lightsmith"),
+        name: "render", maxBytes: 2_000_000)
+
+    static func write(_ line: String) {
+        let stamped = RollingLogFile.stamp() + " " + line
+        queue.async { file.append(stamped) }
+    }
+
+    /// The log (the older part first, if it has rolled over) saved where the owner picks: it
+    /// lives in the app's container, which macOS lets no other app read, even with sudo.
+    @MainActor static func save() {
+        let text = queue.sync { file.contents() }
+        let panel = NSSavePanel()
+        let name = DateFormatter()
+        name.dateFormat = "yyyy-MM-dd HH.mm"
+        panel.nameFieldStringValue = "Lightsmith render log \(name.string(from: Date())).log"
+        panel.directoryURL = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
+        guard panel.runModal() == .OK, let out = panel.url else { return }
+        do {
+            try text.write(to: out)
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
+
+    private static let queue = DispatchQueue(label: "Lightsmith.MacRenderLog", qos: .utility)
 }

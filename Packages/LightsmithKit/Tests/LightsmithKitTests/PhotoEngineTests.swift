@@ -19,7 +19,8 @@ final class PhotoEngineTests: XCTestCase {
         return s
     }
 
-    private func bytes(_ image: CGImage) -> [UInt8] {
+    /// `image`'s pixels as 8-bit Display P3 RGBA.
+    static func bytes(_ image: CGImage) -> [UInt8] {
         let ctx = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
                             space: EditRenderer.displayP3, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
@@ -29,7 +30,7 @@ final class PhotoEngineTests: XCTestCase {
 
     private func maxDifference(_ a: CGImage, _ b: CGImage) -> Int {
         guard a.width == b.width, a.height == b.height else { return .max }
-        return zip(bytes(a), bytes(b)).map { abs(Int($0) - Int($1)) }.max() ?? 0
+        return zip(Self.bytes(a), Self.bytes(b)).map { abs(Int($0) - Int($1)) }.max() ?? 0
     }
 
     /// An exact render is the finish of a fresh decode with the settings' own analysis: what
@@ -113,6 +114,32 @@ final class PhotoEngineTests: XCTestCase {
         }
     }
 
+    /// A Mac's zoomed preview made ahead (`preparePreview`) and kept beside the fitted one:
+    /// zooming in and back out neither decodes nor makes masks, and the zoomed picture is the
+    /// same as one decoded on the spot.
+    func testAPreparedZoomedPreviewIsUsedAndKept() throws {
+        let source = try Self.source()
+        let masks = ZoomedRenderTests.masks(ZoomedRenderTests.map { x, _ in x > 34 })
+        var s = ZoomedRenderTests.maskedEdit
+        s.baseExposure = EditSettings.unedited(source).baseExposure
+        let engine = PhotoEngine(source: source, baseExposure: s.baseExposure, previewLongEdge: 1800)
+        engine.keptPreviewEdges = [1800, 2200]
+        _ = try XCTUnwrap(engine.render(.init(settings: s, masks: masks)))
+        engine.preparePreview(longEdge: 2200, settings: s, masks: masks, isCurrent: { true })
+        let decodes = engine.decodes
+        engine.previewLongEdge = 2200
+        let zoomed = try XCTUnwrap(engine.render(.init(settings: s, masks: masks)))
+        XCTAssertEqual(engine.decodes, decodes, "zoomed in: decoded again")
+        XCTAssertEqual(engine.previewMapsMade, 3, "zoomed in: masks made again (beyond the prepared ones)")
+        engine.previewLongEdge = 1800
+        _ = try XCTUnwrap(engine.render(.init(settings: s, masks: masks)))
+        XCTAssertEqual(engine.decodes, decodes, "zoomed out: the fitted decode wasn't kept")
+
+        let fresh = PhotoEngine(source: source, baseExposure: s.baseExposure, previewLongEdge: 2200)
+        let direct = try XCTUnwrap(fresh.render(.init(settings: s, masks: masks)))
+        XCTAssertEqual(maxDifference(zoomed.image, direct.image), 0, "prepared against decoded on the spot")
+    }
+
     /// A new preview size decodes once, at the next render that may decode; a drag meanwhile
     /// resamples what's held rather than decoding.
     func testANewPreviewSizeDecodesOnceAndNotWhileDragging() throws {
@@ -169,6 +196,22 @@ final class PhotoEngineTests: XCTestCase {
         XCTAssertEqual(pool.loaded, [urls[2], urls[0]], "the least recent dropped")
         pool.memoryBudget = 0
         XCTAssertEqual(pool.loaded, [urls[0]], "the last used stays whatever it costs")
+    }
+
+    /// Prepared at full size, a zoom to "100 %" that asks for a touch less (the view's rounding
+    /// and margins) uses it: no file read.
+    func testNearlyFullSizeZoomUsesThePreparedFrame() throws {
+        let source = try Self.source()
+        let s = Self.edit(source)
+        let engine = PhotoEngine(source: source, baseExposure: s.baseExposure)
+        let analysis = engine.analysis(for: s)
+        engine.prepareFullSize(settings: s, analysis: analysis, masks: nil, isCurrent: { true })
+        let read = engine.zoomedDecodes
+        let region = CGRect(x: 0.3, y: 0.2, width: 0.4, height: 0.4)
+        let full = s.finishedSize(of: source.size)
+        let longEdge = 0.98 * max(region.width * full.width, region.height * full.height)
+        _ = try XCTUnwrap(engine.renderDetail(settings: s, region: region, longEdge: longEdge, analysis: analysis, masks: nil))
+        XCTAssertEqual(engine.zoomedDecodes, read, "read the file again at 98 % of full size")
     }
 
     /// The zoomed-in area: the same as rendering the region through `ZoomedRender`, and skipped
@@ -257,5 +300,44 @@ final class PhotoEngineTests: XCTestCase {
         XCTAssertEqual(delivered.last, 10)
         XCTAssertLessThan(delivered.count, 6, "states in between skipped: \(delivered)")
         XCTAssertEqual(delivered, delivered.sorted())
+    }
+}
+
+final class AnalysisDetailTests: XCTestCase {
+    /// On a RAF on LibRaw, the analysis' decode is too small for our noise reduction and RAW
+    /// Sharpening: it fits settings that differ only in those, and in nothing else that decodes.
+    /// Needs a RAF (LIGHTSMITH_TEST_RAF, or LIGHTSMITH_SAMPLES=1).
+    func testRAFAnalysisFitsRAWSharpeningAndNoiseReduction() throws {
+        guard let url = AutoReference.selectedRAFs.first(where: { $0.pathExtension.uppercased() == "RAF" })
+        else { throw XCTSkip("Set LIGHTSMITH_TEST_RAF.") }
+        if LibRawBacking.needsPreparing(url) { _ = try LibRawBacking.prepare(url) }
+        let source = try EditRenderer.Source(url: url)
+        XCTAssertTrue(source.analysisSkipsDetail)
+        var s = EditSettings.unedited(source)
+        s.noise = source.tunedNoise
+        let analysis = try EditAnalysis.analyze(source, settings: s)
+        var sharper = s
+        sharper.noise?.sharpness = 0.95
+        sharper.noise?.radius = 1.4
+        sharper.noise?.luminance = 0.6
+        XCTAssertTrue(analysis.matches(sharper), "RAW Sharpening and noise reduction: measures the same")
+        var colour = s
+        colour.noise?.color = (s.noise?.color ?? 0) + 0.3
+        XCTAssertFalse(analysis.matches(colour), "colour noise reduction reaches the small decode")
+        var brighter = sharper
+        brighter.exposure += 0.5
+        XCTAssertFalse(analysis.matches(brighter))
+    }
+
+    /// Anything else (here a linear DNG) is measured again for any noise change.
+    func testOtherRAWsMeasureAgain() throws {
+        let source = try ZoomedRenderTests.fixture()
+        XCTAssertFalse(source.analysisSkipsDetail)
+        var s = EditSettings.unedited(source)
+        s.noise = EditSettings.Noise(luminance: 0.2, color: 0.3, sharpness: 0.2)
+        let analysis = try EditAnalysis.analyze(source, settings: s)
+        var sharper = s
+        sharper.noise?.sharpness = 0.9
+        XCTAssertFalse(analysis.matches(sharper))
     }
 }

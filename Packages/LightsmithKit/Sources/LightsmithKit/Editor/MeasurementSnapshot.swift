@@ -144,7 +144,9 @@ extension EditAnalysis {
         guard snapshot.key.matches(snapshot.decodedWith), snapshot.airlight.count == 3 else { return nil }
         self.init(airlight: SIMD3(snapshot.airlight[0], snapshot.airlight[1], snapshot.airlight[2]),
                   darkChannel: snapshot.darkChannel.image, base: snapshot.base.image,
-                  blackStops: snapshot.blackStops, decodedWith: snapshot.decodedWith)
+                  blackStops: snapshot.blackStops, decodedWith: snapshot.decodedWith,
+                  // Not saved (the stored format stays): a noise change measures again, once.
+                  skipsDetail: false)
     }
 }
 

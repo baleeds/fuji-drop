@@ -77,6 +77,24 @@ final class ZoomedRenderTests: XCTestCase {
         XCTAssertEqual(zoomed.decodes, 3, "panning past what's held decodes again")
     }
 
+    /// A render nobody wants any more gives way at the next stage: before reading the file, and
+    /// (held) before the finish; a wanted one after it still renders.
+    func testAbandonsBetweenStages() throws {
+        let source = try Self.fixture()
+        let s = EditSettings()
+        let zoomed = ZoomedRender()
+        let region = CGRect(x: 0.3, y: 0.2, width: 0.35, height: 0.3)
+        XCTAssertThrowsError(try zoomed.render(source, settings: s, scale: 1, region: region, analysis: nil, masks: nil,
+                                               isCurrent: { false })) { XCTAssertTrue($0 is ZoomedRender.Abandoned) }
+        XCTAssertEqual(zoomed.decodes, 0, "read the file for a render nobody wants")
+        var asked = 0
+        XCTAssertThrowsError(try zoomed.render(source, settings: s, scale: 1, region: region, analysis: nil, masks: nil,
+                                               isCurrent: { asked += 1; return asked < 2 })) { XCTAssertTrue($0 is ZoomedRender.Abandoned) }
+        XCTAssertEqual(zoomed.decodes, 1)
+        _ = try zoomed.render(source, settings: s, scale: 1, region: region, analysis: nil, masks: nil)
+        XCTAssertEqual(zoomed.decodes, 1, "the decode read before giving way is held")
+    }
+
     /// Holding two decodes, an edit and Before beside it render in turn without decoding again;
     /// panning replaces each one's area rather than pushing the other out.
     func testTwoHeldDecodesDontDecodeOverEachOther() throws {
@@ -174,11 +192,11 @@ final class ZoomedRenderTests: XCTestCase {
         _ = try zoomed.render(source, settings: s, scale: 1, region: region, analysis: analysis, masks: masks)
         XCTAssertEqual(zoomed.decodes, 1)
         let areaBytes = zoomed.heldBytes
-        try zoomed.widen(source, settings: s, scale: 1, analysis: analysis, masks: masks)
+        try zoomed.holdWhole(source, settings: s, scale: 1, analysis: analysis, masks: masks)
         XCTAssertEqual(zoomed.decodes, 2, "the whole picture decoded once")
         XCTAssertGreaterThan(zoomed.heldBytes, areaBytes)
         let made = zoomed.mapsMade
-        try zoomed.widen(source, settings: s, scale: 1, analysis: analysis, masks: masks)
+        try zoomed.holdWhole(source, settings: s, scale: 1, analysis: analysis, masks: masks)
         XCTAssertEqual(zoomed.decodes, 2, "already whole: nothing to do")
 
         let whole = try EditRenderer.render(source, settings: s, analysis: analysis, masks: masks)
@@ -192,16 +210,16 @@ final class ZoomedRenderTests: XCTestCase {
         XCTAssertEqual(zoomed.mapsMade, made, "nor masks")
 
         let small = ZoomedRender()
-        small.widenLimit = zoomed.heldBytes / 2
+        small.wholeLimit = zoomed.heldBytes / 2
         _ = try small.render(source, settings: s, scale: 1, region: region, analysis: analysis, masks: masks)
-        try small.widen(source, settings: s, scale: 1, analysis: analysis, masks: masks)
-        XCTAssertEqual(small.decodes, 1, "past its limit: not widened")
+        try small.holdWhole(source, settings: s, scale: 1, analysis: analysis, masks: masks)
+        XCTAssertEqual(small.decodes, 1, "past its limit: not held whole")
 
-        var other = s
-        other.exposure = 0.4
-        _ = try zoomed.render(source, settings: other, scale: 1, region: region, analysis: nil, masks: masks)
-        try zoomed.widen(source, settings: s, scale: 1, analysis: analysis, masks: masks)
-        XCTAssertEqual(zoomed.decodes, 3, "an edit since: the old settings aren't widened")
+        let ahead = ZoomedRender()
+        try ahead.holdWhole(source, settings: s, scale: 1, analysis: analysis, masks: masks)
+        XCTAssertEqual(ahead.decodes, 1, "held whole before any render")
+        _ = try ahead.render(source, settings: s, scale: 1, region: region, analysis: analysis, masks: masks)
+        XCTAssertEqual(ahead.decodes, 1, "the first zoom: finish-only")
     }
 
     /// On a RAF on LibRaw, a RAW Sharpening change develops the held light again and keeps the

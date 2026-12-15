@@ -75,7 +75,6 @@ enum RenderLog {
         let name = fileStampFormatter.string(from: Date()) + ".log"
         queue.async {
             append(mark)
-            try? handle?.synchronize()
             let fm = FileManager.default
             try? fm.createDirectory(at: reportsURL, withIntermediateDirectories: true)
             try? tail(reportBytes).write(to: reportsURL.appendingPathComponent(name))
@@ -95,19 +94,9 @@ enum RenderLog {
     /// Renders waiting to be measured, and the most allowed.
     private static let backlog = OSAllocatedUnfairLock(initialState: 0)
     private static let maxPending = 4
-    nonisolated(unsafe) private static var handle: FileHandle?
-
     private static let directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-    private static let url = directory.appendingPathComponent("render.log")
-    private static let oldURL = directory.appendingPathComponent("render.old.log")
+    private static let file = RollingLogFile(folder: directory, name: "render", maxBytes: maxBytes)
     private static let reportsURL = directory.appendingPathComponent("Black Frame Reports", isDirectory: true)
-
-    private static let stampFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
-        return f
-    }()
 
     /// Report file names: UTC to the millisecond, so they sort in order and never collide.
     private static let fileStampFormatter: DateFormatter = {
@@ -121,53 +110,10 @@ enum RenderLog {
     /// `line` with the time and the memory the app has left now (when it happened, not when
     /// it's written).
     private static func stamp(_ line: String) -> String {
-        "\(stampFormatter.string(from: Date())) avail=\(os_proc_available_memory() / 1_048_576)MB \(line)"
+        "\(RollingLogFile.stamp()) avail=\(os_proc_available_memory() / 1_048_576)MB \(line)"
     }
 
-    /// Appends a line, reopening the log if it was deleted (e.g. in the Files app) and rolling
-    /// it over past `maxBytes`.
-    private static func append(_ line: String) {
-        let fm = FileManager.default
-        if handle != nil, !fm.fileExists(atPath: url.path) {
-            try? handle?.close()
-            handle = nil
-        }
-        if handle == nil { handle = open() }
-        guard let h = handle else { return }
-        if (try? h.offset()) ?? 0 >= maxBytes {
-            try? h.close()
-            handle = nil
-            try? fm.removeItem(at: oldURL)
-            do {
-                try fm.moveItem(at: url, to: oldURL)
-            } catch {
-                // Couldn't keep it as the old log: start again rather than outgrow the cap.
-                try? Data().write(to: url)
-            }
-            handle = open()
-        }
-        try? handle?.write(contentsOf: Data((line + "\n").utf8))
-    }
+    private static func append(_ line: String) { file.append(line) }
 
-    /// The log's last `count` bytes, from the old log too when the current one is shorter,
-    /// starting at a whole line.
-    private static func tail(_ count: Int) -> Data {
-        let current = (try? Data(contentsOf: url)) ?? Data()
-        var data = current.suffix(count)
-        if data.count < count, let older = try? Data(contentsOf: oldURL) {
-            data = older.suffix(count - data.count) + data
-        }
-        if data.count == count, let newline = data.firstIndex(of: UInt8(ascii: "\n")) {
-            data = data[data.index(after: newline)...]
-        }
-        return Data(data)
-    }
-
-    /// The log open for appending, at its end.
-    private static func open() -> FileHandle? {
-        if !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path, contents: nil) }
-        let h = try? FileHandle(forWritingTo: url)
-        _ = try? h?.seekToEnd()
-        return h
-    }
+    private static func tail(_ count: Int) -> Data { file.tail(count) }
 }

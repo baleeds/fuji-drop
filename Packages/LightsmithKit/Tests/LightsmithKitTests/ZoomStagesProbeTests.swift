@@ -87,7 +87,7 @@ final class ZoomStagesProbeTests: XCTestCase {
             let widens = run >= 2
             zoomed.release()
             let cold = try shown(s, centre)
-            let widen = widens ? try ms { try zoomed.widen(source, settings: s, scale: 1, analysis: analysis(s), masks: masks) } : 0
+            let widen = widens ? try ms { try zoomed.holdWhole(source, settings: s, scale: 1, analysis: analysis(s), masks: masks) } : 0
             let again = try shown(s, centre), slider = try shown(other, centre), fin = try shown(finishSharper, centre)
             let raw = try shown(rawSharper, centre), pan = try shown(s, panned), back = try shown(s, centre)
             report += String(format: "%@ %d: first zoom %.0f (widen %.0f) | same again %.0f | Saturation %.0f | Sharpening %.0f | RAW Sharpening %.0f | pan %.0f | back %.0f | held %@\n",
@@ -116,6 +116,57 @@ final class ZoomStagesProbeTests: XCTestCase {
         step("Sharpening", finishSharper, centre)
         step("RAW Sharpening", rawSharper, centre)
         step("pan", rawSharper, panned)
+
+        // Zooming in on an open photo, its full size prepared once its picture was shown.
+        for run in 0..<2 {
+            let opened = PhotoEngine(source: source, baseExposure: s.baseExposure, previewLongEdge: 3072)
+            let result = opened.render(.init(settings: s, masks: masks))
+            let prepare = ms { opened.prepareFullSize(settings: s, analysis: result?.analysis, masks: masks, isCurrent: { true }) }
+            let area = ms { _ = opened.renderDetail(settings: s, region: centre, longEdge: 3000, analysis: result?.analysis, masks: masks) }
+            let pan = ms { _ = opened.renderDetail(settings: s, region: panned, longEdge: 3000, analysis: result?.analysis, masks: masks) }
+            report += String(format: "prepared %d (prepare %.0f): zoom %.0f, pan %.0f\n", run, prepare, area, pan)
+        }
+
+        // Holding Exposure still mid-drag, zoomed in: a drag frame (approximated, no decode),
+        // then the zoomed render measuring its own analysis.
+        for (run, stops) in [0.3, 0.6].enumerated() {
+            var exposed = s
+            exposed.exposure += stops
+            let frame = ms { _ = engine.render(.init(settings: exposed, quality: .interactive, allowDecode: false, masks: masks)) }
+            var a: EditAnalysis?
+            let measure = ms { a = engine.analysis(for: exposed) }
+            let area = ms { _ = engine.renderDetail(settings: exposed, region: centre, longEdge: 3000, analysis: a, masks: masks) }
+            let next = ms { _ = engine.render(.init(settings: exposed, quality: .interactive, allowDecode: false, masks: masks)) }
+            report += String(format: "Exposure hold %d: drag frame %.0f | analysis %.0f + area %.0f = %.0f | next drag frame %.0f\n",
+                             run, frame, measure, area, measure + area, next)
+        }
+
+        // The scopes' share: a pan's preview render (the picture held: scopes only) and the sharp
+        // area, with them and without.
+        for run in 0..<3 {
+            let region = run == 0 ? centre : centre.offsetBy(dx: 0.01 * Double(run), dy: 0)
+            let previewScopes = ms { _ = engine.render(.init(settings: s, masks: masks, scopeRegion: region)) }
+            let previewNone = ms { _ = engine.render(.init(settings: s, masks: masks, scopeRegion: region, scopes: false)) }
+            let warm = ms { _ = engine.renderDetail(settings: s, region: region, longEdge: 3000, analysis: analyses[0], masks: masks, scopes: false) }
+            let areaScopes = ms { _ = engine.renderDetail(settings: s, region: region, longEdge: 3000, analysis: analyses[0], masks: masks) }
+            let areaNone = ms { _ = engine.renderDetail(settings: s, region: region, longEdge: 3000, analysis: analyses[0], masks: masks, scopes: false) }
+            var measured: Scopes?
+            let measure = ms { measured = Scopes.measure(CIImage(cgImage: engine.renderDetail(settings: s, region: region, longEdge: 3000, analysis: analyses[0], masks: masks, scopes: false)!.image)) }
+            let traces = ms { _ = (measured?.vectorImage(), measured?.waveformImage()) }
+            report += String(format: "scopes %d: preview render %.0f (without scopes %.0f) | sharp area: first %.0f, with scopes %.0f, without %.0f | render + measure %.0f, traces %.0f\n",
+                             run, previewScopes, previewNone, warm, areaScopes, areaNone, measure, traces)
+        }
+
+        // Paging while zoomed in: the next photo's engine preloaded (`preload`: its preview
+        // rendered), then opened at the same zoom.
+        for run in 0..<2 {
+            let next = PhotoEngine(source: source, baseExposure: s.baseExposure, previewLongEdge: 3072)
+            let preload = ms { next.preload(settings: s) }
+            var result: PhotoEngine.RenderResult?
+            let preview = ms { result = next.render(.init(settings: s, masks: masks)) }
+            let area = ms { _ = next.renderDetail(settings: s, region: centre, longEdge: 3000, analysis: result?.analysis, masks: masks) }
+            report += String(format: "preloaded %d (preload %.0f): preview %.0f + area %.0f = %.0f\n", run, preload, preview, area, preview + area)
+        }
         print(report)
     }
 }

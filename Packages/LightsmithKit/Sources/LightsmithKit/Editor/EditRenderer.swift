@@ -40,6 +40,14 @@ public enum EditRenderer {
         .cacheIntermediates: false,
         .workingFormat: CIFormat.RGBAh,
     ])
+    /// A slider's interactive frames (`Quality.interactive`), drawn on their own context (its own
+    /// GPU command queue) so they don't wait behind a big render on `context` (the release's
+    /// exact picture, the sharp zoomed area): on a Mac, frames during a full-size render took
+    /// 42 ms here against 123 on the shared one (14 with nothing else running).
+    nonisolated(unsafe) public static let interactiveContext = CIContext(options: [
+        .cacheIntermediates: false,
+        .workingFormat: CIFormat.RGBAh,
+    ])
     public static let displayP3 = CGColorSpace(name: CGColorSpace.displayP3)!
     public static let linearSRGB = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
 
@@ -1306,6 +1314,24 @@ extension EditRenderer {
     /// Renders `image` (or an already-finished CIImage) to an 8-bit Display P3 CGImage for the screen.
     public static func cgImage(_ image: CIImage) -> CGImage? {
         context.createCGImage(image, from: image.extent, format: .RGBA8, colorSpace: displayP3)
+    }
+
+    /// `rect` of `image` drawn into memory now, as an 8-bit Display P3 CGImage (not when first
+    /// shown, as `createCGImage` may): the draw's time is the render's, and a stale one can be
+    /// let go before it. Core Image can't stop a draw under way; drawing in bands to stop between
+    /// them cost about 50 % more on a Mac (each band works out the wide blurs again, Dec 14).
+    public static func cgImage(_ image: CIImage, rect: CGRect, context: CIContext = context) -> CGImage? {
+        let r = rect.integral
+        guard r.width >= 1, r.height >= 1, r.width.isFinite, r.height.isFinite else { return nil }
+        let width = Int(r.width), height = Int(r.height), rowBytes = width * 4
+        guard let data = CFDataCreateMutable(nil, rowBytes * height) else { return nil }
+        CFDataSetLength(data, rowBytes * height)
+        guard let base = CFDataGetMutableBytePtr(data) else { return nil }
+        context.render(image, toBitmap: base, rowBytes: rowBytes, bounds: r, format: .RGBA8, colorSpace: displayP3)
+        guard let provider = CGDataProvider(data: data) else { return nil }
+        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: rowBytes,
+                       space: displayP3, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
 
     /// Renders the full-resolution edit as a 10-bit Display P3 HEIC carrying `source`'s EXIF,

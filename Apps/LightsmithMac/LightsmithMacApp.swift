@@ -43,6 +43,13 @@ struct LightsmithMacApp: App {
                 .background(WindowFrameMemory(name: "Keepers Main Window"))
                 .background(NeutralWindow())
         }
+        .commands {
+            // The editor's render timings (`MacRenderLog`), kept in the app's own container, which
+            // nothing else may read: saved where the owner picks.
+            CommandGroup(after: .help) {
+                Button("Save Render Log…") { MacRenderLog.save() }
+            }
+        }
         .onChange(of: scenePhase, initial: true) {
             switch scenePhase {
             case .active:

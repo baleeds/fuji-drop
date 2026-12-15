@@ -29,9 +29,20 @@ public struct EditAnalysis: @unchecked Sendable {
     public let blackStops: Double
     /// The settings it was measured with: valid for any settings with the same decode.
     let decodedWith: EditSettings
+    /// Measured from a decode our noise reduction and RAW Sharpening don't reach
+    /// (`EditRenderer.Source.analysisSkipsDetail`): it fits settings that differ only in those.
+    let skipsDetail: Bool
 
-    /// Whether it can be used for `s` (measured from the same decode).
-    public func matches(_ s: EditSettings) -> Bool { decodedWith.sameDecode(as: s) }
+    /// Whether it can be used for `s` (measured from the same decode, or one that differs only in
+    /// what didn't reach it).
+    public func matches(_ s: EditSettings) -> Bool {
+        guard skipsDetail, let noise = s.noise, var measured = decodedWith.noise else { return decodedWith.sameDecode(as: s) }
+        // Of the noise settings, only colour noise reduction reaches such a decode.
+        measured.color = noise.color
+        var t = s
+        t.noise = measured
+        return decodedWith.sameDecode(as: t)
+    }
 
     /// Whether `settings` uses anything that needs an analysis: Dehaze, Highlights and Shadows,
     /// and a mask's Highlights, which measure each pixel's region from its base layer (without it,
@@ -45,11 +56,12 @@ public struct EditAnalysis: @unchecked Sendable {
     /// Decodes at `decodeLongEdge` and measures.
     public static func analyze(_ source: EditRenderer.Source, settings s: EditSettings) throws -> EditAnalysis {
         analyze(decoded: try EditRenderer.decode(source, settings: s, scale: source.scale(forLongEdge: decodeLongEdge)),
-                settings: s)
+                settings: s, skipsDetail: source.analysisSkipsDetail)
     }
 
     /// Measures a decode made with `s`'s exposure and white balance at `decodeLongEdge`.
-    public static func analyze(decoded full: CIImage, settings s: EditSettings) -> EditAnalysis {
+    /// `skipsDetail`: the decode's source's `analysisSkipsDetail`.
+    public static func analyze(decoded full: CIImage, settings s: EditSettings, skipsDetail: Bool = false) -> EditAnalysis {
         let k = longEdge / max(full.extent.width, full.extent.height)
         let decoded = full.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: k, kCIInputAspectRatioKey: 1])
         let extent = decoded.extent.integral
@@ -90,7 +102,7 @@ public struct EditAnalysis: @unchecked Sendable {
 
         return EditAnalysis(airlight: airlight, darkChannel: hazeMap,
                             base: EditRenderer.lumaImage(baseLum, width: w, height: h),
-                            blackStops: blackStops, decodedWith: s)
+                            blackStops: blackStops, decodedWith: s, skipsDetail: skipsDetail)
     }
 
     /// The haze map: per pixel, the min over channels of colour / airlight, opened (eroded,

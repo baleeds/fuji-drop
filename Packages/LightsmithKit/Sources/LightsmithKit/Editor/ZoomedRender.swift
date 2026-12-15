@@ -41,21 +41,30 @@ public final class ZoomedRender: @unchecked Sendable {
 
     public init() {}
 
+    /// Thrown between stages (reading the file, developing, before the finish) once
+    /// `isCurrent` says a newer render is wanted: Core Image can't stop a draw already on the
+    /// GPU, so a stale render gives way at the next stage instead.
+    public struct Abandoned: Error {}
+
     /// `region` (normalized, top-left origin, in the finished picture) rendered at `scale`
     /// (of the full-resolution finished picture), with the pixel rect it covers in the
     /// returned image's extent. As `EditRenderer.render` otherwise.
     /// `note`: what went wrong and was worked round (a black decode), for the editor's log.
     public func render(_ source: EditRenderer.Source, settings s: EditSettings, scale: Double, region: CGRect,
                        analysis: EditAnalysis?, masks: EditMasks?, sharpeningMap: Bool = false,
-                       note: (String) -> Void = { _ in }) throws -> (image: CIImage, rect: CGRect) {
-        let decoded = try decode(source, settings: s, scale: scale, region: region, note: note)
+                       isCurrent: () -> Bool = { true }, note: (String) -> Void = { _ in }) throws -> (image: CIImage, rect: CGRect) {
+        let decoded = try decode(source, settings: s, scale: scale, region: region, isCurrent: isCurrent, note: note)
+        guard isCurrent() else { throw Abandoned() }
+        // Building the finish draws any masks not held yet (`HeldMaps`).
+        let built = ContinuousClock.now, madeBefore = decoded.maps.made
         var finished = try EditRenderer.$heldMaps.withValue(decoded.maps) {
             try EditRenderer.render(source, decoded: decoded.image, settings: s, analysis: analysis, masks: masks)
         }
+        note("finish built \(PhotoEngine.ms(since: built)) ms (maps made: \(decoded.maps.made - madeBefore))")
         if sharpeningMap {
             finished = SharpeningMap.compose(sharpened: finished, plain: try plainPicture(
                 source, settings: s, scale: scale, region: region, extent: finished.extent, maps: decoded.maps,
-                analysis: analysis, masks: masks, note: note))
+                analysis: analysis, masks: masks, isCurrent: isCurrent, note: note))
         }
         let e = finished.extent
         return (finished, region.denormalized(in: e).integral.intersection(e))
@@ -67,7 +76,7 @@ public final class ZoomedRender: @unchecked Sendable {
     /// `extent`: the finished picture's.
     private func plainPicture(_ source: EditRenderer.Source, settings s: EditSettings, scale: Double, region: CGRect,
                               extent: CGRect, maps: HeldMaps, analysis: EditAnalysis?, masks: EditMasks?,
-                              note: (String) -> Void) throws -> CIImage {
+                              isCurrent: () -> Bool, note: (String) -> Void) throws -> CIImage {
         let settings = SharpeningMap.decodedWithoutSharpening(s, source: source)
         let rect = region.denormalized(in: extent).integral.intersection(extent)
         let placed = s.placedPatches
@@ -76,6 +85,7 @@ public final class ZoomedRender: @unchecked Sendable {
             return p.image
         }
         let decoded = try decode(source, settings: settings, scale: scale, region: region, note: note, holding: false)
+        guard isCurrent() else { throw Abandoned() }
         let finished = try EditRenderer.$heldMaps.withValue(HeldMaps(readingFrom: maps)) {
             try EditRenderer.render(source, decoded: decoded.image, settings: SharpeningMap.finishedWithoutSharpening(s),
                                     analysis: analysis, masks: masks)
@@ -93,7 +103,7 @@ public final class ZoomedRender: @unchecked Sendable {
     /// the file again.
     /// `holding` false: made for one render, and not kept.
     private func decode(_ source: EditRenderer.Source, settings s: EditSettings, scale: Double,
-                        region: CGRect, note: (String) -> Void, holding: Bool = true) throws -> Held {
+                        region: CGRect, isCurrent: () -> Bool = { true }, note: (String) -> Void, holding: Bool = true) throws -> Held {
         // Before decoding: a fill that comes meanwhile is put in again at the next render. One
         // decoded before a removal's fill was here (fetched from the store) isn't reused.
         let placed = s.placedPatches
@@ -102,6 +112,7 @@ public final class ZoomedRender: @unchecked Sendable {
         }) {
             let hit = held.remove(at: i)
             held.insert(hit, at: 0)
+            note(hit.rect.size == hit.extent.size ? "held whole frame" : "held area")
             return hit
         }
         let developing = LibRawBacking.uses(source.url)
@@ -111,8 +122,11 @@ public final class ZoomedRender: @unchecked Sendable {
         })
         var light = lightFrom.map { ($0.extent, $0.rect, $0.light!) }
         let made: (extent: CGRect, rect: CGRect, image: CIImage)
+        guard isCurrent() else { throw Abandoned() }
         if let (extent, rect, kept) = light {
+            let developing = ContinuousClock.now
             made = (extent, rect, try Self.inMemory(Self.developed(kept, source: source, settings: s), rect: rect, extent: extent, source: source))
+            note("develop \(PhotoEngine.ms(since: developing)) ms")
         } else {
             // On the iPhone, Core Image now and then gives back an all-black picture from the
             // full-resolution RAW (docs/render-spike.md, "Black frames"): never held. Decoded once
@@ -121,6 +135,7 @@ public final class ZoomedRender: @unchecked Sendable {
             for attempt in 0..<2 {
                 let full: CIImage
                 var decodedLight: EditRenderer.DecodedLight?
+                let reading = ContinuousClock.now
                 if developing {
                     decodedLight = try EditRenderer.decodeLight(source, settings: s, scale: scale)
                     full = decodedLight!.image
@@ -134,12 +149,17 @@ public final class ZoomedRender: @unchecked Sendable {
                                                                                  colorSpace: EditRenderer.linearSRGB)
                 else { throw EditRenderer.RenderError.cannotDecode(source.url.lastPathComponent) }
                 if !Self.isBlack(cg) {
+                    note("read file \(PhotoEngine.ms(since: reading)) ms")
                     let image = Self.placed(cg, rect: rect, extent: extent)
                     if let decodedLight {
                         let kept = EditRenderer.DecodedLight(image: image, scale: decodedLight.scale)
                         light = (extent, rect, kept)
+                        // Held now, so a newer render with the same light develops from it.
+                        guard isCurrent() else { throw Abandoned() }
+                        let developing = ContinuousClock.now
                         found = (extent, rect, try Self.inMemory(Self.developed(kept, source: source, settings: s),
                                                                  rect: rect, extent: extent, source: source))
+                        note("develop \(PhotoEngine.ms(since: developing)) ms")
                     } else {
                         found = (extent, rect, image)
                     }
@@ -154,9 +174,11 @@ public final class ZoomedRender: @unchecked Sendable {
         // masks are kept (~100 ms on a Mac's full-size area). They follow the guide, which
         // sharpening moves by a pixel at most (the same pixels on DSCF1013); noise reduction
         // smooths it, so a change to that makes them again.
-        let maps = lightFrom.flatMap {
+        let keptMaps = lightFrom.flatMap {
             $0.placed == placed && Self.sameSmoothing($0.settings, s, source: source) ? $0.maps : nil
-        } ?? HeldMaps(rect: made.rect)
+        }
+        let maps = keptMaps ?? HeldMaps(rect: made.rect)
+        note(lightFrom == nil ? "decoded" : keptMaps == nil ? "developed from held light, masks made" : "developed from held light, masks kept")
         let new = Held(settings: s, scale: scale, extent: made.extent, rect: made.rect, image: made.image, placed: placed,
                        maps: maps, light: light?.2)
         guard holding else { return new }
@@ -165,28 +187,29 @@ public final class ZoomedRender: @unchecked Sendable {
         return new
     }
 
-    /// The most `widen` may hold: 1 GB (a 16 MP frame at full size takes about 0.4 GB; a 40 MP
-    /// one, about 1 GB, doesn't widen).
-    var widenLimit = 1 << 30
+    /// The most `holdWhole` may hold: 1 GB (a 16 MP frame at full size takes about 0.4 GB; a
+    /// 40 MP one, about 1 GB, isn't held whole).
+    var wholeLimit = 1 << 30
 
-    /// The decode last used, for `s` at `scale`, widened to the whole finished picture (the
-    /// crop's part of the frame) with its masks, so the next pans are finish-only. Nothing if it
-    /// already covers that, isn't `s`'s (an edit since), or would hold more than `widenLimit`. Run after a render is shown: it reads
-    /// the file again (a render decodes only its area, so the first zoom isn't slower).
-    func widen(_ source: EditRenderer.Source, settings s: EditSettings, scale: Double,
-               analysis: EditAnalysis?, masks: EditMasks?) throws {
-        let whole = PhotoEngine.wholePicture
-        guard let first = held.first, first.scale == scale, first.settings.sameDecode(as: s), first.placed == s.placedPatches
-        else { return }
-        let target = Self.needed(whole, settings: s, extent: first.extent)
-        guard !first.rect.contains(target) else { return }
-        // Not past `widenLimit`: the decode and its light (16 bytes a pixel on LibRaw), and the
-        // masks as many bytes a pixel as over the area.
-        let pixels = Double(target.width * target.height), areaPixels = Double(max(first.rect.width * first.rect.height, 1))
-        guard pixels * 16 + Double(first.maps.bytes) * pixels / areaPixels <= Double(widenLimit) else { return }
+    /// The whole finished picture (the crop's part of the frame) held for `s` at `scale`, with its
+    /// masks, so a render of any part of it is finish-only: after a zoomed render is shown (the
+    /// area it decoded, widened), or before the first zoom. Nothing if already held, or past
+    /// `wholeLimit`. Reads the file (on a RAF on LibRaw, unless its light is held whole).
+    func holdWhole(_ source: EditRenderer.Source, settings s: EditSettings, scale: Double,
+                   analysis: EditAnalysis?, masks: EditMasks?, isCurrent: () -> Bool = { true }) throws {
+        let whole = PhotoEngine.wholePicture, placed = s.placedPatches
+        let sameScale = held.filter { $0.scale == scale }
+        if sameScale.contains(where: { h in
+            h.settings.sameDecode(as: s) && h.placed == placed && h.rect.contains(Self.needed(whole, settings: s, extent: h.extent))
+        }) { return }
+        // Not past `wholeLimit`: the decode and its light (16 bytes a pixel on LibRaw), and the
+        // masks as many bytes a pixel as over a held area (else up to 8).
+        let pixels = Double(source.size.width * source.size.height) * scale * scale
+        let maskBytes = sameScale.first.map { Double($0.maps.bytes) / Double(max($0.rect.width * $0.rect.height, 1)) } ?? 8
+        guard pixels * (16 + maskBytes) <= Double(wholeLimit) else { return }
         // Building the finish makes every map it holds (`HeldMaps.map` draws as it's asked), so
-        // nothing needs drawing; the new decode replaces the area's (`decode`).
-        _ = try render(source, settings: s, scale: scale, region: whole, analysis: analysis, masks: masks)
+        // nothing needs drawing; it replaces any area held of the same decode (`decode`).
+        _ = try render(source, settings: s, scale: scale, region: whole, analysis: analysis, masks: masks, isCurrent: isCurrent)
     }
 
     /// Whether `a` and `b` develop with the same noise reduction (luminance and colour), whatever

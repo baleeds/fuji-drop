@@ -99,6 +99,11 @@ public final class PhotoEngine: @unchecked Sendable {
         /// The analysis the picture used (for the decode it came from), if it needed one; for
         /// the zoomed area and saving (`EditAnalysis.matches`).
         public let analysis: EditAnalysis?
+        /// The request's quality: a slider's frame or the exact picture.
+        public let quality: EditRenderer.Quality
+        /// Where the time went, for the editor's log: "cached", or the build (analysis, masks,
+        /// the finish), the draw and the scopes, in ms.
+        public let timing: String
     }
 
     public struct DetailResult: @unchecked Sendable {
@@ -114,7 +119,7 @@ public final class PhotoEngine: @unchecked Sendable {
     }
 
     /// After a zoomed render is shown: holds the whole frame for the zoomed area
-    /// (`ZoomedRender.widen`), so pans at that zoom are finish-only; about 0.4 GB for a 16 MP
+    /// (`ZoomedRender.holdWhole`), so pans at that zoom are finish-only; about 0.4 GB for a 16 MP
     /// frame at full size (the Mac's; the iPhone holds the area). Made by `renderDetail` with its
     /// own settings and scale, so it can't be asked for another; the caller picks when and where
     /// it runs.
@@ -130,12 +135,34 @@ public final class PhotoEngine: @unchecked Sendable {
             engine.detailLock.lock()
             defer { engine.detailLock.unlock() }
             guard isCurrent() else { return }
-            try? engine.zoomed.widen(engine.source, settings: settings, scale: scale, analysis: analysis, masks: masks)
+            try? engine.zoomed.holdWhole(engine.source, settings: settings, scale: scale, analysis: analysis, masks: masks,
+                                         isCurrent: isCurrent)
             engine.updateDetailBytes()
         }
     }
 
+    /// Before the first zoom: the whole frame held at full size (`ZoomedRender.holdWhole`), so
+    /// zooming to 100 % anywhere is finish-only. The Mac's, once the photo's picture is shown and
+    /// the editor has been still a moment; about 0.4 GB for a 16 MP frame. Nothing if a newer
+    /// render is wanted (`isCurrent`). Blocking, on `renderDetail`'s queue: about half a second.
+    public func prepareFullSize(settings s: EditSettings, analysis: EditAnalysis?, masks: EditMasks?, isCurrent: () -> Bool) {
+        detailLock.lock()
+        defer { detailLock.unlock() }
+        guard isCurrent() else { return }
+        zoomed.capacity = heldDecodes
+        try? zoomed.holdWhole(source, settings: s, scale: 1, analysis: analysis, masks: masks, isCurrent: isCurrent)
+        updateDetailBytes()
+    }
+
     public static let wholePicture = CGRect(x: 0, y: 0, width: 1, height: 1)
+
+    /// Whole milliseconds since `start`, for timing notes.
+    public static func ms(since start: ContinuousClock.Instant) -> Int { ms(ContinuousClock.now - start) }
+
+    /// `d` in whole milliseconds.
+    public static func ms(_ d: Duration) -> Int {
+        Int(d.components.seconds * 1000 + d.components.attoseconds / 1_000_000_000_000_000)
+    }
 
     // MARK: Preview size
 
@@ -186,9 +213,13 @@ public final class PhotoEngine: @unchecked Sendable {
         let key = Key(settings: s, quality: request.quality, overlay: request.overlay, hasMasks: request.masks != nil,
                       sharpeningMap: request.sharpeningMap)
         let picture: (image: CGImage, measured: CIImage)
+        // A slider's frames on their own GPU queue (`EditRenderer.interactiveContext`).
+        let drawing = request.quality == .interactive ? EditRenderer.interactiveContext : EditRenderer.context
+        var timing = "cached"
         if let hit = recent.first(where: { $0.key == key }) {
             picture = (hit.image, hit.measured)
         } else {
+            let built = ContinuousClock.now
             // Measured from the decode the picture comes from (while a drag approximates, the
             // held one's), as the finish expects.
             let analysis = EditAnalysis.isNeeded(for: s) ? analysisLocked(forDecode: decodedWith) : nil
@@ -216,7 +247,9 @@ public final class PhotoEngine: @unchecked Sendable {
                 // Straightened and cropped like the picture so it lines up.
                 shown = EditRenderer.geometry(tint, settings: s).composited(over: finished)
             }
-            guard let image = EditRenderer.cgImage(shown) else { return nil }
+            let drawn = ContinuousClock.now
+            guard let image = EditRenderer.cgImage(shown, rect: shown.extent, context: drawing) else { return nil }
+            timing = "build \(Self.ms(since: built) - Self.ms(since: drawn)), draw \(Self.ms(since: drawn))"
             // Scopes read the rendered picture, not a second pass through the chain, unless it
             // carries the mask tint or is the sharpening map: then the photo's.
             picture = (image, request.overlay != nil || madeMap ? finished : CIImage(cgImage: image))
@@ -241,12 +274,15 @@ public final class PhotoEngine: @unchecked Sendable {
                     .integral.intersection(e)
             }
             let region = visible.width >= 2 && visible.height >= 2 ? picture.measured.cropped(to: visible) : picture.measured
-            let scopes = Scopes.measure(region, zoom: request.scopeZoom)
+            let measuring = ContinuousClock.now
+            let scopes = Scopes.measure(region, zoom: request.scopeZoom, context: drawing)
             traces = (scopes?.vectorImage(), scopes?.waveformImage())
             histogram = scopes?.histogram
+            timing += ", scopes \(Self.ms(since: measuring))"
         }
         return RenderResult(image: picture.image, vectorTrace: traces.0, waveformTrace: traces.1, histogram: histogram,
-                            analysis: heldAnalysis.flatMap { $0.matches(decodedWith) ? $0 : nil })
+                            analysis: heldAnalyses.first { $0.matches(decodedWith) }, quality: request.quality,
+                            timing: timing)
     }
 
     /// `s` finished with no sharpening (`SharpeningMap`), from a decode at the preview's size
@@ -292,22 +328,22 @@ public final class PhotoEngine: @unchecked Sendable {
     /// The analysis for a decode with `settings`: the reading's, a held preview decode's when
     /// it's at the analysis size, or a decode of its own at that size. Lock held.
     private func analysisLocked(forDecode settings: EditSettings) -> EditAnalysis? {
-        if let heldAnalysis, heldAnalysis.matches(settings) { return heldAnalysis }
+        if let held = heldAnalyses.first(where: { $0.matches(settings) }) { return held }
         var made: EditAnalysis?
         if reading.settings.sameDecode(as: settings) {
             made = try? reading.analysis
         }
         if made == nil, let preview = held.first(where: { $0.settings.sameDecode(as: settings)
                                                             && $0.longEdge == EditAnalysis.decodeLongEdge }) {
-            made = EditAnalysis.analyze(decoded: preview.image, settings: preview.settings)
+            made = EditAnalysis.analyze(decoded: preview.image, settings: preview.settings, skipsDetail: source.analysisSkipsDetail)
         }
         if made == nil, let decoded = decodeLocked(settings, longEdge: EditAnalysis.decodeLongEdge) {
             // Held in memory (half float) like the preview's and the reading's decodes, so the
             // analysis is the same at every preview size.
-            made = EditAnalysis.analyze(decoded: decoded, settings: settings)
+            made = EditAnalysis.analyze(decoded: decoded, settings: settings, skipsDetail: source.analysisSkipsDetail)
             analysisDecodes += 1
         }
-        heldAnalysis = made
+        if let made { heldAnalyses = [made] + heldAnalyses.prefix(1) }
         return made
     }
 
@@ -370,15 +406,30 @@ public final class PhotoEngine: @unchecked Sendable {
         return EnginePriority.interactive {
             let full = s.finishedSize(of: source.size)
             let regionLong = max(region.width * full.width, region.height * full.height)
-            let scale = min(1, longEdge / max(regionLong, 1))
+            // Within 10 % of full size is full size: at 100 % the visible area's rounding and the
+            // view's margins ask for 0.97–0.999, which would miss what's held at full size
+            // (`prepareFullSize`) and read the file again.
+            let fitting = longEdge / max(regionLong, 1)
+            let scale = fitting >= 0.9 ? 1 : fitting
+            note(String(format: "scale %.3f", fitting))
             var made: (cg: CGImage, rect: CGRect)?
             for attempt in 0..<2 {
                 zoomed.capacity = heldDecodes
-                guard let (finished, px) = try? zoomed.render(source, settings: s, scale: scale, region: region,
-                                                              analysis: analysis, masks: masks, sharpeningMap: sharpeningMap, note: note)
-                else { break }
+                let finished: CIImage, px: CGRect
+                do {
+                    (finished, px) = try zoomed.render(source, settings: s, scale: scale, region: region, analysis: analysis,
+                                                       masks: masks, sharpeningMap: sharpeningMap, isCurrent: isCurrent, note: note)
+                } catch is ZoomedRender.Abandoned {
+                    updateDetailBytes()
+                    note("abandoned: a newer render is wanted")
+                    return nil
+                } catch { break }
                 updateDetailBytes()
-                guard px.width >= 1, px.height >= 1, let cg = EditRenderer.cgImage(finished.cropped(to: px)) else { break }
+                // The last stage that can be skipped: nobody wants it any more.
+                guard isCurrent() else { note("abandoned before the draw"); return nil }
+                let drawn = ContinuousClock.now
+                guard px.width >= 1, px.height >= 1, let cg = EditRenderer.cgImage(finished, rect: px) else { break }
+                note("draw \(Self.ms(since: drawn)) ms")
                 if !ZoomedRender.isBlack(cg) {
                     made = (cg, px.normalized(in: finished.extent))
                     break
@@ -390,6 +441,8 @@ public final class PhotoEngine: @unchecked Sendable {
             guard let (cg, rect) = made else { return nil }
             // Scopes read the rendered pixels rather than running the chain again.
             var measured: Scopes?
+            let scopesStart = ContinuousClock.now
+            defer { if scopes { note("scopes \(Self.ms(since: scopesStart)) ms") } }
             if scopes {
                 let rendered = CIImage(cgImage: cg)
                 if let scopeRegion {
@@ -416,6 +469,43 @@ public final class PhotoEngine: @unchecked Sendable {
     }
 
     // MARK: Ahead of need
+
+    /// The preview decode at `longEdge` (a Mac's zoomed preview) made ahead and held beside the
+    /// one shown, with its masks drawn, so zooming in neither reads the file nor makes masks
+    /// (Dec 14: that took 2 s and slowed the sharp area beside it). Kept while `longEdge` is in
+    /// `keptPreviewEdges`. Nothing if already held or `isCurrent` says no; gives way to
+    /// interactive renders. Blocking: call on `Background.prime`.
+    public func preparePreview(longEdge: Double, settings s: EditSettings, masks: EditMasks?, isCurrent: () -> Bool) {
+        EnginePriority.background {
+            EnginePriority.yield()
+            lock.lock()
+            defer { lock.unlock() }
+            let edge = Self.validLongEdge(longEdge), placed = s.placedPatches
+            guard isCurrent(), !held.contains(where: { $0.longEdge == edge && $0.settings.sameDecode(as: s) && $0.placed == placed }),
+                  let decoded = decodeLocked(s, longEdge: edge)
+            else { return }
+            let entry = HeldPreview(image: decoded, settings: s, longEdge: edge, placed: placed, maps: HeldMaps(rect: decoded.extent))
+            held = held.filter { $0.longEdge != edge } + [entry]
+            previewDecodes += 1
+            // Building the finish draws every map it holds (`HeldMaps.map`); the picture itself
+            // isn't drawn.
+            let analysis = EditAnalysis.isNeeded(for: s) ? analysisLocked(forDecode: s) : nil
+            _ = EditRenderer.$heldMaps.withValue(entry.maps) {
+                EditRenderer.finishWithGuide(decoded, settings: s, analysis: analysis, masks: masks,
+                                             noise: source.frameNoise, keepGuide: false)
+            }
+            updatePreviewBytes()
+        }
+    }
+
+    /// Preview sizes kept held beside the one shown (a Mac's fitted and zoomed sizes), the last
+    /// decode at each: switching between them (zooming in and out) doesn't decode again.
+    /// Never waits for a render (`capacityLock`, as `heldDecodes`).
+    public var keptPreviewEdges: Set<Double> {
+        get { capacityLock.withLock { _keptPreviewEdges } }
+        set { capacityLock.withLock { _keptPreviewEdges = Set(newValue.map(Self.validLongEdge)) } }
+    }
+    private var _keptPreviewEdges: Set<Double> = []
 
     /// Gets the photo ready to show with `settings` before it's opened (paging through a day):
     /// decodes the preview, renders the exact picture (so the first render is a cache hit) and
@@ -491,8 +581,9 @@ public final class PhotoEngine: @unchecked Sendable {
     private var lights: [HeldLight] = []
     /// Lights read from the file (`heldLight`), for tests.
     private var lightDecodes = 0
-    /// The analysis for the last decode that needed one.
-    private var heldAnalysis: EditAnalysis?
+    /// The analyses for the last two decodes that needed one, the last first: a drag's held decode
+    /// and the one a zoomed render held still mid-drag measured (`analysis(for:)`).
+    private var heldAnalyses: [EditAnalysis] = []
     private var previewDecodes = 0
     private var analysisDecodes = 0
 
@@ -520,6 +611,8 @@ public final class PhotoEngine: @unchecked Sendable {
     private let zoomed = ZoomedRender()
     /// The zoomed area's plain pictures made (`ZoomedRender.plainPictures`, tests).
     var zoomedPlainPictures: Int { detailLock.withLock { zoomed.plainPictures } }
+    /// The zoomed area's file reads (`ZoomedRender.decodes`, tests).
+    var zoomedDecodes: Int { detailLock.withLock { zoomed.decodes } }
 
     /// What `memoryCost` reports, kept apart so asking never waits for a render.
     private let costLock = NSLock()
@@ -537,7 +630,7 @@ public final class PhotoEngine: @unchecked Sendable {
             // Decoded before a removal's fill was here (or after it was let go): not that
             // decode any more, nor what was measured or rendered from it.
             held.removeAll { $0.settings.sameDecode(as: s) && $0.placed != placed }
-            if heldAnalysis?.matches(s) == true { heldAnalysis = nil }
+            heldAnalyses.removeAll { $0.matches(s) }
             recent = []
             plain = nil
         }
@@ -549,7 +642,12 @@ public final class PhotoEngine: @unchecked Sendable {
         // Not decoding (a drag): the held decode closest to `s`'s, as `approximate` adjusts
         // exposure and white balance from it but not noise reduction. Not merely the last used:
         // with two held, that can be another picture's (Before beside the edit).
-        if !allowDecode, let held = held.min(by: { Self.decodeDistance($0.settings, s) < Self.decodeDistance($1.settings, s) }) {
+        // One at the preview's size first, if its noise is `s`'s: resampling another loses its
+        // held masks, so they'd be made again every frame.
+        func distance(_ h: HeldPreview) -> Int {
+            Self.decodeDistance(h.settings, s) + (h.longEdge == target ? 0 : 4)
+        }
+        if !allowDecode, let held = held.min(by: { distance($0) < distance($1) }) {
             // Noise can't be approximated, but on a RAF on LibRaw it's developed from the held
             // light (no file read), so a noise or sharpening drag shows the real thing.
             if held.settings.noise != s.noise, let exact = decodeLocked(s, longEdge: target, decoding: false) {
@@ -619,8 +717,20 @@ public final class PhotoEngine: @unchecked Sendable {
     private func replaceHeld(_ new: (image: CIImage, settings: EditSettings, longEdge: Double), placed: [String]) {
         let entry = HeldPreview(image: new.image, settings: new.settings, longEdge: new.longEdge, placed: placed,
                                 maps: HeldMaps(rect: new.image.extent))
-        // The least used goes, and any held at another size (it's never used again as it is).
-        held = [entry] + held.filter { $0.longEdge == new.longEdge }.prefix(heldDecodes - 1)
+        // The least used goes, and any held at another size (it's never used again as it is),
+        // but for the last one at 1500 px or less below a bigger decode: an iPhone zoomed in
+        // drags at 1500 px with its masks (`previewDecode`), about 20 MB with them.
+        // And the last at each of `keptPreviewEdges` (a Mac's fitted and zoomed sizes).
+        var kept: [HeldPreview] = [], keptEdges: Set<Double> = [new.longEdge]
+        let keep = keptPreviewEdges
+        for h in held where !keptEdges.contains(h.longEdge) {
+            let small = new.longEdge > EditAnalysis.decodeLongEdge && h.longEdge <= EditAnalysis.decodeLongEdge
+            if small || keep.contains(h.longEdge) {
+                kept.append(h)
+                keptEdges.insert(h.longEdge)
+            }
+        }
+        held = [entry] + held.filter { $0.longEdge == new.longEdge }.prefix(heldDecodes - 1) + kept
         recent = []
         previewDecodes += 1
         updatePreviewBytes()

@@ -88,7 +88,7 @@ public final class PhotoReading: @unchecked Sendable {
 
     public var analysis: EditAnalysis {
         get throws { try _analysis.get { try timed(.analysis) { [self] in
-            EditAnalysis.analyze(decoded: try decoded, settings: settings)
+            EditAnalysis.analyze(decoded: try decoded, settings: settings, skipsDetail: source.analysisSkipsDetail)
         } } }
     }
 

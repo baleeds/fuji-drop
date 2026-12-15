@@ -1,3 +1,4 @@
+import AppKit
 import LightsmithKit
 import SwiftUI
 
@@ -55,10 +56,12 @@ struct EditorCanvas: View {
         .onChange(of: model.cropping) { if model.cropping { zoomed = false } }
     }
 
-    /// The picture's room in pixels, for the preview's size.
+    /// The picture's room in pixels, for the preview's size; and the whole canvas's, which the
+    /// zoomed picture fills (margins too), for the sharp area's.
     private func viewPixels(_ size: CGSize) {
         model.setViewPixels(CGSize(width: max(size.width - 2 * margin, 1) * displayScale,
-                                   height: max(size.height - 2 * margin, 1) * displayScale))
+                                   height: max(size.height - 2 * margin, 1) * displayScale),
+                            canvas: CGSize(width: max(size.width, 1) * displayScale, height: max(size.height, 1) * displayScale))
     }
 
     // MARK: Picture
@@ -69,16 +72,14 @@ struct EditorCanvas: View {
         let shown = zoomed && !model.cropping ? CGSize(width: fitted.width * zoomScale(fitted), height: fitted.height * zoomScale(fitted)) : fitted
         let origin = origin(shown: shown, view: size)
         let frame = CGRect(origin: origin, size: shown)
+        // Before over the edit, cut off at the divider; the same size and crop, so they line up.
+        PictureLayers(image: image, detail: picture.detail,
+                      before: splitBefore.map { ($0, picture.beforeDetail, dividerX(frame: frame, view: size) - frame.minX) },
+                      frame: frame, canvas: size)
+            .frame(width: size.width, height: size.height)
+            .allowsHitTesting(false)
         ZStack(alignment: .topLeading) {
-            layer(image, detail: picture.detail, shown: shown)
-            if let before = splitBefore {
-                // Over the edit, cut off at the divider; the same size and crop, so they line up.
-                layer(before, detail: picture.beforeDetail, shown: shown)
-                    .mask(alignment: .leading) {
-                        Rectangle().frame(width: dividerX(frame: frame, view: size) - frame.minX)
-                    }
-                    .allowsHitTesting(false)
-            }
+            Color.clear.frame(width: shown.width, height: shown.height)
             if model.cropping, let source = model.source {
                 CropOverlay(crop: $model.settings.shownCrop,
                             aspect: model.cropAspect(imageSize: model.settings.orientedSize(source.size)),
@@ -186,24 +187,6 @@ struct EditorCanvas: View {
 
     private static let space = "editorCanvas"
 
-    /// A picture at `shown`'s size and, zoomed in, its sharp area from the full RAW over it.
-    private func layer(_ image: CGImage, detail: (image: CGImage, rect: CGRect)?, shown: CGSize) -> some View {
-        ZStack(alignment: .topLeading) {
-            Image(decorative: image, scale: 1)
-                .resizable()
-                .interpolation(.high)
-                .frame(width: shown.width, height: shown.height)
-            if let detail {
-                Image(decorative: detail.image, scale: 1)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: detail.rect.width * shown.width, height: detail.rect.height * shown.height)
-                    .offset(x: detail.rect.minX * shown.width, y: detail.rect.minY * shown.height)
-            }
-        }
-        .frame(width: shown.width, height: shown.height, alignment: .topLeading)
-    }
-
     /// 100 %: one RAW pixel to each screen pixel.
     private func zoomScale(_ fitted: CGSize) -> CGFloat {
         guard let source = model.source else { return 2 }
@@ -297,7 +280,6 @@ struct EditorCanvas: View {
                 if model.pickingNeutral { pill("Click something grey") }
                 if model.selectingScopeRegion { pill("Drag over the part for the scopes to measure") }
                 Spacer()
-                WorkingIndicator(active: model.isWorking)
             }
             if let message = model.message {
                 Text(message.text)
@@ -358,33 +340,6 @@ private struct ScopeAreaOutline: View {
         ZStack {
             Rectangle().stroke(Color.black.opacity(0.6), lineWidth: 3)
             Rectangle().stroke(Color.white, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-        }
-    }
-}
-
-/// A small spinner while the editor is still getting the picture ready (`MacEditorModel.isWorking`):
-/// shown only once the work has gone on a moment, so quick renders don't flicker it.
-private struct WorkingIndicator: View {
-    let active: Bool
-    @State private var shown = false
-
-    var body: some View {
-        ZStack {
-            if shown {
-                ProgressView()
-                    .controlSize(.small)
-                    .padding(7)
-                    .background(.ultraThinMaterial, in: Circle())
-                    .help("Still getting the picture ready")
-                    .transition(.opacity)
-            }
-        }
-        .task(id: active) {
-            if active {
-                try? await Task.sleep(for: .milliseconds(400))
-                guard !Task.isCancelled else { return }
-            }
-            withAnimation(.easeInOut(duration: 0.2)) { shown = active }
         }
     }
 }
@@ -592,5 +547,97 @@ private struct RemoveBar: View {
             return model.removeMarking == .object ? "Click the thing to remove, paint over it, or circle it" : "Paint over what to remove"
         }
         return "Remove fills what's marked in red"
+    }
+}
+
+/// The picture and, zoomed in, its sharp area from the full RAW over it (and Before over both,
+/// cut off at the split's divider) as Core Animation layers in a view the size of the canvas: a
+/// pan moves the layers and the GPU puts them together. As SwiftUI images, every move drew the
+/// enlarged picture again. Clicks and drags go through to the canvas.
+struct PictureLayers: NSViewRepresentable {
+    typealias Detail = (image: CGImage, rect: CGRect)
+    let image: CGImage
+    let detail: Detail?
+    /// Before, its sharp area, and how much of it shows from the picture's left edge (points).
+    let before: (image: CGImage, detail: Detail?, width: CGFloat)?
+    /// The picture's place in the canvas (top-left origin).
+    let frame: CGRect
+    let canvas: CGSize
+
+    func makeNSView(context: Context) -> LayerView { LayerView() }
+    func updateNSView(_ view: LayerView, context: Context) { view.show(self) }
+
+    final class LayerView: NSView {
+        private let edit = Stack(), beforeClip = CALayer(), before = Stack()
+
+        init() {
+            super.init(frame: .zero)
+            wantsLayer = true
+            layerContentsRedrawPolicy = .never
+            layer?.masksToBounds = true
+            beforeClip.masksToBounds = true
+            edit.add(to: layer!)
+            layer!.addSublayer(beforeClip)
+            before.add(to: beforeClip)
+        }
+
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        func show(_ p: PictureLayers) {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            // Unflipped: y from the bottom.
+            let picture = CGRect(x: p.frame.minX, y: p.canvas.height - p.frame.maxY, width: p.frame.width, height: p.frame.height)
+            edit.show(p.image, detail: p.detail, in: picture)
+            if let b = p.before {
+                beforeClip.isHidden = false
+                beforeClip.frame = CGRect(x: picture.minX, y: picture.minY, width: min(max(b.width, 0), picture.width), height: picture.height)
+                before.show(b.image, detail: b.detail, in: CGRect(origin: .zero, size: picture.size))
+            } else {
+                beforeClip.isHidden = true
+                before.clear()
+            }
+            CATransaction.commit()
+        }
+    }
+
+    /// A picture and its sharp area over it.
+    final class Stack {
+        private let base = CALayer(), sharp = CALayer()
+
+        init() {
+            for layer in [base, sharp] {
+                layer.contentsGravity = .resize
+                layer.magnificationFilter = .linear
+                layer.minificationFilter = .trilinear
+            }
+        }
+
+        func add(to parent: CALayer) {
+            parent.addSublayer(base)
+            parent.addSublayer(sharp)
+        }
+
+        func show(_ image: CGImage, detail: Detail?, in rect: CGRect) {
+            if (base.contents as AnyObject?) !== image { base.contents = image }
+            base.frame = rect
+            if let detail {
+                if (sharp.contents as AnyObject?) !== detail.image { sharp.contents = detail.image }
+                let r = detail.rect
+                sharp.frame = CGRect(x: rect.minX + r.minX * rect.width, y: rect.minY + (1 - r.maxY) * rect.height,
+                                     width: r.width * rect.width, height: r.height * rect.height)
+                sharp.isHidden = false
+            } else {
+                sharp.isHidden = true
+                sharp.contents = nil
+            }
+        }
+
+        func clear() {
+            base.contents = nil
+            sharp.contents = nil
+        }
     }
 }
