@@ -374,8 +374,15 @@ final class MacEditorModel: ObservableObject {
     /// `source`'s RAW, readable from the RAW queue: a backing is made only for the photo shown.
     private let shownRAW = ShownRAW()
     private var engine: PhotoEngine? {
-        // Another photo: the last one's whole frame (`prepareFullSize`, `Widening`) stops.
-        didSet { if engine !== oldValue { wantedEdit.withLock { $0 = nil } } }
+        // Another photo: the last one's whole frame (`prepareFullSize`, `Widening`) stops, and
+        // what it held at full size goes (about 0.5 GB a photo, else paging through a day fills
+        // `engines` and pushes out the neighbours). Off the main thread: it waits for a sharp
+        // render under way.
+        didSet {
+            guard engine !== oldValue else { return }
+            wantedEdit.withLock { $0 = nil }
+            if let old = oldValue { DispatchQueue.global(qos: .utility).async { old.releaseDetail() } }
+        }
     }
     /// The photo open and its neighbours, within about 2 GB.
     private let engines = PhotoEngines(memoryBudget: 2 << 30)

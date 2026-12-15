@@ -538,6 +538,13 @@ public final class PhotoEngine: @unchecked Sendable {
             plain = nil
             updatePreviewBytes()
         }
+        releaseDetail()
+    }
+
+    /// Lets go of the zoomed-in decodes only (the whole frame `prepareFullSize` holds, and its
+    /// masks): for a photo no longer on screen, whose preview stays for paging back. Waits for a
+    /// sharp render under way.
+    public func releaseDetail() {
         detailLock.withLock {
             zoomed.release()
             updateDetailBytes()

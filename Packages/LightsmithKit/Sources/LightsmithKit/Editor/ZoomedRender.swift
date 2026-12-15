@@ -154,8 +154,16 @@ public final class ZoomedRender: @unchecked Sendable {
                     if let decodedLight {
                         let kept = EditRenderer.DecodedLight(image: image, scale: decodedLight.scale)
                         light = (extent, rect, kept)
-                        // Held now, so a newer render with the same light develops from it.
-                        guard isCurrent() else { throw Abandoned() }
+                        // Given way to a newer render: the light is held first (developed only
+                        // when it's drawn), so the newer render develops from it.
+                        guard isCurrent() else {
+                            if holding {
+                                hold(Held(settings: s, scale: scale, extent: extent, rect: rect,
+                                          image: Self.developed(kept, source: source, settings: s), placed: placed,
+                                          maps: HeldMaps(rect: rect), light: kept))
+                            }
+                            throw Abandoned()
+                        }
                         let developing = ContinuousClock.now
                         found = (extent, rect, try Self.inMemory(Self.developed(kept, source: source, settings: s),
                                                                  rect: rect, extent: extent, source: source))
@@ -181,10 +189,13 @@ public final class ZoomedRender: @unchecked Sendable {
         note(lightFrom == nil ? "decoded" : keptMaps == nil ? "developed from held light, masks made" : "developed from held light, masks kept")
         let new = Held(settings: s, scale: scale, extent: made.extent, rect: made.rect, image: made.image, placed: placed,
                        maps: maps, light: light?.2)
-        guard holding else { return new }
-        // Replaces the same decode of another area (panned away from), else the least used.
-        held = [new] + held.filter { !($0.scale == scale && $0.settings.sameDecode(as: s)) }.prefix(max(capacity, 1) - 1)
+        if holding { hold(new) }
         return new
+    }
+
+    /// `h` held first: it replaces the same decode of another area (panned away from), else the least used.
+    private func hold(_ h: Held) {
+        held = [h] + held.filter { !($0.scale == h.scale && $0.settings.sameDecode(as: h.settings)) }.prefix(max(capacity, 1) - 1)
     }
 
     /// The most `holdWhole` may hold: 1 GB (a 16 MP frame at full size takes about 0.4 GB; a

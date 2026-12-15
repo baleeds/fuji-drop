@@ -261,6 +261,33 @@ final class ZoomedRenderTests: XCTestCase {
         XCTAssertEqual(zoomed.decodes, 1, "developed from the held light")
         XCTAssertFalse(zoomed.lastMaps === maps, "noise reduction changed: the masks made again")
     }
+
+    /// On a RAF on LibRaw, a render that gives way just after reading the file holds the light
+    /// it read: the newer render develops from it, and one with the same edit draws as a fresh
+    /// one. Needs a RAF (LIGHTSMITH_TEST_RAF, or LIGHTSMITH_SAMPLES=1).
+    func testGivingWayAfterReadingHoldsTheLight() throws {
+        guard let url = AutoReference.selectedRAFs.first(where: { $0.pathExtension.uppercased() == "RAF" })
+        else { throw XCTSkip("Set LIGHTSMITH_TEST_RAF.") }
+        if LibRawBacking.needsPreparing(url) { _ = try LibRawBacking.prepare(url) }
+        let source = try EditRenderer.Source(url: url)
+        guard LibRawBacking.uses(url) else { throw XCTSkip("Not on LibRaw.") }
+        let s = EditSettings.unedited(source)
+        let region = CGRect(x: 0.4, y: 0.4, width: 0.15, height: 0.15)
+        let zoomed = ZoomedRender()
+        var asked = 0
+        XCTAssertThrowsError(try zoomed.render(source, settings: s, scale: 1, region: region, analysis: nil, masks: nil,
+                                               isCurrent: { asked += 1; return asked < 2 })) { XCTAssertTrue($0 is ZoomedRender.Abandoned) }
+        XCTAssertEqual(zoomed.decodes, 1)
+        let same = try zoomed.render(source, settings: s, scale: 1, region: region, analysis: nil, masks: nil)
+        var sharper = s
+        sharper.noise = (s.noise ?? source.tunedNoise).map { var n = $0; n.sharpness = n.sharpness > 0.5 ? 0.2 : 0.9; return n }
+        _ = try zoomed.render(source, settings: sharper, scale: 1, region: region, analysis: nil, masks: nil)
+        XCTAssertEqual(zoomed.decodes, 1, "developed from the light read before giving way")
+        let fresh = try ZoomedRender().render(source, settings: s, scale: 1, region: region, analysis: nil, masks: nil)
+        let worst = zip(Self.pixels(same.image, same.rect), Self.pixels(fresh.image, same.rect)).map { abs($0 - $1) }.max() ?? 1
+        // Developed as it's drawn rather than from half floats in memory: within 2/255.
+        XCTAssertLessThan(worst, 2.0 / 255, "the same edit draws as a fresh render")
+    }
 }
 
 final class InteractiveRenderTests: XCTestCase {
