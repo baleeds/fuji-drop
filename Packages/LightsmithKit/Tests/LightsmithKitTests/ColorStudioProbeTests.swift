@@ -137,6 +137,19 @@ final class ColorStudioProbeTests: XCTestCase {
                      brightestBefore: before.map { $0.max() }.max() ?? 0, brightestAfter: after.map { $0.max() }.max() ?? 0)
     }
 
+    /// `settings` with `studio` as the photo's, or, when it uses curves or the warp (which a photo
+    /// can't), as a refined stock's on the same base.
+    static func settings(_ settings: EditSettings, with studio: ColorStudio) -> EditSettings {
+        var s = settings
+        guard studio.forPhoto != studio else {
+            s.colorStudio = studio
+            return s
+        }
+        let version = StockVersion(stock: UUID(), base: settings.stock, baseAmount: settings.stockAmount, studio: studio)
+        RefinedStocks.shared.register(version)
+        return StockChoice.refined(version.id).applied(to: s)
+    }
+
     // MARK: Banding, gamut, headroom
 
     /// Each photo at half size, unedited, against each variant: banding, sRGB's edge, headroom,
@@ -164,8 +177,7 @@ final class ColorStudioProbeTests: XCTestCase {
                 + "  bands‰  worst blk  outside‰ pushed‰  headroom kept  brightest  moved ΔE\n"
             var row = "<tr><th>\(name)</th>"
             for (label, studio) in Self.variants {
-                var s = settings
-                s.colorStudio = studio
+                let s = Self.settings(settings, with: studio)
                 let image = EditRenderer.finish(decoded, settings: s)
                 let after = Pixels(image)
                 let lab = after.lab
@@ -233,8 +245,8 @@ final class ColorStudioProbeTests: XCTestCase {
         let edits: [(String, EditSettings)] = [
             ("no colour editor", none),
             ("one range", { var s = none; s.colorStudio = Self.variants[0].studio; return s }()),
-            ("heaviest (8 ranges, curves, warp…)", { var s = none; s.colorStudio = Self.heaviest; return s }()),
-            ("refined stock + heaviest photo edit", { var s = StockChoice.refined(stock.id).applied(to: none); s.colorStudio = Self.heaviest; return s }()),
+            ("heaviest photo edit (8 ranges, Density, Offset)", { var s = none; s.colorStudio = Self.heaviest; return s }()),
+            ("stock with curves + warp, heaviest photo edit", { var s = StockChoice.refined(stock.id).applied(to: none); s.colorStudio = Self.heaviest; return s }()),
             ("no colour editor, again (the noise)", none),
         ]
         var report = "COLOUR EDITOR RENDER COST \(p.source.url.lastPathComponent), ms (median of 3)\n"

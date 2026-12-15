@@ -491,7 +491,7 @@ extension EditRenderer {
     }
 
     /// The refined stock version `s` is on, when it's here and this app can render it.
-    static func refinedStock(_ s: EditSettings) -> StockVersion? {
+    public static func refinedStock(_ s: EditSettings) -> StockVersion? {
         s.refinedVersion.flatMap { RefinedStocks.shared.version($0) }.flatMap { $0.isReadable ? $0 : nil }
     }
 
@@ -504,7 +504,7 @@ extension EditRenderer {
         return linear * pow(2, s.exposure)
     }
 
-    /// Vibrance, Saturation, the colour mixer and wheels, the colour editor, halation, grain, straighten and crop,
+    /// Vibrance, Saturation, the colour wheels, the colour editor, halation, grain, straighten and crop,
     /// vignette.
     /// `refined`: the colour settings of the refined stock `s` is on (`refinedStock`).
     static func colourAndEffects(_ image: CIImage, settings s: EditSettings, refined: ColorStudio?,
@@ -516,7 +516,7 @@ extension EditRenderer {
         if abs(s.saturation) > 0.001 {
             image = image.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1 + s.saturation])
         }
-        image = ColorTools.apply(image, mixer: s.colorMixer, grading: s.colorGrading)
+        image = ColorTools.apply(image, grading: s.colorGrading)
         // A refined stock's colour settings, faded by Intensity, then the photo's: one pass.
         image = ColorStudio.apply(image, stock: refined, strength: s.stockAmount, photo: s.studio)
         // Last, on the finished tones, and before straighten and crop so its size is a fraction

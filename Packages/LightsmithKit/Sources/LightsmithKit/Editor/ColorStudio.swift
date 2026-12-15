@@ -412,6 +412,28 @@ public struct ColorStudio: Codable, Equatable, Sendable {
 
     public init() {}
 
+    /// What it adjusts, in words, for a line under a refined stock ("3 ranges", "curves", "warp",
+    /// "Density", "Offset"): empty when it changes no colour.
+    public var parts: [String] {
+        let ranges = activeRanges.filter { !$0.isNeutral }.count
+        var p: [String] = []
+        if ranges > 0 { p.append(ranges == 1 ? "1 range" : "\(ranges) ranges") }
+        if usesCurves { p.append("curves") }
+        if !warp.isIdentity { p.append("warp") }
+        if abs(density) > 0.001 { p.append("Density") }
+        if !master.isIdentity { p.append("Offset") }
+        return p
+    }
+
+    /// What a photo's own edit keeps (`EditSettings.colorStudio`): its ranges, Density and Offset,
+    /// without curves or the warp mesh (those are the Refinery's, for stocks).
+    public var forPhoto: ColorStudio {
+        var s = self
+        s.curveTable = [:]
+        s.warp = ColorWarp()
+        return s
+    }
+
     public subscript(kind: ColorCurve.Kind) -> ColorCurve {
         get { curveTable[kind.rawValue] ?? ColorCurve() }
         set { curveTable[kind.rawValue] = newValue.points.isEmpty ? nil : newValue }

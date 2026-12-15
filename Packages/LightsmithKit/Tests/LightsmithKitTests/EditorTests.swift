@@ -520,7 +520,6 @@ final class EditRendererTests: XCTestCase {
         XCTAssertEqual(back[layer: id].colorGrading.shadows.saturation, 0.3)
 
         // Only the mask's: the whole frame's are untouched.
-        XCTAssertTrue(back.colorMixer.isIdentity)
         XCTAssertTrue(back.colorGrading.isIdentity)
 
         // A layer with only its mixer set is active (rendered, its masks measured).

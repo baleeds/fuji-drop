@@ -124,16 +124,18 @@ final class EditTransferTests: XCTestCase {
         var s = auto
         (s.vibrance, s.saturation, s.sharpening, s.clarity, s.faceSkin, s.lensBlur) = (0.1, 0.15, 0.3, 0.2, 0.8, 0.4)
         s.noise = .init(luminance: 0.6, color: 0.5, sharpness: 0.4)
-        var mixer = ColorMixer()
-        mixer[.red] = .init(hue: 0.3)
-        s.colorMixer = mixer
+        var studio = ColorStudio()
+        var red = ColorRange.Preset.red.range
+        red.hueShift = 0.3
+        studio.ranges = [red]
+        s.colorStudio = studio
         var tAuto = EditSettings()
         (tAuto.vibrance, tAuto.sharpening, tAuto.faceSkin) = (0.4, 0, 0.9)
         let target = PasteTarget(settings: tAuto, auto: tAuto)
         let out = try paste(CopiedEdit(settings: s, auto: auto), onto: target, [.colour: .auto, .detail: .auto, .faces: .auto])
         XCTAssertEqual(out.vibrance, 0.3, accuracy: 1e-9)
         XCTAssertEqual(out.saturation, 0.15, accuracy: 1e-9)
-        XCTAssertEqual(out.colorMixer, mixer, "the mixer as values")
+        XCTAssertEqual(out.colorStudio, studio, "the colour editor as values")
         XCTAssertEqual(out.sharpening, 0, accuracy: 1e-9)
         XCTAssertEqual(out.clarity, 0.2, accuracy: 1e-9)
         XCTAssertEqual(out.lensBlur, 0.4, "Lens Blur as a value")

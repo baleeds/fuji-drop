@@ -542,9 +542,9 @@ private struct LightControls: View {
     }
 }
 
-/// Color: a chip for each page (a dot on pages with edits), then the page: white balance,
-/// Vibrance, Saturation and Density; the colour editor's ranges (and an older edit's mixer), its
-/// warp mesh and curves (`ColorStudioPanel.swift`); the four balance wheels.
+/// Color: a chip for each page (a dot on pages with edits), a line saying what a refined stock
+/// also adjusts, then the page: white balance, Vibrance, Saturation and Density; the colour
+/// editor's ranges (`ColorStudioPanel.swift`); the four balance wheels.
 private struct ColorControls: View {
     @ObservedObject var model: MacEditorModel
 
@@ -557,6 +557,11 @@ private struct ColorControls: View {
             }
         }
         .controlSize(.small)
+        // The stock's own settings are never controls here (docs/STOCK-REFINERY-PLAN.md).
+        if let version = EditRenderer.refinedStock(model.settings), case let parts = version.studio.parts, !parts.isEmpty {
+            let name = RefinedStocks.shared.name(ofVersion: version.id) ?? "The stock"
+            Note("\(name) also adjusts colour (\(parts.joined(separator: ", "))). This page's settings go on top.")
+        }
         switch model.colorPage {
         case .basic:
             WhiteBalanceControls(model: model)
@@ -569,14 +574,6 @@ private struct ColorControls: View {
                        defaultValue: EditSettings.defaultSoften, model: model)
         case .editor:
             StudioRangesPage(model: model)
-            if !model.settings.colorMixer.isIdentity {
-                SectionHeader("Mixer (this edit's, from before the editor)")
-                MixerControls(model: model, mixer: $model.settings.colorMixer)
-            }
-        case .warp:
-            StudioWarpPage(model: model)
-        case .curves:
-            StudioCurvesPage(model: model)
         case .balance:
             BalanceControls(model: model, grading: $model.settings.colorGrading, master: $model.settings.colorStudio.master)
         }
@@ -655,8 +652,8 @@ private struct WhiteBalanceControls: View {
 }
 
 /// The colour mixer: a swatch for each of the eight colours (a dot on those changed), and the
-/// selected one's Hue, Saturation and Luminance under its name. The whole frame's (Color) or a
-/// mask's.
+/// selected one's Hue, Saturation and Luminance under its name. A mask's (the whole frame's
+/// colours are the colour editor's ranges).
 private struct MixerControls: View {
     @ObservedObject var model: MacEditorModel
     @Binding var mixer: ColorMixer

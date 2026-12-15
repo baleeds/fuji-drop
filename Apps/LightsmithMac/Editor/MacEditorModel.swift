@@ -24,16 +24,15 @@ final class MacEditorModel: ObservableObject {
     typealias Tool = EditorTool
 
     /// The Color tool's pages: Basic as on the iPhone, then the colour editor's (`ColorStudio`):
-    /// its ranges, the warp mesh, the curves, and the four balance wheels.
+    /// its ranges and the four balance wheels. Curves and the warp mesh are the Refinery's
+    /// (docs/STOCK-REFINERY-PLAN.md); their prototype pages are in git (commit 5e8c0d4).
     enum ColorPage: String, CaseIterable, Identifiable {
-        case basic = "Basic", editor = "Editor", warp = "Warp", curves = "Curves", balance = "Balance"
+        case basic = "Basic", editor = "Editor", balance = "Balance"
         var id: String { rawValue }
-        /// Reads the photo's colours (`StudioProbe`).
-        var readsColours: Bool { self == .editor || self == .warp || self == .curves }
     }
 
     /// What the colour dropper (`pickingColor`) adds.
-    enum ColorPick { case range, curvePoint }
+    enum ColorPick { case range }
 
     /// The masks of the photo open, found the first time they're needed.
     enum MasksState {
@@ -192,8 +191,7 @@ final class MacEditorModel: ObservableObject {
         didSet {
             if colorPage != .basic { pickingNeutral = false }
             if colorPage != .editor { showRange = false }
-            if pickingColor == .range, colorPage != .editor { pickingColor = nil }
-            if pickingColor == .curvePoint, colorPage != .curves { pickingColor = nil }
+            if colorPage != .editor { pickingColor = nil }
             refreshStudioProbe()
         }
     }
@@ -208,8 +206,7 @@ final class MacEditorModel: ObservableObject {
     @Published var showRange = false {
         didSet { if showRange != oldValue { requestRender() } }
     }
-    @Published var curveKind = ColorCurve.Kind.hueHue
-    /// The colour dropper: the next click on the picture adds a range or a curve point there.
+    /// The colour dropper: the next click on the picture adds a range there.
     @Published var pickingColor: ColorPick? {
         didSet { if pickingColor != nil { pickingNeutral = false; cropping = false; selectingScopeRegion = false } }
     }
@@ -218,7 +215,7 @@ final class MacEditorModel: ObservableObject {
     private var studioProbeTask: Task<Void, Never>?
 
     /// The pages that read the photo's colours are showing.
-    var readsPhotoColours: Bool { tool == .color && colorPage.readsColours }
+    var readsPhotoColours: Bool { tool == .color && colorPage == .editor }
 
     private var showsRange: Bool {
         showRange && tool == .color && colorPage == .editor && !showingOriginal
@@ -259,9 +256,6 @@ final class MacEditorModel: ObservableObject {
                 return
             }
             addRange(ColorRange.picked(encoded, name: Self.colourName(hue: p.h)))
-        case .curvePoint:
-            let p = Oklab.lch(linear: linear)
-            addCurvePoint(x: curveKind.x(l: p.l, c: p.c, h: p.h))
         }
     }
 
@@ -289,24 +283,6 @@ final class MacEditorModel: ObservableObject {
         copy.id = UUID()
         copy.name += " Copy"
         addRange(copy)
-    }
-
-    /// A point at `x` on the shown curve, flat; the first on a curve also pins the curve flat
-    /// round it (Resolve's: at the six main hues, or the ends), so it bends only there.
-    func addCurvePoint(x: Double) {
-        var studio = settings.colorStudio
-        var curve = studio[curveKind]
-        let x = curveKind.periodic ? x - floor(x) : min(max(x, 0), 1)
-        if curve.points.isEmpty {
-            let anchors = curveKind.periodic ? ColorCurve.hueAnchors : [0, 1]
-            curve.points = anchors.filter { abs(curveKind.periodic ? ColorStudio.hueOffset($0, x) : $0 - x) > 0.05 }
-                .map { .init(x: $0, y: 0) }
-        }
-        guard !curve.points.contains(where: { abs($0.x - x) < 0.005 }) else { return }
-        curve.points.append(.init(x: x, y: curve.value(at: x, periodic: curveKind.periodic)))
-        curve.points.sort { $0.x < $1.x }
-        studio[curveKind] = curve
-        settings.colorStudio = studio
     }
 
     /// A short name for a picked colour, by its Oklab hue.
@@ -961,15 +937,12 @@ final class MacEditorModel: ObservableObject {
         var studio = s.colorStudio
         switch page {
         case .basic:
-            let (mixer, grading) = (s.colorMixer, s.colorGrading)
+            let grading = s.colorGrading
             s.copy(.color, from: fresh)
-            (s.colorMixer, s.colorGrading) = (mixer, grading)
+            s.colorGrading = grading
             studio.density = 0
         case .editor:
             studio.ranges = []
-            s.colorMixer = fresh.colorMixer
-        case .warp: studio.warp = ColorWarp()
-        case .curves: for kind in ColorCurve.Kind.allCases { studio[kind] = ColorCurve() }
         case .balance:
             s.colorGrading = fresh.colorGrading
             studio.master = ColorGrading.Wheel()

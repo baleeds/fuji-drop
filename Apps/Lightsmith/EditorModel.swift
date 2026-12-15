@@ -27,9 +27,9 @@ final class EditorModel: ObservableObject {
 
     typealias Tool = EditorTool
 
-    /// The Color tool's pages: white balance, vibrance and saturation; the colour mixer; the wheels.
+    /// The Color tool's pages: white balance, vibrance and saturation; the wheels.
     enum ColorPage: String, CaseIterable, Identifiable {
-        case basic = "Basic", mixer = "Mixer", wheels = "Wheels"
+        case basic = "Basic", wheels = "Wheels"
         var id: String { rawValue }
     }
     @Published var colorPage = ColorPage.basic {
@@ -40,7 +40,7 @@ final class EditorModel: ObservableObject {
             if colorPage != .basic { pickingNeutral = false }
         }
     }
-    /// The mixer's selected colour.
+    /// A mask's mixer's selected colour.
     @Published var mixerColor = MixerColor.red
 
     @Published private(set) var phase = Phase.loading
@@ -1276,10 +1276,9 @@ final class EditorModel: ObservableObject {
         switch page {
         case .basic:
             // The whole tool, then the other pages put back.
-            let (mixer, grading, studio) = (s.colorMixer, s.colorGrading, s.colorStudio)
+            let (grading, studio) = (s.colorGrading, s.colorStudio)
             s.copy(.color, from: fresh)
-            (s.colorMixer, s.colorGrading, s.colorStudio) = (mixer, grading, studio)
-        case .mixer: s.colorMixer = fresh.colorMixer
+            (s.colorGrading, s.colorStudio) = (grading, studio)
         case .wheels: s.colorGrading = fresh.colorGrading
         }
         return s

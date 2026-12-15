@@ -129,17 +129,12 @@ final class ColorToolsTests: XCTestCase {
 
         func testSettingsRoundTripAndVersion() throws {
         var s = EditSettings()
-        s.colorMixer = sampleMixer
         s.colorGrading = sampleGrading
         XCTAssertEqual(EditSettings.decode(try s.encoded()), s)
         let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: s.encoded()) as? [String: Any])
         XCTAssertEqual(saved["version"] as? Int, EditSettings.colorToolsVersion)
-        XCTAssertEqual((saved["mixer"] as? [String: Any]).map { Set($0.keys) }, ["orange", "blue", "green"], "only colours that change")
 
         // Set back to nothing, an edit stores none and saves as before.
-        s.colorMixer[.orange] = .init()
-        s.colorMixer[.blue] = .init()
-        s.colorMixer[.green] = .init()
         s.colorGrading = ColorGrading()
         XCTAssertEqual(s, EditSettings())
         let plain = try XCTUnwrap(JSONSerialization.jsonObject(with: s.encoded()) as? [String: Any])
@@ -148,9 +143,23 @@ final class ColorToolsTests: XCTestCase {
         XCTAssertEqual(plain["version"] as? Int, EditSettings.orientationVersion - 1)
     }
 
+    /// The whole frame's old mixer is dropped (version 30's note): an edit with one opens without
+    /// it, keeps its wheels, and saves without it.
+    func testTheWholeFramesOldMixerIsDropped() throws {
+        var old = EditSettings()
+        old.colorGrading = sampleGrading
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: old.encoded()) as? [String: Any])
+        json["mixer"] = ["orange": ["hue": 0.4, "saturation": -0.3]]
+        let s = try XCTUnwrap(EditSettings.decode(JSONSerialization.data(withJSONObject: json)))
+        XCTAssertEqual(s, old, "opens without the mixer, the wheels kept")
+        let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: s.encoded()) as? [String: Any])
+        XCTAssertNil(saved["mixer"])
+    }
+
     func testColorPartResetsThem() {
         var s = EditSettings()
-        s.colorMixer[.aqua].hue = 0.5
+        s.colorStudio.ranges = [ColorRange.Preset.aqua.range]
+        s.colorStudio.ranges[0].hueShift = 0.5
         s.colorGrading.midtones.saturation = 0.3
         XCTAssertTrue(s.differs(in: .color, from: EditSettings()))
         s.copy(.color, from: EditSettings())

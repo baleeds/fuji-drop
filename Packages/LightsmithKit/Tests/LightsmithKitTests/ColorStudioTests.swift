@@ -111,7 +111,7 @@ final class ColorStudioTests: XCTestCase {
         s.colorStudio = sample
         XCTAssertEqual(s.forStorage.version, EditSettings.studioVersion)
         let back = try XCTUnwrap(EditSettings.decode(s.encoded()))
-        XCTAssertEqual(back.colorStudio, sample)
+        XCTAssertEqual(back.colorStudio, sample.forPhoto, "a photo keeps no curves or warp (the Refinery's)")
         // Show Range isn't saved.
         var shown = sample
         shown.showing = shown.ranges[0].id
@@ -124,8 +124,14 @@ final class ColorStudioTests: XCTestCase {
         a.colorStudio = sample
         var b = EditSettings()
         b.copy(.color, from: a)
-        XCTAssertEqual(b.colorStudio, sample)
+        XCTAssertEqual(b.colorStudio, sample.forPhoto)
         XCTAssertTrue(a.differs(in: .color, from: EditSettings()))
+    }
+
+    func testPartsInWords() {
+        XCTAssertEqual(ColorStudio().parts, [])
+        XCTAssertEqual(sample.parts, ["2 ranges", "curves", "warp", "Density", "Offset"])
+        XCTAssertEqual(sample.forPhoto.parts, ["2 ranges", "Density", "Offset"])
     }
 }
 

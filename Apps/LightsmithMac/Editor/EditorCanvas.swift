@@ -281,9 +281,7 @@ struct EditorCanvas: View {
                 }
                 if zoomed, !model.cropping { pill("100 %") }
                 if model.pickingNeutral { pill("Click something grey") }
-                if let pick = model.pickingColor {
-                    pill(pick == .range ? "Click a colour to edit" : "Click a colour to mark on the curve")
-                }
+                if model.pickingColor != nil { pill("Click a colour to edit") }
                 if model.selectingScopeRegion { pill("Drag over the part for the scopes to measure") }
                 Spacer()
             }

@@ -794,7 +794,8 @@ private struct EditSlider: View {
 }
 
 /// The Color tool: a chip for each page (a dot on pages with edits), then the page: white balance,
-/// Vibrance and Saturation; the colour mixer; the colour wheels.
+/// Vibrance and Saturation; the colour wheels. (Ranges come with the iPhone's milestone of the
+/// Stock Refinery plan; the whole frame's old mixer is gone.)
 private struct ColorControls: View {
     @ObservedObject var model: EditorModel
 
@@ -819,8 +820,6 @@ private struct ColorControls: View {
             EditSlider("Saturation", value: $model.settings.saturation, model: model)
             EditSlider("Soften", value: $model.settings.soften, range: SliderRange.unit,
                        defaultValue: EditSettings.defaultSoften, model: model)
-        case .mixer:
-            MixerControls(model: model, mixer: $model.settings.colorMixer)
         case .wheels:
             WheelControls(model: model, grading: $model.settings.colorGrading)
         }
@@ -828,8 +827,8 @@ private struct ColorControls: View {
 }
 
 /// The colour mixer (`ColorMixer`): a swatch for each of the eight colours (a dot on those
-/// changed), and the selected one's Hue, Saturation and Luminance. The whole frame's (the Color
-/// tool) or a mask's.
+/// changed), and the selected one's Hue, Saturation and Luminance. A mask's (the whole frame's
+/// old mixer is gone).
 private struct MixerControls: View {
     @ObservedObject var model: EditorModel
     @Binding var mixer: ColorMixer

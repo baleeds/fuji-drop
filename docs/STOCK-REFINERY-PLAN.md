@@ -13,6 +13,7 @@ answered on Dec 14, 2026 (Decisions), and the two left under question 1 on Dec 1
 (Format) is built in LightsmithKit (below, "Milestone 1: what's built"); the Refinery's UI isn't.
 Milestone 2 (the engine on RAFs) is under way: measured, with two kernel changes, and the
 scales set to defaults (no Capture One comparison); the iPhone's render times remain.
+Milestone 3 (the Color tool) is built (below); the old whole-frame mixer is dropped.
 
 ## Decisions (owner, Dec 14, 2026)
 
@@ -107,11 +108,9 @@ scales set to defaults (no Capture One comparison); the iPhone's render times re
 
 ### The old mixer and masks (owner, Dec 14, 2026: question 7)
 
-- **The whole frame's old mixer is converted to the editor's ranges when an edit opens.** It
-  works in another colour space (the hexcone of sRGB-encoded values), so the conversion is
-  close, not exact: old edits can shift slightly. Auto doesn't read the mixer.
-- **A converted edit is saved when it next changes**, as the film engine's migration does;
-  until then its file stays as it was.
+- **The whole frame's old mixer is dropped, not converted** (owner, Dec 15, 2026: "just
+  abandon them"; replaces the Dec 14 decision to convert it to ranges). An edit with one opens
+  without it, and saves without it when it next changes. Auto doesn't read the mixer.
 - **Masks keep their old Mixer and Wheels this pass.** They get the new tools later, after the
   Refinery, and their old ones are converted then.
 
@@ -242,6 +241,33 @@ scales set to defaults (no Capture One comparison); the iPhone's render times re
 - **Not built in milestone 1**: picker cards for refined stocks (with the Refinery, milestone 4,
   and the iPhone, milestone 5).
 
+## Milestone 3: the Color tool (Dec 15, 2026)
+
+- **Whole frame's mixer gone** (`EditSettings`; version 30's note):
+  - `mixer` is no longer read or saved. The renderer passes no mixer to `ColorTools`, which
+    still draws the wheels, and masks' Mixer and Wheels.
+  - The Mac Color tool's "Mixer (this edit's…)" section is gone.
+  - The iPhone's Color tool lost its Mixer page: Basic and Wheels remain. Ranges come to the
+    phone in milestone 5, so until then the phone has no per-colour control for the whole
+    frame.
+  - Copy and paste no longer lists "Color Mixer".
+- **Curves and Warp out of the photo's edit:**
+  - A photo's `studio` never holds curves or the warp mesh: `EditSettings.colorStudio` keeps
+    only `ColorStudio.forPhoto` (ranges, Density and Offset) whenever it's set, so an edit
+    from the prototype opens without them.
+  - A refined stock's `StockVersion.studio` keeps all of them.
+  - The Mac Color tool's pages are Basic, Editor, Balance. The prototype's Curves and Warp
+    pages (and the dropper's curve point) are deleted; the Refinery can take them back from
+    commit 5e8c0d4 (`ColorStudioPanel.swift`).
+- **What the stock also adjusts:**
+  - On a refined stock, the Mac Color tool says, under its page chips, what the stock also
+    adjusts: "<name> also adjusts colour (3 ranges, curves, …). This page's settings go on
+    top." (`ColorStudio.parts`).
+  - Edit in Refinery comes with milestone 4.
+  - Refined stocks can't be picked in the apps yet (picker cards, milestones 4 and 5), so the
+    line shows only for an edit made on one elsewhere.
+- **Measured:** nothing: with the mixer dropped there's no conversion to measure.
+
 ## Milestone 2: the engine on RAFs (Dec 15, 2026, in progress)
 
 `ColorStudioProbeTests` (prints; LIGHTSMITH_STUDIO_SHEET writes crops and an index.html). The
@@ -354,8 +380,8 @@ also found copies of 5 in its subfolders: 40 renders. Each is rendered at half s
 2. **Engine on real photos.** The editor on X-T1 RAFs against Capture One, tuning the scales
    left open; banding, gamut, headroom; render times against the Mac targets (slider 200 ms,
    100 % sharp area) and the iPhone; the relinked kernels' output against their old builds.
-3. **Color tool.** Curves and Warp out; Basic, Editor and Balance stay; the old mixer converted
-   to ranges (measure how far converted edits move).
+3. **Color tool.** Curves and Warp out; Basic, Editor and Balance stay; the old mixer dropped
+   (built Dec 15, above).
 4. **Refinery v1 (Mac).** Its own tool; a base stock and every page; saved as a stock in the
    stock grid with Intensity; Save Colour as Stock.
 5. **iPhone.** Refined stocks in the stock grid; the Color tool's wheels (Offset, sliders)

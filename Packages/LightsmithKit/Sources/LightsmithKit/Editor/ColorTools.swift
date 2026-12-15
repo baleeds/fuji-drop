@@ -177,7 +177,8 @@ enum ColorTools {
     static let wheelTint = 0.2
     static let wheelLuminance = 0.2
 
-    static func apply(_ image: CIImage, mixer m: ColorMixer, grading g: ColorGrading) -> CIImage {
+    /// `mixer`: a mask's (the whole frame has only the wheels).
+    static func apply(_ image: CIImage, mixer m: ColorMixer = ColorMixer(), grading g: ColorGrading) -> CIImage {
         let useMixer = !m.isIdentity, useGrading = !g.isNeutral
         guard useMixer || useGrading, let kernel = kernel else { return image }
         let e = image.extent

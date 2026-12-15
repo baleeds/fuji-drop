@@ -109,6 +109,10 @@ import Foundation
 ///   `StockVersion`, "refined:<id>"; docs/STOCK-REFINERY-PLAN.md), the stock's own colour
 ///   settings applied before the photo's in the same pass. Only edits that use either are saved
 ///   as 30, so older apps, which would drop the editor or not know the stock, leave those alone.
+///   From Dec 15, 2026 the whole frame's colour mixer (`mixer`, from 15) is no longer read: an
+///   edit with one opens without it, and saves without it when it next changes. Masks keep
+///   theirs. A photo's `studio` keeps only ranges, Density and Offset; curves and the warp mesh
+///   (prototype edits) are dropped the same way, and belong to refined stocks.
 public struct EditSettings: Codable, Equatable, Sendable {
     public static let currentVersion = 30
     /// The first version with the colour editor; edits without it save as an earlier one.
@@ -360,27 +364,26 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var soften: Double = 0
     /// Where a new edit's Soften starts (`ColorSoften`: 0.78 → 1.5).
     public static let defaultSoften = 0.5
-    /// The colour mixer and the colour wheels (`ColorTools.swift`). Nil when unused, so they're
-    /// saved only by edits that use them: set through `colorMixer` and `colorGrading`, which
-    /// keep nothing for an untouched one.
-    public private(set) var mixer: ColorMixer?
+    /// The colour wheels (`ColorTools.swift`). Nil when unused, so they're saved only by edits
+    /// that use them: set through `colorGrading`, which keeps nothing for an untouched one. (The
+    /// whole frame's colour mixer was dropped for the colour editor's ranges: see version 30.)
     public private(set) var grading: ColorGrading?
-    public var colorMixer: ColorMixer {
-        get { mixer ?? ColorMixer() }
-        set { mixer = newValue.isIdentity ? nil : newValue }
-    }
     public var colorGrading: ColorGrading {
         get { grading ?? ColorGrading() }
         set { grading = newValue.isIdentity ? nil : newValue }
     }
-    /// The mixer or wheels change the picture (Balance alone doesn't, so it needn't stop an older
-    /// app opening the edit).
-    var usesColorTools: Bool { mixer != nil || !(grading?.isNeutral ?? true) }
-    /// The colour editor (`ColorStudio`). Nil when unused: set through `colorStudio`.
+    /// The wheels change the picture (Balance alone doesn't, so it needn't stop an older app
+    /// opening the edit).
+    var usesColorTools: Bool { !(grading?.isNeutral ?? true) }
+    /// The colour editor (`ColorStudio`). Nil when unused: set through `colorStudio`, which keeps
+    /// only what a photo's edit has (`forPhoto`: no curves or warp, the Refinery's).
     public private(set) var studio: ColorStudio?
     public var colorStudio: ColorStudio {
         get { studio ?? ColorStudio() }
-        set { studio = newValue.isIdentity ? nil : newValue }
+        set {
+            let photo = newValue.forPhoto
+            studio = photo.isIdentity ? nil : photo
+        }
     }
 
     /// The film stock's id (`StockLibrary`), or a refined stock's version ("refined:<id>",
@@ -744,7 +747,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
             (whites, blacks, dehaze) = (o.whites, o.blacks, o.dehaze)
         case .color:
             (temperature, tint, vibrance, saturation, soften) = (o.temperature, o.tint, o.vibrance, o.saturation, o.soften)
-            (mixer, grading, studio) = (o.mixer, o.grading, o.studio)
+            (grading, studio) = (o.grading, o.studio)
         case .masks:
             layers = o.layers
             (faceSkin, faceEyes, faceTeeth, faceLips, faceHair) = (o.faceSkin, o.faceEyes, o.faceTeeth, o.faceLips, o.faceHair)
@@ -795,7 +798,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         case layers, removals
         case noise, faceSkin, faceEyes, faceTeeth, faceLips, faceHair, texture, clarity, sharpening, lensBlur
         case stock, stockAmount
-        case mixer, grading, studio
+        case grading, studio
     }
 
     private enum RemovedKeys: String, CodingKey {
@@ -871,7 +874,6 @@ public struct EditSettings: Codable, Equatable, Sendable {
         lensBlur = try c.decodeIfPresent(Double.self, forKey: .lensBlur) ?? 0
         stock = try c.decodeIfPresent(String.self, forKey: .stock) ?? StockLibrary.standardID
         stockAmount = try c.decodeIfPresent(Double.self, forKey: .stockAmount) ?? 1
-        colorMixer = try c.decodeIfPresent(ColorMixer.self, forKey: .mixer) ?? ColorMixer()
         colorGrading = try c.decodeIfPresent(ColorGrading.self, forKey: .grading) ?? ColorGrading()
         // Read part by part (`ColorStudio.init(from:)`): what can't be read never stops the edit opening.
         colorStudio = (try? c.decodeIfPresent(ColorStudio.self, forKey: .studio)) ?? ColorStudio()
