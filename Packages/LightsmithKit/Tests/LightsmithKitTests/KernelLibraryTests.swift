@@ -17,7 +17,8 @@ final class KernelLibraryTests: XCTestCase {
                     missing.append("\(folder) \(label) \(name)")
                 }
             }
-            XCTAssertNotNil(MetalKernels.precompiled(source), "\(label): precompiled kernels don't load")
+            XCTAssert(MetalKernels.precompiled(source) != nil || MetalKernels.precompiledGeneral(source) != nil,
+                      "\(label): precompiled kernels don't load")
         }
         XCTAssert(missing.isEmpty, "Run tools/build-kernels.sh. Missing: \(missing.joined(separator: ", "))")
     }

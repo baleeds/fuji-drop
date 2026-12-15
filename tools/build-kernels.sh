@@ -12,6 +12,11 @@ trap 'rm -rf "$dump"' EXIT
 
 (cd "$pkg" && LIGHTSMITH_KERNEL_DUMP=$dump swift test --filter KernelLibraryTests/testDumpSources >/dev/null)
 rm -f "$out"/macos/*.metallib(N) "$out"/ios/*.metallib(N)
+# Links a kernel on its own; one that samples (`coreimage::sampler`) needs Core Image's library
+# too. Only those link with it, so the others build as before.
+link() {
+  xcrun -sdk $1 metallib "$2" -o "$3" 2>/dev/null || xcrun -sdk $1 metal "$2" -o "$3" -framework CoreImage
+}
 count=0
 for src in "$dump"/*.metal; do
   key=${src:t:r}
@@ -20,9 +25,9 @@ for src in "$dump"/*.metal; do
     one=$dump/$key.$name.metal
     { cat "$src"; print "\n[[stitchable]] float4 lightsmithLibrary_$name(coreimage::sample_t px) { return px; }"; } > "$one"
     xcrun -sdk macosx metal -c "$one" -o "$dump/mac.air" -mmacosx-version-min=15.0
-    xcrun -sdk macosx metallib "$dump/mac.air" -o "$out/macos/$key.$name.metallib"
+    link macosx "$dump/mac.air" "$out/macos/$key.$name.metallib"
     xcrun -sdk iphoneos metal -c "$one" -o "$dump/ios.air" -mios-version-min=26.0
-    xcrun -sdk iphoneos metallib "$dump/ios.air" -o "$out/ios/$key.$name.metallib"
+    link iphoneos "$dump/ios.air" "$out/ios/$key.$name.metallib"
     count=$((count + 1))
   done
 done

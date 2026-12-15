@@ -495,7 +495,7 @@ extension EditRenderer {
         return linear * pow(2, s.exposure)
     }
 
-    /// Vibrance, Saturation, the colour mixer and wheels, halation, grain, straighten and crop,
+    /// Vibrance, Saturation, the colour mixer and wheels, the colour editor, halation, grain, straighten and crop,
     /// vignette.
     static func colourAndEffects(_ image: CIImage, settings s: EditSettings, monochrome: Bool) -> CIImage {
         var image = image
@@ -506,6 +506,7 @@ extension EditRenderer {
             image = image.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1 + s.saturation])
         }
         image = ColorTools.apply(image, mixer: s.colorMixer, grading: s.colorGrading)
+        if let studio = s.studio { image = studio.apply(image) }
         // Last, on the finished tones, and before straighten and crop so its size is a fraction
         // of the whole frame at every render scale.
         if s.halation > 0.001 {

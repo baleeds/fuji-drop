@@ -209,3 +209,63 @@ public struct Scopes: Sendable {
                        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
 }
+
+/// Where hues sit on the editors' colour wheels: at the angle the vectorscope puts them (red at
+/// about 11 o'clock, yellow 9, green lower left, cyan lower right, blue 3, magenta upper right),
+/// so a wheel pushed toward a colour moves the trace toward it. Drawing only: the stored hues
+/// (`ColorGrading.Wheel.hue`, Oklab hues in `ColorStudio`) are unchanged. Angles in degrees,
+/// counter-clockwise from the right, 0…360.
+public enum WheelLayout {
+    /// The vectorscope's angle of a colour wheel's tint hue (`ColorGrading.Wheel.hue`).
+    public static func scopeAngle(tintHue h: Double) -> Double { tint.forward(h) }
+    public static func tintHue(scopeAngle a: Double) -> Double { tint.inverse(a) }
+    /// The vectorscope's angle of an Oklab hue (`ColorStudio`), measured on a mid-light, moderate
+    /// colour of that hue: other colours of the hue land within a few degrees of it.
+    public static func scopeAngle(oklabHue h: Double) -> Double { oklab.forward(h) }
+    public static func oklabHue(scopeAngle a: Double) -> Double { oklab.inverse(a) }
+
+    private static func angle(_ c: SIMD3<Double>) -> Double {
+        let p = Scopes.vectorPosition(c.x, c.y, c.z)
+        let a = atan2(p.y, p.x) * 180 / .pi
+        return a < 0 ? a + 360 : a
+    }
+
+    private static let tint = Map { h in angle(SIMD3(repeating: 0.5) + ColorTools.hueDirection(h) * 0.1) }
+    private static let oklab = Map { h in angle(Oklab.displayColor(l: 0.7, c: 0.08, h: h)) }
+
+    /// A hue's angle every degree round, unwrapped so it only rises; read either way.
+    struct Map {
+        let angles: [Double]
+
+        init(_ f: (Double) -> Double) {
+            var a: [Double] = []
+            for h in 0...360 {
+                var v = f(Double(h))
+                if let last = a.last { while v < last - 180 { v += 360 }; while v > last + 180 { v -= 360 } }
+                a.append(v)
+            }
+            angles = a
+        }
+
+        func forward(_ h: Double) -> Double {
+            let x = h - floor(h / 360) * 360, i = min(Int(x), 359), t = x - Double(i)
+            let v = angles[i] + (angles[i + 1] - angles[i]) * t
+            return v - floor(v / 360) * 360
+        }
+
+        func inverse(_ a: Double) -> Double {
+            // Into the unwrapped run's turn, then the degree it falls in.
+            var a = a
+            while a < angles[0] { a += 360 }
+            while a >= angles[0] + 360 { a -= 360 }
+            var lo = 0, hi = 360
+            while hi - lo > 1 {
+                let mid = (lo + hi) / 2
+                if angles[mid] <= a { lo = mid } else { hi = mid }
+            }
+            let t = (a - angles[lo]) / max(angles[lo + 1] - angles[lo], 1e-9)
+            let h = Double(lo) + min(max(t, 0), 1)
+            return h - floor(h / 360) * 360
+        }
+    }
+}

@@ -1276,9 +1276,9 @@ final class EditorModel: ObservableObject {
         switch page {
         case .basic:
             // The whole tool, then the other pages put back.
-            let (mixer, grading) = (s.colorMixer, s.colorGrading)
+            let (mixer, grading, studio) = (s.colorMixer, s.colorGrading, s.colorStudio)
             s.copy(.color, from: fresh)
-            (s.colorMixer, s.colorGrading) = (mixer, grading)
+            (s.colorMixer, s.colorGrading, s.colorStudio) = (mixer, grading, studio)
         case .mixer: s.colorMixer = fresh.colorMixer
         case .wheels: s.colorGrading = fresh.colorGrading
         }

@@ -23,11 +23,17 @@ final class MacEditorModel: ObservableObject {
 
     typealias Tool = EditorTool
 
-    /// The Color tool's pages, as on the iPhone.
+    /// The Color tool's pages: Basic as on the iPhone, then the colour editor's (`ColorStudio`):
+    /// its ranges, the warp mesh, the curves, and the four balance wheels.
     enum ColorPage: String, CaseIterable, Identifiable {
-        case basic = "Basic", mixer = "Mixer", wheels = "Wheels"
+        case basic = "Basic", editor = "Editor", warp = "Warp", curves = "Curves", balance = "Balance"
         var id: String { rawValue }
+        /// Reads the photo's colours (`StudioProbe`).
+        var readsColours: Bool { self == .editor || self == .warp || self == .curves }
     }
+
+    /// What the colour dropper (`pickingColor`) adds.
+    enum ColorPick { case range, curvePoint }
 
     /// The masks of the photo open, found the first time they're needed.
     enum MasksState {
@@ -84,6 +90,7 @@ final class MacEditorModel: ObservableObject {
             loadDrawn()
             pickedChanged()
             pictureChanged()
+            refreshStudioProbe()
             // Mid-drag only marked: the save is scheduled when it ends (`setDragging`).
             if dragging { unsaved = true } else { scheduleAutosave(); fillStale() }
         }
@@ -175,13 +182,138 @@ final class MacEditorModel: ObservableObject {
             if tool != .masks { selectionOpen = false; showMask = false }
             if tool != .detail { showBlurMap = false }
             if tool != .detail, tool != .masks { showSharpening = false }
-            if tool != .color { pickingNeutral = false }
+            if tool != .color { pickingNeutral = false; pickingColor = nil; showRange = false }
             if tool == .remove { beginRemoving() } else { endRemoving() }
             pickedChanged()
+            refreshStudioProbe()
         }
     }
     @Published var colorPage = ColorPage.basic {
-        didSet { if colorPage != .basic { pickingNeutral = false } }
+        didSet {
+            if colorPage != .basic { pickingNeutral = false }
+            if colorPage != .editor { showRange = false }
+            if pickingColor == .range, colorPage != .editor { pickingColor = nil }
+            if pickingColor == .curvePoint, colorPage != .curves { pickingColor = nil }
+            refreshStudioProbe()
+        }
+    }
+
+    // MARK: Colour editor
+
+    /// The editor page's selected range (`ColorStudio.ranges`).
+    @Published var selectedRange: UUID? {
+        didSet { if showRange, selectedRange != oldValue { requestRender() } }
+    }
+    /// Show Range: the picture grey but for the selected range's colours.
+    @Published var showRange = false {
+        didSet { if showRange != oldValue { requestRender() } }
+    }
+    @Published var curveKind = ColorCurve.Kind.hueHue
+    /// The colour dropper: the next click on the picture adds a range or a curve point there.
+    @Published var pickingColor: ColorPick? {
+        didSet { if pickingColor != nil { pickingNeutral = false; cropping = false; selectingScopeRegion = false } }
+    }
+    /// The photo's colours as they reach the colour editor.
+    lazy var studioProbe = StudioProbe(pointer: probe)
+    private var studioProbeTask: Task<Void, Never>?
+
+    /// The pages that read the photo's colours are showing.
+    var readsPhotoColours: Bool { tool == .color && colorPage.readsColours }
+
+    private var showsRange: Bool {
+        showRange && tool == .color && colorPage == .editor && !showingOriginal
+            && settings.colorStudio.ranges.contains { $0.id == selectedRange }
+    }
+
+    /// Renders the picture as the colour editor gets it (`StudioProbe`), when what's before it changed.
+    private func refreshStudioProbe() {
+        guard readsPhotoColours, phase == .ready, !dragging, let engine else { return }
+        var s = settings
+        s.colorStudio = ColorStudio()
+        guard studioProbe.settings != s else { return }
+        studioProbeTask?.cancel()
+        let masks = masks.masks, generation = self.generation
+        studioProbeTask = Task {
+            let image = await Background.editor {
+                engine.render(PhotoEngine.RenderRequest(settings: s, masks: masks, scopes: false, interactive: false))?.image
+            }
+            guard !Task.isCancelled, generation == self.generation, let image else { return }
+            studioProbe.set(image, settings: s)
+        }
+    }
+
+    /// A click on the picture with the colour dropper armed; `point` normalized in the picture shown.
+    func pickColor(at point: CGPoint) {
+        guard let pick = pickingColor else { return }
+        pickingColor = nil
+        guard let linear = studioProbe.color(at: point) else {
+            say("The photo's colours aren't read yet. Try again in a moment.")
+            return
+        }
+        switch pick {
+        case .range:
+            let encoded = SIMD3(SRGB.encode(max(linear.x, 0)), SRGB.encode(max(linear.y, 0)), SRGB.encode(max(linear.z, 0)))
+            let p = Oklab.lch(linear: linear)
+            guard p.c > 0.012 else {
+                say("That's nearly grey: pick something with some colour.")
+                return
+            }
+            addRange(ColorRange.picked(encoded, name: Self.colourName(hue: p.h)))
+        case .curvePoint:
+            let p = Oklab.lch(linear: linear)
+            addCurvePoint(x: curveKind.x(l: p.l, c: p.c, h: p.h))
+        }
+    }
+
+    func addRange(_ range: ColorRange) {
+        var studio = settings.colorStudio
+        guard studio.ranges.count < ColorStudio.maxRanges else {
+            say("The editor holds \(ColorStudio.maxRanges) ranges. Delete one first.")
+            return
+        }
+        studio.ranges.append(range)
+        settings.colorStudio = studio
+        selectedRange = range.id
+    }
+
+    func deleteRange(_ id: UUID) {
+        var studio = settings.colorStudio
+        guard let i = studio.ranges.firstIndex(where: { $0.id == id }) else { return }
+        studio.ranges.remove(at: i)
+        settings.colorStudio = studio
+        if selectedRange == id { selectedRange = studio.ranges.indices.contains(i) ? studio.ranges[i].id : studio.ranges.last?.id }
+    }
+
+    func duplicateRange(_ id: UUID) {
+        guard var copy = settings.colorStudio.ranges.first(where: { $0.id == id }) else { return }
+        copy.id = UUID()
+        copy.name += " Copy"
+        addRange(copy)
+    }
+
+    /// A point at `x` on the shown curve, flat; the first on a curve also pins the curve flat
+    /// round it (Resolve's: at the six main hues, or the ends), so it bends only there.
+    func addCurvePoint(x: Double) {
+        var studio = settings.colorStudio
+        var curve = studio[curveKind]
+        let x = curveKind.periodic ? x - floor(x) : min(max(x, 0), 1)
+        if curve.points.isEmpty {
+            let anchors = curveKind.periodic ? ColorCurve.hueAnchors : [0, 1]
+            curve.points = anchors.filter { abs(curveKind.periodic ? ColorStudio.hueOffset($0, x) : $0 - x) > 0.05 }
+                .map { .init(x: $0, y: 0) }
+        }
+        guard !curve.points.contains(where: { abs($0.x - x) < 0.005 }) else { return }
+        curve.points.append(.init(x: x, y: curve.value(at: x, periodic: curveKind.periodic)))
+        curve.points.sort { $0.x < $1.x }
+        studio[curveKind] = curve
+        settings.colorStudio = studio
+    }
+
+    /// A short name for a picked colour, by its Oklab hue.
+    static func colourName(hue h: Double) -> String {
+        let names: [(Double, String)] = [(15, "Magenta"), (45, "Red"), (75, "Orange"), (100, "Yellow"), (125, "Lime"),
+                                         (165, "Green"), (220, "Aqua"), (250, "Sky"), (285, "Blue"), (330, "Purple"), (360, "Magenta")]
+        return names.first { h < $0.0 }?.1 ?? "Picked"
     }
 
     /// Crop mode (C, the toolbar's Crop, or picking an aspect): the whole picture under the crop
@@ -465,6 +597,7 @@ final class MacEditorModel: ObservableObject {
                 if tool == .masks { findMasks() }
                 if tool == .remove { beginRemoving() }
                 requestRender()
+                refreshStudioProbe()
                 // A backing made while this opened (its engine made before) goes under it now.
                 if LibRawBacking.uses(raw), !engine.decodesBacking, LibRawBacking.backing(for: raw) != nil {
                     replaceEngine(raw)
@@ -601,6 +734,7 @@ final class MacEditorModel: ObservableObject {
         if isSelectingObject { cancelSelecting(); return true }
         if clearMarked() { return true }
         if pickingNeutral { pickingNeutral = false; return true }
+        if pickingColor != nil { pickingColor = nil; return true }
         if selectingScopeRegion { selectingScopeRegion = false; return true }
         return false
     }
@@ -781,6 +915,7 @@ final class MacEditorModel: ObservableObject {
         // Before's waits for the release.
         scheduleBeforeDetail(settle: .zero)
         scheduleThumbnails()
+        refreshStudioProbe()
     }
 
     /// Every slider back to a new edit's (Auto's baseline cleared too).
@@ -823,14 +958,23 @@ final class MacEditorModel: ObservableObject {
 
     private func resetting(_ page: ColorPage, _ s: EditSettings) -> EditSettings {
         var s = s
+        var studio = s.colorStudio
         switch page {
         case .basic:
             let (mixer, grading) = (s.colorMixer, s.colorGrading)
             s.copy(.color, from: fresh)
             (s.colorMixer, s.colorGrading) = (mixer, grading)
-        case .mixer: s.colorMixer = fresh.colorMixer
-        case .wheels: s.colorGrading = fresh.colorGrading
+            studio.density = 0
+        case .editor:
+            studio.ranges = []
+            s.colorMixer = fresh.colorMixer
+        case .warp: studio.warp = ColorWarp()
+        case .curves: for kind in ColorCurve.Kind.allCases { studio[kind] = ColorCurve() }
+        case .balance:
+            s.colorGrading = fresh.colorGrading
+            studio.master = ColorGrading.Wheel()
         }
+        s.colorStudio = studio
         return s
     }
 
@@ -1854,12 +1998,13 @@ final class MacEditorModel: ObservableObject {
 
     /// The picture is the edit as it is: not Before, not uncropped for cropping, no mask tint.
     /// Only then is a zoomed render drawn over it, or the picture kept as the Library's preview.
-    private var showsEditAsIs: Bool { !cropping && !showingOriginal && overlay == nil }
+    private var showsEditAsIs: Bool { !cropping && !showingOriginal && overlay == nil && !showsRange }
 
     /// What the picture shows now: the edit, or Before; uncropped while cropping.
     private var shownSettings: EditSettings {
         var s = showingOriginal ? settings.before : settings
         if cropping { s.crop = .full }
+        if showsRange { s.colorStudio.showing = selectedRange }
         return s
     }
 

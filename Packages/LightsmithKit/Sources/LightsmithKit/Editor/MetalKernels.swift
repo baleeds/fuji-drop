@@ -20,6 +20,32 @@ enum MetalKernels {
         return compiled(source, label: label)
     }
 
+    /// General kernels (ones that sample, `coreimage::sampler`), by name, as `colorKernels`.
+    static func generalKernels(_ source: String, label: String) -> [String: CIKernel] {
+        if let built = precompiledGeneral(source) { return built }
+        StockLibrary.log.info("\(label, privacy: .public) kernels not precompiled: compiling at run time")
+        do {
+            var out: [String: CIKernel] = [:]
+            for kernel in try CIKernel.kernels(withMetalString: source) { out[kernel.name] = kernel }
+            return out
+        } catch {
+            StockLibrary.log.error("\(label, privacy: .public) kernels didn't compile: \(String(describing: error), privacy: .public)")
+            return [:]
+        }
+    }
+
+    /// Every general kernel of `source` from its precompiled library; nil unless all are there.
+    static func precompiledGeneral(_ source: String) -> [String: CIKernel]? {
+        var out: [String: CIKernel] = [:]
+        for name in names(in: source) {
+            guard let url = libraryURL(source, kernel: name), let data = try? Data(contentsOf: url),
+                  let kernel = try? CIKernel(functionName: name, fromMetalLibraryData: data)
+            else { return nil }
+            out[name] = kernel
+        }
+        return out.isEmpty ? nil : out
+    }
+
     /// Every kernel source in the app, for `tools/build-kernels.sh` and `KernelLibraryTests`.
     static var allSources: [(label: String, source: String)] {
         [("Guided mask", GuidedMask.Kernels.source), ("Guided matte", GuidedMatte.Kernels.source),
@@ -27,7 +53,8 @@ enum MetalKernels {
          ("Film light", FilmLight.source), ("Color tools", ColorTools.source), ("Soften", ColorSoften.source),
          ("Detail", EditRenderer.DetailBands.source), ("Dehaze", EditRenderer.dehazeSource),
          ("Scene model input", SceneModelInput.logLumaSource), ("Lens blur", LensBlur.source),
-         ("Sharpening map", SharpeningMap.source), ("LibRaw detail", LibRawBacking.source)]
+         ("Sharpening map", SharpeningMap.source), ("LibRaw detail", LibRawBacking.source),
+         ("Color studio", ColorStudio.source)]
     }
 
     /// The source's kernel names, in order: its `[[stitchable]]` functions.

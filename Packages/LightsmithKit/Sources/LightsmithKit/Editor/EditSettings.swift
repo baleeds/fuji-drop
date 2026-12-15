@@ -104,8 +104,13 @@ import Foundation
 /// - 29: the sharpener's Radius, Threshold and Halo Suppression (`Noise.radius`, `threshold`,
 ///   `halo`), for our own sharpening on a RAF on LibRaw. Only edits that move one off its default
 ///   are saved as 29, so older apps, which would drop them, leave those alone.
+/// - 30: the colour editor (`studio`, `ColorStudio`; prototype): ranges, curves, the warp mesh,
+///   Density and the Offset wheel, after the Color tool's mixer. Only edits that use it are saved
+///   as 30, so older apps, which would drop it, leave those alone.
 public struct EditSettings: Codable, Equatable, Sendable {
-    public static let currentVersion = 29
+    public static let currentVersion = 30
+    /// The first version with the colour editor; edits without it save as an earlier one.
+    static let studioVersion = 30
     /// The first version with the sharpener's Radius, Threshold and Halo; edits without them save as an earlier one.
     static let sharpenerVersion = 29
     /// The first version with Soften; edits without it save as an earlier one.
@@ -369,6 +374,12 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// The mixer or wheels change the picture (Balance alone doesn't, so it needn't stop an older
     /// app opening the edit).
     var usesColorTools: Bool { mixer != nil || !(grading?.isNeutral ?? true) }
+    /// The colour editor (`ColorStudio`). Nil when unused: set through `colorStudio`.
+    public private(set) var studio: ColorStudio?
+    public var colorStudio: ColorStudio {
+        get { studio ?? ColorStudio() }
+        set { studio = newValue.isIdentity ? nil : newValue }
+    }
 
     /// The film stock's id (`StockLibrary`). The decode is linear and the stock does all the tone
     /// mapping. An edit with a stock this app doesn't have comes from a newer app (`decode`);
@@ -722,7 +733,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
             (whites, blacks, dehaze) = (o.whites, o.blacks, o.dehaze)
         case .color:
             (temperature, tint, vibrance, saturation, soften) = (o.temperature, o.tint, o.vibrance, o.saturation, o.soften)
-            (mixer, grading) = (o.mixer, o.grading)
+            (mixer, grading, studio) = (o.mixer, o.grading, o.studio)
         case .masks:
             layers = o.layers
             (faceSkin, faceEyes, faceTeeth, faceLips, faceHair) = (o.faceSkin, o.faceEyes, o.faceTeeth, o.faceLips, o.faceHair)
@@ -773,7 +784,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         case layers, removals
         case noise, faceSkin, faceEyes, faceTeeth, faceLips, faceHair, texture, clarity, sharpening, lensBlur
         case stock, stockAmount
-        case mixer, grading
+        case mixer, grading, studio
     }
 
     private enum RemovedKeys: String, CodingKey {
@@ -851,6 +862,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         stockAmount = try c.decodeIfPresent(Double.self, forKey: .stockAmount) ?? 1
         colorMixer = try c.decodeIfPresent(ColorMixer.self, forKey: .mixer) ?? ColorMixer()
         colorGrading = try c.decodeIfPresent(ColorGrading.self, forKey: .grading) ?? ColorGrading()
+        colorStudio = try c.decodeIfPresent(ColorStudio.self, forKey: .studio) ?? ColorStudio()
         let removed = try decoder.container(keyedBy: RemovedKeys.self)
         // Before version 10 teeth and lips were one amount.
         if let mouth = try removed.decodeIfPresent(Double.self, forKey: .faceMouth) {
@@ -895,7 +907,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
     var forStorage: EditSettings {
         var s = self
         // The newest feature it uses, else the oldest version this format is still read as.
-        let uses = [(Self.sharpenerVersion, noise?.usesSharpenerControls == true), (Self.softenVersion, soften > 0.001), (Self.skinUniformityVersion, activeLayers.contains { $0.adjustments.usesUniformity }),
+        let uses = [(Self.studioVersion, studio != nil), (Self.sharpenerVersion, noise?.usesSharpenerControls == true), (Self.softenVersion, soften > 0.001), (Self.skinUniformityVersion, activeLayers.contains { $0.adjustments.usesUniformity }),
                     (Self.maskColorToolsVersion, activeLayers.contains { $0.adjustments.usesColorTools }),
                     (Self.drawnHighlightsVersion, activeLayers.contains { $0.region.isDrawn && $0.adjustments.usesHighlights }),
                     (Self.lensBlurVersion, abs(lensBlur) > 0.001 || activeLayers.contains { $0.adjustments.usesLensBlur }), (Self.removalsVersion, !removals.isEmpty), (Self.uprightVersion, usesUpright), (Self.maskSelectionsVersion, layers.contains { $0.isCombined || $0.isDrawn }),

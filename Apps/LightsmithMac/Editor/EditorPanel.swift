@@ -414,7 +414,7 @@ struct SectionHeader: View {
 
 /// A row of chips (Pick Grey and As Shot; Rotate and Flip; Basic, Mixer and Wheels), green when
 /// selected.
-private struct Chip: View {
+struct Chip: View {
     let title: String
     var systemImage: String?
     var selected = false
@@ -435,7 +435,7 @@ private struct Chip: View {
     }
 }
 
-private struct Note: View {
+struct Note: View {
     let text: String
     init(_ text: String) { self.text = text }
     var body: some View {
@@ -538,31 +538,85 @@ private struct LightControls: View {
 }
 
 /// Color: a chip for each page (a dot on pages with edits), then the page: white balance,
-/// Vibrance and Saturation; the colour mixer; the colour wheels.
+/// Vibrance, Saturation and Density; the colour editor's ranges (and an older edit's mixer), its
+/// warp mesh and curves (`ColorStudioPanel.swift`); the four balance wheels.
 private struct ColorControls: View {
     @ObservedObject var model: MacEditorModel
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             ForEach(MacEditorModel.ColorPage.allCases) { page in
                 Chip(title: page.rawValue, selected: model.colorPage == page, dot: model.isAdjusted(page)) {
                     model.colorPage = page
                 }
             }
         }
+        .controlSize(.small)
         switch model.colorPage {
         case .basic:
             WhiteBalanceControls(model: model)
             SectionHeader("Saturation")
             EditSlider("Vibrance", value: $model.settings.vibrance, model: model)
             EditSlider("Saturation", value: $model.settings.saturation, model: model)
+            EditSlider("Density", value: $model.settings.colorStudio.density, model: model)
+                .help("Resolve's Color Density: rich colours deeper, as film dyes are (or, below 0, lighter and paler)")
             EditSlider("Soften", value: $model.settings.soften, range: SliderRange.unit,
                        defaultValue: EditSettings.defaultSoften, model: model)
-        case .mixer:
-            MixerControls(model: model, mixer: $model.settings.colorMixer)
-        case .wheels:
-            WheelControls(model: model, grading: $model.settings.colorGrading)
+        case .editor:
+            StudioRangesPage(model: model)
+            if !model.settings.colorMixer.isIdentity {
+                SectionHeader("Mixer (this edit's, from before the editor)")
+                MixerControls(model: model, mixer: $model.settings.colorMixer)
+            }
+        case .warp:
+            StudioWarpPage(model: model)
+        case .curves:
+            StudioCurvesPage(model: model)
+        case .balance:
+            BalanceControls(model: model, grading: $model.settings.colorGrading, master: $model.settings.colorStudio.master)
         }
+    }
+}
+
+/// The balance wheels (Capture One's Color Balance, Resolve's Offset and Lift/Gamma/Gain): Offset
+/// over every tone, then Shadows, Midtones and Highlights, two by two; each one's Luminance,
+/// and Balance.
+private struct BalanceControls: View {
+    @ObservedObject var model: MacEditorModel
+    @Binding var grading: ColorGrading
+    @Binding var master: ColorGrading.Wheel
+
+    var body: some View {
+        Grid(horizontalSpacing: 14, verticalSpacing: 14) {
+            GridRow {
+                cell("Offset", $master)
+                cell("Shadows", $grading.shadows)
+            }
+            GridRow {
+                cell("Midtones", $grading.midtones)
+                cell("Highlights", $grading.highlights)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 6)
+        SectionHeader("Balance")
+        EditSlider("Balance", value: $grading.balance, model: model, display: { v in
+            let n = Int((v * 100).rounded())
+            return n == 0 ? "0" : String(format: "%+d", n)
+        })
+        Note("Drag a wheel's puck to tint it (at half the pointer's speed, for precision), or set it exactly with the sliders under it; a double-click clears it. Offset tints every tone alike; Balance moves where shadows end and highlights begin.")
+    }
+
+    /// A wheel and, under it, its Hue, Saturation and Luminance as sliders (Capture One's: the
+    /// mouse is too coarse for a fine tint).
+    private func cell(_ title: String, _ wheel: Binding<ColorGrading.Wheel>) -> some View {
+        VStack(spacing: 4) {
+            ColourWheel(title: title, wheel: wheel, model: model)
+            EditSlider("Hue", value: wheel.hue, range: 0...360, model: model, display: { "\(Int($0.rounded()) % 360)°" })
+            EditSlider("Saturation", value: wheel.saturation, range: SliderRange.unit, model: model)
+            EditSlider("Luminance", value: wheel.luminance, model: model)
+        }
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -1258,54 +1312,63 @@ private struct RemoveControls: View {
     }
 }
 
-/// A colour wheel: drag on it to set the tint under the pointer (red right, yellow up, as a
-/// vectorscope); the centre holds at none. Double-click clears it.
-private struct ColourWheel: View {
+/// A colour wheel (laid out as the vectorscope, `WheelPaint`): drag to move its puck, from where
+/// it is, at half the pointer's speed; the centre holds at none, the rim stops it. Double-click
+/// clears it.
+struct ColourWheel: View {
     let title: String
     @Binding var wheel: ColorGrading.Wheel
     @ObservedObject var model: MacEditorModel
     @State private var id = UUID()
-
-    private static let hues: [Color] = stride(from: 0.0, through: 360, by: 30).map {
-        Color(hue: (360 - $0).truncatingRemainder(dividingBy: 360) / 360, saturation: 0.75, brightness: 0.85)
-    }
+    /// The puck's place when the drag began (in radii, past the centre's hold).
+    @State private var grabbed: CGPoint?
+    private static let hold = 0.06
 
     var body: some View {
         VStack(spacing: 4) {
             Text(title).font(.caption)
             GeometryReader { geo in
                 let r = min(geo.size.width, geo.size.height) / 2
-                let a = wheel.hue * .pi / 180
+                let puck = WheelPaint.offset(wheel)
                 ZStack {
-                    Circle().fill(AngularGradient(colors: Self.hues, center: .center))
+                    Circle().fill(AngularGradient(colors: WheelPaint.hues, center: .center))
                     Circle().fill(RadialGradient(colors: [Color(white: 0.55), Color(white: 0.55).opacity(0)],
                                                  center: .center, startRadius: 0, endRadius: r))
                     Circle().strokeBorder(Color.primary.opacity(0.35), lineWidth: 1)
                     Circle().strokeBorder(Color.white, lineWidth: 2)
                         .background(Circle().fill(Color.black.opacity(0.2)))
                         .frame(width: 12, height: 12)
-                        .offset(x: cos(a) * wheel.saturation * r, y: -sin(a) * wheel.saturation * r)
+                        .offset(x: puck.x * r, y: puck.y * r)
                 }
                 .frame(width: r * 2, height: r * 2)
                 .contentShape(Circle())
                 .gesture(DragGesture(minimumDistance: 0).onChanged { g in
                     if model.activeControl != id { model.setDragging(id) }
-                    let p = CGPoint(x: (g.location.x - r) / r, y: (g.location.y - r) / r)
-                    let d = hypot(p.x, p.y), hold = 0.06
+                    let hold = Self.hold
+                    if grabbed == nil {
+                        let s = wheel.saturation, k = s > 0.001 ? (hold + s * (1 - hold)) / s : 0
+                        grabbed = CGPoint(x: puck.x * k, y: puck.y * k)
+                    }
+                    guard let from = grabbed else { return }
+                    let p = CGPoint(x: from.x + g.translation.width / r * WheelPaint.dragSpeed,
+                                    y: from.y + g.translation.height / r * WheelPaint.dragSpeed)
+                    let d = hypot(p.x, p.y)
                     var w = wheel
                     if d <= hold {
                         w.saturation = 0
                     } else {
                         w.saturation = min((d - hold) / (1 - hold), 1)
-                        let angle = atan2(-p.y, p.x) * 180 / .pi
-                        w.hue = angle < 0 ? angle + 360 : angle
+                        w.hue = WheelPaint.hue(at: p)
                     }
-                    wheel = w
-                }.onEnded { _ in model.setDragging(nil) })
+                    if w != wheel { wheel = w }
+                }.onEnded { _ in
+                    grabbed = nil
+                    model.setDragging(nil)
+                })
                 .onTapGesture(count: 2) { wheel.saturation = 0 }
             }
             .aspectRatio(1, contentMode: .fit)
-            .frame(maxWidth: 84)
+            .frame(maxWidth: .infinity)
             Text(wheel.hasTint ? "\(Int(wheel.hue.rounded()) % 360)° · \(Int((wheel.saturation * 100).rounded()))" : "—")
                 .font(.caption2.monospacedDigit())
                 .foregroundStyle(.secondary)

@@ -121,12 +121,13 @@ struct EditorCanvas: View {
         .gesture(model.cropping ? nil : pointer(frame: frame, fitted: fitted, view: size))
         // The pixel under the pointer, marked on the scopes (none outside the picture).
         .onContinuousHover(coordinateSpace: .named(Self.space)) { phase in
-            guard case .active(let p) = phase, !model.shownScopes.isEmpty else { return model.probe.point = nil }
+            guard case .active(let p) = phase, !model.shownScopes.isEmpty || model.readsPhotoColours
+            else { return model.probe.point = nil }
             model.probe.area = model.scopeTarget
             model.probe.point = p.relative(to: frame)
         }
         .onChange(of: Self.visibleRect(frame, view: size), initial: true) { _, rect in model.setVisibleRect(rect) }
-        .pointerStyle(model.pickingNeutral || model.selectingScopeRegion ? .rectSelection : nil)
+        .pointerStyle(model.pickingNeutral || model.pickingColor != nil || model.selectingScopeRegion ? .rectSelection : nil)
         if splitBefore != nil { divider(frame: frame, view: size) }
     }
 
@@ -252,6 +253,8 @@ struct EditorCanvas: View {
                 guard p.x >= 0, p.x <= 1, p.y >= 0, p.y <= 1 else { return }
                 if model.pickingNeutral {
                     model.pickNeutral(at: p)
+                } else if model.pickingColor != nil {
+                    model.pickColor(at: p)
                 } else if zoomed {
                     zoomed = false
                 } else {
@@ -278,6 +281,9 @@ struct EditorCanvas: View {
                 }
                 if zoomed, !model.cropping { pill("100 %") }
                 if model.pickingNeutral { pill("Click something grey") }
+                if let pick = model.pickingColor {
+                    pill(pick == .range ? "Click a colour to edit" : "Click a colour to mark on the curve")
+                }
                 if model.selectingScopeRegion { pill("Drag over the part for the scopes to measure") }
                 Spacer()
             }

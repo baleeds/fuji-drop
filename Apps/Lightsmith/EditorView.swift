@@ -902,14 +902,14 @@ private struct WheelControls: View {
     }
 }
 
-/// The colour wheel's picture, `radius` points: hue round it (red to the right, yellow up from
-/// it, then green, blue: counter-clockwise, as a vectorscope), grey at the centre.
+/// The colour wheel's picture, `radius` points: hue round it, laid out as the vectorscope
+/// (`WheelPaint`), grey at the centre.
 private struct WheelArt: View {
     let radius: CGFloat
 
     var body: some View {
         ZStack {
-            Circle().fill(AngularGradient(colors: Self.hues, center: .center))
+            Circle().fill(AngularGradient(colors: WheelPaint.hues, center: .center))
             Circle().fill(RadialGradient(colors: [Color(white: 0.55), Color(white: 0.55).opacity(0)],
                                          center: .center, startRadius: 0, endRadius: radius))
             Circle().strokeBorder(Color.primary.opacity(0.35), lineWidth: 1)
@@ -919,16 +919,8 @@ private struct WheelArt: View {
         .drawingGroup()
     }
 
-    /// Round the wheel counter-clockwise from red (the gradient runs clockwise).
-    private static let hues: [Color] = stride(from: 0.0, through: 360, by: 30).map {
-        Color(hue: (360 - $0).truncatingRemainder(dividingBy: 360) / 360, saturation: 0.75, brightness: 0.85)
-    }
-
     /// A tint's place on the wheel, in its radii from the centre (y down).
-    static func offset(_ w: ColorGrading.Wheel) -> CGPoint {
-        let a = w.hue * .pi / 180
-        return CGPoint(x: cos(a) * w.saturation, y: -sin(a) * w.saturation)
-    }
+    static func offset(_ w: ColorGrading.Wheel) -> CGPoint { WheelPaint.offset(w) }
 
     /// The wheel `radius` points wide, moved so `w`'s tint sits at the centre of a frame.
     static func centred(on w: ColorGrading.Wheel, radius: CGFloat) -> some View {
@@ -1067,8 +1059,7 @@ private struct ColorWheel: View {
             w.saturation = 0
         } else {
             w.saturation = (r - d) / (1 - d)
-            let a = atan2(-p.y, p.x) * 180 / .pi
-            w.hue = a < 0 ? a + 360 : a
+            w.hue = WheelPaint.hue(at: p)
         }
         // A tick landing on the centre or reaching the rim.
         if wheel.hasTint, !w.hasTint { Haptics.tick() }
