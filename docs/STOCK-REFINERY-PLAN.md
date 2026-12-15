@@ -11,6 +11,8 @@ The colour editor prototype is committed on `claude/wizardly-rubin-9zc13t` (Dec 
 top of `claude/zoom-render-speed`). It lives in the Color tool today. The plan's questions were
 answered on Dec 14, 2026 (Decisions), and the two left under question 1 on Dec 15. Milestone 1
 (Format) is built in LightsmithKit (below, "Milestone 1: what's built"); the Refinery's UI isn't.
+Milestone 2 (the engine on RAFs) is under way: measured, with two kernel changes, and the
+scales set to defaults (no Capture One comparison); the iPhone's render times remain.
 
 ## Decisions (owner, Dec 14, 2026)
 
@@ -80,9 +82,28 @@ answered on Dec 14, 2026 (Decisions), and the two left under question 1 on Dec 1
 - **Locked:** Oklab as the working space; range Saturation (−1 grey, +1 twice the chroma); 8
   ranges in a stock and 8 in a photo; the six curve kinds, stored as points (the rendered
   samples aren't saved); the warp mesh, 12 spokes × 4 rings 0.08 chroma apart.
-- **Tuned on X-T1 RAFs against Capture One in milestone 2**, then frozen: range Hue and Hue vs
-  Hue (prototype ±60°), range Lightness (prototype ±1 stop), Density's strength, and what
-  Uniformity pulls toward (the picked colour, or the range's own average).
+- **Set without Capture One (owner, Dec 15, 2026: "pick sensible defaults"; adjustable
+  later):**
+  - range Hue ±30° (`ColorRange.rangeHueDegrees`; the prototype's ±60°, halved);
+  - Hue vs Hue ±60°;
+  - range Lightness ±1 stop;
+  - Density as in the prototype;
+  - Uniformity pulls toward the picked colour, and its Lightness pull only within reach of
+    the picked lightness (Milestone 2, below).
+  - Before this, these were to be tuned on X-T1 RAFs against Capture One in milestone 2.
+
+### Skin Uniformity (owner, Dec 15, 2026)
+
+- **The per-photo Color tool doesn't offer the Skin range's Uniformity.** Skin is evened by the
+  Skin mask's Uniformity (`EditRenderer.evenSkin`). That one keeps to the skin the mask finds,
+  pulls each person toward their own average, changes colour but not lightness, and keeps
+  detail finer than 0.4 % of the frame.
+  - A range's Uniformity takes every colour in its slice and pulls it toward one target,
+    lightness and fine detail included.
+  - Built (Mac): the Skin range shows a note pointing to the Skin mask instead of the sliders.
+    An edit that already uses them still shows them.
+- **Range Uniformity stays** for other colours (foliage, sky) and in refined stocks, which
+  can't know where the people are.
 
 ### The old mixer and masks (owner, Dec 14, 2026: question 7)
 
@@ -221,6 +242,86 @@ answered on Dec 14, 2026 (Decisions), and the two left under question 1 on Dec 1
 - **Not built in milestone 1**: picker cards for refined stocks (with the Refinery, milestone 4,
   and the iPhone, milestone 5).
 
+## Milestone 2: the engine on RAFs (Dec 15, 2026, in progress)
+
+`ColorStudioProbeTests` (prints; LIGHTSMITH_STUDIO_SHEET writes crops and an index.html). The
+photos are the 35 RAFs at the top of `samples/`, picked by name from LIGHTSMITH_RAF_DIR, which
+also found copies of 5 in its subfolders: 40 renders. Each is rendered at half size, unedited
+(Standard, film start), and then with each test edit.
+
+- **Banding** is measured on neighbouring pixel pairs that are smooth before the edit (Oklab
+  distance under 0.003). A pair counts as a step when the edit takes it over 0.006 and over
+  three times what it was. The count is per mille of smooth pairs. The sheet shows the 192 px
+  around each render's worst 64 px block.
+- **Two kernel changes came out of it.** The colorStudio library is now `a6a9583df8cfca62`;
+  no other kernel was relinked, and the rest are byte-identical to `main`.
+  - *Lightness in near-greys.* A range's Lightness and Lightness Uniformity used to fade out
+    over chroma 0–0.03, as the range's weight does; they now fade over 0–0.06, as the curves'
+    lightness already did.
+    - Why: in near-greys a pixel's hue is mostly noise, so lightness that followed it blotched
+      grey bokeh (DSCF5795).
+    - Every colour at Light +1 stop: median 26.5 ‰ → 13.6 ‰, worst 79.5 ‰ → 40.4 ‰. What's
+      left in the crops is the brightening itself, not blotches.
+  - *Lightness Uniformity's reach.* It used to pull every colour in the range to the picked
+    lightness. It now pulls fully within 0.1 (Oklab L) of it and not at all beyond 0.25.
+    - Why: Skin at Lightness Uniformity 100 lifted a dark brown table (L about 0.3) to skin
+      lightness in blotches (DSCF4289).
+    - Skin Lightness Uniformity 100: worst 62.8 ‰ (DSCF4289) → 1.3 ‰, 67.8 ‰ (DSCF6311) →
+      11.9 ‰.
+    - At 100 a face's lightness is still flattened hard, teeth with it (DSCF6311).
+- **After both changes**, banding per mille, median / worst of 40 renders:
+
+  | Edit | Median ‰ | Worst ‰ |
+  |---|---|---|
+  | Blue Sat +50, Light −50 | 0.23 | 1.55 |
+  | Blue Hue +60° (measured before Hue became ±30°) | 0.19 | 1.41 |
+  | Skin Hue +20°, Uniformity 100 | 1.80 | 13.27 |
+  | Skin Uniformity 100: hue only | 0.02 | 0.63 |
+  | Skin Uniformity 100: saturation only | 0.38 | 2.53 |
+  | Skin Uniformity 100: lightness only | 1.12 | 11.85 |
+  | Every colour Sat +100 | 2.19 | 8.78 |
+  | Every colour Light +1 stop | 13.59 | 40.43 |
+  | Density +100 | 0.00 | 0.02 |
+  | Sat vs Sat ×2 at low chroma | 0.07 | 5.01 |
+  | Warp: blues to teal | 0.00 | 0.08 |
+
+  - The test JPEG's banded Blue sky (Measured, above) wasn't found on the RAFs. On DSCF4307,
+    the worst Blue render before the changes (4.4 ‰), the crop shows the pale blue boards
+    darkening smoothly.
+- **Gamut and headroom**, across the 40 renders:
+  - *Pushed outside sRGB*: pixels inside it before the edit, outside after (a channel under 0,
+    or over 1 while another is under 1), per mille of the frame.
+    - Every colour Sat +100: median 13.9, worst 382.
+    - Sat vs Sat ×2: median 9.4, worst 381.
+    - Every colour Light +1 stop: median 55.5, worst 585.
+    - The single-range edits: median 0. Their worst: 110 (Blue Sat +50, Light −50) and 108
+      (Density +100).
+  - *Headroom*: of the pixels over white before (a channel over 1), the share still over it
+    after. The median is 95–100 % for every edit.
+    - Where an edit darkens a colour, the share falls as low as 0 % (Blue Light −50 on a
+      bright sky; Skin Lightness Uniformity), because those pixels are pulled down.
+  - *Ranges stack where they overlap.* With every preset colour at Light +1 stop, the
+    brightest pixel goes ×2.41 (median; worst ×3.56), against ×2 for one stop. Neighbouring
+    presets' falloffs overlap and their Lightness adds.
+- **Render cost** on DSCF1168 (4896 × 3264, Auto on Gold 200 with masks; `RenderCostProbeTests`'
+  photo). Median of 3, ms:
+
+  | Edit | Whole frame, exact | Whole frame, interactive | Zoomed area (1250 × 1443), exact | Zoomed area, interactive |
+  |---|---|---|---|---|
+  | None | 564 | 347 | 129 | 74 |
+  | One range | 601 | 401 | 112 | 81 |
+  | Heaviest (8 ranges, every curve, warp, Density, Offset) | 651 | 442 | 119 | 87 |
+  | Refined stock + heaviest photo edit | 645 | 453 | 105 | 81 |
+  | None, again | 567 | 345 | 129 | 76 |
+
+  - Exact renders of the zoomed area came out faster with the editor than without, on two
+    runs; not explained.
+  - The iPhone isn't measured yet.
+- **Not done:**
+  - The comparison with Capture One, dropped for now. The scales got defaults instead
+    (Scales, above).
+  - The iPhone's render times.
+
 ## How stocks work today
 
 - Built-in stocks come from `StockLibrary`; an edit naming one the app doesn't have is treated
@@ -267,5 +368,5 @@ answered on Dec 14, 2026 (Decisions), and the two left under question 1 on Dec 1
   0°; no pinned warp nodes.
 - Not checked on screen by its author; no VoiceOver or keyboard control; undo steps per drag
   not checked.
-- No tests that version-29 edits open unchanged, no real-photo probes, no performance tests, no
-  check of the kernel on an iPhone.
+- No tests that version-29 edits open unchanged and no check of the kernel on an iPhone. Real
+  photos and the Mac's render times: milestone 2, above.

@@ -101,7 +101,9 @@ public struct ColorRange: Codable, Equatable, Sendable, Identifiable {
     public var softness: Double = 0.5
 
     // Adjustments, −1…1.
-    /// Turns the range round the wheel, ±1 is ±60°.
+    /// What Hue at ±1 turns a range by, degrees (Hue vs Hue's curve turns by twice it).
+    public static let rangeHueDegrees = 30.0
+    /// Turns the range round the wheel, ±1 is ±`rangeHueDegrees`.
     public var hueShift: Double = 0
     /// Toward grey (−1) or twice the chroma (+1).
     public var saturation: Double = 0
@@ -481,7 +483,7 @@ extension ColorStudio {
         [SIMD4(r.hue / 360, r.width / 360, max(r.falloff, 1) / 360, r.softness),
          SIMD4(r.chromaLow <= 1e-4 ? -9 : r.chromaLow, r.chromaHigh >= Self.maxChroma - 1e-4 ? 9 : r.chromaHigh,
                r.lightLow <= 1e-4 ? -9 : r.lightLow, r.lightHigh >= 1 - 1e-4 ? 9 : r.lightHigh),
-         SIMD4(r.hueShift / 6, r.saturation, r.lightness, r.hueUniformity),
+         SIMD4(r.hueShift * ColorRange.rangeHueDegrees / 360, r.saturation, r.lightness, r.hueUniformity),
          SIMD4(r.saturationUniformity, r.lightnessUniformity, r.targetChroma, r.targetLightness)]
     }
 
@@ -643,9 +645,15 @@ extension ColorStudio {
             if k == showIndex { shown = w }
             dh += w * (p[2].x - p[2].w * Self.hueOffset(h, p[0].x))
             ds += w * p[2].y
-            dl += w * p[2].z
+            // Lightness fades out over a wider band of chroma than the rest: in near-greys a
+            // pixel's hue is noise, and lightness that follows it shows as blotches.
+            let lightGrey = smoothstep(gc, 0, 0.06) / max(smoothstep(gc, 0, 0.03), 1e-4)
+            dl += w * lightGrey * p[2].z
             dc += w * p[3].x * (p[3].z - c0)
-            dL += w * p[3].y * (p[3].w - l0)
+            // Only lightnesses near the picked colour's are evened: further off it's another
+            // thing of the same hue (a brown table under a face), which isn't pulled.
+            let near = 1 - smoothstep(abs(gl - p[3].w), 0.1, 0.25)
+            dL += w * lightGrey * p[3].y * near * (p[3].w - l0)
         }
         h += dh
         c = max((c + dc) * max(1 + ds, 0), 0)
@@ -763,7 +771,7 @@ extension ColorStudio {
         float l0 = l, c0 = c;
         float dh = 0.0, ds = 0.0, dl = 0.0, dc = 0.0, dL = 0.0, shown = 0.0;
         int n = int(info.x + 0.5), showIndex = int(floor(info.y + 0.5));
-        float grey = smoothstep(0.0, 0.03, gc);
+        float grey = smoothstep(0.0, 0.03, gc), lightGrey = smoothstep(0.0, 0.06, gc) / max(grey, 1e-4);
         for (int k = 0; k < n; k++) {
             float x = float(k * 4) + 0.5;
             float4 a = csTex(lut, x, row + 11.5), b = csTex(lut, x + 1.0, row + 11.5);
@@ -777,9 +785,9 @@ extension ColorStudio {
             if (k == showIndex) { shown = w; }
             dh += w * (cc.x - cc.w * csOffset(h, a.x));
             ds += w * cc.y;
-            dl += w * cc.z;
+            dl += w * lightGrey * cc.z;
             dc += w * d.x * (d.z - c0);
-            dL += w * d.y * (d.w - l0);
+            dL += w * lightGrey * d.y * (1.0 - smoothstep(0.1, 0.25, abs(gl - d.w))) * (d.w - l0);
         }
         h += dh;
         c = max((c + dc) * max(1.0 + ds, 0.0), 0.0);

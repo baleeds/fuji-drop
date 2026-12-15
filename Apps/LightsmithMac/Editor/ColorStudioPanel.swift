@@ -267,7 +267,7 @@ struct StudioRangesPage: View {
             RangeControls(model: model, id: selected.id)
         } else {
             Note(ranges.isEmpty
-                 ? "Add a range: pick a colour in the photo with the dropper, or start from one of the colours. Each range has its own Hue, Saturation and Lightness, and Uniformity to even it out (skin, foliage, sky)."
+                 ? "Add a range: pick a colour in the photo with the dropper, or start from one of the colours. Each range has its own Hue, Saturation and Lightness, and Uniformity to even it out (foliage, sky)."
                  : "Select a range to adjust it.")
         }
     }
@@ -483,16 +483,24 @@ private struct RangeControls: View {
         let r = range
         SectionHeader(r.wrappedValue.name)
         EditSlider("Hue", value: r.hueShift, model: model, display: { v in
-            let d = Int((v * 60).rounded())
+            let d = Int((v * ColorRange.rangeHueDegrees).rounded())
             return d == 0 ? "0°" : String(format: "%+d°", d)
         })
         EditSlider("Saturation", value: r.saturation, model: model)
         EditSlider("Lightness", value: r.lightness, model: model)
         SectionHeader("Uniformity")
-        EditSlider("Hue", value: r.hueUniformity, range: SliderRange.unit, model: model)
-        EditSlider("Saturation", value: r.saturationUniformity, range: SliderRange.unit, model: model)
-        EditSlider("Lightness", value: r.lightnessUniformity, range: SliderRange.unit, model: model)
-        Note("Uniformity pulls the range's colours toward the one it was picked from: blotchy skin, patchy foliage or a banded sky made even.")
+        // Skin is evened by the Skin mask's Uniformity, which knows where the people are and
+        // keeps texture; the Skin range's own shows only when an edit already uses it.
+        let v = r.wrappedValue
+        if v.name == ColorRange.Preset.skin.name
+            && max(v.hueUniformity, v.saturationUniformity, v.lightnessUniformity) <= 0.001 {
+            Note("To even skin, use Uniformity in the Skin mask: it evens each person's skin toward their own tone and keeps its texture.")
+        } else {
+            EditSlider("Hue", value: r.hueUniformity, range: SliderRange.unit, model: model)
+            EditSlider("Saturation", value: r.saturationUniformity, range: SliderRange.unit, model: model)
+            EditSlider("Lightness", value: r.lightnessUniformity, range: SliderRange.unit, model: model)
+            Note("Uniformity pulls the range's colours toward the one it was picked from: patchy foliage or a blotchy sky made even.")
+        }
         SectionHeader("Selection")
         EditSlider("Centre", value: r.hue, range: 0...360, defaultValue: r.wrappedValue.hue, model: model,
                    display: { "\(Int($0.rounded()) % 360)°" })
