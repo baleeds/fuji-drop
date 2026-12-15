@@ -51,8 +51,9 @@ struct ZoomableImage: UIViewRepresentable {
     /// drawing over it (the editor's draw mode). While it's set, one finger is left to what's
     /// drawn over the image; two zoom and pan.
     var onImageFrame: ((CGRect) -> Void)?
-    /// While drawing (`onImageFrame`): one finger's stroke over the image, at normalized points
-    /// in it (the brush). A second finger, zooming or panning, cancels it.
+    /// One finger's stroke over the image, at normalized points in it (the brush, an object, the
+    /// Ranges page's drag). While it's set, one finger is left to it; a second finger, zooming
+    /// or panning, cancels it.
     var onStroke: ((StrokePhase) -> Void)?
 
     func makeUIView(context: Context) -> ZoomingScrollView {
@@ -105,8 +106,7 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
     var onStroke: ((StrokePhase) -> Void)? { didSet { if (onStroke == nil) != (oldValue == nil) { updateGestures() } } }
     private let detailView = UIImageView()
     private var lastVisible: CGRect?
-    /// Set: drawing over the image, so one finger is left to that (panning takes two; the hold
-    /// for Before and the tap are off).
+    /// Set: where the image is on screen, reported for drawing over it.
     var onImageFrame: ((CGRect) -> Void)? {
         didSet {
             if (onImageFrame == nil) != (oldValue == nil) { lastImageFrame = nil; updateGestures() }
@@ -114,14 +114,16 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
         }
     }
     private var lastImageFrame: CGRect?
-    private var drawing: Bool { onImageFrame != nil }
+    /// Drawing over the image or a stroke on it (`onImageFrame`, `onStroke`): one finger is left
+    /// to that (panning takes two; the hold for Before and the tap are off).
+    private var drawing: Bool { onImageFrame != nil || onStroke != nil }
 
     /// The gestures on for what's set: tap and hold when asked for, not while drawing.
     private func updateGestures() {
         panGestureRecognizer.minimumNumberOfTouches = drawing ? 2 : 1
         singleTap.isEnabled = onTap != nil && !drawing
         hold.isEnabled = onHold != nil && !drawing
-        let stroking = drawing && onStroke != nil
+        let stroking = onStroke != nil
         strokePress.isEnabled = stroking
         // Two quick dabs aren't a zoom.
         doubleTap.isEnabled = !stroking

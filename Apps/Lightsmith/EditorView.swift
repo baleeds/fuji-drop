@@ -273,6 +273,17 @@ private struct EditorCanvas: View {
                                     .allowsHitTesting(false)
                             }
                         }
+                        .overlay(alignment: .top) {
+                            // The Ranges page's drag on the photo: say what it does, on the picture.
+                            if model.targetsColour, !model.dragging, let property = model.targeting {
+                                Label("Touch a colour, drag sideways: \(property.rawValue)", systemImage: "hand.draw")
+                                    .font(.footnote.bold())
+                                    .floatingPill()
+                                    .padding(8)
+                                    .allowsHitTesting(false)
+                                    .transition(.opacity)
+                            }
+                        }
                         .overlay(alignment: .bottom) {
                             // While the dropper is armed, say so on the picture, where the tap goes.
                             if model.pickingNeutral {
@@ -317,6 +328,7 @@ private struct EditorCanvas: View {
     /// What one finger on the picture does in draw mode: selects an object, paints a brush, or
     /// (a gradient, or not drawing) nothing (it pans).
     private func strokeHandler(frame: ImageFrame) -> ((StrokePhase) -> Void)? {
+        if model.targetsColour { return targetStroke }
         if model.drawnObject != nil { return { selectStroke($0, frame: frame) } }
         if model.drawsBrush { return { stroke($0, frame: frame) } }
         return nil
@@ -330,6 +342,17 @@ private struct EditorCanvas: View {
         case .moved(let p): model.paintStroke(to: p)
         case .ended: model.endStroke()
         case .cancelled: model.cancelStroke()
+        }
+    }
+
+    /// A finger on the photo on the Ranges page: the colour under it picked, then its sideways
+    /// travel changing that range.
+    private func targetStroke(_ phase: StrokePhase) {
+        switch phase {
+        case .began(let p): model.beginTarget(at: p)
+        case .moved(let p): model.moveTarget(to: p)
+        case .ended: model.endTarget()
+        case .cancelled: model.cancelTarget()
         }
     }
 
@@ -793,9 +816,9 @@ private struct EditSlider: View {
     }
 }
 
-/// The Color tool: a chip for each page (a dot on pages with edits), then the page: white balance,
-/// Vibrance and Saturation; the colour wheels. (Ranges come with the iPhone's milestone of the
-/// Stock Refinery plan; the whole frame's old mixer is gone.)
+/// The Color tool: a chip for each page (a dot on pages with edits), what a refined stock also
+/// adjusts, then the page: white balance, Vibrance, Saturation and Density; the colour editor's
+/// ranges (`RangeControls`); the colour wheels with Offset.
 private struct ColorControls: View {
     @ObservedObject var model: EditorModel
 
@@ -812,16 +835,24 @@ private struct ColorControls: View {
                 .chipStyle(selected: model.colorPage == page)
             }
         }
+        // The stock's own settings are never controls here (docs/STOCK-REFINERY-PLAN.md).
+        if let version = EditRenderer.refinedStock(model.settings), case let parts = version.parts, !parts.isEmpty {
+            let name = RefinedStocks.shared.name(ofVersion: version.id) ?? "The stock"
+            Caption("\(name) also adjusts colour (\(parts.joined(separator: ", "))). This page's settings go on top.")
+        }
         switch model.colorPage {
         case .basic:
             WhiteBalanceControls(model: model)
             SectionHeader("Saturation")
             EditSlider("Vibrance", value: $model.settings.vibrance, model: model)
             EditSlider("Saturation", value: $model.settings.saturation, model: model)
+            EditSlider("Density", value: $model.settings.colorStudio.density, model: model)
             EditSlider("Soften", value: $model.settings.soften, range: SliderRange.unit,
                        defaultValue: EditSettings.defaultSoften, model: model)
+        case .ranges:
+            RangeControls(model: model)
         case .wheels:
-            WheelControls(model: model, grading: $model.settings.colorGrading)
+            WheelControls(model: model, grading: $model.settings.colorGrading, offset: $model.settings.colorStudio.master)
         }
     }
 }
@@ -874,30 +905,139 @@ extension MixerColor {
     var swatch: Color { Color(hue: hue / 360, saturation: 0.8, brightness: 0.9) }
 }
 
-/// The colour wheels (`ColorGrading`): Shadows, Midtones and Highlights side by side, each a
-/// close-up of the wheel round its tint (`ColorWheel`); then each range's Luminance, and Balance.
-/// The whole frame's (the Color tool) or a mask's.
+/// The colour wheels (`ColorGrading`): Offset (the whole frame's only, `ColorStudio.master`),
+/// Shadows, Midtones and Highlights side by side, each a close-up of the wheel round its tint
+/// (`ColorWheel`); then the selected wheel's Hue, Saturation and Luminance as sliders, for a fine
+/// tint (Capture One's), and Balance. The whole frame's (the Color tool) or a mask's.
 private struct WheelControls: View {
     @ObservedObject var model: EditorModel
     @Binding var grading: ColorGrading
+    var offset: Binding<ColorGrading.Wheel>?
+
+    private var choices: [EditorModel.WheelChoice] {
+        EditorModel.WheelChoice.allCases.filter { $0 != .offset || offset != nil }
+    }
+
+    /// The wheel's binding: `choices` holds Offset only with one.
+    private func wheel(_ choice: EditorModel.WheelChoice) -> Binding<ColorGrading.Wheel> {
+        choice.range.map { $grading[$0] } ?? offset!
+    }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            ForEach(ColorGrading.Range.allCases) { range in
-                ColorWheel(title: range.name, wheel: $grading[range], model: model)
-                    .frame(maxWidth: .infinity)
+        HStack(alignment: .top, spacing: 8) {
+            ForEach(choices) { choice in
+                ColorWheel(title: choice.rawValue, wheel: wheel(choice), model: model, selected: model.selectedWheel == choice) {
+                    if model.selectedWheel != choice { Haptics.selection() }
+                    model.selectedWheel = choice
+                }
+                .frame(maxWidth: .infinity)
             }
         }
         .padding(.top, 8)
-        SectionHeader("Luminance")
-        ForEach(ColorGrading.Range.allCases) { range in
-            EditSlider(range.name, value: $grading[range].luminance, model: model)
-        }
+        let shown = choices.contains(model.selectedWheel) ? model.selectedWheel : .midtones
+        let w = wheel(shown)
+        SectionHeader(shown.rawValue)
+        EditSlider("Hue", value: w.hue, range: 0...360, model: model, display: { "\(Int($0.rounded()) % 360)°" })
+        EditSlider("Saturation", value: w.saturation, range: SliderRange.unit, model: model)
+        EditSlider("Luminance", value: w.luminance, model: model)
+        SectionHeader("Balance")
         EditSlider("Balance", value: $grading.balance, model: model, display: { v in
             let n = Int((v * 100).rounded())
             return n == 0 ? "0" : String(format: "%+d", n)
         })
-        Caption("Press a wheel's dot and drag to move the wheel under it; back to the middle clears it. Balance moves where shadows end and highlights begin.")
+        Caption("Press a wheel's dot and drag to move the wheel under it; back to the middle clears it. Tap a wheel's name for its sliders. \(offset != nil ? "Offset tints every tone alike; " : "")Balance moves where shadows end and highlights begin.")
+    }
+}
+
+/// The colour editor's ranges (`ColorStudio`): a chip for each, the property a drag on the photo
+/// changes (touch a colour, drag sideways: the range that has it, or a new one round it), then the
+/// selected range's sliders.
+private struct RangeControls: View {
+    @ObservedObject var model: EditorModel
+
+    private var ranges: [ColorRange] { model.settings.colorStudio.ranges }
+
+    private var range: Binding<ColorRange>? {
+        guard let id = model.selectedRange, let current = model.settings.colorStudio[range: id] else { return nil }
+        return Binding(get: { model.settings.colorStudio[range: id] ?? current },
+                       set: { model.settings.colorStudio[range: id] = $0 })
+    }
+
+    var body: some View {
+        SectionHeader("Drag on the Photo", first: true)
+        ChipRow {
+            ForEach(EditorModel.TargetProperty.allCases) { property in
+                Button(property.rawValue) {
+                    Haptics.selection()
+                    model.targeting = model.targeting == property ? nil : property
+                }
+                .chipStyle(selected: model.targeting == property)
+            }
+        }
+        if let property = model.targeting {
+            Caption("Touch a colour in the photo and drag sideways. Two fingers pan and zoom; tap \(property.rawValue) again to stop.")
+        } else {
+            Caption("Pick what to change, then touch a colour in the photo and drag sideways.")
+        }
+        SectionHeader("Ranges")
+        ChipRow(scrolls: true) {
+            ForEach(ranges) { r in
+                Button {
+                    Haptics.selection()
+                    model.selectedRange = r.id
+                } label: {
+                    HStack(spacing: 5) {
+                        Circle().fill(swatch(r)).frame(width: 12, height: 12)
+                        Text(r.name).editedDot(!r.isNeutral)
+                    }
+                }
+                .chipStyle(selected: model.selectedRange == r.id)
+            }
+            Menu {
+                ForEach(ColorRange.Preset.allCases) { preset in
+                    Button(preset.name) { model.addRange(preset.range) }
+                }
+            } label: {
+                Label("Add", systemImage: "plus")
+            }
+            .chipStyle(selected: false)
+            .disabled(ranges.count >= ColorStudio.maxRanges)
+        }
+        if let range {
+            let v = range.wrappedValue
+            SectionHeader(v.name)
+            EditSlider("Hue", value: range.hueShift, model: model, display: { x in
+                let d = Int((x * ColorRange.rangeHueDegrees).rounded())
+                return d == 0 ? "0°" : String(format: "%+d°", d)
+            })
+            EditSlider("Saturation", value: range.saturation, model: model)
+            EditSlider("Lightness", value: range.lightness, model: model)
+            // Skin is evened by the Skin mask's Uniformity (as on the Mac).
+            if v.name == ColorRange.Preset.skin.name, max(v.hueUniformity, v.saturationUniformity, v.lightnessUniformity) <= 0.001 {
+                Caption("To even skin, use Uniformity in the Skin mask: it evens each person's skin toward their own tone and keeps its texture.")
+            } else {
+                SectionHeader("Uniformity")
+                EditSlider("Hue", value: range.hueUniformity, range: SliderRange.unit, model: model)
+                EditSlider("Saturation", value: range.saturationUniformity, range: SliderRange.unit, model: model)
+                EditSlider("Lightness", value: range.lightnessUniformity, range: SliderRange.unit, model: model)
+            }
+            SectionHeader("Selection")
+            EditSlider("Width", value: range.width, range: 0...90, defaultValue: 15, model: model, display: { "±\(Int($0.rounded()))°" })
+            EditSlider("Falloff", value: range.falloff, range: 2...120, defaultValue: 25, model: model, display: { "\(Int($0.rounded()))°" })
+            ChipRow {
+                Button(v.isEnabled ? "Turn Off" : "Turn On") { range.wrappedValue.isEnabled.toggle() }
+                    .chipStyle(selected: false)
+                Button("Delete", systemImage: "trash", role: .destructive) { model.deleteRange(v.id) }
+                    .chipStyle(selected: false)
+            }
+        } else if ranges.isEmpty {
+            Caption("Touch a colour in the photo to make a range round it, or add one. Each has its own Hue, Saturation and Lightness, and Uniformity to even it out (foliage, sky).")
+        }
+    }
+
+    private func swatch(_ r: ColorRange) -> Color {
+        let c = Oklab.displayColor(l: r.targetLightness, c: r.targetChroma, h: r.hue)
+        return Color(.sRGB, red: c.x, green: c.y, blue: c.z)
     }
 }
 
@@ -952,6 +1092,10 @@ private struct ColorWheel: View {
     let title: String
     @Binding var wheel: ColorGrading.Wheel
     let model: EditorModel
+    /// Its sliders show (`WheelControls`): its name in the accent colour.
+    var selected = false
+    /// A tap on its name.
+    var onSelect: (() -> Void)?
     /// The tint's place (in radii) when the drag began; set while the wheel is open.
     @State private var start: CGPoint?
     /// The tint's hue before VoiceOver took it down to none.
@@ -974,6 +1118,11 @@ private struct ColorWheel: View {
     var body: some View {
         VStack(spacing: 6) {
             Text(title).font(.subheadline)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .foregroundStyle(selected ? Color.accentColor : .primary)
+                .contentShape(Rectangle())
+                .onTapGesture { onSelect?() }
             GeometryReader { geo in
                 let r = min(geo.size.width, geo.size.height) / 2
                 ZStack {
@@ -1226,6 +1375,11 @@ private struct StockControls: View {
                 ForEach(StockLibrary.all) { stock in
                     card(stock.name, choice: .stock(stock.id), selected: choice == .stock(stock.id))
                 }
+                // Refined stocks (made in the Mac's Refinery): chosen on any of their versions;
+                // a tap puts the photo on the latest.
+                ForEach(model.refinedStocks) { stock in
+                    card(stock.displayName, choice: .refined(stock.version), selected: onStock(choice, stock.id))
+                }
                 ForEach(model.customLooks) { ref in
                     card(ref.name, choice: .custom(ref), selected: choice == .custom(ref))
                         .contextMenu {
@@ -1259,12 +1413,20 @@ private struct StockControls: View {
             guard let made = RefinedStocks.shared.version(version) else {
                 return "This refined stock hasn't reached this device yet: shown as Neutral until it does."
             }
+            let older = model.refinedStocks.contains { $0.id == made.stock && $0.version != version }
             return "Refined from \(made.baseStock?.name ?? "a stock") in the Refinery on the Mac."
+                + (older ? " This photo is on an earlier version: tap the card for the latest." : "")
         case .custom(let ref):
             return model.customLookMissing
                 ? "\(ref.name) isn't on this device (removed, or imported on another one): import it again to see it."
                 : "Imported LUT, after Neutral. Made for Rec.709 / sRGB pictures; LUTs for log footage will look wrong. Press and hold to remove."
         }
+    }
+
+    /// The photo is on one of `stock`'s versions.
+    private func onStock(_ choice: StockChoice, _ stock: UUID) -> Bool {
+        guard case .refined(let version) = choice else { return false }
+        return RefinedStocks.shared.version(version)?.stock == stock
     }
 
     private func card(_ title: String, choice: StockChoice, selected: Bool) -> some View {

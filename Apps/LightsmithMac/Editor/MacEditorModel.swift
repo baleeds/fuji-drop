@@ -274,7 +274,7 @@ final class MacEditorModel: ObservableObject {
     /// Renders the picture as the colour editor gets it (`StudioProbe`), when what's before it changed.
     private func refreshStudioProbe() {
         guard readsPhotoColours, phase == .ready, !dragging, let engine else { return }
-        let s = beforeStudio
+        let s = beforeStudio.colourEditorInput
         guard studioProbe.settings != s else { return }
         studioProbeTask?.cancel()
         let masks = masks.masks, generation = self.generation
@@ -295,37 +295,29 @@ final class MacEditorModel: ObservableObject {
             say("The photo's colours aren't read yet. Try again in a moment.")
             return
         }
-        let p = Oklab.lch(linear: linear)
         switch pick {
         case .range:
-            let encoded = SIMD3(SRGB.encode(max(linear.x, 0)), SRGB.encode(max(linear.y, 0)), SRGB.encode(max(linear.z, 0)))
-            guard p.c > 0.012 else {
+            guard let range = ColorRange.picked(linear: linear) else {
                 say("That's nearly grey: pick something with some colour.")
                 return
             }
-            addRange(ColorRange.picked(encoded, name: Self.colourName(hue: p.h)))
+            addRange(range)
         case .curvePoint:
             addCurvePoint(x: curveChoice.x(linear: linear))
         }
     }
 
     func addRange(_ range: ColorRange) {
-        var studio = self.studio
-        guard studio.ranges.count < ColorStudio.maxRanges else {
+        guard studio.append(range) else {
             say("The editor holds \(ColorStudio.maxRanges) ranges. Delete one first.")
             return
         }
-        studio.ranges.append(range)
-        self.studio = studio
         selectedRange = range.id
     }
 
     func deleteRange(_ id: UUID) {
-        var studio = self.studio
-        guard let i = studio.ranges.firstIndex(where: { $0.id == id }) else { return }
-        studio.ranges.remove(at: i)
-        self.studio = studio
-        if selectedRange == id { selectedRange = studio.ranges.indices.contains(i) ? studio.ranges[i].id : studio.ranges.last?.id }
+        let next = studio.removeRange(id)
+        if selectedRange == id { selectedRange = next }
     }
 
     /// The Refinery's curve shown (`StudioCurvesPage`).
@@ -376,12 +368,6 @@ final class MacEditorModel: ObservableObject {
         addRange(copy)
     }
 
-    /// A short name for a picked colour, by its Oklab hue.
-    static func colourName(hue h: Double) -> String {
-        let names: [(Double, String)] = [(15, "Magenta"), (45, "Red"), (75, "Orange"), (100, "Yellow"), (125, "Lime"),
-                                         (165, "Green"), (220, "Aqua"), (250, "Sky"), (285, "Blue"), (330, "Purple"), (360, "Magenta")]
-        return names.first { h < $0.0 }?.1 ?? "Picked"
-    }
 
     // MARK: Refinery
 

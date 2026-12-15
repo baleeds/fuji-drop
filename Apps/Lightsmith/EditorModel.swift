@@ -27,17 +27,20 @@ final class EditorModel: ObservableObject {
 
     typealias Tool = EditorTool
 
-    /// The Color tool's pages: white balance, vibrance and saturation; the wheels.
+    /// The Color tool's pages: white balance, vibrance, saturation and Density; the colour
+    /// editor's ranges (docs/STOCK-REFINERY-PLAN.md, milestone 5); the wheels with Offset.
     enum ColorPage: String, CaseIterable, Identifiable {
-        case basic = "Basic", wheels = "Wheels"
+        case basic = "Basic", ranges = "Ranges", wheels = "Wheels"
         var id: String { rawValue }
     }
     @Published var colorPage = ColorPage.basic {
         didSet {
             guard colorPage != oldValue else { return }
             // As for `tool`: a wheel or slider torn down mid-drag, and the dropper (Basic's).
+            rangeDrag = nil
             if dragging { setDragging(nil) }
             if colorPage != .basic { pickingNeutral = false }
+            refreshColourProbe()
         }
     }
     /// A mask's mixer's selected colour.
@@ -57,6 +60,7 @@ final class EditorModel: ObservableObject {
             pictureChanged()
             scheduleAutosave()
             fillStale()
+            if !dragging { refreshColourProbe() }
         }
     }
     /// Brush and selection files being asked of the library (`loadDrawn`): not asked again
@@ -95,9 +99,10 @@ final class EditorModel: ObservableObject {
         didSet {
             guard tool != oldValue else { return }
             if tool == .masks { findMasks() }
-            if tool == .stock { scheduleThumbnails() }
+            if tool == .stock { scheduleThumbnails(); Task { await refreshRefinedStocks() } }
             Haptics.selection()
-            // A slider torn down mid-drag may never report the drag's end.
+            // A slider torn down mid-drag may never report the drag's end; nor a drag on the photo.
+            rangeDrag = nil
             if dragging { setDragging(nil) }
             // The dropper belongs to Color: armed elsewhere, a tap to look closer would set
             // white balance.
@@ -107,6 +112,8 @@ final class EditorModel: ObservableObject {
             if tool != .detail, tool != .masks { showSharpening = false }
             if tool == .remove { beginRemoving() } else { doneRemoving() }
             pictureChanged()
+            // Back on Ranges after editing elsewhere: the colours as they are now.
+            refreshColourProbe()
         }
     }
 
@@ -120,7 +127,10 @@ final class EditorModel: ObservableObject {
         var isFinding: Bool { switch self { case .unknown, .finding: return true; default: return false } }
     }
 
-    @Published private(set) var masks = MasksState.unknown
+    @Published private(set) var masks = MasksState.unknown {
+        // Masked adjustments change the picture the colour editor gets: read again.
+        didSet { colourProbeTask?.cancel(); colourProbe = nil; colourProbePending = nil; refreshColourProbe() }
+    }
     /// The Masks tool's selected item (a layer's id; docs/MASKS-PLAN.md M3); nil: the first.
     @Published var selectedMask: UUID? {
         didSet {
@@ -1069,6 +1079,8 @@ final class EditorModel: ObservableObject {
                 maskLog("Edit \(name): masks saved with the photo, used on open")
             }
             self.engine = engine
+            // The refined stocks before the first thumbnails, so they're made once.
+            if let library = AppLibrary.shared.library { refinedStocks = await library.refinedStocks() }
             fresh = start.cleared
             fresh.noise = source.tunedNoise
             if !notes.isEmpty { say(notes.joined(separator: " ")) }
@@ -1079,6 +1091,7 @@ final class EditorModel: ObservableObject {
             syncAspect()
             if start.needsMasks { findMasks() }
             requestRender()
+            refreshColourProbe()
         } catch {
             phase = .failed(error.localizedDescription)
         }
@@ -1110,6 +1123,7 @@ final class EditorModel: ObservableObject {
             // together they shared the GPU and each took about a second (Dec 14 log).
             detailAfterPicture = true
             scheduleThumbnails()
+            refreshColourProbe()
         }
     }
 
@@ -1276,10 +1290,14 @@ final class EditorModel: ObservableObject {
         switch page {
         case .basic:
             // The whole tool, then the other pages put back.
-            let (grading, studio) = (s.colorGrading, s.colorStudio)
+            var (grading, studio) = (s.colorGrading, s.colorStudio)
+            studio.density = 0
             s.copy(.color, from: fresh)
             (s.colorGrading, s.colorStudio) = (grading, studio)
-        case .wheels: s.colorGrading = fresh.colorGrading
+        case .ranges: s.colorStudio.ranges = []
+        case .wheels:
+            s.colorGrading = fresh.colorGrading
+            s.colorStudio.master = ColorGrading.Wheel()
         }
         return s
     }
@@ -1410,6 +1428,209 @@ final class EditorModel: ObservableObject {
         }
     }
 
+    // MARK: Colour editor
+
+    /// The Ranges page's selected range (`ColorStudio.ranges`).
+    @Published var selectedRange: UUID?
+    /// What a drag on the photo changes on the Ranges page (Lightroom's targeted adjustment):
+    /// the colour under the finger, made a range if none has it, by how far the finger goes
+    /// sideways. Nil: the photo pans and zooms as usual.
+    @Published var targeting: TargetProperty? = .saturation {
+        // Another property, or none (the photo pans again), mid-drag: that drag ends here; its
+        // stroke may never report its end (`onStroke` goes nil first).
+        didSet { if targeting != oldValue { stopTarget() } }
+    }
+    enum TargetProperty: String, CaseIterable, Identifiable {
+        case hue = "Hue", saturation = "Saturation", lightness = "Lightness"
+        var id: String { rawValue }
+        var path: WritableKeyPath<ColorRange, Double> {
+            switch self {
+            case .hue: return \.hueShift
+            case .saturation: return \.saturation
+            case .lightness: return \.lightness
+            }
+        }
+    }
+
+    /// The photo takes one finger for the colour editor: the Ranges page with a property to drag.
+    var targetsColour: Bool { tool == .color && colorPage == .ranges && targeting != nil && phase == .ready && !readOnly }
+
+    /// The wheel whose Hue, Saturation and Luminance sliders show on the Wheels page.
+    @Published var selectedWheel = WheelChoice.midtones
+    enum WheelChoice: String, CaseIterable, Identifiable {
+        case offset = "Offset", shadows = "Shadows", midtones = "Midtones", highlights = "Highlights"
+        var id: String { rawValue }
+        var range: ColorGrading.Range? {
+            switch self {
+            case .offset: return nil
+            case .shadows: return .shadows
+            case .midtones: return .midtones
+            case .highlights: return .highlights
+            }
+        }
+    }
+
+    /// The picture as the colour editor gets it (the photo's ranges, Density and Offset off), small,
+    /// in linear sRGB: what a touch on the photo picks.
+    private var colourProbe: (settings: EditSettings, pixels: LinearPixels)?
+    /// The settings of the probe being rendered, so the same one isn't started again.
+    private var colourProbePending: EditSettings?
+    private var colourProbeTask: Task<Void, Never>?
+
+    private func refreshColourProbe(retry: Bool = true) {
+        guard tool == .color, colorPage == .ranges, phase == .ready, !dragging, let engine else { return }
+        let s = settings.colourEditorInput
+        guard colourProbe?.settings != s, colourProbePending != s else { return }
+        colourProbeTask?.cancel()
+        colourProbePending = s
+        let masks = masks.masks
+        colourProbeTask = Task { [weak self] in
+            let read = await Background.editor { () -> LinearPixels? in
+                (engine.render(PhotoEngine.RenderRequest(settings: s, masks: masks, scopes: false, interactive: false))?.image)
+                    .flatMap { LinearPixels($0, longEdge: 360) }
+            }
+            guard let self, !Task.isCancelled else { return }
+            colourProbePending = nil
+            if let read {
+                colourProbe = (s, read)
+            } else {
+                // Not the old picture's colours for the new one: none until read (a touch says so),
+                // and one more try shortly.
+                colourProbe = nil
+                guard retry else { return }
+                try? await Task.sleep(for: .milliseconds(500))
+                refreshColourProbe(retry: false)
+            }
+        }
+    }
+
+    /// The drag on the photo under way: where the finger went down (normalized), the colour
+    /// editor and selection before it (a pinch puts them back), and once the finger moves or lifts,
+    /// the range it changes and that property's value at the start; `dragging` once it's moved.
+    private struct RangeDrag {
+        var at: CGPoint
+        var before: ColorStudio
+        var selectedBefore: UUID?
+        var range: UUID?
+        var start = 0.0
+        var dragging = false
+    }
+    private var rangeDrag: RangeDrag?
+
+    /// A finger down on the photo (Ranges). Nothing changes yet: a second finger (a pinch or a
+    /// pan) cancels it (`cancelTarget`); moving (`moveTarget`) or lifting (`endTarget`) picks the
+    /// range.
+    func beginTarget(at point: CGPoint) {
+        rangeDrag = targeting == nil ? nil : RangeDrag(at: point, before: settings.colorStudio, selectedBefore: selectedRange)
+    }
+
+    /// The range that takes the colour where the finger went down most, or a new one round it,
+    /// selected; false (the drag dropped, and said why) when there's none.
+    private func pickTargetRange() -> Bool {
+        guard var drag = rangeDrag, let property = targeting else { return false }
+        rangeDrag = nil
+        guard let linear = colourProbe?.pixels.color(at: drag.at) else {
+            say("The photo's colours aren't read yet. Try again in a moment.")
+            return false
+        }
+        let range: ColorRange
+        if let taking = settings.colorStudio.range(taking: linear) {
+            range = taking
+        } else {
+            guard let picked = ColorRange.picked(linear: linear) else {
+                Haptics.warning()
+                say("That's nearly grey: touch something with some colour.")
+                return false
+            }
+            guard addRange(picked) else { return false }
+            range = picked
+        }
+        if selectedRange != range.id { Haptics.selection() }
+        selectedRange = range.id
+        drag.range = range.id
+        drag.start = range[keyPath: property.path]
+        rangeDrag = drag
+        return true
+    }
+
+    /// The finger at `point` (normalized in the picture): the property by its sideways travel,
+    /// the whole −1…1 over the picture's width, holding at none with a tick. A drag only once it
+    /// moves (a tap just makes or selects the range).
+    func moveTarget(to point: CGPoint) {
+        guard let pending = rangeDrag, let property = targeting else { return }
+        let travel = Double(point.x - pending.at.x)
+        if !pending.dragging {
+            guard abs(travel) > 0.01 else { return }
+            guard pending.range != nil || pickTargetRange() else { return }
+            rangeDrag?.dragging = true
+            setDragging(UUID())
+        }
+        guard let drag = rangeDrag, let id = drag.range, var range = settings.colorStudio[range: id] else { return }
+        var v = min(max(drag.start + travel * 2, -1), 1)
+        // A small hold at none, so it's easy to land on.
+        let leftStart = abs(drag.start) >= 0.02 || abs(travel) > 0.01
+        if abs(v) < 0.02 && leftStart { v = 0 }
+        let old = range[keyPath: property.path]
+        guard v != old else { return }
+        if old != 0 && v == 0 { Haptics.tick() }
+        range[keyPath: property.path] = v
+        settings.colorStudio[range: id] = range
+    }
+
+    /// The finger lifted: a tap (it never moved) makes or selects the range under it.
+    func endTarget() {
+        if let drag = rangeDrag, drag.range == nil { _ = pickTargetRange() }
+        stopTarget()
+    }
+
+    /// The stroke cancelled (a second finger: a pinch or a pan): the colour editor and the
+    /// selection as they were before the finger went down.
+    func cancelTarget() {
+        if let drag = rangeDrag, drag.range != nil {
+            settings.colorStudio = drag.before
+            selectedRange = drag.selectedBefore
+        }
+        stopTarget()
+    }
+
+    /// The drag on the photo over (or torn down: the property or page changed under it).
+    private func stopTarget() {
+        let dragging = rangeDrag?.dragging == true
+        rangeDrag = nil
+        if dragging { setDragging(nil) }
+    }
+
+    /// Adds a range and selects it; false (and says so) when the editor is full.
+    @discardableResult
+    func addRange(_ range: ColorRange) -> Bool {
+        guard settings.colorStudio.append(range) else {
+            Haptics.warning()
+            say("The editor holds \(ColorStudio.maxRanges) ranges. Delete one first.")
+            return false
+        }
+        selectedRange = range.id
+        return true
+    }
+
+    func deleteRange(_ id: UUID) {
+        let next = settings.colorStudio.removeRange(id)
+        if selectedRange == id { selectedRange = next }
+    }
+
+    // MARK: Refined stocks
+
+    /// The library's refined stocks, for the stock grid (made in the Mac's Refinery).
+    @Published private(set) var refinedStocks: [RefinedStock] = []
+
+    func refreshRefinedStocks() async {
+        guard let library = AppLibrary.shared.library else { return }
+        let stocks = await library.refinedStocks()
+        guard stocks != refinedStocks else { return }
+        refinedStocks = stocks
+        thumbnailsFor = nil
+        scheduleThumbnails()
+    }
+
     // MARK: Film
 
     /// Imported `.cube` tables: custom stocks.
@@ -1461,7 +1682,8 @@ final class EditorModel: ObservableObject {
         var key = settings
         (key.stock, key.look) = (StockLibrary.standardID, nil)
         guard key != thumbnailsFor else { return }
-        let choices = StockLibrary.all.map { StockChoice.stock($0.id) } + customLooks.map { StockChoice.custom($0) }
+        let choices = StockLibrary.all.map { StockChoice.stock($0.id) } + refinedStocks.map { StockChoice.refined($0.version) }
+            + customLooks.map { StockChoice.custom($0) }
         // The first set at once; later ones wait for the sliders to settle.
         let settle = stockThumbnails.isEmpty ? nil : Duration.milliseconds(300)
         thumbnailTask?.cancel()

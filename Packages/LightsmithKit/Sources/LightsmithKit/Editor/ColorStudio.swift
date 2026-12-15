@@ -103,6 +103,13 @@ public struct ColorRange: Codable, Equatable, Sendable, Identifiable {
     // Adjustments, −1…1.
     /// What Hue at ±1 turns a range by, degrees (Hue vs Hue's curve turns by twice it).
     public static let rangeHueDegrees = 30.0
+
+    /// A short name for a picked colour, by its Oklab hue (degrees).
+    public static func name(hue h: Double) -> String {
+        let names: [(Double, String)] = [(15, "Magenta"), (45, "Red"), (75, "Orange"), (100, "Yellow"), (125, "Lime"),
+                                         (165, "Green"), (220, "Aqua"), (250, "Sky"), (285, "Blue"), (330, "Purple"), (360, "Magenta")]
+        return names.first { h < $0.0 }?.1 ?? "Picked"
+    }
     /// Turns the range round the wheel, ±1 is ±`rangeHueDegrees`.
     public var hueShift: Double = 0
     /// Toward grey (−1) or twice the chroma (+1).
@@ -172,6 +179,14 @@ public struct ColorRange: Codable, Equatable, Sendable, Identifiable {
 
     /// A range round a colour picked in the photo (sRGB-encoded): a narrow slice at its hue, its
     /// chroma well inside the band.
+    /// A range round a colour picked from the photo (linear sRGB), named by its hue; nil when
+    /// it's nearly grey (its hue is noise).
+    public static func picked(linear: SIMD3<Double>) -> ColorRange? {
+        let p = Oklab.lch(linear: linear)
+        guard p.c > 0.012 else { return nil }
+        return picked(SRGB.encode(linear), name: name(hue: p.h))
+    }
+
     public static func picked(_ encoded: SIMD3<Double>, name: String = "Picked") -> ColorRange {
         let p = Oklab.lch(encoded: encoded)
         var r = ColorRange(name: name, hue: p.h)
@@ -484,6 +499,37 @@ public struct ColorStudio: Codable, Equatable, Sendable {
     public func weight(of range: ColorRange, linear: SIMD3<Double>) -> Double {
         let p = Oklab.lch(linear: linear)
         return Self.weight(packed(range), l: p.l, c: p.c, h: p.h)
+    }
+
+    /// The enabled range that takes a colour (linear sRGB) most, if one takes it over half.
+    public func range(taking linear: SIMD3<Double>) -> ColorRange? {
+        ranges.filter(\.isEnabled)
+            .map { ($0, weight(of: $0, linear: linear)) }
+            .filter { $0.1 > 0.5 }
+            .max { $0.1 < $1.1 }?.0
+    }
+
+    /// A range by its id, to read or change.
+    public subscript(range id: UUID) -> ColorRange? {
+        get { ranges.first { $0.id == id } }
+        set {
+            guard let i = ranges.firstIndex(where: { $0.id == id }) else { return }
+            if let newValue { ranges[i] = newValue } else { ranges.remove(at: i) }
+        }
+    }
+
+    /// Adds a range; false when the editor holds `maxRanges` already.
+    public mutating func append(_ range: ColorRange) -> Bool {
+        guard ranges.count < Self.maxRanges else { return false }
+        ranges.append(range)
+        return true
+    }
+
+    /// Removes a range; the range to select after (the one that took its place, else the last).
+    public mutating func removeRange(_ id: UUID) -> UUID? {
+        guard let i = ranges.firstIndex(where: { $0.id == id }) else { return nil }
+        ranges.remove(at: i)
+        return ranges.indices.contains(i) ? ranges[i].id : ranges.last?.id
     }
 }
 
@@ -910,4 +956,18 @@ struct LossyArray<Element: Decodable>: Decodable {
 struct LossyValue<Value: Decodable>: Decodable {
     var value: Value?
     init(from decoder: Decoder) throws { value = try? Value(from: decoder) }
+}
+
+extension EditSettings {
+    /// The picture the colour editor reads colours from (a touch or a dropper): these settings
+    /// without the colour editor, and without the effects that come after it (halation, grain,
+    /// vignette), which it never sees.
+    public var colourEditorInput: EditSettings {
+        var s = self
+        s.colorStudio = ColorStudio()
+        s.halation = 0
+        s.grain = 0
+        s.vignette = 0
+        return s
+    }
 }

@@ -4,6 +4,60 @@ import XCTest
 
 /// The colour editor (`ColorStudio`): its kernel against the reference, and what it stores.
 final class ColorStudioTests: XCTestCase {
+    /// The droppers' shared steps (both apps): a range picked from a colour, the range that takes
+    /// a colour, adding past the limit, removing and what's selected after.
+    func testPickingAndKeepingRanges() throws {
+        XCTAssertNil(ColorRange.picked(linear: [0.2, 0.2, 0.2]), "grey has no hue to pick")
+        let orange = SIMD3<Double>(0.6, 0.2, 0.05)
+        let picked = try XCTUnwrap(ColorRange.picked(linear: orange))
+        XCTAssertEqual(picked.name, ColorRange.name(hue: Oklab.lch(linear: orange).h))
+
+        var studio = ColorStudio()
+        XCTAssertNil(studio.range(taking: orange))
+        XCTAssertTrue(studio.append(picked))
+        XCTAssertEqual(studio.range(taking: orange)?.id, picked.id)
+        XCTAssertNil(studio.range(taking: [0.05, 0.2, 0.6]), "blue isn't orange's")
+        studio[range: picked.id]?.isEnabled = false
+        XCTAssertNil(studio.range(taking: orange), "a range turned off takes nothing")
+
+        while studio.ranges.count < ColorStudio.maxRanges { XCTAssertTrue(studio.append(ColorRange(name: "x", hue: 200))) }
+        XCTAssertFalse(studio.append(ColorRange(name: "one too many", hue: 10)))
+        let second = studio.ranges[1].id
+        XCTAssertEqual(studio.removeRange(picked.id), second, "the next one takes its place")
+        let (last, before) = (studio.ranges[studio.ranges.count - 1].id, studio.ranges[studio.ranges.count - 2].id)
+        XCTAssertEqual(studio.removeRange(last), before, "the last: the one before")
+        XCTAssertNil(studio.removeRange(UUID()))
+    }
+
+    /// `LinearPixels`: a small picture read back as linear sRGB, a 3 × 3 mean at a point.
+    /// What a touch or dropper reads: no colour editor, and none of the effects after it.
+    func testColourEditorInput() {
+        var s = EditSettings()
+        s.exposure = 0.5
+        s.vignette = -0.4
+        s.grain = 0.3
+        s.halation = 0.2
+        _ = s.colorStudio.append(ColorRange(name: "Sky", hue: 0.6))
+        let input = s.colourEditorInput
+        XCTAssertEqual(input.colorStudio, ColorStudio())
+        XCTAssertEqual([input.vignette, input.grain, input.halation], [0, 0, 0])
+        XCTAssertEqual(input.exposure, 0.5)
+    }
+
+    func testLinearPixels() throws {
+        let image = CIImage(color: CIColor(red: 0.5, green: 0.25, blue: 1, colorSpace: SRGB.space)!)
+            .cropped(to: CGRect(x: 0, y: 0, width: 40, height: 20))
+        let cg = try XCTUnwrap(EditRenderer.context.createCGImage(image, from: image.extent, format: .RGBAh,
+                                                                   colorSpace: EditRenderer.linearSRGB))
+        let pixels = try XCTUnwrap(LinearPixels(cg, longEdge: 10))
+        XCTAssertEqual(pixels.width, 10)
+        XCTAssertEqual(pixels.height, 5)
+        let c = try XCTUnwrap(pixels.color(at: CGPoint(x: 0.5, y: 0.5)))
+        XCTAssertEqual(c.x, SRGB.decode(0.5), accuracy: 0.01)
+        XCTAssertEqual(c.y, SRGB.decode(0.25), accuracy: 0.01)
+        XCTAssertNil(pixels.color(at: CGPoint(x: 1.2, y: 0.5)))
+    }
+
     /// A flat linear sRGB colour through the kernel, read back linear.
     func kernel(_ c: SIMD3<Double>, _ studio: ColorStudio) -> SIMD3<Double> { Self.kernel(c, studio.apply) }
 

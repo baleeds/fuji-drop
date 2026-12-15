@@ -15,6 +15,8 @@ Milestone 2 (the engine on RAFs) is under way: measured, with two kernel changes
 scales set to defaults (no Capture One comparison); the iPhone's render times remain.
 Milestone 3 (the Color tool) is built (below); the old whole-frame mixer is dropped.
 Milestone 4 (Refinery v1, Mac) is built (below), not yet checked on screen.
+Milestone 5 (iPhone) is built (below), not yet tried on the phone; its render times aren't
+measured.
 
 ## Decisions (owner, Dec 14, 2026)
 
@@ -242,6 +244,51 @@ Milestone 4 (Refinery v1, Mac) is built (below), not yet checked on screen.
 - **Not built in milestone 1**: picker cards for refined stocks (the Mac's in milestone 4; the
   iPhone's in milestone 5).
 
+## Milestone 5: the iPhone (Dec 15, 2026)
+
+- **Refined stocks in the stock grid** (`EditorModel.refinedStocks`, from the library): cards
+  with thumbnails after the built-in stocks, chosen when the photo is on any of a stock's
+  versions. A tap puts the photo on the latest; the caption says when it's on an earlier one.
+  Stocks are made, renamed and deleted on the Mac only.
+- **The Color tool's pages** are Basic, Ranges and Wheels.
+  - Basic has Density, after Saturation.
+  - A refined stock's line ("<name> also adjusts colour (…)") shows above the pages, as on the
+    Mac.
+- **Ranges** (Lightroom mobile's targeted adjustment):
+  - Hue, Saturation and Lightness chips pick what a drag on the photo changes; Saturation is
+    picked when the editor opens, and tapping the picked chip turns it off.
+  - With one picked, one finger on the photo picks the colour under it: the enabled range that
+    takes that colour most (weight over 0.5, `ColorStudio.range(taking:)`), or a new range
+    round it (`ColorRange.picked(linear:)`, shared with the Mac's dropper). Dragging sideways
+    then changes that range, the whole −1…1 over the picture's width (finer zoomed in), with a
+    hold and a tick at none. A tap alone makes or selects the range, with no drag's re-render.
+  - Meanwhile two fingers pan and zoom, and holding for Before is off: the photo view gives
+    one finger to any stroke (`ZoomableImage.onStroke`), as it does to a mask's brush.
+  - The colour is read from a small render of the photo without its colour editor
+    (`colourProbe`, `LinearPixels` at 360 px, shared with the Mac's), made when the page shows
+    and after each change.
+  - The refined stocks are read before the photo's first stock thumbnails, so they're made once.
+  - Below: a chip per range, Add (the preset colours), and the selected range's Hue,
+    Saturation, Lightness, Uniformity (not Skin's, as on the Mac), Width and Falloff, Turn Off and
+    Delete. The wheel and its drag handles stay on the Mac.
+- **Wheels:** Offset (the photo's `ColorStudio.master`), Shadows, Midtones and Highlights in a
+  row. A tap on a wheel's name shows its Hue, Saturation and Luminance sliders; then Balance.
+  Masks' wheels get the same sliders, without Offset.
+- **Code review fixes (Dec 15, 2026):**
+  - A finger down on the photo changes nothing until it moves or lifts. A second finger (a
+    pinch or a pan) cancels the stroke, and the colour editor and the selected range go back
+    to how they were (`cancelTarget`). Before, a pinch could leave a new range behind.
+  - Changing the property, the page or the tool mid-drag ends the drag (`stopTarget`). Before,
+    the stroke's end could be lost and the editor stayed mid-drag.
+  - The colours are read again on returning to the Color tool and when masks arrive. A failed
+    read leaves none (a touch says so) and tries once more after half a second.
+  - The picture colours are read from has no halation, grain or vignette
+    (`EditSettings.colourEditorInput`), as the colour editor never sees them. This holds on the
+    phone and for the Mac's dropper (`testColourEditorInput`).
+- **Checked:** the iPhone and Mac apps build; the kit tests touched pass.
+- **Not done:** tried on the phone; render times on the phone (with the milestone 2 render-time
+  test, still waiting).
+
 ## Milestone 4: Refinery v1 on the Mac (Dec 15, 2026)
 
 - **Wheels in a stock** (`StockVersion.grading`, format 2): a refined stock holds the Shadows,
@@ -467,7 +514,8 @@ also found copies of 5 in its subfolders: 40 renders. Each is rendered at half s
 4. **Refinery v1 (Mac).** Its own tool; a base stock and every page; saved as a stock in the
    stock grid with Intensity; Save Colour as Stock (built Dec 15, above).
 5. **iPhone.** Refined stocks in the stock grid; the Color tool's wheels (Offset, sliders)
-   and ranges (tap and drag on the photo); render times on the phone.
+   and ranges (tap and drag on the photo); render times on the phone (built Dec 15, above;
+   render times not measured).
 6. **Later:** the Refinery's reference strip; the new colour tools in masks; the follow-ups
    below.
 

@@ -24,8 +24,7 @@ final class StudioProbe: ObservableObject {
     @Published private(set) var hovered: Hovered?
     /// The settings the picture was made with (the colour editor's cleared).
     private(set) var settings: EditSettings?
-    private var pixels: [SIMD3<Float>] = []
-    private var size = (width: 0, height: 0)
+    private var pixels: LinearPixels?
     private var point: CGPoint?
     private var watch: AnyCancellable?
 
@@ -40,33 +39,17 @@ final class StudioProbe: ObservableObject {
 
     func set(_ image: CGImage, settings: EditSettings) {
         self.settings = settings
-        let k = min(1, 420 / Double(max(image.width, image.height)))
-        let w = max(1, Int(Double(image.width) * k)), h = max(1, Int(Double(image.height) * k))
-        var floats = [Float](repeating: 0, count: w * h * 4)
-        let drawn: Bool = floats.withUnsafeMutableBytes { buffer in
-            guard let ctx = CGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 32, bytesPerRow: w * 16,
-                                      space: EditRenderer.linearSRGB,
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.floatComponents.rawValue
-                                          | CGBitmapInfo.byteOrder32Little.rawValue)
-            else { return false }
-            ctx.interpolationQuality = .medium
-            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-            return true
-        }
-        guard drawn else { return }
-        pixels = (0..<(w * h)).map { SIMD3(floats[$0 * 4], floats[$0 * 4 + 1], floats[$0 * 4 + 2]) }
-        size = (w, h)
+        guard let read = LinearPixels(image, longEdge: 420) else { return }
+        pixels = read
         // About 2,500 dots, evenly over the picture.
-        let step = max(1, Int((Double(w * h) / 2500).squareRoot()))
+        let step = max(1, Int((Double(read.width * read.height) / 2500).squareRoot()))
         var out: [Dot] = []
-        for y in stride(from: 0, to: h, by: step) {
-            for x in stride(from: 0, to: w, by: step) {
-                let c = pixels[y * w + x]
-                let lin = SIMD3<Double>(Double(c.x), Double(c.y), Double(c.z))
+        for y in stride(from: 0, to: read.height, by: step) {
+            for x in stride(from: 0, to: read.width, by: step) {
+                let lin = read[x, y]
                 let lab = Oklab.fromLinear(lin)
-                let e = simd_clamp(lin, .zero, SIMD3(repeating: 1))
-                out.append(Dot(a: lab.y, b: lab.z,
-                               color: Color(.sRGB, red: SRGB.encode(e.x), green: SRGB.encode(e.y), blue: SRGB.encode(e.z))))
+                let e = SRGB.encode(simd_min(lin, SIMD3(repeating: 1)))
+                out.append(Dot(a: lab.y, b: lab.z, color: Color(.sRGB, red: e.x, green: e.y, blue: e.z)))
             }
         }
         dots = out
@@ -74,21 +57,7 @@ final class StudioProbe: ObservableObject {
     }
 
     /// The linear sRGB colour at `point` (normalized in the picture, top-left origin): a 3 × 3 mean.
-    func color(at point: CGPoint) -> SIMD3<Double>? {
-        guard size.width > 0, (0...1).contains(point.x), (0...1).contains(point.y) else { return nil }
-        // The bitmap's first row is the picture's top.
-        let cx = min(size.width - 1, Int(point.x * CGFloat(size.width)))
-        let cy = min(size.height - 1, Int(point.y * CGFloat(size.height)))
-        var sum = SIMD3<Double>.zero, n = 0.0
-        for y in max(0, cy - 1)...min(size.height - 1, cy + 1) {
-            for x in max(0, cx - 1)...min(size.width - 1, cx + 1) {
-                let c = pixels[y * size.width + x]
-                sum += SIMD3(Double(c.x), Double(c.y), Double(c.z))
-                n += 1
-            }
-        }
-        return sum / n
-    }
+    func color(at point: CGPoint) -> SIMD3<Double>? { pixels?.color(at: point) }
 
     private func updateHovered() {
         let next = point.flatMap { color(at: $0) }.map { lin -> Hovered in
@@ -472,13 +441,8 @@ private struct RangeControls: View {
     let id: UUID
 
     private var range: Binding<ColorRange> {
-        Binding(get: { model.studio.ranges.first { $0.id == id } ?? ColorRange(name: "", hue: 0) },
-                set: { v in
-                    var studio = model.studio
-                    guard let i = studio.ranges.firstIndex(where: { $0.id == id }) else { return }
-                    studio.ranges[i] = v
-                    model.studio = studio
-                })
+        Binding(get: { model.studio[range: id] ?? ColorRange(name: "", hue: 0) },
+                set: { model.studio[range: id] = $0 })
     }
 
     var body: some View {
@@ -750,7 +714,7 @@ enum CurveChoice: Hashable, Identifiable {
 
     /// Where a colour (linear sRGB) sits across the curve.
     func x(linear: SIMD3<Double>) -> Double {
-        let e = SIMD3(SRGB.encode(max(linear.x, 0)), SRGB.encode(max(linear.y, 0)), SRGB.encode(max(linear.z, 0)))
+        let e = SRGB.encode(linear)
         switch self {
         case .tone(.luma): return SRGB.luma(e.x, e.y, e.z)
         case .tone(.red): return e.x

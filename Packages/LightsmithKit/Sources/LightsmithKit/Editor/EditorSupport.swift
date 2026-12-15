@@ -8,6 +8,11 @@ public enum SRGB {
         x <= 0.0031308 ? 12.92 * x : 1.055 * pow(x, 1 / 2.4) - 0.055
     }
 
+    /// A linear colour encoded, negatives clamped to 0.
+    public static func encode(_ linear: SIMD3<Double>) -> SIMD3<Double> {
+        SIMD3(encode(max(linear.x, 0)), encode(max(linear.y, 0)), encode(max(linear.z, 0)))
+    }
+
     public static func decode(_ v: Double) -> Double {
         v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
     }

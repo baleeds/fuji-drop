@@ -538,7 +538,7 @@ private struct StockControls: View {
             guard let made = RefinedStocks.shared.version(version) else {
                 return "This refined stock hasn't reached this Mac yet: shown as Neutral until it does."
             }
-            let older = model.refinedStocks.first { $0.id == made.stock }.map { $0.version != version } == true
+            let older = model.refinedStocks.contains { $0.id == made.stock && $0.version != version }
             return "Refined from \(made.baseStock?.name ?? "a stock") in the Refinery."
                 + (older ? " This photo is on an earlier version: click the card for the latest." : " Right-click it to change it.")
         case .custom(let ref):
