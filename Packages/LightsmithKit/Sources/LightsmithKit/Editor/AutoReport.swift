@@ -29,12 +29,13 @@ extension AutoAdjust {
         add("Light", "Shadows", before.shadows, after.shadows, slider)
         add("Light", "Contrast", before.contrast, after.contrast, slider)
         add("Light", "Dehaze", before.dehaze, after.dehaze, slider)
-
+        // White balance shows at the top of Light.
         let shot = asShot
         let kelvin = { (k: Double) in abs(k - shot.temperature) < 0.5 ? String(format: "%.0f K (as shot)", k) : String(format: "%.0f K", k) }
         let tint = { (t: Double) in abs(t - shot.tint) < 0.05 ? String(format: "%+.0f (as shot)", t) : String(format: "%+.0f", t) }
-        add("Color", "Temperature", before.temperature ?? shot.temperature, after.temperature ?? shot.temperature, kelvin)
-        add("Color", "Tint", before.tint ?? shot.tint, after.tint ?? shot.tint, tint)
+        add("Light", "Temperature", before.temperature ?? shot.temperature, after.temperature ?? shot.temperature, kelvin)
+        add("Light", "Tint", before.tint ?? shot.tint, after.tint ?? shot.tint, tint)
+
         add("Color", "Vibrance", before.vibrance, after.vibrance, slider)
         add("Color", "Saturation", before.saturation, after.saturation, slider)
 

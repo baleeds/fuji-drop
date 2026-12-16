@@ -270,3 +270,30 @@ final class WheelLayoutTests: XCTestCase {
         XCTAssertEqual(WheelLayout.scopeAngle(oklabHue: skin), Scopes.skinToneAngle, accuracy: 4)
     }
 }
+
+final class ScrubDragTests: XCTestCase {
+    func testScrubDragMovesByDistanceNotPress() {
+        var drag = ScrubDrag(value: 0.2, x: 100)
+        // The press itself changes nothing, wherever it is.
+        XCTAssertEqual(drag.value(at: 100, current: 0.2, width: 200, range: -1...1), 0.2, accuracy: 1e-9)
+        // Half the width: half the range (2 / 2 = 1).
+        XCTAssertEqual(drag.value(at: 200, current: 0.2, width: 200, range: -1...1), 1, accuracy: 1e-9)
+        XCTAssertEqual(drag.value(at: 50, current: 0.2, width: 200, range: -1...1), -0.3, accuracy: 1e-9)
+        // Slower from here on: a fifth as far, carrying on from the value it's at.
+        XCTAssertEqual(drag.value(at: 50, speed: 0.2, current: -0.3, width: 200, range: -1...1), -0.3, accuracy: 1e-9)
+        XCTAssertEqual(drag.value(at: 150, speed: 0.2, current: -0.3, width: 200, range: -1...1), -0.1, accuracy: 1e-9)
+        // Held within the range.
+        XCTAssertEqual(drag.value(at: 5000, speed: 0.2, current: -0.1, width: 200, range: -1...1), 1, accuracy: 1e-9)
+    }
+
+    func testScrubHalvesWellBelowTheRow() {
+        XCTAssertEqual([0, 89, 90, 400, -90, -400].map { ScrubDrag.speed(forDistance: $0) }, [1, 1, 0.5, 0.5, 1, 1])
+    }
+
+    func testSliderTracksAreNeverBlackOrWhite() {
+        for track in [SliderTrack.plain, .reversed, .temperature, .tint, .saturation, .hue] {
+            for s in track.stops { XCTAssert(s.max() < 0.95 && s.max() > 0.25, "\(track)") }
+        }
+        XCTAssertEqual(SliderTrack.reversed.stops, SliderTrack.plain.stops.reversed())
+    }
+}

@@ -743,10 +743,12 @@ public struct EditSettings: Codable, Equatable, Sendable {
             (stock, stockAmount, look, lookAmount) = (o.stock, o.stockAmount, o.look, o.lookAmount)
             (halation, vignette, grain, grainSize) = (o.halation, o.vignette, o.grain, o.grainSize)
         case .light:
+            // White balance with the light: the editors show it at the top of Light.
+            (temperature, tint) = (o.temperature, o.tint)
             (exposure, contrast, highlights, shadows) = (o.exposure, o.contrast, o.highlights, o.shadows)
             (whites, blacks, dehaze) = (o.whites, o.blacks, o.dehaze)
         case .color:
-            (temperature, tint, vibrance, saturation, soften) = (o.temperature, o.tint, o.vibrance, o.saturation, o.soften)
+            (vibrance, saturation, soften) = (o.vibrance, o.saturation, o.soften)
             (grading, studio) = (o.grading, o.studio)
         case .masks:
             layers = o.layers

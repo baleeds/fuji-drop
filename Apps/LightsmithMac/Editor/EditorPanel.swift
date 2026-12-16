@@ -382,22 +382,25 @@ struct ResetButton: View {
     }
 }
 
+/// A panel slider: a `ScrubSlider` on one of the edit's values, its track (`SliderTrack`) showing
+/// which way it goes; dragging it marks the editor busy (`MacEditorModel.setDragging`).
 struct EditSlider: View {
     let title: String
     @Binding var value: Double
     let range: ClosedRange<Double>
     let format: String?
     let defaultValue: Double
-    @ObservedObject var model: MacEditorModel
+    /// Not observed: only told of drags, so an edit elsewhere doesn't redraw every slider.
+    let model: MacEditorModel
     var display: ((Double) -> String)?
+    var track: SliderTrack
     /// Hears the drag start and end.
     var onEditing: ((Bool) -> Void)?
     @State private var id = UUID()
-    private var editing: Bool { model.activeControl == id }
 
     init(_ title: String, value: Binding<Double>, range: ClosedRange<Double> = SliderRange.standard, format: String? = nil,
          defaultValue: Double = 0, model: MacEditorModel, display: ((Double) -> String)? = nil,
-         onEditing: ((Bool) -> Void)? = nil) {
+         track: SliderTrack = .plain, onEditing: ((Bool) -> Void)? = nil) {
         self.title = title
         _value = value
         self.range = range
@@ -405,26 +408,95 @@ struct EditSlider: View {
         self.defaultValue = defaultValue
         self.model = model
         self.display = display
+        self.track = track
         self.onEditing = onEditing
     }
 
     var body: some View {
-        VStack(spacing: 3) {
+        ScrubSlider(title: title, label: label, value: $value, range: range, anchor: defaultValue, track: track) { editing in
+            model.setDragging(editing ? id : nil)
+            onEditing?(editing)
+        }
+    }
+
+    private var label: String {
+        if let display { return display(value) }
+        if let format { return String(format: format, value) }
+        return String(Int((value * 100).rounded()))
+    }
+}
+
+/// The panel's slider, a row to scrub: the name and value over a thin bar (`SliderTrack`'s
+/// colours) with a faint tick where the value starts, when that's inside, and a marker at the
+/// value. Drag anywhere on the row: it moves by how far the pointer goes, never jumping to the
+/// press (`ScrubDrag`); Option-drag a fifth as fast. A double-click puts it back to `anchor`.
+/// Reached with Tab (keyboard navigation on, as a system slider is), the arrows step it a
+/// hundredth of its span, with Option a five-hundredth.
+struct ScrubSlider: View {
+    let title: String
+    let label: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let anchor: Double
+    var track: SliderTrack = .plain
+    let editingChanged: (Bool) -> Void
+    @State private var grab: ScrubDrag?
+    @State private var hovering = false
+    @State private var width: CGFloat = 0
+    @FocusState private var focused: Bool
+
+    private static let height: CGFloat = 40, inset: CGFloat = 8
+
+    var body: some View {
+        let lit = hovering || grab != nil || focused
+        let changed = abs(value - anchor) > 1e-6
+        VStack(spacing: 0) {
             HStack {
-                Text(title).foregroundStyle(editing || hovering ? .primary : .secondary)
+                Text(title).foregroundStyle(Color.white.opacity(lit ? 0.92 : 0.78))
                 Spacer()
-                Text(label).monospacedDigit().foregroundStyle(abs(value - defaultValue) < 1e-6 ? .secondary : .primary)
+                Text(label).monospacedDigit().fontWeight(.medium).foregroundStyle(changed ? .primary : .secondary)
             }
             .font(.callout)
-            .contentShape(Rectangle())
-            .onTapGesture(count: 2) { value = defaultValue }
-            .help("Double-click to reset · Option-drag for fine values")
-            SlimSlider(value: $value, range: range, anchor: defaultValue, active: editing || hovering) { editing in
-                model.setDragging(editing ? id : nil)
-                onEditing?(editing)
-            }
+            .frame(height: 26)
+            ScrubBar(value: range.fraction(of: value), anchor: range.fraction(of: anchor), track: track, lit: lit)
+                .frame(height: 12)
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, Self.inset)
+        .frame(height: Self.height)
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .fill(Color.white.opacity(grab != nil ? 0.09 : lit ? 0.05 : 0)))
+        .contentShape(Rectangle())
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onHover { hovering = $0 }
+        .gesture(DragGesture(minimumDistance: 1)
+            .onChanged { g in
+                let fine = NSEvent.modifierFlags.contains(.option)
+                if grab == nil {
+                    editingChanged(true)
+                    grab = ScrubDrag(value: value, x: g.startLocation.x, speed: fine ? 0.2 : 1)
+                }
+                guard var drag = grab else { return }
+                let next = drag.value(at: g.location.x, speed: fine ? 0.2 : 1, current: value, width: width - 2 * Self.inset, range: range)
+                if drag != grab { grab = drag }
+                if next != value { value = next }
+            }
+            .onEnded { _ in
+                grab = nil
+                editingChanged(false)
+            })
+        .onTapGesture(count: 2) { value = anchor.clamped(to: range) }
+        .focusable(interactions: .activate)
+        .focused($focused)
+        .focusEffectDisabled()
+        .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow], phases: [.down, .repeat]) { press in
+            let up = press.key == .rightArrow || press.key == .upArrow
+            let step = (range.upperBound - range.lowerBound) / (press.modifiers.contains(.option) ? 500 : 100)
+            value = (value + (up ? step : -step)).clamped(to: range)
+            return .handled
+        }
+        .help("Drag sideways · Option-drag for fine values · double-click to reset")
+        .animation(.easeOut(duration: 0.12), value: lit)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityValue(label)
@@ -434,103 +506,6 @@ struct EditSlider: View {
         }
     }
 
-    @State private var hovering = false
-
-    private var label: String {
-        if let display { return display(value) }
-        if let format { return String(format: format, value) }
-        return String(Int((value * 100).rounded()))
-    }
-}
-
-/// The panel's slider: a hairline track filled from where the value starts (`anchor`: the middle
-/// for a ± slider) to the value, and a small knob that grows under the pointer. A press on the
-/// knob drags it from where it is; on the track, it jumps there first. Option-drag moves it a
-/// fifth as fast, for a fine value; a double-click puts it back to `anchor`. Reached with Tab
-/// (keyboard navigation on, as a system slider is), the arrows step it a hundredth of its span,
-/// with Option a five-hundredth.
-struct SlimSlider: View {
-    @Binding var value: Double
-    let range: ClosedRange<Double>
-    let anchor: Double
-    /// Hovered or dragged: the fill and knob at full strength.
-    var active = false
-    let editingChanged: (Bool) -> Void
-    /// The value and the pointer's x when the drag began (or when Option changed).
-    @State private var grab: (value: Double, x: CGFloat, fine: Bool)?
-    @FocusState private var focused: Bool
-
-    private static let knob: CGFloat = 11, knobActive: CGFloat = 14, height: CGFloat = 16
-
-    var body: some View {
-        GeometryReader { geo in
-            let w = max(geo.size.width - Self.knobActive, 1)
-            let x = CGFloat(fraction(value)) * w + Self.knobActive / 2
-            let a = CGFloat(fraction(anchor.clamped(to: range))) * w + Self.knobActive / 2
-            let dragging = grab != nil
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(0.13)).frame(height: 3)
-                Capsule().fill(Color.lightsmith.opacity(active || dragging ? 1 : 0.6))
-                    .frame(width: max(abs(x - a), 0), height: 3)
-                    .offset(x: min(x, a))
-                // The anchor's tick, on a ± slider.
-                if a > Self.knobActive, a < geo.size.width - Self.knobActive {
-                    Rectangle().fill(Color.white.opacity(0.3)).frame(width: 1, height: 7).offset(x: a - 0.5)
-                }
-                let k = active || dragging || focused ? Self.knobActive : Self.knob
-                Circle().fill(Color.white)
-                    .shadow(color: .black.opacity(0.45), radius: 1.5, y: 0.5)
-                    .frame(width: k, height: k)
-                    .overlay {
-                        if focused { Circle().strokeBorder(Color.accentColor, lineWidth: 2).padding(-3) }
-                    }
-                    .offset(x: x - k / 2)
-            }
-            .frame(height: Self.height)
-            .contentShape(Rectangle())
-            .focusable(interactions: .activate)
-            .focused($focused)
-            .focusEffectDisabled()
-            .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow], phases: [.down, .repeat]) { press in
-                let up = press.key == .rightArrow || press.key == .upArrow
-                let step = (range.upperBound - range.lowerBound) / (press.modifiers.contains(.option) ? 500 : 100)
-                value = (value + (up ? step : -step)).clamped(to: range)
-                return .handled
-            }
-            .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { g in
-                    let fine = NSEvent.modifierFlags.contains(.option)
-                    if grab == nil {
-                        editingChanged(true)
-                        // On the knob: from where it is; elsewhere: jump to the press.
-                        let start = abs(g.startLocation.x - x) <= Self.knobActive ? value : value(at: g.startLocation.x, w)
-                        grab = (start, g.startLocation.x, fine)
-                    } else if grab?.fine != fine {
-                        grab = (value, g.location.x, fine)
-                    }
-                    guard let grab else { return }
-                    let v = grab.value + Double((g.location.x - grab.x) / w) * (range.upperBound - range.lowerBound) * (fine ? 0.2 : 1)
-                    let clamped = v.clamped(to: range)
-                    if clamped != value { value = clamped }
-                }
-                .onEnded { _ in
-                    grab = nil
-                    editingChanged(false)
-                })
-            .onTapGesture(count: 2) { value = anchor.clamped(to: range) }
-            .animation(.easeOut(duration: 0.12), value: active)
-        }
-        .frame(height: Self.height)
-    }
-
-    private func fraction(_ v: Double) -> Double {
-        let span = range.upperBound - range.lowerBound
-        return span > 0 ? ((v - range.lowerBound) / span).clamped(to: 0...1) : 0
-    }
-
-    private func value(at x: CGFloat, _ w: CGFloat) -> Double {
-        range.lowerBound + Double(((x - Self.knobActive / 2) / w).clamped(to: 0...1)) * (range.upperBound - range.lowerBound)
-    }
 }
 
 /// The panel's chips and small buttons: a soft rounded fill that lifts under the pointer; selected,
@@ -779,7 +754,8 @@ private struct LightControls: View {
     @ObservedObject var model: MacEditorModel
 
     var body: some View {
-        SectionHeader("Exposure", first: true)
+        WhiteBalanceControls(model: model)
+        SectionHeader("Exposure")
         EditSlider("Exposure", value: $model.settings.exposure, range: SliderRange.exposure, format: "%+.2f EV", model: model)
         EditSlider("Contrast", value: $model.settings.contrast, model: model)
         SectionHeader("Tones")
@@ -788,12 +764,12 @@ private struct LightControls: View {
         EditSlider("Whites", value: $model.settings.whites, model: model)
         EditSlider("Blacks", value: $model.settings.blacks, model: model)
         SectionHeader("Haze")
-        EditSlider("Dehaze", value: $model.settings.dehaze, model: model)
+        EditSlider("Dehaze", value: $model.settings.dehaze, model: model, track: .reversed)
     }
 }
 
-/// Color: a chip for each page (a dot on pages with edits), a line saying what a refined stock
-/// also adjusts, then the page: white balance, Vibrance, Saturation and Density; the colour
+/// Color: a tab for each page (a dot on pages with edits), a line saying what a refined stock
+/// also adjusts, then the page: Vibrance, Saturation, Density and Soften; the colour
 /// editor's ranges (`ColorStudioPanel.swift`); the four balance wheels.
 private struct ColorControls: View {
     @ObservedObject var model: MacEditorModel
@@ -825,10 +801,9 @@ private struct ColorControls: View {
         }
         switch model.colorPage {
         case .basic:
-            WhiteBalanceControls(model: model)
             SectionHeader("Saturation")
-            EditSlider("Vibrance", value: $model.settings.vibrance, model: model)
-            EditSlider("Saturation", value: $model.settings.saturation, model: model)
+            EditSlider("Vibrance", value: $model.settings.vibrance, model: model, track: .saturation)
+            EditSlider("Saturation", value: $model.settings.saturation, model: model, track: .saturation)
             EditSlider("Density", value: $model.settings.colorStudio.density, model: model)
                 .help("Resolve's Color Density: rich colours deeper, as film dyes are (or, below 0, lighter and paler)")
             EditSlider("Soften", value: $model.settings.soften, range: SliderRange.unit,
@@ -960,7 +935,7 @@ private struct BalanceControls: View {
         VStack(spacing: 4) {
             ColourWheel(title: title, wheel: wheel, model: model)
             EditSlider("Hue", value: wheel.hue, range: 0...360, model: model, display: { "\(Int($0.rounded()) % 360)°" })
-            EditSlider("Saturation", value: wheel.saturation, range: SliderRange.unit, model: model)
+            EditSlider("Saturation", value: wheel.saturation, range: SliderRange.unit, model: model, track: .saturation)
             EditSlider("Luminance", value: wheel.luminance, model: model)
         }
         .frame(maxWidth: .infinity)
@@ -973,7 +948,7 @@ private struct WhiteBalanceControls: View {
 
     var body: some View {
         if let source = model.source {
-            SectionHeader("White Balance")
+            SectionHeader("White Balance", first: true)
             HStack(spacing: 6) {
                 Chip(title: model.pickingNeutral ? "Click something grey" : "Pick Grey", systemImage: "eyedropper",
                      selected: model.pickingNeutral) { model.pickingNeutral.toggle() }
@@ -987,11 +962,11 @@ private struct WhiteBalanceControls: View {
             EditSlider("Temperature", value: Binding(
                 get: { source.temperatureSlider(model.settings.temperature ?? source.asShotTemperature) },
                 set: { model.settings.temperature = abs($0) < 0.005 ? nil : source.temperature(atSlider: $0) }),
-                       model: model, display: { EditRenderer.Source.kelvinLabel(source.temperature(atSlider: $0)) })
+                       model: model, display: { EditRenderer.Source.kelvinLabel(source.temperature(atSlider: $0)) }, track: .temperature)
             EditSlider("Tint", value: Binding(
                 get: { source.tintSlider(model.settings.tint ?? source.asShotTint) },
                 set: { model.settings.tint = abs($0) < 0.005 ? nil : source.tint(atSlider: $0) }),
-                       model: model, display: EditRenderer.Source.tintLabel)
+                       model: model, display: EditRenderer.Source.tintLabel, track: .tint)
         }
     }
 }
@@ -1031,7 +1006,7 @@ private struct MixerControls: View {
             let n = Int((v * 100).rounded())
             return n == 0 ? "0" : String(format: "%+d %@", n, (v < 0 ? selected.previous : selected.next).name.lowercased())
         })
-        EditSlider("Saturation", value: $mixer[selected].saturation, model: model)
+        EditSlider("Saturation", value: $mixer[selected].saturation, model: model, track: .saturation)
         EditSlider("Luminance", value: $mixer[selected].luminance, model: model)
     }
 }
@@ -1576,12 +1551,12 @@ private struct MaskSliders: View {
         case .exposure: EditSlider("Exposure", value: value, range: region.exposureRange, format: "%+.2f EV", model: model)
         case .hue:
             EditSlider("Hue", value: value, model: model,
-                       display: { v in v == 0 ? "0" : String(format: "%+.0f %@", v * 100, v < 0 ? "red" : "yellow") })
+                       display: { v in v == 0 ? "0" : String(format: "%+.0f %@", v * 100, v < 0 ? "red" : "yellow") }, track: kind.track)
         case .temperature:
             EditSlider("Temperature", value: value, model: model, display: { v in
                 model.source?.regionTemperatureLabel(slider: v, edit: model.settings.temperature) ?? EditRenderer.Source.tintLabel(v)
-            })
-        case .tint: EditSlider("Tint", value: value, model: model, display: EditRenderer.Source.tintLabel)
+            }, track: kind.track)
+        case .tint: EditSlider("Tint", value: value, model: model, display: EditRenderer.Source.tintLabel, track: kind.track)
         case .lensBlur: EditSlider("Lens Blur", value: value, model: model)
         case .uniformity: EditSlider("Uniformity", value: value, range: 0...1, model: model)
         case .sharpening:
@@ -1589,7 +1564,7 @@ private struct MaskSliders: View {
                 EditSlider("Sharpening", value: value, model: model)
                 SharpeningEye(model: model)
             }
-        default: EditSlider(kind.rawValue.capitalized, value: value, model: model)
+        default: EditSlider(kind.rawValue.capitalized, value: value, model: model, track: kind.track)
         }
     }
 }

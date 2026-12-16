@@ -181,7 +181,7 @@ final class MacEditorModel: ObservableObject {
     }
 
     /// The panel's tab.
-    @Published var tool = Tool.stock {
+    @Published var tool = Tool.opening {
         didSet {
             guard tool != oldValue else { return }
             if tool == .masks { findMasks() }
@@ -189,7 +189,8 @@ final class MacEditorModel: ObservableObject {
             if tool != .masks { selectionOpen = false; showMask = false }
             if tool != .detail { showBlurMap = false }
             if tool != .detail, tool != .masks { showSharpening = false }
-            if tool != .color { pickingNeutral = false; pickingColor = nil; showRange = false }
+            if tool != .light { pickingNeutral = false }
+            if tool != .color { pickingColor = nil; showRange = false }
             if tool == .remove { beginRemoving() } else { endRemoving() }
             pickedChanged()
             refreshStudioProbe()
@@ -197,7 +198,6 @@ final class MacEditorModel: ObservableObject {
     }
     @Published var colorPage = ColorPage.basic {
         didSet {
-            if colorPage != .basic { pickingNeutral = false }
             if colorPage != .editor { showRange = false }
             if colorPage != .editor { pickingColor = nil }
             refreshStudioProbe()

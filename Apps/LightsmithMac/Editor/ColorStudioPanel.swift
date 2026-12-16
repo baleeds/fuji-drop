@@ -464,7 +464,7 @@ private struct RangeControls: View {
             let d = Int((v * ColorRange.rangeHueDegrees).rounded())
             return d == 0 ? "0°" : String(format: "%+d°", d)
         })
-        EditSlider("Saturation", value: r.saturation, model: model)
+        EditSlider("Saturation", value: r.saturation, model: model, track: .saturation)
         EditSlider("Lightness", value: r.lightness, model: model)
         SectionHeader("Uniformity")
         // Skin is evened by the Skin mask's Uniformity, which knows where the people are and
@@ -549,7 +549,7 @@ struct StudioWarpPage: View {
                 return d == 0 ? "0°" : String(format: "%+d°", d)
             })
             EditSlider("Saturation", value: nodePolar(node, \.saturation), range: 0...2, defaultValue: 1, model: model,
-                       display: { String(format: "×%.2f", $0) })
+                       display: { String(format: "×%.2f", $0) }, track: .saturation)
             EditSlider("Lightness", value: Binding(
                 get: { warp[node].z },
                 set: { v in

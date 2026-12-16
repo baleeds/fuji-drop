@@ -259,3 +259,55 @@ extension Comparable {
     /// The value held within `limits`.
     public func clamped(to limits: ClosedRange<Self>) -> Self { min(max(self, limits.lowerBound), limits.upperBound) }
 }
+
+extension ClosedRange where Bound == Double {
+    /// Where `v` lies across the range, 0…1 (0 for an empty range): a slider's fill or marker.
+    public func fraction(of v: Double) -> Double {
+        let span = upperBound - lowerBound
+        return span > 0 ? ((v - lowerBound) / span).clamped(to: 0...1) : 0
+    }
+}
+
+/// What a slider's bar shows under its value: only colour settings in colour (Temperature blue to
+/// amber, Tint green to magenta, Saturation grey to vivid, a mask's Hue red to yellow); every
+/// other a capped grey, lighter toward the way the picture brightens (`reversed` the other way,
+/// as Dehaze). Never black or white: it shows a direction, not the result.
+public enum SliderTrack: Sendable, CaseIterable, Hashable {
+    case plain, reversed, temperature, tint, saturation, hue
+
+    /// The bar's colours, left to right, as encoded sRGB.
+    public var stops: [SIMD3<Double>] {
+        let grey = [SIMD3(0x55, 0x55, 0x55), SIMD3(0x99, 0x99, 0x99)]
+        let hex: [SIMD3<Int>]
+        switch self {
+        case .plain: hex = grey
+        case .reversed: hex = grey.reversed()
+        case .temperature: hex = [SIMD3(0x3F, 0x78, 0xD0), SIMD3(0xB8, 0xB8, 0xB8), SIMD3(0xE1, 0xA2, 0x3A)]
+        case .tint: hex = [SIMD3(0x3F, 0xAE, 0x5A), SIMD3(0xB8, 0xB8, 0xB8), SIMD3(0xC0, 0x50, 0xB8)]
+        case .saturation: hex = [SIMD3(0x80, 0x80, 0x80), SIMD3(0xA6, 0x7D, 0x6A), SIMD3(0xE8, 0x56, 0x2E)]
+        case .hue: hex = [SIMD3(0xD0, 0x50, 0x3A), SIMD3(0xB8, 0xB8, 0xB8), SIMD3(0xD8, 0xC2, 0x3A)]
+        }
+        return hex.map { SIMD3<Double>($0) / 255 }
+    }
+}
+
+/// A slider dragged from anywhere on its row, never jumping to the press: the value it had, moved
+/// by how far the pointer has gone, `width` points being the whole range at `speed` 1 (a change
+/// of speed carries on from where the value is). The Mac's Option-drag is speed 0.2; on the
+/// phone, half speed once the finger has gone well down from the row (`speed(forDistance:)`).
+public struct ScrubDrag: Sendable, Equatable {
+    public private(set) var value: Double, x: Double, speed: Double
+
+    public init(value: Double, x: Double, speed: Double = 1) { (self.value, self.x, self.speed) = (value, x, speed) }
+
+    public mutating func value(at x: Double, speed: Double = 1, current: Double, width: Double,
+                               range: ClosedRange<Double>) -> Double {
+        if speed != self.speed { self = ScrubDrag(value: current, x: x, speed: speed) }
+        let span = range.upperBound - range.lowerBound
+        return (value + (x - self.x) / max(width, 1) * span * speed).clamped(to: range)
+    }
+
+    /// The speed for a finger `distance` points below where it pressed (negative: above): half
+    /// once it's 90 points down, else full.
+    public static func speed(forDistance distance: Double) -> Double { distance >= 90 ? 0.5 : 1 }
+}

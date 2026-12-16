@@ -36,9 +36,8 @@ final class EditorModel: ObservableObject {
     @Published var colorPage = ColorPage.basic {
         didSet {
             guard colorPage != oldValue else { return }
-            // As for `tool`: a wheel or slider torn down mid-drag, and the droppers (Basic's, Ranges').
+            // As for `tool`: a wheel or slider torn down mid-drag, and the Ranges dropper.
             if dragging { setDragging(nil) }
-            if colorPage != .basic { pickingNeutral = false }
             if colorPage != .ranges { pickingColour = false; rangeSelectionOpen = false; showRange = false }
             overlayChanged()
             refreshColourProbe()
@@ -96,7 +95,7 @@ final class EditorModel: ObservableObject {
         let adjusted = Set(Tool.allCases.filter { settings.differs(in: $0.part, from: fresh) })
         if adjusted != adjustedTools { adjustedTools = adjusted }
     }
-    @Published var tool = Tool.stock {
+    @Published var tool = Tool.opening {
         didSet {
             guard tool != oldValue else { return }
             if tool == .masks { findMasks() }
@@ -104,8 +103,8 @@ final class EditorModel: ObservableObject {
             Haptics.selection()
             // A slider torn down mid-drag may never report the drag's end.
             if dragging { setDragging(nil) }
-            // The dropper belongs to Color: armed elsewhere, a tap to look closer would set
-            // white balance.
+            // The droppers belong to Light (white balance) and Color: armed elsewhere, a tap to
+            // look closer would set white balance or pick a range.
             pickingNeutral = false
             pickingColour = false
             if tool != .color { rangeSelectionOpen = false; showRange = false }

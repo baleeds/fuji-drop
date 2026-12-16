@@ -24,6 +24,8 @@ enum Haptics {
     /// A small change of state: a turn or flip, a slider landing on or double-tapped back to
     /// its start.
     static func tick() { lightGenerator.impactOccurred() }
+    /// A slider taken hold of: a soft bump as the drag starts.
+    static func grip() { softGenerator.impactOccurred(intensity: 0.7) }
     /// A slider's drag starting: wakes the engine so the first click isn't late.
     static func prepareNotch() { notchGenerator.prepare() }
     /// A slider's value changing under a drag: a crisp click, `intensity` 0…1, spaced at least

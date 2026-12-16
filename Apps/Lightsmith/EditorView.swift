@@ -138,7 +138,7 @@ struct EditorView: View {
     private static let scopesHeight: CGFloat = 156
     private static let scopesTopPadding: CGFloat = 6
     private static let toolBarHeight: CGFloat = 44
-    private static let minToolHeight: CGFloat = 210
+    private static let minToolHeight: CGFloat = 260
     /// EditorCanvas's padding on each side.
     private static let canvasPadding: CGFloat = 8
 
@@ -488,8 +488,9 @@ private struct ToolPanel: View {
             VStack(spacing: 2) {
                 switch model.tool {
                 case .light:
+                    WhiteBalanceControls(model: model)
                     // Tone changes the light reaching the stock (FilmLight).
-                    SectionHeader("Exposure", first: true)
+                    SectionHeader("Exposure")
                     EditSlider("Exposure", value: $model.settings.exposure, range: SliderRange.exposure, format: "%+.2f EV", model: model)
                     EditSlider("Contrast", value: $model.settings.contrast, model: model)
                     // Their Local share follows their strength (FilmTuning.shadowsLocal(for:)).
@@ -499,7 +500,7 @@ private struct ToolPanel: View {
                     EditSlider("Whites", value: $model.settings.whites, model: model)
                     EditSlider("Blacks", value: $model.settings.blacks, model: model)
                     SectionHeader("Haze")
-                    EditSlider("Dehaze", value: $model.settings.dehaze, model: model)
+                    EditSlider("Dehaze", value: $model.settings.dehaze, model: model, track: .reversed)
                 case .color:
                     ColorControls(model: model)
                 case .stock:
@@ -682,8 +683,15 @@ private struct AutoDetailsView: View {
     }
 }
 
-/// A labelled slider; −1…1 shown as −100…100 unless a format is given. Double-tap the label
-/// or the slider to reset it; dragged near its start value, it holds there with a tick.
+/// A labelled slider, a row to scrub (as on the Mac): the name and value over a thin bar
+/// (`SliderTrack`'s colours) with a tick where the value starts and a marker at the value. Drag
+/// sideways anywhere on the row: it moves by how far the finger goes, never jumping to the touch
+/// (`ScrubDrag`), and a drag that's more up and down scrolls the panel instead (`ScrubSurface`);
+/// a press held still a moment takes hold of it first, lit and ready to move.
+/// Moving the finger 90 points down from the row while dragging halves its speed. Haptics:
+/// a bump on taking hold, clicks as the value changes, a tick at the start value and the ends.
+/// −1…1 shown as −100…100 unless a format is given. Double-tap to reset it; dragged near its
+/// start value, it holds there with a tick.
 private struct EditSlider: View {
     let title: String
     @Binding var value: Double
@@ -692,12 +700,13 @@ private struct EditSlider: View {
     let defaultValue: Double
     let model: EditorModel
     var display: ((Double) -> String)?
+    var track: SliderTrack
     /// Hears the drag start and end.
     var onEditing: ((Bool) -> Void)?
 
     init(_ title: String, value: Binding<Double>, range: ClosedRange<Double> = SliderRange.standard, format: String? = nil,
          defaultValue: Double = 0, model: EditorModel, display: ((Double) -> String)? = nil,
-         onEditing: ((Bool) -> Void)? = nil) {
+         track: SliderTrack = .plain, onEditing: ((Bool) -> Void)? = nil) {
         self.title = title
         _value = value
         self.range = range
@@ -705,36 +714,76 @@ private struct EditSlider: View {
         self.defaultValue = defaultValue
         self.model = model
         self.display = display
+        self.track = track
         self.onEditing = onEditing
     }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(title).font(.subheadline)
+                Text(speedName.map { "\(title) · \($0)" } ?? title).font(.subheadline).lineLimit(1)
                 Spacer()
-                Text(label).font(.subheadline.monospacedDigit()).foregroundStyle(value == defaultValue ? .secondary : .primary)
+                Text(label).font(.subheadline.monospacedDigit()).fontWeight(.medium)
+                    .foregroundStyle(atDefault ? .secondary : .primary)
             }
-            .contentShape(Rectangle())
-            .onTapGesture(count: 2) { resetToDefault() }
+            .frame(height: 30)
             .opacity(editing ? 1 : Self.restingOpacity)
-            Slider(value: snapping, in: range) { editing in
-                self.editing = editing
-                model.setDragging(editing ? id : nil)
-                onEditing?(editing)
-            }
-            // The fill dims at rest; the handle stays bright, so it's easy to find.
-            .tint(Color.accentColor.opacity(editing ? 1 : Self.restingOpacity))
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-            .simultaneousGesture(TapGesture(count: 2).onEnded { resetToDefault() })
+            ScrubBar(value: range.fraction(of: value), anchor: range.fraction(of: defaultValue), track: track, lit: editing)
+                .frame(height: 12)
+            Spacer(minLength: 0)
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityHint("Double-tap the name or the slider to reset")
-        // Name, value and fill dim at rest, so the picture leads; full while dragged. While
+        .padding(.horizontal, Self.inset)
+        .frame(height: Self.rowHeight)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(editing ? 0.09 : 0)))
+        .onGeometryChange(for: CGFloat.self) { $0.size.width - 2 * Self.inset } action: { width = $0 }
+        .overlay {
+            ScrubSurface(began: {
+                editing = true
+                drag = ScrubDrag(value: value, x: 0)
+                Haptics.grip()
+                model.setDragging(id)
+                onEditing?(true)
+            }, changed: { dx, dy in
+                guard var d = drag else { return }
+                // Half speed with the finger well down from the row, with a tick going in and out.
+                let slower = ScrubDrag.speed(forDistance: dy)
+                if slower != d.speed { Haptics.tick() }
+                let v = d.value(at: dx, speed: slower, current: value, width: width, range: range)
+                if d != drag { drag = d }
+                let before = value
+                if v != value { snapping.wrappedValue = v }
+                // A tick passing the start value without stopping on it (landing on it ticks in
+                // `clickIfChanged`), and reaching either end.
+                if (before - defaultValue) * (value - defaultValue) < 0 { Haptics.tick() }
+                else if value != before, value == range.lowerBound || value == range.upperBound { Haptics.tick() }
+            }, ended: {
+                guard drag != nil else { return }
+                drag = nil
+                editing = false
+                model.setDragging(nil)
+                onEditing?(false)
+            }, doubleTapped: resetToDefault)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(label)
+        .accessibilityAdjustableAction { direction in
+            let step = (range.upperBound - range.lowerBound) / 100
+            value = (value + (direction == .increment ? step : -step)).clamped(to: range)
+        }
+        // Name and value dim at rest, so the picture leads; full while dragged. While
         // another slider drags, this one fades with everything else.
         .animation(.easeOut(duration: 0.15), value: editing)
         .fadesWhileSliding(except: id)
     }
+
+    /// The drag under way: the value it started from and how fast it moves (`ScrubDrag`).
+    @State private var drag: ScrubDrag?
+
+    /// The drag's speed when it's slowed, beside the name.
+    private var speedName: String? { (drag?.speed ?? 1) < 1 ? "Half Speed" : nil }
+    private static let rowHeight: CGFloat = 48, inset: CGFloat = 8
+
 
     @State private var editing = false
     /// How bright a slider shows when it isn't being dragged.
@@ -750,7 +799,7 @@ private struct EditSlider: View {
 
     private var atDefault: Bool { abs(value - defaultValue) < 1e-6 }
 
-    /// The slider's width in points, for the detent.
+    /// The bar's width in points: the whole range's travel, and the detent's measure.
     @State private var width: CGFloat = 0
     /// How close a drag must come to the start value, in points, to hold there.
     private static let detent: CGFloat = 3
@@ -796,23 +845,19 @@ private struct EditSlider: View {
     }
 }
 
-/// The Color tool: a chip for each page (a dot on pages with edits), what a refined stock also
-/// adjusts, then the page: white balance, Vibrance, Saturation and Density; the colour editor's
+/// The Color tool: a tab for each page (a dot on pages with edits), what a refined stock also
+/// adjusts, then the page: Vibrance, Saturation, Density and Soften; the colour editor's
 /// ranges (`RangeControls`); the colour wheels with Offset.
 private struct ColorControls: View {
     @ObservedObject var model: EditorModel
 
     var body: some View {
-        ChipRow {
+        TabBar {
             ForEach(EditorModel.ColorPage.allCases) { page in
-                Button {
+                PageTab(title: page.rawValue, selected: model.colorPage == page, dot: model.isAdjusted(page)) {
                     if page != model.colorPage { Haptics.selection() }
                     model.colorPage = page
-                } label: {
-                    Text(page.rawValue)
-                        .editedDot(model.isAdjusted(page))
                 }
-                .chipStyle(selected: model.colorPage == page)
             }
         }
         // The stock's own settings are never controls here (docs/STOCK-REFINERY-PLAN.md).
@@ -822,10 +867,9 @@ private struct ColorControls: View {
         }
         switch model.colorPage {
         case .basic:
-            WhiteBalanceControls(model: model)
             SectionHeader("Saturation")
-            EditSlider("Vibrance", value: $model.settings.vibrance, model: model)
-            EditSlider("Saturation", value: $model.settings.saturation, model: model)
+            EditSlider("Vibrance", value: $model.settings.vibrance, model: model, track: .saturation)
+            EditSlider("Saturation", value: $model.settings.saturation, model: model, track: .saturation)
             EditSlider("Density", value: $model.settings.colorStudio.density, model: model)
             EditSlider("Soften", value: $model.settings.soften, range: SliderRange.unit,
                        defaultValue: EditSettings.defaultSoften, model: model)
@@ -875,7 +919,7 @@ private struct MixerControls: View {
             let n = Int((v * 100).rounded())
             return n == 0 ? "0" : String(format: "%+d %@", n, (v < 0 ? selected.previous : selected.next).name.lowercased())
         })
-        EditSlider("Saturation", value: $mixer[selected].saturation, model: model)
+        EditSlider("Saturation", value: $mixer[selected].saturation, model: model, track: .saturation)
         EditSlider("Luminance", value: $mixer[selected].luminance, model: model)
     }
 }
@@ -907,7 +951,6 @@ private struct WheelControls: View {
         HStack(alignment: .top, spacing: 8) {
             ForEach(choices) { choice in
                 ColorWheel(title: choice.rawValue, wheel: wheel(choice), model: model, selected: model.selectedWheel == choice) {
-                    if model.selectedWheel != choice { Haptics.selection() }
                     model.selectedWheel = choice
                 }
                 .frame(maxWidth: .infinity)
@@ -918,14 +961,14 @@ private struct WheelControls: View {
         let w = wheel(shown)
         SectionHeader(shown.rawValue)
         EditSlider("Hue", value: w.hue, range: 0...360, model: model, display: { "\(Int($0.rounded()) % 360)°" })
-        EditSlider("Saturation", value: w.saturation, range: SliderRange.unit, model: model)
+        EditSlider("Saturation", value: w.saturation, range: SliderRange.unit, model: model, track: .saturation)
         EditSlider("Luminance", value: w.luminance, model: model)
         SectionHeader("Balance")
         EditSlider("Balance", value: $grading.balance, model: model, display: { v in
             let n = Int((v * 100).rounded())
             return n == 0 ? "0" : String(format: "%+d", n)
         })
-        Caption("Press a wheel's dot and drag to move the wheel under it; back to the middle clears it. Tap a wheel's name for its sliders. \(offset != nil ? "Offset tints every tone alike; " : "")Balance moves where shadows end and highlights begin.")
+        Caption("Press a wheel anywhere and drag to move it under its dot; back to the middle clears it. The wheel you touch (or whose name you tap) gets the sliders above. \(offset != nil ? "Offset tints every tone alike; " : "")Balance moves where shadows end and highlights begin.")
     }
 }
 
@@ -1026,7 +1069,7 @@ private struct RangeControls: View {
                 let d = Int((x * ColorRange.rangeHueDegrees).rounded())
                 return d == 0 ? "0°" : String(format: "%+d°", d)
             })
-            EditSlider("Saturation", value: range.saturation, model: model)
+            EditSlider("Saturation", value: range.saturation, model: model, track: .saturation)
             EditSlider("Lightness", value: range.lightness, model: model)
             // Skin is evened by the Skin mask's Uniformity (as on the Mac).
             if v.name == ColorRange.Preset.skin.name, max(v.hueUniformity, v.saturationUniformity, v.lightnessUniformity) <= 0.001 {
@@ -1238,6 +1281,9 @@ private struct WheelArt: View {
         .frame(width: radius * 2, height: radius * 2)
         // One bitmap, so a drag only moves it.
         .drawingGroup()
+        // Drawn larger than its window and moved, it reaches far past the clip (which doesn't
+        // clip touches) over the wheels beside it: it mustn't take their presses.
+        .allowsHitTesting(false)
     }
 
     /// A tint's place on the wheel, in its radii from the centre (y down).
@@ -1264,8 +1310,8 @@ private struct WheelDot: View {
     }
 }
 
-/// One colour wheel. At rest, a close-up of the wheel round its tint under a fixed dot; only the
-/// dot takes a touch, so a swipe elsewhere scrolls the panel. Pressed, the whole wheel opens round
+/// One colour wheel. At rest, a close-up of the wheel round its tint under a fixed dot; a press
+/// anywhere on it takes hold (and makes it the wheel the sliders below adjust). Pressed, the whole wheel opens round
 /// the dot, larger than the close-up, and moves with the finger (as a map pans) so the tint under
 /// the dot changes: it holds at the centre (no tint) with a tick, like a slider at its start, and
 /// stops at the rim. Released, it closes back to the close-up. Its name above, its hue and strength
@@ -1274,9 +1320,10 @@ private struct ColorWheel: View {
     let title: String
     @Binding var wheel: ColorGrading.Wheel
     let model: EditorModel
-    /// Its sliders show (`WheelControls`): its name in the accent colour.
+    /// Its sliders show (`WheelControls`): its name bright and a white ring round it (neutral, as a
+    /// tab: green means something's switched on).
     var selected = false
-    /// A tap on its name.
+    /// A tap on its name, or taking hold of it.
     var onSelect: (() -> Void)?
     /// The tint's place (in radii) when the drag began; set while the wheel is open.
     @State private var start: CGPoint?
@@ -1302,9 +1349,10 @@ private struct ColorWheel: View {
             Text(title).font(.subheadline)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-                .foregroundStyle(selected ? Color.accentColor : .primary)
+                .fontWeight(selected ? .semibold : .regular)
+                .foregroundStyle(selected ? Color.primary : Color.secondary)
                 .contentShape(Rectangle())
-                .onTapGesture { onSelect?() }
+                .onTapGesture { if !selected { Haptics.selection() }; onSelect?() }
             GeometryReader { geo in
                 let r = min(geo.size.width, geo.size.height) / 2
                 ZStack {
@@ -1313,11 +1361,12 @@ private struct ColorWheel: View {
                 }
                 .frame(width: r * 2, height: r * 2)
                 .clipShape(Circle())
-                .overlay(Circle().strokeBorder(Color.primary.opacity(0.25), lineWidth: 1))
+                .overlay(Circle().strokeBorder(selected ? Color.white.opacity(0.9) : Color.primary.opacity(0.25),
+                                               lineWidth: selected ? 2 : 1))
                 .overlay {
-                    // The handle: a finger-sized area over the dot.
+                    // The handle: the whole wheel (the drag moves it relative to the press, so
+                    // where it's pressed doesn't matter).
                     WheelHandle(onChanged: dragged, onEnded: endDrag)
-                        .frame(width: 44, height: 44)
                 }
                 .overlay {
                     if start != nil {
@@ -1374,6 +1423,7 @@ private struct ColorWheel: View {
             start = CGPoint(x: p.x * k, y: p.y * k)
             model.setDragging(id)
             Haptics.selection()
+            onSelect?()
         }
         guard let start else { return }
         let r0 = Self.openRadius
@@ -1399,10 +1449,97 @@ private struct ColorWheel: View {
     }
 }
 
-/// A colour wheel's handle: a UIKit control tracking the finger, as `Slider` does, rather than a
-/// SwiftUI `DragGesture`. A `DragGesture(minimumDistance: 0)` in the tool panel's scroll view
-/// left the panel's buttons (the Color page chips) dead after a drag until the editor was
-/// reopened; sliders, tracked by UIKit, never did. Once tracking, the scroll view can't take
+/// A slider row's touches: a pan that starts only once the finger has moved more sideways than up
+/// or down (the scroll view holding it waits for that, then scrolls if it fails), reporting how
+/// far it has gone sideways since it started (and up or down); a press held still a moment, which
+/// takes hold of it the same way, then follows the finger any way it goes; and a double-tap.
+private struct ScrubSurface: UIViewRepresentable {
+    let began: () -> Void
+    /// How far the finger has gone sideways since the pan began, and up or down from where it pressed.
+    let changed: (CGFloat, CGFloat) -> Void
+    let ended: () -> Void
+    let doubleTapped: () -> Void
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+        view.isAccessibilityElement = false  // the row is one adjustable element
+        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.pan(_:)))
+        pan.delegate = context.coordinator
+        view.addGestureRecognizer(pan)
+        // Held still a moment: taken hold of, then any move drives it (up or down too, for half
+        // speed), the panel no longer scrolling.
+        let hold = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.hold(_:)))
+        hold.minimumPressDuration = 0.25
+        hold.allowableMovement = 8
+        hold.delegate = context.coordinator
+        view.addGestureRecognizer(hold)
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tap))
+        tap.numberOfTapsRequired = 2
+        view.addGestureRecognizer(tap)
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) { context.coordinator.surface = self }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var surface: ScrubSurface
+        /// The sideways distance already gone when the pan began (its slop), taken off after.
+        private var start: CGFloat = 0
+
+        init(_ surface: ScrubSurface) { self.surface = surface }
+
+        @objc func pan(_ g: UIPanGestureRecognizer) {
+            let t = g.translation(in: g.view)
+            switch g.state {
+            case .began:
+                start = t.x
+                surface.began()
+            case .changed: surface.changed(t.x - start, t.y)
+            case .ended, .cancelled, .failed: surface.ended()
+            default: break
+            }
+        }
+
+        /// Where the held finger pressed, in the surface.
+        private var origin: CGPoint = .zero
+
+        @objc func hold(_ g: UILongPressGestureRecognizer) {
+            let p = g.location(in: g.view)
+            switch g.state {
+            case .began:
+                origin = p
+                surface.began()
+            case .changed: surface.changed(p.x - origin.x, p.y - origin.y)
+            case .ended, .cancelled, .failed: surface.ended()
+            default: break
+            }
+        }
+
+        @objc func tap() { surface.doubleTapped() }
+
+        /// More sideways than up or down, or it's a scroll.
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            guard let pan = g as? UIPanGestureRecognizer else { return true }
+            let t = pan.translation(in: pan.view)
+            if t != .zero { return abs(t.x) > abs(t.y) }
+            let v = pan.velocity(in: pan.view)
+            return abs(v.x) > abs(v.y)
+        }
+
+        /// The scroll view waits to see whether this is a slide (or a hold) before it scrolls.
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            (g is UIPanGestureRecognizer || g is UILongPressGestureRecognizer) && other.view is UIScrollView
+        }
+    }
+}
+
+/// A colour wheel's handle: a UIKit control tracking the finger (as the sliders' `ScrubSurface`
+/// tracks in UIKit), rather than a SwiftUI `DragGesture`. A `DragGesture(minimumDistance: 0)` in
+/// the tool panel's scroll view left the panel's buttons dead after a drag until the editor was
+/// reopened; controls tracked by UIKit never did. Once tracking, the scroll view can't take
 /// the touch over (it doesn't cancel a control's touches), so the wheel always closes through
 /// `onEnded` (also on a cancelled touch; `ColorWheel.onDisappear` covers the page going).
 private struct WheelHandle: UIViewRepresentable {
@@ -1488,11 +1625,11 @@ private struct WhiteBalanceControls: View {
             EditSlider("Temperature", value: Binding(
                 get: { source.temperatureSlider(model.settings.temperature ?? source.asShotTemperature) },
                 set: { model.settings.temperature = abs($0) < 0.005 ? nil : source.temperature(atSlider: $0) }),
-                       model: model, display: { EditRenderer.Source.kelvinLabel(source.temperature(atSlider: $0)) })
+                       model: model, display: { EditRenderer.Source.kelvinLabel(source.temperature(atSlider: $0)) }, track: .temperature)
             EditSlider("Tint", value: Binding(
                 get: { source.tintSlider(model.settings.tint ?? source.asShotTint) },
                 set: { model.settings.tint = abs($0) < 0.005 ? nil : source.tint(atSlider: $0) }),
-                       model: model, display: EditRenderer.Source.tintLabel)
+                       model: model, display: EditRenderer.Source.tintLabel, track: .tint)
         }
     }
 }
@@ -2334,8 +2471,8 @@ private struct SelectionStrip: View {
 }
 
 /// One layer's sliders, in its region's sections (`MaskRegion.sliderSections`, shared by both
-/// editors), then its own mixer and wheels (`MaskRegion.hasColorTools`): a chip for each (a dot
-/// on one with edits), the chosen one's controls under it; tapped again, it closes.
+/// editors), then its own mixer and wheels (`MaskRegion.hasColorTools`) under a Color Tools
+/// disclosure (a dot when either has edits): opened, tabs for the two, one always shown.
 private struct MaskSliders: View {
     @ObservedObject var model: EditorModel
     let layer: Mask
@@ -2343,8 +2480,9 @@ private struct MaskSliders: View {
     /// Face; or everything else (false).
     var lens = false
     private var region: MaskRegion { layer.region }
-    /// The mask's colour page open, if any.
-    @State private var colorPage: MaskColorPage?
+    /// Whether Color Tools is open, and which of its pages shows.
+    @State private var colorToolsOpen = false
+    @State private var colorPage = MaskColorPage.mixer
 
     var body: some View {
         ForEach(region.sliderSections.filter { $0.sliders.contains(.lensBlur) == lens }, id: \.title) { section in
@@ -2353,24 +2491,45 @@ private struct MaskSliders: View {
         }
         if !lens, region.hasColorTools {
             let adjustments = $model.settings[layer: layer.id]
-            SectionHeader("Color Tools")
-            ChipRow {
-                ForEach(MaskColorPage.allCases) { page in
-                    Button {
-                        Haptics.selection()
-                        colorPage = colorPage == page ? nil : page
-                    } label: {
-                        Text(page.rawValue)
-                            .editedDot(page == .mixer ? adjustments.wrappedValue.mixer != nil
-                                                      : adjustments.wrappedValue.grading != nil)
-                    }
-                    .chipStyle(selected: colorPage == page)
-                }
+            let edited: (MaskColorPage) -> Bool = {
+                $0 == .mixer ? adjustments.wrappedValue.mixer != nil : adjustments.wrappedValue.grading != nil
             }
-            switch colorPage {
-            case .mixer: MixerControls(model: model, mixer: adjustments.colorMixer)
-            case .wheels: WheelControls(model: model, grading: adjustments.colorGrading)
-            case nil: EmptyView()
+            Button {
+                Haptics.selection()
+                withAnimation(.easeOut(duration: 0.2)) { colorToolsOpen.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .bold))
+                        .rotationEffect(.degrees(colorToolsOpen ? 90 : 0))
+                    Text("COLOR TOOLS").font(.caption.weight(.semibold)).tracking(0.8)
+                    if !colorToolsOpen, MaskColorPage.allCases.contains(where: edited) {
+                        Circle().fill(Color.accentColor).frame(width: 6, height: 6)
+                    }
+                    Spacer()
+                }
+                .foregroundStyle(.secondary)
+                .frame(minHeight: 36)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 8)
+            .accessibilityLabel("Color Tools")
+            .accessibilityValue(colorToolsOpen ? "Open" : "Closed")
+            .fadesWhileSliding()
+            if colorToolsOpen {
+                TabBar {
+                    ForEach(MaskColorPage.allCases) { page in
+                        PageTab(title: page.rawValue, selected: colorPage == page, dot: edited(page)) {
+                            if page != colorPage { Haptics.selection() }
+                            colorPage = page
+                        }
+                    }
+                }
+                switch colorPage {
+                case .mixer: MixerControls(model: model, mixer: adjustments.colorMixer)
+                case .wheels: WheelControls(model: model, grading: adjustments.colorGrading)
+                }
             }
         }
     }
@@ -2382,7 +2541,7 @@ private struct MaskSliders: View {
         case .exposure: EditSlider("Exposure", value: value, range: region.exposureRange, format: "%+.2f EV", model: model)
         case .highlights: EditSlider("Highlights", value: value, model: model)
         case .contrast: EditSlider("Contrast", value: value, model: model)
-        case .dehaze: EditSlider("Dehaze", value: value, model: model)
+        case .dehaze: EditSlider("Dehaze", value: value, model: model, track: kind.track)
         case .clarity: EditSlider("Clarity", value: value, model: model)
         case .texture: EditSlider("Texture", value: value, model: model)
         case .sharpening:
@@ -2390,18 +2549,18 @@ private struct MaskSliders: View {
                 EditSlider("Sharpening", value: value, model: model)
                 SharpeningEye(model: model)
             }
-        case .warmth: EditSlider("Warmth", value: value, model: model)
+        case .warmth: EditSlider("Warmth", value: value, model: model, track: kind.track)
         case .temperature:
             EditSlider("Temperature", value: value, model: model, display: { v in
                 model.source?.regionTemperatureLabel(slider: v, edit: model.settings.temperature) ?? EditRenderer.Source.tintLabel(v)
-            })
-        case .tint: EditSlider("Tint", value: value, model: model, display: EditRenderer.Source.tintLabel)
+            }, track: kind.track)
+        case .tint: EditSlider("Tint", value: value, model: model, display: EditRenderer.Source.tintLabel, track: kind.track)
         case .lensBlur: EditSlider("Lens Blur", value: value, model: model)
         case .uniformity: EditSlider("Uniformity", value: value, range: 0...1, model: model, display: wholePercent)
-        case .saturation: EditSlider("Saturation", value: value, model: model)
+        case .saturation: EditSlider("Saturation", value: value, model: model, track: kind.track)
         case .hue:
             EditSlider("Hue", value: value, model: model,
-                       display: { v in v == 0 ? "0" : String(format: "%+.0f %@", v * 100, v < 0 ? "red" : "yellow") })
+                       display: { v in v == 0 ? "0" : String(format: "%+.0f %@", v * 100, v < 0 ? "red" : "yellow") }, track: kind.track)
         }
     }
 }
@@ -2542,6 +2701,50 @@ private extension View {
     }
 }
 
+/// Tabs: which page shows, not a setting. Segments in one recessed track, the shown one raised in
+/// neutral grey, so they never read as a chip that's switched on (green, `chipStyle`). As the Mac's.
+private struct TabBar<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        HStack(spacing: 2) { content }
+            .padding(3)
+            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.black.opacity(0.32)))
+            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.white.opacity(0.06), lineWidth: 1))
+            .fadesWhileSliding()
+    }
+}
+
+/// One tab in a `TabBar`, at least 36 points tall: a dot when its page is changed from a new edit.
+private struct PageTab: View {
+    let title: String
+    let selected: Bool
+    var dot = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Text(title).lineLimit(1).minimumScaleFactor(0.8)
+                if dot { Circle().fill(Color.accentColor).frame(width: 6, height: 6) }
+            }
+            .font(.subheadline.weight(selected ? .semibold : .regular))
+            .foregroundStyle(selected ? Color.primary : Color.secondary)
+            .frame(maxWidth: .infinity, minHeight: 36)
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.16))
+                        .shadow(color: .black.opacity(0.35), radius: 1, y: 0.5)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityValue(dot ? "Edited" : "")
+    }
+}
+
 /// Small secondary text under a tool's controls.
 private struct Caption: View {
     let text: String
@@ -2563,7 +2766,7 @@ extension EnvironmentValues {
     @Entry var activeSlider: UUID? = nil
 }
 
-/// A control that sets `activeSlider` must track its drag in UIKit (`Slider`, `WheelHandle`), not
+/// A control that sets `activeSlider` must track its drag in UIKit (`ScrubSurface`, `WheelHandle`), not
 /// with a SwiftUI `DragGesture`: the wheel's did, and after a drag the tool panel's buttons
 /// stopped answering until the editor was reopened.
 private struct FadesWhileSliding: ViewModifier {

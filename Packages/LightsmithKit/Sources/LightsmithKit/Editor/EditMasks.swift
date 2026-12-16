@@ -152,6 +152,18 @@ public enum MaskSlider: String, CaseIterable, Sendable {
     case exposure, highlights, contrast, dehaze, clarity, texture, sharpening, warmth, saturation, hue, temperature, tint
     case lensBlur, uniformity
 
+    /// Its slider's bar (both editors): colour for the colour sliders, grey for the rest.
+    public var track: SliderTrack {
+        switch self {
+        case .temperature, .warmth: return .temperature
+        case .tint: return .tint
+        case .saturation: return .saturation
+        case .hue: return .hue
+        case .dehaze: return .reversed
+        default: return .plain
+        }
+    }
+
     public var keyPath: WritableKeyPath<EditSettings.MaskAdjustments, Double> {
         switch self {
         case .exposure: return \.exposure

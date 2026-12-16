@@ -1,10 +1,13 @@
 import LightsmithKit
 
-/// The editors' tools, in the tool row's order (both apps; the Mac's ⌘1… follow it). Picking the
-/// stock is an edit's first step.
+/// The editors' tools, in the tool row's order (both apps; the Mac's ⌘1… follow it), Light (with
+/// white balance) first: where an edit opens.
 enum EditorTool: String, CaseIterable, Identifiable {
-    case stock = "Stock", light = "Light", color = "Color", detail = "Detail", masks = "Masks", crop = "Crop", remove = "Remove"
+    case light = "Light", color = "Color", masks = "Masks", stock = "Stock", detail = "Detail", crop = "Crop", remove = "Remove"
     var id: String { rawValue }
+
+    /// The tool an editor opens on: the row's first.
+    static let opening = EditorTool.light
 
     /// Changes what's in the frame, not how it looks (docs/REMOVE-PLAN.md): after the tool row's
     /// divider, the panels of sliders before it.

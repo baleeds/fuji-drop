@@ -270,7 +270,10 @@ private struct Paste {
         case .look:
             result.copy(.stock, from: source)
         case .light:
+            // White balance has its own group.
+            let balance = (result.temperature, result.tint)
             result.copy(.light, from: source)
+            (result.temperature, result.tint) = balance
             copy(\.shadowsLocal)
             copy(\.highlightsLocal)
         case .whiteBalance:
@@ -278,9 +281,7 @@ private struct Paste {
             copy(\.temperature)
             copy(\.tint)
         case .colour:
-            let balance = (result.temperature, result.tint)
             result.copy(.color, from: source)
-            (result.temperature, result.tint) = balance
         case .faces:
             // Face Enhance only where the target has faces; the People layers by region below.
             if target.hasFaces ?? true {

@@ -122,9 +122,9 @@ final class RegionRecipeTests: XCTestCase {
         func find(_ tool: String, _ name: String) -> AutoAdjust.Change? { changes.first { $0.tool == tool && $0.name == name } }
         XCTAssertEqual(find("Light", "Exposure")?.after, "+0.62 EV")
         XCTAssertEqual(find("Light", "Highlights")?.after, "-25")
-        XCTAssertEqual(find("Color", "Temperature")?.before, "5000 K (as shot)")
-        XCTAssertEqual(find("Color", "Temperature")?.after, "5300 K")
-        XCTAssertNil(find("Color", "Tint"))
+        XCTAssertEqual(find("Light", "Temperature")?.before, "5000 K (as shot)")
+        XCTAssertEqual(find("Light", "Temperature")?.after, "5300 K")
+        XCTAssertNil(find("Light", "Tint"))
         XCTAssertEqual(find("Mask: Sky", "Contrast")?.after, "+15")
         XCTAssertEqual(changes.first?.tool, "Light")
     }
