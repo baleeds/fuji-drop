@@ -21,14 +21,17 @@ Enhance sliders, next to Smooth Skin, Eyes, Teeth, Lips and Hair (`EditRenderer.
   shadow and still cleans up under the eyes, an older face keeps its under-eyes and still loses
   midday sun's raccoon eyes; and Auto treats them differently.
 - **The sliders limit themselves, so Auto can set them.** Every face is a little darker round
-  the eyes than round them in good light (the upper lid faces down into the socket). Below an
-  allowance nothing is lifted; past twice the allowance the whole shortfall is (a gate, smooth
-  in between). Darker needs more: the share taken away rises from 30 % of the shortfall at the
-  allowance to 90 % at three times it, so a light shadow (mostly the face's own shape) is only
-  softened while a deep one's core comes nearly level; some depth always stays. Allowances: 0.45 stops above the eye line,
-  0.15 below. Measured (median shortfall above the eye, after taking out thin dark features):
-  evenly lit faces 0.22–0.28, studio faces with some lid shading ~0.5, deep-set eyes 0.77; an
-  overhead-sun shadow painted on 0.55–0.93; real raccoon eyes 1.48–1.66.
+  the eyes than round them in good light (the upper lid faces down into the socket). The face's
+  strength is decided once: each zone's (above / below the eye line) median shortfall against
+  an allowance, 0.45 stops above and 0.15 below; nothing at the allowance, full at twice it
+  (smooth between); the face takes the stronger of the two, so a sun shadow across both is
+  lifted as one. Measured (median shortfall above the eye, after taking out thin dark
+  features): evenly lit faces 0.22–0.45, deep-set eyes 0.6–0.8, an overhead-sun shadow painted
+  on 0.5–1.1, real raccoon eyes 1.3–2.0.
+- **The light keeps its shape** (owner, Dec 16: the pixels keep their relationship to each
+  other; the magnitude can rise). Every pixel loses the same share of its shortfall, 85 % at
+  full strength: the shadow gets shallower, not reshaped. A per-pixel strength (a gate on each
+  pixel's own shortfall, or a share rising with it) took more off some depths than others.
 - **Auto** sets Brow Shadow 1.0 (a lighting fix, safe: it's near nothing in good light) and Under
   Eyes 0.5 (taste: taking someone's under-eyes away changes how they look) on every photo with
   faces. To be tuned on the owner's photos.
@@ -56,8 +59,9 @@ agree and no slider changes what's measured:
    target), stretched over the region (normalized convolution, σ 9 % of the face width). **Own**:
    the region's light from skin alone (the eyes would pull it down at their edges: a bright rim),
    σ 3.5 %. Shortfall = expected − own, ≥ 0.
-5. **Lift** = shortfall × gate (allowance per pixel: 0.45 above, 0.15 below) × share (30 % → 90 %,
-   smooth, from 1× to 3× the allowance), soft-limited to 3 stops (tanh), × the region. Split into `upper` (Brow Shadow's) and the rest (Under Eyes').
+5. **Strength** k (one per face) = 0.85 × smoothstep((median shortfall − allowance) / allowance),
+   the larger of the zone above the eye line (allowance 0.45) and below (0.15).
+   **Lift** = shortfall × k, soft-limited to 3 stops (tanh), × the region. Split into `upper` (Brow Shadow's) and the rest (Under Eyes').
 6. **Colour** (Under Eyes only): each channel's stops off the luminance, the reference's against
    the region's own, × the same weights, only as far as light is lifted there.
 
@@ -74,18 +78,23 @@ lit 0.04–0.13 stops, studio and deep-set 0.18–0.25, painted 0.18–0.32, rea
 0.38–0.40. Of a painted shadow, 41–71 % comes off above the eye, most of it below. No rim at the
 eyes, no grey patch.
 
-**Darker needs more (Dec 16).** With a flat 75 % share and a 1-stop limit, recovery of painted
-shadows by depth was 83 % at 0.1–0.3 stops but 57–59 % past 0.5: the core stayed dark while the
-edges came level, so the shadow kept its shape. The rising share gives 105 / 80 / 83 / 91 % across
-0.1–0.3 / 0.3–0.5 / 0.5–0.65 / 0.65–0.9 stops; untouched faces 0.094 stops average (was 0.080).
-A sharper own-light blur (1.5 %) was tried too: it overshoots at the edges (up to 166 %), so σ
-stays 3.5 %.
+**One strength per face (Dec 16).** Per-pixel strengths reshaped the shadow: a flat 75 % share
+after a per-pixel gate gave a painted shadow's light edges 83 % back and its dark core 57–59 %; a
+share rising with the shortfall evened that (105 / 80 / 83 / 91 % across 0.1–0.3 / 0.3–0.5 /
+0.5–0.65 / 0.65–0.9 stops) but still bent the shadow's shape. With one strength per face:
+120 / 83 / 86 / 85 %: the same share at every depth (the lightest edges over 100 % only because
+the measured shortfall is blurred wider than the painted shadow). Evenly lit faces now get
+nothing at all (0.002 stops on average, was 0.08); deep-set eyes about 0.3 above the eye.
+Separate strengths above and below the eye were tried: a sun shadow's lower half was then left
+(41–48 % back) while its upper half came up.
 
 ## Open
 
+- One strength per face, not per eye: hard side light (one eye in shadow) gets the average.
+- A painted shadow near the allowance (one of three) gets almost nothing: the threshold sits
+  between it and evenly lit faces with the same median.
+
 - Allowances from 9 faces and 3 painted shadows: tune on the owner's photos in harsh sun.
-- Below the eye, evenly lit faces still get ~0.05–0.1 stops; raise its allowance if Auto should
-  be stricter there.
 - Hard side light: the shadowed eye's surroundings are dark too, so little should lift, but it's
   untested.
 - Bags past the dark crease (the bulge's highlight) are shape: not this tool.

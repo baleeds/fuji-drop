@@ -85,26 +85,40 @@ final class EyeShadowsTests: XCTestCase {
     }
 
     /// An overhead-sun shadow over the band, a stop deep: mostly lifted on both sides of the eye
-    /// line, more of it below (past its allowance by more), never past where it was (90 % of
-    /// the shortfall at most).
+    /// line, never past where it was (85 % of the shortfall at most).
     func testAShadowIsLifted() {
         let band: (Int, Int) -> Float = { x, y in (80..<160).contains(y) && (40..<200).contains(x) ? 1 : 0 }
         let l = EyeShadows.lifts(rgb: picture(shade: band, stops: 1), width: 240, height: 240, masks: masks())
         let above = mean(l.upper, rows: 92..<112), below = mean(l.lower, rows: 128..<148)
         print(String(format: "lift above %.2f, below %.2f stops", above, below))
-        XCTAssertGreaterThan(above, 0.6)
-        XCTAssertGreaterThan(below, 0.85)
-        XCTAssertLessThanOrEqual(max(l.upper.max() ?? 0, l.lower.max() ?? 0), 0.91)
+        XCTAssertGreaterThan(above, 0.7)
+        XCTAssertGreaterThan(below, 0.7)
+        XCTAssertLessThanOrEqual(max(l.upper.max() ?? 0, l.lower.max() ?? 0), 0.86)
         XCTAssertEqual(mean(l.lower, rows: 92..<112), 0, accuracy: 0.01, "above the eye line is Brow Shadow's")
     }
 
-    /// A light shadow (0.3 stops) above the eye line is what an upper lid has in good light:
-    /// left alone. Below it, past its smaller allowance, it's lifted.
+    /// The shadow keeps its shape: deeper at one end than the other, both ends lose the same
+    /// share of it (the pixels keep their relationship to each other).
+    func testTheShadowKeepsItsShape() {
+        let ramp: (Int, Int) -> Float = { x, y in
+            (80..<160).contains(y) && (40..<200).contains(x) ? 0.5 + 0.5 * Float(x - 40) / 160 : 0
+        }
+        let l = EyeShadows.lifts(rgb: picture(shade: ramp, stops: 1), width: 240, height: 240, masks: masks())
+        func at(_ cols: Range<Int>) -> Float {
+            var sum: Float = 0, count: Float = 0
+            for y in 92..<112 { for x in cols { sum += l.upper[y * 240 + x]; count += 1 } }
+            return sum / count
+        }
+        let light = at(80..<90) / ramp(85, 100), dark = at(150..<160) / ramp(155, 100)
+        print(String(format: "share of the shadow taken: light end %.2f, dark end %.2f", light, dark))
+        XCTAssertEqual(light, dark, accuracy: 0.08)
+    }
+
+    /// Light shading above the eye line is what an upper lid has in good light: left alone.
     func testTheAllowanceAboveTheEye() {
-        let band: (Int, Int) -> Float = { x, y in (80..<160).contains(y) && (40..<200).contains(x) ? 1 : 0 }
-        let l = EyeShadows.lifts(rgb: picture(shade: band, stops: 0.3), width: 240, height: 240, masks: masks())
-        XCTAssertLessThan(mean(l.upper, rows: 92..<112), 0.02)
-        XCTAssertGreaterThan(mean(l.lower, rows: 128..<148), 0.1)
+        let lid: (Int, Int) -> Float = { x, y in (80..<120).contains(y) && (40..<200).contains(x) ? 1 : 0 }
+        let l = EyeShadows.lifts(rgb: picture(shade: lid, stops: 0.3), width: 240, height: 240, masks: masks())
+        XCTAssertLessThan(max(l.upper.max() ?? 1, l.lower.max() ?? 1), 0.02)
     }
 
     /// Lashes and the lid crease are thin and dark: not lighting, nothing lifted.

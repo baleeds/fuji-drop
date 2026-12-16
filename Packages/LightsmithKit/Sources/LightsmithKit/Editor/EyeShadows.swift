@@ -33,16 +33,20 @@ enum EyeShadowTuning {
     /// The reference's light is clipped at this quantile: shine doesn't set the target.
     static let referenceClip = 0.75
 
-    /// Stops of shortfall any face has in good light (above the eye line: the upper lid faces
-    /// down into the socket). Under `gateLow` × it nothing lifts; past `gateHigh` × it all of the
-    /// shortfall counts, smoothly between. From nine faces and three painted shadows (Dec 16).
+    /// How strongly a face is lifted is decided once for the face, from how deep its shadow is
+    /// overall; every pixel then loses the same share of its shortfall, so the light keeps its
+    /// shape, only shallower (owner, Dec 16: the pixels keep their relationship to each other).
+    /// A per-pixel strength took more off the dark core than the light edges, or the reverse,
+    /// and reshaped the shadow.
+    ///
+    /// Stops of median shortfall any face has in good light (above the eye line: the upper lid
+    /// faces down into the socket). At it nothing lifts; at `1 + gateRise` × it the full `share`,
+    /// smoothly between; the face takes the stronger of above and below. From nine faces and
+    /// three painted shadows: evenly lit faces get none, painted and real raccoon eyes all.
     static let browAllowance = 0.45, underAllowance = 0.15
-    static let gateLow = 1.0, gateHigh = 2.0
-    /// How much of the shortfall a full slider takes away rises with it (darker needs more,
-    /// owner, Dec 16): `shareLow` at the allowance (a light shadow is mostly the face's own shape),
-    /// `shareHigh` from `shareRise` × it (some depth always stays). A flat 75 % gave a painted
-    /// shadow's light edges 83 % back and its dark core 57 %; this, 105 % and 91 %.
-    static let shareLow = 0.3, shareHigh = 0.9, shareRise = 3.0
+    static let gateRise = 1.0
+    /// How much of each pixel's shortfall a full slider takes away: some depth always stays.
+    static let share = 0.85
     /// The lift soft-limited to this (stops): beyond, the target is likely wrong.
     static let maxLift = 3.0
     /// Under Eyes' colour: this share of the difference, in full where `colourFollows` stops lift.
@@ -317,15 +321,22 @@ enum EyeShadows {
         var upperLift = zero, lowerLift = zero, colour = [Float](repeating: 0, count: n * 3)
         let ringChroma = chroma.map { nconv($0, ring, T.expectedSigma * fw) }
         let ownChroma = chroma.map { nconv($0, sk, T.ownSigma * fw) }
-        let maxLift = Float(T.maxLift), shareLow = Float(T.shareLow), shareHigh = Float(T.shareHigh)
+        let maxLift = Float(T.maxLift)
         let colourShare = Float(T.colourShare), follow = Float(T.colourFollows)
-        func smooth(_ x: Float) -> Float { let t = min(max(x, 0), 1); return t * t * (3 - 2 * t) }
+        var shortfall = zero
+        for i in 0..<n { shortfall[i] = max(expected[i] - own[i], 0) }
+        // The face's strength: each zone's median shortfall against its allowance.
+        func strength(above: Bool, allowance: Double) -> Float {
+            var zone: [Float] = []
+            for i in 0..<n where m[i] > 0.3 && (upper[i] > 0.5) == above { zone.append(shortfall[i]) }
+            guard zone.count > 20 else { return 0 }
+            let t = min(max((Double(percentile(zone, 0.5)) - allowance) / (T.gateRise * allowance), 0), 1)
+            return Float(T.share * t * t * (3 - 2 * t))
+        }
+        let k = max(strength(above: true, allowance: T.browAllowance), strength(above: false, allowance: T.underAllowance))
+        guard k > 0 else { return (zero, zero, zero + zero + zero) }
         for i in 0..<n where m[i] > 0.001 {
-            let shortfall = max(expected[i] - own[i], 0)
-            let allowance = Float(T.underAllowance + (T.browAllowance - T.underAllowance) * Double(upper[i]))
-            let gate = smooth((shortfall - Float(T.gateLow) * allowance) / (Float(T.gateHigh - T.gateLow) * allowance))
-            let share = shareLow + (shareHigh - shareLow) * smooth((shortfall - allowance) / (Float(T.shareRise - 1) * allowance))
-            let lift = maxLift * tanh(shortfall * gate * share / maxLift) * m[i]
+            let lift = maxLift * tanh(shortfall[i] * k / maxLift) * m[i]
             upperLift[i] = lift * upper[i]
             lowerLift[i] = lift * (1 - upper[i])
             let follows = min(lift / follow, 1) * (1 - upper[i])
