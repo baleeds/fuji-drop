@@ -18,6 +18,8 @@ final class HeldMaps: @unchecked Sendable {
     private var entries: [String: (sources: [CIImage], tag: String, image: CIImage, bytes: Int)] = [:]
     /// Numbers measured from the picture (`value`), as the maps are.
     private var values: [String: (sources: [CIImage], value: Double)] = [:]
+    /// Anything else measured from the picture (`object`), as the maps are.
+    private var objects: [String: (sources: [CIImage], tag: String, object: Any)] = [:]
     /// Maps made (tests).
     private(set) var made = 0
     /// Bytes held.
@@ -49,6 +51,24 @@ final class HeldMaps: @unchecked Sendable {
         guard let held = values[name], held.sources.count == sources.count,
               zip(held.sources, sources).allSatisfy({ $0 === $1 }) else { return nil }
         return held.value
+    }
+
+    private func storedObject<T>(_ name: String, _ sources: [CIImage], _ tag: String) -> T? {
+        guard let held = objects[name], held.tag == tag, held.sources.count == sources.count,
+              zip(held.sources, sources).allSatisfy({ $0 === $1 }) else { return nil }
+        return held.object as? T
+    }
+
+    /// What's called `name`, measured from `sources` by `make` (small grids measured on the CPU,
+    /// as `EyeShadows`' per face): held as `map` holds a map. A render reading from another's
+    /// (`init(readingFrom:)`) holds what it makes itself for itself only.
+    func object<T>(_ name: String, from sources: [CIImage], tag: String = "", _ make: () -> T) -> T {
+        let lookedUp: T? = lookup?.storedObject(name, sources, tag)
+        let own: T? = storedObject(name, sources, tag)
+        if let o = lookedUp ?? own { return o }
+        let o = EditRenderer.$quality.withValue(.exact) { make() }
+        objects[name] = (sources, tag, o)
+        return o
     }
 
     /// The number called `name`, measured from `sources` by `make`: held as `map` holds a map.
@@ -101,6 +121,12 @@ extension EditRenderer {
     static func heldValue(_ name: String, from sources: [CIImage?], _ make: () -> Double) -> Double {
         guard let maps = heldMaps else { return make() }
         return maps.value(name, from: sources.compactMap { $0 }, make)
+    }
+
+    /// `make()`, held in `heldMaps` when there are any (see `HeldMaps.object`).
+    static func heldObject<T>(_ name: String, from sources: [CIImage?], tag: String = "", _ make: () -> T) -> T {
+        guard let maps = heldMaps else { return make() }
+        return maps.object(name, from: sources.compactMap { $0 }, tag: tag, make)
     }
 
     /// `map` laid over `guide` along its edges (`upsample`), held, keyed on `map` itself.

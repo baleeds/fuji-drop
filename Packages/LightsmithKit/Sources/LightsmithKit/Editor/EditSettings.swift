@@ -113,8 +113,14 @@ import Foundation
 ///   edit with one opens without it, and saves without it when it next changes. Masks keep
 ///   theirs. A photo's `studio` keeps only ranges, Density and Offset; curves and the warp mesh
 ///   (prototype edits) are dropped the same way, and belong to refined stocks.
+/// - 31: Face Enhance's Brow Shadow and Under Eyes (`faceBrowShadow`, `faceUnderEyes`;
+///   `EyeShadows`, docs/EYE-SHADOWS-PLAN.md): the skin round the eyes evened toward the skin round
+///   it. Only edits that use them are saved as 31, so older apps, which would drop them, leave
+///   those alone.
 public struct EditSettings: Codable, Equatable, Sendable {
-    public static let currentVersion = 30
+    public static let currentVersion = 31
+    /// The first version with Brow Shadow and Under Eyes; edits without them save as an earlier one.
+    static let eyeShadowsVersion = 31
     /// The first version with the colour editor; edits without it save as an earlier one.
     static let studioVersion = 30
     /// The first version with the sharpener's Radius, Threshold and Halo; edits without them save as an earlier one.
@@ -447,8 +453,19 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var faceLips: Double = 0
     /// Hair: its strands brought out (Texture and a little Sharpening in the hair mask), 0…1.
     public var faceHair: Double = 0
+    /// The skin round the eyes evened toward the skin round it (`EyeShadows`), 0…1 each: above
+    /// the eye line (light only: raccoon eyes, a deep socket), and below it (light and colour:
+    /// dark under-eyes). Each lifts only what's darker than a face is in good light.
+    public var faceBrowShadow: Double = 0
+    public var faceUnderEyes: Double = 0
+    var usesEyeShadows: Bool { faceBrowShadow > 0.001 || faceUnderEyes > 0.001 }
     public var usesFaces: Bool {
-        faceSkin > 0.001 || faceEyes > 0.001 || faceTeeth > 0.001 || faceLips > 0.001 || faceHair > 0.001
+        faceSkin > 0.001 || faceEyes > 0.001 || faceTeeth > 0.001 || faceLips > 0.001 || faceHair > 0.001 || usesEyeShadows
+    }
+    /// Every Face Enhance amount off.
+    public mutating func clearFaceEnhance() {
+        (faceSkin, faceEyes, faceTeeth, faceLips, faceHair) = (0, 0, 0, 0, 0)
+        (faceBrowShadow, faceUnderEyes) = (0, 0)
     }
     /// Whether rendering needs the masks measured, and with face parts (Face Enhance, and Skin,
     /// which is exact on faces): the editor and the save ask the same. The Subject's and the
@@ -753,6 +770,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         case .masks:
             layers = o.layers
             (faceSkin, faceEyes, faceTeeth, faceLips, faceHair) = (o.faceSkin, o.faceEyes, o.faceTeeth, o.faceLips, o.faceHair)
+            (faceBrowShadow, faceUnderEyes) = (o.faceBrowShadow, o.faceUnderEyes)
         case .detail:
             (texture, clarity, sharpening, noise) = (o.texture, o.clarity, o.sharpening, o.noise)
             lensBlur = o.lensBlur
@@ -798,7 +816,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
         case vertical, horizontal, focal35
         case rotation, mirrored
         case layers, removals
-        case noise, faceSkin, faceEyes, faceTeeth, faceLips, faceHair, texture, clarity, sharpening, lensBlur
+        case noise, faceSkin, faceEyes, faceTeeth, faceLips, faceHair, faceBrowShadow, faceUnderEyes
+        case texture, clarity, sharpening, lensBlur
         case stock, stockAmount
         case grading, studio
     }
@@ -870,6 +889,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
         faceTeeth = try c.decodeIfPresent(Double.self, forKey: .faceTeeth) ?? 0
         faceLips = try c.decodeIfPresent(Double.self, forKey: .faceLips) ?? 0
         faceHair = try c.decodeIfPresent(Double.self, forKey: .faceHair) ?? 0
+        faceBrowShadow = try c.decodeIfPresent(Double.self, forKey: .faceBrowShadow) ?? 0
+        faceUnderEyes = try c.decodeIfPresent(Double.self, forKey: .faceUnderEyes) ?? 0
         texture = try c.decodeIfPresent(Double.self, forKey: .texture) ?? 0
         clarity = try c.decodeIfPresent(Double.self, forKey: .clarity) ?? 0
         sharpening = try c.decodeIfPresent(Double.self, forKey: .sharpening) ?? 0
@@ -923,7 +944,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
     var forStorage: EditSettings {
         var s = self
         // The newest feature it uses, else the oldest version this format is still read as.
-        let uses = [(Self.studioVersion, studio != nil || refinedVersion != nil), (Self.sharpenerVersion, noise?.usesSharpenerControls == true), (Self.softenVersion, soften > 0.001), (Self.skinUniformityVersion, activeLayers.contains { $0.adjustments.usesUniformity }),
+        let uses = [(Self.eyeShadowsVersion, usesEyeShadows), (Self.studioVersion, studio != nil || refinedVersion != nil), (Self.sharpenerVersion, noise?.usesSharpenerControls == true), (Self.softenVersion, soften > 0.001), (Self.skinUniformityVersion, activeLayers.contains { $0.adjustments.usesUniformity }),
                     (Self.maskColorToolsVersion, activeLayers.contains { $0.adjustments.usesColorTools }),
                     (Self.drawnHighlightsVersion, activeLayers.contains { $0.region.isDrawn && $0.adjustments.usesHighlights }),
                     (Self.lensBlurVersion, abs(lensBlur) > 0.001 || activeLayers.contains { $0.adjustments.usesLensBlur }), (Self.removalsVersion, !removals.isEmpty), (Self.uprightVersion, usesUpright), (Self.maskSelectionsVersion, layers.contains { $0.isCombined || $0.isDrawn }),

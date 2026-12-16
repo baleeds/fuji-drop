@@ -187,7 +187,7 @@ extension EditSettings {
             layers[i].adjustments = MaskAdjustments()
             for j in layers[i].selections.indices { layers[i].selections[j].steps = MaskSteps() }
         }
-        if item.isPeople { (faceSkin, faceEyes, faceTeeth, faceLips, faceHair) = (0, 0, 0, 0, 0) }
+        if item.isPeople { clearFaceEnhance() }
     }
 }
 

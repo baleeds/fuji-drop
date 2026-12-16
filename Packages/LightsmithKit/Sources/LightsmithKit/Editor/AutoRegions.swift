@@ -12,6 +12,11 @@ public enum AutoRegionTuning {
     public static let faceSkin = 0.21, faceEyes = 0.30, faceTeeth = 0.38, faceLips = 0.06
     /// Hair: the owner's pick (Dec 2), not from the edits (the slider came after them).
     public static let faceHair = 0.30
+    /// Brow Shadow and Under Eyes (docs/EYE-SHADOWS-PLAN.md): they lift only what's darker than
+    /// a face in good light, so Auto sets them on every face. Brow Shadow is a lighting fix, in
+    /// full; Under Eyes a retoucher's choice (taking them away changes how someone looks), half.
+    /// The owner's (Dec 16), to be tuned on their photos.
+    public static let faceBrowShadow = 1.0, faceUnderEyes = 0.5
     /// The Skin mask's colour: a touch warmer and richer.
     public static let skin = EditSettings.MaskAdjustments(warmth: 0.08, saturation: 0.04)
     /// A portrait's background: darker (the owner's median), and softer (owner, Dec 2: Texture
@@ -172,8 +177,9 @@ extension AutoAdjust {
         if found.faces > 0 {
             (s.faceSkin, s.faceEyes, s.faceTeeth, s.faceLips) = (r.faceSkin, r.faceEyes, r.faceTeeth, r.faceLips)
             s.faceHair = r.faceHair
+            (s.faceBrowShadow, s.faceUnderEyes) = (r.faceBrowShadow, r.faceUnderEyes)
             s[.skin] = r.skin
-            notes.append("faces (\(found.faces)): Face Enhance with hair, and skin warmth")
+            notes.append("faces (\(found.faces)): Face Enhance with hair, brow shadow and under eyes, and skin warmth")
         }
         if found.portraitFaces > 0 {
             if found.subject {

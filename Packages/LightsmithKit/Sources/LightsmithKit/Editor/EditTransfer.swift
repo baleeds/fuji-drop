@@ -261,7 +261,8 @@ private struct Paste {
         (.detail, \.sharpening, SliderRange.standard),
         (.faces, \.faceSkin, SliderRange.unit), (.faces, \.faceEyes, SliderRange.unit),
         (.faces, \.faceTeeth, SliderRange.unit), (.faces, \.faceLips, SliderRange.unit),
-        (.faces, \.faceHair, SliderRange.unit),
+        (.faces, \.faceHair, SliderRange.unit), (.faces, \.faceBrowShadow, SliderRange.unit),
+        (.faces, \.faceUnderEyes, SliderRange.unit),
     ]
 
     mutating func apply(_ group: EditSettings.Group, auto: Bool) throws {

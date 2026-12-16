@@ -10,6 +10,7 @@ final class RegionRecipeTests: XCTestCase {
         let (s, _) = AutoAdjust.regions(.init(faces: 2, subject: true, sky: 0.4, mountains: 0.3), on: EditSettings())
         XCTAssertEqual(s.faceTeeth, AutoRegionTuning.faceTeeth)
         XCTAssertEqual(s.faceHair, 0.30)
+        XCTAssertEqual([s.faceBrowShadow, s.faceUnderEyes], [AutoRegionTuning.faceBrowShadow, AutoRegionTuning.faceUnderEyes])
         XCTAssertEqual(s[.skin], AutoRegionTuning.skin)
         XCTAssertEqual(s[.background], AutoRegionTuning.background)
         XCTAssertEqual(s[.subject], AutoRegionTuning.portraitSubject)

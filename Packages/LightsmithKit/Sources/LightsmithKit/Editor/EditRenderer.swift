@@ -485,7 +485,8 @@ extension EditRenderer {
         }
         if let faces = masks.faces, s.usesFaces {
             picture = faceEnhance(picture, guide: guide, skin: s.faceSkin, eyes: s.faceEyes, teeth: s.faceTeeth,
-                                  lips: s.faceLips, hair: s.faceHair, faces: faces, noiseLimit: noiseLimit)
+                                  lips: s.faceLips, hair: s.faceHair, brow: s.faceBrowShadow, under: s.faceUnderEyes,
+                                  faces: faces, noiseLimit: noiseLimit)
         }
         return (colourAndEffects(picture, settings: s, refined: refined, monochrome: monochrome), guide)
     }
@@ -924,10 +925,13 @@ extension EditRenderer {
     /// keeping pores, relief and the face's shape (`smoothSkin`), in the faces' skin (heads and
     /// necks, `FaceParts.with(skin:)`). `eyes`: whites lose colour (red) and brighten; irises gain
     /// colour and fine contrast. `teeth`: lose colour (yellow) and brighten. `lips`: gain
-    /// colour. Sizes follow the faces' median width at this rendering's scale; only the faces'
+    /// colour. `brow`, `under`: Brow Shadow and Under Eyes, the skin round the eyes evened toward
+    /// the skin round it (`EyeShadows`), first, so the skin's smoothing evens what they lift.
+    /// Sizes follow the faces' median width at this rendering's scale; only the faces'
     /// surroundings are worked on.
     static func faceEnhance(_ image: CIImage, guide: CIImage, skin: Double, eyes: Double, teeth: Double, lips: Double,
-                            hair: Double = 0, faces: FaceParts, noiseLimit: Double = 1) -> CIImage {
+                            hair: Double = 0, brow: Double = 0, under: Double = 0, faces: FaceParts,
+                            noiseLimit: Double = 1) -> CIImage {
         let skin = min(max(skin, 0), 1), eyes = min(max(eyes, 0), 1)
         let teeth = min(max(teeth, 0), 1), lips = min(max(lips, 0), 1), hair = min(max(hair, 0), 1)
         // Hair reaches past the faces' surroundings (long hair), so it's done on the whole picture.
@@ -941,6 +945,9 @@ extension EditRenderer {
                 let rich = colour(bands.apply(a, darkShare: t.hairDarkShare), warmth: 0, saturation: t.hairSaturation * hair, hue: 0)
                 image = blend(rich, over: image, mask: heldMask(small, guide: guide))
             }
+        }
+        if brow + under > 0.001 {
+            image = EyeShadows.apply(image, guide: guide, faces: faces, brow: brow, under: under)
         }
         guard skin + eyes + teeth + lips > 0.001, let anyMask = faces.masks.values.first, !faces.faces.isEmpty else { return image }
         let e = image.extent

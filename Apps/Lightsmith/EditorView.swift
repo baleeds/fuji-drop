@@ -1876,6 +1876,8 @@ private struct MaskControls: View {
                 if selected.isPeople, model.hasFaces || model.settings.usesFaces {
                     SectionHeader("Face")
                     EditSlider("Smooth Skin", value: $model.settings.faceSkin, range: SliderRange.unit, model: model, display: wholePercent)
+                    EditSlider("Brow Shadow", value: $model.settings.faceBrowShadow, range: SliderRange.unit, model: model, display: wholePercent)
+                    EditSlider("Under Eyes", value: $model.settings.faceUnderEyes, range: SliderRange.unit, model: model, display: wholePercent)
                     EditSlider("Eyes", value: $model.settings.faceEyes, range: SliderRange.unit, model: model, display: wholePercent)
                     EditSlider("Teeth", value: $model.settings.faceTeeth, range: SliderRange.unit, model: model, display: wholePercent)
                     EditSlider("Lips", value: $model.settings.faceLips, range: SliderRange.unit, model: model, display: wholePercent)

@@ -1234,7 +1234,8 @@ private struct MaskControls: View {
     }
 
     private static let face: [(String, WritableKeyPath<EditSettings, Double>)] = [
-        ("Smooth Skin", \.faceSkin), ("Eyes", \.faceEyes), ("Teeth", \.faceTeeth), ("Lips", \.faceLips), ("Hair", \.faceHair),
+        ("Smooth Skin", \.faceSkin), ("Brow Shadow", \.faceBrowShadow), ("Under Eyes", \.faceUnderEyes),
+        ("Eyes", \.faceEyes), ("Teeth", \.faceTeeth), ("Lips", \.faceLips), ("Hair", \.faceHair),
     ]
 
     /// Said under the list only when there's something wrong: the masks weren't found, or the

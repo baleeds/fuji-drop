@@ -44,6 +44,8 @@ extension AutoAdjust {
         add("Face Enhance", "Teeth", before.faceTeeth, after.faceTeeth, unit)
         add("Face Enhance", "Lips", before.faceLips, after.faceLips, unit)
         add("Face Enhance", "Hair", before.faceHair, after.faceHair, unit)
+        add("Face Enhance", "Brow Shadow", before.faceBrowShadow, after.faceBrowShadow, unit)
+        add("Face Enhance", "Under Eyes", before.faceUnderEyes, after.faceUnderEyes, unit)
 
         let degrees = { (x: Double) in String(format: "%+.1f°", x) }
         add("Crop", "Straighten", before.shownStraighten, after.shownStraighten, degrees)

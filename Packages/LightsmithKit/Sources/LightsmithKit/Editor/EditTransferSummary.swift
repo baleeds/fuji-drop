@@ -49,6 +49,8 @@ extension CopiedEdit {
             add("Teeth", \.faceTeeth)
             add("Lips", \.faceLips)
             add("Hair", \.faceHair)
+            add("Brow Shadow", \.faceBrowShadow)
+            add("Under Eyes", \.faceUnderEyes)
             return (parts + layerParts(group)).joined(separator: " · ").nonEmpty ?? "nothing to paste"
         case .regions:
             let plain = Set(MaskRegion.allCases.compactMap { s.layerIndex($0) })

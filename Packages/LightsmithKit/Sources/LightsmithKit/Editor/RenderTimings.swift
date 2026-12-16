@@ -43,7 +43,7 @@ public enum RenderTimings {
         // masks (`EditRenderer.render` measures them for an edit that needs them and has none).
         var bare = s
         for r in MaskRegion.allCases { bare[r] = .init() }
-        (bare.faceSkin, bare.faceEyes, bare.faceTeeth, bare.faceLips, bare.faceHair) = (0, 0, 0, 0, 0)
+        bare.clearFaceEnhance()
         precondition(!bare.needsMasks)
 
         // The preview, at the reference size (the phone's preview size).
@@ -199,7 +199,7 @@ public enum RenderTimings {
                 + "\(p.memory)"
         }
         var layersOnly = s
-        (layersOnly.faceSkin, layersOnly.faceEyes, layersOnly.faceTeeth, layersOnly.faceLips, layersOnly.faceHair) = (0, 0, 0, 0, 0)
+        layersOnly.clearFaceEnhance()
         var facesOnly = s
         for i in facesOnly.layers.indices { facesOnly.layers[i].adjustments = .init() }
         var facesNoHair = facesOnly
