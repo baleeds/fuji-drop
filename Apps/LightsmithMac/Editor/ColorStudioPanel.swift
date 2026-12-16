@@ -183,8 +183,12 @@ private struct StudioHandle: View {
     var ended: (() -> Void)?
     @State private var id = UUID()
     @State private var grabbed: CGPoint?
+    @State private var hovering = false
+    /// The area that takes the pointer, whatever the handle's drawn size: easy to hit.
+    private static let target: CGFloat = 22
 
     var body: some View {
+        let grown = hovering || grabbed != nil
         Group {
             if square {
                 RoundedRectangle(cornerRadius: 2).fill(fill).overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(ring, lineWidth: 1.5))
@@ -193,11 +197,19 @@ private struct StudioHandle: View {
             }
         }
         .frame(width: size, height: size)
-        .contentShape(Rectangle().inset(by: -4))
+        .shadow(color: .black.opacity(grown ? 0.6 : 0), radius: 3)
+        .scaleEffect(grown ? 1.35 : 1)
+        .animation(.easeOut(duration: 0.1), value: grown)
+        .frame(width: Self.target, height: Self.target)
+        .contentShape(Circle())
+        .onHover { inside in
+            hovering = inside
+            if inside { NSCursor.openHand.set() } else if grabbed == nil { NSCursor.arrow.set() }
+        }
         .position(at)
         .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named(space))
             .onChanged { g in
-                if model.activeControl != id { model.setDragging(id) }
+                if model.activeControl != id { model.setDragging(id); NSCursor.closedHand.set() }
                 let from = grabbed ?? at
                 if grabbed == nil { grabbed = at }
                 moved(CGPoint(x: from.x + g.translation.width * WheelPaint.dragSpeed,
@@ -206,6 +218,7 @@ private struct StudioHandle: View {
             .onEnded { _ in
                 grabbed = nil
                 model.setDragging(nil)
+                (hovering ? NSCursor.openHand : NSCursor.arrow).set()
                 ended?()
             })
     }
@@ -250,7 +263,7 @@ struct StudioRangesPage: View {
                      selected: model.pickingColor == .range) {
                     model.pickingColor = model.pickingColor == .range ? nil : .range
                 }
-                .help("Then click a colour in the photo: a new range round it")
+                .help("Then click a colour in the photo: the range that takes it, or a new one round it")
                 Menu {
                     ForEach(ColorRange.Preset.allCases) { preset in
                         Button(preset.name) { model.addRange(preset.range) }
@@ -258,7 +271,9 @@ struct StudioRangesPage: View {
                 } label: {
                     Label("Add", systemImage: "plus")
                 }
-                .menuStyle(.borderedButton)
+                .menuStyle(.button)
+                .menuIndicator(.hidden)
+                .buttonStyle(ChipStyle())
                 .fixedSize()
                 .disabled(ranges.count >= ColorStudio.maxRanges)
                 Spacer()
@@ -269,9 +284,6 @@ struct StudioRangesPage: View {
                     }
                     .buttonStyle(.borderless)
                     .help(model.showRange ? "Show the photo" : "Show only \(selected.name)'s colours (the rest grey)")
-                    Button { model.deleteRange(selected.id) } label: { Image(systemName: "trash") }
-                        .buttonStyle(.borderless)
-                        .help("Delete \(selected.name)")
                 }
             }
             if !ranges.isEmpty {
@@ -316,9 +328,9 @@ private struct FlowChips<Menu: View>: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .opacity(r.isEnabled ? 1 : 0.45)
                 }
-                .buttonStyle(.bordered)
-                .tint(selected == r.id ? Color.lightsmith : .gray)
+                .buttonStyle(ChipStyle(selected: selected == r.id))
                 .contextMenu { menu(r.id) }
+                .help("Right-click to duplicate, turn off or delete \(r.name)")
             }
         }
     }
@@ -397,13 +409,13 @@ private struct RangeWheel: View {
         StudioHandle(at: StudioWheel.point(hue: range.hue + range.width, chroma: mid, radius: r), size: 9,
                      space: Self.space, model: model) { p in
             let off = abs(ColorStudio.hueOffset(StudioWheel.hueChroma(p, radius: r).hue / 360, range.hue / 360) * 360)
-            update(range.id) { $0.width = min(max(off, 0), 90) }
+            update(range.id) { $0.width = off.clamped(to: ColorRange.widthLimits) }
         }
         // The falloff's edge.
         StudioHandle(at: StudioWheel.point(hue: range.hue + range.width + range.falloff, chroma: mid, radius: r), size: 8,
                      fill: .clear, ring: .white, space: Self.space, model: model) { p in
             let off = abs(ColorStudio.hueOffset(StudioWheel.hueChroma(p, radius: r).hue / 360, range.hue / 360) * 360)
-            update(range.id) { $0.falloff = min(max(off - $0.width, 2), 120) }
+            update(range.id) { $0.falloff = (off - $0.width).clamped(to: ColorRange.falloffLimits) }
         }
         // The chroma band's ends, on the slice's spoke.
         StudioHandle(at: StudioWheel.point(hue: range.hue, chroma: range.chromaLow, radius: r), size: 8, square: true,
@@ -471,16 +483,18 @@ private struct RangeControls: View {
         SectionHeader("Selection")
         EditSlider("Centre", value: r.hue, range: 0...360, defaultValue: r.wrappedValue.hue, model: model,
                    display: { "\(Int($0.rounded()) % 360)°" })
-        EditSlider("Width", value: r.width, range: 0...90, defaultValue: 15, model: model, display: { "±\(Int($0.rounded()))°" })
-        EditSlider("Falloff", value: r.falloff, range: 2...120, defaultValue: 25, model: model, display: { "\(Int($0.rounded()))°" })
-        EditSlider("Saturation From", value: r.chromaLow, range: 0...0.3, model: model,
-                   display: { $0 <= 1e-4 ? "Any" : "\(Int(($0 / ColorStudio.maxChroma * 100).rounded()))" })
-        EditSlider("Saturation To", value: r.chromaHigh, range: 0.02...ColorStudio.maxChroma, defaultValue: ColorStudio.maxChroma,
-                   model: model, display: { $0 >= ColorStudio.maxChroma - 1e-4 ? "Any" : "\(Int(($0 / ColorStudio.maxChroma * 100).rounded()))" })
+        EditSlider("Width", value: r.width, range: ColorRange.widthLimits, defaultValue: ColorRange.defaultWidth, model: model,
+                   display: { "±\(Int($0.rounded()))°" })
+        EditSlider("Falloff", value: r.falloff, range: ColorRange.falloffLimits, defaultValue: ColorRange.defaultFalloff, model: model,
+                   display: { "\(Int($0.rounded()))°" })
+        EditSlider("Saturation From", value: r.chromaLow, range: ColorRange.chromaLowLimits, model: model,
+                   display: { ColorRange.chromaLabel($0, unlimited: $0 <= 1e-4) })
+        EditSlider("Saturation To", value: r.chromaHigh, range: ColorRange.chromaHighLimits, defaultValue: ColorStudio.maxChroma,
+                   model: model, display: { ColorRange.chromaLabel($0, unlimited: $0 >= ColorStudio.maxChroma - 1e-4) })
         EditSlider("Lightness From", value: r.lightLow, range: SliderRange.unit, model: model,
-                   display: { $0 <= 1e-4 ? "Any" : "\(Int(($0 * 100).rounded()))" })
+                   display: { ColorRange.lightLabel($0, unlimited: $0 <= 1e-4) })
         EditSlider("Lightness To", value: r.lightHigh, range: SliderRange.unit, defaultValue: 1, model: model,
-                   display: { $0 >= 1 - 1e-4 ? "Any" : "\(Int(($0 * 100).rounded()))" })
+                   display: { ColorRange.lightLabel($0, unlimited: $0 >= 1 - 1e-4) })
         EditSlider("Softness", value: r.softness, range: SliderRange.unit, defaultValue: 0.5, model: model)
         Toggle("On", isOn: r.isEnabled).toggleStyle(.switch).controlSize(.small)
     }
@@ -625,7 +639,9 @@ struct StudioWarpPage: View {
                                             chroma: hypot(p.x, p.y)) : Color.black.opacity(0.4))
             .overlay(Circle().strokeBorder(selected == node ? Color.lightsmith : .white, lineWidth: selected == node ? 2 : 1))
             .frame(width: selected == node ? 11 : 8, height: selected == node ? 11 : 8)
-            .contentShape(Rectangle().inset(by: -3))
+            // Easy to hit, whatever its size.
+            .frame(width: 18, height: 18)
+            .contentShape(Circle())
             .position(StudioWheel.point(a: p.x, b: p.y, radius: r))
             .onTapGesture(count: 2) { set(node, .zero) }
             .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named(Self.space))
@@ -785,20 +801,23 @@ struct StudioCurvesPage: View {
         let kinds = ColorCurve.Kind.allCases
         VStack(alignment: .leading, spacing: 4) {
             SectionHeader("Tone", first: true)
-            HStack(spacing: 4) {
-                ForEach(ToneCurves.Kind.allCases) { chip(.tone($0)) }
+            TabBar {
+                HStack(spacing: 2) {
+                    ForEach(ToneCurves.Kind.allCases) { chip(.tone($0)) }
+                }
             }
             SectionHeader("Colour")
-            Grid(horizontalSpacing: 4, verticalSpacing: 4) {
-                GridRow {
-                    ForEach(kinds.prefix(3)) { chip(.colour($0)) }
-                }
-                GridRow {
-                    ForEach(kinds.suffix(3)) { chip(.colour($0)) }
+            TabBar {
+                Grid(horizontalSpacing: 2, verticalSpacing: 2) {
+                    GridRow {
+                        ForEach(kinds.prefix(3)) { chip(.colour($0)) }
+                    }
+                    GridRow {
+                        ForEach(kinds.suffix(3)) { chip(.colour($0)) }
+                    }
                 }
             }
         }
-        .controlSize(.small)
         CurveEditor(model: model, probe: probe, choice: model.curveChoice)
             .frame(height: 110 + curveWidth * 0.2)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { curveWidth = $0 }
@@ -815,8 +834,9 @@ struct StudioCurvesPage: View {
         Note("\(model.curveChoice.title): \(model.curveChoice.effect.lowercased()). Click the curve to add a point; drag a point out of the box to delete it.")
     }
 
+    /// A curve's tab: Tone's and Colour's are one choice, the curve shown.
     private func chip(_ choice: CurveChoice) -> some View {
-        Chip(title: choice.title, selected: model.curveChoice == choice, dot: !model.curve(choice).isFlat) {
+        PageTab(title: choice.title, selected: model.curveChoice == choice, dot: !model.curve(choice).isFlat) {
             model.curveChoice = choice
         }
     }
@@ -831,6 +851,13 @@ private struct CurveEditor: View {
     @State private var moved = false
 
     private var curve: ColorCurve { model.curve(choice) }
+
+    /// The handles: the curve's points; a flat curve's, the anchors a first point would bring
+    /// (`MacEditorModel.addCurvePoint`: the six hues, or the two ends), so there's always one to grab.
+    private var handles: [ColorCurve.Point] {
+        if !curve.points.isEmpty { return curve.points }
+        return (choice.periodic ? ColorCurve.hueAnchors : [0, 1]).map { .init(x: $0, y: 0) }
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -897,15 +924,15 @@ private struct CurveEditor: View {
             if i == 0 { line.move(to: p) } else { line.addLine(to: p) }
         }
         ctx.stroke(line, with: .color(.white), lineWidth: 1.6)
-        for (i, p) in curve.points.enumerated() {
+        for (i, p) in handles.enumerated() {
             let s = screen(p, size)
             let r: CGFloat = dragging == i ? 5 : 4
             ctx.fill(Path(ellipseIn: CGRect(x: s.x - r, y: s.y - r, width: 2 * r, height: 2 * r)),
                      with: .color(dragging == i ? Color.lightsmith : .white))
             ctx.stroke(Path(ellipseIn: CGRect(x: s.x - r, y: s.y - r, width: 2 * r, height: 2 * r)), with: .color(.black.opacity(0.6)), lineWidth: 1)
         }
-        if let i = dragging, curve.points.indices.contains(i) {
-            let p = curve.points[i]
+        if let i = dragging, handles.indices.contains(i) {
+            let p = handles[i]
             let text = Text(choice.readout(p)).font(.caption2.monospacedDigit()).foregroundStyle(.white)
             ctx.draw(text, at: CGPoint(x: min(max(screen(p, size).x, 50), size.width - 50), y: 10))
         }
@@ -914,9 +941,9 @@ private struct CurveEditor: View {
     private func changed(_ g: DragGesture.Value, _ size: CGSize) {
         if dragging == nil, !moved {
             // Grab the nearest point under the press.
-            let near = curve.points.enumerated().map { ($0.offset, hypot(screen($0.element, size).x - g.startLocation.x,
+            let near = handles.enumerated().map { ($0.offset, hypot(screen($0.element, size).x - g.startLocation.x,
                                                                          screen($0.element, size).y - g.startLocation.y)) }
-                .filter { $0.1 <= 9 }.min { $0.1 < $1.1 }
+                .filter { $0.1 <= 14 }.min { $0.1 < $1.1 }
             if let near { dragging = near.0 }
         }
         guard hypot(g.translation.width, g.translation.height) > 1 else { return }
@@ -924,6 +951,7 @@ private struct CurveEditor: View {
         guard let i = dragging else { return }
         if model.activeControl != id { model.setDragging(id) }
         var c = curve
+        if c.points.isEmpty { c.points = handles }
         guard c.points.indices.contains(i) else { return }
         c.points[i] = value(g.location, size)
         // Kept in order: the dragged point stops at its neighbours.

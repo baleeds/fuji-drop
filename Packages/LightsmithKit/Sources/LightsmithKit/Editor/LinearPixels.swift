@@ -46,4 +46,19 @@ public struct LinearPixels: Sendable {
         }
         return sum / n
     }
+
+    /// How much of the picture sits at each Oklab hue: `bins` across 0…360°, each pixel counted
+    /// by its chroma (greys count for nothing), the fullest 1. For the phone's hue strip.
+    public func hueHistogram(bins: Int = 120) -> [Double] {
+        var counts = [Double](repeating: 0, count: bins)
+        for y in 0..<height {
+            for x in 0..<width {
+                let p = Oklab.lch(linear: self[x, y])
+                guard p.c > 0.01 else { continue }
+                counts[min(bins - 1, Int(p.h / 360 * Double(bins)))] += p.c
+            }
+        }
+        let top = counts.max() ?? 0
+        return top > 0 ? counts.map { $0 / top } : counts
+    }
 }

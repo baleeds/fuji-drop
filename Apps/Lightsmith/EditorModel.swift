@@ -36,10 +36,11 @@ final class EditorModel: ObservableObject {
     @Published var colorPage = ColorPage.basic {
         didSet {
             guard colorPage != oldValue else { return }
-            // As for `tool`: a wheel or slider torn down mid-drag, and the dropper (Basic's).
-            rangeDrag = nil
+            // As for `tool`: a wheel or slider torn down mid-drag, and the droppers (Basic's, Ranges').
             if dragging { setDragging(nil) }
             if colorPage != .basic { pickingNeutral = false }
+            if colorPage != .ranges { pickingColour = false; rangeSelectionOpen = false; showRange = false }
+            overlayChanged()
             refreshColourProbe()
         }
     }
@@ -101,12 +102,13 @@ final class EditorModel: ObservableObject {
             if tool == .masks { findMasks() }
             if tool == .stock { scheduleThumbnails(); Task { await refreshRefinedStocks() } }
             Haptics.selection()
-            // A slider torn down mid-drag may never report the drag's end; nor a drag on the photo.
-            rangeDrag = nil
+            // A slider torn down mid-drag may never report the drag's end.
             if dragging { setDragging(nil) }
             // The dropper belongs to Color: armed elsewhere, a tap to look closer would set
             // white balance.
             pickingNeutral = false
+            pickingColour = false
+            if tool != .color { rangeSelectionOpen = false; showRange = false }
             if tool != .masks { selectionOpen = false; showMask = false }
             if tool != .detail { showBlurMap = false }
             if tool != .detail, tool != .masks { showSharpening = false }
@@ -832,14 +834,12 @@ final class EditorModel: ObservableObject {
         guard showMask, tool == .masks, let item = selectedItem else { return nil }
         return MaskOverlay(item)
     }
-    /// Whether the picture carries a mask tint (the sharp zoomed area, which has none, hides).
-    var showsMaskOverlay: Bool { overlay != nil }
 
-    /// The mask tint came or went: the picture is redrawn (the edit is the same, so the sharp
-    /// zoomed area stays, hidden while the tint shows).
+    /// A mask tint or a colour range shown alone came or went: the picture is redrawn (the edit
+    /// is the same, so the sharp zoomed area stays, hidden while either shows).
     private func overlayChanged() {
         requestRender()
-        if overlay == nil, detail == nil { scheduleDetail() }
+        if showsEditAsSaved, detail == nil { scheduleDetail() }
     }
     /// Shows the photo before this edit (press and hold the picture).
     @Published var showingOriginal = false {
@@ -1000,7 +1000,7 @@ final class EditorModel: ObservableObject {
     var canActOnPicture: Bool { !autoRunning && phase == .ready }
     var showsAutoOnPicture: Bool {
         preview != nil && (autoRunning
-            || !(tool == .crop || showingOriginal || dragging || zoomed || pickingNeutral || inDrawMode))
+            || !(tool == .crop || showingOriginal || dragging || zoomed || pickingNeutral || pickingColour || inDrawMode))
     }
     /// The photo's engine (`PhotoEngine`): the preview, the zoomed-in area, the Stock tool's
     /// thumbnails and the photo's reading. Set once the source is open.
@@ -1431,29 +1431,44 @@ final class EditorModel: ObservableObject {
     // MARK: Colour editor
 
     /// The Ranges page's selected range (`ColorStudio.ranges`).
-    @Published var selectedRange: UUID?
-    /// What a drag on the photo changes on the Ranges page (Lightroom's targeted adjustment):
-    /// the colour under the finger, made a range if none has it, by how far the finger goes
-    /// sideways. Nil: the photo pans and zooms as usual.
-    @Published var targeting: TargetProperty? = .saturation {
-        // Another property, or none (the photo pans again), mid-drag: that drag ends here; its
-        // stroke may never report its end (`onStroke` goes nil first).
-        didSet { if targeting != oldValue { stopTarget() } }
-    }
-    enum TargetProperty: String, CaseIterable, Identifiable {
-        case hue = "Hue", saturation = "Saturation", lightness = "Lightness"
-        var id: String { rawValue }
-        var path: WritableKeyPath<ColorRange, Double> {
-            switch self {
-            case .hue: return \.hueShift
-            case .saturation: return \.saturation
-            case .lightness: return \.lightness
-            }
+    @Published var selectedRange: UUID? {
+        // Shown alone: the other range's colours now.
+        didSet {
+            guard selectedRange != oldValue else { return }
+            // Its sliders are replaced mid-drag (as for `tool`).
+            if dragging { setDragging(nil) }
+            if showRange { overlayChanged() }
         }
     }
 
-    /// The photo takes one finger for the colour editor: the Ranges page with a property to drag.
-    var targetsColour: Bool { tool == .color && colorPage == .ranges && targeting != nil && phase == .ready && !readOnly }
+    /// The selected range's Selection strip is open (as a mask's, `selectionOpen`): the hue
+    /// strip, Width and Falloff show, and the range alone with them.
+    @Published var rangeSelectionOpen = false {
+        didSet {
+            guard rangeSelectionOpen != oldValue else { return }
+            // Its sliders come or go mid-drag (as for `tool`).
+            if dragging { setDragging(nil) }
+            showRange = rangeSelectionOpen
+        }
+    }
+    /// The Selection strip's eye: the picture shows only what the selected range takes (as a
+    /// mask's `showMask`).
+    @Published var showRange = false {
+        didSet { if showRange != oldValue { overlayChanged() } }
+    }
+
+    /// The colour dropper armed (Ranges): the next tap on the photo selects the range that takes
+    /// that colour, or makes one round it.
+    @Published var pickingColour = false {
+        didSet { if pickingColour != oldValue, showRange { overlayChanged() } }
+    }
+
+    /// The picture shows only what the selected range takes (`ColorStudio.showing`): the eye on,
+    /// a range selected, and not while picking a colour (that needs the colours) or Before.
+    var showsRange: Bool {
+        tool == .color && colorPage == .ranges && showRange && !pickingColour && !showingOriginal
+            && selectedRange.map { settings.colorStudio[range: $0] != nil } == true
+    }
 
     /// The wheel whose Hue, Saturation and Luminance sliders show on the Wheels page.
     @Published var selectedWheel = WheelChoice.midtones
@@ -1470,8 +1485,8 @@ final class EditorModel: ObservableObject {
         }
     }
 
-    /// The picture as the colour editor gets it (the photo's ranges, Density and Offset off), small,
-    /// in linear sRGB: what a touch on the photo picks.
+    /// The picture as the colour editor gets it (`EditSettings.colourEditorInput`), small, in linear
+    /// sRGB: what the colour dropper picks, and the photo's hues under the hue strip.
     private var colourProbe: (settings: EditSettings, pixels: LinearPixels)?
     /// The settings of the probe being rendered, so the same one isn't started again.
     private var colourProbePending: EditSettings?
@@ -1485,16 +1500,18 @@ final class EditorModel: ObservableObject {
         colourProbePending = s
         let masks = masks.masks
         colourProbeTask = Task { [weak self] in
-            let read = await Background.editor { () -> LinearPixels? in
+            let read = await Background.editor { () -> (pixels: LinearPixels, hues: [Double])? in
                 (engine.render(PhotoEngine.RenderRequest(settings: s, masks: masks, scopes: false, interactive: false))?.image)
                     .flatMap { LinearPixels($0, longEdge: 360) }
+                    .map { ($0, $0.hueHistogram()) }
             }
             guard let self, !Task.isCancelled else { return }
             colourProbePending = nil
             if let read {
-                colourProbe = (s, read)
+                colourProbe = (s, read.pixels)
+                if photoHues != read.hues { photoHues = read.hues }
             } else {
-                // Not the old picture's colours for the new one: none until read (a touch says so),
+                // Not the old picture's colours for the new one: none until read (the dropper says so),
                 // and one more try shortly.
                 colourProbe = nil
                 guard retry else { return }
@@ -1504,100 +1521,31 @@ final class EditorModel: ObservableObject {
         }
     }
 
-    /// The drag on the photo under way: where the finger went down (normalized), the colour
-    /// editor and selection before it (a pinch puts them back), and once the finger moves or lifts,
-    /// the range it changes and that property's value at the start; `dragging` once it's moved.
-    private struct RangeDrag {
-        var at: CGPoint
-        var before: ColorStudio
-        var selectedBefore: UUID?
-        var range: UUID?
-        var start = 0.0
-        var dragging = false
-    }
-    private var rangeDrag: RangeDrag?
+    /// The photo's colours by hue (`LinearPixels.hueHistogram`), under the Selection strip's hue strip.
+    @Published private(set) var photoHues: [Double] = []
 
-    /// A finger down on the photo (Ranges). Nothing changes yet: a second finger (a pinch or a
-    /// pan) cancels it (`cancelTarget`); moving (`moveTarget`) or lifting (`endTarget`) picks the
-    /// range.
-    func beginTarget(at point: CGPoint) {
-        rangeDrag = targeting == nil ? nil : RangeDrag(at: point, before: settings.colorStudio, selectedBefore: selectedRange)
-    }
-
-    /// The range that takes the colour where the finger went down most, or a new one round it,
-    /// selected; false (the drag dropped, and said why) when there's none.
-    private func pickTargetRange() -> Bool {
-        guard var drag = rangeDrag, let property = targeting else { return false }
-        rangeDrag = nil
-        guard let linear = colourProbe?.pixels.color(at: drag.at) else {
+    /// A tap on the photo with the colour dropper: the range that takes the colour there most, or a
+    /// new one round it, selected, its Selection strip open.
+    func pickColour(at point: CGPoint) {
+        pickingColour = false
+        guard let linear = colourProbe?.pixels.color(at: point) else {
             say("The photo's colours aren't read yet. Try again in a moment.")
-            return false
+            return
         }
-        let range: ColorRange
         if let taking = settings.colorStudio.range(taking: linear) {
-            range = taking
+            Haptics.selection()
+            selectedRange = taking.id
+            rangeSelectionOpen = true
         } else {
             guard let picked = ColorRange.picked(linear: linear) else {
                 Haptics.warning()
-                say("That's nearly grey: touch something with some colour.")
-                return false
+                say("That's nearly grey: tap something with some colour.")
+                return
             }
-            guard addRange(picked) else { return false }
-            range = picked
+            // Its selection open (`addRange`).
+            guard addRange(picked) else { return }
+            Haptics.success()
         }
-        if selectedRange != range.id { Haptics.selection() }
-        selectedRange = range.id
-        drag.range = range.id
-        drag.start = range[keyPath: property.path]
-        rangeDrag = drag
-        return true
-    }
-
-    /// The finger at `point` (normalized in the picture): the property by its sideways travel,
-    /// the whole −1…1 over the picture's width, holding at none with a tick. A drag only once it
-    /// moves (a tap just makes or selects the range).
-    func moveTarget(to point: CGPoint) {
-        guard let pending = rangeDrag, let property = targeting else { return }
-        let travel = Double(point.x - pending.at.x)
-        if !pending.dragging {
-            guard abs(travel) > 0.01 else { return }
-            guard pending.range != nil || pickTargetRange() else { return }
-            rangeDrag?.dragging = true
-            setDragging(UUID())
-        }
-        guard let drag = rangeDrag, let id = drag.range, var range = settings.colorStudio[range: id] else { return }
-        var v = min(max(drag.start + travel * 2, -1), 1)
-        // A small hold at none, so it's easy to land on.
-        let leftStart = abs(drag.start) >= 0.02 || abs(travel) > 0.01
-        if abs(v) < 0.02 && leftStart { v = 0 }
-        let old = range[keyPath: property.path]
-        guard v != old else { return }
-        if old != 0 && v == 0 { Haptics.tick() }
-        range[keyPath: property.path] = v
-        settings.colorStudio[range: id] = range
-    }
-
-    /// The finger lifted: a tap (it never moved) makes or selects the range under it.
-    func endTarget() {
-        if let drag = rangeDrag, drag.range == nil { _ = pickTargetRange() }
-        stopTarget()
-    }
-
-    /// The stroke cancelled (a second finger: a pinch or a pan): the colour editor and the
-    /// selection as they were before the finger went down.
-    func cancelTarget() {
-        if let drag = rangeDrag, drag.range != nil {
-            settings.colorStudio = drag.before
-            selectedRange = drag.selectedBefore
-        }
-        stopTarget()
-    }
-
-    /// The drag on the photo over (or torn down: the property or page changed under it).
-    private func stopTarget() {
-        let dragging = rangeDrag?.dragging == true
-        rangeDrag = nil
-        if dragging { setDragging(nil) }
     }
 
     /// Adds a range and selects it; false (and says so) when the editor is full.
@@ -1609,7 +1557,15 @@ final class EditorModel: ObservableObject {
             return false
         }
         selectedRange = range.id
+        // A new range is dialled in first.
+        rangeSelectionOpen = true
         return true
+    }
+
+    /// A copy of a range to change apart (a range chip's menu, as on the Mac).
+    func duplicateRange(_ id: UUID) {
+        guard let range = settings.colorStudio[range: id] else { return }
+        addRange(range.duplicated)
     }
 
     func deleteRange(_ id: UUID) {
@@ -2112,6 +2068,12 @@ final class EditorModel: ObservableObject {
         // Before: Standard with no edits, in the current crop.
         var s = showingOriginal ? settings.before : settings
         if tool == .crop { s.crop = .full }
+        // Select on the Ranges page: only what the range takes, the rest grey; a range turned
+        // off too (the editor shows enabled ranges only), so Select still dials it in.
+        if showsRange, let id = selectedRange {
+            s.colorStudio[range: id]?.isEnabled = true
+            s.colorStudio.showing = id
+        }
         let allowDecode = !dragging
         // While a slider drags: the interactive shortcuts (and no decode); the exact picture
         // follows on release.
@@ -2388,9 +2350,9 @@ final class EditorModel: ObservableObject {
         return stored ?? false
     }
 
-    /// The picture on screen is the edit as saved: not the uncropped Crop view, Before, or a
-    /// mask tint.
-    private var showsEditAsSaved: Bool { tool != .crop && !showingOriginal && overlay == nil }
+    /// The picture on screen is the edit as saved: not the uncropped Crop view, Before, a mask
+    /// tint or a colour range shown alone. Only then is the sharp zoomed area drawn over it.
+    var showsEditAsSaved: Bool { tool != .crop && !showingOriginal && overlay == nil && !showsRange }
 
     private func scheduleAutosave() {
         guard !readOnly, !loadingSettings, phase == .ready, conflict == nil else { return }

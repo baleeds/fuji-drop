@@ -254,3 +254,8 @@ func weightedPercentile(_ values: [Double], _ weights: [Double], _ q: Double) ->
     }
     return pairs.last?.0 ?? 0
 }
+
+extension Comparable {
+    /// The value held within `limits`.
+    public func clamped(to limits: ClosedRange<Self>) -> Self { min(max(self, limits.lowerBound), limits.upperBound) }
+}

@@ -44,6 +44,44 @@ final class ColorStudioTests: XCTestCase {
         XCTAssertEqual(input.exposure, 0.5)
     }
 
+    /// The hue strip's photo colours: a red and grey picture fills only red's bins.
+    func testHueHistogram() throws {
+        let w = 8, h = 4
+        var bytes = [UInt8](repeating: 0, count: w * h * 4)
+        for i in 0..<(w * h) {
+            let red = i % w < w / 2
+            bytes[i * 4] = red ? 220 : 128
+            bytes[i * 4 + 1] = red ? 40 : 128
+            bytes[i * 4 + 2] = red ? 40 : 128
+            bytes[i * 4 + 3] = 255
+        }
+        let provider = try XCTUnwrap(CGDataProvider(data: Data(bytes) as CFData))
+        let image = try XCTUnwrap(CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
+                                          space: SRGB.space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                                          provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+        let bins = try XCTUnwrap(LinearPixels(image, longEdge: 8)).hueHistogram(bins: 36)
+        let full = bins.indices.filter { bins[$0] > 0.5 }
+        XCTAssertFalse(full.isEmpty)
+        // Red sits near 25–35° in Oklab.
+        XCTAssertTrue(full.allSatisfy { (1...4).contains($0) }, "\(full)")
+        XCTAssertEqual(bins.max(), 1)
+    }
+
+    /// The Selection strip's summary of a range's saturation and lightness limits, and Duplicate.
+    func testBandNotesAndDuplicate() {
+        var r = ColorRange(name: "Orange", hue: 50)
+        XCTAssertEqual(r.bandNotes, [])
+        r.chromaLow = 0.096
+        XCTAssertEqual(r.bandNotes, ["saturation 30+"])
+        r.chromaHigh = 0.256
+        r.lightHigh = 0.8
+        XCTAssertEqual(r.bandNotes, ["saturation 30–80", "lightness up to 80"])
+        let copy = r.duplicated
+        XCTAssertNotEqual(copy.id, r.id)
+        XCTAssertEqual(copy.name, "Orange Copy")
+        XCTAssertEqual(copy.chromaLow, r.chromaLow)
+    }
+
     func testLinearPixels() throws {
         let image = CIImage(color: CIColor(red: 0.5, green: 0.25, blue: 1, colorSpace: SRGB.space)!)
             .cropped(to: CGRect(x: 0, y: 0, width: 40, height: 20))

@@ -86,10 +86,50 @@ public struct ColorRange: Codable, Equatable, Sendable, Identifiable {
     // Selection, in Oklab.
     /// The slice's middle, degrees.
     public var hue: Double
-    /// Half the full-strength core, degrees (0…90).
-    public var width: Double = 15
-    /// How far beyond the core it fades to nothing, degrees (2…120).
-    public var falloff: Double = 25
+    /// Half the full-strength core, degrees (`widthLimits`).
+    public var width: Double = ColorRange.defaultWidth
+    /// How far beyond the core it fades to nothing, degrees (`falloffLimits`).
+    public var falloff: Double = ColorRange.defaultFalloff
+    public static let widthLimits: ClosedRange<Double> = 0...90
+    public static let falloffLimits: ClosedRange<Double> = 2...120
+    public static let defaultWidth = 15.0
+    public static let defaultFalloff = 25.0
+    /// A hue in 0..<360.
+    public static func wrapped(hue h: Double) -> Double { h - 360 * floor(h / 360) }
+
+    // The Saturation and Lightness From / To sliders (both apps): their spans, and their values as
+    // shown, out of 100, "Any" at the end that doesn't limit.
+    public static let chromaLowLimits: ClosedRange<Double> = 0...0.3
+    public static let chromaHighLimits: ClosedRange<Double> = 0.02...ColorStudio.maxChroma
+    public static func chromaLabel(_ c: Double, unlimited: Bool) -> String {
+        unlimited ? "Any" : "\(Int((c / ColorStudio.maxChroma * 100).rounded()))"
+    }
+    public static func lightLabel(_ l: Double, unlimited: Bool) -> String { unlimited ? "Any" : "\(Int((l * 100).rounded()))" }
+    /// The bands' ends that limit: a short note for each ("saturation 30+", "lightness 20–80"),
+    /// none when the range takes every saturation and lightness.
+    public var bandNotes: [String] {
+        let maxC = ColorStudio.maxChroma
+        func note(_ name: String, _ low: Double, _ high: Double, lowFree: Bool, highFree: Bool, label: (Double, Bool) -> String) -> String? {
+            switch (lowFree, highFree) {
+            case (true, true): return nil
+            case (false, true): return "\(name) \(label(low, false))+"
+            case (true, false): return "\(name) up to \(label(high, false))"
+            case (false, false): return "\(name) \(label(low, false))–\(label(high, false))"
+            }
+        }
+        return [note("saturation", chromaLow, chromaHigh, lowFree: chromaLow <= 1e-4, highFree: chromaHigh >= maxC - 1e-4,
+                     label: ColorRange.chromaLabel),
+                note("lightness", lightLow, lightHigh, lowFree: lightLow <= 1e-4, highFree: lightHigh >= 1 - 1e-4,
+                     label: ColorRange.lightLabel)].compactMap { $0 }
+    }
+
+    /// A copy to change apart: a new id, "<name> Copy".
+    public var duplicated: ColorRange {
+        var copy = self
+        copy.id = UUID()
+        copy.name += " Copy"
+        return copy
+    }
     /// The chroma band (Oklab C, 0…`maxChroma`; 0 and the top are unlimited: the greys are left
     /// out by the kernel either way).
     public var chromaLow: Double = 0
@@ -150,12 +190,12 @@ public struct ColorRange: Codable, Equatable, Sendable, Identifiable {
             throw DecodingError.dataCorruptedError(forKey: .hue, in: c, debugDescription: "A colour range needs a hue")
         }
         self.init(name: (try? c.decodeIfPresent(String.self, forKey: .name)) ?? "Range",
-                  hue: hue - 360 * floor(hue / 360))
+                  hue: ColorRange.wrapped(hue: hue))
         id = (try? c.decodeIfPresent(UUID.self, forKey: .id)) ?? UUID()
         isEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .isEnabled)) ?? true
         // Each falls back to its default, which `init(name:hue:)` has just set.
-        width = value(.width, width, 0...90)
-        falloff = value(.falloff, falloff, 2...120)
+        width = value(.width, width, ColorRange.widthLimits)
+        falloff = value(.falloff, falloff, ColorRange.falloffLimits)
         chromaLow = value(.chromaLow, chromaLow, 0...ColorStudio.maxChroma)
         chromaHigh = value(.chromaHigh, chromaHigh, 0...ColorStudio.maxChroma)
         lightLow = value(.lightLow, lightLow, 0...1)
@@ -190,7 +230,8 @@ public struct ColorRange: Codable, Equatable, Sendable, Identifiable {
     public static func picked(_ encoded: SIMD3<Double>, name: String = "Picked") -> ColorRange {
         let p = Oklab.lch(encoded: encoded)
         var r = ColorRange(name: name, hue: p.h)
-        (r.width, r.falloff) = (10, 22)
+        // As wide as an added range: on the phone's hue strip its marks are a finger apart.
+        (r.width, r.falloff) = (ColorRange.defaultWidth, ColorRange.defaultFalloff)
         r.chromaLow = max(min(p.c * 0.35, 0.08), 0.012)
         r.chromaHigh = min(p.c * 2.4 + 0.05, ColorStudio.maxChroma)
         (r.targetChroma, r.targetLightness) = (p.c, p.l)
@@ -959,7 +1000,7 @@ struct LossyValue<Value: Decodable>: Decodable {
 }
 
 extension EditSettings {
-    /// The picture the colour editor reads colours from (a touch or a dropper): these settings
+    /// The picture the colour editor reads colours from (the droppers, the phone's hue strip): these settings
     /// without the colour editor, and without the effects that come after it (halation, grain,
     /// vignette), which it never sees.
     public var colourEditorInput: EditSettings {

@@ -251,10 +251,13 @@ private struct EditorCanvas: View {
                     // Pinch or double-tap to zoom (to about 8 screen pixels per image pixel), drag to pan; tap with the dropper; hold for Before.
                     ZoomableImage(image: image, maxZoom: 40,
                                   onVisibleRect: { model.setVisibleRect($0) },
-                                  onTap: { point in if model.pickingNeutral { model.pickNeutral(at: point) } },
+                                  onTap: { point in
+                                      if model.pickingNeutral { model.pickNeutral(at: point) }
+                                      else if model.pickingColour { model.pickColour(at: point) }
+                                  },
                                   onHold: { model.showingOriginal = $0 },
                                   // The sharp zoomed area has no mask tint: hidden while one shows.
-                                  detail: model.showsMaskOverlay ? nil : model.detail,
+                                  detail: model.showsEditAsSaved ? model.detail : nil,
                                   // Reported from UIKit's layout, maybe within this update: set
                                   // after it (as the pager's `onFitted`).
                                   onImageFrame: !model.inDrawMode ? nil : { [imageFrame] frame in
@@ -273,21 +276,10 @@ private struct EditorCanvas: View {
                                     .allowsHitTesting(false)
                             }
                         }
-                        .overlay(alignment: .top) {
-                            // The Ranges page's drag on the photo: say what it does, on the picture.
-                            if model.targetsColour, !model.dragging, let property = model.targeting {
-                                Label("Touch a colour, drag sideways: \(property.rawValue)", systemImage: "hand.draw")
-                                    .font(.footnote.bold())
-                                    .floatingPill()
-                                    .padding(8)
-                                    .allowsHitTesting(false)
-                                    .transition(.opacity)
-                            }
-                        }
                         .overlay(alignment: .bottom) {
                             // While the dropper is armed, say so on the picture, where the tap goes.
-                            if model.pickingNeutral {
-                                Label("Tap something grey", systemImage: "eyedropper")
+                            if model.pickingNeutral || model.pickingColour {
+                                Label(model.pickingNeutral ? "Tap something grey" : "Tap a colour", systemImage: "eyedropper")
                                     .font(.footnote.bold())
                                     .floatingPill()
                                     .padding(8)
@@ -296,7 +288,7 @@ private struct EditorCanvas: View {
                             }
                         }
                         .overlay {
-                            if model.pickingNeutral {
+                            if model.pickingNeutral || model.pickingColour {
                                 RoundedRectangle(cornerRadius: 4)
                                     .strokeBorder(Color.accentColor, lineWidth: 2)
                                     .allowsHitTesting(false)
@@ -328,7 +320,6 @@ private struct EditorCanvas: View {
     /// What one finger on the picture does in draw mode: selects an object, paints a brush, or
     /// (a gradient, or not drawing) nothing (it pans).
     private func strokeHandler(frame: ImageFrame) -> ((StrokePhase) -> Void)? {
-        if model.targetsColour { return targetStroke }
         if model.drawnObject != nil { return { selectStroke($0, frame: frame) } }
         if model.drawsBrush { return { stroke($0, frame: frame) } }
         return nil
@@ -342,17 +333,6 @@ private struct EditorCanvas: View {
         case .moved(let p): model.paintStroke(to: p)
         case .ended: model.endStroke()
         case .cancelled: model.cancelStroke()
-        }
-    }
-
-    /// A finger on the photo on the Ranges page: the colour under it picked, then its sideways
-    /// travel changing that range.
-    private func targetStroke(_ phase: StrokePhase) {
-        switch phase {
-        case .began(let p): model.beginTarget(at: p)
-        case .moved(let p): model.moveTarget(to: p)
-        case .ended: model.endTarget()
-        case .cancelled: model.cancelTarget()
         }
     }
 
@@ -949,9 +929,10 @@ private struct WheelControls: View {
     }
 }
 
-/// The colour editor's ranges (`ColorStudio`): a chip for each, the property a drag on the photo
-/// changes (touch a colour, drag sideways: the range that has it, or a new one round it), then the
-/// selected range's sliders.
+/// The colour editor's ranges (`ColorStudio`): a chip for each, Add and the dropper; then the
+/// selected range's Selection strip, as a mask's (which colours it takes: closed, a summary, the
+/// eye that shows the range alone, and Edit; open, the hue strip, Width and Falloff), and under it
+/// what it does to them.
 private struct RangeControls: View {
     @ObservedObject var model: EditorModel
 
@@ -964,34 +945,36 @@ private struct RangeControls: View {
     }
 
     var body: some View {
-        SectionHeader("Drag on the Photo", first: true)
-        ChipRow {
-            ForEach(EditorModel.TargetProperty.allCases) { property in
-                Button(property.rawValue) {
-                    Haptics.selection()
-                    model.targeting = model.targeting == property ? nil : property
-                }
-                .chipStyle(selected: model.targeting == property)
-            }
-        }
-        if let property = model.targeting {
-            Caption("Touch a colour in the photo and drag sideways. Two fingers pan and zoom; tap \(property.rawValue) again to stop.")
-        } else {
-            Caption("Pick what to change, then touch a colour in the photo and drag sideways.")
-        }
-        SectionHeader("Ranges")
+        SectionHeader("Ranges", first: true)
         ChipRow(scrolls: true) {
+            Button {
+                Haptics.selection()
+                model.pickingColour.toggle()
+            } label: {
+                Label(model.pickingColour ? "Tap a colour" : "Pick", systemImage: "eyedropper")
+            }
+            .chipStyle(selected: model.pickingColour)
             ForEach(ranges) { r in
                 Button {
                     Haptics.selection()
                     model.selectedRange = r.id
                 } label: {
                     HStack(spacing: 5) {
-                        Circle().fill(swatch(r)).frame(width: 12, height: 12)
+                        Circle().fill(Self.swatch(r)).frame(width: 12, height: 12)
                         Text(r.name).editedDot(!r.isNeutral)
                     }
+                    .opacity(r.isEnabled ? 1 : 0.5)
                 }
                 .chipStyle(selected: model.selectedRange == r.id)
+                // As the Mac's chips' menu.
+                .contextMenu {
+                    Button("Duplicate", systemImage: "plus.square.on.square") { model.duplicateRange(r.id) }
+                        .disabled(ranges.count >= ColorStudio.maxRanges)
+                    Button(r.isEnabled ? "Turn Off" : "Turn On", systemImage: r.isEnabled ? "circle.slash" : "circle") {
+                        model.settings.colorStudio[range: r.id]?.isEnabled.toggle()
+                    }
+                    Button("Delete", systemImage: "trash", role: .destructive) { model.deleteRange(r.id) }
+                }
             }
             Menu {
                 ForEach(ColorRange.Preset.allCases) { preset in
@@ -1005,6 +988,39 @@ private struct RangeControls: View {
         }
         if let range {
             let v = range.wrappedValue
+            // Which colours it takes, as a mask's Selection strip: the eye shows the range alone.
+            VStack(alignment: .leading, spacing: 6) {
+                StripHeader(open: model.rangeSelectionOpen) {
+                    Text(([ "\(v.name) · ±\(Int(v.width.rounded()))°, fades \(Int(v.falloff.rounded()))°"] + v.bandNotes).joined(separator: " · "))
+                        .lineLimit(1).truncationMode(.tail)
+                } eye: {
+                    IconButton(model.showRange ? "eye.fill" : "eye", on: model.showRange,
+                               label: model.showRange ? "Hide Range" : "Show Range") { model.showRange.toggle() }
+                } toggle: {
+                    model.rangeSelectionOpen.toggle()
+                }
+                if model.rangeSelectionOpen {
+                    HueStrip(range: range, others: ranges.filter { $0.id != v.id }, photoHues: model.photoHues, model: model)
+                    EditSlider("Width", value: range.width, range: ColorRange.widthLimits, defaultValue: ColorRange.defaultWidth, model: model,
+                               display: { "±\(Int($0.rounded()))°" })
+                    EditSlider("Falloff", value: range.falloff, range: ColorRange.falloffLimits, defaultValue: ColorRange.defaultFalloff,
+                               model: model, display: { "\(Int($0.rounded()))°" })
+                    // As on the Mac: which saturations and lightnesses it takes.
+                    EditSlider("Saturation From", value: range.chromaLow, range: ColorRange.chromaLowLimits, model: model,
+                               display: { ColorRange.chromaLabel($0, unlimited: $0 <= 1e-4) })
+                    EditSlider("Saturation To", value: range.chromaHigh, range: ColorRange.chromaHighLimits, defaultValue: ColorStudio.maxChroma,
+                               model: model, display: { ColorRange.chromaLabel($0, unlimited: $0 >= ColorStudio.maxChroma - 1e-4) })
+                    EditSlider("Lightness From", value: range.lightLow, range: SliderRange.unit, model: model,
+                               display: { ColorRange.lightLabel($0, unlimited: $0 <= 1e-4) })
+                    EditSlider("Lightness To", value: range.lightHigh, range: SliderRange.unit, defaultValue: 1, model: model,
+                               display: { ColorRange.lightLabel($0, unlimited: $0 >= 1 - 1e-4) })
+                    EditSlider("Softness", value: range.softness, range: SliderRange.unit, defaultValue: 0.5, model: model)
+                    Caption("The strip shows the colours round \(v.name). Drag the middle mark to move it; the marks above set its width, those below how softly it fades. Grey under the strip: the photo's colours. Saturation and Lightness From and To keep it to some of them (a pumpkin, not the skin beside it); Softness, how gently those limits fade.")
+                }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .background { SelectionStrip.box(cornerRadius: 10, shown: true) }
+            .padding(.top, 4)
             SectionHeader(v.name)
             EditSlider("Hue", value: range.hueShift, model: model, display: { x in
                 let d = Int((x * ColorRange.rangeHueDegrees).rounded())
@@ -1020,10 +1036,8 @@ private struct RangeControls: View {
                 EditSlider("Hue", value: range.hueUniformity, range: SliderRange.unit, model: model)
                 EditSlider("Saturation", value: range.saturationUniformity, range: SliderRange.unit, model: model)
                 EditSlider("Lightness", value: range.lightnessUniformity, range: SliderRange.unit, model: model)
+                Caption("Uniformity pulls the range's colours toward the one it was picked from: patchy foliage or a blotchy sky made even.")
             }
-            SectionHeader("Selection")
-            EditSlider("Width", value: range.width, range: 0...90, defaultValue: 15, model: model, display: { "±\(Int($0.rounded()))°" })
-            EditSlider("Falloff", value: range.falloff, range: 2...120, defaultValue: 25, model: model, display: { "\(Int($0.rounded()))°" })
             ChipRow {
                 Button(v.isEnabled ? "Turn Off" : "Turn On") { range.wrappedValue.isEnabled.toggle() }
                     .chipStyle(selected: false)
@@ -1031,13 +1045,181 @@ private struct RangeControls: View {
                     .chipStyle(selected: false)
             }
         } else if ranges.isEmpty {
-            Caption("Touch a colour in the photo to make a range round it, or add one. Each has its own Hue, Saturation and Lightness, and Uniformity to even it out (foliage, sky).")
+            Caption("Pick a colour in the photo, or add one, to make a range. Its Selection dials in which colours it takes; its sliders change their Hue, Saturation and Lightness, and Uniformity evens them out (foliage, sky).")
+        } else {
+            Caption("Choose a range, pick a colour in the photo, or add one.")
         }
     }
 
-    private func swatch(_ r: ColorRange) -> Color {
+    static func swatch(_ r: ColorRange) -> Color {
         let c = Oklab.displayColor(l: r.targetLightness, c: r.targetChroma, h: r.hue)
         return Color(.sRGB, red: c.x, green: c.y, blue: c.z)
+    }
+}
+
+/// A colour range's hue strip (its Selection strip, open): Oklab hue left to right round the range
+/// (`Window`), the photo's colours as grey below it, the selected range's core (solid lines) and falloff (dashed) over it, other ranges as ticks.
+/// Three finger-sized handles: the strip's middle mark moves the range round the hues, the marks
+/// above set its width, those below its falloff; each drag is relative to where it pressed.
+private struct HueStrip: View {
+    @Binding var range: ColorRange
+    let others: [ColorRange]
+    let photoHues: [Double]
+    let model: EditorModel
+    /// The range when the drag began.
+    @State private var start: ColorRange?
+    /// The side a drag widens, when its two marks' handles overlap: the way the finger first went.
+    @State private var dragSide: Double?
+    @State private var id = UUID()
+    private static let handleWidth: CGFloat = 40
+
+    private static let knobRow: CGFloat = 22
+    private static let rainbow: CGFloat = 30
+    private static let histogram: CGFloat = 18
+    private static var height: CGFloat { knobRow + rainbow + histogram + knobRow }
+
+    /// The hues the strip shows: centred on the range, out to past its falloff and at least ±90°
+    /// (twice the full circle's room for its marks), the whole circle at most. Held still while a
+    /// drag is under way, so the marks move under the finger; centred again after.
+    private struct Window {
+        let centre: Double, half: Double
+        init(_ r: ColorRange) {
+            centre = r.hue
+            half = min(max(r.width + r.falloff + 25, 90), 180)
+        }
+        /// Where `hue` is across a strip `w` wide.
+        func x(_ hue: Double, _ w: CGFloat) -> CGFloat {
+            w / 2 + CGFloat(ColorStudio.hueOffset(hue / 360, centre / 360) * 360 / (2 * half)) * w
+        }
+        /// The hue change of a finger's `dx` points.
+        func degrees(_ dx: CGFloat, _ w: CGFloat) -> Double { Double(dx / max(w, 1)) * 2 * half }
+        /// The strip's colours, left to right.
+        var gradient: Gradient {
+            Gradient(colors: (0...36).map { i in
+                let c = Oklab.displayColor(l: 0.72, c: 0.13, h: ColorRange.wrapped(hue: centre - half + 2 * half * Double(i) / 36))
+                return Color(.sRGB, red: c.x, green: c.y, blue: c.z)
+            })
+        }
+    }
+
+    var body: some View {
+        let view = Window(start ?? range)
+        GeometryReader { geo in
+            let w = geo.size.width
+            ZStack(alignment: .topLeading) {
+                Rectangle().fill(LinearGradient(gradient: view.gradient, startPoint: .leading, endPoint: .trailing))
+                    .frame(width: w, height: Self.rainbow)
+                    .offset(y: Self.knobRow)
+                Canvas { ctx, size in draw(in: &ctx, width: size.width, view: view) }
+                    .allowsHitTesting(false)
+                // The width marks (above), the middle (on the strip), the falloff marks (below).
+                ForEach([-1.0, 1.0], id: \.self) { side in
+                    handle(x: view.x(range.hue + side * range.width, w), y: Self.knobRow / 2, height: Self.knobRow) { dx in
+                        guard let s = start, let side = self.side(side, apart: view.x(s.hue + s.width, w) - view.x(s.hue - s.width, w), dx: dx)
+                        else { return }
+                        range.width = (s.width + side * view.degrees(dx, w)).clamped(to: ColorRange.widthLimits)
+                    }
+                    handle(x: view.x(range.hue + side * (range.width + range.falloff), w),
+                           y: Self.height - Self.knobRow / 2, height: Self.knobRow) { dx in
+                        let reach = { (s: ColorRange) in s.width + s.falloff }
+                        guard let s = start, let side = self.side(side, apart: view.x(s.hue + reach(s), w) - view.x(s.hue - reach(s), w), dx: dx)
+                        else { return }
+                        range.falloff = (s.falloff + side * view.degrees(dx, w)).clamped(to: ColorRange.falloffLimits)
+                    }
+                }
+                handle(x: view.x(range.hue, w), y: Self.knobRow + Self.rainbow / 2, height: Self.rainbow) { dx in
+                    guard let s = start else { return }
+                    range.hue = ColorRange.wrapped(hue: s.hue + view.degrees(dx, w))
+                }
+            }
+            .frame(width: w, height: Self.height)
+            .clipped()
+        }
+        .frame(height: Self.height)
+        .padding(.vertical, 4)
+        .fadesWhileSliding(except: id)
+        .onDisappear { end() }
+        .accessibilityElement()
+        .accessibilityLabel("\(range.name) hue")
+        .accessibilityValue("\(Int(range.hue.rounded())) degrees, width \(Int(range.width.rounded()))")
+        .accessibilityAdjustableAction { direction in
+            range.hue = ColorRange.wrapped(hue: range.hue + (direction == .increment ? 2 : -2))
+        }
+    }
+
+    /// A finger-sized handle centred at `x`, `y`; `changed` gets the finger's sideways travel.
+    private func handle(x: CGFloat, y: CGFloat, height: CGFloat, changed: @escaping (CGFloat) -> Void) -> some View {
+        WheelHandle(onChanged: { t in
+            if start == nil {
+                start = range
+                model.setDragging(id)
+                Haptics.selection()
+            }
+            changed(t.width)
+        }, onEnded: end, round: false)
+        .frame(width: Self.handleWidth, height: height)
+        .position(x: x, y: y)
+    }
+
+    private func end() {
+        guard start != nil else { return }
+        start = nil
+        dragSide = nil
+        model.setDragging(nil)
+    }
+
+    /// Which way a mark moving outward goes (−1 left, +1 right): its own side, or with its pair
+    /// `apart` points apart, closer than a handle (one hides the other), the way the finger first
+    /// moved, so dragging outward always widens. Nil until the finger has moved.
+    private func side(_ own: Double, apart: CGFloat, dx: CGFloat) -> Double? {
+        guard apart < Self.handleWidth else { return own }
+        if dragSide == nil {
+            guard abs(dx) > 2 else { return nil }
+            dragSide = dx < 0 ? -1 : 1
+        }
+        return dragSide
+    }
+
+    private func draw(in ctx: inout GraphicsContext, width w: CGFloat, view: Window) {
+        let top = Self.knobRow, stripBottom = top + Self.rainbow, histBottom = stripBottom + Self.histogram
+        // The photo's colours.
+        if !photoHues.isEmpty {
+            let n = photoHues.count, binDegrees = 360 / Double(n)
+            let bin = CGFloat(binDegrees / (2 * view.half)) * w
+            var bars = Path()
+            for (i, v) in photoHues.enumerated() where v > 0.005 {
+                let xc = view.x((Double(i) + 0.5) * binDegrees, w)
+                bars.addRect(CGRect(x: xc - bin / 2, y: stripBottom, width: bin + 0.5, height: max(1, CGFloat(v) * Self.histogram)))
+            }
+            ctx.fill(bars, with: .color(.primary.opacity(0.35)))
+        }
+        // Other ranges: a tick at their hue.
+        for r in others {
+            let xr = view.x(r.hue, w)
+            ctx.fill(Path(CGRect(x: xr - 1, y: top, width: 2, height: 7)), with: .color(.white.opacity(r.isEnabled ? 0.9 : 0.4)))
+        }
+        // The selected range.
+        let xm = view.x(range.hue, w)
+        let core = CGFloat(range.width / (2 * view.half)) * w, outer = CGFloat((range.width + range.falloff) / (2 * view.half)) * w
+        let (c0, c1, o0, o1) = (xm - core, xm + core, xm - outer, xm + outer)
+        // Lighter where it takes colours fully.
+        ctx.fill(Path(CGRect(x: c0, y: top, width: c1 - c0, height: Self.rainbow)), with: .color(.white.opacity(0.18)))
+        for xe in [c0, c1] {
+            ctx.fill(Path(CGRect(x: xe - 1, y: 4, width: 2, height: histBottom - 4)), with: .color(.white))
+            ctx.fill(Path(ellipseIn: CGRect(x: xe - 5, y: top / 2 - 5, width: 10, height: 10)), with: .color(.white))
+        }
+        for xe in [o0, o1] {
+            var line = Path()
+            line.move(to: CGPoint(x: xe, y: top))
+            line.addLine(to: CGPoint(x: xe, y: histBottom + Self.knobRow / 2 - 5))
+            ctx.stroke(line, with: .color(.white.opacity(0.8)), style: StrokeStyle(lineWidth: 1.5, dash: [3, 3]))
+            ctx.stroke(Path(ellipseIn: CGRect(x: xe - 5, y: histBottom + Self.knobRow / 2 - 5, width: 10, height: 10)),
+                       with: .color(.white), lineWidth: 1.5)
+        }
+        // The middle: a knob in the range's colour.
+        let knob = CGRect(x: xm - 8, y: top + Self.rainbow / 2 - 8, width: 16, height: 16)
+        ctx.fill(Path(ellipseIn: knob), with: .color(RangeControls.swatch(range)))
+        ctx.stroke(Path(ellipseIn: knob), with: .color(.white), lineWidth: 2)
     }
 }
 
@@ -1227,9 +1409,12 @@ private struct WheelHandle: UIViewRepresentable {
     /// The finger's offset, in points, from where it pressed (zero on the press itself).
     let onChanged: (CGSize) -> Void
     let onEnded: () -> Void
+    /// Takes touches in its circle (a wheel's dot), or its whole frame.
+    var round = true
 
     func makeUIView(context: Context) -> Control {
         let control = Control()
+        control.round = round
         control.isExclusiveTouch = true
         control.isAccessibilityElement = false  // the wheel is one adjustable element
         return control
@@ -1243,12 +1428,14 @@ private struct WheelHandle: UIViewRepresentable {
     final class Control: UIControl {
         var onChanged: (CGSize) -> Void = { _ in }
         var onEnded: () -> Void = {}
+        var round = true
         /// Where the finger pressed, in window coordinates; set while tracking.
         private var origin: CGPoint?
 
-        /// Round, like the dot.
+        /// Round, like the dot (or the whole frame).
         override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-            hypot(point.x - bounds.midX, point.y - bounds.midY) <= min(bounds.width, bounds.height) / 2
+            guard round else { return bounds.contains(point) }
+            return hypot(point.x - bounds.midX, point.y - bounds.midY) <= min(bounds.width, bounds.height) / 2
         }
 
         override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
@@ -1855,6 +2042,38 @@ private struct DrawHint: View {
     }
 }
 
+/// A Selection strip's header (a mask's, a colour range's): closed, a summary of the selection,
+/// the eye and Edit; open, Selection, the eye and Done. Tapping it opens or closes the strip.
+private struct StripHeader<Summary: View, Eye: View>: View {
+    let open: Bool
+    @ViewBuilder let summary: Summary
+    @ViewBuilder let eye: Eye
+    let toggle: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: open ? "chevron.down" : "chevron.right")
+                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            if open {
+                Text("Selection").fontWeight(.semibold)
+            } else {
+                summary
+            }
+            Spacer(minLength: 4)
+            eye
+            Text(open ? "Done" : "Edit").foregroundStyle(Color.accentColor)
+        }
+        .font(.subheadline)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            Haptics.selection()
+            toggle()
+        }
+        .accessibilityAddTraits(.isButton)
+        .fadesWhileSliding()
+    }
+}
+
 /// The eye: the selected mask shown on the picture or not (the Selection strip's, the draw bar's).
 private struct EyeButton: View {
     @ObservedObject var model: EditorModel
@@ -1985,36 +2204,22 @@ private struct SelectionStrip: View {
     }
 
     /// A rounded box behind the strip or a part, fading while a slider drags (a slider in it
-    /// stays, `EditSlider`).
-    private static func box(cornerRadius: CGFloat, shown: Bool) -> some View {
+    /// stays, `EditSlider`). A colour range's strip too.
+    fileprivate static func box(cornerRadius: CGFloat, shown: Bool) -> some View {
         RoundedRectangle(cornerRadius: cornerRadius).fill(Color.white.opacity(shown ? 0.06 : 0)).fadesWhileSliding()
     }
 
     /// Closed: what it's made of, the eye, Edit; open: Selection, the eye, Done. Tapping it opens
     /// or closes it.
     private var header: some View {
-        let open = model.selectionOpen
-        return HStack(spacing: 8) {
-            Image(systemName: open ? "chevron.down" : "chevron.right")
-                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            if open {
-                Text("Selection").fontWeight(.semibold)
-            } else {
-                Text(summary).lineLimit(1).truncationMode(.middle)
-                if item.main.selections.contains(where: \.edgeChanged) { Self.edgeDot }
-            }
-            Spacer(minLength: 4)
+        StripHeader(open: model.selectionOpen) {
+            Text(summary).lineLimit(1).truncationMode(.middle)
+            if item.main.selections.contains(where: \.edgeChanged) { Self.edgeDot }
+        } eye: {
             EyeButton(model: model)
-            Text(open ? "Done" : "Edit").foregroundStyle(Color.accentColor)
-        }
-        .font(.subheadline)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            Haptics.selection()
+        } toggle: {
             model.selectionOpen.toggle()
         }
-        .accessibilityAddTraits(.isButton)
-        .fadesWhileSliding()
     }
 
     @ViewBuilder private var parts: some View {

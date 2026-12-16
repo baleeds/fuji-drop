@@ -137,8 +137,10 @@ measured.
   their versions synced with the library. The Refinery itself is Mac-only.
 - **The photo's ranges and wheels on the iPhone in this pass.** Wheels: the existing ones,
   plus the Offset wheel and Hue, Saturation and Luminance sliders. Ranges made by tapping a
-  colour in the photo and adjusted by dragging on it (Lightroom mobile's targeted adjustment),
-  with sliders for the rest; the wheel's drag handles stay Mac-only.
+  colour in the photo, then dialled in (Select: a hue strip, the photo showing only the range)
+  and changed with sliders (Adjust), as on the Mac; the wheel's drag handles stay Mac-only.
+  (Changed Dec 15, 2026 from dragging on the photo, Lightroom mobile's targeted adjustment;
+  see milestone 5.)
 
 ## What the prototype is
 
@@ -254,37 +256,57 @@ measured.
   - Basic has Density, after Saturation.
   - A refined stock's line ("<name> also adjusts colour (…)") shows above the pages, as on the
     Mac.
-- **Ranges** (Lightroom mobile's targeted adjustment):
-  - Hue, Saturation and Lightness chips pick what a drag on the photo changes; Saturation is
-    picked when the editor opens, and tapping the picked chip turns it off.
-  - With one picked, one finger on the photo picks the colour under it: the enabled range that
-    takes that colour most (weight over 0.5, `ColorStudio.range(taking:)`), or a new range
-    round it (`ColorRange.picked(linear:)`, shared with the Mac's dropper). Dragging sideways
-    then changes that range, the whole −1…1 over the picture's width (finer zoomed in), with a
-    hold and a tick at none. A tap alone makes or selects the range, with no drag's re-render.
-  - Meanwhile two fingers pan and zoom, and holding for Before is off: the photo view gives
-    one finger to any stroke (`ZoomableImage.onStroke`), as it does to a mask's brush.
-  - The colour is read from a small render of the photo without its colour editor
-    (`colourProbe`, `LinearPixels` at 360 px, shared with the Mac's), made when the page shows
-    and after each change.
+- **Ranges: a Selection strip, then sliders, as a mask** (owner, Dec 15, 2026, after trying the
+  first version: "dial in the range that you're selecting and then apply your tweaks using
+  sliders"; then, instead of Select and Adjust chips, "what masks do with an eye and an edit"):
+  - A chip per range, **Pick** (a dropper) and **Add** (the preset colours). A tap with the
+    dropper selects the enabled range that takes that colour most (weight over 0.5,
+    `ColorStudio.range(taking:)`) or makes one round it (`ColorRange.picked(linear:)`, shared
+    with the Mac's dropper). Adding or picking a range opens its Selection strip.
+  - **The Selection strip** (the mask's header, shared: `StripHeader`): closed, "<name> · ±15°,
+    fades 25°", the eye and Edit; open, Selection, the eye and Done. Opening it turns the eye on,
+    closing it off; the eye alone shows the range without opening it. Leaving the page or the
+    tool closes it and turns the eye off.
+  - **Open:** a hue strip centred on the range, showing out to past its falloff and at least
+    ±90° (the whole circle at most), held still while a mark is dragged and centred again after.
+    Under it, grey bars show the photo's colours by hue (`LinearPixels.hueHistogram`, counted by
+    chroma). Over it, the range's core (solid lines) and falloff (dashed), and a tick for each
+    other range. The middle mark moves the range round the hues, the marks above set Width, those
+    below Falloff; each drag is relative to where it pressed. Width and Falloff sliders are below.
+    When a pair of marks sit closer than a finger, the way the finger first moves picks the side,
+    so dragging outward always widens. A picked range starts ±15° with 25° falloff (an added
+    range's width, `ColorRange.defaultWidth`), on both apps; it was ±10° and 22°. Under them, as
+    on the Mac (owner, Dec 15, 2026: "match the desktop version"): Saturation From and To,
+    Lightness From and To, and Softness, each "Any" at the end that doesn't limit; the closed
+    strip's summary adds the limits set ("saturation 30+", `ColorRange.bandNotes`).
+  - **The eye:** the photo shows only what the range takes (`ColorStudio.showing`, the Mac's range
+    view), with no sharp zoomed area over it (kept, not dropped: it comes back with the eye off);
+    not while the dropper is armed or Before shows. A range turned off still shows alone, on
+    both apps.
+  - **Under the strip, always:** Hue, Saturation, Lightness and Uniformity (not Skin's, as on the
+    Mac) with the Mac's line on what Uniformity does, then Turn Off and Delete. A long press on a
+    range chip: Duplicate, Turn Off and Delete, as the Mac's chip menu.
+  - **The Mac's dropper now matches the phone's:** a click on a colour a range already takes
+    selects that range rather than making another round it.
+  - Still Mac-only, as planned: the range wheel and its handles, and the Centre slider (the
+    strip's middle mark does it on the phone).
+  - The photo pans, zooms and holds for Before as usual; only the dropper's tap goes to the
+    colour editor.
+  - The colours are read from a small render of the photo without its colour editor or the
+    effects after it (`colourProbe`, `EditSettings.colourEditorInput`, `LinearPixels` at 360 px),
+    made when the page shows, on returning to the Color tool, when masks arrive and after each
+    change.
+  - The first version (Dec 15, commit e908df1) had no steps: one finger on the photo picked the
+    colour and dragging sideways changed one property (Lightroom mobile's targeted adjustment).
+    It was replaced.
   - The refined stocks are read before the photo's first stock thumbnails, so they're made once.
-  - Below: a chip per range, Add (the preset colours), and the selected range's Hue,
-    Saturation, Lightness, Uniformity (not Skin's, as on the Mac), Width and Falloff, Turn Off and
-    Delete. The wheel and its drag handles stay on the Mac.
 - **Wheels:** Offset (the photo's `ColorStudio.master`), Shadows, Midtones and Highlights in a
   row. A tap on a wheel's name shows its Hue, Saturation and Luminance sliders; then Balance.
   Masks' wheels get the same sliders, without Offset.
-- **Code review fixes (Dec 15, 2026):**
-  - A finger down on the photo changes nothing until it moves or lifts. A second finger (a
-    pinch or a pan) cancels the stroke, and the colour editor and the selected range go back
-    to how they were (`cancelTarget`). Before, a pinch could leave a new range behind.
-  - Changing the property, the page or the tool mid-drag ends the drag (`stopTarget`). Before,
-    the stroke's end could be lost and the editor stayed mid-drag.
-  - The colours are read again on returning to the Color tool and when masks arrive. A failed
-    read leaves none (a touch says so) and tries once more after half a second.
-  - The picture colours are read from has no halation, grain or vignette
-    (`EditSettings.colourEditorInput`), as the colour editor never sees them. This holds on the
-    phone and for the Mac's dropper (`testColourEditorInput`).
+- **Code review fixes (Dec 15, 2026):** the probe is refreshed on returning to the Color tool and
+  when masks arrive, and a failed read leaves none and tries once more after half a second. The
+  probe has no halation, grain or vignette (`testColourEditorInput`), as the colour editor never
+  sees them, on the phone and for the Mac's dropper. (The drag fixes went with the drag.)
 - **Checked:** the iPhone and Mac apps build; the kit tests touched pass.
 - **Not done:** tried on the phone; render times on the phone (with the milestone 2 render-time
   test, still waiting).
@@ -514,7 +536,7 @@ also found copies of 5 in its subfolders: 40 renders. Each is rendered at half s
 4. **Refinery v1 (Mac).** Its own tool; a base stock and every page; saved as a stock in the
    stock grid with Intensity; Save Colour as Stock (built Dec 15, above).
 5. **iPhone.** Refined stocks in the stock grid; the Color tool's wheels (Offset, sliders)
-   and ranges (tap and drag on the photo); render times on the phone (built Dec 15, above;
+   and ranges (a dropper, then Select and Adjust); render times on the phone (built Dec 15, above;
    render times not measured).
 6. **Later:** the Refinery's reference strip; the new colour tools in masks; the follow-ups
    below.

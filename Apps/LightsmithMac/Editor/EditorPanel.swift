@@ -3,8 +3,8 @@ import SwiftUI
 
 /// The editor's right-hand panel (docs/DESKTOP-PLAN.md › Editing): the scopes and Auto, then the
 /// iPhone's tools as tabs (one click to switch, each with a dot when it's changed from a new
-/// edit), and the tab's controls laid out as on the iPhone: its picker, the sliders in groups
-/// under small headers, then its Reset.
+/// edit), and the tab's controls laid out as on the iPhone (its Reset at the top): its picker,
+/// the sliders in groups under small headers.
 struct EditorPanel: View {
     @ObservedObject var model: MacEditorModel
     /// Presets, beside Auto.
@@ -292,7 +292,8 @@ private struct AutoDetails: View {
     }
 }
 
-/// The tools, one tab each (⌘1–⌘7): an icon over its name, green when chosen, a dot when the
+/// The tools, one tab each (⌘1–⌘7): an icon over its name, raised in neutral grey when chosen (as
+/// a `PageTab`: green is for what's switched on), a dot when the
 /// tool's values differ from a new edit's. A divider before those that change what's in the frame.
 private struct ToolTabs: View {
     @ObservedObject var model: MacEditorModel
@@ -311,8 +312,13 @@ private struct ToolTabs: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
-                    .foregroundStyle(selected ? Color.lightsmith : .secondary)
-                    .background(selected ? Color.lightsmith.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 7))
+                    .foregroundStyle(selected ? Color.primary : .secondary)
+                    .background {
+                        if selected {
+                            RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.13))
+                                .shadow(color: .black.opacity(0.35), radius: 1, y: 0.5)
+                        }
+                    }
                     .overlay(alignment: .topTrailing) {
                         if model.isAdjusted(tool) {
                             Circle().fill(Color.lightsmith).frame(width: 5, height: 5).padding(5)
@@ -328,12 +334,21 @@ private struct ToolTabs: View {
     }
 }
 
-/// The tab's controls, then its Reset (Masks: the selected mask's; Color: the page shown).
+/// The tab's controls, its Reset at the top where it's always in reach: beside Color's page tabs
+/// (the page shown), in the Masks header (the selected mask), otherwise by the tool's name.
 private struct ToolPanel: View {
     @ObservedObject var model: MacEditorModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if model.tool != .color, model.tool != .masks {
+                HStack(spacing: 6) {
+                    Text(model.tool.rawValue.uppercased())
+                        .font(.caption.weight(.semibold)).tracking(0.8).foregroundStyle(.secondary)
+                    Spacer()
+                    ResetButton(name: model.resetName, enabled: model.canReset) { model.resetTool() }
+                }
+            }
             switch model.tool {
             case .stock: StockControls(model: model)
             case .light: LightControls(model: model)
@@ -343,14 +358,27 @@ private struct ToolPanel: View {
             case .crop: CropControls(model: model)
             case .remove: RemoveControls(model: model)
             }
-            // Not while the masks are being found: there's nothing to reset yet.
-            if !(model.tool == .masks && model.masks.isFinding) {
-                Button("Reset \(model.resetName)") { model.resetTool() }
-                    .disabled(!model.canReset)
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 14)
-            }
         }
+    }
+}
+
+/// A page's or tool's Reset: a small arrow, named in its tooltip; dimmed when nothing would change.
+struct ResetButton: View {
+    let name: String
+    let enabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "arrow.counterclockwise")
+                .font(.system(size: 12, weight: .medium))
+                .frame(width: 22, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .disabled(!enabled)
+        .help("Reset \(name)")
+        .accessibilityLabel("Reset \(name)")
     }
 }
 
@@ -366,9 +394,6 @@ struct EditSlider: View {
     var onEditing: ((Bool) -> Void)?
     @State private var id = UUID()
     private var editing: Bool { model.activeControl == id }
-    /// How bright a slider shows when it isn't being dragged (as on the iPhone): the picture
-    /// leads, and the one being dragged stands out.
-    private static let restingOpacity = 0.45
 
     init(_ title: String, value: Binding<Double>, range: ClosedRange<Double> = SliderRange.standard, format: String? = nil,
          defaultValue: Double = 0, model: MacEditorModel, display: ((Double) -> String)? = nil,
@@ -384,29 +409,206 @@ struct EditSlider: View {
     }
 
     var body: some View {
-        VStack(spacing: 1) {
+        VStack(spacing: 3) {
             HStack {
-                Text(title)
+                Text(title).foregroundStyle(editing || hovering ? .primary : .secondary)
                 Spacer()
                 Text(label).monospacedDigit().foregroundStyle(abs(value - defaultValue) < 1e-6 ? .secondary : .primary)
             }
             .font(.callout)
             .contentShape(Rectangle())
             .onTapGesture(count: 2) { value = defaultValue }
-            .help("Double-click to reset")
-            Slider(value: $value, in: range) { editing in
+            .help("Double-click to reset · Option-drag for fine values")
+            SlimSlider(value: $value, range: range, anchor: defaultValue, active: editing || hovering) { editing in
                 model.setDragging(editing ? id : nil)
                 onEditing?(editing)
             }
-            .controlSize(.small)
-            .tint(Color.lightsmith.opacity(editing ? 1 : Self.restingOpacity))
+        }
+        .onHover { hovering = $0 }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(label)
+        .accessibilityAdjustableAction { direction in
+            let step = (range.upperBound - range.lowerBound) / 100
+            value = (value + (direction == .increment ? step : -step)).clamped(to: range)
         }
     }
+
+    @State private var hovering = false
 
     private var label: String {
         if let display { return display(value) }
         if let format { return String(format: format, value) }
         return String(Int((value * 100).rounded()))
+    }
+}
+
+/// The panel's slider: a hairline track filled from where the value starts (`anchor`: the middle
+/// for a ± slider) to the value, and a small knob that grows under the pointer. A press on the
+/// knob drags it from where it is; on the track, it jumps there first. Option-drag moves it a
+/// fifth as fast, for a fine value; a double-click puts it back to `anchor`. Reached with Tab
+/// (keyboard navigation on, as a system slider is), the arrows step it a hundredth of its span,
+/// with Option a five-hundredth.
+struct SlimSlider: View {
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let anchor: Double
+    /// Hovered or dragged: the fill and knob at full strength.
+    var active = false
+    let editingChanged: (Bool) -> Void
+    /// The value and the pointer's x when the drag began (or when Option changed).
+    @State private var grab: (value: Double, x: CGFloat, fine: Bool)?
+    @FocusState private var focused: Bool
+
+    private static let knob: CGFloat = 11, knobActive: CGFloat = 14, height: CGFloat = 16
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = max(geo.size.width - Self.knobActive, 1)
+            let x = CGFloat(fraction(value)) * w + Self.knobActive / 2
+            let a = CGFloat(fraction(anchor.clamped(to: range))) * w + Self.knobActive / 2
+            let dragging = grab != nil
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.13)).frame(height: 3)
+                Capsule().fill(Color.lightsmith.opacity(active || dragging ? 1 : 0.6))
+                    .frame(width: max(abs(x - a), 0), height: 3)
+                    .offset(x: min(x, a))
+                // The anchor's tick, on a ± slider.
+                if a > Self.knobActive, a < geo.size.width - Self.knobActive {
+                    Rectangle().fill(Color.white.opacity(0.3)).frame(width: 1, height: 7).offset(x: a - 0.5)
+                }
+                let k = active || dragging || focused ? Self.knobActive : Self.knob
+                Circle().fill(Color.white)
+                    .shadow(color: .black.opacity(0.45), radius: 1.5, y: 0.5)
+                    .frame(width: k, height: k)
+                    .overlay {
+                        if focused { Circle().strokeBorder(Color.accentColor, lineWidth: 2).padding(-3) }
+                    }
+                    .offset(x: x - k / 2)
+            }
+            .frame(height: Self.height)
+            .contentShape(Rectangle())
+            .focusable(interactions: .activate)
+            .focused($focused)
+            .focusEffectDisabled()
+            .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow], phases: [.down, .repeat]) { press in
+                let up = press.key == .rightArrow || press.key == .upArrow
+                let step = (range.upperBound - range.lowerBound) / (press.modifiers.contains(.option) ? 500 : 100)
+                value = (value + (up ? step : -step)).clamped(to: range)
+                return .handled
+            }
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { g in
+                    let fine = NSEvent.modifierFlags.contains(.option)
+                    if grab == nil {
+                        editingChanged(true)
+                        // On the knob: from where it is; elsewhere: jump to the press.
+                        let start = abs(g.startLocation.x - x) <= Self.knobActive ? value : value(at: g.startLocation.x, w)
+                        grab = (start, g.startLocation.x, fine)
+                    } else if grab?.fine != fine {
+                        grab = (value, g.location.x, fine)
+                    }
+                    guard let grab else { return }
+                    let v = grab.value + Double((g.location.x - grab.x) / w) * (range.upperBound - range.lowerBound) * (fine ? 0.2 : 1)
+                    let clamped = v.clamped(to: range)
+                    if clamped != value { value = clamped }
+                }
+                .onEnded { _ in
+                    grab = nil
+                    editingChanged(false)
+                })
+            .onTapGesture(count: 2) { value = anchor.clamped(to: range) }
+            .animation(.easeOut(duration: 0.12), value: active)
+        }
+        .frame(height: Self.height)
+    }
+
+    private func fraction(_ v: Double) -> Double {
+        let span = range.upperBound - range.lowerBound
+        return span > 0 ? ((v - range.lowerBound) / span).clamped(to: 0...1) : 0
+    }
+
+    private func value(at x: CGFloat, _ w: CGFloat) -> Double {
+        range.lowerBound + Double(((x - Self.knobActive / 2) / w).clamped(to: 0...1)) * (range.upperBound - range.lowerBound)
+    }
+}
+
+/// The panel's chips and small buttons: a soft rounded fill that lifts under the pointer; selected,
+/// the accent's tint with a hairline of it.
+struct ChipStyle: ButtonStyle {
+    var selected = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        ChipBody(configuration: configuration, selected: selected)
+    }
+
+    private struct ChipBody: View {
+        let configuration: Configuration
+        let selected: Bool
+        @State private var hovering = false
+        @Environment(\.isEnabled) private var enabled
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+            configuration.label
+                .font(.callout)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .foregroundStyle(selected ? Color.white : Color.primary.opacity(enabled ? 0.85 : 0.35))
+                .background(shape.fill(selected ? Color.lightsmith.opacity(configuration.isPressed ? 0.45 : 0.32)
+                                                : Color.white.opacity(configuration.isPressed ? 0.16 : hovering && enabled ? 0.11 : 0.065)))
+                .overlay(shape.strokeBorder(selected ? Color.lightsmith : Color.white.opacity(0.06), lineWidth: 1))
+                .contentShape(shape)
+                .onHover { hovering = $0 }
+                .animation(.easeOut(duration: 0.1), value: hovering)
+        }
+    }
+}
+
+/// Tabs: which page (or curve) shows, not a setting. Segments in one recessed track, the shown one
+/// raised in neutral grey, so they never read as a chip that's switched on (green, `ChipStyle`).
+struct TabBar<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        content
+            .padding(2)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.black.opacity(0.28)))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.white.opacity(0.05), lineWidth: 1))
+    }
+}
+
+/// One tab in a `TabBar`: a dot when its page is changed from a new edit.
+struct PageTab: View {
+    let title: String
+    let selected: Bool
+    var dot = false
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Text(title).lineLimit(1)
+                if dot { Circle().fill(Color.lightsmith).frame(width: 5, height: 5) }
+            }
+            .font(.callout.weight(selected ? .semibold : .regular))
+            .foregroundStyle(selected ? Color.primary : Color.secondary.opacity(hovering ? 1 : 0.85))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 4)
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.15))
+                        .shadow(color: .black.opacity(0.35), radius: 1, y: 0.5)
+                } else if hovering {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.05))
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 }
 
@@ -446,8 +648,7 @@ struct Chip: View {
             }
             .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.bordered)
-        .tint(selected ? Color.lightsmith : .gray)
+        .buttonStyle(ChipStyle(selected: selected))
     }
 }
 
@@ -598,14 +799,18 @@ private struct ColorControls: View {
     @ObservedObject var model: MacEditorModel
 
     var body: some View {
-        HStack(spacing: 4) {
-            ForEach(MacEditorModel.ColorPage.allCases) { page in
-                Chip(title: page.rawValue, selected: model.colorPage == page, dot: model.isAdjusted(page)) {
-                    model.colorPage = page
+        HStack(spacing: 6) {
+            TabBar {
+                HStack(spacing: 2) {
+                    ForEach(MacEditorModel.ColorPage.allCases) { page in
+                        PageTab(title: page.rawValue, selected: model.colorPage == page, dot: model.isAdjusted(page)) {
+                            model.colorPage = page
+                        }
+                    }
                 }
             }
+            ResetButton(name: model.resetName, enabled: model.canReset) { model.resetTool() }
         }
-        .controlSize(.small)
         // The stock's own settings are never controls here (docs/STOCK-REFINERY-PLAN.md).
         if let version = EditRenderer.refinedStock(model.settings) {
             let name = RefinedStocks.shared.name(ofVersion: version.id) ?? "The stock"
@@ -672,7 +877,7 @@ private struct RefineryHeader: View {
 }
 
 /// The Refinery's controls: the base stock and its Intensity, then the pages (ranges, balance
-/// wheels with Density, curves, warp) on the draft (`MacEditorModel.studio`), and the page's Reset.
+/// wheels with Density, curves, warp) on the draft (`MacEditorModel.studio`), the page's Reset by its tabs.
 private struct RefineryPanel: View {
     @ObservedObject var model: MacEditorModel
 
@@ -689,14 +894,20 @@ private struct RefineryPanel: View {
             .controlSize(.small)
             EditSlider("Intensity", value: draft(\.baseAmount), range: 0...1, defaultValue: 1, model: model,
                        display: { "\(Int(($0 * 100).rounded()))%" })
-            HStack(spacing: 4) {
-                ForEach(MacEditorModel.RefineryPage.allCases) { page in
-                    Chip(title: page.rawValue, selected: model.refineryPage == page, dot: model.isAdjusted(page)) {
-                        model.refineryPage = page
+            HStack(spacing: 6) {
+                TabBar {
+                    HStack(spacing: 2) {
+                        ForEach(MacEditorModel.RefineryPage.allCases) { page in
+                            PageTab(title: page.rawValue, selected: model.refineryPage == page, dot: model.isAdjusted(page)) {
+                                model.refineryPage = page
+                            }
+                        }
                     }
                 }
+                ResetButton(name: model.refineryPage.rawValue, enabled: model.isAdjusted(model.refineryPage)) {
+                    model.resetRefineryPage()
+                }
             }
-            .controlSize(.small)
             .padding(.top, 10)
             switch model.refineryPage {
             case .editor:
@@ -710,10 +921,6 @@ private struct RefineryPanel: View {
             case .warp:
                 StudioWarpPage(model: model)
             }
-            Button("Reset \(model.refineryPage.rawValue)") { model.resetRefineryPage() }
-                .disabled(!model.isAdjusted(model.refineryPage))
-                .frame(maxWidth: .infinity)
-                .padding(.top, 14)
         }
     }
 }
@@ -955,6 +1162,10 @@ private struct MaskControls: View {
                 Text("Finding masks…").font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
+            // Not while the masks are being found: there's nothing to reset yet.
+            if selected != nil, !model.masks.isFinding {
+                ResetButton(name: model.resetName, enabled: model.canReset) { model.resetTool() }
+            }
             Menu {
                 AddRegionItems(model: model, action: model.addMask)
             } label: {
@@ -1295,8 +1506,8 @@ private extension MaskSelection.Mode {
 }
 
 /// One layer's sliders, in its region's sections (`MaskRegion.sliderSections`, shared by both
-/// editors), then its own mixer and wheels (`MaskRegion.hasColorTools`): a chip for each (a dot
-/// on one with edits), the chosen one's controls under it; clicked again, it closes.
+/// editors), then its own mixer and wheels (`MaskRegion.hasColorTools`) under a Color Tools
+/// disclosure (a dot when either has edits): opened, tabs for the two, one always shown.
 private struct MaskSliders: View {
     @ObservedObject var model: MacEditorModel
     let layer: Mask
@@ -1304,8 +1515,9 @@ private struct MaskSliders: View {
     /// Face; or everything else (false).
     var lens = false
     private var region: MaskRegion { layer.region }
-    /// The mask's colour page open, if any.
-    @State private var colorPage: MaskColorPage?
+    /// Whether Color Tools is open, and which of its pages shows.
+    @State private var colorToolsOpen = false
+    @State private var colorPage = MaskColorPage.mixer
 
     private enum MaskColorPage: String, CaseIterable, Identifiable {
         case mixer = "Mixer", wheels = "Wheels"
@@ -1319,19 +1531,40 @@ private struct MaskSliders: View {
         }
         if !lens, region.hasColorTools {
             let adjustments = $model.settings[layer: layer.id]
-            SectionHeader("Color Tools")
-            HStack(spacing: 6) {
-                ForEach(MaskColorPage.allCases) { page in
-                    Chip(title: page.rawValue, selected: colorPage == page,
-                         dot: page == .mixer ? adjustments.wrappedValue.mixer != nil : adjustments.wrappedValue.grading != nil) {
-                        colorPage = colorPage == page ? nil : page
+            let edited: (MaskColorPage) -> Bool = {
+                $0 == .mixer ? adjustments.wrappedValue.mixer != nil : adjustments.wrappedValue.grading != nil
+            }
+            Button {
+                withAnimation(.easeOut(duration: 0.15)) { colorToolsOpen.toggle() }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .bold))
+                        .rotationEffect(.degrees(colorToolsOpen ? 90 : 0))
+                    Text("COLOR TOOLS").font(.caption.weight(.semibold)).tracking(0.8)
+                    if !colorToolsOpen, MaskColorPage.allCases.contains(where: edited) {
+                        Circle().fill(Color.lightsmith).frame(width: 5, height: 5)
+                    }
+                    Spacer()
+                }
+                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 14)
+            .help(colorToolsOpen ? "Hide the mask's mixer and wheels" : "The mask's own mixer and wheels")
+            if colorToolsOpen {
+                TabBar {
+                    HStack(spacing: 2) {
+                        ForEach(MaskColorPage.allCases) { page in
+                            PageTab(title: page.rawValue, selected: colorPage == page, dot: edited(page)) { colorPage = page }
+                        }
                     }
                 }
-            }
-            switch colorPage {
-            case .mixer: MixerControls(model: model, mixer: adjustments.colorMixer)
-            case .wheels: WheelControls(model: model, grading: adjustments.colorGrading)
-            case nil: EmptyView()
+                switch colorPage {
+                case .mixer: MixerControls(model: model, mixer: adjustments.colorMixer)
+                case .wheels: WheelControls(model: model, grading: adjustments.colorGrading)
+                }
             }
         }
     }

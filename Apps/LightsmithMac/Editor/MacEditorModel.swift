@@ -297,6 +297,11 @@ final class MacEditorModel: ObservableObject {
         }
         switch pick {
         case .range:
+            // A range that already takes the colour is selected, not stacked on (as on the phone).
+            if let taking = studio.range(taking: linear) {
+                selectedRange = taking.id
+                return
+            }
             guard let range = ColorRange.picked(linear: linear) else {
                 say("That's nearly grey: pick something with some colour.")
                 return
@@ -362,10 +367,8 @@ final class MacEditorModel: ObservableObject {
     }
 
     func duplicateRange(_ id: UUID) {
-        guard var copy = studio.ranges.first(where: { $0.id == id }) else { return }
-        copy.id = UUID()
-        copy.name += " Copy"
-        addRange(copy)
+        guard let range = studio[range: id] else { return }
+        addRange(range.duplicated)
     }
 
 
@@ -2460,6 +2463,8 @@ final class MacEditorModel: ObservableObject {
         if showsRange {
             // In the Refinery, the draft's ranges in the photo's half, on the picture as they get it.
             if refinery != nil { s = beforeStudio; s.colorStudio = studio.forPhoto }
+            // A range turned off too (the editor shows enabled ranges only).
+            if let id = selectedRange { s.colorStudio[range: id]?.isEnabled = true }
             s.colorStudio.showing = selectedRange
         }
         if cropping { s.crop = .full }
