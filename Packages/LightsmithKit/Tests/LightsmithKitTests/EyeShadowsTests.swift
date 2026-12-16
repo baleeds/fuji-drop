@@ -85,15 +85,16 @@ final class EyeShadowsTests: XCTestCase {
     }
 
     /// An overhead-sun shadow over the band, a stop deep: mostly lifted on both sides of the eye
-    /// line, never past where it was (75 % of the shortfall at most).
+    /// line, more of it below (past its allowance by more), never past where it was (90 % of
+    /// the shortfall at most).
     func testAShadowIsLifted() {
         let band: (Int, Int) -> Float = { x, y in (80..<160).contains(y) && (40..<200).contains(x) ? 1 : 0 }
         let l = EyeShadows.lifts(rgb: picture(shade: band, stops: 1), width: 240, height: 240, masks: masks())
         let above = mean(l.upper, rows: 92..<112), below = mean(l.lower, rows: 128..<148)
         print(String(format: "lift above %.2f, below %.2f stops", above, below))
-        XCTAssertGreaterThan(above, 0.5)
-        XCTAssertGreaterThan(below, 0.5)
-        XCTAssertLessThanOrEqual(max(l.upper.max() ?? 0, l.lower.max() ?? 0), 0.76)
+        XCTAssertGreaterThan(above, 0.6)
+        XCTAssertGreaterThan(below, 0.85)
+        XCTAssertLessThanOrEqual(max(l.upper.max() ?? 0, l.lower.max() ?? 0), 0.91)
         XCTAssertEqual(mean(l.lower, rows: 92..<112), 0, accuracy: 0.01, "above the eye line is Brow Shadow's")
     }
 
@@ -164,7 +165,7 @@ final class EyeShadowsTests: XCTestCase {
                 print(String(format: "%@: grid %d×%d, Brow Shadow mean %.3f max %.2f, Under Eyes mean %.3f max %.2f stops",
                              name, grid.width, grid.height, grid.upper.reduce(0, +) / n, grid.upper.max() ?? 0,
                              grid.lower.reduce(0, +) / n, grid.lower.max() ?? 0))
-                XCTAssertLessThanOrEqual(max(grid.upper.max() ?? 0, grid.lower.max() ?? 0), 0.76)
+                XCTAssertLessThanOrEqual(max(grid.upper.max() ?? 0, grid.lower.max() ?? 0), Float(EyeShadowTuning.maxLift))
             }
             // Away from faces nothing changes: the top-left corner.
             let corner = CGRect(x: 0, y: picture.extent.height - 40, width: 40, height: 40)

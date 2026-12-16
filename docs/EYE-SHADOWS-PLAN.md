@@ -23,7 +23,9 @@ Enhance sliders, next to Smooth Skin, Eyes, Teeth, Lips and Hair (`EditRenderer.
 - **The sliders limit themselves, so Auto can set them.** Every face is a little darker round
   the eyes than round them in good light (the upper lid faces down into the socket). Below an
   allowance nothing is lifted; past twice the allowance the whole shortfall is (a gate, smooth
-  in between); 75 % of it, so some depth always stays. Allowances: 0.45 stops above the eye line,
+  in between). Darker needs more: the share taken away rises from 30 % of the shortfall at the
+  allowance to 90 % at three times it, so a light shadow (mostly the face's own shape) is only
+  softened while a deep one's core comes nearly level; some depth always stays. Allowances: 0.45 stops above the eye line,
   0.15 below. Measured (median shortfall above the eye, after taking out thin dark features):
   evenly lit faces 0.22–0.28, studio faces with some lid shading ~0.5, deep-set eyes 0.77; an
   overhead-sun shadow painted on 0.55–0.93; real raccoon eyes 1.48–1.66.
@@ -54,8 +56,8 @@ agree and no slider changes what's measured:
    target), stretched over the region (normalized convolution, σ 9 % of the face width). **Own**:
    the region's light from skin alone (the eyes would pull it down at their edges: a bright rim),
    σ 3.5 %. Shortfall = expected − own, ≥ 0.
-5. **Lift** = shortfall × gate (allowance per pixel: 0.45 above, 0.15 below), soft-limited to 1
-   stop, × 0.75, × the region. Split into `upper` (Brow Shadow's) and the rest (Under Eyes').
+5. **Lift** = shortfall × gate (allowance per pixel: 0.45 above, 0.15 below) × share (30 % → 90 %,
+   smooth, from 1× to 3× the allowance), soft-limited to 3 stops (tanh), × the region. Split into `upper` (Brow Shadow's) and the rest (Under Eyes').
 6. **Colour** (Under Eyes only): each channel's stops off the luminance, the reference's against
    the region's own, × the same weights, only as far as light is lifted there.
 
@@ -71,6 +73,13 @@ painted in (0.8 stops, mostly above the eye). Average lift above the eye at full
 lit 0.04–0.13 stops, studio and deep-set 0.18–0.25, painted 0.18–0.32, real raccoon eyes
 0.38–0.40. Of a painted shadow, 41–71 % comes off above the eye, most of it below. No rim at the
 eyes, no grey patch.
+
+**Darker needs more (Dec 16).** With a flat 75 % share and a 1-stop limit, recovery of painted
+shadows by depth was 83 % at 0.1–0.3 stops but 57–59 % past 0.5: the core stayed dark while the
+edges came level, so the shadow kept its shape. The rising share gives 105 / 80 / 83 / 91 % across
+0.1–0.3 / 0.3–0.5 / 0.5–0.65 / 0.65–0.9 stops; untouched faces 0.094 stops average (was 0.080).
+A sharper own-light blur (1.5 %) was tried too: it overshoots at the edges (up to 166 %), so σ
+stays 3.5 %.
 
 ## Open
 

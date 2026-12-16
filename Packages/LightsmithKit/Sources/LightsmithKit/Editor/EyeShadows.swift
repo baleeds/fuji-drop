@@ -38,12 +38,15 @@ enum EyeShadowTuning {
     /// shortfall counts, smoothly between. From nine faces and three painted shadows (Dec 16).
     static let browAllowance = 0.45, underAllowance = 0.15
     static let gateLow = 1.0, gateHigh = 2.0
-    /// The shortfall soft-limited to this (stops): beyond, the target is likely wrong.
-    static let maxLift = 1.0
-    /// How much of it a full slider takes away: some depth always stays.
-    static let share = 0.75
-    /// Under Eyes' colour follows its light: full where `colourFollows` × `share` stops lift.
-    static let colourFollows = 0.3
+    /// How much of the shortfall a full slider takes away rises with it (darker needs more,
+    /// owner, Dec 16): `shareLow` at the allowance (a light shadow is mostly the face's own shape),
+    /// `shareHigh` from `shareRise` × it (some depth always stays). A flat 75 % gave a painted
+    /// shadow's light edges 83 % back and its dark core 57 %; this, 105 % and 91 %.
+    static let shareLow = 0.3, shareHigh = 0.9, shareRise = 3.0
+    /// The lift soft-limited to this (stops): beyond, the target is likely wrong.
+    static let maxLift = 3.0
+    /// Under Eyes' colour: this share of the difference, in full where `colourFollows` stops lift.
+    static let colourShare = 0.75, colourFollows = 0.225
 }
 
 enum EyeShadows {
@@ -314,17 +317,19 @@ enum EyeShadows {
         var upperLift = zero, lowerLift = zero, colour = [Float](repeating: 0, count: n * 3)
         let ringChroma = chroma.map { nconv($0, ring, T.expectedSigma * fw) }
         let ownChroma = chroma.map { nconv($0, sk, T.ownSigma * fw) }
-        let share = Float(T.share), maxLift = Float(T.maxLift)
+        let maxLift = Float(T.maxLift), shareLow = Float(T.shareLow), shareHigh = Float(T.shareHigh)
+        let colourShare = Float(T.colourShare), follow = Float(T.colourFollows)
+        func smooth(_ x: Float) -> Float { let t = min(max(x, 0), 1); return t * t * (3 - 2 * t) }
         for i in 0..<n where m[i] > 0.001 {
             let shortfall = max(expected[i] - own[i], 0)
             let allowance = Float(T.underAllowance + (T.browAllowance - T.underAllowance) * Double(upper[i]))
-            let t = min(max((shortfall - Float(T.gateLow) * allowance) / (Float(T.gateHigh - T.gateLow) * allowance), 0), 1)
-            let excess = maxLift * tanh(shortfall * t * t * (3 - 2 * t) / maxLift)
-            let lift = excess * share * m[i]
+            let gate = smooth((shortfall - Float(T.gateLow) * allowance) / (Float(T.gateHigh - T.gateLow) * allowance))
+            let share = shareLow + (shareHigh - shareLow) * smooth((shortfall - allowance) / (Float(T.shareRise - 1) * allowance))
+            let lift = maxLift * tanh(shortfall * gate * share / maxLift) * m[i]
             upperLift[i] = lift * upper[i]
             lowerLift[i] = lift * (1 - upper[i])
-            let follows = min(lift / (share * Float(T.colourFollows)), 1) * (1 - upper[i])
-            for c in 0..<3 { colour[i * 3 + c] = (ringChroma[c][i] - ownChroma[c][i]) * share * m[i] * follows }
+            let follows = min(lift / follow, 1) * (1 - upper[i])
+            for c in 0..<3 { colour[i * 3 + c] = (ringChroma[c][i] - ownChroma[c][i]) * colourShare * m[i] * follows }
         }
         return (upperLift, lowerLift, colour)
     }
