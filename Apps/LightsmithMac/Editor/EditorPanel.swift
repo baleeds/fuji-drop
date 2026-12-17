@@ -1110,72 +1110,6 @@ private struct WhiteBalanceControls: View {
     }
 }
 
-/// The colour mixer: a swatch for each of the eight colours (a dot on those changed), and the
-/// selected one's Hue, Saturation and Luminance under its name. A mask's (the whole frame's
-/// colours are the colour editor's ranges).
-private struct MixerControls: View {
-    @ObservedObject var model: MacEditorModel
-    @Binding var mixer: ColorMixer
-
-    var body: some View {
-        let selected = model.mixerColor
-        HStack(spacing: 0) {
-            ForEach(MixerColor.allCases) { color in
-                Button { model.mixerColor = color } label: {
-                    Circle()
-                        .fill(Color(hue: color.hue / 360, saturation: 0.8, brightness: 0.9))
-                        .frame(width: 22, height: 22)
-                        .padding(3)
-                        .overlay { if selected == color { Circle().strokeBorder(Color.primary, lineWidth: 2) } }
-                        .overlay(alignment: .topTrailing) {
-                            if !mixer[color].isIdentity {
-                                Circle().fill(Color.lightsmith).frame(width: 5, height: 5)
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(color.name)
-            }
-        }
-        .padding(.vertical, 4)
-        SectionHeader(selected.name)
-        EditSlider("Hue", value: $mixer[selected].hue, model: model, display: { v in
-            let n = Int((v * 100).rounded())
-            return n == 0 ? "0" : String(format: "%+d %@", n, (v < 0 ? selected.previous : selected.next).name.lowercased())
-        })
-        EditSlider("Saturation", value: $mixer[selected].saturation, model: model, track: .saturation)
-        EditSlider("Luminance", value: $mixer[selected].luminance, model: model)
-    }
-}
-
-/// The colour wheels: Shadows, Midtones and Highlights side by side, then each range's
-/// Luminance, and Balance. The whole frame's (Color) or a mask's.
-private struct WheelControls: View {
-    @ObservedObject var model: MacEditorModel
-    @Binding var grading: ColorGrading
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            ForEach(ColorGrading.Range.allCases) { range in
-                ColourWheel(title: range.name, wheel: $grading[range], model: model)
-                    .frame(maxWidth: .infinity)
-            }
-        }
-        .padding(.top, 6)
-        SectionHeader("Luminance")
-        ForEach(ColorGrading.Range.allCases) { range in
-            EditSlider(range.name, value: $grading[range].luminance, model: model)
-        }
-        EditSlider("Balance", value: $grading.balance, model: model, display: { v in
-            let n = Int((v * 100).rounded())
-            return n == 0 ? "0" : String(format: "%+d", n)
-        })
-        Note("Drag on a wheel to set its tint; the middle clears it, as does a double-click. Balance moves where shadows end and highlights begin.")
-    }
-}
-
 /// The eye beside each sharpening slider: the picture as what all sharpening adds
 /// (`SharpeningMap`), one switch for all of them. On a RAF on LibRaw only.
 private struct SharpeningEye: View {
@@ -1621,43 +1555,38 @@ private extension MaskSelection.Mode {
 }
 
 /// One layer's sliders, in its region's sections (`MaskRegion.sliderSections`, shared by both
-/// editors), then its own mixer and wheels (`MaskRegion.hasColorTools`) under a Color Tools
-/// disclosure (a dot when either has edits): opened, tabs for the two, one always shown.
+/// editors), then its own colour tools (`MaskRegion.hasColorTools`) under a Color Tools
+/// disclosure (a dot when they have edits): opened, tabs for its ranges and its wheels
+/// (`MacEditorModel.maskColorPage`).
 private struct MaskSliders: View {
     @ObservedObject var model: MacEditorModel
     let layer: Mask
-    /// Its Lens section alone (true), shown last of all, under the Color Tools and People's
+    /// Its Lens section alone (true: the person's Lens Blur), shown last of all, under People's
     /// Face; or everything else (false).
     var lens = false
     private var region: MaskRegion { layer.region }
-    /// Whether Color Tools is open, and which of its pages shows.
-    @State private var colorToolsOpen = false
-    @State private var colorPage = MaskColorPage.mixer
-
-    private enum MaskColorPage: String, CaseIterable, Identifiable {
-        case mixer = "Mixer", wheels = "Wheels"
-        var id: String { rawValue }
-    }
 
     var body: some View {
-        ForEach(region.sliderSections.filter { $0.sliders.contains(.lensBlur) == lens }, id: \.title) { section in
+        ForEach(region.sliderSections.filter { ($0.title == MaskRegion.lensSection) == lens }, id: \.title) { section in
             SectionHeader(section.title)
             ForEach(section.sliders, id: \.self, content: slider)
         }
         if !lens, region.hasColorTools {
             let adjustments = $model.settings[layer: layer.id]
-            let edited: (MaskColorPage) -> Bool = {
-                $0 == .mixer ? adjustments.wrappedValue.mixer != nil : adjustments.wrappedValue.grading != nil
+            let edited: (MacEditorModel.MaskColorPage) -> Bool = {
+                let a = adjustments.wrappedValue
+                return $0 == .ranges ? !(a.studio?.ranges.isEmpty ?? true) : a.grading != nil || !a.colorStudio.master.isIdentity
             }
+            let open = model.maskColorPage != nil
             Button {
-                withAnimation(.easeOut(duration: 0.15)) { colorToolsOpen.toggle() }
+                withAnimation(.easeOut(duration: 0.15)) { model.maskColorPage = open ? nil : .ranges }
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 9, weight: .bold))
-                        .rotationEffect(.degrees(colorToolsOpen ? 90 : 0))
+                        .rotationEffect(.degrees(open ? 90 : 0))
                     Text("COLOR TOOLS").font(.caption.weight(.semibold)).tracking(0.8)
-                    if !colorToolsOpen, MaskColorPage.allCases.contains(where: edited) {
+                    if !open, MacEditorModel.MaskColorPage.allCases.contains(where: edited) {
                         Circle().fill(Color.lightsmith).frame(width: 5, height: 5)
                     }
                     Spacer()
@@ -1667,18 +1596,18 @@ private struct MaskSliders: View {
             }
             .buttonStyle(.plain)
             .padding(.top, 14)
-            .help(colorToolsOpen ? "Hide the mask's mixer and wheels" : "The mask's own mixer and wheels")
-            if colorToolsOpen {
+            .help(open ? "Hide the mask's ranges and wheels" : "The mask's own colour ranges and wheels")
+            if let page = model.maskColorPage {
                 TabBar {
                     HStack(spacing: 2) {
-                        ForEach(MaskColorPage.allCases) { page in
-                            PageTab(title: page.rawValue, selected: colorPage == page, dot: edited(page)) { colorPage = page }
+                        ForEach(MacEditorModel.MaskColorPage.allCases) { p in
+                            PageTab(title: p.rawValue, selected: page == p, dot: edited(p)) { model.maskColorPage = p }
                         }
                     }
                 }
-                switch colorPage {
-                case .mixer: MixerControls(model: model, mixer: adjustments.colorMixer)
-                case .wheels: WheelControls(model: model, grading: adjustments.colorGrading)
+                switch page {
+                case .ranges: StudioRangesPage(model: model)
+                case .wheels: BalanceControls(model: model, grading: adjustments.colorGrading, master: adjustments.colorStudio.master)
                 }
             }
         }

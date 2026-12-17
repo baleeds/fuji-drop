@@ -5,8 +5,9 @@ Dec 17, 2026. This started from Stock Refinery milestone 6, the new colour tools
 Masks › People has: 15, plus Color Tools. The mask colour tools are built here (milestone 2).
 
 Everything under "Decided" is the owner's choice. "Build order" is Claude's recommendation, agreed by the owner.
-Milestone 1 (format and engine) is built in the kit, not yet tried by the owner: see
-"Milestone 1: what's built". Nothing else is built.
+Milestone 1 (format and engine) is built and committed, not yet tried by the owner: see
+"Milestone 1: what's built". Milestone 2's first step (masks) is built, uncommitted: see
+"Milestone 2.1: what's built". Nothing else is built.
 
 **Mockups**, for reference (rough, not pixel designs):
 - `docs/mockups/slider-organization.html`: the first options for cutting down sliders
@@ -154,7 +155,7 @@ the owner before the next.
 4. **Auto tuning.** Skin's Temperature in place of its Warmth; Eye Whites and Iris, and Hair's two
    halves, tuned apart on the owner's photos.
 
-### Milestone 1: what's built (Dec 17, 2026; uncommitted)
+### Milestone 1: what's built (Dec 17, 2026; commit cd2686a)
 
 - **Edit version 32** (`EditSettings`). An edit is saved as 32 only when it uses something new:
   - a mask's Shadows, or its ranges or Offset;
@@ -204,6 +205,31 @@ the owner before the next.
   - The Film light kernels are precompiled again (`tools/build-kernels.sh`), and
     `KernelLibraryTests` passes.
 - Both apps build (Debug, Mac and iOS).
+
+### Milestone 2.1: what's built (Dec 17, 2026; uncommitted)
+
+- **One slider set** (`MaskRegion.sharedSliders`) on every scene and drawn mask, in three
+  sections:
+  - Light: Exposure, Contrast, Highlights, Shadows, Dehaze;
+  - Color: Temperature, Tint, Saturation;
+  - Detail: Texture, Clarity, Sharpening, Lens Blur.
+
+  The editors draw these from the kit, so the iPhone shows them too. People's person and skin are
+  unchanged until step 3: the person's Lens Blur is still a Lens section under Face.
+- **Masks' old Mixer dropped**, not converted (`MaskAdjustments`): an edit with one opens without
+  it, and saves without it when it next changes.
+- **Mac Color Tools** (under a mask's sliders, People's on its skin):
+  - Ranges: the Color tool's Editor page, editing the mask's ranges
+    (`MacEditorModel.maskStudioLayer`). The dropper, the range wheel's photo colours and Show Range
+    all work inside the mask. Its colours are read from the picture before the mask's ranges and
+    the photo's.
+  - Wheels: the Balance page's four wheels (Offset, Shadows, Midtones, Highlights) and Balance.
+  - Whether Color Tools is open, and which page, is kept in the model (`maskColorPage`) across masks.
+    Selecting another mask clears the selected range, Show Range and the dropper.
+- **iPhone:** the mask Mixer page is gone. Color Tools shows the wheels, now with Offset. Ranges
+  come to the iPhone in milestone 3.
+- **Tests:** `testOneSliderSetForEveryMask`; an old mask mixer drops on open; Lens Blur last in
+  Detail. The affected suites pass except the 5 tests that also fail on HEAD. Both apps build.
 
 Later, not scheduled:
 - per-person adjustments, remembered by face

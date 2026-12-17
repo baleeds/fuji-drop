@@ -478,11 +478,11 @@ extension EditRenderer {
             picture = maskAdjust(picture, layers: layers, of: colour) { image, a in
                 Self.colour(image, saturation: a.saturation)
             }
-            // Each mask's own mixer and wheels, then its colour editor's ranges and Offset (the
-            // whole frame's kernel, limited to the mask), on its colour, before the whole frame's.
+            // Each mask's own wheels, then its colour editor's ranges and Offset (the whole frame's
+            // kernel, limited to the mask), on its colour, before the whole frame's.
             let tools = s.activeLayers.filter { $0.adjustments.usesColorTools }
             picture = maskAdjust(picture, layers: layers, of: tools) { image, a in
-                ColorStudio.apply(ColorTools.apply(image, mixer: a.colorMixer, grading: a.colorGrading), stock: nil, photo: a.studio)
+                ColorStudio.apply(ColorTools.apply(image, grading: a.colorGrading), stock: nil, photo: a.studio)
             }
         }
         if let faces = masks.faces, s.usesFaces {

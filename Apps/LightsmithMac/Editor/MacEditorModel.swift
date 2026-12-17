@@ -34,6 +34,13 @@ final class MacEditorModel: ObservableObject {
     /// What the colour dropper (`pickingColor`) adds: a range, or a point on the Refinery's curve.
     enum ColorPick { case range, curvePoint }
 
+    /// A mask's colour tools, under its sliders (docs/PORTRAIT-PLAN.md): the colour editor's ranges,
+    /// and the four wheels (Offset, Shadows, Midtones, Highlights).
+    enum MaskColorPage: String, CaseIterable, Identifiable {
+        case ranges = "Ranges", wheels = "Wheels"
+        var id: String { rawValue }
+    }
+
     /// The Refinery's pages (docs/STOCK-REFINERY-PLAN.md): the colour editor's ranges, the balance
     /// wheels with Density, the curves (tone and colour) and the warp mesh.
     enum RefineryPage: String, CaseIterable, Identifiable {
@@ -200,7 +207,7 @@ final class MacEditorModel: ObservableObject {
             if tool != .detail { showBlurMap = false }
             if tool != .detail, tool != .masks { showSharpening = false }
             if tool != .light { pickingNeutral = false }
-            if tool != .color { pickingColor = nil; showRange = false }
+            if tool != .color, tool != .masks || maskColorPage != .ranges { pickingColor = nil; showRange = false }
             if tool == .remove { beginRemoving() } else { endRemoving() }
             pickedChanged()
             refreshStudioProbe()
@@ -210,6 +217,14 @@ final class MacEditorModel: ObservableObject {
         didSet {
             if colorPage != .editor { showRange = false }
             if colorPage != .editor { pickingColor = nil }
+            refreshStudioProbe()
+        }
+    }
+    /// The selected mask's colour tools: the page open, nil while they're closed.
+    @Published var maskColorPage: MaskColorPage? {
+        didSet {
+            guard maskColorPage != oldValue else { return }
+            if maskColorPage != .ranges { pickingColor = nil; showRange = false }
             refreshStudioProbe()
         }
     }
@@ -241,30 +256,42 @@ final class MacEditorModel: ObservableObject {
     private var studioProbeTask: Task<Void, Never>?
 
     /// The colour editor the pages edit: the Refinery's draft stock's while it's open (curves and
-    /// warp too), else the photo's own.
+    /// warp too), the selected mask's while its Ranges show (`maskStudioLayer`), else the photo's own.
     var studio: ColorStudio {
-        get { refinery?.draft.studio ?? settings.colorStudio }
+        get { refinery?.draft.studio ?? maskStudioLayer.map { settings[layer: $0].colorStudio } ?? settings.colorStudio }
         set {
-            if refinery != nil { changeDraft { $0.studio = newValue } } else { settings.colorStudio = newValue }
+            if refinery != nil { changeDraft { $0.studio = newValue } }
+            else if let id = maskStudioLayer { settings[layer: id].colorStudio = newValue }
+            else { settings.colorStudio = newValue }
         }
+    }
+
+    /// The layer whose ranges the Masks tool shows: the selected mask's with colour tools (People:
+    /// its skin), while its Ranges page is open.
+    var maskStudioLayer: UUID? {
+        guard refinery == nil, tool == .masks, maskColorPage == .ranges else { return nil }
+        return selectedItem?.layers.first { $0.region.hasColorTools }?.id
     }
 
     /// The pages that read the photo's colours are showing.
     var readsPhotoColours: Bool {
         if refinery != nil { return refineryPage != .balance }
-        return tool == .color && colorPage == .editor
+        return onRangesPage
     }
 
-    /// The editor page with a range to show: the Color tool's, or the Refinery's.
-    private var onRangesPage: Bool { refinery != nil ? refineryPage == .editor : tool == .color && colorPage == .editor }
+    /// The editor page with a range to show: the Color tool's, a mask's, or the Refinery's.
+    private var onRangesPage: Bool {
+        refinery != nil ? refineryPage == .editor : (tool == .color && colorPage == .editor) || maskStudioLayer != nil
+    }
 
     private var showsRange: Bool {
         showRange && onRangesPage && !showingOriginal && studio.ranges.contains { $0.id == selectedRange }
     }
 
-    /// The picture as the colour editor gets it: the photo's edit without its colour editor; in
-    /// the Refinery, the base stock and the draft's wheels without the draft's colour editor or the
-    /// photo's colour tools (the photo's go on top of the stock's).
+    /// The picture as the colour editor gets it: the photo's edit without its colour editor (and a
+    /// mask's without the mask's, which comes before the photo's); in the Refinery, the base stock
+    /// and the draft's wheels without the draft's colour editor or the photo's colour tools (the
+    /// photo's go on top of the stock's).
     private var beforeStudio: EditSettings {
         var s = settings
         if let r = refinery, refining != nil {
@@ -278,6 +305,7 @@ final class MacEditorModel: ObservableObject {
             s.colorGrading = ColorGrading()
         }
         s.colorStudio = ColorStudio()
+        if let id = maskStudioLayer { s[layer: id].colorStudio = ColorStudio() }
         return s
     }
 
@@ -920,7 +948,12 @@ final class MacEditorModel: ObservableObject {
     @Published var selectedMask: UUID? {
         didSet {
             if selectedMask != oldValue, overlay != nil { overlayChanged() }
-            if selectedMask != oldValue { pickedChanged() }
+            if selectedMask != oldValue {
+                pickedChanged()
+                // The ranges are the mask's: another mask's aren't selected or shown.
+                (selectedRange, showRange, pickingColor) = (nil, false, nil)
+                refreshStudioProbe()
+            }
         }
     }
     /// The item the Masks tool is adjusting: the selected one, else the first.
@@ -953,8 +986,6 @@ final class MacEditorModel: ObservableObject {
             pickedChanged()
         }
     }
-    @Published var mixerColor = MixerColor.red
-
     /// What Auto is doing now; nil when it isn't running.
     @Published private(set) var autoStage: String?
     var autoRunning: Bool { autoStage != nil }
@@ -2504,9 +2535,15 @@ final class MacEditorModel: ObservableObject {
         if showsRange {
             // In the Refinery, the draft's ranges in the photo's half, on the picture as they get it.
             if refinery != nil { s = beforeStudio; s.colorStudio = studio.forPhoto }
-            // A range turned off too (the editor shows enabled ranges only).
-            if let id = selectedRange { s.colorStudio[range: id]?.isEnabled = true }
-            s.colorStudio.showing = selectedRange
+            if let layer = maskStudioLayer {
+                // The mask's ranges, shown inside it.
+                if let id = selectedRange { s[layer: layer].colorStudio[range: id]?.isEnabled = true }
+                s[layer: layer].colorStudio.showing = selectedRange
+            } else {
+                // A range turned off too (the editor shows enabled ranges only).
+                if let id = selectedRange { s.colorStudio[range: id]?.isEnabled = true }
+                s.colorStudio.showing = selectedRange
+            }
         }
         if cropping { s.crop = .full }
         return s

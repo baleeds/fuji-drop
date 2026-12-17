@@ -144,6 +144,15 @@ final class PortraitFormatTests: XCTestCase {
         XCTAssertEqual(back[.sky].colorStudio.ranges.first?.saturation, 0.3)
     }
 
+    /// Every scene and drawn mask has the same sliders, in Light, Color and Detail (Lens Blur last).
+    func testOneSliderSetForEveryMask() {
+        for region in MaskRegion.allCases + MaskRegion.drawn where !region.isPeople {
+            XCTAssertEqual(region.sliderSections.map(\.title), ["Light", "Color", "Detail"], "\(region)")
+            XCTAssertEqual(region.sliderSections.flatMap(\.sliders), MaskRegion.sharedSliders + [.lensBlur], "\(region)")
+            XCTAssertTrue(region.hasColorTools)
+        }
+    }
+
     /// A mask keeps the colour editor's ranges and Offset only: no Density, curves or warp.
     func testAMasksColourEditorIsRangesAndOffset() {
         var a = EditSettings.MaskAdjustments()

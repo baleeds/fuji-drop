@@ -90,7 +90,9 @@ import Foundation
 ///   would drop them, leave those alone.
 /// - 25: the Color tool's mixer and wheels in a mask (`MaskAdjustments.colorMixer`,
 ///   `colorGrading`), every region but the Person. Only edits that use them are saved as 25, so
-///   older apps, which would drop them, leave those alone.
+///   older apps, which would drop them, leave those alone. From Dec 17, 2026 a mask's mixer is no
+///   longer read (docs/PORTRAIT-PLAN.md): an edit with one opens without it, and saves without it
+///   when it next changes.
 /// - 26: Skin's Uniformity (`MaskAdjustments.uniformity`, `EditRenderer.evenSkin`): the skin's
 ///   colour pulled toward its own average round it. Only edits that use it are saved as 26, so
 ///   older apps, which would drop it, leave those alone.
@@ -209,22 +211,18 @@ public struct EditSettings: Codable, Equatable, Sendable {
         /// its light) pulled toward the skin's own average round it, so red hands, a sunburnt neck
         /// or a pale face come nearer the rest. Before its Saturation and colour tools.
         public var uniformity: Double = 0
-        /// The region's own colour mixer and wheels (`ColorTools.swift`), on the finished picture
-        /// inside it, before the whole frame's. Nil when unused, so only edits that use them save
-        /// them: set through `colorMixer` and `colorGrading`. Every region but the Person (People's
-        /// colour is its Skin's).
-        public private(set) var mixer: ColorMixer?
+        /// The region's own wheels (`ColorTools.swift`), on the finished picture inside it, before
+        /// the whole frame's. Nil when unused, so only edits that use them save them: set through
+        /// `colorGrading`. Every region but the Person (People's colour is its Skin's). (Its old
+        /// colour mixer, from version 25, is no longer read: an edit with one opens without it, and
+        /// saves without it when it next changes; the ranges do its job.)
         public private(set) var grading: ColorGrading?
-        public var colorMixer: ColorMixer {
-            get { mixer ?? ColorMixer() }
-            set { mixer = newValue.isIdentity ? nil : newValue }
-        }
         public var colorGrading: ColorGrading {
             get { grading ?? ColorGrading() }
             set { grading = newValue.isIdentity ? nil : newValue }
         }
         /// The colour editor's ranges and Offset inside the region (`ColorStudio`, `forMask`),
-        /// after its mixer and wheels. Nil when unused: set through `colorStudio`.
+        /// after its wheels. Nil when unused: set through `colorStudio`.
         public private(set) var studio: ColorStudio?
         public var colorStudio: ColorStudio {
             get { studio ?? ColorStudio() }
@@ -243,8 +241,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
         }
 
         public var isIdentity: Bool { !usesTone && !usesDehaze && !usesDetail && !usesColour && !usesBalance && !usesLensBlur && !usesColorTools && !usesUniformity }
-        /// The mixer, wheels or colour editor change the picture (Balance alone doesn't).
-        var usesColorTools: Bool { mixer != nil || !(grading?.isNeutral ?? true) || usesStudio }
+        /// The wheels or colour editor change the picture (Balance alone doesn't).
+        var usesColorTools: Bool { !(grading?.isNeutral ?? true) || usesStudio }
         /// The colour editor's ranges or Offset (version 32).
         var usesStudio: Bool { !(studio?.isNeutral ?? true) }
         var usesLensBlur: Bool { abs(lensBlur) > 0.001 }
@@ -265,7 +263,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         private enum CodingKeys: String, CodingKey {
             case exposure, highlights, shadows, contrast, dehaze, clarity, texture, sharpening, saturation, temperature, tint
             case lensBlur, uniformity
-            case mixer, grading, studio
+            case grading, studio
         }
 
 
@@ -285,7 +283,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
             tint = try c.decodeIfPresent(Double.self, forKey: .tint) ?? 0
             lensBlur = try c.decodeIfPresent(Double.self, forKey: .lensBlur) ?? 0
             uniformity = try c.decodeIfPresent(Double.self, forKey: .uniformity) ?? 0
-            mixer = try c.decodeIfPresent(ColorMixer.self, forKey: .mixer)
+            // The old mixer (`mixer`, versions 25 to 32) isn't read: dropped.
             grading = try c.decodeIfPresent(ColorGrading.self, forKey: .grading)
             // Read part by part (`ColorStudio.init(from:)`): what can't be read never stops the edit opening.
             colorStudio = (try? c.decodeIfPresent(ColorStudio.self, forKey: .studio)) ?? ColorStudio()

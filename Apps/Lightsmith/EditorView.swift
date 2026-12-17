@@ -881,49 +881,6 @@ private struct ColorControls: View {
     }
 }
 
-/// The colour mixer (`ColorMixer`): a swatch for each of the eight colours (a dot on those
-/// changed), and the selected one's Hue, Saturation and Luminance. A mask's (the whole frame's
-/// old mixer is gone).
-private struct MixerControls: View {
-    @ObservedObject var model: EditorModel
-    @Binding var mixer: ColorMixer
-
-    var body: some View {
-        let selected = model.mixerColor
-        HStack(spacing: 0) {
-            ForEach(MixerColor.allCases) { color in
-                Button {
-                    if color != model.mixerColor { Haptics.selection() }
-                    model.mixerColor = color
-                } label: {
-                    Circle()
-                        .fill(color.swatch)
-                        .frame(width: 26, height: 26)
-                        .padding(4)
-                        .overlay {
-                            if selected == color { Circle().strokeBorder(Color.primary, lineWidth: 2) }
-                        }
-                        .editedDot(!mixer[color].isIdentity, x: 0, y: 0)
-                        .frame(maxWidth: .infinity)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(color.name)
-                .accessibilityAddTraits(selected == color ? .isSelected : [])
-            }
-        }
-        .padding(.vertical, 6)
-        .fadesWhileSliding()
-        SectionHeader(selected.name)
-        EditSlider("Hue", value: $mixer[selected].hue, model: model, display: { v in
-            let n = Int((v * 100).rounded())
-            return n == 0 ? "0" : String(format: "%+d %@", n, (v < 0 ? selected.previous : selected.next).name.lowercased())
-        })
-        EditSlider("Saturation", value: $mixer[selected].saturation, model: model, track: .saturation)
-        EditSlider("Luminance", value: $mixer[selected].luminance, model: model)
-    }
-}
-
 extension MixerColor {
     /// The colour as its swatch shows it.
     var swatch: Color { Color(hue: hue / 360, saturation: 0.8, brightness: 0.9) }
@@ -2473,29 +2430,27 @@ private struct SelectionStrip: View {
 }
 
 /// One layer's sliders, in its region's sections (`MaskRegion.sliderSections`, shared by both
-/// editors), then its own mixer and wheels (`MaskRegion.hasColorTools`) under a Color Tools
-/// disclosure (a dot when either has edits): opened, tabs for the two, one always shown.
+/// editors), then its own wheels, with Offset (`MaskRegion.hasColorTools`), under a Color Tools
+/// disclosure (a dot when they have edits). The mask's ranges come to the iPhone with
+/// docs/PORTRAIT-PLAN.md's milestone 3.
 private struct MaskSliders: View {
     @ObservedObject var model: EditorModel
     let layer: Mask
-    /// Its Lens section alone (true), shown last of all, under the Color Tools and People's
+    /// Its Lens section alone (true: the person's Lens Blur), shown last of all, under People's
     /// Face; or everything else (false).
     var lens = false
     private var region: MaskRegion { layer.region }
-    /// Whether Color Tools is open, and which of its pages shows.
+    /// Whether Color Tools is open.
     @State private var colorToolsOpen = false
-    @State private var colorPage = MaskColorPage.mixer
 
     var body: some View {
-        ForEach(region.sliderSections.filter { $0.sliders.contains(.lensBlur) == lens }, id: \.title) { section in
+        ForEach(region.sliderSections.filter { ($0.title == MaskRegion.lensSection) == lens }, id: \.title) { section in
             SectionHeader(section.title)
             ForEach(section.sliders, id: \.self, content: slider)
         }
         if !lens, region.hasColorTools {
             let adjustments = $model.settings[layer: layer.id]
-            let edited: (MaskColorPage) -> Bool = {
-                $0 == .mixer ? adjustments.wrappedValue.mixer != nil : adjustments.wrappedValue.grading != nil
-            }
+            let edited = adjustments.wrappedValue.grading != nil || !adjustments.wrappedValue.colorStudio.master.isIdentity
             Button {
                 Haptics.selection()
                 withAnimation(.easeOut(duration: 0.2)) { colorToolsOpen.toggle() }
@@ -2505,7 +2460,7 @@ private struct MaskSliders: View {
                         .font(.system(size: 11, weight: .bold))
                         .rotationEffect(.degrees(colorToolsOpen ? 90 : 0))
                     Text("COLOR TOOLS").font(.caption.weight(.semibold)).tracking(0.8)
-                    if !colorToolsOpen, MaskColorPage.allCases.contains(where: edited) {
+                    if !colorToolsOpen, edited {
                         Circle().fill(Color.accentColor).frame(width: 6, height: 6)
                     }
                     Spacer()
@@ -2520,18 +2475,7 @@ private struct MaskSliders: View {
             .accessibilityValue(colorToolsOpen ? "Open" : "Closed")
             .fadesWhileSliding()
             if colorToolsOpen {
-                TabBar {
-                    ForEach(MaskColorPage.allCases) { page in
-                        PageTab(title: page.rawValue, selected: colorPage == page, dot: edited(page)) {
-                            if page != colorPage { Haptics.selection() }
-                            colorPage = page
-                        }
-                    }
-                }
-                switch colorPage {
-                case .mixer: MixerControls(model: model, mixer: adjustments.colorMixer)
-                case .wheels: WheelControls(model: model, grading: adjustments.colorGrading)
-                }
+                WheelControls(model: model, grading: adjustments.colorGrading, offset: adjustments.colorStudio.master)
             }
         }
     }
@@ -2564,11 +2508,6 @@ private struct MaskSliders: View {
     }
 }
 
-/// A mask's colour pages (`MaskSliders`): its own mixer and wheels.
-private enum MaskColorPage: String, CaseIterable, Identifiable {
-    case mixer = "Mixer", wheels = "Wheels"
-    var id: String { rawValue }
-}
 
 /// The Detail tool: Texture, Clarity and Sharpening on the whole frame (`EditDetail.swift`;
 /// each mask has its own), Lens Blur (`LensBlur`; each mask adds to it), then noise reduction and RAW sharpening (RAFs, starting from

@@ -36,7 +36,9 @@ final class LensBlurTests: XCTestCase {
         for region in MaskRegion.allCases + MaskRegion.drawn where region != .skin {
             XCTAssertTrue(region.sliders.contains(.lensBlur), "\(region)")
         }
-        XCTAssertEqual(MaskRegion.background.sliderSections.last?.title, "Lens")
+        XCTAssertEqual(MaskRegion.background.sliderSections.last?.title, "Detail")
+        XCTAssertEqual(MaskRegion.background.sliderSections.last?.sliders.last, .lensBlur, "last of its Detail")
+        XCTAssertEqual(MaskRegion.person.sliderSections.last?.title, MaskRegion.lensSection, "the person's on its own")
         var s = EditSettings()
         s.layers = [Mask(mask: AutoMaskRef(.subject), adjustments: .init())]
         s.layers[0].adjustments.lensBlur = -0.5

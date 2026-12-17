@@ -44,7 +44,6 @@ final class EditorModel: ObservableObject {
         }
     }
     /// A mask's mixer's selected colour.
-    @Published var mixerColor = MixerColor.red
 
     @Published private(set) var phase = Phase.loading
     @Published var settings = EditSettings() {
