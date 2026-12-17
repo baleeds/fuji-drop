@@ -1,16 +1,83 @@
 [
-  {"file": "acne-forehead.jpg", "commons": "Acne_vulgaris_on_a_very_oily_skin.jpg",
-   "author": "Roshu Bangal", "license": "CC BY-SA 4.0", "note": "close-up, raised acne on oily skin"},
-  {"file": "older-woman.jpg", "commons": "Close-up_portrait_of_an_old_woman.jpg",
-   "author": "aunhtet0 (Pixabay)", "license": "Pixabay", "note": "deep wrinkles and strong shading to keep"},
-  {"file": "man-frontal.jpg", "commons": "Face_portrait_(Unsplash).jpg",
-   "author": "William Stitt (Unsplash)", "license": "Unsplash", "note": "dark skin, soft frontal light, sculpted shading"},
-  {"file": "woman-glasses.jpg", "commons": "Portrait-of-a-woman.jpg",
-   "author": "Mark Sherman", "license": "CC BY 2.0", "note": "backlit, red patches on the cheeks and chin"},
-  {"file": "freckles-smile.jpg", "commons": "Smiling_model_with_freckles.jpg",
-   "author": "Eddy Van 3000", "license": "CC BY-SA 2.0", "note": "freckles to keep, redness round the nose"},
-  {"file": "teen-cheek.jpg", "commons": "Teenager-with-acne.jpg",
-   "author": "Diariodaj", "license": "Public domain", "note": "close-up, flash, red acne spots"},
-  {"file": "redhead.jpg", "commons": "Woman_redhead_natural_portrait_1.jpg",
-   "author": "dusdin (Flickr), cropped by Gridge", "license": "CC BY 2.0", "note": "pale skin, freckles, soft light"}
+ {
+  "file": "candid-office.jpg",
+  "commons": "IanMurdock_(cropped).jpg",
+  "author": "Ilya Schurov, Computerra Weekly",
+  "license": "CC BY-SA 2.0",
+  "note": "everyday candid portrait, a few marks on the forehead and temple"
+ },
+ {
+  "file": "eyeroll-flash.jpg",
+  "commons": "Eyeroll.JPG",
+  "author": "Philwelch (English Wikipedia)",
+  "license": "GFDL / CC BY-SA 3.0",
+  "note": "indoor on-camera flash snapshot, mild acne"
+ },
+ {
+  "file": "event-candid.jpg",
+  "commons": "Wikimedia_Armenia_2018_67.jpg",
+  "author": "S K 121",
+  "license": "CC BY-SA 4.0",
+  "note": "event candid, mild blemishes, the young man in the middle",
+  "pick": [
+   0.56,
+   0.35
+  ]
+ },
+ {
+  "file": "moody-light.jpg",
+  "commons": "Andrej_Pejic%27s_face.jpg",
+  "author": "Christopher Macsurak",
+  "license": "CC BY 2.0",
+  "note": "low-key, cool light and deep shading, a few marks"
+ },
+ {
+  "file": "acne-forehead.jpg",
+  "commons": "Acne_vulgaris_on_a_very_oily_skin.jpg",
+  "author": "Roshu Bangal",
+  "license": "CC BY-SA 4.0",
+  "note": "close-up, raised acne on oily skin"
+ },
+ {
+  "file": "older-woman.jpg",
+  "commons": "Close-up_portrait_of_an_old_woman.jpg",
+  "author": "aunhtet0 (Pixabay)",
+  "license": "Pixabay",
+  "note": "deep wrinkles and strong shading to keep"
+ },
+ {
+  "file": "man-frontal.jpg",
+  "commons": "Face_portrait_(Unsplash).jpg",
+  "author": "William Stitt (Unsplash)",
+  "license": "Unsplash",
+  "note": "dark skin, soft frontal light, sculpted shading"
+ },
+ {
+  "file": "woman-glasses.jpg",
+  "commons": "Portrait-of-a-woman.jpg",
+  "author": "Mark Sherman",
+  "license": "CC BY 2.0",
+  "note": "backlit, red patches on the cheeks and chin"
+ },
+ {
+  "file": "freckles-smile.jpg",
+  "commons": "Smiling_model_with_freckles.jpg",
+  "author": "Eddy Van 3000",
+  "license": "CC BY-SA 2.0",
+  "note": "freckles to keep, redness round the nose"
+ },
+ {
+  "file": "teen-cheek.jpg",
+  "commons": "Teenager-with-acne.jpg",
+  "author": "Diariodaj",
+  "license": "Public domain",
+  "note": "close-up, flash, red acne spots"
+ },
+ {
+  "file": "redhead.jpg",
+  "commons": "Woman_redhead_natural_portrait_1.jpg",
+  "author": "dusdin (Flickr), cropped by Gridge",
+  "license": "CC BY 2.0",
+  "note": "pale skin, freckles, soft light"
+ }
 ]

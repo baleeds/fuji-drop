@@ -24,12 +24,17 @@ The proposed version:
    touched.
 2. **Heals blemishes by shape.** Small round red bumps (haemoglobin maxima, 0.4–2 % of the
    face's width, both Hessian eigenvalues alike) are filled in from the clean skin round them,
-   with fine texture put back. Creases and shadows curve one way only, so they aren't round;
-   freckles and moles are melanin, not haemoglobin; much darker centres (stubble, holes) and
-   anything near the mask's edge are skipped.
+   with fine texture put back. A spot is skipped when it is:
+   - long rather than round (creases, a shadow's edge);
+   - browner than it is redder (freckles, moles, stubble);
+   - much darker than the skin round it (0.75 stops: hair, holes);
+   - in deep shadow (below ~2 % grey, where colour is mostly noise), or where the light itself
+     changes by half a stop across it (a shadow's edge, a patch of light);
+   - near the skin mask's edge, or on the nose tip and wings (round, red, and the face's own).
 
 Masks follow the app's: MediaPipe Face Landmarker (the Face Mesh the app converts) for the face
-oval less eyes, brows and lips, and the selfie multiclass segmenter's "others" and hair classes
+oval less eyes, brows and lips (carried up a quarter of the face's height to the hairline, as the
+app widens skin to the head), and the selfie multiclass segmenter's "others" and hair classes
 (the app's `FaceAccessories`, `sureAccessory`, `sureHair`) to take out glasses and hair. Close-ups
 with no face found fall back to a colour skin mask.
 

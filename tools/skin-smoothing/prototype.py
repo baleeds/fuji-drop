@@ -119,7 +119,16 @@ def face_skin(rgb8):
             cv2.fillConvexPoly(m, hull, 255)
             return m
 
-        oval = poly(C.FACE_LANDMARKS_FACE_OVAL)
+        # The oval stops short of the hairline; the app widens skin to the whole head
+        # (`FaceParts.with(skin:)`), so the forehead is carried up by a quarter of the face's
+        # height here, and hair (the segmenter's hair class) taken out again below.
+        ovi = sorted({c.start for c in C.FACE_LANDMARKS_FACE_OVAL} | {c.end for c in C.FACE_LANDMARKS_FACE_OVAL})
+        ov = p[ovi]
+        fh = float(p[:, 1].max() - p[:, 1].min())
+        top = ov[ov[:, 1] < np.percentile(ov[:, 1], 35)].copy()
+        top[:, 1] -= fh * 0.25
+        oval = np.zeros((h, w), np.uint8)
+        cv2.fillConvexPoly(oval, cv2.convexHull(np.concatenate([ov, top]).astype(np.int32)), 255)
         cut = np.zeros_like(oval)
         for part in (C.FACE_LANDMARKS_LEFT_EYE, C.FACE_LANDMARKS_RIGHT_EYE,
                      C.FACE_LANDMARKS_LEFT_EYEBROW, C.FACE_LANDMARKS_RIGHT_EYEBROW, C.FACE_LANDMARKS_LIPS):
@@ -128,9 +137,14 @@ def face_skin(rgb8):
         cut = cv2.dilate(cut, None, iterations=max(1, int(fw * 0.015)))
         x0, y0 = p.min(0)
         x1, y1 = p.max(0)
-        bare = 1 - accessories(rgb8, (x0, y0, x1, y1))
+        bare = 1 - accessories(rgb8, (x0, y0 - fh * 0.25, x1, y1))
         skin = ((oval > 0) & (cut == 0)).astype(np.float32) * bare
-        faces.append(dict(width=fw, bounds=(x0, y0, x1, y1), skin=skin))
+        # Nose tip and wings: round, often redder bumps of the face's own form, never healed.
+        nose = np.zeros((h, w), np.float32)
+        for i, r in ((1, 0.08), (4, 0.06), (2, 0.06), (94, 0.05), (98, 0.06), (327, 0.06), (129, 0.06), (358, 0.06),
+                     (64, 0.05), (294, 0.05)):
+            cv2.circle(nose, (int(p[i, 0]), int(p[i, 1])), int(fw * r), 1.0, -1)
+        faces.append(dict(width=fw, bounds=(x0, y0 - fh * 0.25, x1, y1), skin=skin, nose=nose))
     return faces
 
 
@@ -309,7 +323,7 @@ def clean_skin(stops, skin, face_width):
     return skin * (1 - bad)
 
 
-def smooth_proposed(lin, skin, face_width, a, debug=None):
+def smooth_proposed(lin, skin, face_width, a, debug=None, avoid=None):
     fine = face_width * 0.008
     wide = face_width * 0.06
     stops = np.log2(np.maximum(lin, 0) + TOE)
@@ -338,7 +352,23 @@ def smooth_proposed(lin, skin, face_width, a, debug=None):
     # Much darker centres are hair (stubble, a stray eyelash) or holes, not blemishes.
     shade = stops.mean(2)
     darker = skin_average(shade, m, face_width * 0.02) - blur(shade, face_width * 0.004)
-    peak = peak & (inside > 0) & (darker < 0.35)
+    # Deep shadow (below about 1.5 % grey) has too little light for its colour to mean much:
+    # the noise there makes spots of its own.
+    lit = shade > np.log2(0.02)
+    # Nor along a shadow's edge or round a patch of light: where the light itself changes by more
+    # than half a stop across a spot's width, a round-looking bump is the light's, not the skin's.
+    s_ = blur(shade, face_width * 0.03)  # broader than a spot, so a raised spot's own relief doesn't count
+    gy, gx = np.gradient(s_)
+    lit = lit & (np.hypot(gx, gy) * face_width * 0.03 < 0.5) & (np.abs(s_ - skin_average(shade, m, face_width * 0.08)) < 0.5)
+    # Redder than it is browner: moles, freckles and stubble stand out in melanin more than in
+    # haemoglobin; a blemish the other way round.
+    near = face_width * 0.02
+    h_out = blur(h, face_width * 0.004) - skin_average(h, m, near)
+    mel_out = blur(mel, face_width * 0.004) - skin_average(mel, m, near)
+    red = h_out > np.maximum(mel_out, 0) * 1.0
+    peak = peak & (inside > 0) & (darker < 0.75) & lit & red
+    if avoid is not None:
+        peak = peak & (avoid < 0.5)
     heal = heal_mask(score, radius, peak, threshold=0.1, shape=h.shape)
     heal = heal * blur(inside.astype(np.float32), face_width * 0.006)
     heal = blur(heal, max(1.0, face_width * 0.003)) * blur((skin > 0.5).astype(np.float32), face_width * 0.004)
@@ -392,14 +422,19 @@ def main():
         found = bool(faces)
         if not faces:
             faces = colour_skin(rgb8)
-        face = max(faces, key=lambda f: f["width"])
+        if "pick" in s:  # the face nearest a point (shares of the picture's width and height)
+            px, py = s["pick"][0] * rgb8.shape[1], s["pick"][1] * rgb8.shape[0]
+            face = min(faces, key=lambda f: (sum(f["bounds"][::2]) / 2 - px) ** 2 + (sum(f["bounds"][1::2]) / 2 - py) ** 2)
+        else:
+            face = max(faces, key=lambda f: f["width"])
         x0, y0, x1, y1 = crop_box(face, rgb8.shape)
         lin = srgb_to_linear(rgb8[y0:y1, x0:x1].astype(np.float32) / 255).astype(np.float32)
         skin = face["skin"][y0:y1, x0:x1]
         fw = face["width"]
         today = smooth_today(lin, skin, fw, args.amount)
         dbg = {}
-        proposed = smooth_proposed(lin, skin, fw, args.amount, dbg)
+        nose = face["nose"][y0:y1, x0:x1] if "nose" in face else None
+        proposed = smooth_proposed(lin, skin, fw, args.amount, dbg, avoid=nose)
         stem = os.path.splitext(s["file"])[0]
         names = {}
         for tag, img in (("original", lin), ("today", today), ("proposed", proposed)):
