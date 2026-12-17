@@ -46,6 +46,24 @@ public struct FaceParts: @unchecked Sendable {
 
     public func mask(_ part: Part) -> CIImage? { masks[part] }
 
+    /// What's measured once from these faces over the whole frame and kept as long as they are
+    /// (`EyeShadows`' grids): every view of the photo then uses the same, where a zoomed view's
+    /// decode holds only the area it shows (stretched past it).
+    let kept = Kept()
+
+    final class Kept: @unchecked Sendable {
+        private let lock = NSLock()
+        private var eyeShadows: [EyeShadows.Grid]?
+
+        /// The grids kept, else `make()`'s, kept when made over the whole frame (`wholeFrame`).
+        func eyeShadows(wholeFrame: Bool, _ make: () -> [EyeShadows.Grid]) -> [EyeShadows.Grid] {
+            if let kept = lock.withLock({ eyeShadows }) { return kept }
+            let made = make()
+            if wholeFrame { lock.withLock { eyeShadows = made } }
+            return made
+        }
+    }
+
     /// The same faces with their skin widened to heads and necks (`PeopleMask.refiningSkin`: up to
     /// the hairline, chins, necks, ears), which Face Enhance smooths and the People mask shows.
     func with(skin: CIImage) -> FaceParts {

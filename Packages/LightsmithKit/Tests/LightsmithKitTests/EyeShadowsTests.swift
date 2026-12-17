@@ -142,9 +142,59 @@ final class EyeShadowsTests: XCTestCase {
         XCTAssertEqual(mean(l.colour.enumerated().filter { $0.offset % 3 == 2 }.map(\.element), rows: 92..<112), 0, accuracy: 0.001)
     }
 
+    // MARK: Creases
+
+    /// A 300-px patch of skin, the face 600 wide (crease scale 12 px, pores 2), with a little
+    /// texture, a crease (a dark line 6 px wide, 0.5 stops) and a freckle (a dot 10 px across, as
+    /// dark).
+    private func creasePatch(crease: Bool = true, freckle: Bool = true) -> [Float] {
+        let n = 300
+        var rng = SystemRandomNumberGenerator()
+        var L = [Float](repeating: -2, count: n * n)
+        for i in 0..<(n * n) { L[i] += Float.random(in: -0.04...0.04, using: &rng) }
+        for y in 0..<n {
+            for x in 0..<n {
+                let i = y * n + x
+                if crease, (147...152).contains(y), (60..<240).contains(x) { L[i] -= 0.5 }
+                if freckle, (x - 150) * (x - 150) + (y - 60) * (y - 60) <= 25 { L[i] -= 0.5 }
+            }
+        }
+        return L
+    }
+
+    func testACreaseIsLiftedAndAFreckleIsNot() {
+        let n = 300
+        let depth = EyeShadows.creaseDepth(creasePatch(), width: n, height: n, faceWidth: 600,
+                                           reach: [Float](repeating: 1, count: n * n))
+        let onCrease = depth[150 * n + 150], onFreckle = depth[60 * n + 150], onSkin = depth[230 * n + 150]
+        print(String(format: "crease %.2f, freckle %.2f, skin %.2f stops", onCrease, onFreckle, onSkin))
+        XCTAssertGreaterThan(onCrease, 0.3)
+        XCTAssertLessThan(onFreckle, 0.05)
+        XCTAssertEqual(onSkin, 0, accuracy: 0.01)
+    }
+
+    /// Skin with only its texture: nothing stands out of it, nothing is lifted.
+    func testTextureAloneIsLeftAlone() {
+        let n = 300
+        let depth = EyeShadows.creaseDepth(creasePatch(crease: false, freckle: false), width: n, height: n, faceWidth: 600,
+                                           reach: [Float](repeating: 1, count: n * n))
+        XCTAssertLessThan(depth.max() ?? 1, 0.05)
+    }
+
+    /// A face's grids are kept only when measured over the whole frame: a zoomed view's decode
+    /// is the area it shows, stretched past it.
+    func testGridsAreKeptFromTheWholeFrame() {
+        let kept = FaceParts.Kept()
+        let grid = EyeShadows.Grid(width: 1, height: 1, origin: .zero, scale: 1, upper: [0], lower: [0], colour: [0, 0, 0],
+                                   strength: 0.5, face: 0)
+        XCTAssertEqual(kept.eyeShadows(wholeFrame: false) { [grid] }.count, 1)
+        XCTAssertEqual(kept.eyeShadows(wholeFrame: true) { [] }.count, 0, "a zoomed view's grids aren't kept")
+        XCTAssertEqual(kept.eyeShadows(wholeFrame: false) { [grid, grid] }.count, 0, "the whole frame's are, for every view")
+    }
+
     func testAGridLiesWhereItWasMeasured() {
         let grid = EyeShadows.Grid(width: 100, height: 50, origin: CGPoint(x: 200, y: 100), scale: 0.5,
-                                   upper: [], lower: [], colour: [])
+                                   upper: [], lower: [], colour: [], strength: 0, face: 0)
         let picture = CGRect(x: 0, y: 0, width: 1000, height: 800)
         // The same picture rendered twice the size: 200 × 100 picture pixels at (200, 100) from the
         // top, i.e. y 600…700 from the bottom, doubled.

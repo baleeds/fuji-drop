@@ -32,10 +32,15 @@ Enhance sliders, next to Smooth Skin, Eyes, Teeth, Lips and Hair (`EditRenderer.
   other; the magnitude can rise). Every pixel loses the same share of its shortfall, 85 % at
   full strength: the shadow gets shallower, not reshaped. A per-pixel strength (a gate on each
   pixel's own shortfall, or a share rising with it) took more off some depths than others.
-- **Auto** sets Brow Shadow 0.5 (about 43 % of a shadow's depth taken away) and Under Eyes
-  0.25 (about 21 %: taking someone's under-eyes away changes how they look) on every photo with
-  faces; nothing happens on evenly lit faces. Owner's call, Dec 17 (was 1.0 and 0.5). To be
-  tuned on the owner's photos.
+- **Auto** sets Brow Shadow 0.66 (about 56 % of a shadow's depth taken away) and Under Eyes
+  0.33 (about 28 %, its creases with it: taking someone's under-eyes away changes how they look)
+  on every photo with faces; nothing happens on evenly lit faces. Owner's call, Dec 16, after
+  creases (was 0.5 and 0.25; before that 1.0 and 0.5). To be tuned on the owner's photos.
+
+- **Under Eyes lifts its creases too** (owner, Dec 16, after the crease prototype: skin lifted
+  round creases left as dark read as drawn on). Each crease loses the same share as the face's
+  skin (Under Eyes × the face's strength), not a fixed share; a strong crease change when the
+  slider is pushed hard is fine.
 
 ## How it works (`EyeShadows.swift`)
 
@@ -66,10 +71,25 @@ agree and no slider changes what's measured:
 6. **Colour** (Under Eyes only): each channel's stops off the luminance, the reference's against
    the region's own, × the same weights, only as far as light is lifted there.
 
-Kept per face (held with the decode, `HeldMaps.object`): Brow Shadow's log gain, and Under Eyes'
+Kept per face, measured over the whole frame and kept with the faces (`FaceParts.kept`: a zoomed
+view's decode is only the area it shows, stretched past it, so it uses the fit view's or the
+save's; until one exists it measures its own, held with its decode): Brow Shadow's log gain, and Under Eyes'
 per channel. Each render: gain = 2^(brow × upper + under × (lower + colour)) on the grid, laid
 over the picture (smooth, so scaled plainly), multiplied in. Before skin smoothing, so Smooth Skin
 evens the result.
+
+**Creases** (Under Eyes only, `measureCreases`), per face, once per held decode (`HeldMaps`),
+from the guide at the rendering's size, on a grid where the face is at most 400 px wide; faces
+under 100 px wide in the picture (the reference decode) are left alone, judged there so the
+preview and the save agree:
+log₂ luminance; pores closed away (a square 0.004 × fw); then a closing along a line 0.02 × fw
+each side, in eight directions: a crease's depth (closed − before) is ~0 along it and full across
+it, a freckle's full in every one, so depth = most − least over the directions. Blurred 0.003 ×
+fw. Only below the eye line, inside the region, clear of the eyes (grown 0.03 × fw: the lower
+lid's rim and lashes are lines too). A floor of twice the region's median depth (at least 0.03
+stops) comes off every pixel, softly, so skin texture and noise stay. Held at full amount,
+1.5 · tanh(strength × depth / 1.5) (as `Grid.lower`), only for faces with a strength; each render:
+gain = 2^(Under Eyes × that), laid over the picture like the grid.
 
 ## Prototype results (Dec 16)
 
@@ -99,3 +119,18 @@ Separate strengths above and below the eye were tried: a sun shadow's lower half
 - Hard side light: the shadowed eye's surroundings are dark too, so little should lift, but it's
   untested.
 - Bags past the dark crease (the bulge's highlight) are shape: not this tool.
+- Creases: the shadow line beside the nose is lifted on some faces (DSCF3478-0, tilted and
+  smiling): it's shape, not a crease.
+
+## Crease prototype (Dec 16)
+
+On the owner's samples (`EyeCreaseProbeTests`, crops in `build/eye-creases/`; 54 faces at least
+350 px wide at full size). First try, a closing at crease scale less one at pore scale: freckles
+lifted, and the lower lid's rim. Line-shaped only (eight directions) kept freckles; 0.03 × fw
+clear of the eyes kept the rim. On a dim, noisy face (DSCF5575-0) noise was lifted all over until
+the floor (its median depth 0.13 stops, twice that comes off). Floors across faces 0.03–0.40
+stops. The owner compared creases at the face's own share against a fixed 60 %: the face's own.
+Measuring at full size took 0.08–4.7 s a photo on the Mac (a 1217-px face); on a grid capped at a
+400-px face, 0.15–0.23 s for one or two faces, 0.85 s for twelve (DSCF0575), 0.02–0.17 s at a
+2048-px preview. Synthetic (`EyeShadowsTests`): a 0.5-stop line 6 px wide (face 600) found
+0.42 deep, a freckle as dark 0.00, textured skin 0.00.

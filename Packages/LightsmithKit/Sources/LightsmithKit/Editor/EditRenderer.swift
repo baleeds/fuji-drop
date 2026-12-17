@@ -926,7 +926,7 @@ extension EditRenderer {
     /// necks, `FaceParts.with(skin:)`). `eyes`: whites lose colour (red) and brighten; irises gain
     /// colour and fine contrast. `teeth`: lose colour (yellow) and brighten. `lips`: gain
     /// colour. `brow`, `under`: Brow Shadow and Under Eyes, the skin round the eyes evened toward
-    /// the skin round it (`EyeShadows`), first, so the skin's smoothing evens what they lift.
+    /// the skin round it, Under Eyes' creases with it (`EyeShadows`), first, so the skin's smoothing evens what they lift.
     /// Sizes follow the faces' median width at this rendering's scale; only the faces'
     /// surroundings are worked on.
     static func faceEnhance(_ image: CIImage, guide: CIImage, skin: Double, eyes: Double, teeth: Double, lips: Double,
