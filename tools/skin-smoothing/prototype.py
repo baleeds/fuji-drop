@@ -323,6 +323,49 @@ def clean_skin(stops, skin, face_width):
     return skin * (1 - bad)
 
 
+def blemishes(h, mel, shade, m, allowed, face_width):
+    """Blemishes as a soft mask: patches clearly redder than the skin round them, any shape, as
+    long as they're small.
+
+    - Redder: haemoglobin's departure from the skin's average round it (2 % of the face's width)
+      over 0.1, at a little above pore size (0.3 %); its strongest point 5 times the face's own
+      spread of redness above its median (and over 0.16).
+    - Not browner: a patch whose melanin departs more than its haemoglobin (a mole, a freckle,
+      stubble) isn't one.
+    - Not much darker (0.75 stops) than the skin round it: hair, holes.
+    - Small: 0.5 % to 5 % of the face's width at its longest. Larger or long patches are a flush,
+      a red crease or the light, left to the evening above.
+    Each patch is grown by a little more than its own edge so the healing covers its halo."""
+    near = face_width * 0.02
+    h_out = blur(h, face_width * 0.003) - skin_average(h, m, near)
+    mel_out = blur(mel, face_width * 0.003) - skin_average(mel, m, near)
+    darker = skin_average(shade, m, near) - blur(shade, face_width * 0.003)
+    core = (h_out > 0.1) & (h_out > np.maximum(mel_out, 0)) & (darker < 0.75) & allowed
+    # How much this face's redness varies anyway (robust spread over the skin a spot may be on):
+    # a patch's strongest point must stand out by 5 times that, and by 0.16 at least.
+    v = h_out[allowed & (m > 0.5)]
+    med = float(np.median(v)) if v.size else 0.0
+    sigma = 1.4826 * float(np.median(np.abs(v - med))) if v.size else 0.0
+    peak_needed = max(0.16, med + 5 * sigma)
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(core.astype(np.uint8), connectivity=8)
+    out = np.zeros(h.shape, np.float32)
+    lo, hi = face_width * 0.005, face_width * 0.05
+    for i in range(1, n):
+        x, y, w, hgt, area = stats[i]
+        if max(w, hgt) > hi or max(w, hgt) < lo:
+            continue
+        sel = labels[y:y + hgt, x:x + w] == i
+        if h_out[y:y + hgt, x:x + w][sel].max() < peak_needed:
+            continue
+        # Long and thin (a crease): its area is small against its length squared.
+        if area < 0.2 * max(w, hgt) ** 2 and max(w, hgt) > face_width * 0.015:
+            continue
+        out[y:y + hgt, x:x + w][sel] = 1
+    grow = max(1, int(round(face_width * 0.005)))
+    out = cv2.dilate(out, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * grow + 1,) * 2))
+    return blur(out, max(1.0, face_width * 0.003))
+
+
 def smooth_proposed(lin, skin, face_width, a, debug=None, avoid=None):
     fine = face_width * 0.008
     wide = face_width * 0.06
@@ -340,41 +383,27 @@ def smooth_proposed(lin, skin, face_width, a, debug=None, avoid=None):
     h_new = h - a * take
     evened = stops + ((h_new - h)[..., None] * HB)
 
-    # 2. Blemishes: small round red bumps (haemoglobin maxima) are healed: their light and colour
-    #    filled in from the clean skin round them (normalised convolution), with fine texture put
-    #    back so they don't read as flat patches. Freckles and moles are melanin, so they aren't
-    #    found; creases and shadows aren't round.
-    score, radius, peak = spots(h, m, face_width, +1)
-    # Spots are only looked for well inside the skin: a mask's edge (glasses, hair, the jaw)
-    # makes round-looking bumps of its own.
+    # 2. Blemishes: small red patches (`blemishes`) are healed: their light and colour filled in
+    #    from the clean skin round them (normalised convolution), with pore-sized texture put back
+    #    so they don't read as flat patches (only pores: a spot's head is coarser, and stays out).
+    # Where a spot may be: well inside the skin (a mask's edge makes bumps of its own), lit
+    # (deep shadow's colour is mostly noise), not across the light's own edges, not on the nose
+    # tip and wings (round, red, and the face's own).
     inside = cv2.erode((skin > 0.5).astype(np.uint8), np.ones((3, 3), np.uint8), iterations=max(1, int(face_width * 0.02)))
-    # A red spot is about as light as the skin round it (a little darker, or a lighter head).
-    # Much darker centres are hair (stubble, a stray eyelash) or holes, not blemishes.
     shade = stops.mean(2)
-    darker = skin_average(shade, m, face_width * 0.02) - blur(shade, face_width * 0.004)
-    # Deep shadow (below about 1.5 % grey) has too little light for its colour to mean much:
-    # the noise there makes spots of its own.
-    lit = shade > np.log2(0.02)
-    # Nor along a shadow's edge or round a patch of light: where the light itself changes by more
-    # than half a stop across a spot's width, a round-looking bump is the light's, not the skin's.
     s_ = blur(shade, face_width * 0.03)  # broader than a spot, so a raised spot's own relief doesn't count
     gy, gx = np.gradient(s_)
-    lit = lit & (np.hypot(gx, gy) * face_width * 0.03 < 0.5) & (np.abs(s_ - skin_average(shade, m, face_width * 0.08)) < 0.5)
-    # Redder than it is browner: moles, freckles and stubble stand out in melanin more than in
-    # haemoglobin; a blemish the other way round.
-    near = face_width * 0.02
-    h_out = blur(h, face_width * 0.004) - skin_average(h, m, near)
-    mel_out = blur(mel, face_width * 0.004) - skin_average(mel, m, near)
-    red = h_out > np.maximum(mel_out, 0) * 1.0
-    peak = peak & (inside > 0) & (darker < 0.75) & lit & red
+    lit = ((shade > np.log2(0.02)) & (np.hypot(gx, gy) * face_width * 0.03 < 0.5)
+           & (np.abs(s_ - skin_average(shade, m, face_width * 0.08)) < 0.5))
+    allowed = (inside > 0) & lit
     if avoid is not None:
-        peak = peak & (avoid < 0.5)
-    heal = heal_mask(score, radius, peak, threshold=0.1, shape=h.shape)
-    heal = heal * blur(inside.astype(np.float32), face_width * 0.006)
-    heal = blur(heal, max(1.0, face_width * 0.003)) * blur((skin > 0.5).astype(np.float32), face_width * 0.004)
+        allowed &= avoid < 0.5
+    heal = blemishes(h, mel, shade, m, allowed, face_width)
+    if debug is not None:
+        debug["allowed"] = allowed
     keep = (1 - np.clip(heal * 1.5, 0, 1)) * m
     ring = max(2.0, face_width * 0.02)
-    texture = evened - blur(evened, fine)
+    texture = evened - blur(evened, face_width * 0.003)
     filled = blur(evened * keep[..., None], ring) / (blur(keep, ring)[..., None] + 1e-4) + texture
     hw = a * heal[..., None]
     healed = evened * (1 - hw) + filled * hw

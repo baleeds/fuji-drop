@@ -22,15 +22,20 @@ The proposed version:
    the skin"). Only haemoglobin is evened, toward the skin's own average round it (6 % of the
    face's width), and only at sizes above pores. The channels' mean, light and shading, is not
    touched.
-2. **Heals blemishes by shape.** Small round red bumps (haemoglobin maxima, 0.4–2 % of the
-   face's width, both Hessian eigenvalues alike) are filled in from the clean skin round them,
-   with fine texture put back. A spot is skipped when it is:
-   - long rather than round (creases, a shadow's edge);
-   - browner than it is redder (freckles, moles, stubble);
-   - much darker than the skin round it (0.75 stops: hair, holes);
-   - in deep shadow (below ~2 % grey, where colour is mostly noise), or where the light itself
-     changes by half a stop across it (a shadow's edge, a patch of light);
-   - near the skin mask's edge, or on the nose tip and wings (round, red, and the face's own).
+2. **Heals blemishes, whatever their shape.** Patches clearly redder than the skin round them
+   are filled in from the clean skin round them, with only pore-sized texture put back (a
+   spot's head is coarser, so it stays out). A patch counts when it is:
+   - redder than the skin round it (2 % of the face's width) by 0.1, and at its strongest by 5
+     times that face's own spread of redness (so a blotchy face isn't healed all over);
+   - small: 0.5 % to 5 % of the face's width at its longest, and not long and thin (a red
+     crease). Acne marks are often oval, lumpy or merged, so roundness isn't asked for;
+   - redder than it is browner (moles, freckles and stubble are melanin);
+   - not much darker (0.75 stops) than the skin round it (hair, holes);
+   - lit (above ~2 % grey, where colour is mostly noise), not across the light's own edges, not
+     near the skin mask's edge, and not on the nose tip and wings.
+
+   (A first version asked for round spots, by the Hessian's curvature. It missed most acne
+   marks, which aren't round, and the light it was meant to protect barely shows in redness.)
 
 Masks follow the app's: MediaPipe Face Landmarker (the Face Mesh the app converts) for the face
 oval less eyes, brows and lips (carried up a quarter of the face's height to the hairline, as the
