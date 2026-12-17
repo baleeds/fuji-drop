@@ -146,7 +146,7 @@ final class PortraitFormatTests: XCTestCase {
 
     /// Every scene and drawn mask has the same sliders, in Light, Color and Detail (Lens Blur last).
     func testOneSliderSetForEveryMask() {
-        for region in MaskRegion.allCases + MaskRegion.drawn where !region.isPeople {
+        for region in MaskRegion.allCases + MaskRegion.drawn + [.people] where !region.isPeople {
             XCTAssertEqual(region.sliderSections.map(\.title), ["Light", "Color", "Detail"], "\(region)")
             XCTAssertEqual(region.sliderSections.flatMap(\.sliders), MaskRegion.sharedSliders + [.lensBlur], "\(region)")
             XCTAssertTrue(region.hasColorTools)
@@ -265,5 +265,73 @@ final class PortraitFormatTests: XCTestCase {
 
     private func pixels(_ image: CIImage) -> [Float] {
         EditRenderer.rgbaFloats(image, bounds: image.extent.integral, colorSpace: EditRenderer.linearSRGB)
+    }
+
+    // MARK: Portrait and the People mask (step 2.3)
+
+    /// Portrait's Person and Skin are the person and skin layers: moving one adds both, and they
+    /// aren't in the Masks list; Reset takes them and Face Enhance back to none.
+    func testPortraitIsThePersonAndSkinLayers() {
+        var s = EditSettings()
+        XCTAssertFalse(s.usesPortrait)
+        s[.person].shadows = 0.3
+        XCTAssertNotNil(s.layerIndex(.person))
+        XCTAssertNotNil(s.layerIndex(.skin))
+        s[.skin].highlights = -0.2
+        s.faceIris = 0.4
+        XCTAssertTrue(s.usesPortrait)
+        XCTAssertTrue(s.listedMaskItems.isEmpty, "Portrait's layers aren't listed")
+        XCTAssertEqual(s.maskItems.count, 1, "the iPhone's People item, until milestone 3")
+        XCTAssertEqual(MaskRegion.person.title, "Person")
+        XCTAssertEqual(MaskRegion.person.sliders, [.exposure, .contrast, .highlights, .shadows, .lensBlur])
+
+        s.resetPortrait()
+        XCTAssertFalse(s.usesPortrait)
+        XCTAssertNotNil(s.layerIndex(.person), "the layers stay")
+    }
+
+    /// An older edit's People (the person and skin) opens as Portrait's Person and Skin, its
+    /// version unchanged.
+    func testOlderPeopleIsPortrait() throws {
+        var s = EditSettings()
+        s[.person] = .init(exposure: 0.3, contrast: 0.1)
+        s[.skin] = .init(saturation: 0.04)
+        XCTAssertLessThan(s.forStorage.version, EditSettings.portraitVersion)
+        let back = try XCTUnwrap(EditSettings.decode(s.forStorage.encoded()))
+        XCTAssertEqual(back[.person].exposure, 0.3)
+        XCTAssertTrue(back.usesPortrait)
+        XCTAssertTrue(back.listedMaskItems.isEmpty)
+    }
+
+    /// People in Masks is a mask like any other on the person mask: every mask's sliders, listed,
+    /// inverted and duplicated as others are, in the people group, saved as 32, reading back.
+    func testPeopleIsANormalMask() throws {
+        var s = EditSettings()
+        let id = s.addMaskItem(.people)
+        XCTAssertNil(s.layerIndex(.person), "not Portrait's")
+        XCTAssertEqual(s.listedMaskItems.map(\.id), [id])
+        XCTAssertFalse(s.listedMaskItems[0].isPeople)
+        XCTAssertEqual(MaskRegion.people.title, "People")
+        XCTAssertEqual(MaskRegion.people.maskGroup, MaskRegion.person.maskGroup)
+        XCTAssertTrue(MaskRegion.people.highlightsTuning == MaskRegion.person.highlightsTuning)
+        XCTAssertFalse(MaskRegion.allCases.contains(.people), "measures nothing of its own")
+        let ids = Set((MaskRegion.allCases + [.people]).map(Mask.regionID))
+        XCTAssertEqual(ids.count, MaskRegion.allCases.count + 1, "its own fixed id")
+        XCTAssertNotNil(s.duplicateLayer(id: id))
+        s.toggleInverted(id: id)
+        XCTAssertTrue(s.layers[0].inverted)
+
+        // Even with nothing set: older apps don't know the region.
+        XCTAssertEqual(s.forStorage.version, EditSettings.portraitVersion)
+        s[layer: id].clarity = 0.3
+        let back = try XCTUnwrap(EditSettings.decode(s.forStorage.encoded()))
+        XCTAssertEqual(back.layers.first?.region, .people)
+        XCTAssertEqual(back[layer: id].clarity, 0.3)
+
+        // As a part of another mask (Sky less People) too.
+        var t = EditSettings()
+        let sky = t.addMaskItem(.sky)
+        XCTAssertNotNil(t.addSelection(.people, mode: .subtract, toLayer: sky))
+        XCTAssertEqual(t.forStorage.version, EditSettings.portraitVersion)
     }
 }

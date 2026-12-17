@@ -11,8 +11,8 @@ import UniformTypeIdentifiers
 /// 1. RAW decode (`CIRAWFilter`), scene-linear (`decode`): exposure, white balance and (RAFs)
 ///    noise reduction and sharpening, Apple's tone steps off, highlight headroom kept.
 /// 2. `finish`: dehaze, Highlights/Shadows and the masks' tone on the light, the stock,
-///    Whites/Blacks, the masks' colour, Face Enhance, colour (Vibrance, Saturation, the mixer
-///    and wheels), halation, grain, straighten, crop, vignette. Global, or driven by maps measured at a fixed size (`EditAnalysis`,
+///    Whites/Blacks, the masks' colour, Face Enhance, colour (Vibrance, Saturation, the colour
+///    editor and wheels), halation, grain, straighten, crop, vignette. Global, or driven by maps measured at a fixed size (`EditAnalysis`,
 ///    `EditMasks`), so the 1500 px preview and the 16 MP output match.
 ///
 /// Decoding takes ~50 ms at screen size on an iPhone 16 and the rest 2–4 ms (spike check 5),
@@ -694,7 +694,7 @@ extension EditRenderer {
             let people = region.sceneGroup != nil ? masks.mattedPerson ?? masks.people?.person : nil
             let stored = self.stored(region)
             guard !steps.isIdentity else {
-                if region == .person { return person }
+                if region.measured == .person { return person }
                 if let (image, matted) = stored {
                     guard people != nil else { return lay(image, matted: matted) }
                     return EditRenderer.held("region \(region)\(matted ? " matted" : "")", from: [image, people]) {
@@ -724,7 +724,7 @@ extension EditRenderer {
         /// A region's own mask as kept (its size, not the picture's), and whether it's matted
         /// (the bright areas and the Subject, half size). Nil for a scene map not yet baked.
         private func stored(_ region: MaskRegion) -> (CIImage, matted: Bool)? {
-            switch region {
+            switch region.measured {
             case .person:
                 if let matted = masks.mattedPerson { return (matted, true) }
                 return masks.people.map { ($0.person, false) }

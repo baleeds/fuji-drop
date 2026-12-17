@@ -200,21 +200,26 @@ final class MacEditorModel: ObservableObject {
     @Published var tool = Tool.opening {
         didSet {
             guard tool != oldValue else { return }
-            if tool == .masks { findMasks() }
+            if tool == .masks || tool == .portrait { findMasks() }
             if tool == .stock { scheduleThumbnails(); Task { await refreshRefinedStocks() } }
             if tool != .masks { selectionOpen = false; showMask = false }
             if tool != .detail { showBlurMap = false }
             if tool != .detail, tool != .masks { showSharpening = false }
             if tool != .light { pickingNeutral = false }
-            if tool != .color, tool != .masks || maskColorPage != .ranges { pickingColor = nil; showRange = false }
             pickedChanged()
-            refreshStudioProbe()
+            rangesPageChanged()
         }
+    }
+
+    /// The tools that change what's in the frame, run as modes (Crop, Remove), not tabs.
+    enum FrameTool {
+        case crop, remove
+        var tool: Tool { self == .crop ? .crop : .remove }
     }
 
     /// Crop or Remove while it's on (docs/PORTRAIT-PLAN.md › Crop and Remove as tool modes): its
     /// panel over the tabs, with Cancel and Done; the tab under it as it was left. Nil when none is.
-    @Published private(set) var frameTool: Tool? {
+    @Published private(set) var frameTool: FrameTool? {
         didSet {
             guard frameTool != oldValue else { return }
             if oldValue == .remove { selectedRemoval = nil; endRemoving() }
@@ -226,12 +231,12 @@ final class MacEditorModel: ObservableObject {
     private var frameToolStart: EditSettings?
 
     /// The tool the Reset at the top of the panel resets: the frame tool while one's on.
-    var panelTool: Tool { frameTool ?? tool }
+    var panelTool: Tool { frameTool?.tool ?? tool }
 
     /// Crop or Remove started (its toolbar button, C or R); the same one again is its Done, and
     /// the other one ends it with Done first. Before and Split go off for Crop's frame.
-    func startTool(_ t: Tool) {
-        guard t.changesFrame, phase == .ready else { return }
+    func startTool(_ t: FrameTool) {
+        guard phase == .ready else { return }
         let again = frameTool == t
         finishTool(keep: true)
         guard !again else { return }
@@ -248,16 +253,18 @@ final class MacEditorModel: ObservableObject {
     /// started, one undo step. Nothing if no tool's on.
     func finishTool(keep: Bool) {
         guard let t = frameTool else { return }
-        if !keep, let start = frameToolStart {
+        let start = frameToolStart
+        // The tool off first, then the edit put back: one render for both.
+        frameToolStart = nil
+        frameTool = nil
+        if !keep, let start {
             // A fill still under way would land after: dropped.
             if t == .remove, filling != nil { fills.reset() }
             var s = settings
-            s.copy(t.part, from: start)
+            s.copy(t.tool.part, from: start)
             if s != settings { settings = s }
             if t == .crop { syncAspect() }
         }
-        frameToolStart = nil
-        frameTool = nil
     }
 
     /// A tab (its click or ⌘number): the tool that's on ends with Done, then the tab shows.
@@ -276,8 +283,7 @@ final class MacEditorModel: ObservableObject {
     @Published var maskColorPage: MaskColorPage? {
         didSet {
             guard maskColorPage != oldValue else { return }
-            if maskColorPage != .ranges { pickingColor = nil; showRange = false }
-            refreshStudioProbe()
+            rangesPageChanged()
         }
     }
     @Published var refineryPage = RefineryPage.editor {
@@ -310,12 +316,21 @@ final class MacEditorModel: ObservableObject {
     /// The colour editor the pages edit: the Refinery's draft stock's while it's open (curves and
     /// warp too), the selected mask's while its Ranges show (`maskStudioLayer`), else the photo's own.
     var studio: ColorStudio {
-        get { refinery?.draft.studio ?? maskStudioLayer.map { settings[layer: $0].colorStudio } ?? settings.colorStudio }
+        get { refinery?.draft.studio ?? settings[keyPath: editStudio] }
         set {
-            if refinery != nil { changeDraft { $0.studio = newValue } }
-            else if let id = maskStudioLayer { settings[layer: id].colorStudio = newValue }
-            else { settings.colorStudio = newValue }
+            if refinery != nil { changeDraft { $0.studio = newValue } } else { settings[keyPath: editStudio] = newValue }
         }
+    }
+
+    /// Where in the edit the pages' colour editor is: the mask's (`maskStudioLayer`), else the photo's.
+    private var editStudio: WritableKeyPath<EditSettings, ColorStudio> {
+        maskStudioLayer.map { \EditSettings.[layer: $0].colorStudio } ?? \.colorStudio
+    }
+
+    /// Left a page with ranges (another tab, mask page or mask): the dropper and Show Range off.
+    private func rangesPageChanged() {
+        if !onRangesPage { pickingColor = nil; showRange = false }
+        refreshStudioProbe()
     }
 
     /// The layer whose ranges the Masks tool shows: the selected mask's with colour tools (People:
@@ -1003,8 +1018,22 @@ final class MacEditorModel: ObservableObject {
             }
         }
     }
-    /// The item the Masks tool is adjusting: the selected one, else the first.
-    var selectedItem: MaskItem? { settings.maskItem(selected: selectedMask) }
+    /// The item the Masks tool is adjusting: the selected one, else the first. Not Portrait's
+    /// person and skin (`listedMaskItems`).
+    var selectedItem: MaskItem? { settings.listedMaskItem(selected: selectedMask) }
+
+    /// Whether the photo has people or faces (`PhotoReading.hasPeople`), before the Masks or
+    /// Portrait tab finds its masks.
+    @Published private(set) var photoHasPeople = false
+    /// The Portrait tab shows (docs/PORTRAIT-PLAN.md): the photo has people or faces, or the edit
+    /// uses Portrait.
+    var showsPortrait: Bool { photoHasPeople || portraitHasPeople || portraitHasFaces }
+    /// Portrait's Person and Skin can be adjusted: a person was found, or they're in use.
+    var portraitHasPeople: Bool {
+        masks.masks?.hasPersonMask == true || !settings[.person].isIdentity || !settings[.skin].isIdentity
+    }
+    /// Its Face, Eyes, Mouth and Hair can: a face was found, or they're in use.
+    var portraitHasFaces: Bool { masks.masks?.hasFaces == true || settings.usesFaces }
     /// The selection of the selected mask whose Edge sliders show (docs/MASKS-PLAN.md M5); nil
     /// or one it doesn't have: its first.
     @Published var selectedSelection: UUID? {
@@ -1157,7 +1186,15 @@ final class MacEditorModel: ObservableObject {
                 phase = .ready
                 // A read-only variant says so in its "View only" pill (`EditorCanvas`), not here.
                 if !notes.isEmpty { say(notes.joined(separator: " ")) }
-                if tool == .masks { findMasks() }
+                if tool == .masks || tool == .portrait { findMasks() }
+                // Whether it has people (the Portrait tab): its saved masks' say, else people and
+                // faces measured first, ahead of the other masks (which then reuse them).
+                let reading = engine.reading
+                Task {
+                    let found = await Background.editor { reading.hasPeople }
+                    guard generation == self.generation else { return }
+                    photoHasPeople = found
+                }
                 // The Refinery open: its draft on this photo too.
                 applyDraft()
                 Task { await refreshRefinedStocks() }
@@ -1231,6 +1268,7 @@ final class MacEditorModel: ObservableObject {
         showMask = false
         frameToolStart = nil
         frameTool = nil
+        photoHasPeople = false
         message = nil
         variantName = nil
         downloadProgress = nil
@@ -1505,7 +1543,8 @@ final class MacEditorModel: ObservableObject {
     func isAdjusted(_ tool: Tool) -> Bool {
         switch tool {
         case .color: return ColorPage.allCases.contains { isAdjusted($0) }
-        case .masks: return settings.maskItems.contains { settings.isAdjusted($0) }
+        case .masks: return settings.listedMaskItems.contains { settings.isAdjusted($0) }
+        case .portrait: return settings.usesPortrait
         default: return settings.differs(in: tool.part, from: fresh)
         }
     }
@@ -1560,6 +1599,8 @@ final class MacEditorModel: ObservableObject {
         case .masks:
             // The selected mask's adjustments at none; the layer stays.
             if let item = selectedItem { s.resetMaskItem(item) }
+        case .portrait:
+            s.resetPortrait()
         default:
             s.copy(tool.part, from: fresh)
         }
@@ -1892,7 +1933,6 @@ final class MacEditorModel: ObservableObject {
         if overlay == nil, picture.detail == nil { scheduleDetail() }
     }
 
-    var hasFaces: Bool { masks.masks?.hasFaces ?? false }
 
     /// Whether the item can be adjusted (`MaskItem.isAvailable`).
     func isAvailable(_ item: MaskItem) -> Bool { item.isAvailable(in: masks.masks) }
@@ -2611,15 +2651,11 @@ final class MacEditorModel: ObservableObject {
         if showsRange {
             // In the Refinery, the draft's ranges in the photo's half, on the picture as they get it.
             if refinery != nil { s = beforeStudio; s.colorStudio = studio.forPhoto }
-            if let layer = maskStudioLayer {
-                // The mask's ranges, shown inside it.
-                if let id = selectedRange { s[layer: layer].colorStudio[range: id]?.isEnabled = true }
-                s[layer: layer].colorStudio.showing = selectedRange
-            } else {
-                // A range turned off too (the editor shows enabled ranges only).
-                if let id = selectedRange { s.colorStudio[range: id]?.isEnabled = true }
-                s.colorStudio.showing = selectedRange
-            }
+            // The photo's ranges or the mask's (shown inside it); a range turned off too (the
+            // editor shows enabled ranges only).
+            let path = editStudio
+            if let id = selectedRange { s[keyPath: path][range: id]?.isEnabled = true }
+            s[keyPath: path].showing = selectedRange
         }
         if cropping { s.crop = .full }
         return s

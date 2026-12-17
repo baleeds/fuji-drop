@@ -307,6 +307,22 @@ final class EditTransferTests: XCTestCase {
         XCTAssertEqual(again.layers.count, 2, "pasting again replaces them")
     }
 
+    /// A People mask pastes with Regions, as a region on the person's mask: where the target has
+    /// people, not where it hasn't; never with Faces (Portrait's).
+    func testAPeopleMaskPastesWithRegions() throws {
+        var s = EditSettings()
+        let id = s.addMaskItem(.people)
+        s[layer: id].exposure = 0.5
+        let copied = CopiedEdit(settings: s)
+        let withPeople = try paste(copied, onto: PasteTarget(settings: EditSettings(), regions: [.person, .skin]), [.regions: .fixed])
+        XCTAssertEqual(withPeople.layers.map(\.region), [.people])
+        XCTAssertEqual(withPeople[layer: id].exposure, 0.5)
+        let none = try paste(copied, onto: PasteTarget(settings: EditSettings(), regions: [.sky]), [.regions: .fixed])
+        XCTAssertTrue(none.layers.isEmpty, "no people there")
+        let faces = try paste(copied, onto: PasteTarget(settings: EditSettings(), regions: [.person, .skin]), [.faces: .fixed])
+        XCTAssertTrue(faces.layers.isEmpty)
+    }
+
     // MARK: Geometry
 
     func testGeometryFixedTakesTheCropAsAnAspectRatio() throws {

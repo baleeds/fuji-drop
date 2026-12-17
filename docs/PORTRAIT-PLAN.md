@@ -231,7 +231,7 @@ the owner before the next.
 - **Tests:** `testOneSliderSetForEveryMask`; an old mask mixer drops on open; Lens Blur last in
   Detail. The affected suites pass except the 5 tests that also fail on HEAD. Both apps build.
 
-### Milestone 2.2: what's built (Dec 17, 2026; uncommitted)
+### Milestone 2.2: what's built (Dec 17, 2026; commit 810e3f0)
 
 - **Mac only.** The iPhone keeps Crop and Remove as tabs until milestone 3; `EditorTool` still
   lists them for it.
@@ -264,6 +264,57 @@ the owner before the next.
   - ＋ clears the selection and starts marking a new one. There's no Mark Again.
 - **Crop's panel:** the aspects and Rotation; the old Show Crop Frame / Done button is gone.
 - **Tests:** `testASelectedRemovalsCoverageAndOutline`. Both apps build.
+
+### Milestone 2.3: what's built (Dec 17, 2026; uncommitted)
+
+- **Storage:**
+  - Portrait's Person and Skin are the person and skin layers that held People
+    (`MaskRegion.person`, `.skin`). Older edits' People opens as Portrait with no conversion,
+    and saves at the version it had.
+  - People in Masks is a new region, `MaskRegion.people`. It is the person mask with every
+    mask's sliders, and can be inverted, duplicated and combined like any other mask.
+  - `.people` isn't in `allCases`, because it measures nothing of its own. Its fixed id comes
+    after the measured regions', so theirs are unchanged.
+  - An edit with a People mask (as a mask or a part of one) saves as version 32.
+- **Titles:** the person layer is now "Person"; "People" is the mask.
+- **The Masks list** (`listedMaskItems`) leaves out Portrait's two layers. On the Mac, Masks' +
+  offers People (`.people`) where a person mask was found (not on faces alone), and no longer
+  the person and skin pair.
+- **Paste and sync:** a People mask goes with Regions, onto photos with people; Portrait's
+  Person and Skin with Faces, as before.
+- **Mac Portrait tab** (`EditorTool.portrait`, between Color and Masks), six sections:
+  - Person: Exposure, Contrast, Highlights, Shadows. People's Lens Blur from older edits shows
+    here only while it's set.
+  - Skin: Shine (its Highlights), Uniformity, Temperature, Tint, Saturation.
+  - Face: Smooth Skin.
+  - Eyes: Brow Shadow, Under Eyes, Eye Whites, Iris.
+  - Mouth: Lips, Teeth.
+  - Hair: Definition, Color.
+
+  Moving a Person or Skin slider adds both layers. Reset clears Person, Skin and Face Enhance
+  and keeps the layers.
+- **When the Portrait tab shows:** when the photo has people or faces, or when the edit uses
+  Portrait. It also stays while it's the tab shown. Opening it finds the masks, as Masks does.
+- **The people check** (`PhotoReading.hasPeople`) runs as the photo opens:
+  - With saved masks in hand, it reads them.
+  - Otherwise it measures people and faces first, ahead of the other masks, which reuse them.
+    It gives way to the editor's renders.
+- **Mac Masks:** Face and the person's Lens section are gone from the Masks panel.
+- **Auto** is unchanged: it already set the person and skin layers and Face Enhance, which are
+  now Portrait's. It sets nothing on a People mask.
+- **iPhone, until milestone 3:**
+  - It has no Portrait tab (`EditorTool.onPhone`) and still lists the person and skin as one
+    item, now titled Person.
+  - Its Masks + still adds the person and skin pair (`addableRegions(portrait: false)`), not
+    the People mask.
+- **The colour mixer's code is gone** (`ColorMixer`, `MixerColor`). Neither the frame (since version
+  30) nor masks (since 2.1) have one. The colour tools kernel is the wheels only, rebuilt
+  (`378b8c79d6ae4649.colorTools`).
+- **Mac Masks and Remove share their list** (`PanelListHeader`, `PanelList`, `PanelListRow`).
+- **Tests:** `testPortraitIsThePersonAndSkinLayers`, `testOlderPeopleIsPortrait`,
+  `testPeopleIsANormalMask`, `testAPeopleMaskPastesWithRegions`; MaskTests titles updated. The affected suites pass except the
+  tests that also fail on HEAD (`testPartsCoverEveryToolValue`, 3 in LensBlurTests). Both apps
+  build.
 
 Later, not scheduled:
 - per-person adjustments, remembered by face

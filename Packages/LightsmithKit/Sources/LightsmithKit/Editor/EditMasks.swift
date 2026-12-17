@@ -8,6 +8,10 @@ import Foundation
 public enum MaskRegion: String, CaseIterable, Sendable {
     case sky, mountains, greenery, flowers, water, buildings, walls, windows, ground, vehicles, animals
     case background, subject, person, skin
+    /// People as a mask in Masks (docs/PORTRAIT-PLAN.md, version 32): the person mask with every
+    /// mask's sliders, added only when wanted. `person` and `skin`, side by side, are Portrait's
+    /// Person and Skin. Not in `allCases` (it measures nothing of its own: it's the person's).
+    case people
     /// Made by hand, not found (docs/MASKS-PLAN.md M5): a selection's gradient (`MaskGradient`),
     /// brush (`MaskBrush`) or smart selection (`MaskSelected`). Not in `allCases`, which are the
     /// regions measured in a photo.
@@ -18,6 +22,10 @@ public enum MaskRegion: String, CaseIterable, Sendable {
         .sky, .mountains, .greenery, .flowers, .water, .buildings, .walls, .windows, .ground, .vehicles, .animals,
         .background, .subject, .person, .skin,
     ]
+
+    /// The regions a layer can be of that are found in a photo, not drawn: the measured ones,
+    /// then People (the mask, on the person's). An edit's plain region layers are of these.
+    public static let found: [MaskRegion] = allCases + [.people]
 
     /// What's drawn by hand, as the Masks tool offers them: the gradients and the brush.
     public static let drawn: [MaskRegion] = [.linearGradient, .radialGradient, .brush]
@@ -41,6 +49,11 @@ public enum MaskRegion: String, CaseIterable, Sendable {
         }
     }
 
+    /// The region whose measured mask it is: People's is the person's (coverage, tones, the
+    /// stored mask, its Highlights shoulder, its mask group); every other its own. (Exhaustive
+    /// switches, its colour and icon, name it beside the person.)
+    var measured: MaskRegion { self == .people ? .person : self }
+
     /// The scene model's group; nil for the rest (Vision).
     public var sceneGroup: SceneGroup? {
         switch self {
@@ -55,7 +68,7 @@ public enum MaskRegion: String, CaseIterable, Sendable {
         case .ground: return .ground
         case .vehicles: return .vehicle
         case .animals: return .animal
-        case .background, .subject, .person, .skin, .linearGradient, .radialGradient, .brush, .selected: return nil
+        case .background, .subject, .person, .skin, .people, .linearGradient, .radialGradient, .brush, .selected: return nil
         }
     }
 
@@ -68,14 +81,10 @@ public enum MaskRegion: String, CaseIterable, Sendable {
     /// white balance, on every one (they took Warmth's and Hue's place in version 32). Windows' Exposure and Highlights, on the
     /// light before the stock, bring back a bright view outside; Skin's Highlights, glare and sun
     /// on the skin, and its Uniformity, its colour evened out; a drawn mask's (gradients, the brush, smart selections), the bright end of what it's
-    /// over. People have tone only and skin Highlights and colour only: their keys are the
-    /// People tool's, kept for saved edits. Lens Blur (`LensBlur`, added to the Detail tool's) on
+    /// over. Portrait's Person has its light only and its Skin Highlights, Uniformity and colour
+    /// only. Lens Blur (`LensBlur`, added to the Detail tool's) on
     /// every region but Skin (People has it, on the person): it only ever smooths what's already
     /// out of focus, so on the Subject it reaches only its soft parts.
-    /// What a People layer keeps of the adjustments set on it (`keeping`): its sliders, and for the
-    /// person Highlights and Shadows too (Portrait's Person, version 32), which the editors don't
-    /// show yet.
-    var storedSliders: [MaskSlider] { self == .person ? sliders + [.highlights, .shadows] : sliders }
 
     public var sliders: [MaskSlider] {
         let own = ownSliders
@@ -84,7 +93,9 @@ public enum MaskRegion: String, CaseIterable, Sendable {
 
     private var ownSliders: [MaskSlider] {
         switch self {
-        case .person: return [.exposure, .contrast]
+        // Portrait's Person (Highlights and Shadows since version 32); its Lens Blur only kept, for
+        // older edits that set it on People.
+        case .person: return [.exposure, .contrast, .highlights, .shadows]
         case .skin: return [.highlights, .uniformity, .temperature, .tint, .saturation]
         // Every other the same set (docs/PORTRAIT-PLAN.md, "one slider set for every mask").
         default: return Self.sharedSliders
@@ -108,7 +119,7 @@ public enum MaskRegion: String, CaseIterable, Sendable {
     /// one since version 32 (docs/PORTRAIT-PLAN.md, one slider set for every mask): those without
     /// their own take the drawn masks', which can be over anything.
     var highlightsTuning: FilmTuning.Shoulder {
-        switch self {
+        switch measured {
         case .skin: return FilmTuning.skinHighlights
         case .windows: return FilmTuning.windowHighlights
         case .background: return FilmTuning.backgroundHighlights
@@ -127,7 +138,7 @@ public enum MaskRegion: String, CaseIterable, Sendable {
     }
 
     /// Whether it has colour tools of its own (`MaskAdjustments.colorGrading`, `colorStudio`): every
-    /// region but the Person, whose colour is People's Skin, so People shows them once.
+    /// region but Portrait's Person, whose colour is its Skin's.
     public var hasColorTools: Bool { self != .person }
 
     /// The editors' sections of its sliders, in order: its light (Exposure, Contrast, Highlights,
@@ -258,6 +269,8 @@ public struct EditMasks: @unchecked Sendable {
     public var hasFaces: Bool { !(faces?.faces.isEmpty ?? true) }
     /// Whether People has anything to adjust: people or faces.
     public var hasPeople: Bool { people != nil || hasFaces }
+    /// Whether the person mask was found (not only faces): what Portrait's Person and Skin need.
+    public var hasPersonMask: Bool { people != nil }
 
     /// The regions found (`has`).
     public var regions: Set<MaskRegion> { Set(MaskRegion.allCases.filter(has)) }
@@ -269,7 +282,7 @@ public struct EditMasks: @unchecked Sendable {
 
     /// Share of the picture the region covers, if measured.
     public func coverage(_ region: MaskRegion) -> Double? {
-        switch region {
+        switch region.measured {
         case .person: return people?.personCoverage
         case .skin: return people?.skinCoverage
         case .subject: return subject?.coverage
@@ -280,7 +293,7 @@ public struct EditMasks: @unchecked Sendable {
 
     /// The region's tones, for its Contrast slider.
     func tones(_ region: MaskRegion) -> RegionTones {
-        switch region {
+        switch region.measured {
         case .person, .skin: return people?.personTones ?? .empty
         case .subject: return subject?.subjectTones ?? .empty
         case .background: return subject?.backgroundTones ?? .empty

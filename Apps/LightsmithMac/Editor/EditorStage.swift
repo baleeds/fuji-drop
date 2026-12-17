@@ -55,7 +55,7 @@ struct EditorStage: View {
 /// The editor's own toolbar buttons, which join the photo screen's while the panel is in. Each
 /// watches the editor itself, so the screen around them doesn't redraw on every change.
 struct EditorToolbarButton: View {
-    enum Kind { case undo, redo, crop, remove, before, split }
+    enum Kind { case undo, redo, frame(MacEditorModel.FrameTool), before, split }
     let kind: Kind
     @ObservedObject var editor: MacEditorModel
 
@@ -71,11 +71,10 @@ struct EditorToolbarButton: View {
                 .keyboardShortcut("z", modifiers: [.command, .shift])
                 .disabled(!editor.canRedo)
                 .help("Redo (⇧⌘Z)")
-        case .crop, .remove:
+        case .frame(let tool):
             // Gold while its tool is on; pressed again, its Done.
-            let tool: MacEditorModel.Tool = kind == .crop ? .crop : .remove
             Toggle(isOn: Binding(get: { editor.frameTool == tool }, set: { _ in editor.startTool(tool) })) {
-                Label(tool.rawValue, systemImage: tool.systemImage)
+                Label(tool.tool.rawValue, systemImage: tool.tool.systemImage)
             }
             .tint(Color.lightsmith)
             .disabled(editor.phase != .ready || (tool == .remove && editor.readOnly))

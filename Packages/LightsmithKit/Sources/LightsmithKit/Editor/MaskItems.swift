@@ -49,9 +49,28 @@ extension EditSettings {
     }
 
     /// The item holding the layer `selected` (an editor's selection), else the first.
-    public func maskItem(selected: UUID?) -> MaskItem? {
-        let items = maskItems
-        return items.first { $0.layers.contains { $0.id == selected } } ?? items.first
+    public func maskItem(selected: UUID?) -> MaskItem? { Self.item(selected: selected, in: maskItems) }
+
+    private static func item(selected: UUID?, in items: [MaskItem]) -> MaskItem? {
+        items.first { $0.layers.contains { $0.id == selected } } ?? items.first
+    }
+
+    /// The Masks list where Portrait has the person and their skin (docs/PORTRAIT-PLAN.md; the Mac
+    /// since step 2.3): every item but those two. A People mask (`MaskRegion.people`) is listed.
+    public var listedMaskItems: [MaskItem] { maskItems.filter { !$0.isPeople } }
+
+    /// As `maskItem(selected:)`, in `listedMaskItems`.
+    public func listedMaskItem(selected: UUID?) -> MaskItem? { Self.item(selected: selected, in: listedMaskItems) }
+
+    /// Whether Portrait changes the picture: its Person's or Skin's sliders (the person and skin
+    /// layers), or Face Enhance.
+    public var usesPortrait: Bool { !self[.person].isIdentity || !self[.skin].isIdentity || usesFaces }
+
+    /// Portrait's Reset: its Person, Skin and Face Enhance at none; the layers stay.
+    public mutating func resetPortrait() {
+        // At none, the region subscript adds no layer.
+        for region in [MaskRegion.person, .skin] { self[region] = MaskAdjustments() }
+        clearFaceEnhance()
     }
 
     /// The adjustments of the layer with `id` (none if there's no such layer; set: ignored then):
@@ -194,10 +213,16 @@ extension EditSettings {
 extension EditMasks {
     /// What the Masks tool's + offers, in its order (`MaskRegion.toolOrder`): People (when
     /// there are people or faces), the Subject and Background, and the scene regions found.
-    public var addableRegions: [MaskRegion] {
+    public var addableRegions: [MaskRegion] { addableRegions(portrait: true) }
+
+    /// As `addableRegions`; `portrait: false` (the iPhone until milestone 3, which has no
+    /// Portrait tool) offers People as the person and skin with Face Enhance, not the mask.
+    public func addableRegions(portrait: Bool) -> [MaskRegion] {
         MaskRegion.toolOrder.filter { region in
             switch region {
-            case .person: return hasPeople
+            case .person: return !portrait && hasPeople
+            // The person mask: not on faces alone.
+            case .people: return portrait && hasPersonMask
             case .subject, .background: return subject != nil
             default: return region.sceneGroup != nil && has(region)
             }
@@ -331,17 +356,17 @@ public struct MaskOverlay: Equatable, Sendable {
     /// and dark alike. Its width follows the picture's size, so it's the same on screen.
     private static func outline(_ masks: [CIImage], extent: CGRect) -> CIImage? {
         let r = max(1.5, max(extent.width, extent.height) / 600)
-        func ring(_ mask: CIImage, _ radius: Double) -> CIImage {
-            // What the mask grows into, made hard-edged (a feathered area's edge as a line too).
-            let grown = mask.clampedToExtent().applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: radius])
-            return grown.applyingFilter("CIDifferenceBlendMode", parameters: [kCIInputBackgroundImageKey: mask.clampedToExtent()])
-                .applyingFilter("CIColorMatrix", parameters: ["inputRVector": CIVector(x: 4, y: 0, z: 0, w: 0)])
+        // What the mask grows into, made hard-edged (a feathered area's edge as a line too).
+        func ring(_ grown: CIImage, _ mask: CIImage) -> CIImage {
+            EditRenderer.channelMatrix(grown.applyingFilter("CIDifferenceBlendMode", parameters: [kCIInputBackgroundImageKey: mask]),
+                                       scale: SIMD3(4, 0, 0))
                 .applyingFilter("CIColorClamp")
-                .cropped(to: extent)
         }
         let lines = masks.map { mask in
-            EditRenderer.maskOverlay(ring(mask, r), red: 1, green: 1, blue: 1, alpha: 1)
-                .composited(over: EditRenderer.maskOverlay(ring(mask, r * 2.5), red: 0, green: 0, blue: 0, alpha: 0.55))
+            // The halo's growth from the line's (r, then 1.5r more: 2.5r), not from the mask again.
+            let line = EditRenderer.morphed(mask, by: r), halo = EditRenderer.morphed(line, by: r * 1.5)
+            return EditRenderer.maskOverlay(ring(line, mask), red: 1, green: 1, blue: 1, alpha: 1)
+                .composited(over: EditRenderer.maskOverlay(ring(halo, mask), red: 0, green: 0, blue: 0, alpha: 0.55))
         }
         guard let first = lines.first else { return nil }
         return lines.dropFirst().reduce(first) { $1.composited(over: $0) }.cropped(to: extent)
@@ -356,7 +381,7 @@ extension MaskRegion {
     /// The SF Symbol for its item.
     public var systemImage: String {
         switch self {
-        case .person, .skin: return "person.2"
+        case .person, .skin, .people: return "person.2"
         case .subject: return "viewfinder"
         case .background: return "person.and.background.dotted"
         case .sky: return "cloud.sun"
@@ -382,7 +407,7 @@ extension MaskRegion {
     /// are yellow with their skin blue, so the two read apart.
     public var tint: (red: Double, green: Double, blue: Double) {
         switch self {
-        case .person: return (1, 0.85, 0.1)
+        case .person, .people: return (1, 0.85, 0.1)
         case .skin: return (0.25, 0.5, 1)
         case .subject: return (1, 0.25, 0.4)
         case .background: return (0.25, 0.55, 1)
@@ -406,7 +431,7 @@ extension MaskRegion {
     /// The Masks tool's order, in both editors (owner, Dec 7): People, Subject, Background, Sky,
     /// Windows, Mountains, Water, Greenery, Ground, then the rest. Skin goes with People.
     public static let toolOrder: [MaskRegion] = {
-        let first: [MaskRegion] = [.person, .subject, .background, .sky, .windows, .mountains, .water, .greenery, .ground]
+        let first: [MaskRegion] = [.person, .people, .subject, .background, .sky, .windows, .mountains, .water, .greenery, .ground]
         return first + allCases.filter { !first.contains($0) && $0 != .skin }
     }()
 

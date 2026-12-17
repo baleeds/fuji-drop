@@ -115,7 +115,8 @@ final class MaskTests: XCTestCase {
         XCTAssertEqual(Mask(.background).title, "Background")
         sky.name = "Not the sky"
         XCTAssertEqual(sky.title, "Not the sky")
-        XCTAssertEqual(Mask(.person).title, "People")
+        XCTAssertEqual(Mask(.person).title, "Person", "Portrait's")
+        XCTAssertEqual(Mask(.people).title, "People")
     }
 
     func testItemsGroupPeopleInTheOrderAdded() {
@@ -127,7 +128,7 @@ final class MaskTests: XCTestCase {
         XCTAssertEqual(s.layers.map(\.region), [.person, .skin, .background, .sky], "the tool's order")
         // The +: after the rest.
         s.addMaskItem(.windows)
-        XCTAssertEqual(s.maskItems.map(\.title), ["People", "Background", "Sky", "Windows"], "render order")
+        XCTAssertEqual(s.maskItems.map(\.title), ["Person", "Background", "Sky", "Windows"], "render order")
         XCTAssertEqual(s.maskItems[0].layers.map(\.region), [.person, .skin])
         s.layers.removeLast()
         let copy = s.duplicateLayer(id: s.layers[3].id)
@@ -135,7 +136,7 @@ final class MaskTests: XCTestCase {
         XCTAssertNil(s.duplicateLayer(id: s.layers[0].id), "one People")
         s.layers[3].adjustments.exposure = 1
         s.faceEyes = 0.5
-        XCTAssertEqual(s.maskItems.map(\.title), ["People", "Background", "Sky", "Sky"], "a duplicate after its original")
+        XCTAssertEqual(s.maskItems.map(\.title), ["Person", "Background", "Sky", "Sky"], "a duplicate after its original")
         XCTAssertTrue(s.isAdjusted(s.maskItems[2]))
         XCTAssertTrue(s.isAdjusted(s.maskItems[0]), "Face Enhance is People's")
         s.resetMaskItem(s.maskItems[0])
@@ -159,7 +160,7 @@ final class MaskTests: XCTestCase {
         s.addMaskItem(.sky)
         let id = s.addMaskItem(.person)
         XCTAssertEqual(s.layers.map(\.region), [.sky, .person, .skin])
-        XCTAssertEqual(s.maskItems.map(\.title), ["Sky", "People"])
+        XCTAssertEqual(s.maskItems.map(\.title), ["Sky", "Person"])
         XCTAssertEqual(s.addMaskItem(.person), id, "one People")
     }
 

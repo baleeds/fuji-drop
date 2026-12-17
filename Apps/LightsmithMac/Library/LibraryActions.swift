@@ -213,8 +213,8 @@ struct LibraryToolbar: ToolbarContent {
                 EditorToolbarButton(kind: .redo, editor: actions.editor)
             }
             ToolbarItemGroup {
-                EditorToolbarButton(kind: .crop, editor: actions.editor)
-                EditorToolbarButton(kind: .remove, editor: actions.editor)
+                EditorToolbarButton(kind: .frame(.crop), editor: actions.editor)
+                EditorToolbarButton(kind: .frame(.remove), editor: actions.editor)
                 EditorToolbarButton(kind: .before, editor: actions.editor)
                 EditorToolbarButton(kind: .split, editor: actions.editor)
             }

@@ -43,8 +43,6 @@ final class EditorModel: ObservableObject {
             refreshColourProbe()
         }
     }
-    /// A mask's mixer's selected colour.
-
     @Published private(set) var phase = Phase.loading
     @Published var settings = EditSettings() {
         didSet {
@@ -91,7 +89,7 @@ final class EditorModel: ObservableObject {
     @Published private(set) var adjustedTools: Set<Tool> = []
 
     private func updateAdjustedTools() {
-        let adjusted = Set(Tool.allCases.filter { settings.differs(in: $0.part, from: fresh) })
+        let adjusted = Set(Tool.onPhone.filter { settings.differs(in: $0.part, from: fresh) })
         if adjusted != adjustedTools { adjustedTools = adjusted }
     }
     @Published var tool = Tool.opening {
@@ -1930,7 +1928,8 @@ final class EditorModel: ObservableObject {
     var hasFaces: Bool { masks.masks?.hasFaces ?? false }
 
     /// What the Masks tool's + offers: the masks found in this photo. None until they're found.
-    var addableRegions: [MaskRegion] { masks.masks?.addableRegions ?? [] }
+    /// People as the person and skin until the iPhone has Portrait (milestone 3).
+    var addableRegions: [MaskRegion] { masks.masks?.addableRegions(portrait: false) ?? [] }
 
     // MARK: Zoom
 

@@ -245,7 +245,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         var usesColorTools: Bool { !(grading?.isNeutral ?? true) || usesStudio }
         /// The colour editor's ranges or Offset (version 32).
         var usesStudio: Bool { !(studio?.isNeutral ?? true) }
-        var usesLensBlur: Bool { abs(lensBlur) > 0.001 }
+        public var usesLensBlur: Bool { abs(lensBlur) > 0.001 }
         var usesUniformity: Bool { uniformity > 0.001 }
         var usesBalance: Bool { abs(temperature) > 0.001 || abs(tint) > 0.001 }
         /// Exposure, Contrast, Highlights or Shadows: on the light before the stock.
@@ -1014,12 +1014,13 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// read from Auto's reference samples (their `.AAE` sidecars, `AutoReference`).
     public static let photosFormat = (identifier: "fujidrop.keepers.edit", version: "1")
 
-    /// Whether it uses something new in version 32: Eyes' or Hair's halves apart, or a mask's
+    /// Whether it uses something new in version 32: Eyes' or Hair's halves apart, a People mask
+    /// (`MaskRegion.people`, anywhere in a layer), or a mask's
     /// Shadows, colour editor, or Highlights on a region that had none before
     /// (`MaskRegion.hadHighlightsBefore32`). Not Temperature or Tint: version 31 already read and
     /// rendered them on any region, so Auto's (Skin, Sky) leave its edits open to it.
     var usesPortraitFormat: Bool {
-        usesFacePairs || activeLayers.contains { layer in
+        usesFacePairs || layers.contains { $0.selections.contains { $0.kind == .people } } || activeLayers.contains { layer in
             let a = layer.adjustments
             return a.usesShadows || a.usesStudio || (a.usesHighlights && !layer.region.hadHighlightsBefore32)
         }

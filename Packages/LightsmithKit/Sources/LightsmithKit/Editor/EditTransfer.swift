@@ -35,11 +35,12 @@ extension EditSettings {
             }
         }
 
-        /// The auto-mask regions it pastes: People and Skin with Faces, the rest with Regions.
+        /// The auto-mask regions it pastes: Portrait's Person and Skin with Faces, the rest (the
+        /// People mask too) with Regions.
         public var regions: [MaskRegion] {
             switch self {
             case .faces: return MaskRegion.allCases.filter(\.isPeople)
-            case .regions: return MaskRegion.allCases.filter { !$0.isPeople }
+            case .regions: return MaskRegion.found.filter { !$0.isPeople }
             default: return []
             }
         }
@@ -360,7 +361,7 @@ private struct Paste {
     /// region the source deleted from its Auto is removed, the target's other layers stay. A
     /// region not found in the target is skipped.
     private mutating func mergeRegions(_ regions: [MaskRegion], auto: Bool) {
-        for region in regions where target.regions?.contains(region) ?? true {
+        for region in regions where target.regions?.contains(region.measured) ?? true {
             let base = sourceAuto.layerIndex(region).map { sourceAuto.layers[$0] }
             guard let i = source.layerIndex(region) else {
                 // Deleted by hand after Auto made it, in either mode; seen only when the source
@@ -401,13 +402,13 @@ private struct Paste {
     /// values, replacing a layer of the same id (an earlier paste of them); never brushes or
     /// smart selections. Their regions are on the target's current masks.
     private mutating func copyCustomLayers() {
-        let plain = Set(MaskRegion.allCases.compactMap { source.layerIndex($0) })
+        let plain = Set(MaskRegion.found.compactMap { source.layerIndex($0) })
         for (i, layer) in source.layers.enumerated() where !plain.contains(i) {
             // Regions and gradients only; never People (Faces' own), nor a region not in the target.
             guard layer.selections.allSatisfy({ selection in
                 if selection.gradient != nil { return true }
                 guard let kind = selection.autoMask?.kind else { return false }
-                return !kind.isPeople && (target.regions?.contains(kind) ?? true)
+                return !kind.isPeople && (target.regions?.contains(kind.measured) ?? true)
             }) else { continue }
             var copy = layer
             for j in copy.selections.indices {
@@ -415,7 +416,7 @@ private struct Paste {
             }
             // A region's first layer keeps the region's id when inverted or combined: never put
             // over the target's plain layer of that region, but on an id of its own.
-            let plainIDs = Set(MaskRegion.allCases.compactMap { result.layerIndex($0).map { result.layers[$0].id } })
+            let plainIDs = Set(MaskRegion.found.compactMap { result.layerIndex($0).map { result.layers[$0].id } })
             if plainIDs.contains(copy.id) { copy.id = Self.pastedID(copy.id) }
             if let j = result.layerIndex(id: copy.id) {
                 result.layers[j] = copy

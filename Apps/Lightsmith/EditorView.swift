@@ -436,7 +436,7 @@ private struct ToolBar: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            ForEach(EditorModel.Tool.allCases) { tool in
+            ForEach(EditorModel.Tool.onPhone) { tool in
                 if tool.startsFrameTools { Divider().frame(height: 22) }
                 let selected = model.tool == tool
                 let adjusted = model.adjustedTools.contains(tool)
@@ -513,6 +513,9 @@ private struct ToolPanel: View {
                     CropControls(model: model)
                 case .remove:
                     RemoveControls(model: model)
+                case .portrait:
+                    // The Mac's until milestone 3 (`EditorTool.onPhone`).
+                    EmptyView()
                 }
                 // Not while the masks are being found: there's nothing to reset yet.
                 if !(model.tool == .masks && model.masks.isFinding) {
@@ -879,11 +882,6 @@ private struct ColorControls: View {
             WheelControls(model: model, grading: $model.settings.colorGrading, offset: $model.settings.colorStudio.master)
         }
     }
-}
-
-extension MixerColor {
-    /// The colour as its swatch shows it.
-    var swatch: Color { Color(hue: hue / 360, saturation: 0.8, brightness: 0.9) }
 }
 
 /// The colour wheels (`ColorGrading`): Offset (the whole frame's only, `ColorStudio.master`),
@@ -1896,7 +1894,7 @@ private struct MaskControls: View {
         case .failed: return "Couldn't find masks"
         case .found(let masks):
             guard let item else {
-                return masks.addableRegions.isEmpty ? "No masks found in this photo" : "Add a mask found in this photo"
+                return masks.addableRegions(portrait: false).isEmpty ? "No masks found in this photo" : "Add a mask found in this photo"
             }
             return model.isAvailable(item) ? nil : masks.summary(of: item)
         }
@@ -2811,7 +2809,7 @@ extension View {
 
 extension View {
     /// The accent dot at the top right that marks something with edits (a tool, a page, a mask,
-    /// a mixer colour).
+    /// a range).
     func editedDot(_ shown: Bool, x: CGFloat = 6, y: CGFloat = -4) -> some View {
         overlay(alignment: .topTrailing) {
             if shown { Circle().fill(Color.accentColor).frame(width: 6, height: 6).offset(x: x, y: y) }

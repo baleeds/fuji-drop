@@ -29,9 +29,7 @@ public struct Removal: Codable, Equatable, Sendable, Identifiable {
 
     /// Its share of the photo, from its area's pixels; nil while they aren't here.
     public var coverage: Double? {
-        guard let plane = DrawnMasks.shared.plane(area), plane.depth == .uint8, plane.width * plane.height > 0 else { return nil }
-        let sum = plane.data.reduce(0) { $0 + Int($1) }
-        return Double(sum) / 255 / Double(plane.width * plane.height)
+        DrawnMasks.shared.plane(area).flatMap { $0.depth == .uint8 ? $0.share : nil }
     }
 
     /// Its share as the list shows it ("<1%", "12%"), or "" while its pixels aren't here.

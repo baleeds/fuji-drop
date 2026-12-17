@@ -59,8 +59,9 @@ extension CopiedEdit {
             add("Under Eyes", \.faceUnderEyes)
             return (parts + layerParts(group)).joined(separator: " · ").nonEmpty ?? "nothing to paste"
         case .regions:
-            let plain = Set(MaskRegion.allCases.compactMap { s.layerIndex($0) })
-            // As the paste takes them with gradients on: gradients and regions, never People.
+            let plain = Set(MaskRegion.found.compactMap { s.layerIndex($0) })
+            // As the paste takes them with gradients on: gradients and combined regions, never
+            // Portrait's.
             let custom = s.layers.indices.filter { i in
                 !plain.contains(i) && s.layers[i].selections.allSatisfy { $0.gradient != nil || $0.autoMask.map { !$0.kind.isPeople } ?? false }
             }.count

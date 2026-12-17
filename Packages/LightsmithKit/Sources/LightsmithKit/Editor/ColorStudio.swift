@@ -238,7 +238,7 @@ public struct ColorRange: Codable, Equatable, Sendable, Identifiable {
         return r
     }
 
-    /// Capture One's Basic colours (and the mixer's), and Skin.
+    /// Capture One's Basic colours, and Skin.
     public enum Preset: String, CaseIterable, Identifiable, Sendable {
         case red, orange, yellow, green, aqua, blue, purple, magenta, skin
         public var id: String { rawValue }
