@@ -47,6 +47,7 @@ struct LightsmithMacApp: App {
             // The editor's render timings (`MacRenderLog`), kept in the app's own container, which
             // nothing else may read: saved where the owner picks.
             CommandGroup(after: .help) {
+                KeyboardShortcutsButton()
                 Button("Save Render Log…") { MacRenderLog.save() }
             }
         }
@@ -65,6 +66,12 @@ struct LightsmithMacApp: App {
                 break
             }
         }
+
+        Window("Keyboard Shortcuts", id: KeyboardShortcutsView.windowID) {
+            KeyboardShortcutsView()
+        }
+        .windowResizability(.contentSize)
+        .restorationBehavior(.disabled)
 
         Settings {
             TabView {

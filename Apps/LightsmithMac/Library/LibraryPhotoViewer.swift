@@ -168,11 +168,6 @@ struct LibraryPhotoViewer: View {
             if let camera = libraryPhoto.camera.map(Self.cameraLine), !camera.isEmpty { Text(camera) }
             Spacer()
             originalStatus
-            if editing {
-                Image(systemName: "keyboard")
-                    .help(Text(verbatim: "← → next photo (saves)   A Auto   C crop   R scopes area   \\ before (or hold Space)   Y split   ⌘Z undo   ⌘D new variant   click to zoom   E done"))
-                    .transition(.opacity)
-            }
         }
         .font(.callout)
         .foregroundStyle(.secondary)
