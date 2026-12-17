@@ -183,21 +183,25 @@ struct PresetActions: View {
 
 // MARK: - The toolbar
 
-/// The toolbar of the grid, the gallery and the editor: the layout and ‹ › on the left; the
-/// editor's own tools while it's in; then Presets, Export… and ⋯ (always the last icon), and Edit
-/// or Done on its own.
+/// The toolbar of the grid, the gallery and the editor: the layout (not while editing) and ‹ ›
+/// on the left; the editor's own tools while it's in; then Presets, Export… and ⋯ (always the
+/// last icon), and Edit or Done on its own.
 struct LibraryToolbar: ToolbarContent {
     let actions: LibraryActions
     @ObservedObject var model: MacLibraryModel
 
     var body: some ToolbarContent {
-        ToolbarItem(placement: .navigation) {
-            Picker("View", selection: Binding(get: { model.layout }, set: { $0 == .grid ? model.showGrid() : model.showGallery() })) {
-                Label("Grid", systemImage: "square.grid.2x2").tag(MacLibraryModel.Layout.grid)
-                Label("Gallery", systemImage: "rectangle.split.1x2").tag(MacLibraryModel.Layout.gallery)
+        // Hidden while editing: switching layout would close the editor.
+        if !model.editing {
+            ToolbarItem(placement: .navigation) {
+                Picker("View", selection: Binding(get: { model.layout }, set: { $0 == .grid ? model.showGrid() : model.showGallery() })) {
+                    Label("Grid", systemImage: "square.grid.2x2").tag(MacLibraryModel.Layout.grid)
+                    Label("Gallery", systemImage: "rectangle.split.1x2").tag(MacLibraryModel.Layout.gallery)
+                }
+                .pickerStyle(.segmented)
+                .help("Grid: every photo. Gallery: one photo large, over the film strip (↵ and Esc switch).")
             }
-            .pickerStyle(.segmented)
-            .help("Grid: every photo. Gallery: one photo large, over the film strip (↵ and Esc switch).")
+            ToolbarSpacer(.fixed, placement: .navigation)
         }
         ToolbarItem(placement: .navigation) {
             PagingButtons(canPrevious: model.canPage(-1), canNext: model.canPage(1)) { model.page($0) }
