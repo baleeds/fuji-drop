@@ -286,6 +286,9 @@ public struct MaskOverlay: Equatable, Sendable {
     /// (`LensBlur.blurMapTint`).
     public var showsBlurMap = false
 
+    /// What Portrait found (its eye): the person and their skin tinted, and each face's parts.
+    public static let portrait = MaskOverlay(layers: [Mask(.person), Mask(.skin)], faces: true)
+
     /// The blur already there, as Lens Blur reads it.
     public static let blurMap: MaskOverlay = { var o = MaskOverlay(layers: [], faces: false); o.showsBlurMap = true; return o }()
 

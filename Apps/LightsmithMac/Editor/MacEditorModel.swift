@@ -106,6 +106,8 @@ final class MacEditorModel: ObservableObject {
             if !dragging, replacing == nil { commit() }
             // The scopes' area is a place in the finished picture: re-framed, it's somewhere else.
             if scopeRegion != nil, settings.differs(in: .geometry, from: oldValue) { scopeRegion = nil }
+            // The removal selected in Remove's list taken away (⌘Z, Reset, another device): ＋ again.
+            if let id = selectedRemoval, !settings.removals.contains(where: { $0.id == id }) { selectedRemoval = nil }
             if settings.maskVersions != loadedMaskVersions || settings.removalMasksKey != loadedRemovals { reloadMasks() }
             if settings.noise != oldValue.noise { fills.noiseChanged() }
             // Lens Blur needs the Subject (`EditSettings.usesMeasuredMasks`), from any tool.
@@ -204,6 +206,7 @@ final class MacEditorModel: ObservableObject {
             if tool == .stock { scheduleThumbnails(); Task { await refreshRefinedStocks() } }
             if tool != .masks { selectionOpen = false; showMask = false }
             if tool != .detail { showBlurMap = false }
+            if tool != .portrait { showPortrait = false }
             if tool != .detail, tool != .masks { showSharpening = false }
             if tool != .light { pickingNeutral = false }
             pickedChanged()
@@ -1025,6 +1028,8 @@ final class MacEditorModel: ObservableObject {
     /// Whether the photo has people or faces (`PhotoReading.hasPeople`), before the Masks or
     /// Portrait tab finds its masks.
     @Published private(set) var photoHasPeople = false
+    /// Set when the photo whose people check is waiting is left: the check is skipped.
+    private var peopleCheckLeft = OSAllocatedUnfairLock(initialState: false)
     /// The Portrait tab shows (docs/PORTRAIT-PLAN.md): the photo has people or faces, or the edit
     /// uses Portrait.
     var showsPortrait: Bool { photoHasPeople || portraitHasPeople || portraitHasFaces }
@@ -1043,6 +1048,12 @@ final class MacEditorModel: ObservableObject {
     @Published var showMask = false {
         didSet { if showMask != oldValue { overlayChanged() } }
     }
+    /// The Portrait tab's eye: what it found shown over the picture (`MaskOverlay.portrait`).
+    @Published var showPortrait = false {
+        didSet { if showPortrait != oldValue { overlayChanged() } }
+    }
+    /// The faces found, for Portrait's count; nil until the masks are.
+    var portraitFaceCount: Int? { masks.masks.map { $0.faces?.faces.count ?? 0 } }
     /// The Detail tool's Lens Blur eye: the blur already there shown over the picture
     /// (`MaskOverlay.blurMap`), what's out of focus tinted, what's in focus dimmed.
     @Published var showBlurMap = false {
@@ -1188,10 +1199,11 @@ final class MacEditorModel: ObservableObject {
                 if !notes.isEmpty { say(notes.joined(separator: " ")) }
                 if tool == .masks || tool == .portrait { findMasks() }
                 // Whether it has people (the Portrait tab): its saved masks' say, else people and
-                // faces measured first, ahead of the other masks (which then reuse them).
-                let reading = engine.reading
+                // faces measured first, ahead of the other masks (which then reuse them). Below
+                // anything on screen, and skipped if the photo's left before its turn.
+                let reading = engine.reading, left = peopleCheckLeft
                 Task {
-                    let found = await Background.editor { reading.hasPeople }
+                    let found = await Background.prime { !left.withLock { $0 } && reading.hasPeople }
                     guard generation == self.generation else { return }
                     photoHasPeople = found
                 }
@@ -1269,6 +1281,8 @@ final class MacEditorModel: ObservableObject {
         frameToolStart = nil
         frameTool = nil
         photoHasPeople = false
+        peopleCheckLeft.withLock { $0 = true }
+        peopleCheckLeft = OSAllocatedUnfairLock(initialState: false)
         message = nil
         variantName = nil
         downloadProgress = nil
@@ -1339,8 +1353,15 @@ final class MacEditorModel: ObservableObject {
     /// none was on.
     func cancelMode() -> Bool {
         if clearMarked() { return true }
-        if frameTool != nil { finishTool(keep: false); return true }
         if isSelectingObject { cancelSelecting(); return true }
+        // Remove's smart select under way: given up (what it finds dropped), not Remove.
+        if selecting, frameTool == .remove, removing != nil {
+            endStroke()
+            strokes.forget()
+            removing = RemovalDraft()
+            return true
+        }
+        if frameTool != nil { finishTool(keep: false); return true }
         if pickingNeutral { pickingNeutral = false; return true }
         if pickingColor != nil { pickingColor = nil; return true }
         if selectingScopeRegion { selectingScopeRegion = false; return true }
@@ -1924,6 +1945,7 @@ final class MacEditorModel: ObservableObject {
             return canMarkRemoval ? removing?.overlay : nil
         }
         if tool == .detail { return showBlurMap ? .blurMap : nil }
+        if tool == .portrait { return showPortrait && !comparing && !showingOriginal ? .portrait : nil }
         guard showMask, tool == .masks, let item = selectedItem else { return nil }
         return MaskOverlay(item)
     }

@@ -383,7 +383,8 @@ enum SliderDisplay {
     static let grainSize: (Double) -> String = { $0 < 0.34 ? "Fine" : $0 < 0.67 ? "Medium" : "Coarse" }
 }
 
-/// A tool's or Refinery page's name over its controls, with its Reset.
+/// A tool's or Refinery page's name over its controls, with its Reset: a title in the primary
+/// colour, above the dim spaced capitals of its sections (`SectionHeader`).
 struct PanelTitle: View {
     let name: String
     var resetName: String?
@@ -392,8 +393,7 @@ struct PanelTitle: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(name.uppercased())
-                .font(.caption.weight(.semibold)).tracking(0.8).foregroundStyle(.secondary)
+            Text(name).font(.headline)
             Spacer()
             ResetButton(name: resetName ?? name, enabled: canReset, action: reset)
         }
@@ -446,7 +446,7 @@ private struct ToolPanel: View {
     @ObservedObject var model: MacEditorModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             if model.tool != .color, model.tool != .masks {
                 PanelTitle(name: model.tool.rawValue, resetName: model.resetName, canReset: model.canReset) { model.resetTool() }
             }
@@ -547,7 +547,7 @@ struct ScrubSlider: View {
     @State private var width: CGFloat = 0
     @FocusState private var focused: Bool
 
-    private static let height: CGFloat = 40, inset: CGFloat = 8
+    private static let height: CGFloat = 34, inset: CGFloat = 8
 
     var body: some View {
         let lit = hovering || grab != nil || focused
@@ -559,7 +559,7 @@ struct ScrubSlider: View {
                 Text(label).monospacedDigit().fontWeight(.medium).foregroundStyle(changed ? .primary : .secondary)
             }
             .font(.callout)
-            .frame(height: 26)
+            .frame(height: 21)
             ScrubBar(value: range.fraction(of: value), anchor: range.fraction(of: anchor), track: track, lit: lit)
                 .frame(height: 12)
             Spacer(minLength: 0)
@@ -704,7 +704,7 @@ struct SectionHeader: View {
             .tracking(0.8)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, first ? 4 : 14)
+            .padding(.top, first ? 4 : 12)
     }
 }
 
@@ -1743,6 +1743,18 @@ private struct PortraitControls: View {
             }
         } else if model.masks.masks != nil, !people, !faces {
             Note("No people found in this photo.")
+        } else if let count = model.portraitFaceCount {
+            HStack(spacing: 6) {
+                Text(count == 0 ? "No faces" : count == 1 ? "1 face" : "\(count) faces")
+                    .font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                Button { model.showPortrait.toggle() } label: {
+                    Image(systemName: model.showPortrait ? "eye.fill" : "eye")
+                        .foregroundStyle(model.showPortrait ? Color.accentColor : .secondary)
+                }
+                .buttonStyle(.borderless)
+                .help(model.showPortrait ? "Hide what was found" : "Show what was found: the person, their skin and each face's parts")
+            }
         }
         Group {
             SectionHeader("Person")

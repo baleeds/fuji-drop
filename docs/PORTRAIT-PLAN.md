@@ -5,9 +5,8 @@ Dec 17, 2026. This started from Stock Refinery milestone 6, the new colour tools
 Masks › People has: 15, plus Color Tools. The mask colour tools are built here (milestone 2).
 
 Everything under "Decided" is the owner's choice. "Build order" is Claude's recommendation, agreed by the owner.
-Milestone 1 (format and engine) is built and committed, not yet tried by the owner: see
-"Milestone 1: what's built". Milestone 2's first step (masks) is built, uncommitted: see
-"Milestone 2.1: what's built". Nothing else is built.
+Milestones 1 (format and engine) and 2 (the Mac) are built and committed: see their "what's
+built" sections below. Milestone 3 (iPhone) is in progress.
 
 **Mockups**, for reference (rough, not pixel designs):
 - `docs/mockups/slider-organization.html`: the first options for cutting down sliders
@@ -265,7 +264,7 @@ the owner before the next.
 - **Crop's panel:** the aspects and Rotation; the old Show Crop Frame / Done button is gone.
 - **Tests:** `testASelectedRemovalsCoverageAndOutline`. Both apps build.
 
-### Milestone 2.3: what's built (Dec 17, 2026; uncommitted)
+### Milestone 2.3: what's built (Dec 17, 2026; commit e7fc591)
 
 - **Storage:**
   - Portrait's Person and Skin are the person and skin layers that held People
@@ -315,6 +314,15 @@ the owner before the next.
   `testPeopleIsANormalMask`, `testAPeopleMaskPastesWithRegions`; MaskTests titles updated. The affected suites pass except the
   tests that also fail on HEAD (`testPartsCoverEveryToolValue`, 3 in LensBlurTests). Both apps
   build.
+
+**After the owner's first try of milestone 2 (Dec 17):**
+- Portrait shows the face count ("3 faces") with an eye that shows the person, skin and face
+  parts over the photo (`MaskOverlay.portrait`).
+- The panel title is a headline in title case, so it differs from the first section heading.
+- Slider rows are more compact (34 points high, 6 between).
+- Code-review fixes: a removal's selection clears when the removal goes; Esc during Remove's
+  smart select ends the select, not the Remove session; the people check runs on the prime
+  queue and stops when the photo changes, and never measures after being cancelled.
 
 Later, not scheduled:
 - per-person adjustments, remembered by face
