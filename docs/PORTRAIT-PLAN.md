@@ -134,25 +134,33 @@ the owner before the next.
    - Ranges and Offset inside a mask (the colour editor's kernel, limited to the mask).
 
    Tests: older edits open as described, and each new key renders.
-2. **Mac: masks.** The shared slider set on every scene and drawn mask, with Ranges and Wheels at
-   the bottom. This is Stock Refinery milestone 6's mask colour tools. People and Skin stay as
-   they are until milestone 4.
-3. **Mac: Crop and Remove as tool modes.** The toolbar buttons, the tool panel over the sidebar,
-   Cancel and Done, and the removals listed like masks with an outline. This comes before
-   Portrait, because it frees room in the tool row: Portrait added first would make eight tabs.
-4. **Mac: Portrait.** The tool and its six sections, with People becoming a normal mask in the
-   same step. They have to land together, so a person's light and skin are never in neither
-   place. Auto's face and skin settings go to Portrait.
-5. **iPhone.** The same, in one milestone:
+2. **Mac: masks, tool modes and Portrait**, in one milestone, in this order:
+   1. **Masks:** the shared slider set on every scene and drawn mask, with Ranges and Wheels at the
+      bottom. This is Stock Refinery milestone 6's mask colour tools.
+   2. **Crop and Remove as tool modes:** the toolbar buttons, the tool panel over the sidebar,
+      Cancel and Done, and the removals listed like masks with an outline. This comes before
+      Portrait, because it frees room in the tool row: Portrait added first would make eight
+      tabs.
+   3. **Portrait:** the tool and its six sections, with People becoming a normal mask in the same
+      step. They have to land together, so a person's light and skin are never in neither place.
+      Auto's face and skin settings go to Portrait.
+3. **iPhone.** The same, in one milestone:
    - the icon row with Tools
    - Crop and Remove in draw mode
    - removals as chips
    - Portrait's sections as chips
    - masks' sections as chips, with Ranges and Wheels.
-6. **Auto tuning.** Skin's Temperature in place of its Warmth; Eye Whites and Iris, and Hair's two
+4. **Auto tuning.** Skin's Temperature in place of its Warmth; Eye Whites and Iris, and Hair's two
    halves, tuned apart on the owner's photos.
 
 Later, not scheduled:
 - per-person adjustments, remembered by face
 - Wrinkles and Blemishes in Face
 - Skin as a mask in Masks
+- **Better skin smoothing** (owner, Dec 17). In the owner's experience, Smooth Skin's largest
+  effect today is to blur the face's shadows, its shading and depth, into other parts of the
+  face, rather than to even the skin. There's probably a smarter algorithm for the result
+  wanted. Today's (`EditRenderer`, `smoothSkin`): a frequency separation in stops. Fine detail
+  and the face's low-frequency shape are kept, and the band between has its light and dark
+  (up to `coarse`) and its colour (up to `wide`) reduced where they depart from the skin
+  around them.
