@@ -48,23 +48,42 @@ extension EditSettings {
         return items
     }
 
-    /// The item holding the layer `selected` (an editor's selection), else the first.
-    public func maskItem(selected: UUID?) -> MaskItem? { Self.item(selected: selected, in: maskItems) }
-
-    private static func item(selected: UUID?, in items: [MaskItem]) -> MaskItem? {
-        items.first { $0.layers.contains { $0.id == selected } } ?? items.first
-    }
-
-    /// The Masks list where Portrait has the person and their skin (docs/PORTRAIT-PLAN.md; the Mac
-    /// since step 2.3): every item but those two. A People mask (`MaskRegion.people`) is listed.
+    /// The Masks list where Portrait has the person and their skin (docs/PORTRAIT-PLAN.md; both
+    /// editors): every item but those two. A People mask (`MaskRegion.people`) is listed.
     public var listedMaskItems: [MaskItem] { maskItems.filter { !$0.isPeople } }
 
-    /// As `maskItem(selected:)`, in `listedMaskItems`.
-    public func listedMaskItem(selected: UUID?) -> MaskItem? { Self.item(selected: selected, in: listedMaskItems) }
+    /// The listed item holding the layer `selected` (an editor's selection), else the first.
+    public func listedMaskItem(selected: UUID?) -> MaskItem? {
+        let items = listedMaskItems
+        return items.first { $0.layers.contains { $0.id == selected } } ?? items.first
+    }
 
     /// Whether Portrait changes the picture: its Person's or Skin's sliders (the person and skin
     /// layers), or Face Enhance.
     public var usesPortrait: Bool { !self[.person].isIdentity || !self[.skin].isIdentity || usesFaces }
+
+    /// Portrait's Person and Skin can be adjusted (both editors): a person was found (`masks`; nil
+    /// until they are), or they're in use.
+    public func portraitHasPeople(found masks: EditMasks?) -> Bool {
+        masks?.hasPersonMask == true || !self[.person].isIdentity || !self[.skin].isIdentity
+    }
+
+    /// Its Face, Eyes, Mouth and Hair can: a face was found, or they're in use.
+    public func portraitHasFaces(found masks: EditMasks?) -> Bool { masks?.hasFaces == true || usesFaces }
+
+    /// The Portrait tab shows: the photo has people or faces (`photoHasPeople`, checked as it
+    /// opens, `PhotoReading.hasPeople`), or Portrait can be adjusted.
+    public func showsPortrait(photoHasPeople: Bool, found masks: EditMasks?) -> Bool {
+        photoHasPeople || portraitHasPeople(found: masks) || portraitHasFaces(found: masks)
+    }
+
+    /// The picture a mask's colour editor reads (its dropper, its hue strip): the colour editor's
+    /// input (`colourEditorInput`), without the layer `id`'s own ranges either.
+    public func colourEditorInput(withoutLayer id: UUID?) -> EditSettings {
+        var s = self
+        if let id { s[layer: id].colorStudio = ColorStudio() }
+        return s.colourEditorInput
+    }
 
     /// Portrait's Reset: its Person, Skin and Face Enhance at none; the layers stay.
     public mutating func resetPortrait() {
@@ -211,18 +230,15 @@ extension EditSettings {
 }
 
 extension EditMasks {
-    /// What the Masks tool's + offers, in its order (`MaskRegion.toolOrder`): People (when
-    /// there are people or faces), the Subject and Background, and the scene regions found.
-    public var addableRegions: [MaskRegion] { addableRegions(portrait: true) }
-
-    /// As `addableRegions`; `portrait: false` (the iPhone until milestone 3, which has no
-    /// Portrait tool) offers People as the person and skin with Face Enhance, not the mask.
-    public func addableRegions(portrait: Bool) -> [MaskRegion] {
+    /// What the Masks tool's + offers, in its order (`MaskRegion.toolOrder`): People (when a
+    /// person was found), the Subject and Background, and the scene regions found. Not Portrait's
+    /// person and skin (docs/PORTRAIT-PLAN.md).
+    public var addableRegions: [MaskRegion] {
         MaskRegion.toolOrder.filter { region in
             switch region {
-            case .person: return !portrait && hasPeople
+            case .person: return false
             // The person mask: not on faces alone.
-            case .people: return portrait && hasPersonMask
+            case .people: return hasPersonMask
             case .subject, .background: return subject != nil
             default: return region.sceneGroup != nil && has(region)
             }

@@ -246,6 +246,12 @@ public struct EditSettings: Codable, Equatable, Sendable {
         /// The colour editor's ranges or Offset (version 32).
         var usesStudio: Bool { !(studio?.isNeutral ?? true) }
         public var usesLensBlur: Bool { abs(lensBlur) > 0.001 }
+        /// Whether any of `sliders` is moved (a mask section's dot in the editors).
+        public func uses(_ sliders: [MaskSlider]) -> Bool { sliders.contains { abs(self[keyPath: $0.keyPath]) > 0.001 } }
+        /// Whether it has ranges of its own (its Color Tools' Ranges).
+        public var usesRanges: Bool { !(studio?.ranges.isEmpty ?? true) }
+        /// Whether its wheels are set (its Color Tools' Wheels: Offset and the three).
+        public var usesWheels: Bool { grading != nil || !colorStudio.master.isIdentity }
         var usesUniformity: Bool { uniformity > 0.001 }
         var usesBalance: Bool { abs(temperature) > 0.001 || abs(tint) > 0.001 }
         /// Exposure, Contrast, Highlights or Shadows: on the light before the stock.

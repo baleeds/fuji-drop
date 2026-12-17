@@ -322,7 +322,7 @@ private struct ToolTabs: View {
     /// Portrait only when the photo has people (or it's the tab shown, so it doesn't go from
     /// under you).
     private var tools: [MacEditorModel.Tool] {
-        MacEditorModel.Tool.onMac.filter { $0 != .portrait || model.showsPortrait || model.tool == .portrait }
+        MacEditorModel.Tool.panels.filter { $0 != .portrait || model.showsPortrait || model.tool == .portrait }
     }
 
     var body: some View {
@@ -1658,10 +1658,7 @@ private struct MaskSliders: View {
         }
         if region.hasColorTools {
             let adjustments = $model.settings[layer: layer.id]
-            let edited: (MacEditorModel.MaskColorPage) -> Bool = {
-                let a = adjustments.wrappedValue
-                return $0 == .ranges ? !(a.studio?.ranges.isEmpty ?? true) : a.grading != nil || !a.colorStudio.master.isIdentity
-            }
+            let edited = { (page: MaskColorPage) in page.isAdjusted(adjustments.wrappedValue) }
             let open = model.maskColorPage != nil
             Button {
                 withAnimation(.easeOut(duration: 0.15)) { model.maskColorPage = open ? nil : .ranges }
@@ -1671,7 +1668,7 @@ private struct MaskSliders: View {
                         .font(.system(size: 9, weight: .bold))
                         .rotationEffect(.degrees(open ? 90 : 0))
                     Text("COLOR TOOLS").font(.caption.weight(.semibold)).tracking(0.8)
-                    if !open, MacEditorModel.MaskColorPage.allCases.contains(where: edited) {
+                    if !open, MaskColorPage.allCases.contains(where: edited) {
                         Circle().fill(Color.lightsmith).frame(width: 5, height: 5)
                     }
                     Spacer()
@@ -1685,7 +1682,7 @@ private struct MaskSliders: View {
             if let page = model.maskColorPage {
                 TabBar {
                     HStack(spacing: 2) {
-                        ForEach(MacEditorModel.MaskColorPage.allCases) { p in
+                        ForEach(MaskColorPage.allCases) { p in
                             PageTab(title: p.rawValue, selected: page == p, dot: edited(p)) { model.maskColorPage = p }
                         }
                     }
@@ -1723,7 +1720,7 @@ private struct MaskSliderRow: View {
                 EditSlider("Sharpening", value: value, model: model)
                 SharpeningEye(model: model)
             }
-        default: EditSlider(title ?? kind.rawValue.capitalized, value: value, model: model, track: kind.track)
+        default: EditSlider(title ?? kind.title, value: value, model: model, track: kind.track)
         }
     }
 }
@@ -1756,40 +1753,22 @@ private struct PortraitControls: View {
                 .help(model.showPortrait ? "Hide what was found" : "Show what was found: the person, their skin and each face's parts")
             }
         }
-        Group {
-            SectionHeader("Person")
-            ForEach([MaskSlider.exposure, .contrast, .highlights, .shadows], id: \.self) { row(.person, $0) }
-            // People's Lens Blur from before Portrait: shown while it's set, to take it out.
-            if model.settings[.person].usesLensBlur { row(.person, .lensBlur) }
-            SectionHeader("Skin")
-            row(.skin, .highlights, title: "Shine")
-            ForEach([MaskSlider.uniformity, .temperature, .tint, .saturation], id: \.self) { row(.skin, $0) }
+        ForEach(PortraitSection.allCases) { section in
+            Group {
+                SectionHeader(section.rawValue)
+                ForEach(section.sliders(in: model.settings), id: \.self, content: slider)
+            }
+            .disabled(section.isPeople ? !people : !faces)
         }
-        .disabled(!people)
-        Group {
-            SectionHeader("Face")
-            face("Smooth Skin", \.faceSkin)
-            SectionHeader("Eyes")
-            face("Brow Shadow", \.faceBrowShadow)
-            face("Under Eyes", \.faceUnderEyes)
-            face("Eye Whites", \.faceEyeWhites)
-            face("Iris", \.faceIris)
-            SectionHeader("Mouth")
-            face("Lips", \.faceLips)
-            face("Teeth", \.faceTeeth)
-            SectionHeader("Hair")
-            face("Definition", \.faceHairDefinition)
-            face("Color", \.faceHairColor)
-        }
-        .disabled(!faces)
     }
 
-    private func row(_ region: MaskRegion, _ kind: MaskSlider, title: String? = nil) -> some View {
-        MaskSliderRow(model: model, kind: kind, region: region, value: $model.settings[region][dynamicMember: kind.keyPath], title: title)
-    }
-
-    private func face(_ title: String, _ path: WritableKeyPath<EditSettings, Double>) -> some View {
-        EditSlider(title, value: $model.settings[dynamicMember: path], range: SliderRange.unit, model: model)
+    @ViewBuilder private func slider(_ slider: PortraitSection.Slider) -> some View {
+        switch slider {
+        case let .layer(region, kind, title):
+            MaskSliderRow(model: model, kind: kind, region: region, value: $model.settings[region][dynamicMember: kind.keyPath], title: title)
+        case let .face(title, path):
+            EditSlider(title, value: $model.settings[dynamicMember: path], range: SliderRange.unit, model: model)
+        }
     }
 }
 

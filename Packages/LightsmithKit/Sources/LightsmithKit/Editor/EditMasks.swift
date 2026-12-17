@@ -170,6 +170,9 @@ public enum MaskSlider: String, CaseIterable, Sendable {
     case exposure, highlights, shadows, contrast, dehaze, clarity, texture, sharpening, saturation, temperature, tint
     case lensBlur, uniformity
 
+    /// Its slider's name in the editors.
+    public var title: String { self == .lensBlur ? "Lens Blur" : rawValue.capitalized }
+
     /// Its slider's bar (both editors): colour for the colour sliders, grey for the rest.
     public var track: SliderTrack {
         switch self {

@@ -6,7 +6,8 @@ Masks › People has: 15, plus Color Tools. The mask colour tools are built here
 
 Everything under "Decided" is the owner's choice. "Build order" is Claude's recommendation, agreed by the owner.
 Milestones 1 (format and engine) and 2 (the Mac) are built and committed: see their "what's
-built" sections below. Milestone 3 (iPhone) is in progress.
+built" sections below. Milestone 3 (iPhone) is built and committed, not yet tried: see
+"Milestone 3: what's built".
 
 **Mockups**, for reference (rough, not pixel designs):
 - `docs/mockups/slider-organization.html`: the first options for cutting down sliders
@@ -323,6 +324,44 @@ the owner before the next.
 - Code-review fixes: a removal's selection clears when the removal goes; Esc during Remove's
   smart select ends the select, not the Remove session; the people check runs on the prime
   queue and stops when the photo changes, and never measures after being cancelled.
+
+### Milestone 3: what's built (Dec 17, 2026)
+
+- **The icon row:** the six tabs (`EditorTool.panels`, shared with the Mac; Portrait only when the
+  photo has people, or while it's shown), a divider, then Tools (`wrench.and.screwdriver`). Tools
+  has a dot when the edit crops or removes.
+- **Tools** opens a short sheet with Crop and Remove (`EditorTool.modes`). Remove is off on a photo
+  that can't be edited.
+- **Tool modes are draw mode** (`EditorModel.frameTool`): the top bar, scopes, panel and icon row
+  hide, and the tool's controls are in the glass bar (`DrawBar`). The tab under it stays as it
+  was. Cancel puts back the tool's part of the edit (`finishTool(keep: false)`).
+  - **Crop** (`CropBar`): the aspects, Straighten, Vertical and Horizontal; then Cancel, Rotate,
+    Flip, Reset and Done. The frame is over the whole picture, as before.
+  - **Remove** (`RemoveBar`): the removals as chips across the top, with ＋ New first. Under them,
+    New shows today's marking bar (`RemoveDrawControls`: Object or Brush, Add or Subtract, the
+    hint, Undo, Remove, Done). A selected removal is outlined on the picture
+    (`MaskOverlay(outlining:)`) and shows its eye, Fill Again, Delete and Done. Remove has no
+    Cancel; Undo takes back marking steps, then the removals made since Remove started.
+  - The old Crop and Remove panels are gone.
+- **Portrait tab** (`PortraitControls`): the face count with an eye (`MaskOverlay.portrait`), then
+  the six sections as tabs, one shown at a time, a dot on those changed. "Finding people…" and "No
+  people found in this photo." as on the Mac. Reset Portrait at the bottom.
+  - The sections and their sliders are one list, `PortraitSection` (Apps/Shared), which the Mac's
+    panel now reads too.
+  - The people check on open (`PhotoReading.hasPeople`, on the prime queue) runs as on the Mac,
+    in Low Power Mode too.
+- **Masks:**
+  - The chips list `listedMaskItems`: Portrait's person and skin aren't in it.
+  - ＋ offers the People mask, not the person and skin pair. The kit's
+    `addableRegions(portrait:)` is gone; `addableRegions` never offers the person layer.
+  - Face and the person's Lens section are gone from Masks.
+  - Under the Selection strip, the mask's sections as tabs (Light, Color, Detail, Color Tools), a
+    dot on those changed. Color Tools has Ranges and Wheels tabs.
+  - A mask's Ranges are the colour editor's, inside the mask (`EditorModel.studio`, as the Mac's):
+    the dropper, Show Range and the hue strip read the picture without the mask's own ranges.
+- **Dots:** Masks' dot counts only listed masks; Portrait has its own (`usesPortrait`).
+- **Builds:** the iPhone app (Debug, generic iOS) and the Mac app (Release) build. PortraitFormatTests
+  and MaskTests pass (35 run, 3 skipped). Nothing was tried on a phone.
 
 Later, not scheduled:
 - per-person adjustments, remembered by face

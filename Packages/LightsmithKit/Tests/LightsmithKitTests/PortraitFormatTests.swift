@@ -281,7 +281,7 @@ final class PortraitFormatTests: XCTestCase {
         s.faceIris = 0.4
         XCTAssertTrue(s.usesPortrait)
         XCTAssertTrue(s.listedMaskItems.isEmpty, "Portrait's layers aren't listed")
-        XCTAssertEqual(s.maskItems.count, 1, "the iPhone's People item, until milestone 3")
+        XCTAssertEqual(s.maskItems.count, 1, "one People item of the two layers, unlisted")
         XCTAssertEqual(MaskRegion.person.title, "Person")
         XCTAssertEqual(MaskRegion.person.sliders, [.exposure, .contrast, .highlights, .shadows, .lensBlur])
 

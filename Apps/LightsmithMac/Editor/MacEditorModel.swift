@@ -34,13 +34,6 @@ final class MacEditorModel: ObservableObject {
     /// What the colour dropper (`pickingColor`) adds: a range, or a point on the Refinery's curve.
     enum ColorPick { case range, curvePoint }
 
-    /// A mask's colour tools, under its sliders (docs/PORTRAIT-PLAN.md): the colour editor's ranges,
-    /// and the four wheels (Offset, Shadows, Midtones, Highlights).
-    enum MaskColorPage: String, CaseIterable, Identifiable {
-        case ranges = "Ranges", wheels = "Wheels"
-        var id: String { rawValue }
-    }
-
     /// The Refinery's pages (docs/STOCK-REFINERY-PLAN.md): the colour editor's ranges, the balance
     /// wheels with Density, the curves (tone and colour) and the warp mesh.
     enum RefineryPage: String, CaseIterable, Identifiable {
@@ -927,7 +920,7 @@ final class MacEditorModel: ObservableObject {
     /// The picture shown is the sharpening map: the edit's, not Before's or while cropping; on a
     /// RAF on LibRaw only, where it's developed from the held light rather than decoded twice.
     private var showsSharpeningMap: Bool {
-        showSharpening && !showingOriginal && !cropping && source.map { LibRawBacking.uses($0.url) } == true
+        showSharpening && !showingOriginal && frameTool == nil && source.map { LibRawBacking.uses($0.url) } == true
     }
 
     /// Puts a new engine (a new decode and reading) under the photo open once its LibRaw DNG is
@@ -1032,13 +1025,10 @@ final class MacEditorModel: ObservableObject {
     private var peopleCheckLeft = OSAllocatedUnfairLock(initialState: false)
     /// The Portrait tab shows (docs/PORTRAIT-PLAN.md): the photo has people or faces, or the edit
     /// uses Portrait.
-    var showsPortrait: Bool { photoHasPeople || portraitHasPeople || portraitHasFaces }
-    /// Portrait's Person and Skin can be adjusted: a person was found, or they're in use.
-    var portraitHasPeople: Bool {
-        masks.masks?.hasPersonMask == true || !settings[.person].isIdentity || !settings[.skin].isIdentity
-    }
-    /// Its Face, Eyes, Mouth and Hair can: a face was found, or they're in use.
-    var portraitHasFaces: Bool { masks.masks?.hasFaces == true || settings.usesFaces }
+    var showsPortrait: Bool { settings.showsPortrait(photoHasPeople: photoHasPeople, found: masks.masks) }
+    /// Portrait's Person and Skin can be adjusted; its Face, Eyes, Mouth and Hair.
+    var portraitHasPeople: Bool { settings.portraitHasPeople(found: masks.masks) }
+    var portraitHasFaces: Bool { settings.portraitHasFaces(found: masks.masks) }
     /// The selection of the selected mask whose Edge sliders show (docs/MASKS-PLAN.md M5); nil
     /// or one it doesn't have: its first.
     @Published var selectedSelection: UUID? {
@@ -1564,9 +1554,7 @@ final class MacEditorModel: ObservableObject {
     func isAdjusted(_ tool: Tool) -> Bool {
         switch tool {
         case .color: return ColorPage.allCases.contains { isAdjusted($0) }
-        case .masks: return settings.listedMaskItems.contains { settings.isAdjusted($0) }
-        case .portrait: return settings.usesPortrait
-        default: return settings.differs(in: tool.part, from: fresh)
+        default: return tool.isAdjusted(settings, fresh: fresh)
         }
     }
 
@@ -3175,6 +3163,8 @@ final class MacEditorModel: ObservableObject {
 
     func loadTheirs() {
         guard case .changed(_, let theirs, let theirsAuto) = conflict else { return }
+        // A tool on keeps their edit: its Cancel mustn't put back this one's part.
+        finishTool(keep: true)
         conflict = nil
         unsaved = false
         replaceEdit(Snapshot(settings: theirs, auto: theirsAuto), saves: false)
