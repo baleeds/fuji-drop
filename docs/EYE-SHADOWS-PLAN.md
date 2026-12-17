@@ -32,9 +32,10 @@ Enhance sliders, next to Smooth Skin, Eyes, Teeth, Lips and Hair (`EditRenderer.
   other; the magnitude can rise). Every pixel loses the same share of its shortfall, 85 % at
   full strength: the shadow gets shallower, not reshaped. A per-pixel strength (a gate on each
   pixel's own shortfall, or a share rising with it) took more off some depths than others.
-- **Auto** sets Brow Shadow and Under Eyes to 0.33 (a third of full strength: about 28 % of a
-  shadow's depth taken away) on every photo with faces; nothing happens on evenly lit faces.
-  Owner's call, Dec 17 (was 1.0 and 0.5). To be tuned on the owner's photos.
+- **Auto** sets Brow Shadow 0.5 (about 43 % of a shadow's depth taken away) and Under Eyes
+  0.25 (about 21 %: taking someone's under-eyes away changes how they look) on every photo with
+  faces; nothing happens on evenly lit faces. Owner's call, Dec 17 (was 1.0 and 0.5). To be
+  tuned on the owner's photos.
 
 ## How it works (`EyeShadows.swift`)
 

@@ -13,9 +13,10 @@ public enum AutoRegionTuning {
     /// Hair: the owner's pick (Dec 2), not from the edits (the slider came after them).
     public static let faceHair = 0.30
     /// Brow Shadow and Under Eyes (docs/EYE-SHADOWS-PLAN.md): they lift only what's darker than
-    /// a face in good light, so Auto sets them on every face: a third of full strength (the
-    /// owner's, Dec 17; full takes 85 % of a shadow's depth away), to be tuned on their photos.
-    public static let faceBrowShadow = 0.33, faceUnderEyes = 0.33
+    /// a face in good light, so Auto sets them on every face: Brow Shadow half strength, Under
+    /// Eyes (a retoucher's choice: taking them away changes how someone looks) a quarter. The
+    /// owner's (Dec 17; full takes 85 % of a shadow's depth away), to be tuned on their photos.
+    public static let faceBrowShadow = 0.5, faceUnderEyes = 0.25
     /// The Skin mask's colour: a touch warmer and richer.
     public static let skin = EditSettings.MaskAdjustments(warmth: 0.08, saturation: 0.04)
     /// A portrait's background: darker (the owner's median), and softer (owner, Dec 2: Texture
