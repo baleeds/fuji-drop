@@ -291,7 +291,7 @@ final class ScrubDragTests: XCTestCase {
     }
 
     func testSliderTracksAreNeverBlackOrWhite() {
-        for track in [SliderTrack.plain, .reversed, .temperature, .tint, .saturation, .hue] {
+        for track in [SliderTrack.plain, .reversed, .temperature, .tint, .saturation] {
             for s in track.stops { XCTAssert(s.max() < 0.95 && s.max() > 0.25, "\(track)") }
         }
         XCTAssertEqual(SliderTrack.reversed.stops, SliderTrack.plain.stops.reversed())

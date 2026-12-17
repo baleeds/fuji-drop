@@ -2542,6 +2542,7 @@ private struct MaskSliders: View {
         switch kind {
         case .exposure: EditSlider("Exposure", value: value, range: region.exposureRange, format: "%+.2f EV", model: model)
         case .highlights: EditSlider("Highlights", value: value, model: model)
+        case .shadows: EditSlider("Shadows", value: value, model: model)
         case .contrast: EditSlider("Contrast", value: value, model: model)
         case .dehaze: EditSlider("Dehaze", value: value, model: model, track: kind.track)
         case .clarity: EditSlider("Clarity", value: value, model: model)
@@ -2551,7 +2552,6 @@ private struct MaskSliders: View {
                 EditSlider("Sharpening", value: value, model: model)
                 SharpeningEye(model: model)
             }
-        case .warmth: EditSlider("Warmth", value: value, model: model, track: kind.track)
         case .temperature:
             EditSlider("Temperature", value: value, model: model, display: { v in
                 model.source?.regionTemperatureLabel(slider: v, edit: model.settings.temperature) ?? EditRenderer.Source.tintLabel(v)
@@ -2560,9 +2560,6 @@ private struct MaskSliders: View {
         case .lensBlur: EditSlider("Lens Blur", value: value, model: model)
         case .uniformity: EditSlider("Uniformity", value: value, range: 0...1, model: model, display: wholePercent)
         case .saturation: EditSlider("Saturation", value: value, model: model, track: kind.track)
-        case .hue:
-            EditSlider("Hue", value: value, model: model,
-                       display: { v in v == 0 ? "0" : String(format: "%+.0f %@", v * 100, v < 0 ? "red" : "yellow") }, track: kind.track)
         }
     }
 }

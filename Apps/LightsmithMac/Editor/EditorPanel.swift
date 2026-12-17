@@ -1689,9 +1689,6 @@ private struct MaskSliders: View {
         let value = $model.settings[layer: id][dynamicMember: kind.keyPath]
         switch kind {
         case .exposure: EditSlider("Exposure", value: value, range: region.exposureRange, format: "%+.2f EV", model: model)
-        case .hue:
-            EditSlider("Hue", value: value, model: model,
-                       display: { v in v == 0 ? "0" : String(format: "%+.0f %@", v * 100, v < 0 ? "red" : "yellow") }, track: kind.track)
         case .temperature:
             EditSlider("Temperature", value: value, model: model, display: { v in
                 model.source?.regionTemperatureLabel(slider: v, edit: model.settings.temperature) ?? EditRenderer.Source.tintLabel(v)

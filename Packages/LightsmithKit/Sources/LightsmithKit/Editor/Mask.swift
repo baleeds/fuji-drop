@@ -441,11 +441,11 @@ public struct AutoMaskRef: Codable, Hashable, Sendable {
 
 extension MaskRegion: Codable {
     /// `a` as the region keeps it: People's person its tone only and its skin its own sliders
-    /// (as the People fields before layers did), the rest as they are.
+    /// (as the People fields before layers did; `storedSliders`), the rest as they are.
     func keeping(_ a: EditSettings.MaskAdjustments) -> EditSettings.MaskAdjustments {
         guard isPeople else { return a }
         var out = EditSettings.MaskAdjustments()
-        for slider in sliders { out[keyPath: slider.keyPath] = a[keyPath: slider.keyPath] }
+        for slider in storedSliders { out[keyPath: slider.keyPath] = a[keyPath: slider.keyPath] }
         return out
     }
 

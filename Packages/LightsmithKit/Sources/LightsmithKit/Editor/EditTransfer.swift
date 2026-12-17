@@ -259,9 +259,11 @@ private struct Paste {
         (.colour, \.vibrance, SliderRange.standard), (.colour, \.saturation, SliderRange.standard),
         (.detail, \.texture, SliderRange.standard), (.detail, \.clarity, SliderRange.standard),
         (.detail, \.sharpening, SliderRange.standard),
-        (.faces, \.faceSkin, SliderRange.unit), (.faces, \.faceEyes, SliderRange.unit),
+        (.faces, \.faceSkin, SliderRange.unit), (.faces, \.faceEyeWhites, SliderRange.unit),
+        (.faces, \.faceIris, SliderRange.unit),
         (.faces, \.faceTeeth, SliderRange.unit), (.faces, \.faceLips, SliderRange.unit),
-        (.faces, \.faceHair, SliderRange.unit), (.faces, \.faceBrowShadow, SliderRange.unit),
+        (.faces, \.faceHairDefinition, SliderRange.unit), (.faces, \.faceHairColor, SliderRange.unit),
+        (.faces, \.faceBrowShadow, SliderRange.unit),
         (.faces, \.faceUnderEyes, SliderRange.unit),
     ]
 

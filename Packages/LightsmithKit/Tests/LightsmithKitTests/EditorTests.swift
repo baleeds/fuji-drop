@@ -368,8 +368,8 @@ final class EditRendererTests: XCTestCase {
         // Every coded value except the version, base exposure, Local shares and the Clarity and
         // blend flags (not a tool's), set away from its default through the JSON keys.
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: s.encoded()) as? [String: Any])
-        let region: [String: Any] = ["exposure": 0.5, "highlights": -0.3, "contrast": 0.2, "dehaze": 0.1, "warmth": 0.1, "saturation": 0.1,
-                                     "hue": 0.1, "texture": 0.1, "clarity": 0.1, "sharpening": 0.1]
+        let region: [String: Any] = ["exposure": 0.5, "highlights": -0.3, "shadows": 0.2, "contrast": 0.2, "dehaze": 0.1, "saturation": 0.1,
+                                     "temperature": 0.1, "tint": 0.1, "texture": 0.1, "clarity": 0.1, "sharpening": 0.1]
         let skip: Set = ["version", "baseExposure", "shadowsLocal", "highlightsLocal", "unsharpClarity", "linearMaskBlend"]
         for (key, value) in json where !skip.contains(key) {
             switch value {
@@ -473,7 +473,6 @@ final class EditRendererTests: XCTestCase {
     func testDrawnMaskHighlights() throws {
         for region in [MaskRegion.linearGradient, .radialGradient, .brush, .selected] {
             XCTAssertTrue(region.sliders.contains(.highlights), "\(region)")
-            XCTAssertNotNil(region.highlightsTuning, "\(region)")
         }
         var s = EditSettings()
         let id = s.addMaskItem(.brush)
@@ -724,7 +723,7 @@ final class PeopleTests: XCTestCase {
     func testPeopleSettingsRoundTripAndNoPeopleIsHarmless() throws {
         var s = EditSettings()
         s[.person].exposure = 0.5
-        s[.skin].hue = -0.3
+        s[.skin].saturation = -0.3
         XCTAssertEqual(EditSettings.decode(try s.encoded()), s)
         XCTAssertTrue(s.usesPeople)
         // A grey DNG has no people: the People sliders change nothing.
@@ -805,12 +804,12 @@ final class SkinSmoothingTests: XCTestCase {
 
     /// Version 26: Skin's Uniformity, on Skin only, saved as 26 only when used, and read back.
     func testUniformityStored() throws {
-        XCTAssertEqual(MaskRegion.skin.sliders, [.highlights, .uniformity, .warmth, .hue, .saturation])
+        XCTAssertEqual(MaskRegion.skin.sliders, [.highlights, .uniformity, .temperature, .tint, .saturation])
         XCTAssertFalse(MaskRegion.allCases.contains { $0 != .skin && $0.sliders.contains(.uniformity) })
         XCTAssertFalse(MaskRegion.brush.sliders.contains(.uniformity))
         var s = EditSettings()
         let id = s.addMaskItem(.skin)
-        s[layer: id].warmth = 0.2
+        s[layer: id].saturation = 0.2
         XCTAssertLessThan(s.forStorage.version, 26, "without it, as before")
         s[layer: id].uniformity = 0.6
         XCTAssertEqual(s.forStorage.version, 26)

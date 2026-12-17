@@ -490,6 +490,14 @@ public struct ColorStudio: Codable, Equatable, Sendable {
         return s
     }
 
+    /// What a mask keeps (`EditSettings.MaskAdjustments.colorStudio`, docs/PORTRAIT-PLAN.md): its
+    /// ranges and Offset; no Density, curves or warp mesh.
+    public var forMask: ColorStudio {
+        var s = forPhoto
+        s.density = 0
+        return s
+    }
+
     public subscript(kind: ColorCurve.Kind) -> ColorCurve {
         get { curveTable[kind.rawValue] ?? ColorCurve() }
         set { curveTable[kind.rawValue] = newValue.points.isEmpty ? nil : newValue }

@@ -64,14 +64,19 @@ public enum MaskRegion: String, CaseIterable, Sendable {
     /// background); Clarity where there's structure to bring out (clouds, mountains, buildings,
     /// ground, vehicles, animals' fur, the subject) or to soften (the background); Texture and
     /// Sharpening (`EditDetail.swift`) on every scene region and the subject and background, to
-    /// crisp (foliage, fabric, stone) or soften (sky, walls); Hue where a colour is the point
-    /// (sky, foliage, flowers, water, paintwork, skin). Windows' Exposure and Highlights, on the
+    /// crisp (foliage, fabric, stone) or soften (sky, walls); Temperature and Tint, the region's own
+    /// white balance, on every one (they took Warmth's and Hue's place in version 32). Windows' Exposure and Highlights, on the
     /// light before the stock, bring back a bright view outside; Skin's Highlights, glare and sun
     /// on the skin, and its Uniformity, its colour evened out; a drawn mask's (gradients, the brush, smart selections), the bright end of what it's
     /// over. People have tone only and skin Highlights and colour only: their keys are the
     /// People tool's, kept for saved edits. Lens Blur (`LensBlur`, added to the Detail tool's) on
     /// every region but Skin (People has it, on the person): it only ever smooths what's already
     /// out of focus, so on the Subject it reaches only its soft parts.
+    /// What a People layer keeps of the adjustments set on it (`keeping`): its sliders, and for the
+    /// person Highlights and Shadows too (Portrait's Person, version 32), which the editors don't
+    /// show yet.
+    var storedSliders: [MaskSlider] { self == .person ? sliders + [.highlights, .shadows] : sliders }
+
     public var sliders: [MaskSlider] {
         let own = ownSliders
         return self == .skin ? own : own + [.lensBlur]
@@ -79,27 +84,27 @@ public enum MaskRegion: String, CaseIterable, Sendable {
 
     private var ownSliders: [MaskSlider] {
         switch self {
-        case .sky: return [.exposure, .contrast, .dehaze, .clarity, .texture, .sharpening, .warmth, .saturation, .hue]
-        case .mountains: return [.exposure, .contrast, .dehaze, .clarity, .texture, .sharpening, .warmth, .saturation]
-        case .greenery: return [.exposure, .contrast, .clarity, .texture, .sharpening, .warmth, .saturation, .hue]
-        case .flowers: return [.exposure, .contrast, .texture, .sharpening, .warmth, .saturation, .hue]
-        case .water: return [.exposure, .contrast, .dehaze, .texture, .sharpening, .warmth, .saturation, .hue]
-        case .buildings: return [.exposure, .contrast, .dehaze, .clarity, .texture, .sharpening, .warmth, .saturation]
-        case .walls: return [.exposure, .contrast, .texture, .sharpening, .warmth, .saturation]
+        case .sky: return [.exposure, .contrast, .dehaze, .clarity, .texture, .sharpening, .temperature, .tint, .saturation]
+        case .mountains: return [.exposure, .contrast, .dehaze, .clarity, .texture, .sharpening, .temperature, .tint, .saturation]
+        case .greenery: return [.exposure, .contrast, .clarity, .texture, .sharpening, .temperature, .tint, .saturation]
+        case .flowers: return [.exposure, .contrast, .texture, .sharpening, .temperature, .tint, .saturation]
+        case .water: return [.exposure, .contrast, .dehaze, .texture, .sharpening, .temperature, .tint, .saturation]
+        case .buildings: return [.exposure, .contrast, .dehaze, .clarity, .texture, .sharpening, .temperature, .tint, .saturation]
+        case .walls: return [.exposure, .contrast, .texture, .sharpening, .temperature, .tint, .saturation]
         // White balance, not Warmth: the view outside is in other light than the room.
         case .windows: return [.exposure, .highlights, .contrast, .dehaze, .temperature, .tint, .saturation]
-        case .ground: return [.exposure, .contrast, .clarity, .texture, .sharpening, .warmth, .saturation]
-        case .vehicles: return [.exposure, .contrast, .clarity, .texture, .sharpening, .warmth, .saturation, .hue]
-        case .animals: return [.exposure, .contrast, .clarity, .texture, .sharpening, .warmth, .saturation]
-        case .background: return [.exposure, .highlights, .contrast, .dehaze, .clarity, .texture, .sharpening, .warmth, .saturation]
-        case .subject: return [.exposure, .contrast, .clarity, .texture, .sharpening, .warmth, .saturation]
+        case .ground: return [.exposure, .contrast, .clarity, .texture, .sharpening, .temperature, .tint, .saturation]
+        case .vehicles: return [.exposure, .contrast, .clarity, .texture, .sharpening, .temperature, .tint, .saturation]
+        case .animals: return [.exposure, .contrast, .clarity, .texture, .sharpening, .temperature, .tint, .saturation]
+        case .background: return [.exposure, .highlights, .contrast, .dehaze, .clarity, .texture, .sharpening, .temperature, .tint, .saturation]
+        case .subject: return [.exposure, .contrast, .clarity, .texture, .sharpening, .temperature, .tint, .saturation]
         case .person: return [.exposure, .contrast]
-        case .skin: return [.highlights, .uniformity, .warmth, .hue, .saturation]
+        case .skin: return [.highlights, .uniformity, .temperature, .tint, .saturation]
         // A graduated filter's: the sky's, as a gradient is mostly over sky or light. A brush's and
         // a smart selection's the same: they can be over anything. Highlights too: the bright end
         // of whatever was drawn over (sheen on a face, a sunlit patch, a bright sky's edge).
         case .linearGradient, .radialGradient, .brush, .selected:
-            return [.exposure, .highlights, .contrast, .dehaze, .clarity, .texture, .sharpening, .warmth, .saturation, .hue]
+            return [.exposure, .highlights, .contrast, .dehaze, .clarity, .texture, .sharpening, .temperature, .tint, .saturation]
         }
     }
 
@@ -111,15 +116,25 @@ public enum MaskRegion: String, CaseIterable, Sendable {
     /// The Exposure slider's range, stops.
     public var exposureRange: ClosedRange<Double> { deepExposure ? -4...2 : -2...2 }
 
-    /// Where its Highlights shoulder starts and how hard it bends (`FilmTuning`); nil without a
-    /// Highlights slider.
-    var highlightsTuning: FilmTuning.Shoulder? {
+    /// Where its Highlights shoulder starts and how hard it bends (`FilmTuning`). Every region has
+    /// one since version 32 (docs/PORTRAIT-PLAN.md, one slider set for every mask): those without
+    /// their own take the drawn masks', which can be over anything.
+    var highlightsTuning: FilmTuning.Shoulder {
         switch self {
         case .skin: return FilmTuning.skinHighlights
         case .windows: return FilmTuning.windowHighlights
         case .background: return FilmTuning.backgroundHighlights
-        case .linearGradient, .radialGradient, .brush, .selected: return FilmTuning.drawnHighlights
-        default: return nil
+        case .person: return FilmTuning.personHighlights
+        default: return FilmTuning.drawnHighlights
+        }
+    }
+
+    /// Whether it had a Highlights shoulder before version 32, when every region got one: used on
+    /// one that hadn't, Highlights saves the edit as 32 (`EditSettings.usesPortraitFormat`).
+    var hadHighlightsBefore32: Bool {
+        switch self {
+        case .skin, .windows, .background, .linearGradient, .radialGradient, .brush, .selected: return true
+        default: return false
         }
     }
 
@@ -128,12 +143,12 @@ public enum MaskRegion: String, CaseIterable, Sendable {
     public var hasColorTools: Bool { self != .person }
 
     /// The editors' sections of its sliders, in order: its light (Exposure, Highlights,
-    /// Contrast, Dehaze), its colour (Warmth, Saturation, Hue), its detail (Texture,
+    /// Contrast, Dehaze), its colour (Temperature, Tint, Saturation), its detail (Texture,
     /// Clarity, Sharpening), then Lens Blur. Skin's are one Skin section (Highlights, then its
     /// colour), so the People mask doesn't show two Light sections in a row.
     public var sliderSections: [(title: String, sliders: [MaskSlider])] {
         if self == .skin { return [("Skin", sliders)] }
-        let light: [MaskSlider] = [.exposure, .highlights, .contrast, .dehaze], detail: [MaskSlider] = [.texture, .clarity, .sharpening]
+        let light: [MaskSlider] = [.exposure, .highlights, .shadows, .contrast, .dehaze], detail: [MaskSlider] = [.texture, .clarity, .sharpening]
         let lens: [MaskSlider] = [.lensBlur]
         let sections = [("Light", sliders.filter(light.contains)),
                         ("Color", sliders.filter { !light.contains($0) && !detail.contains($0) && !lens.contains($0) }),
@@ -146,19 +161,19 @@ public enum MaskRegion: String, CaseIterable, Sendable {
 }
 
 /// One slider of a mask region (`MaskRegion.sliders`), and when it acts: Lens Blur on the decoded
-/// light first of all (every layer's together, `LensBlur`); Exposure, Highlights, Contrast,
-/// Dehaze, Temperature and Tint on the light before the stock; the rest on the stock's picture.
+/// light first of all (every layer's together, `LensBlur`); Exposure, Highlights, Shadows,
+/// Contrast, Dehaze, Temperature and Tint on the light before the stock; the rest on the stock's
+/// picture.
 public enum MaskSlider: String, CaseIterable, Sendable {
-    case exposure, highlights, contrast, dehaze, clarity, texture, sharpening, warmth, saturation, hue, temperature, tint
+    case exposure, highlights, shadows, contrast, dehaze, clarity, texture, sharpening, saturation, temperature, tint
     case lensBlur, uniformity
 
     /// Its slider's bar (both editors): colour for the colour sliders, grey for the rest.
     public var track: SliderTrack {
         switch self {
-        case .temperature, .warmth: return .temperature
+        case .temperature: return .temperature
         case .tint: return .tint
         case .saturation: return .saturation
-        case .hue: return .hue
         case .dehaze: return .reversed
         default: return .plain
         }
@@ -168,14 +183,13 @@ public enum MaskSlider: String, CaseIterable, Sendable {
         switch self {
         case .exposure: return \.exposure
         case .highlights: return \.highlights
+        case .shadows: return \.shadows
         case .contrast: return \.contrast
         case .dehaze: return \.dehaze
         case .clarity: return \.clarity
         case .texture: return \.texture
         case .sharpening: return \.sharpening
-        case .warmth: return \.warmth
         case .saturation: return \.saturation
-        case .hue: return \.hue
         case .temperature: return \.temperature
         case .tint: return \.tint
         case .lensBlur: return \.lensBlur

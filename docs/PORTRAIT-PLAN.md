@@ -5,7 +5,8 @@ Dec 17, 2026. This started from Stock Refinery milestone 6, the new colour tools
 Masks › People has: 15, plus Color Tools. The mask colour tools are built here (milestone 2).
 
 Everything under "Decided" is the owner's choice. "Build order" is Claude's recommendation, agreed by the owner.
-Nothing is built yet.
+Milestone 1 (format and engine) is built in the kit, not yet tried by the owner: see
+"Milestone 1: what's built". Nothing else is built.
 
 **Mockups**, for reference (rough, not pixel designs):
 - `docs/mockups/slider-organization.html`: the first options for cutting down sliders
@@ -152,6 +153,57 @@ the owner before the next.
    - masks' sections as chips, with Ranges and Wheels.
 4. **Auto tuning.** Skin's Temperature in place of its Warmth; Eye Whites and Iris, and Hair's two
    halves, tuned apart on the owner's photos.
+
+### Milestone 1: what's built (Dec 17, 2026; uncommitted)
+
+- **Edit version 32** (`EditSettings`). An edit is saved as 32 only when it uses something new:
+  - a mask's Shadows, or its ranges or Offset;
+  - Highlights on a region that had no Highlights before (all but Skin, Windows, Background and
+    the drawn masks);
+  - Eye Whites and Iris, or Hair's Definition and Color, at different values.
+
+  Each pair's first half keeps its old key (`faceEyes`, `faceHair`), which older apps read as both;
+  the second half is saved as `faceIris` or `faceHairColor`.
+- **Older edits:**
+  - A mask's Warmth and Hue are no longer read, Skin's included (as layers, and as version-16
+    `skinWarmth` and `skinHue`). They're left out when the edit is next saved.
+  - `faceEyes` and `faceHair` are read into both halves.
+  - People isn't moved to Portrait yet. Portrait's Person is still the People mask's person layer,
+    and Portrait's Skin its skin layer. Person's Highlights and Shadows are stored there.
+- **Engine:**
+  - **Shadows:** a mask's Shadows is a toe in the masks' tone kernel (`FilmLight.filmMaskedTone`),
+    measured half from the pixel and half from its region, as Highlights is. It's blended in stops.
+    Black is kept: the toe fades out from 5 stops below its knee, over 2.5 more. The starting values
+    are untuned: knee at 35 luma, 1.5 stops wide, 0.4 per stop (`FilmTuning.maskShadows`).
+  - **Highlights on every region:** each region has a Highlights shoulder. Those without their own
+    use the drawn masks' shoulder. Person has its own, at the drawn masks' values for now
+    (`FilmTuning.personHighlights`).
+  - **Temperature and Tint** were already read, and rendered on the light before the stock, for
+    any region (`EditRenderer.lightBalance`), so they don't make an edit version 32.
+  - **A mask's ranges and Offset** (`MaskAdjustments.colorStudio`, `ColorStudio.forMask`: no
+    Density, curves or warp) use the colour editor's kernel. They're blended by the mask, after the
+    mask's mixer and wheels.
+  - **Eye Whites and Iris, Hair's Definition and Color** render apart (`EditRenderer.faceEnhance`).
+- **Masks' old Mixer** is still read and rendered. It goes with milestone 2's mask colour tools.
+- **Auto:**
+  - Skin's Warmth +0.08 is now Temperature +0.019, the same shift in mireds
+    (`AutoRegionTuning.temperature(forWarmth:)`).
+  - The sky's Warmth, from its colour, became Temperature the same way.
+  - Eyes and Hair set both halves.
+  - Auto's edits still save as before: version 31 already read and rendered Temperature and Tint
+    on any region, so they don't need 32.
+- **The editors** (Mac and iPhone): no new controls.
+  - The masks' colour sliders come from the kit, so Warmth and Hue are replaced by Temperature and
+    Tint on every region, Skin included.
+  - Shadows and Person's Highlights aren't shown.
+  - Face Enhance's Eyes and Hair sliders set both halves.
+- **Tests:** `PortraitFormatTests` (10). They cover older edits opening, the pairs, the version
+  rules, the Shadows toe, and each new key rendering on a drawn mask.
+  - The whole kit suite: 922 tests. 5 of them also fail on HEAD without these changes:
+    `testPartsCoverEveryToolValue`, 3 in `LensBlurTests`, and `testThePreviewHoldsItsMasks`.
+  - The Film light kernels are precompiled again (`tools/build-kernels.sh`), and
+    `KernelLibraryTests` passes.
+- Both apps build (Debug, Mac and iOS).
 
 Later, not scheduled:
 - per-person adjustments, remembered by face

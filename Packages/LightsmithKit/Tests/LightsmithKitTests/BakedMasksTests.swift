@@ -93,7 +93,7 @@ final class BakedMasksTests: XCTestCase {
     func testDragFramesFitNothing() throws {
         let (source, _, baked) = try fixture()
         var s = EditSettings.unedited(source)
-        (s[.sky].exposure, s[.person].exposure, s[.subject].warmth) = (-0.5, 0.3, 0.2)
+        (s[.sky].exposure, s[.person].exposure, s[.subject].saturation) = (-0.5, 0.3, 0.2)
         for edge in [2400.0, 1500] {
             let engine = PhotoEngine(reading: PhotoReading(reference: source), previewLongEdge: edge)
             XCTAssertNotNil(engine.render(.init(settings: s, masks: baked, scopes: false)))
@@ -497,7 +497,7 @@ final class BakedMasksTests: XCTestCase {
 
         var s = EditSettings.unedited(source)
         (s[.sky].exposure, s[.subject].exposure, s.faceSkin) = (-0.5, 0.3, 0.4)
-        for group in found { if let region = MaskRegion.allCases.first(where: { $0.sceneGroup == group }) { s[region].warmth = 0.2 } }
+        for group in found { if let region = MaskRegion.allCases.first(where: { $0.sceneGroup == group }) { s[region].saturation = 0.2 } }
         let analysis = try reading.analysis
         func render(_ m: EditMasks) -> [UInt8] {
             RenderCostProbeTests.draw(EditRenderer.finish(decoded, settings: s, analysis: analysis, masks: m, noise: source.frameNoise),

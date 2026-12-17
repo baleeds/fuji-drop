@@ -31,7 +31,7 @@ final class MaskTests: XCTestCase {
         var s = EditSettings()
         s.exposure = 0.5
         XCTAssertLessThan(s.forStorage.version, EditSettings.layersVersion)
-        s[.water].warmth = 0.2
+        s[.water].saturation = 0.2
         XCTAssertEqual(s.forStorage.version, EditSettings.layersVersion)
     }
 
@@ -89,7 +89,7 @@ final class MaskTests: XCTestCase {
         XCTAssertEqual(s.layers.map(\.region), [.subject, .sky, .windows], "back to no change, the layer stays (named, say)")
         XCTAssertEqual(s.masksInUse, [.subject, .windows], "and changes nothing")
         s.removeLayer(id: s.layers[1].id)
-        s[.skin].hue = 0.2
+        s[.skin].saturation = 0.2
         XCTAssertEqual(s.layers.map(\.region), [.person, .skin, .subject, .windows], "People: the person and their skin")
         s[.skin] = .init()
         XCTAssertEqual(s.layers.count, 4, "People stays")
@@ -175,7 +175,7 @@ final class MaskTests: XCTestCase {
         var s = EditSettings.unedited(source)
         s[.background] = .init(exposure: -0.4, clarity: -0.3)
         s[.sky] = .init(exposure: -0.5, saturation: 0.2)
-        s.layers.append(Mask(id: UUID(), mask: AutoMaskRef(.sky), adjustments: .init(warmth: 0.3)))
+        s.layers.append(Mask(id: UUID(), mask: AutoMaskRef(.sky), adjustments: .init(temperature: 0.3)))
         s.layers.append(Mask(id: UUID(), mask: AutoMaskRef(.sky), inverted: true, adjustments: .init(texture: 0.3)))
         s[.person].exposure = 0.3
         s.faceSkin = 0.4
