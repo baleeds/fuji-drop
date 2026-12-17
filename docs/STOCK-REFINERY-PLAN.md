@@ -12,11 +12,12 @@ top of `claude/zoom-render-speed`). It lives in the Color tool today. The plan's
 answered on Dec 14, 2026 (Decisions), and the two left under question 1 on Dec 15. Milestone 1
 (Format) is built in LightsmithKit (below, "Milestone 1: what's built"); the Refinery's UI isn't.
 Milestone 2 (the engine on RAFs) is under way: measured, with two kernel changes, and the
-scales set to defaults (no Capture One comparison); the iPhone's render times remain.
+scales set to defaults (no Capture One comparison).
 Milestone 3 (the Color tool) is built (below); the old whole-frame mixer is dropped.
-Milestone 4 (Refinery v1, Mac) is built (below), not yet checked on screen.
-Milestone 5 (iPhone) is built (below), not yet tried on the phone; its render times aren't
-measured.
+Milestone 4 (Refinery v1, Mac) is built (below).
+Milestone 5 (iPhone) is built (below).
+On Dec 16, 2026 the owner reported that the Refinery has been used on the Mac, milestone 5 tried
+on the phone, and the phone's render times checked, all fine (no figures recorded here).
 
 ## Decisions (owner, Dec 14, 2026)
 
@@ -378,10 +379,13 @@ measured.
   after the built-in stocks. A photo on an older version shows the card chosen, and its caption
   says so. The right-click menu has Edit in Refinery, Rename… and Delete…; Delete leaves photos
   and presets on the stock as they are.
-- **Not built:**
-  - A refined stock from another device appears when the Stock tool is next shown or a photo
-    opens, not live.
-  - Duplicate as Variant (⌘D) while the Refinery is open isn't handled.
+- **Fixed Dec 16, 2026 (were not built):**
+  - A refined stock another device makes, changes or deletes reaches the stock grid with the
+    sync that brings it (`LibrarySession.refinedStocksRevision`), not only when the Stock tool
+    is next shown or a photo opens. The iPhone's stock grid does the same.
+  - Duplicate as Variant (⌘D) with the Refinery open takes the draft off, saves and copies the
+    edit as it was, then puts the draft on the copy (as on the next photo). Save Colour as
+    Stock's photo becomes the copy, so the copy's own colour is cleared under the draft.
 - **Checked:**
   - A code review (Dec 15) found six faults in this milestone, all fixed: the tone-curve
     dropper, Save during undo, undo at the history's 200-step limit, Luma below black, the
@@ -541,10 +545,64 @@ also found copies of 5 in its subfolders: 40 renders. Each is rendered at half s
 6. **Later:** the Refinery's reference strip; the new colour tools in masks; the follow-ups
    below.
 
+## Milestone 6 (owner, Dec 16, 2026)
+
+- **Film tone controls come first** (the follow-up below), ahead of the colour tools in masks
+  and the reference strip.
+- **Masks' old Mixer is dropped, not converted**, when masks get the new colour tools (as the
+  whole frame's was on Dec 15; replaces question 7's "converted then"). An edit with one opens
+  without it.
+- **Masks keep the Shadows, Midtones and Highlights wheels and gain Offset**, with the sliders:
+  the same wheels page as the whole frame's Color tool.
+
+### Film tone: what's built (Dec 16, 2026)
+
+- **Decided (owner, Dec 16):** split by job; a Tone page of its own in the Refinery; Fade and
+  White point keep colour (luma only).
+- **Format** (`FilmTone`, `StockVersion.film`): Contrast −1…1, Pivot −2…2 stops from mid-grey,
+  Toe and Shoulder −1…1, Fade and White point 0…1. A pivot is kept while Contrast is 0. A version with film tone is format 3 (an app
+  from before opens edits on it read-only); one without is written as format 1 or 2, so its id
+  doesn't change. Values out of range are brought in.
+- **Render:**
+  - Contrast turns the base stock's log codes about the pivot, before the table, in one affine
+    step with the photo's Contrast (`FilmStock.codeStep`); on Standard's codes too when the
+    base's Intensity mixes them. Faded by the photo's Intensity.
+  - Toe, Shoulder, Fade and White point are folded into the tone curves' Luma column ahead of
+    the Luma curve (`ToneCurves.table(film:)`): no new pass. Toe and Shoulder move a tone by up
+    to 0.08 (sRGB-encoded, at 0.2 and 0.8); Fade lifts black to 0.15; White point brings white
+    to 0.85. The curve never turns back on itself. Above white, the shift at white.
+- **Mac:** the Refinery's Tone page (Contrast, Pivot; a sketch of the ends, Toe, Shoulder, Fade,
+  White Point), between Balance and Curves, with its Reset and dot.
+- **Checked:** `FilmToneTests` (5), `RefinedStockTests`, `StockTests`, `EditorTests`,
+  `FilmLightTests`, `ColorStudioTests` and `EditSettingsTests` pass; the Mac and iOS apps build.
+- **Not done:** used on screen; the reach of each slider is a first guess, not tuned on photos.
+
+### A stock's own effects: what's built (Dec 16, 2026)
+
+- **Decided (owner, Dec 16):** starting values, as a built-in stock's (picking the stock sets
+  the photo's Grain, Grain Size and Halation; each photo can change them); grain, its size and
+  halation only (vignette stays 0); the Refinery's pages become icon tabs like the tools', with
+  the base stock moved to a page together with the effects.
+- **Format:** `StockVersion.effects` (`FilmEffects`, shared with built-in stocks' headers, each
+  0…1 and brought into range as read); nil is the base's. A version with them is format 3.
+  `StockVersion.startingEffects` (its own, else the base's) is what `StockChoice.applied` starts a
+  photo on (`EditSettings.startEffects`); the Refinery puts its draft on the photo through
+  `StockChoice.applied` too.
+- **Mac:** the Refinery's pages are a row of icon tabs under its header (`IconTab`, shared with
+  the tools' row; ⌘1–⌘6 while it's open), each page's Reset by its name. The Stock page has the
+  base stock, its Intensity, and Starting Effects (Halation, Grain, Grain Size; the base's until
+  changed, Reset goes back to them). While the Refinery is open the photo shows the draft's
+  effects, as picking it would (a photo already on the version opened keeps its own until the
+  draft's starting effects change); a colour or tone change never resets them. Save keeps them on
+  the photo, Cancel puts the photo's own back.
+- **Checked:** `StockEffectsTests` (2) and the stock tests pass; the Mac and iOS apps build.
+- **Not done:** used on screen.
+
 ## Follow-ups (owner, Dec 15, 2026)
 
 Picked from a list of what LUT tools (Capture One, Resolve, 3D LUT Creator, Lattice) offer
-beyond the Refinery. Not scheduled; none is built.
+beyond the Refinery. Film tone and a stock's own effects are built (Dec 16, above); the rest
+aren't scheduled.
 
 - **Film tone: shadow and highlight rendering.** Controls for how a stock draws its tones, which
   curves make fiddly: contrast about a pivot, the toe (shadow roll-off), the shoulder

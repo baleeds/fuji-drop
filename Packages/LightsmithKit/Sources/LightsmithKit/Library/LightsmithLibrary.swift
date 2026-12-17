@@ -1572,9 +1572,11 @@ public actor LightsmithLibrary {
     @discardableResult
     public func createRefinedStock(id: UUID = UUID(), name: String, base: String, baseAmount: Double, studio: ColorStudio,
                                    grading: ColorGrading = ColorGrading(),
-                                   tones: ToneCurves = ToneCurves()) async throws -> (stock: RefinedStock, version: StockVersion) {
+                                   tones: ToneCurves = ToneCurves(),
+                                   film: FilmTone = FilmTone(),
+                                   effects: FilmEffects? = nil) async throws -> (stock: RefinedStock, version: StockVersion) {
         guard StockLibrary.stock(base) != nil else { throw LibraryError.unknownStock(base) }
-        let version = StockVersion(stock: id, base: base, baseAmount: baseAmount, studio: studio, grading: grading, tones: tones)
+        let version = StockVersion(stock: id, base: base, baseAmount: baseAmount, studio: studio, grading: grading, tones: tones, film: film, effects: effects)
         try storeStockVersion(version)
         let stock = RefinedStock(id: id, name: name, version: version.id, modified: newStamp())
         try storeRefinedStock(stock)
@@ -1587,11 +1589,13 @@ public actor LightsmithLibrary {
     @discardableResult
     public func saveRefinedStock(_ id: UUID, base: String, baseAmount: Double, studio: ColorStudio,
                                  grading: ColorGrading = ColorGrading(),
-                                 tones: ToneCurves = ToneCurves()) async throws -> (stock: RefinedStock, version: StockVersion) {
+                                 tones: ToneCurves = ToneCurves(),
+                                 film: FilmTone = FilmTone(),
+                                 effects: FilmEffects? = nil) async throws -> (stock: RefinedStock, version: StockVersion) {
         guard let stock = refinedStockRecords[id]?.stock, !stock.deleted else { throw LibraryError.unknownRefinedStock(id) }
         guard !stock.isReadOnly else { throw LibraryError.readOnly }
         guard StockLibrary.stock(base) != nil else { throw LibraryError.unknownStock(base) }
-        let version = StockVersion(stock: id, base: base, baseAmount: baseAmount, studio: studio, grading: grading, tones: tones)
+        let version = StockVersion(stock: id, base: base, baseAmount: baseAmount, studio: studio, grading: grading, tones: tones, film: film, effects: effects)
         guard version.id != stock.version else { return (stock, stockVersionRecords[version.id]?.version ?? version) }
         try storeStockVersion(version)
         var updated = stock

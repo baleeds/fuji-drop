@@ -15,8 +15,9 @@ public struct StockVersion: Codable, Equatable, Sendable, Identifiable {
     /// Bumped when what a version holds changes meaning; a version from a newer format can't be
     /// rendered here, and edits on it open read-only. Format 2 added the wheels (`grading`) and
     /// tone curves (`tones`); a version without either is still written as format 1, so it reads
-    /// (and hashes) as before.
-    public static let currentFormat = 2
+    /// (and hashes) as before. Format 3 added film tone (`film`) and starting effects (`effects`); a
+    /// version without them is written as format 2 or 1.
+    public static let currentFormat = 3
 
     public let format: Int
     /// A hash of the rest: the same settings make the same version on every device.
@@ -33,12 +34,21 @@ public struct StockVersion: Codable, Equatable, Sendable, Identifiable {
     public let grading: ColorGrading
     /// Luma and the channels' curves, first after the base stock.
     public let tones: ToneCurves
+    /// Film tone (`FilmTone`): Contrast about a pivot on the base stock's codes; Toe, Shoulder,
+    /// Fade and White point with the tone curves, before the Luma curve.
+    public let film: FilmTone
+    /// The grain, grain size and halation a photo starts with when the stock is picked (each
+    /// photo can change them); nil: its base stock's.
+    public let effects: FilmEffects?
 
     /// A new version: its id is worked out from its settings. `studio` keeps its curves and warp.
     public init(stock: UUID, base: String, baseAmount: Double, studio: ColorStudio, grading: ColorGrading = ColorGrading(),
-                tones: ToneCurves = ToneCurves()) {
+                tones: ToneCurves = ToneCurves(), film: FilmTone = FilmTone(), effects: FilmEffects? = nil) {
         let amount = min(max(baseAmount.isFinite ? baseAmount : 1, 0), 1)
-        format = grading.isIdentity && tones.isIdentity ? 1 : Self.currentFormat
+        let film = film.clamped
+        // The oldest format that holds what's set, so a version without the newer parts reads
+        // (and hashes) as before them.
+        format = !film.isIdentity || effects != nil ? Self.currentFormat : grading.isIdentity && tones.isIdentity ? 1 : 2
         self.stock = stock
         self.base = base
         self.baseAmount = amount
@@ -47,6 +57,8 @@ public struct StockVersion: Codable, Equatable, Sendable, Identifiable {
         self.studio = studio
         self.grading = grading
         self.tones = tones.isIdentity ? ToneCurves() : tones
+        self.film = film.isIdentity ? FilmTone() : film
+        self.effects = effects?.clamped
         // The hash of everything else, as stored (sorted keys), with the id blank.
         id = ""
         id = LibraryCoding.hash((try? LibraryCoding.encoder().encode(self)) ?? Data())
@@ -55,14 +67,20 @@ public struct StockVersion: Codable, Equatable, Sendable, Identifiable {
     /// The built-in stock it starts from, if this app has it.
     public var baseStock: FilmStock? { StockLibrary.stock(base) }
 
+    /// The effects a photo starts with on it: its own, else its base's (nil: none).
+    public var startingEffects: FilmEffects? { effects ?? baseStock?.header.effects }
+
     /// The version can be rendered here: its format is known and its base stock is in the app.
     public var isReadable: Bool { format <= Self.currentFormat && baseStock != nil }
 
     /// Its colour settings in words, for a line under the stock ("3 ranges", "curves", "wheels",
     /// …): empty when it changes no colour of its base's.
-    public var parts: [String] { (tones.isIdentity ? [] : ["tone curves"]) + studio.parts + (grading.isNeutral ? [] : ["wheels"]) }
+    public var parts: [String] {
+        (film.isIdentity ? [] : ["film tone"]) + (tones.isIdentity ? [] : ["tone curves"]) + studio.parts + (grading.isNeutral ? [] : ["wheels"])
+            + (effects == nil ? [] : ["effects"])
+    }
 
-    private enum CodingKeys: String, CodingKey { case format, id, stock, base, baseAmount, studio, grading, tones }
+    private enum CodingKeys: String, CodingKey { case format, id, stock, base, baseAmount, studio, grading, tones, film, effects }
 
     /// The id is read as stored (the file's name), not worked out again: a newer format's
     /// settings may not survive this app's reading.
@@ -77,9 +95,11 @@ public struct StockVersion: Codable, Equatable, Sendable, Identifiable {
         studio = (try? c.decodeIfPresent(ColorStudio.self, forKey: .studio)) ?? ColorStudio()
         grading = (try? c.decodeIfPresent(ColorGrading.self, forKey: .grading)) ?? ColorGrading()
         tones = (try? c.decodeIfPresent(ToneCurves.self, forKey: .tones)) ?? ToneCurves()
+        film = ((try? c.decodeIfPresent(FilmTone.self, forKey: .film)) ?? FilmTone()).clamped
+        effects = try? c.decodeIfPresent(FilmEffects.self, forKey: .effects)
     }
 
-    /// The wheels and tone curves only when set: a version without them is stored as before they existed.
+    /// The wheels, tone curves, film tone and effects only when set: a version without them is stored as before they existed.
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(format, forKey: .format)
@@ -90,6 +110,8 @@ public struct StockVersion: Codable, Equatable, Sendable, Identifiable {
         try c.encode(studio, forKey: .studio)
         if !grading.isIdentity { try c.encode(grading, forKey: .grading) }
         if !tones.isIdentity { try c.encode(tones, forKey: .tones) }
+        if !film.isIdentity { try c.encode(film, forKey: .film) }
+        try c.encodeIfPresent(effects, forKey: .effects)
     }
 }
 

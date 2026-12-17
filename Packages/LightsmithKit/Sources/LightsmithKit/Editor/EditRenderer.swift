@@ -417,7 +417,8 @@ extension EditRenderer {
         // Soften: the most saturated colours eased in, last before the stock reads the light.
         light = ColorSoften.apply(light, amount: s.soften)
         var picture = stock.render(light, amount: (refined?.baseAmount ?? 1) * s.stockAmount, standard: standard,
-                                   exposure: s.baseExposure + s.exposure, contrast: s.contrast)
+                                   exposure: s.baseExposure + s.exposure, contrast: s.contrast,
+                                   tone: (refined?.film ?? FilmTone()).faded(s.stockAmount))
         picture = FilmLight.levels(picture, whites: s.whites, blacks: s.blacks)
         // A custom stock: Standard, then the imported table (made for a finished Rec.709/sRGB
         // picture) faded in by Intensity, its shoulder meeting white at Standard's brightest.
@@ -513,7 +514,7 @@ extension EditRenderer {
                                  monochrome: Bool) -> CIImage {
         var image = image
         // The stock's own first, so it looks the same under every photo's settings.
-        if let refined { image = refined.tones.apply(image, strength: s.stockAmount) }
+        if let refined { image = refined.tones.apply(image, strength: s.stockAmount, film: refined.film) }
         if let refined, !refined.grading.isNeutral {
             image = ColorTools.apply(image, grading: refined.grading.faded(s.stockAmount))
         }

@@ -37,8 +37,18 @@ final class MacEditorModel: ObservableObject {
     /// The Refinery's pages (docs/STOCK-REFINERY-PLAN.md): the colour editor's ranges, the balance
     /// wheels with Density, the curves (tone and colour) and the warp mesh.
     enum RefineryPage: String, CaseIterable, Identifiable {
-        case editor = "Editor", balance = "Balance", curves = "Curves", warp = "Warp"
+        case stock = "Stock", editor = "Editor", balance = "Balance", tone = "Tone", curves = "Curves", warp = "Warp"
         var id: String { rawValue }
+        var systemImage: String {
+            switch self {
+            case .stock: return "film"
+            case .editor: return "eyedropper.halffull"
+            case .balance: return "circle.circle"
+            case .tone: return "chart.line.uptrend.xyaxis"
+            case .curves: return "point.bottomleft.forward.to.point.topright.scurvepath"
+            case .warp: return "square.grid.3x3"
+            }
+        }
     }
 
     /// The masks of the photo open, found the first time they're needed.
@@ -262,7 +272,7 @@ final class MacEditorModel: ObservableObject {
             // On a tone curve, the picture before the tone curves: what the curve reads.
             let tones = refineryPage == .curves && curveChoice.isTone ? ToneCurves() : d.tones
             let bare = StockVersion(stock: d.stock, base: d.base, baseAmount: d.baseAmount, studio: ColorStudio(), grading: d.grading,
-                                    tones: tones)
+                                    tones: tones, film: d.film)
             RefinedStocks.shared.register(bare)
             s.stock = RefinedStocks.stockID(forVersion: bare.id)
             s.colorGrading = ColorGrading()
@@ -390,8 +400,9 @@ final class MacEditorModel: ObservableObject {
         /// The draft as it opened, for whether there's anything to save.
         let opened: StockVersion
         /// Save Colour as Stock: the photo whose own colour moved into the draft (cleared from its
-        /// edit while the draft is on it, so it isn't there twice).
-        let colourFrom: VariantRef?
+        /// edit while the draft is on it, so it isn't there twice). A duplicate of it (⌘D) takes
+        /// its place.
+        var colourFrom: VariantRef?
     }
 
     @Published private(set) var refinery: Refinery?
@@ -463,7 +474,8 @@ final class MacEditorModel: ObservableObject {
     }
 
     private func copy(_ v: StockVersion, stock: UUID) -> StockVersion {
-        StockVersion(stock: stock, base: v.base, baseAmount: v.baseAmount, studio: v.studio, grading: v.grading, tones: v.tones)
+        StockVersion(stock: stock, base: v.base, baseAmount: v.baseAmount, studio: v.studio, grading: v.grading, tones: v.tones,
+                     film: v.film, effects: v.effects)
     }
 
     private func openRefinery(_ r: Refinery) {
@@ -494,13 +506,14 @@ final class MacEditorModel: ObservableObject {
             }
             refining = checkpoint()
             var s = settings
-            s.look = nil
-            s.stockAmount = 1
             if r.colourFrom == photo {
                 s.colorStudio = ColorStudio()
                 s.colorGrading = ColorGrading()
             }
-            s.stock = RefinedStocks.stockID(forVersion: r.draft.id)
+            // Picked as from the grid (its grain and halation as the stock starts them; Save
+            // keeps them, Cancel puts the photo's own back), at full Intensity.
+            s = StockChoice.refined(r.draft.id).applied(to: s)
+            s.stockAmount = 1
             settings = s
             draftFloor = undoStack.count
         } else {
@@ -512,14 +525,23 @@ final class MacEditorModel: ObservableObject {
     func changeDraft(_ change: (inout DraftSettings) -> Void) {
         guard let r = refinery else { return }
         let d = r.draft
-        var parts = DraftSettings(base: d.base, baseAmount: d.baseAmount, studio: d.studio, grading: d.grading, tones: d.tones)
+        var parts = DraftSettings(base: d.base, baseAmount: d.baseAmount, studio: d.studio, grading: d.grading, tones: d.tones,
+                                  film: d.film, effects: d.effects)
         change(&parts)
         let next = StockVersion(stock: r.stock, base: parts.base, baseAmount: parts.baseAmount, studio: parts.studio,
-                                grading: parts.grading, tones: parts.tones)
+                                grading: parts.grading, tones: parts.tones, film: parts.film, effects: parts.effects)
         guard next != d else { return }
         RefinedStocks.shared.register(next)
         refinery?.draft = next
-        if refining != nil { settings.stock = RefinedStocks.stockID(forVersion: next.id) }
+        // The photo on the new version; its grain and halation start again only when the
+        // stock's starting effects changed (the Stock page), never for a colour or tone change.
+        if refining != nil {
+            if next.startingEffects != d.startingEffects {
+                settings = StockChoice.refined(next.id).applied(to: settings)
+            } else {
+                settings.stock = RefinedStocks.stockID(forVersion: next.id)
+            }
+        }
     }
 
     /// What the Refinery's controls change.
@@ -529,6 +551,9 @@ final class MacEditorModel: ObservableObject {
         var studio: ColorStudio
         var grading: ColorGrading
         var tones: ToneCurves
+        var film: FilmTone
+        /// The grain and halation a photo starts with on the stock; nil: the base stock's.
+        var effects: FilmEffects?
     }
 
     /// The draft's settings, for the Refinery's controls.
@@ -537,7 +562,7 @@ final class MacEditorModel: ObservableObject {
             let d = refinery?.draft
             return DraftSettings(base: d?.base ?? StockLibrary.standardID, baseAmount: d?.baseAmount ?? 1,
                                  studio: d?.studio ?? ColorStudio(), grading: d?.grading ?? ColorGrading(),
-                                 tones: d?.tones ?? ToneCurves())
+                                 tones: d?.tones ?? ToneCurves(), film: d?.film ?? FilmTone(), effects: d?.effects)
         }
         set { changeDraft { $0 = newValue } }
     }
@@ -611,10 +636,11 @@ final class MacEditorModel: ObservableObject {
                 if r.existing {
                     if await library.refinedStock(r.stock)?.name != name { try await library.renameRefinedStock(r.stock, to: name) }
                     try await library.saveRefinedStock(r.stock, base: d.base, baseAmount: d.baseAmount, studio: d.studio,
-                                                       grading: d.grading, tones: d.tones)
+                                                       grading: d.grading, tones: d.tones, film: d.film, effects: d.effects)
                 } else {
                     try await library.createRefinedStock(id: r.stock, name: name, base: d.base, baseAmount: d.baseAmount,
-                                                         studio: d.studio, grading: d.grading, tones: d.tones)
+                                                         studio: d.studio, grading: d.grading, tones: d.tones, film: d.film,
+                                                         effects: d.effects)
                 }
             } catch {
                 say("Couldn't save the stock: \(error.localizedDescription)", error: true)
@@ -737,11 +763,13 @@ final class MacEditorModel: ObservableObject {
     func resetRefineryPage() {
         changeDraft { d in
             switch refineryPage {
+            case .stock: d.effects = nil
             case .editor: d.studio.ranges = []
             case .balance:
                 d.grading = ColorGrading()
                 d.studio.master = ColorGrading.Wheel()
                 d.studio.density = 0
+            case .tone: d.film = FilmTone()
             case .curves:
                 for kind in ColorCurve.Kind.allCases { d.studio[kind] = ColorCurve() }
                 d.tones = ToneCurves()
@@ -755,6 +783,8 @@ final class MacEditorModel: ObservableObject {
         switch page {
         case .editor: return !d.studio.ranges.isEmpty
         case .balance: return !d.grading.isIdentity || !d.studio.master.isIdentity || abs(d.studio.density) > 0.001
+        case .stock: return d.effects != nil
+        case .tone: return !d.film.isIdentity
         case .curves: return d.studio.usesCurves || !d.tones.isIdentity
         case .warp: return !d.studio.warp.isIdentity
         }
@@ -978,7 +1008,18 @@ final class MacEditorModel: ObservableObject {
 
     init(session: LibrarySession) {
         self.session = session
+        // Refined stocks from another device: in the stock grid as the sync brings them.
+        stocksWatch = session.$refinedStocksRevision
+            .dropFirst()
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.phase == .ready else { return }
+                    Task { await self.refreshRefinedStocks() }
+                }
+            }
     }
+
+    private var stocksWatch: AnyCancellable?
 
     // MARK: Opening and leaving
 
@@ -2905,23 +2946,30 @@ final class MacEditorModel: ObservableObject {
         }
     }
 
-    /// ⌘D: saves this variant, then carries on editing a copy of it.
+    /// ⌘D: saves this variant, then carries on editing a copy of it. With the Refinery open, the
+    /// draft comes off first (its stock isn't saved, so neither variant may point at it), the copy
+    /// is made from the edit as it was, and the draft goes on the copy, as on the next photo.
     func duplicateAsVariant() {
-        guard !readOnly, conflict == nil, phase == .ready, let photo, let library = session.library else { return }
+        guard !readOnly, conflict == nil, phase == .ready, !savingRefinery, let photo, let library = session.library
+        else { return }
         autosaveTask?.cancel()
+        takeDraftOff()
         Task {
             await writeVariant()
             do {
                 let copy = try await library.duplicateVariant(photo.id, of: photo.key)
                 saveHistory()
-                self.photo = VariantRef(key: photo.key, id: copy.id)
+                let ref = VariantRef(key: photo.key, id: copy.id)
+                self.photo = ref
                 variantName = copy.name
-                histories[VariantRef(key: photo.key, id: copy.id)] = (undoStack, redoStack)
+                histories[ref] = (undoStack, redoStack)
+                if refinery?.colourFrom == photo { refinery?.colourFrom = ref }
                 session.changed()
                 say("Now editing “\(copy.name)”")
             } catch {
                 say("Couldn't duplicate: \(error.localizedDescription)", error: true)
             }
+            applyDraft()
         }
     }
 

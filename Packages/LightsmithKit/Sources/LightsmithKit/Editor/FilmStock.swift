@@ -67,11 +67,7 @@ public struct FilmStock: Sendable, Identifiable {
         /// (Standard).
         public let effects: Effects?
 
-        public struct Effects: Decodable, Equatable, Sendable {
-            public let grain: Double
-            public let grainSize: Double
-            public let halation: Double
-        }
+        public typealias Effects = FilmEffects
 
         public var isStandard: Bool { kind == "standard" }
         public var isSlide: Bool { !isStandard && print == nil }
@@ -186,12 +182,21 @@ public struct FilmStock: Sendable, Identifiable {
     /// Display sRGB (encoded) for scene-linear sRGB light from a decode at `exposure` (nil: no
     /// black offset, the table alone), with `contrast`: the reference for what the GPU does
     /// (black offset, log encode, contrast, then trilinear lookup).
-    public func render(linear: SIMD3<Float>, exposure: Double? = nil, contrast: Double = 0) -> SIMD3<Float> {
+    public func render(linear: SIMD3<Float>, exposure: Double? = nil, contrast: Double = 0,
+                       tone: FilmTone = FilmTone()) -> SIMD3<Float> {
         let input = header.input, black = Float(blackOffset(exposure))
-        let k = 1 + FilmTuning.contrastStrength * min(max(contrast, -1), 1)
-        let mid = -input.minStops / (input.maxStops - input.minStops)
-        func code(_ v: Float) -> Float { Float(mid + k * (input.code(Double(v - black)) - mid)) }
+        let (scale, bias) = codeStep(contrast: contrast, tone: tone)
+        func code(_ v: Float) -> Float { Float(scale * input.code(Double(v - black)) + bias) }
         return lookup(SIMD3(code(linear.x), code(linear.y), code(linear.z)))
+    }
+
+    /// The affine step on the log codes, `code × scale + bias`: a refined stock's film tone
+    /// Contrast about its pivot, then the photo's Contrast about mid-grey.
+    func codeStep(contrast: Double, tone: FilmTone) -> (scale: Double, bias: Double) {
+        let input = header.input, span = input.maxStops - input.minStops, mid = -input.minStops / span
+        let k = 1 + FilmTuning.contrastStrength * contrast.clamped(to: -1...1)
+        let (a, p) = tone.codeStep(span: span, mid: mid)
+        return (k * a, k * p * (1 - a) + mid * (1 - k))
     }
 
     /// The linear light taken off before the log encode for a decode at `exposure`.
@@ -258,22 +263,25 @@ extension FilmStock {
     /// `contrast` (−1…1): stops from mid-grey × (1 + 0.6·c) (`FilmTuning.contrastStrength`),
     /// steepening or flattening the stock's curve: on the log codes, an affine step about
     /// mid-grey's code.
+    ///
+    /// `tone`: a refined stock's film tone (faded by the photo's Intensity), whose Contrast turns
+    /// the codes about its pivot first; on Standard's codes too when mixed with it.
     public func render(_ linear: CIImage, amount: Double = 1, standard: FilmStock? = nil,
-                       exposure: Double? = nil, contrast: Double = 0) -> CIImage {
+                       exposure: Double? = nil, contrast: Double = 0, tone: FilmTone = FilmTone()) -> CIImage {
         let e = linear.extent
-        let mine = codes(linear, exposure: exposure, contrast: contrast)
+        let mine = codes(linear, exposure: exposure, contrast: contrast, tone: tone)
         let k = min(max(amount, 0), 1)
         var picture: CIImage?
         if let standard, standard.id != id, k < 0.999 {
             let same = standard.header.input == header.input && standard.blackOffset(exposure) == blackOffset(exposure)
-            let base = (same ? mine : standard.codes(linear, exposure: exposure, contrast: contrast)).map(standard.table)
+            let base = (same ? mine : standard.codes(linear, exposure: exposure, contrast: contrast, tone: tone)).map(standard.table)
             picture = k <= 0.001 ? base : base.flatMap { b in mine.map { EditRenderer.weightedSum(b, 1 - k, table($0), k) } } ?? base
         } else {
             picture = mine.map(table)
         }
         // Never untoned light as a picture: if this stock's step failed, Standard's, if it can.
         if picture == nil, let standard, standard.id != id {
-            picture = standard.codes(linear, exposure: exposure, contrast: contrast).map(standard.table)
+            picture = standard.codes(linear, exposure: exposure, contrast: contrast, tone: tone).map(standard.table)
         }
         guard let out = picture?.matchedToWorkingSpace(from: SRGB.extended)?.cropped(to: e) else {
             StockLibrary.log.error("Film stock \(self.id, privacy: .public) couldn't render; showing the linear decode")
@@ -283,16 +291,15 @@ extension FilmStock {
     }
 
     /// Linear light as this stock's input codes, as extended-sRGB numbers (not light).
-    private func codes(_ linear: CIImage, exposure: Double?, contrast: Double) -> CIImage? {
+    private func codes(_ linear: CIImage, exposure: Double?, contrast: Double, tone: FilmTone) -> CIImage? {
         let e = linear.extent
         let black = blackOffset(exposure)
         let light = black > 0 ? EditRenderer.channelMatrix(linear, scale: SIMD3(repeating: 1), bias: SIMD3(repeating: -black)) : linear
         guard let codes = EditRenderer.applyCurve(encoding.curve, to: light, domain: encoding.domain, colorSpace: SRGB.extended)
             .matchedFromWorkingSpace(to: SRGB.extended) else { return nil }
-        let k = 1 + FilmTuning.contrastStrength * min(max(contrast, -1), 1)
-        guard abs(k - 1) > 0.0001 else { return codes.cropped(to: e) }
-        let input = header.input, mid = -input.minStops / (input.maxStops - input.minStops)
-        return EditRenderer.channelMatrix(codes, scale: SIMD3(repeating: k), bias: SIMD3(repeating: mid * (1 - k))).cropped(to: e)
+        let (scale, bias) = codeStep(contrast: contrast, tone: tone)
+        guard abs(scale - 1) > 0.0001 || abs(bias) > 0.0001 else { return codes.cropped(to: e) }
+        return EditRenderer.channelMatrix(codes, scale: SIMD3(repeating: scale), bias: SIMD3(repeating: bias)).cropped(to: e)
     }
 
     /// The table on log codes (numbers, not light): display sRGB values.
@@ -306,6 +313,48 @@ extension FilmStock {
         }
         let lo = Double(outputRange.lowerBound), span = Double(outputRange.upperBound) - lo
         return EditRenderer.weightedSum(lookup(coarse), span, lookup(fine), span / 255, bias: lo)
+    }
+}
+
+/// The grain, its size and halation a stock starts a photo with (each adjustable): a built-in
+/// stock's header's, or a refined stock's own (`StockVersion.effects`).
+public struct FilmEffects: Codable, Equatable, Sendable {
+    public var grain: Double
+    public var grainSize: Double
+    public var halation: Double
+
+    /// None: no grain or halation, the default size.
+    public static let none = FilmEffects(grain: 0, grainSize: EditSettings.defaultGrainSize, halation: 0)
+
+    /// Each 0…1 (not a number: none, or the default size).
+    public init(grain: Double, grainSize: Double, halation: Double) {
+        (self.grain, self.grainSize, self.halation) = (grain, grainSize, halation)
+        self = clamped
+    }
+
+    private enum CodingKeys: String, CodingKey { case grain, grainSize, halation }
+
+    /// Brought into range as read: a stock's header or a synced version can't break the render.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(grain: try c.decode(Double.self, forKey: .grain), grainSize: try c.decode(Double.self, forKey: .grainSize),
+                  halation: try c.decode(Double.self, forKey: .halation))
+    }
+
+    /// Each 0…1 (not a number: none, or the default size).
+    public var clamped: FilmEffects {
+        var e = self
+        func c(_ v: Double, _ fallback: Double) -> Double { v.isFinite ? v.clamped(to: 0...1) : fallback }
+        (e.grain, e.grainSize, e.halation) = (c(grain, 0), c(grainSize, EditSettings.defaultGrainSize), c(halation, 0))
+        return e
+    }
+}
+
+extension EditSettings {
+    /// Grain, its size and halation as a stock starts them (nil: none).
+    public mutating func startEffects(_ effects: FilmEffects?) {
+        let e = effects ?? .none
+        (grain, grainSize, halation) = (e.grain, e.grainSize, e.halation)
     }
 }
 
@@ -385,7 +434,7 @@ public enum StockChoice: Hashable, Identifiable, Sendable {
 
     /// `s` on this choice, its other settings kept (Intensity too, so choices compare at the same
     /// strength, except that a refined stock starts at full: its base's own Intensity is part of
-    /// it); grain and halation start at the stock's own (a refined stock's base's; none on
+    /// it); grain and halation start at the stock's own (a refined stock's, else its base's; none on
     /// Standard and custom stocks: `FilmStock.Header.effects`), unless it's the choice `s`
     /// already has.
     public func applied(to s: EditSettings) -> EditSettings {
@@ -404,16 +453,14 @@ public enum StockChoice: Hashable, Identifiable, Sendable {
             s.stock = StockLibrary.standardID
             s.look = ref
         }
-        let effects: FilmStock.Header.Effects? = {
+        let effects: FilmEffects? = {
             switch self {
             case .stock(let id): return StockLibrary.stock(id)?.header.effects
-            case .refined(let version): return RefinedStocks.shared.version(version)?.baseStock?.header.effects
+            case .refined(let version): return RefinedStocks.shared.version(version)?.startingEffects
             case .custom: return nil
             }
         }()
-        s.grain = effects?.grain ?? 0
-        s.grainSize = effects?.grainSize ?? EditSettings.defaultGrainSize
-        s.halation = effects?.halation ?? 0
+        s.startEffects(effects)
         return s
     }
 

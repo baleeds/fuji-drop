@@ -50,20 +50,29 @@ public struct ToneCurves: Codable, Equatable, Sendable {
 
     // MARK: Rendering
 
-    /// The kernel's table: `samples` × 1 RGBA floats, (luma, red, green, blue) offsets.
-    func table() -> [SIMD4<Double>] {
+    /// The kernel's table: `samples` × 1 RGBA floats, (luma, red, green, blue) offsets. `film`'s
+    /// Toe, Shoulder, Fade and White point go into the luma column ahead of the Luma curve, as
+    /// offsets in the same units (exact at full strength).
+    func table(film: FilmTone = FilmTone()) -> [SIMD4<Double>] {
         let s = Kind.allCases.map { self[$0].samples(Self.samples, periodic: false) }
-        return (0..<Self.samples).map { SIMD4(s[0][$0], s[1][$0], s[2][$0], s[3][$0]) }
+        let curves = (0..<Self.samples).map { SIMD4(s[0][$0], s[1][$0], s[2][$0], s[3][$0]) }
+        guard film.usesLuma else { return curves }
+        return curves.indices.map { i in
+            let y = Double(i) / Double(Self.samples - 1), toned = film.luma(y)
+            var v = curves[i]
+            v.x = (toned + Self.reach * Self.lerp(curves, at: toned).x - y) / Self.reach
+            return v
+        }
     }
 
-    /// `image` through the curves at `strength` (a refined stock's at the photo's Intensity);
-    /// `image` itself when they do nothing.
-    public func apply(_ image: CIImage, strength: Double = 1) -> CIImage {
+    /// `image` through the curves at `strength` (a refined stock's at the photo's Intensity),
+    /// with `film`'s luma part first; `image` itself when they do nothing.
+    public func apply(_ image: CIImage, strength: Double = 1, film: FilmTone = FilmTone()) -> CIImage {
         let k = min(max(strength, 0), 1)
-        guard !isIdentity, k > 0.001, let kernel = Self.kernel else { return image }
+        guard !isIdentity || film.usesLuma, k > 0.001, let kernel = Self.kernel else { return image }
         let e = image.extent
         guard let encoded = image.matchedFromWorkingSpace(to: SRGB.extended) else { return image }
-        let floats = table().flatMap { [Float($0.x), Float($0.y), Float($0.z), Float($0.w)] }
+        let floats = table(film: film).flatMap { [Float($0.x), Float($0.y), Float($0.z), Float($0.w)] }
         let data = floats.withUnsafeBufferPointer { Data(buffer: $0) }
         let lut = CIImage(bitmapData: data, bytesPerRow: Self.samples * 16, size: CGSize(width: Self.samples, height: 1),
                           format: .RGBAf, colorSpace: nil)
@@ -75,20 +84,23 @@ public struct ToneCurves: Codable, Equatable, Sendable {
     }
 
     /// The kernel, one sRGB-encoded value at a time, for tests.
-    public func reference(encoded input: SIMD3<Double>, strength: Double = 1) -> SIMD3<Double> {
+    public func reference(encoded input: SIMD3<Double>, strength: Double = 1, film: FilmTone = FilmTone()) -> SIMD3<Double> {
         let k = min(max(strength, 0), 1) * Self.reach
-        guard !isIdentity, k > 0.001 * Self.reach else { return input }
-        let t = table()
-        func at(_ v: Double) -> SIMD4<Double> {
-            let x = min(max(v, 0), 1) * Double(Self.samples - 1)
-            let i = min(Int(x), Self.samples - 2), f = x - Double(i)
-            return t[i] * (1 - f) + t[i + 1] * f
-        }
+        guard !isIdentity || film.usesLuma, k > 0.001 * Self.reach else { return input }
+        let t = table(film: film)
+        func at(_ v: Double) -> SIMD4<Double> { Self.lerp(t, at: v) }
         var e = input + k * SIMD3(at(input.x).y, at(input.y).z, at(input.z).w)
         let y = SRGB.luma(e.x, e.y, e.z)
         let y2 = max(y + k * at(y).x, 0)
         e = y > 1e-4 ? e * (y2 / y) : e + SIMD3(repeating: y2 - y)
         return e
+    }
+
+    /// A `samples`-long table read at `v` (0…1, clamped), as the kernel's linear sampling does.
+    private static func lerp(_ t: [SIMD4<Double>], at v: Double) -> SIMD4<Double> {
+        let x = v.clamped(to: 0...1) * Double(samples - 1)
+        let i = min(Int(x), samples - 2), f = x - Double(i)
+        return t[i] * (1 - f) + t[i + 1] * f
     }
 
     private static let kernel: CIKernel? = MetalKernels.generalKernels(source, label: "Tone curves")["toneCurves"]

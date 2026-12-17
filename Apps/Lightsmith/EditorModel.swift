@@ -1020,7 +1020,19 @@ final class EditorModel: ObservableObject {
         self.name = name
         self.log = log
         AppLibrary.shared.editorOpened()
+        // Refined stocks from another device (the Mac's Refinery): in the stock grid as the sync
+        // brings them.
+        stocksWatch = AppLibrary.shared.$refinedStocksRevision
+            .dropFirst()
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    Task { await self.refreshRefinedStocks() }
+                }
+            }
     }
+
+    private var stocksWatch: AnyCancellable?
 
     deinit {
         engine?.reading.cancel()

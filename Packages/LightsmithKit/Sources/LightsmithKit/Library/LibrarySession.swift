@@ -68,6 +68,9 @@ public final class LibrarySession: ObservableObject {
     @Published public private(set) var revision = 0
     /// Goes up when a sync brings presets another device changed (the Presets lists reload).
     @Published public private(set) var presetsRevision = 0
+    /// Goes up when a sync brings refined stocks another device made, changed or deleted (the
+    /// editors' stock grids reload).
+    @Published public private(set) var refinedStocksRevision = 0
     /// An editor is open: the editor runs alone. No previews render from originals (any
     /// photo's: `LightsmithLibrary.holdPreviewRenders`) and the Library doesn't reload behind it
     /// (`LibraryModel`); both catch up when it closes.
@@ -398,6 +401,7 @@ public final class LibrarySession: ObservableObject {
                 if let driveStore { _ = try? await driveStore.writeSnapshot() }
             }
             if !report.changedPresets.isEmpty { presetsRevision += 1 }
+            if !report.changedRefinedStocks.isEmpty { refinedStocksRevision += 1 }
             fetchMissingPreviews(library)
             renderDuePreviews(library)
             lastSync = Date()

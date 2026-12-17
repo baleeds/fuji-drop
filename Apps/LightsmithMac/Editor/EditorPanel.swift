@@ -15,8 +15,11 @@ struct EditorPanel: View {
             ScopesBlock(model: model, traces: model.scopes)
             if model.refinery != nil {
                 // The Refinery in place of the tools, until it's saved or cancelled.
-                RefineryHeader(model: model)
-                    .padding(.horizontal, 14)
+                VStack(alignment: .leading, spacing: 10) {
+                    RefineryHeader(model: model)
+                    RefineryTabs(model: model)
+                }
+                .padding(.horizontal, 14)
                     .padding(.top, 14)
                     .padding(.bottom, 8)
                 Divider()
@@ -302,35 +305,75 @@ private struct ToolTabs: View {
         HStack(spacing: 2) {
             ForEach(Array(MacEditorModel.Tool.allCases.enumerated()), id: \.element) { index, tool in
                 if tool.startsFrameTools { Divider().frame(height: 30).padding(.horizontal, 3) }
-                let selected = model.tool == tool
-                Button { model.tool = tool } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: tool.systemImage)
-                            .font(.system(size: 15))
-                            .frame(height: 18)
-                        Text(tool.rawValue).font(.caption)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
-                    .foregroundStyle(selected ? Color.primary : .secondary)
-                    .background {
-                        if selected {
-                            RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.13))
-                                .shadow(color: .black.opacity(0.35), radius: 1, y: 0.5)
-                        }
-                    }
-                    .overlay(alignment: .topTrailing) {
-                        if model.isAdjusted(tool) {
-                            Circle().fill(Color.lightsmith).frame(width: 5, height: 5).padding(5)
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
-                .help("\(tool.rawValue) (⌘\(index + 1))")
+                IconTab(title: tool.rawValue, systemImage: tool.systemImage, selected: model.tool == tool,
+                        dot: model.isAdjusted(tool), number: index + 1) { model.tool = tool }
             }
         }
+    }
+}
+
+/// Sliders' shared readouts.
+enum SliderDisplay {
+    /// 0…1 as a percentage: Intensity.
+    static let percent: (Double) -> String = { "\(Int(($0 * 100).rounded()))%" }
+    /// Grain's size in words.
+    static let grainSize: (Double) -> String = { $0 < 0.34 ? "Fine" : $0 < 0.67 ? "Medium" : "Coarse" }
+}
+
+/// A tool's or Refinery page's name over its controls, with its Reset.
+struct PanelTitle: View {
+    let name: String
+    var resetName: String?
+    let canReset: Bool
+    let reset: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(name.uppercased())
+                .font(.caption.weight(.semibold)).tracking(0.8).foregroundStyle(.secondary)
+            Spacer()
+            ResetButton(name: resetName ?? name, enabled: canReset, action: reset)
+        }
+    }
+}
+
+/// One of a row of tabs (the tools, the Refinery's pages): an icon over its name, raised in
+/// neutral grey when chosen, a dot when changed; ⌘`number` picks it.
+struct IconTab: View {
+    let title: String
+    let systemImage: String
+    let selected: Bool
+    let dot: Bool
+    let number: Int
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 15))
+                    .frame(height: 18)
+                Text(title).font(.caption)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
+            .foregroundStyle(selected ? Color.primary : .secondary)
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.13))
+                        .shadow(color: .black.opacity(0.35), radius: 1, y: 0.5)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if dot {
+                    Circle().fill(Color.lightsmith).frame(width: 5, height: 5).padding(5)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .keyboardShortcut(KeyEquivalent(Character("\(number)")), modifiers: .command)
+        .help("\(title) (⌘\(number))")
     }
 }
 
@@ -342,12 +385,7 @@ private struct ToolPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if model.tool != .color, model.tool != .masks {
-                HStack(spacing: 6) {
-                    Text(model.tool.rawValue.uppercased())
-                        .font(.caption.weight(.semibold)).tracking(0.8).foregroundStyle(.secondary)
-                    Spacer()
-                    ResetButton(name: model.resetName, enabled: model.canReset) { model.resetTool() }
-                }
+                PanelTitle(name: model.tool.rawValue, resetName: model.resetName, canReset: model.canReset) { model.resetTool() }
             }
             switch model.tool {
             case .stock: StockControls(model: model)
@@ -428,7 +466,7 @@ struct EditSlider: View {
 
 /// The panel's slider, a row to scrub: the name and value over a thin bar (`SliderTrack`'s
 /// colours) with a faint tick where the value starts, when that's inside, and a marker at the
-/// value. Drag anywhere on the row: it moves by how far the pointer goes, never jumping to the
+/// value. The pointer is the sideways two-arrow. Drag anywhere on the row: it moves by how far the pointer goes, never jumping to the
 /// press (`ScrubDrag`); Option-drag a fifth as fast. A double-click puts it back to `anchor`.
 /// Reached with Tab (keyboard navigation on, as a system slider is), the arrows step it a
 /// hundredth of its span, with Option a five-hundredth.
@@ -469,6 +507,7 @@ struct ScrubSlider: View {
         .contentShape(Rectangle())
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onHover { hovering = $0 }
+        .pointerStyle(.frameResize(position: .trailing, directions: .all))
         .gesture(DragGesture(minimumDistance: 1)
             .onChanged { g in
                 let fine = NSEvent.modifierFlags.contains(.option)
@@ -693,7 +732,7 @@ private struct StockControls: View {
         if let path = choice.intensity {
             EditSlider("Intensity", value: Binding(get: { model.settings[keyPath: path] }, set: { model.settings[keyPath: path] = $0 }),
                        range: 0...1, defaultValue: choice.defaultIntensity,
-                       model: model, display: { "\(Int(($0 * 100).rounded()))%" })
+                       model: model, display: SliderDisplay.percent)
         }
         SectionHeader("Optics")
         EditSlider("Halation", value: $model.settings.halation, range: 0...1, model: model)
@@ -701,7 +740,7 @@ private struct StockControls: View {
         SectionHeader("Grain")
         EditSlider("Amount", value: $model.settings.grain, range: 0...1, model: model)
         EditSlider("Size", value: $model.settings.grainSize, range: 0...1, defaultValue: EditSettings.defaultGrainSize, model: model,
-                   display: { $0 < 0.34 ? "Fine" : $0 < 0.67 ? "Medium" : "Coarse" })
+                   display: SliderDisplay.grainSize)
             .disabled(model.settings.grain <= 0.001)
         Note("Click the photo to see grain and halation at 100 %: like film, they mostly disappear when the whole picture is small.")
     }
@@ -851,8 +890,24 @@ private struct RefineryHeader: View {
     }
 }
 
-/// The Refinery's controls: the base stock and its Intensity, then the pages (ranges, balance
-/// wheels with Density, curves, warp) on the draft (`MacEditorModel.studio`), the page's Reset by its tabs.
+/// The Refinery's pages as tabs, as the tools' (⌘1–⌘6 while it's open), each with a dot when
+/// it's changed.
+private struct RefineryTabs: View {
+    @ObservedObject var model: MacEditorModel
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Array(MacEditorModel.RefineryPage.allCases.enumerated()), id: \.element) { index, page in
+                IconTab(title: page.rawValue, systemImage: page.systemImage, selected: model.refineryPage == page,
+                        dot: model.isAdjusted(page), number: index + 1) { model.refineryPage = page }
+            }
+        }
+    }
+}
+
+/// The Refinery's page shown, its Reset by its name (as a tool's): the base stock and the
+/// effects a photo starts with, ranges, balance wheels with Density, film tone, curves, warp, on
+/// the draft (`MacEditorModel.studio`).
 private struct RefineryPanel: View {
     @ObservedObject var model: MacEditorModel
 
@@ -862,40 +917,124 @@ private struct RefineryPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SectionHeader("Base", first: true)
-            Picker("Stock", selection: draft(\.base)) {
-                ForEach(StockLibrary.all) { Text($0.name).tag($0.id) }
+            PanelTitle(name: model.refineryPage.rawValue, canReset: model.isAdjusted(model.refineryPage)) {
+                model.resetRefineryPage()
             }
-            .controlSize(.small)
-            EditSlider("Intensity", value: draft(\.baseAmount), range: 0...1, defaultValue: 1, model: model,
-                       display: { "\(Int(($0 * 100).rounded()))%" })
-            HStack(spacing: 6) {
-                TabBar {
-                    HStack(spacing: 2) {
-                        ForEach(MacEditorModel.RefineryPage.allCases) { page in
-                            PageTab(title: page.rawValue, selected: model.refineryPage == page, dot: model.isAdjusted(page)) {
-                                model.refineryPage = page
-                            }
-                        }
-                    }
-                }
-                ResetButton(name: model.refineryPage.rawValue, enabled: model.isAdjusted(model.refineryPage)) {
-                    model.resetRefineryPage()
-                }
-            }
-            .padding(.top, 10)
             switch model.refineryPage {
+            case .stock:
+                RefineryStockPage(model: model, draft: draft(\.self))
             case .editor:
                 StudioRangesPage(model: model)
             case .balance:
                 BalanceControls(model: model, grading: draft(\.grading), master: draft(\.studio.master))
                 EditSlider("Density", value: draft(\.studio.density), model: model)
                     .help("Resolve's Color Density: rich colours deeper, as film dyes are (or, below 0, lighter and paler)")
+            case .tone:
+                FilmTonePage(model: model, tone: draft(\.film))
             case .curves:
                 StudioCurvesPage(model: model)
             case .warp:
                 StudioWarpPage(model: model)
             }
+        }
+    }
+}
+
+/// The Refinery's Stock page: the base stock and its Intensity, then the grain and halation a
+/// photo starts with when it picks the stock (the base's until changed; Reset goes back to them).
+private struct RefineryStockPage: View {
+    @ObservedObject var model: MacEditorModel
+    @Binding var draft: MacEditorModel.DraftSettings
+
+    /// The effects shown: the draft's own, else its base's.
+    private var effects: FilmEffects { model.refinery?.draft.startingEffects ?? .none }
+
+    /// One effect's slider: setting it makes the draft's own effects.
+    private func effect(_ key: WritableKeyPath<FilmEffects, Double>) -> Binding<Double> {
+        Binding(get: { effects[keyPath: key] }, set: { var e = effects; e[keyPath: key] = $0; draft.effects = e })
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            SectionHeader("Base")
+            Picker("Stock", selection: $draft.base) {
+                ForEach(StockLibrary.all) { Text($0.name).tag($0.id) }
+            }
+            .controlSize(.small)
+            EditSlider("Intensity", value: $draft.baseAmount, range: 0...1, defaultValue: 1, model: model,
+                       display: SliderDisplay.percent)
+            SectionHeader("Starting Effects")
+            EditSlider("Halation", value: effect(\.halation), range: 0...1, model: model)
+            EditSlider("Grain", value: effect(\.grain), range: 0...1, model: model)
+            EditSlider("Grain Size", value: effect(\.grainSize), range: 0...1, defaultValue: EditSettings.defaultGrainSize,
+                       model: model, display: SliderDisplay.grainSize)
+                .disabled(effects.grain <= 0.001)
+            Note(draft.effects == nil
+                 ? "Where a photo's grain and halation start when it picks this stock: the base's for now. Each photo can still change them."
+                 : "Where a photo's grain and halation start when it picks this stock. Each photo can still change them.")
+        }
+    }
+}
+
+/// The Refinery's Tone page (`FilmTone`): Contrast about a pivot, on the base stock's light, then
+/// Toe, Shoulder, Fade and White point on the finished tones, over a sketch of what the last four
+/// do to them.
+private struct FilmTonePage: View {
+    @ObservedObject var model: MacEditorModel
+    @Binding var tone: FilmTone
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            SectionHeader("Contrast")
+            EditSlider("Contrast", value: $tone.contrast, model: model)
+                .help("The stock's curve steeper or flatter, in stops from the pivot, before its own roll-off")
+            EditSlider("Pivot", value: $tone.pivot, range: FilmTone.pivotRange, model: model,
+                       display: { String(format: "%+.1f stops", $0) })
+                .help("The tone Contrast turns about, in stops from mid-grey: it stays where it is")
+            SectionHeader("Ends")
+            FilmToneSketch(tone: tone)
+                .frame(height: 96)
+                .padding(.vertical, 4)
+            EditSlider("Toe", value: $tone.toe, model: model)
+                .help("A longer, softer roll-off into black; below 0, shadows held open")
+            EditSlider("Shoulder", value: $tone.shoulder, model: model)
+                .help("A longer, softer roll-off into white; below 0, brighter upper tones")
+            EditSlider("Fade", value: $tone.fade, range: SliderRange.unit, model: model)
+                .help("Black lifted, as faded film or a matte print (colour kept)")
+            EditSlider("White Point", value: $tone.whitePoint, range: SliderRange.unit, model: model)
+                .help("White brought down, as a print's paper (colour kept)")
+        }
+    }
+}
+
+/// What Toe, Shoulder, Fade and White point do to the finished tones: the curve over the
+/// unchanged diagonal.
+private struct FilmToneSketch: View {
+    let tone: FilmTone
+
+    var body: some View {
+        Canvas { context, size in
+            let box = CGRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5)
+            func point(_ x: Double, _ y: Double) -> CGPoint {
+                CGPoint(x: box.minX + x * box.width, y: box.maxY - y * box.height)
+            }
+            context.fill(Path(roundedRect: box, cornerRadius: 4), with: .color(.black.opacity(0.25)))
+            var grid = Path()
+            for f in [0.25, 0.5, 0.75] {
+                grid.move(to: point(f, 0)); grid.addLine(to: point(f, 1))
+                grid.move(to: point(0, f)); grid.addLine(to: point(1, f))
+            }
+            context.stroke(grid, with: .color(.white.opacity(0.06)), lineWidth: 1)
+            var diagonal = Path()
+            diagonal.move(to: point(0, 0)); diagonal.addLine(to: point(1, 1))
+            context.stroke(diagonal, with: .color(.white.opacity(0.18)), lineWidth: 1)
+            var curve = Path()
+            for i in 0...64 {
+                let x = Double(i) / 64
+                let p = point(x, tone.luma(x).clamped(to: 0...1))
+                if i == 0 { curve.move(to: p) } else { curve.addLine(to: p) }
+            }
+            context.stroke(curve, with: .color(.white.opacity(0.85)), lineWidth: 1.5)
         }
     }
 }
