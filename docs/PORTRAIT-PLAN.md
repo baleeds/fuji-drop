@@ -4,7 +4,7 @@ Dec 17, 2026. This started from Stock Refinery milestone 6, the new colour tools
 (docs/STOCK-REFINERY-PLAN.md). The owner was worried about how many sliders a panel such as
 Masks › People has: 15, plus Color Tools. The mask colour tools are built here (milestone 2).
 
-Everything under "Decided" is the owner's choice. "Build order" is Claude's recommendation.
+Everything under "Decided" is the owner's choice. "Build order" is Claude's recommendation, agreed by the owner.
 Nothing is built yet.
 
 **Mockups**, for reference (rough, not pixel designs):
@@ -121,7 +121,7 @@ Every mask has the same sections in the same order. The colour tools come last.
   - Skin's Warmth +0.08 becomes a Temperature move, to be retuned.
   - Eyes 0.30 and Hair 0.30 set both halves of each pair until they're tuned apart.
 
-## Build order (recommended by Claude, Dec 17; not yet agreed)
+## Build order (recommended by Claude, agreed by the owner, Dec 17)
 
 The Mac comes first, as for presets and the Refinery, then the iPhone. Each milestone is tried by
 the owner before the next.
