@@ -238,7 +238,7 @@ extension EditMasks {
         return coverage(item.main).map { Self.percent($0) } ?? ""
     }
 
-    private static func percent(_ v: Double?) -> String {
+    static func percent(_ v: Double?) -> String {
         let v = v ?? 0
         return v < 0.01 ? "<1%" : "\(Int((v * 100).rounded()))%"
     }
@@ -254,6 +254,9 @@ public struct MaskOverlay: Equatable, Sendable {
     public var faces: Bool
     /// A removal being marked (`RemovalDraft`): red, nothing dimmed round it.
     public var removing = false
+    /// A removal selected in the Remove tool's list: its area's edge as a line, so its fill shows
+    /// through (nothing tinted or dimmed).
+    public var outlining = false
     /// Show Blur Map (the Detail tool's Lens Blur): what's out of focus, not a mask
     /// (`LensBlur.blurMapTint`).
     public var showsBlurMap = false
@@ -274,6 +277,11 @@ public struct MaskOverlay: Equatable, Sendable {
         (layers, faces, removing) = ([layer], false, true)
     }
 
+    /// A removal's area outlined (`outlining`).
+    public init(outlining removal: Removal) {
+        (layers, faces, outlining) = ([Mask(MaskSelection(id: removal.id, source: .brush(MaskBrush(file: removal.area))))], false, true)
+    }
+
     /// A removal's red.
     static let removalTint = (red: 1.0, green: 0.12, blue: 0.08)
 
@@ -282,6 +290,7 @@ public struct MaskOverlay: Equatable, Sendable {
         let resolver = EditRenderer.MaskResolver(masks: masks, guide: guide)
         let found = layers.compactMap { layer in resolver.mask(layer).map { (layer.region, $0) } }
         let extent = guide.extent
+        if outlining { return Self.outline(found.map(\.1), extent: extent) }
         // Each layer's colour where it is, at `strength`, stacked in order; then multiplied by the
         // picture in grey (lifted, so dark areas still take it) in one pass, however many layers.
         let colours = found.map { region, mask -> CIImage in
@@ -316,6 +325,26 @@ public struct MaskOverlay: Equatable, Sendable {
                                              alpha: Self.outsideDim).cropped(to: extent)
         }
         return tints.reduce(below) { below, layer in below.map { layer.composited(over: $0) } ?? layer }
+    }
+
+    /// The masks' edges: a white line just outside each, on a darker halo so it shows on light
+    /// and dark alike. Its width follows the picture's size, so it's the same on screen.
+    private static func outline(_ masks: [CIImage], extent: CGRect) -> CIImage? {
+        let r = max(1.5, max(extent.width, extent.height) / 600)
+        func ring(_ mask: CIImage, _ radius: Double) -> CIImage {
+            // What the mask grows into, made hard-edged (a feathered area's edge as a line too).
+            let grown = mask.clampedToExtent().applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: radius])
+            return grown.applyingFilter("CIDifferenceBlendMode", parameters: [kCIInputBackgroundImageKey: mask.clampedToExtent()])
+                .applyingFilter("CIColorMatrix", parameters: ["inputRVector": CIVector(x: 4, y: 0, z: 0, w: 0)])
+                .applyingFilter("CIColorClamp")
+                .cropped(to: extent)
+        }
+        let lines = masks.map { mask in
+            EditRenderer.maskOverlay(ring(mask, r), red: 1, green: 1, blue: 1, alpha: 1)
+                .composited(over: EditRenderer.maskOverlay(ring(mask, r * 2.5), red: 0, green: 0, blue: 0, alpha: 0.55))
+        }
+        guard let first = lines.first else { return nil }
+        return lines.dropFirst().reduce(first) { $1.composited(over: $0) }.cropped(to: extent)
     }
 
     /// How dark Show Mask makes the picture outside the mask, and how much of the tint shows

@@ -343,4 +343,29 @@ final class RemovalTests: XCTestCase {
         XCTAssertEqual(draft.overlay, draft.overlay, "the same overlay from render to render")
         XCTAssertEqual(draft.overlay?.removing, true)
     }
+
+    /// A removal selected in Remove's list: its share of the photo, and its area's edge as a line
+    /// (the fill shows through: nothing inside it or far outside it is drawn over).
+    func testASelectedRemovalsCoverageAndOutline() throws {
+        let (w, h) = (300, 200)
+        let plane = MaskPlane(x: 0, y: 0, width: w, height: h, depth: .uint8,
+                              data: Data((0..<(w * h)).map { $0 % w < 75 ? 255 : 0 }))
+        let file = try XCTUnwrap(DrawnMasks.shared.keep(plane)).file
+        let removal = Removal(kind: .brushed, area: file)
+        XCTAssertEqual(try XCTUnwrap(removal.coverage), 0.25, accuracy: 0.001)
+        XCTAssertEqual(removal.coverageText, "25%")
+
+        let overlay = MaskOverlay(outlining: removal)
+        XCTAssertTrue(overlay.outlining)
+        XCTAssertFalse(overlay.removing)
+        let guide = CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5)).cropped(to: CGRect(x: 0, y: 0, width: w, height: h))
+        let tint = try XCTUnwrap(overlay.tint(.unmeasured, guide: guide))
+        func alpha(_ x: Int) -> Double {
+            let rect = CGRect(x: x, y: h / 2, width: 1, height: 1)
+            return Double(EditRenderer.rgbaFloats(tint, bounds: rect, colorSpace: EditRenderer.linearSRGB)[3])
+        }
+        XCTAssertEqual(alpha(30), 0, accuracy: 0.01, "inside: the fill shows")
+        XCTAssertGreaterThan(alpha(76), 0.5, "the line just outside the edge")
+        XCTAssertEqual(alpha(200), 0, accuracy: 0.01, "far outside: nothing")
+    }
 }

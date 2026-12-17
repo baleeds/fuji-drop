@@ -31,20 +31,33 @@ struct EditorPanel: View {
                 .scrollIndicators(.automatic)
                 .disabled(model.savingRefinery)
             } else {
-                VStack(alignment: .leading, spacing: 10) {
-                    AutoRow(model: model, presets: presets)
-                    ToolTabs(model: model)
+                AutoRow(model: model, presets: presets)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 14)
+                    .padding(.bottom, 10)
+                ZStack {
+                    // The tab as it was left, faint and out of reach under the tool that's on
+                    // (its ⌘number still ends the tool with Done and shows it).
+                    VStack(spacing: 0) {
+                        ToolTabs(model: model)
+                            .padding(.horizontal, 14)
+                            .padding(.bottom, 8)
+                        Divider()
+                        ScrollView {
+                            ToolPanel(model: model)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                        }
+                        .scrollIndicators(.automatic)
+                    }
+                    .opacity(model.frameTool == nil ? 1 : 0.25)
+                    .allowsHitTesting(model.frameTool == nil)
+                    if let tool = model.frameTool {
+                        FrameToolPanel(model: model, tool: tool)
+                            .padding(.horizontal, 8)
+                            .padding(.bottom, 8)
+                    }
                 }
-                .padding(.horizontal, 14)
-                .padding(.top, 14)
-                .padding(.bottom, 8)
-                Divider()
-                ScrollView {
-                    ToolPanel(model: model)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                }
-                .scrollIndicators(.automatic)
             }
         }
         .disabled(model.phase != .ready)
@@ -195,9 +208,9 @@ private struct ScopeAreaButtons: View {
             .buttonStyle(.plain)
             .disabled(model.cropping)
             .accessibilityLabel("Area")
-            .help(armed ? "Drag over the picture to mark the area (R; a click goes back to the whole view)"
-                  : marked ? "Area: measuring the marked area; mark another (R)"
-                  : "Area: measure only part of the picture by dragging over it (R)")
+            .help(armed ? "Drag over the picture to mark the area (⇧R; a click goes back to the whole view)"
+                  : marked ? "Area: measuring the marked area; mark another (⇧R)"
+                  : "Area: measure only part of the picture by dragging over it (⇧R)")
             if marked {
                 Button {
                     model.scopeRegion = nil
@@ -295,20 +308,60 @@ private struct AutoDetails: View {
     }
 }
 
-/// The tools, one tab each (⌘1–⌘7): an icon over its name, raised in neutral grey when chosen (as
-/// a `PageTab`: green is for what's switched on), a dot when the
-/// tool's values differ from a new edit's. A divider before those that change what's in the frame.
+/// The tools, one tab each (⌘1–⌘5): an icon over its name, raised in neutral grey when chosen (as
+/// a `PageTab`: green is for what's switched on), a dot when the tool's values differ from a new
+/// edit's. Crop and Remove, which change what's in the frame, are the toolbar's (`FrameToolPanel`).
 private struct ToolTabs: View {
     @ObservedObject var model: MacEditorModel
+    private static let tools = MacEditorModel.Tool.allCases.filter { !$0.changesFrame }
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(Array(MacEditorModel.Tool.allCases.enumerated()), id: \.element) { index, tool in
-                if tool.startsFrameTools { Divider().frame(height: 30).padding(.horizontal, 3) }
+            ForEach(Array(Self.tools.enumerated()), id: \.element) { index, tool in
                 IconTab(title: tool.rawValue, systemImage: tool.systemImage, selected: model.tool == tool,
-                        dot: model.isAdjusted(tool), number: index + 1) { model.tool = tool }
+                        dot: model.isAdjusted(tool), number: index + 1) { model.showTool(tool) }
             }
         }
+    }
+}
+
+/// Crop or Remove while it's on (docs/PORTRAIT-PLAN.md › Crop and Remove as tool modes): a
+/// bordered panel over the tabs, the tool's name and Reset at the top, its controls, then Cancel
+/// (Esc: the tool's part of the edit back as it started) and Done.
+private struct FrameToolPanel: View {
+    @ObservedObject var model: MacEditorModel
+    let tool: MacEditorModel.Tool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            PanelTitle(name: tool.rawValue, canReset: model.canReset) { model.resetTool() }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    switch tool {
+                    case .remove: RemoveControls(model: model)
+                    default: CropControls(model: model)
+                    }
+                }
+                .padding(12)
+            }
+            .scrollIndicators(.automatic)
+            Divider()
+            HStack {
+                Button("Cancel") { model.finishTool(keep: false) }
+                    .help("Put \(tool.rawValue)'s changes back as they were (Esc)")
+                Spacer()
+                Button("Done") { model.finishTool(keep: true) }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color.lightsmith)
+                    .help(tool == .crop ? "Keep the crop (↵, or C)" : "Keep the removals (↵ with nothing marked, or R)")
+            }
+            .padding(12)
+        }
+        .background(Neutral.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.lightsmith, lineWidth: 1.5))
     }
 }
 
@@ -393,8 +446,8 @@ private struct ToolPanel: View {
             case .color: ColorControls(model: model)
             case .masks: MaskControls(model: model)
             case .detail: DetailControls(model: model)
-            case .crop: CropControls(model: model)
-            case .remove: RemoveControls(model: model)
+            // The toolbar's, in `FrameToolPanel`.
+            case .crop, .remove: EmptyView()
             }
         }
     }
@@ -1635,17 +1688,11 @@ private struct MaskSliders: View {
     }
 }
 
-/// Crop: the crop frame on or off, the aspects, then Rotation (Rotate, Flip, Straighten,
-/// Vertical, Horizontal).
+/// Crop: the aspects, then Rotation (Rotate, Flip, Straighten, Vertical, Horizontal).
 private struct CropControls: View {
     @ObservedObject var model: MacEditorModel
 
     var body: some View {
-        Button(model.cropping ? "Done" : "Show Crop Frame") { model.cropping.toggle() }
-            .buttonStyle(.borderedProminent)
-            .tint(model.cropping ? Color.lightsmith : .gray)
-            .frame(maxWidth: .infinity)
-            .help(model.cropping ? "Show the crop (↵)" : "Show the whole picture with the crop frame (C)")
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 64), spacing: 6)], alignment: .leading, spacing: 6) {
             ForEach(CropAspect.allCases) { aspect in
                 Chip(title: aspect.label, selected: model.aspect == aspect) { model.setAspect(aspect) }
@@ -1667,12 +1714,14 @@ private struct CropControls: View {
                    onEditing: { model.straightening = $0 })
         EditSlider("Horizontal", value: $model.settings.shownHorizontal, range: SliderRange.upright, format: "%+.1f°", model: model,
                    onEditing: { model.straightening = $0 })
-        Note(model.cropping ? "Drag the frame's corners or inside it. ↵ or Done shows the crop." : "C or Show Crop Frame shows the whole picture with the crop frame.")
+        Note("Drag the frame's corners or inside it. ↵ or Done keeps the crop; Esc or Cancel puts it back.")
     }
 }
 
-/// Remove (docs/REMOVE-PLAN.md): the brush's Size and Feather when brushing;
-/// the removals in the edit, each with its eye (shown or not, to compare), Fill Again and ✕.
+/// Remove (docs/REMOVE-PLAN.md): the brush's Size and Feather when brushing; the removals as a
+/// list, as Masks lists masks, each with its share of the photo. Selecting one outlines its area
+/// on the picture and shows its eye (shown or not, to compare), Fill Again and Delete under the
+/// list (its right-click menu has them too); ＋, or none selected, marks a new one.
 private struct RemoveControls: View {
     @ObservedObject var model: MacEditorModel
 
@@ -1684,44 +1733,72 @@ private struct RemoveControls: View {
         } else if model.isRemoving {
             Note("Click the thing to remove, paint over it, or circle it. Add takes in more (its shadow); Subtract leaves out.")
         }
-        SectionHeader("Removals")
         let removals = model.settings.removals
+        HStack(spacing: 6) {
+            Text("Removals").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Spacer()
+            Button { model.selectedRemoval = nil } label: { Image(systemName: "plus") }
+                .buttonStyle(.borderless)
+                .disabled(model.selectedRemoval == nil || model.readOnly)
+                .help("Mark a new one")
+        }
+        .padding(.top, 6)
         if removals.isEmpty {
             Note("None yet.")
         } else {
-            ForEach(Array(removals.enumerated()), id: \.element.id) { index, removal in
-                row(removal, number: index + 1)
+            List(selection: $model.selectedRemoval) {
+                ForEach(Array(removals.enumerated()), id: \.element.id) { index, removal in
+                    row(removal, number: index + 1).tag(removal.id)
+                }
+            }
+            .listStyle(.bordered(alternatesRowBackgrounds: false))
+            .frame(height: CGFloat(removals.count) * 26 + 6)
+            if let removal = removals.first(where: { $0.id == model.selectedRemoval }) {
+                HStack(spacing: 8) {
+                    Button { model.toggleShown(removal) } label: {
+                        Label(removal.shown ? "Shown" : "Hidden", systemImage: removal.shown ? "eye" : "eye.slash")
+                    }
+                    .help(removal.shown ? "Hide it, to compare" : "Show it")
+                    if model.filling == removal.id {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button("Fill Again") { model.fillAgain(removal) }
+                            .disabled(model.filling != nil || model.readOnly)
+                            .help("Fill it anew over the picture as it is now")
+                    }
+                    Spacer()
+                    Button("Delete", role: .destructive) { model.deleteRemoval(removal) }
+                        .disabled(model.readOnly)
+                        .help("Delete this removal")
+                }
+                .controlSize(.small)
+                Note("Its area is outlined on the picture. To change it, delete it and mark it again.")
             }
         }
     }
 
     private func row(_ removal: Removal, number: Int) -> some View {
-        HStack(spacing: 8) {
-            Button { model.toggleShown(removal) } label: {
-                Image(systemName: removal.shown ? "eye" : "eye.slash").frame(width: 18)
-            }
-            .buttonStyle(.borderless)
-            .help(removal.shown ? "Hide it, to compare" : "Show it")
-            Image(systemName: removal.kind.systemImage)
-                .foregroundStyle(.secondary)
+        HStack(spacing: 6) {
+            Image(systemName: removal.kind.systemImage).frame(width: 18).foregroundStyle(.secondary)
             Text("\(removal.kind.title) \(number)")
                 .foregroundStyle(removal.shown ? .primary : .secondary)
+            if !removal.shown {
+                Image(systemName: "eye.slash").font(.caption).foregroundStyle(.secondary)
+            }
             if removal.patch == nil {
                 Text("Not filled").font(.caption).foregroundStyle(.secondary)
             }
-            Spacer()
-            if model.filling == removal.id {
-                ProgressView().controlSize(.small)
-            } else {
-                Button("Fill Again") { model.fillAgain(removal) }
-                    .controlSize(.small)
-                    .disabled(model.filling != nil || model.readOnly)
-                    .help("Fill it anew over the picture as it is now")
-            }
-            Button { model.deleteRemoval(removal) } label: { Image(systemName: "xmark") }
-                .buttonStyle(.borderless)
+            Spacer(minLength: 4)
+            if model.filling == removal.id { ProgressView().controlSize(.mini) }
+            Text(model.coverageText(removal)).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+        }
+        .contextMenu {
+            Button(removal.shown ? "Hide" : "Show") { model.toggleShown(removal) }
+            Button("Fill Again") { model.fillAgain(removal) }
+                .disabled(model.filling != nil || model.readOnly)
+            Divider()
+            Button("Delete") { model.deleteRemoval(removal) }
                 .disabled(model.readOnly)
-                .help("Delete this removal")
         }
     }
 }

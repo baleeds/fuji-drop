@@ -206,7 +206,7 @@ the owner before the next.
     `KernelLibraryTests` passes.
 - Both apps build (Debug, Mac and iOS).
 
-### Milestone 2.1: what's built (Dec 17, 2026; uncommitted)
+### Milestone 2.1: what's built (Dec 17, 2026; commit 8df9f6b)
 
 - **One slider set** (`MaskRegion.sharedSliders`) on every scene and drawn mask, in three
   sections:
@@ -230,6 +230,40 @@ the owner before the next.
   come to the iPhone in milestone 3.
 - **Tests:** `testOneSliderSetForEveryMask`; an old mask mixer drops on open; Lens Blur last in
   Detail. The affected suites pass except the 5 tests that also fail on HEAD. Both apps build.
+
+### Milestone 2.2: what's built (Dec 17, 2026; uncommitted)
+
+- **Mac only.** The iPhone keeps Crop and Remove as tabs until milestone 3; `EditorTool` still
+  lists them for it.
+- **Toolbar:** Crop and Remove buttons beside Before and Split, in place of the old Crop toggle.
+  Each is gold while its tool is on (`EditorToolbarButton`). Remove is off on a view-only variant.
+- **While a tool is on** (`MacEditorModel.frameTool`):
+  - A gold-bordered panel (`FrameToolPanel`) covers the tabs and the tab's panel. It has the
+    tool's name and Reset at the top, and Cancel and Done at the bottom. The scopes and Auto stay
+    above it.
+  - The tabs show at a quarter opacity behind it and can't be clicked.
+  - Undo, Before and Split keep working. Before or Split hides Crop's frame until it's off, and
+    starting Crop turns them off.
+  - The toolbar's ‹ ›, Export and Done are off, and so are ← → and E.
+- **Cancel** puts the tool's part of the edit (geometry, or the removals) back as it was when
+  the tool started, as one undo step. A new removal's fill still under way is dropped.
+- **Ending by moving on:** ⌘1–⌘5 or a tab ends the tool with Done, then shows that tab. Starting
+  the other tool ends this one with Done. Pressing the same button or key again is Done.
+- **Keys:**
+  - C starts Crop and R starts Remove.
+  - ↵ removes what's marked if anything is; otherwise it's Done.
+  - Esc clears what's marked first; otherwise it cancels.
+  - Scopes Area moved from R to ⇧R.
+- **Removals list** (in Remove's panel, like the Masks list):
+  - Rows with each removal's share of the photo (`Removal.coverage`). A row's right-click menu has
+    Show/Hide, Fill Again and Delete.
+  - Selecting a row (`selectedRemoval`) pauses marking: what's marked is dropped and the bar
+    hides. Its area is outlined on the picture (`MaskOverlay(outlining:)`): a white line just
+    outside the edge on a dark halo, with nothing tinted. Its eye, Fill Again and Delete show
+    under the list.
+  - ＋ clears the selection and starts marking a new one. There's no Mark Again.
+- **Crop's panel:** the aspects and Rotation; the old Show Crop Frame / Done button is gone.
+- **Tests:** `testASelectedRemovalsCoverageAndOutline`. Both apps build.
 
 Later, not scheduled:
 - per-person adjustments, remembered by face
