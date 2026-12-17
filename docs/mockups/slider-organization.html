@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Too many sliders: organization options</title>
+<style>
+  :root { --bg:#1b1b1d; --panel:#252528; --row:#2e2e32; --line:#3a3a3f; --text:#e8e8ea; --dim:#9a9aa2; --accent:#4f8cff; --gold:#ffd24a; --red:#ff5a5a; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#111; color:var(--text); font:13px/1.4 -apple-system, system-ui, sans-serif; }
+  header.top, section.opt, .rec { max-width:1240px; margin:0 auto; padding:0 24px; }
+  header.top { padding-top:32px; }
+  h1 { font-size:24px; margin:0 0 6px; }
+  h2 { font-size:19px; margin:0 0 4px; }
+  h3 { font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--dim); margin:0 0 4px; }
+  p.lede { color:var(--dim); max-width:860px; margin:4px 0; }
+  nav { display:flex; flex-wrap:wrap; gap:8px; margin:14px 0 0; }
+  nav a { color:var(--text); text-decoration:none; background:var(--row); padding:4px 10px; border-radius:12px; font-size:12px; }
+  section.opt { margin-top:40px; }
+  .tag { display:inline-block; font-size:11px; padding:1px 7px; border-radius:9px; background:var(--row); color:var(--dim); margin-left:6px; vertical-align:middle; }
+
+  .panes { display:flex; gap:16px; align-items:flex-start; flex-wrap:wrap; margin:12px 0; }
+  .pane { width:290px; }
+  .pane .cap { font-size:12px; color:var(--dim); margin-top:6px; }
+  .side { width:290px; background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+  .side.tall { height:auto; }
+
+  .scopes { height:54px; border-radius:6px; background:linear-gradient(90deg,#1d1d20,#2a2a2e 40%,#1d1d20); margin-bottom:8px; position:relative; }
+  .scopes::after { content:"Histogram · Auto"; position:absolute; right:8px; bottom:5px; font-size:10px; color:var(--dim); }
+  .tools { display:flex; gap:2px; margin-bottom:10px; }
+  .tools span { flex:1; text-align:center; font-size:10.5px; padding:4px 0; border-radius:5px; color:var(--dim); background:#1f1f22; }
+  .tools span.on { background:var(--accent); color:white; }
+  .tools span.new { outline:1px dashed var(--gold); color:var(--text); }
+  .tools i { width:6px; }
+
+  .hdr { display:flex; align-items:center; justify-content:space-between; font-size:11px; font-weight:600; color:var(--dim); text-transform:uppercase; letter-spacing:.04em; margin:12px 0 5px; }
+  .hdr .sum { text-transform:none; letter-spacing:0; font-weight:400; font-size:11px; color:var(--dim); }
+  .hdr .chev { display:inline-block; width:10px; color:var(--dim); }
+  .row { display:flex; align-items:center; gap:7px; padding:3px 6px; border-radius:5px; font-size:12px; }
+  .row.sel { background:rgba(79,140,255,.25); }
+  .row .ic { width:14px; text-align:center; color:var(--dim); }
+  .row .grow { flex:1; }
+  .row .meta { color:var(--dim); font-size:11px; }
+  .dot { width:5px; height:5px; background:var(--accent); border-radius:50%; display:inline-block; margin-left:4px; vertical-align:middle; }
+  .list { background:#1f1f22; border-radius:6px; padding:3px; margin-bottom:6px; }
+  .selstrip { display:flex; align-items:center; gap:6px; margin:4px 0 2px; padding:4px 8px; border-radius:7px; background:#1f1f22; font-size:12px; }
+  .selstrip .grow { flex:1; }
+  .selstrip .lnk { color:var(--accent); font-size:11px; }
+
+  .slider { display:flex; align-items:center; gap:8px; margin:4px 0; font-size:12px; }
+  .slider label { width:84px; color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .slider .track { flex:1; height:3px; background:var(--line); border-radius:2px; position:relative; }
+  .slider .track i { position:absolute; top:-4px; width:11px; height:11px; margin-left:-5px; border-radius:50%; background:#ddd; }
+  .slider .v { width:38px; text-align:right; color:var(--dim); font-variant-numeric:tabular-nums; }
+  .slider.ch .v { color:var(--text); }
+  .slider.ch label::after { content:""; display:inline-block; width:4px; height:4px; border-radius:50%; background:var(--accent); margin-left:4px; vertical-align:middle; }
+  .slider.hit { background:rgba(255,210,74,.12); border-radius:4px; outline:1px solid rgba(255,210,74,.4); }
+
+  .pagetabs { display:flex; gap:2px; background:#1f1f22; padding:2px; border-radius:6px; margin:10px 0 4px; }
+  .pagetabs span { flex:1; text-align:center; font-size:11px; padding:3px 0; border-radius:4px; color:var(--dim); }
+  .pagetabs span.on { background:var(--row); color:var(--text); }
+  .more { font-size:11px; color:var(--accent); margin:2px 0 4px 0; cursor:default; }
+  .fold { color:var(--dim); font-size:11px; }
+  .acc { background:#1f1f22; border-radius:7px; padding:6px 8px; margin:5px 0; }
+  .acc .hdr { margin:0; }
+  .acc.open { outline:1px solid var(--line); }
+  .acc .body { margin-top:4px; }
+  .search { display:flex; align-items:center; gap:6px; background:#1a1a1c; border:1px solid var(--line); border-radius:6px; padding:4px 8px; font-size:12px; margin-bottom:8px; }
+  .search .q { flex:1; }
+  .search .k { color:var(--dim); font-size:10px; border:1px solid var(--line); border-radius:3px; padding:0 4px; }
+  .crumb { font-size:10.5px; color:var(--dim); margin:8px 0 0; }
+  .seg { display:inline-flex; background:#1f1f22; border-radius:6px; padding:2px; }
+  .seg span { padding:2px 9px; border-radius:4px; font-size:11px; color:var(--dim); }
+  .seg span.on { background:var(--row); color:var(--text); }
+  .wheels { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin:6px 0; }
+  .wheels div { text-align:center; font-size:10px; color:var(--dim); }
+  .wheels b { display:block; width:48px; height:48px; margin:0 auto 3px; border-radius:50%; background:conic-gradient(#f55,#ff5,#5f5,#5ff,#55f,#f5f,#f55); opacity:.75; }
+  .chips { display:flex; flex-wrap:wrap; gap:4px; margin:4px 0; }
+  .chip { padding:2px 8px; border-radius:10px; background:var(--row); font-size:11px; }
+  .chip.on { background:rgba(79,140,255,.35); outline:1px solid var(--accent); }
+  .chip.plus { color:var(--accent); }
+  .facepick { display:flex; gap:6px; margin:6px 0 2px; }
+  .facepick span { width:30px; height:30px; border-radius:50%; background:#c99a7a; border:2px solid transparent; display:inline-block; }
+  .facepick span.on { border-color:var(--accent); }
+
+  .notes { display:grid; grid-template-columns:1fr 1fr 1fr; gap:16px; margin-top:6px; }
+  .notes ul { margin:0; padding-left:18px; }
+  .notes li { margin:3px 0; }
+  table.cmp { border-collapse:collapse; width:100%; margin:10px 0; font-size:12px; }
+  table.cmp th, table.cmp td { border-bottom:1px solid var(--line); padding:6px 8px; text-align:left; vertical-align:top; }
+  table.cmp th { color:var(--dim); font-weight:600; }
+  .rec { margin-top:40px; margin-bottom:60px; padding:16px 24px; background:#1d2433; border:1px solid #33456b; border-radius:10px; }
+  .inv { max-width:1240px; margin:20px auto 0; padding:0 24px; }
+  .inv table { border-collapse:collapse; font-size:12px; }
+  .inv td, .inv th { padding:3px 10px 3px 0; text-align:left; vertical-align:top; }
+  .inv th { color:var(--dim); font-weight:600; }
+  .num { font-variant-numeric:tabular-nums; }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <h1>Too many sliders: organization options</h1>
+  <p class="lede" style="color:#ffd24a">For reference only. The decisions, and where they differ from this page, are in docs/PORTRAIT-PLAN.md.</p>
+  <p class="lede">Rough Mac mocks of ways to split up the editor's sliders, inside the Masks tool and outside it, so that each part is small enough to take in at a glance and the important sliders are still quick to find. The People mask is the main example because it is the longest. Its slider values are made up (Brow Shadow 66 and Under Eyes 33 are what Auto sets).</p>
+  <p class="lede">Every option keeps one rule: <b>a slider you've changed is never hidden</b>. Folded groups, other pages and closed sections show a dot when something in them is changed. Options 1 to 4 are alternatives. Option 5 adds search and can go with any of them.</p>
+  <nav>
+    <a href="#inv">Today's counts</a><a href="#o0">0 · Today</a><a href="#o1">1 · Essentials + More</a><a href="#o2">2 · Pages in a mask</a><a href="#o3">3 · Portrait tool</a><a href="#o4">4 · One section open</a><a href="#o5">5 · Find and Changed</a><a href="#cmp">Comparison</a><a href="#rec">My pick</a>
+  </nav>
+</header>
+
+<div class="inv" id="inv">
+  <h2>How many sliders each panel has today</h2>
+  <table>
+    <tr><th>Panel</th><th class="num">Sliders</th><th>What's in it</th></tr>
+    <tr><td>Masks › People</td><td class="num">15 + Color Tools</td><td>Light (Exposure, Contrast) · Skin (Highlights, Uniformity, Warmth, Hue, Saturation) · Color Tools ▸ (Mixer, Wheels) · Face (Smooth Skin, Brow Shadow, Under Eyes, Eyes, Teeth, Lips, Hair) · Lens Blur</td></tr>
+    <tr><td>Masks › Sky</td><td class="num">10 + Color Tools</td><td>Light (Exposure, Contrast, Dehaze) · Color (Warmth, Saturation, Hue) · Detail (Texture, Clarity, Sharpening) · Lens Blur</td></tr>
+    <tr><td>Detail</td><td class="num">10</td><td>Texture, Clarity, Sharpening · Lens Blur · Noise Reduction, Color Noise, RAW Sharpening, Radius, Threshold, Halo Suppression</td></tr>
+    <tr><td>Light</td><td class="num">9</td><td>Temperature, Tint · Exposure, Contrast · Highlights, Shadows, Whites, Blacks · Dehaze</td></tr>
+    <tr><td>Color</td><td class="num">4 + pages</td><td>Basic (Vibrance, Saturation, Density, Soften) · Editor (ranges) · Balance (wheels)</td></tr>
+    <tr><td>Stock</td><td class="num">5 + grid</td><td>Intensity · Halation, Vignette · Grain Amount, Size</td></tr>
+  </table>
+  <p class="lede">Milestone 6 adds to the masks: ranges and the Offset wheel replace the Mixer, so each mask's Color Tools section grows, too.</p>
+</div>
+
+<!-- ===================================================== 0 -->
+<section class="opt" id="o0">
+  <h2>0 · Today <span class="tag">for comparison</span></h2>
+  <p class="lede">One long column. Each section heading is plain text, not a control. On a laptop screen, Face and Lens Blur are below the fold.</p>
+  <div class="panes">
+    <div class="pane">
+      <div class="side" id="p0"></div>
+      <div class="cap">Masks › People, everything visible.</div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================================================== 1 -->
+<section class="opt" id="o1">
+  <h2>1 · Essentials + More <span class="tag">two levels in every section</span></h2>
+  <p class="lede">Each section shows the one to three sliders people reach for first. A "More" link under it shows the rest, and remembers whether it's open, per section. A changed slider moves up into the essentials while it's changed, so nothing you've touched is hidden. The same rule works in Light, Detail, Stock and every mask.</p>
+  <div class="panes">
+    <div class="pane"><div class="side" id="p1a"></div><div class="cap">People, folded: 9 show. The 7 essentials, plus Uniformity and Brow Shadow because they're changed.</div></div>
+    <div class="pane"><div class="side" id="p1b"></div><div class="cap">Face's More opened: Teeth, Lips and Hair join the list.</div></div>
+    <div class="pane"><div class="side" id="p1c"></div><div class="cap">The same rule in Detail: the sharpener's Radius, Threshold and Halo go under Noise's More.</div></div>
+  </div>
+  <div class="notes">
+    <div><h3>Good</h3><ul><li>Nothing moves to a new place, so there's nothing new to learn.</li><li>The longest panel drops from 15 sliders to 7, plus whatever's changed.</li><li>One rule for every tool and mask.</li></ul></div>
+    <div><h3>Costs</h3><ul><li>Someone has to choose the essentials for every section and every mask region.</li><li>When a changed slider moves up, the order changes as you edit. (Alternatively, it could stay in place and the More link could open by itself.)</li></ul></div>
+    <div><h3>iPhone</h3><ul><li>Fits as it is: "More" opens the rest in the same sheet.</li></ul></div>
+  </div>
+</section>
+
+<!-- ===================================================== 2 -->
+<section class="opt" id="o2">
+  <h2>2 · Pages inside a mask <span class="tag">like the Color tool</span></h2>
+  <p class="lede">Under the selection strip, the mask has page tabs: Light, Color, Face (People only) and Detail. These are the same tabs the Color tool uses. Each page has a dot when something on it is changed. The Color page is where the new mask colour tools go: the mask's Warmth, Saturation and Hue, then its ranges and its wheels with Offset. This replaces today's closed "Color Tools" section. Pages a region has nothing for aren't shown.</p>
+  <div class="panes">
+    <div class="pane"><div class="side" id="p2a"></div><div class="cap">People › Face: 7 sliders, the most of any page.</div></div>
+    <div class="pane"><div class="side" id="p2b"></div><div class="cap">People › Color: skin colour, then Ranges or Wheels.</div></div>
+    <div class="pane"><div class="side" id="p2c"></div><div class="cap">Sky › Light. Sky has Light, Color and Detail.</div></div>
+  </div>
+  <div class="notes">
+    <div><h3>Good</h3><ul><li>No page has more than 7 sliders.</li><li>It gives milestone 6's ranges and wheels a home, without a disclosure inside a disclosure.</li><li>The pages match the tool row (Light, Color, Detail), so people can tell where a slider is.</li><li>The page you're on could carry over when you switch masks: go through each mask's Color page in turn.</li></ul></div>
+    <div><h3>Costs</h3><ul><li>A small mask with 4 sliders still ends up split over 3 pages. (Fix: no tabs under about 6 sliders.)</li><li>To get to a slider, you have to know which page it's on. Lens Blur is on Detail, for example.</li></ul></div>
+    <div><h3>iPhone</h3><ul><li>The phone already has tabs. The mask's pages become a second row of chips above the sliders.</li></ul></div>
+  </div>
+</section>
+
+<!-- ===================================================== 3 -->
+<section class="opt" id="o3">
+  <h2>3 · A Portrait tool <span class="tag">face work out of Masks</span></h2>
+  <p class="lede">Face Enhance and skin get their own tool in the tool row, next to Color. It only appears when the photo has faces. Its sections follow the parts of a face: Skin, Eyes, Mouth, Hair. The People mask goes back to being an area with light, and loses its skin colour and face sliders. This separates them by job: Masks is for areas of the picture, Portrait is for faces.</p>
+  <div class="panes">
+    <div class="pane"><div class="side" id="p3a"></div><div class="cap">Portrait: 13 sliders in 4 small sections by part of the face.</div></div>
+    <div class="pane"><div class="side" id="p3b"></div><div class="cap">Masks › People is left with 3 sliders, the same kind as every other mask.</div></div>
+  </div>
+  <div class="notes">
+    <div><h3>Good</h3><ul><li>Face sliders are the ones most likely to be wanted on their own. Here they're one click from the tool row, with nothing to look through.</li><li>Sections by part of the face are easy to scan, and could later be picked by clicking on the face in the picture.</li><li>It moves the most sliders out of the Masks tool.</li></ul></div>
+    <div><h3>Costs</h3><ul><li>The tool row gets an eighth tool, and it comes and goes with faces.</li><li>Skin colour lives in Portrait, apart from the mask's other colour tools, so a skin range for one face isn't possible there.</li><li>Changes the copy and paste groups, and Presets' "People" part.</li></ul></div>
+    <div><h3>iPhone</h3><ul><li>The tool row is already crowded. Portrait could replace Masks' People chip in the phone's mask chips.</li></ul></div>
+  </div>
+</section>
+
+<!-- ===================================================== 4 -->
+<section class="opt" id="o4">
+  <h2>4 · One section open at a time <span class="tag">accordion with summaries</span></h2>
+  <p class="lede">Each section heading becomes a row you can click. Only one section is open at a time. A closed section shows a one-line summary of what's changed in it ("Smooth Skin 30 · Under Eyes 33"), so you can see the whole edit without opening anything. ⌥-click opens every section.</p>
+  <div class="panes">
+    <div class="pane"><div class="side" id="p4a"></div><div class="cap">People with Face open: the other sections show only their summaries.</div></div>
+    <div class="pane"><div class="side" id="p4b"></div><div class="cap">Light, using the same pattern.</div></div>
+  </div>
+  <div class="notes">
+    <div><h3>Good</h3><ul><li>The summaries show what was done, which neither of the other options do.</li><li>Nothing moves: the order is fixed, and sections only open and close.</li></ul></div>
+    <div><h3>Costs</h3><ul><li>Moving between sections takes a click each time. Light's flow is usually Exposure → Highlights → Shadows, which crosses two sections.</li><li>The open section's sliders aren't trimmed, so Face still shows 7.</li></ul></div>
+    <div><h3>iPhone</h3><ul><li>A good fit: one section open is what the small screen does already.</li></ul></div>
+  </div>
+</section>
+
+<!-- ===================================================== 5 -->
+<section class="opt" id="o5">
+  <h2>5 · Find a slider, and Changed <span class="tag">goes with any of 1 to 4</span></h2>
+  <p class="lede">⌘F puts a field at the top of the panel. As you type, it lists matching sliders from every tool and mask, each under where it lives, and you can drag them right there. The Changed filter next to the field lists only the sliders that are off their defaults, across the whole edit. It's a single place to check and tweak what you, or Auto, have done.</p>
+  <div class="panes">
+    <div class="pane"><div class="side" id="p5a"></div><div class="cap">Typing "high": every Highlights slider, with where it lives.</div></div>
+    <div class="pane"><div class="side" id="p5b"></div><div class="cap">Changed: the edit's 9 changed sliders, from 4 places.</div></div>
+  </div>
+  <div class="notes">
+    <div><h3>Good</h3><ul><li>You can get to any slider by its name, whatever the layout.</li><li>Changed shows what Auto set, which ⓘ does today only as text.</li><li>It doesn't move anything.</li></ul></div>
+    <div><h3>Costs</h3><ul><li>Doesn't shorten anything by itself.</li><li>Names repeat (Highlights, Saturation, Exposure), so each result needs its place shown with it.</li></ul></div>
+    <div><h3>iPhone</h3><ul><li>Changed would suit the phone well, as a chip in the tool row. Search less so.</li></ul></div>
+  </div>
+</section>
+
+<!-- ===================================================== comparison -->
+<section class="opt" id="cmp">
+  <h2>Comparison</h2>
+  <table class="cmp">
+    <tr><th></th><th>Sliders showing on People</th><th>Clicks to Under Eyes</th><th>Where milestone 6's mask ranges and wheels go</th><th>Outside Masks</th><th>Size of the change</th></tr>
+    <tr><td>0 · Today</td><td>15</td><td>0 (scroll)</td><td>The closed Color Tools section</td><td>As it is</td><td>None</td></tr>
+    <tr><td>1 · Essentials + More</td><td>7, plus any changed</td><td>0 (it's an essential)</td><td>Under the Color section's More</td><td>Same rule everywhere</td><td>Small; choosing the essentials is the work</td></tr>
+    <tr><td>2 · Pages in a mask</td><td>up to 7 per page</td><td>1 (Face tab)</td><td>The Color page</td><td>Unchanged (the tools already have pages)</td><td>Medium</td></tr>
+    <tr><td>3 · Portrait tool</td><td>3 (13 in Portrait)</td><td>1 (tool row)</td><td>The mask's Color section (People has none)</td><td>A new tool, and changes to copy and paste and presets</td><td>Largest</td></tr>
+    <tr><td>4 · One open</td><td>up to 7, plus summaries</td><td>1 (open Face)</td><td>A Color section of its own</td><td>Same rule everywhere</td><td>Small</td></tr>
+    <tr><td>5 · Find, Changed</td><td>unchanged</td><td>⌘F "eye" or 0 in Changed</td><td>n/a</td><td>Across the whole edit</td><td>Medium; it adds to any of the others</td></tr>
+  </table>
+</section>
+
+<div class="rec" id="rec">
+  <h2>My pick (a proposal, nothing is decided)</h2>
+  <p><b>2 + the rule from 1 for long pages, and later 5's Changed filter.</b> Pages in a mask give milestone 6's ranges and wheels a natural home (a Color page), keep each page at 7 sliders or fewer, and use tabs the editor already has. On a page that's still long, the essentials-and-More rule can trim it. Changed is cheap to add once the slider list exists, and gives one place to find every slider you've changed.</p>
+  <p>Option 3 is the strongest choice if faces are what matters most on the People mask. Its pages could follow 2's pattern later.</p>
+</div>
+
+<script>
+(() => {
+// Small builders so the mocks stay consistent.
+const S = (label, val, pos, ch, hit) => `<div class="slider${ch ? ' ch' : ''}${hit ? ' hit' : ''}"><label>${label}</label><div class="track"><i style="left:${pos}%"></i></div><div class="v">${val}</div></div>`;
+const H = (t, right = '') => `<div class="hdr"><span>${t}</span><span class="sum">${right}</span></div>`;
+const tools = (on, extra) => {
+  const names = extra ? ['Light','Color','Portrait','Masks','Stock','Detail','|','Crop','Remove'] : ['Light','Color','Masks','Stock','Detail','|','Crop','Remove'];
+  return '<div class="tools">' + names.map(n => n === '|' ? '<i></i>' : `<span class="${n === on ? 'on' : ''}${extra && n === 'Portrait' ? ' new' : ''}">${n}</span>`).join('') + '</div>';
+};
+const top = (on, extra) => '<div class="scopes"></div>' + tools(on, extra);
+const maskList = (sel = 'People') => '<div class="hdr"><span>Masks</span><span class="sum">Reset ＋</span></div><div class="list">' +
+  [['☺','People','12%',true],['☁','Sky','34%',false],['◐','Background','61%',false]].map(([ic,n,m,d]) =>
+    `<div class="row${n === sel ? ' sel' : ''}"><span class="ic">${ic}</span><span class="grow">${n}${d ? '<span class="dot"></span>' : ''}</span><span class="meta">${m}</span></div>`).join('') + '</div>';
+const strip = (t) => `<div class="selstrip"><span class="grow">${t}</span><span class="muted">👁</span><span class="lnk">Edit</span></div>`;
+const tabs = (names, on, dots = []) => '<div class="pagetabs">' + names.map(n => `<span class="${n === on ? 'on' : ''}">${n}${dots.includes(n) ? '<span class="dot"></span>' : ''}</span>`).join('') + '</div>';
+const more = (n, open) => `<div class="more">${open ? 'Less' : 'More · ' + n}</div>`;
+
+// People's values.
+const P = {
+  exposure: S('Exposure', '+0.20', 55, true), contrast: S('Contrast', '0', 50),
+  highlights: S('Highlights', '−15', 42, true), uniformity: S('Uniformity', '20', 20, true),
+  warmth: S('Warmth', '0', 50), hue: S('Hue', '0', 50), sat: S('Saturation', '−5', 47, true),
+  smooth: S('Smooth Skin', '30', 30, true), brow: S('Brow Shadow', '66', 66, true), under: S('Under Eyes', '33', 33, true),
+  eyes: S('Eyes', '0', 0), teeth: S('Teeth', '0', 0), lips: S('Lips', '0', 0), hair: S('Hair', '0', 0),
+  lens: S('Lens Blur', '0', 50),
+};
+const colorTools = '<div class="hdr"><span><span class="chev">▸</span>Color Tools</span><span></span></div>';
+
+// 0 · Today
+document.getElementById('p0').innerHTML = top('Masks') + maskList() + strip('People') +
+  H('Light') + P.exposure + P.contrast +
+  H('Skin') + P.highlights + P.uniformity + P.warmth + P.hue + P.sat + colorTools +
+  H('Face') + P.smooth + P.brow + P.under + P.eyes + P.teeth + P.lips + P.hair +
+  H('Lens') + P.lens;
+
+// 1 · Essentials + More
+document.getElementById('p1a').innerHTML = top('Masks') + maskList() + strip('People') +
+  H('Light') + P.exposure + more(1) +
+  H('Skin') + P.highlights + P.uniformity + P.sat + more(2) + colorTools +
+  H('Face') + P.smooth + P.brow + P.under + P.eyes + more(3) +
+  H('Lens') + P.lens;
+document.getElementById('p1b').innerHTML = H('Face') + P.smooth + P.brow + P.under + P.eyes +
+  '<div style="border-left:2px solid var(--line);padding-left:8px;margin:2px 0">' + P.teeth + P.lips + P.hair + '</div>' + more(0, true) +
+  '<p class="small muted" style="font-size:11px;color:var(--dim)">The essentials here: Smooth Skin, Under Eyes and Eyes (proposed). Brow Shadow shows because it\'s changed.</p>';
+document.getElementById('p1c').innerHTML = top('Detail') +
+  H('Structure') + S('Texture', '+10', 55, true) + S('Clarity', '0', 50) + more(1) +
+  H('Lens') + S('Lens Blur', '0', 0) +
+  H('Noise') + S('Noise Reduction', '25', 25, true) + S('Color Noise', '25', 25) + more(4);
+
+// 2 · Pages in a mask
+const ptabs = (on) => tabs(['Light','Color','Face','Detail'], on, ['Light','Color','Face']);
+document.getElementById('p2a').innerHTML = top('Masks') + maskList() + strip('People') + ptabs('Face') +
+  H('Skin') + P.smooth + H('Eyes') + P.brow + P.under + P.eyes + H('Mouth and Hair') + P.teeth + P.lips + P.hair;
+document.getElementById('p2b').innerHTML = top('Masks') + maskList() + strip('People') + ptabs('Color') +
+  H('Skin') + P.uniformity + P.warmth + P.hue + P.sat +
+  '<div style="margin:10px 0 4px"><span class="seg"><span>Ranges</span><span class="on">Wheels</span></span></div>' +
+  '<div class="wheels"><div><b></b>Offset</div><div><b></b>Shadows</div><div><b></b>Midtones</div><div><b></b>Highlights</div></div>' +
+  S('Balance', '0', 50);
+document.getElementById('p2c').innerHTML = top('Masks') + maskList('Sky') + strip('Sky') +
+  tabs(['Light','Color','Detail'], 'Light', ['Light']) +
+  S('Exposure', '−0.40', 40, true) + S('Contrast', '0', 50) + S('Dehaze', '+15', 57, true);
+
+// 3 · Portrait tool
+document.getElementById('p3a').innerHTML = top('Portrait', true) +
+  '<div class="hdr"><span>Faces</span><span class="sum">All faces · Reset</span></div>' +
+  H('Skin') + P.smooth + P.uniformity + P.highlights + P.warmth + P.hue + P.sat +
+  H('Eyes') + P.brow + P.under + P.eyes +
+  H('Mouth') + P.teeth + P.lips +
+  H('Hair') + P.hair;
+document.getElementById('p3b').innerHTML = top('Masks', true) + maskList() + strip('People') +
+  H('Light') + P.exposure + P.contrast + H('Lens') + P.lens +
+  '<p style="font-size:11px;color:var(--dim);margin-top:10px">Skin and Face are in Portrait now. <span style="color:var(--accent)">Open Portrait</span></p>';
+
+// 4 · One open
+const acc = (title, sum, body, open) => `<div class="acc${open ? ' open' : ''}"><div class="hdr"><span><span class="chev">${open ? '▾' : '▸'}</span>${title}</span><span class="sum">${sum}</span></div>${open ? '<div class="body">' + body + '</div>' : ''}</div>`;
+document.getElementById('p4a').innerHTML = top('Masks') + maskList() + strip('People') +
+  acc('Light', 'Exposure +0.20', '', false) +
+  acc('Skin', 'Highlights −15 · Uniformity 20 · Sat −5', '', false) +
+  acc('Color Tools', '', '', false) +
+  acc('Face', '', P.smooth + P.brow + P.under + P.eyes + P.teeth + P.lips + P.hair, true) +
+  acc('Lens', '', '', false);
+document.getElementById('p4b').innerHTML = top('Light') +
+  acc('White Balance', 'As Shot', '', false) +
+  acc('Exposure', 'Exposure +0.70', '', false) +
+  acc('Tones', '', S('Highlights', '−40', 30, true) + S('Shadows', '+25', 62, true) + S('Whites', '0', 50) + S('Blacks', '−8', 46, true), true) +
+  acc('Haze', '', '', false);
+
+// 5 · Find and Changed
+document.getElementById('p5a').innerHTML = '<div class="search"><span>⌕</span><span class="q">high</span><span class="k">esc</span></div>' +
+  '<div style="margin-bottom:6px"><span class="seg"><span class="on">All</span><span>Changed</span></span></div>' +
+  '<div class="crumb">Light › Tones</div>' + S('Highlights', '−40', 30, true, true) +
+  '<div class="crumb">Color › Balance</div>' + S('Highlights wheel', '·', 50, false, true) +
+  '<div class="crumb">Masks › People › Skin</div>' + S('Highlights', '−15', 42, true, true) +
+  '<div class="crumb">Masks › Background › Light</div>' + S('Highlights', '0', 50, false, true) +
+  '<div class="crumb">Masks › Windows › Light</div>' + S('Highlights', '0', 50, false, true);
+document.getElementById('p5b').innerHTML = '<div class="search"><span>⌕</span><span class="q muted" style="color:var(--dim)">Find a slider</span><span class="k">⌘F</span></div>' +
+  '<div style="margin-bottom:6px"><span class="seg"><span>All</span><span class="on">Changed · 9</span></span></div>' +
+  '<div class="crumb">Light</div>' + S('Exposure', '+0.70', 67, true) + S('Highlights', '−40', 30, true) + S('Shadows', '+25', 62, true) +
+  '<div class="crumb">Detail</div>' + S('Texture', '+10', 55, true) +
+  '<div class="crumb">Masks › People</div>' + P.exposure + P.smooth + P.brow + P.under +
+  '<div class="crumb">Masks › Sky</div>' + S('Exposure', '−0.40', 40, true);
+})();
+</script>
+</body>
+</html>

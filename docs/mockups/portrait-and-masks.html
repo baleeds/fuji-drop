@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Portrait tool, mask sliders, Crop and Remove as modes</title>
+<style>
+  :root { --bg:#1b1b1d; --panel:#252528; --row:#2e2e32; --line:#3a3a3f; --text:#e8e8ea; --dim:#9a9aa2; --accent:#4f8cff; --gold:#ffd24a; --green:#6fd08c; --red:#ff7a7a; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#111; color:var(--text); font:13px/1.4 -apple-system, system-ui, sans-serif; }
+  header.top, section.opt { max-width:1240px; margin:0 auto; padding:0 24px; }
+  header.top { padding-top:32px; }
+  h1 { font-size:24px; margin:0 0 6px; }
+  h2 { font-size:19px; margin:0 0 4px; }
+  h3 { font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--dim); margin:0 0 4px; }
+  p.lede { color:var(--dim); max-width:880px; margin:4px 0; }
+  nav { display:flex; flex-wrap:wrap; gap:8px; margin:14px 0 0; }
+  nav a { color:var(--text); text-decoration:none; background:var(--row); padding:4px 10px; border-radius:12px; font-size:12px; }
+  section.opt { margin-top:40px; }
+  .tag { display:inline-block; font-size:11px; padding:1px 7px; border-radius:9px; background:var(--row); color:var(--dim); margin-left:6px; vertical-align:middle; }
+
+  .panes { display:flex; gap:16px; align-items:flex-start; flex-wrap:wrap; margin:12px 0; }
+  .pane { width:290px; }
+  .pane.wide { width:100%; }
+  .cap { font-size:12px; color:var(--dim); margin-top:6px; }
+  .side { width:290px; background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+
+  .scopes { height:54px; border-radius:6px; background:linear-gradient(90deg,#1d1d20,#2a2a2e 40%,#1d1d20); margin-bottom:8px; position:relative; }
+  .scopes::after { content:"Histogram · Auto"; position:absolute; right:8px; bottom:5px; font-size:10px; color:var(--dim); }
+
+  /* tool row: tabs, then modes */
+  .toolrow { display:flex; align-items:center; gap:2px; margin-bottom:10px; }
+  .tab { flex:1; display:flex; flex-direction:column; align-items:center; gap:1px; font-size:9.5px; padding:4px 0 3px; border-radius:5px; color:var(--dim); background:#1f1f22; }
+  .tab b { font-size:13px; font-weight:400; line-height:1; }
+  .tab.on { background:var(--accent); color:white; }
+  .tab.new { outline:1px dashed var(--gold); }
+  .modes { display:flex; gap:3px; margin-left:8px; padding-left:8px; border-left:1px solid var(--line); }
+  .mode { width:26px; height:26px; border-radius:13px; display:flex; align-items:center; justify-content:center; background:transparent; border:1px solid var(--line); color:var(--dim); font-size:13px; }
+  .mode.on { background:var(--gold); color:#222; border-color:var(--gold); }
+
+  .modebar { display:flex; align-items:center; gap:8px; background:rgba(255,210,74,.14); border:1px solid rgba(255,210,74,.45); border-radius:7px; padding:5px 8px; margin-bottom:10px; font-size:12px; }
+  .modebar .grow { flex:1; font-weight:600; }
+  .btn { display:inline-block; padding:2px 9px; border-radius:5px; background:var(--row); font-size:11.5px; }
+  .btn.pri { background:var(--gold); color:#222; font-weight:600; }
+
+  /* canvas */
+  .win { display:flex; background:var(--bg); border:1px solid var(--line); border-radius:10px; overflow:hidden; height:430px; }
+  .canvas { flex:1; position:relative; display:flex; align-items:center; justify-content:center; background:#161617; }
+  .canvas .ctool { position:absolute; top:10px; left:50%; transform:translateX(-50%); display:flex; gap:6px; background:rgba(30,30,33,.95); border:1px solid var(--line); border-radius:8px; padding:4px 6px; font-size:11px; color:var(--dim); }
+  .canvas .ctool span { padding:2px 8px; border-radius:5px; }
+  .canvas .ctool span.on { background:var(--gold); color:#222; }
+  .photo { position:relative; width:320px; height:214px; overflow:hidden; background:linear-gradient(#6fa6d8 0 55%, #7c8f4f 55%); }
+  .photo .person { position:absolute; left:56%; top:30%; width:42px; height:120px; background:#3b2b2b; border-radius:21px 21px 6px 6px; }
+  .photo .person::before { content:""; position:absolute; left:10px; top:-22px; width:23px; height:26px; border-radius:50%; background:#c99a7a; }
+  .cropframe { position:absolute; inset:14px 30px; border:1.5px solid white; box-shadow:0 0 0 999px rgba(0,0,0,.45); }
+  .win .side { border:none; border-left:1px solid var(--line); border-radius:0; height:100%; overflow:hidden; }
+
+  /* sidebar bits */
+  .hdr { display:flex; align-items:center; justify-content:space-between; font-size:11px; font-weight:600; color:var(--dim); text-transform:uppercase; letter-spacing:.04em; margin:12px 0 5px; }
+  .hdr .r { text-transform:none; letter-spacing:0; font-weight:400; font-size:11px; }
+  .row { display:flex; align-items:center; gap:7px; padding:3px 6px; border-radius:5px; font-size:12px; }
+  .row.sel { background:rgba(79,140,255,.25); }
+  .row .ic { width:14px; text-align:center; color:var(--dim); }
+  .row .grow { flex:1; }
+  .row .meta { color:var(--dim); font-size:11px; }
+  .dot { width:5px; height:5px; background:var(--accent); border-radius:50%; display:inline-block; margin-left:4px; vertical-align:middle; }
+  .list { background:#1f1f22; border-radius:6px; padding:3px; margin-bottom:6px; }
+  .selstrip { display:flex; align-items:center; gap:6px; margin:4px 0 2px; padding:4px 8px; border-radius:7px; background:#1f1f22; font-size:12px; }
+  .selstrip .grow { flex:1; }
+  .selstrip .lnk { color:var(--accent); font-size:11px; }
+  .slider { display:flex; align-items:center; gap:8px; margin:4px 0; font-size:12px; }
+  .slider label { width:86px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .slider .track { flex:1; height:3px; background:var(--line); border-radius:2px; position:relative; }
+  .slider .track i { position:absolute; top:-4px; width:11px; height:11px; margin-left:-5px; border-radius:50%; background:#ddd; }
+  .slider .v { width:38px; text-align:right; color:var(--dim); font-variant-numeric:tabular-nums; }
+  .slider.ch .v { color:var(--text); }
+  .slider.new label { color:var(--green); }
+  .slider.later { opacity:.45; }
+  .slider.later label { font-style:italic; }
+  .pagetabs { display:flex; gap:2px; background:#1f1f22; padding:2px; border-radius:6px; margin:6px 0 6px; }
+  .pagetabs span { flex:1; text-align:center; font-size:11px; padding:3px 0; border-radius:4px; color:var(--dim); }
+  .pagetabs span.on { background:var(--row); color:var(--text); }
+  .colorbox { border-top:1px solid var(--line); margin-top:12px; padding-top:2px; }
+  .wheels { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin:6px 0; }
+  .wheels div { text-align:center; font-size:10px; color:var(--dim); }
+  .wheels b { display:block; width:46px; height:46px; margin:0 auto 3px; border-radius:50%; background:conic-gradient(#f55,#ff5,#5f5,#5ff,#55f,#f5f,#f55); opacity:.75; }
+  .ranges .rg { display:flex; align-items:center; gap:6px; padding:3px 6px; border-radius:5px; font-size:12px; }
+  .ranges .rg.sel { background:var(--row); }
+  .ranges .sw { width:12px; height:12px; border-radius:3px; }
+  .faces { display:flex; gap:6px; align-items:center; margin:4px 0 2px; }
+  .faces .all { padding:3px 9px; border-radius:12px; background:var(--accent); color:white; font-size:11px; }
+  .faces .f { width:28px; height:28px; border-radius:50%; background:#c99a7a; border:2px solid transparent; opacity:.5; }
+  .faces .f.b { background:#9a6f52; }
+  .faces .f.c { background:#e3b89b; }
+  .faces .lbl { font-size:10.5px; color:var(--dim); margin-left:4px; }
+  .muted { color:var(--dim); }
+  .small { font-size:11px; }
+
+  .notes { display:grid; grid-template-columns:1fr 1fr 1fr; gap:16px; margin-top:6px; }
+  .notes ul { margin:0; padding-left:18px; }
+  .notes li { margin:3px 0; }
+  table.set { border-collapse:collapse; font-size:12px; margin:10px 0; }
+  table.set th, table.set td { border-bottom:1px solid var(--line); padding:5px 9px; text-align:left; vertical-align:top; }
+  table.set th { color:var(--dim); font-weight:600; }
+  table.set td.c { text-align:center; }
+  .y { color:var(--text); }
+  .plus { color:var(--green); }
+  .minus { color:var(--red); }
+  .q { max-width:1240px; margin:40px auto 60px; padding:16px 24px; background:#1d2433; border:1px solid #33456b; border-radius:10px; }
+  .q ol { margin:6px 0 0; padding-left:20px; }
+  .q li { margin:6px 0; }
+
+  /* Mac window with toolbar */
+  .mac { background:var(--bg); border:1px solid var(--line); border-radius:10px; overflow:hidden; width:100%; }
+  .mac .tb { display:flex; align-items:center; gap:6px; height:38px; padding:0 10px; background:#2a2a2d; border-bottom:1px solid var(--line); font-size:12px; color:var(--dim); }
+  .mac .tb .lights { display:flex; gap:6px; margin-right:8px; }
+  .mac .tb .lights i { width:11px; height:11px; border-radius:50%; background:#555; }
+  .mac .tb .g { display:flex; gap:2px; background:#1f1f22; border-radius:7px; padding:2px; }
+  .mac .tb .b { min-width:26px; height:22px; padding:0 6px; display:flex; align-items:center; justify-content:center; border-radius:5px; color:var(--text); font-size:12px; gap:4px; }
+  .mac .tb .b.on { background:var(--gold); color:#222; font-weight:600; }
+  .mac .tb .b.newb { outline:1px dashed var(--gold); }
+  .mac .tb .grow { flex:1; }
+  .mac .tb .done { background:var(--accent); color:white; border-radius:6px; padding:3px 10px; }
+  .mac .body { display:flex; height:440px; }
+  .mac .canvas { flex:1; position:relative; display:flex; align-items:center; justify-content:center; background:#161617; }
+  .mac .photo { width:400px; height:268px; }
+  .mac .side { border:none; border-left:1px solid var(--line); border-radius:0; height:100%; overflow:hidden; }
+  .mac .side.dim > *:not(.modebar) { opacity:.35; }
+  .floatbar { position:absolute; left:50%; bottom:14px; transform:translateX(-50%); background:rgba(30,30,33,.96); border:1px solid var(--line); border-radius:10px; padding:7px 10px; display:flex; align-items:center; gap:12px; white-space:nowrap; font-size:12px; }
+  .floatbar .mini { display:flex; align-items:center; gap:6px; }
+  .floatbar .mini .track { width:90px; height:3px; background:var(--line); position:relative; border-radius:2px; }
+  .floatbar .mini .track i { position:absolute; top:-4px; width:11px; height:11px; margin-left:-5px; border-radius:50%; background:#ddd; }
+  .floatlist { position:absolute; right:12px; top:12px; width:170px; background:rgba(30,30,33,.96); border:1px solid var(--line); border-radius:9px; padding:6px; font-size:12px; }
+  .brushring { position:absolute; left:20%; top:52%; width:46px; height:46px; border-radius:50%; border:1.5px solid white; box-shadow:0 0 0 1px rgba(0,0,0,.5); }
+  .gone { text-decoration:line-through; color:var(--red); }
+
+  /* iPhone */
+  .phones { display:flex; gap:20px; align-items:flex-start; flex-wrap:wrap; margin:12px 0; }
+  .phonewrap { width:250px; }
+  .phone { width:250px; height:540px; background:#000; border:3px solid #3a3a3f; border-radius:34px; overflow:hidden; display:flex; flex-direction:column; position:relative; }
+  .phone .pbar { height:44px; flex:none; display:flex; align-items:center; gap:6px; padding:12px 12px 0; font-size:12px; }
+  .phone .pbar .t { flex:1; text-align:center; font-weight:600; font-size:11.5px; }
+  .phone .pbar .ib { width:26px; height:26px; border-radius:13px; background:#2a2a2d; display:flex; align-items:center; justify-content:center; font-size:12px; color:var(--text); }
+  .phone .pbar .ib.on { background:var(--gold); color:#222; }
+  .phone .pbar .ib.newb { outline:1px dashed var(--gold); }
+  .phone .pbar .ib.ok { background:var(--accent); color:white; }
+  .phone .pic { flex:none; height:170px; display:flex; align-items:center; justify-content:center; position:relative; }
+  .phone .photo { width:240px; height:160px; }
+  .phone .photo .person { width:26px; height:76px; }
+  .phone .photo .person::before { left:6px; top:-14px; width:14px; height:16px; }
+  .phone .cropframe { inset:8px 16px; }
+  .phone .pan { flex:1; background:var(--panel); padding:8px 12px; overflow:hidden; font-size:12px; }
+  .phone .pan .slider label { width:72px; }
+  .phone .pan .hdr { margin:8px 0 3px; }
+  .phone .ptools { flex:none; height:46px; background:#1a1a1c; border-top:1px solid var(--line); display:flex; align-items:center; justify-content:space-around; padding:0 6px 4px; }
+  .phone .ptools span { font-size:16px; color:#ccc; position:relative; }
+  .phone .ptools span.on { color:var(--accent); }
+  .phone .ptools span.new { outline:1px dashed var(--gold); border-radius:4px; padding:0 2px; }
+  .phone .ptools .div { width:1px; height:20px; background:var(--line); }
+  .phone .mbar { flex:none; height:46px; background:#1a1a1c; border-top:1px solid var(--line); display:flex; align-items:center; justify-content:space-between; padding:0 14px 4px; font-size:13px; }
+  .phone .mbar b { color:var(--gold); }
+  .chips { display:flex; gap:5px; overflow:hidden; white-space:nowrap; margin:2px 0 4px; }
+  .chips span { padding:3px 9px; border-radius:12px; background:var(--row); font-size:11.5px; flex:none; }
+  .chips span.on { background:var(--accent); color:white; }
+
+  /* other-tools menu */
+  .tab.more { flex:0 0 34px; }
+  .tab.more.open { background:var(--row); color:var(--text); outline:1px solid var(--line); }
+  .tab.pinned { outline:1px solid var(--accent); background:#1f1f22; color:var(--text); }
+  .menu { position:absolute; z-index:2; width:190px; background:#2c2c30; border:1px solid #48484e; border-radius:8px; padding:4px; box-shadow:0 8px 24px rgba(0,0,0,.5); font-size:12px; }
+  .menu .mi { display:flex; align-items:center; gap:8px; padding:4px 8px; border-radius:5px; }
+  .menu .mi.hl { background:var(--accent); color:white; }
+  .menu .mi .k { margin-left:auto; color:var(--dim); font-size:11px; }
+  .menu .mi.hl .k { color:white; }
+  .menu .mi.later { color:var(--dim); font-style:italic; }
+  .menu .sep { height:1px; background:var(--line); margin:4px 2px; }
+  .relwrap { position:relative; }
+  .sheet { position:absolute; left:0; right:0; bottom:0; background:#2c2c30; border-radius:16px 16px 0 0; padding:8px 12px 14px; box-shadow:0 -6px 20px rgba(0,0,0,.5); font-size:13px; }
+  .sheet .grab { width:34px; height:4px; border-radius:2px; background:#555; margin:0 auto 8px; }
+  .sheet .si { display:flex; align-items:center; gap:10px; padding:8px 4px; border-bottom:1px solid var(--line); }
+  .sheet .si:last-child { border-bottom:none; }
+  .sheet .si.later { color:var(--dim); font-style:italic; }
+
+  /* 2c: controls docked under the picture */
+  .mac .canvas.docked { padding-bottom:52px; }
+  .dock { position:absolute; left:0; right:0; bottom:0; height:52px; background:#202023; border-top:1px solid var(--line); display:flex; align-items:center; gap:14px; padding:0 14px; font-size:12px; white-space:nowrap; }
+  .dock .name { color:var(--gold); font-weight:600; }
+  .dock .grow { flex:1; }
+  .dock .mini { display:flex; align-items:center; gap:6px; }
+  .dock .mini .track { width:80px; height:3px; background:var(--line); position:relative; border-radius:2px; }
+  .dock .mini .track i { position:absolute; top:-4px; width:11px; height:11px; margin-left:-5px; border-radius:50%; background:#ddd; }
+  .pin { position:absolute; width:18px; height:18px; border-radius:50%; background:var(--gold); color:#222; font-size:10px; font-weight:700; display:flex; align-items:center; justify-content:center; box-shadow:0 1px 4px rgba(0,0,0,.6); }
+  .pin.sel { outline:2px solid white; }
+  .pop { position:absolute; background:#2c2c30; border:1px solid #48484e; border-radius:8px; padding:6px 8px; font-size:11.5px; box-shadow:0 6px 18px rgba(0,0,0,.5); white-space:nowrap; }
+  .pop .a { color:var(--accent); margin-left:8px; }
+  .pop .d { color:var(--red); margin-left:8px; }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <h1>Portrait tool, one slider set for masks, Crop and Remove as modes</h1>
+  <p class="lede" style="color:#ffd24a">For reference only. The decisions, and where they differ from this page, are in docs/PORTRAIT-PLAN.md.</p>
+  <p class="lede">These mocks follow your direction from Dec 17. A Portrait tool in the tool row holds everything about people. Every mask has the same sections in the same order, with the colour tools last as Ranges and Wheels tabs. Crop and Remove leave the panel entirely: they become buttons in the window's toolbar (where Crop already is) and modes you enter and leave, so the tab row holds only the six panels. All mocks are for the Mac. Green slider names are new, and greyed italic ones are for later.</p>
+  <p class="lede">Nothing on this page changes the saved format. Face Enhance's values and People's mask layers keep their keys. The new parts are what the panels show and where.</p>
+  <nav>
+    <a href="#row">1 · Tool row</a><a href="#modes">2 · Crop and Remove in the toolbar</a><a href="#menu">2b · Tools menu</a><a href="#dock">2c · Sidebar stays yours</a><a href="#portrait">3 · Portrait</a><a href="#masks">4 · Masks</a><a href="#set">5 · The mask slider set</a><a href="#phone">6 · iPhone</a><a href="#q">Questions</a>
+  </nav>
+</header>
+
+<!-- ===================================================== 1 tool row -->
+<section class="opt" id="row">
+  <h2>1 · The tool row: six panels, nothing else</h2>
+  <p class="lede">The tab row holds only the panels you move between: Light, Color, Portrait, Masks, Stock and Detail. Crop and Remove aren't in it at all, so six tabs share the width that eight shared today. Portrait only appears when the photo has people.</p>
+  <div class="panes">
+    <div class="pane"><div class="side" id="row0"></div><div class="cap">Today: 7 tabs and a divider.</div></div>
+    <div class="pane"><div class="side" id="row1"></div><div class="cap">Proposed, with people: 6 tabs.</div></div>
+    <div class="pane"><div class="side" id="row2"></div><div class="cap">No people: 5 tabs.</div></div>
+  </div>
+</section>
+
+<!-- ===================================================== 2 modes -->
+<section class="opt" id="modes">
+  <h2>2 · Crop and Remove in the window toolbar</h2>
+  <p class="lede">While editing, the window toolbar already has Undo, Redo, Crop (which shows the crop frame), Before and Split. Crop and Remove become a pair of mode buttons there. The Crop button today only shows the frame, while the Crop tab holds the controls. Here one button does both. Remove's button is new (dashed). Turning one on turns it gold, and ↵, Esc or the button again turns it off. C and R toggle them from the keyboard. There are two ways the mode's controls could appear.</p>
+
+  <h3 style="margin-top:18px">A · The panel becomes the mode's panel</h3>
+  <p class="lede">The side panel shows only the mode's controls under a gold bar with Done. The tabs are hidden while the mode is on. Leaving puts you back on the tab you were on. This is how Photos for the Mac does its Crop.</p>
+  <div class="mac" id="winA1"></div>
+  <div class="cap">A · Editing normally: the toolbar has Crop and Remove, and the panel has six tabs.</div>
+  <div class="panes">
+    <div class="pane wide"><div class="mac" id="winA2"></div><div class="cap">A · Crop on.</div></div>
+    <div class="pane wide"><div class="mac" id="winA3"></div><div class="cap">A · Remove on.</div></div>
+  </div>
+
+  <h3 style="margin-top:18px">B · The controls float over the picture</h3>
+  <p class="lede">The side panel stays as it was, dimmed and not usable, and the mode's few controls sit in a bar over the picture, next to what they act on. Crop's are aspect, Straighten, Vertical and Horizontal. Remove's are Object or Brush, Size and Feather, plus a small list of removals. This is how the iPhone's Photos app and Lightroom do Crop.</p>
+  <div class="panes">
+    <div class="pane wide"><div class="mac" id="winB1"></div><div class="cap">B · Crop on.</div></div>
+    <div class="pane wide"><div class="mac" id="winB2"></div><div class="cap">B · Remove on.</div></div>
+  </div>
+
+  <div class="notes">
+    <div><h3>A</h3><ul><li>The controls are the same as today's, just reached from the toolbar. It's the least new work.</li><li>The panel is all the mode's while the mode is on, so it's clear you're in it.</li></ul></div>
+    <div><h3>B</h3><ul><li>Your eyes stay on the picture, and Straighten is right under the horizon.</li><li>The floating bar covers part of the picture, and Remove's list needs a second floating box.</li><li>It's closer to how the iPhone would do it, so both apps could share it.</li></ul></div>
+    <div><h3>iPhone</h3><ul><li>The same split: Crop and Remove as two icons in the top bar, with the controls in a bar at the bottom, and the tool row loses its last two tabs.</li></ul></div>
+  </div>
+</section>
+
+<!-- ===================================================== 2b menu -->
+<section class="opt" id="menu">
+  <h2>2b · A Tools menu at the end of the tab row</h2>
+  <p class="lede">The last item in the tab row is a small Tools button (SF Symbol <code>wrench.and.screwdriver</code>, drawn here as 🛠︎). It opens a menu with Crop and Remove, and room for tools to come (for example, Expand or a Retouch brush). Picking one doesn't change the tab you're on: it starts that tool's mode, the tab stays outlined, and Done (or ↵) brings back the panel you were on. The row holds six panels and one small button, however many mode tools there are.</p>
+
+  <h3 style="margin-top:14px">Mac</h3>
+  <div class="panes">
+    <div class="pane"><div class="side relwrap" id="mn1" style="height:300px"></div><div class="cap">The menu open from Tools at the end of the row.</div></div>
+    <div class="pane"><div class="side" id="mn2"></div><div class="cap">Crop picked: Masks stays outlined and the panel shows Crop until Done.</div></div>
+    <div class="pane"><div class="side" id="mn3"></div><div class="cap">After Done: back on Masks, where you were.</div></div>
+  </div>
+
+  <h3 style="margin-top:14px">iPhone</h3>
+  <div class="phones">
+    <div class="phonewrap"><div class="phone" id="pm1"></div><div class="cap">The last icon is Tools (🛠︎), not ⋯, which the top bar already uses for the photo's menu. It's one icon, however many tools it holds.</div></div>
+    <div class="phonewrap"><div class="phone" id="pm2"></div><div class="cap">Tapped: a short sheet with Crop and Remove.</div></div>
+    <div class="phonewrap"><div class="phone" id="pm3"></div><div class="cap">Crop on: Cancel and Done replace the icon row until you leave. Done returns you to Portrait.</div></div>
+  </div>
+
+  <div class="notes">
+    <div><h3>Where it fits</h3><ul><li><b>iPhone: a good fit.</b> The top bar has no room, and one icon in the row instead of two leaves room for Portrait. The sheet has space for tools to come.</li><li><b>Mac: not as good.</b> Crop is used on most photos, and a menu turns one click into two. The window toolbar has room, and C and R get there faster anyway.</li></ul></div>
+    <div><h3>A middle way for the Mac</h3><ul><li>Crop and Remove stay in the window toolbar (section 2). The same tools are also listed in an Edit › Tools menu with their keys, and new tools that don't need a button go only there.</li><li>Or Tools is in the tab row on both apps, which keeps them the same, and the Mac also has C and R.</li></ul></div>
+    <div><h3>The mode itself</h3><ul><li>The tab you're on doesn't change, so leaving a mode always takes you back.</li><li>While a mode is on, the other tabs are dimmed. Tapping one asks to finish the mode first, the same as Done.</li></ul></div>
+  </div>
+</section>
+
+<!-- ===================================================== 2c dock -->
+<section class="opt" id="dock">
+  <h2>2c · The sidebar stays yours: mode controls under the picture</h2>
+  <p class="lede">A mode never touches the sidebar. Crop's and Remove's controls live with the picture: a bar docked under it (it doesn't cover the picture) with the mode's name, its few controls, Reset and Done. Remove's list of removals becomes numbered pins on the picture. Click one for Fill Again or Delete. The sidebar and its tabs keep working the whole time, so you can fix the light while the crop frame is up. You start a mode from the Tools menu (2b) or with C or R, and the Tools button stays gold while it's on.</p>
+  <div class="mac" id="dk1"></div>
+  <div class="cap">Crop on, while on the Light tab. The sidebar is unchanged and still usable.</div>
+  <div class="mac" id="dk2" style="margin-top:14px"></div>
+  <div class="cap">Remove on, with Masks open. The two removals are pins, and the selected pin has its actions next to it.</div>
+  <div class="notes">
+    <div><h3>Good</h3><ul><li>The tabs always mean what they say: the sidebar is never swapped out.</li><li>The controls sit next to what they act on: Straighten under the horizon, removals on the things removed.</li><li>You can do two things at once. Cropping while the light is being fixed is common.</li></ul></div>
+    <div><h3>Costs</h3><ul><li>The bar takes about 50 px from the picture's height while a mode is on.</li><li>Crop's sliders are shorter in the bar. Scrubbing and typing a value still give fine control.</li><li>Removing with the brush while the sidebar is live: a click on the picture always means the brush, so sidebar tools that also use the picture (the dropper, a mask's brush) are turned off until Done.</li></ul></div>
+    <div><h3>iPhone</h3><ul><li>There's no sidebar to keep, so section 6's version stays. The icon row turns into Cancel and Done, and the panel area shows the mode's controls. No tab is left on screen while it does.</li></ul></div>
+  </div>
+</section>
+
+<!-- ===================================================== 3 portrait -->
+<section class="opt" id="portrait">
+  <h2>3 · Portrait</h2>
+  <p class="lede">One tool for the people in the photo: their light, their skin and their faces, grouped by part of the face. Sliders apply to everyone for now, as Face Enhance does today. The row of faces at the top is where per-person adjustments would go later: pick a face to adjust that person alone, and later still remember their settings by face. Wrinkles and Blemishes are shown greyed as an example of how it could grow. They aren't designed yet.</p>
+  <div class="panes">
+    <div class="pane"><div class="side" id="pt1"></div><div class="cap">Portrait. "Person" is the People mask's light, moved here.</div></div>
+    <div class="pane"><div class="side" id="pt2"></div><div class="cap">Later: a face picked, adjusting one person. Only what differs from everyone else's is marked.</div></div>
+  </div>
+  <div class="notes">
+    <div><h3>What moves here</h3><ul><li>From Masks › People: Exposure and Contrast (as Person), Lens Blur on the person, the Skin section (Highlights, Uniformity, Warmth, Hue, Saturation), and Face.</li><li>Masks no longer lists People. Brushes, gradients and Subject can still cover people.</li></ul></div>
+    <div><h3>Order</h3><ul><li>Person (light) → Skin → Eyes → Mouth → Hair. The light comes first, as in every tool.</li><li>Skin colour is three sliders here, not ranges and wheels. Uniformity already does what a skin range would.</li></ul></div>
+    <div><h3>Room to grow</h3><ul><li>Per person, by face signature (stored per photo first, then as a default).</li><li>New sliders go into the section for their part (Wrinkles in Skin, Eye Whites in Eyes), so the panel doesn't get one long Face list again.</li></ul></div>
+  </div>
+</section>
+
+<!-- ===================================================== 4 masks -->
+<section class="opt" id="masks">
+  <h2>4 · Masks: the same sections everywhere, colour tools last</h2>
+  <p class="lede">Every mask has the same 4 sections in the same order: Light, Color, Detail, then the colour tools. A slider is in the same place whatever the mask, so you learn the panel once. The colour tools sit at the bottom as an open box with Ranges and Wheels tabs, replacing today's closed "Color Tools" section and its Mixer. A section's heading has a dot when something in it is changed.</p>
+  <div class="panes">
+    <div class="pane"><div class="side" id="mk1"></div><div class="cap">Sky, with the Ranges tab.</div></div>
+    <div class="pane"><div class="side" id="mk2"></div><div class="cap">Background: exactly the same sliders as Sky, with the Wheels tab.</div></div>
+    <div class="pane"><div class="side" id="mk3"></div><div class="cap">A brush. A drawn mask gets the same panel too.</div></div>
+  </div>
+</section>
+
+<!-- ===================================================== 5 set -->
+<section class="opt" id="set">
+  <h2>5 · The mask slider set (proposal)</h2>
+  <p class="lede">12 sliders, the same on every mask, plus Ranges and Wheels. What each region gets is tuned under the hood as now (Windows' deeper Exposure, each region's Highlights shoulder), but nothing is missing from one mask that another has. Moving to this set adds sliders to most regions, and removes Warmth (and Hue) as slider names (see Questions).</p>
+  <table class="set" id="settable"></table>
+  <table class="set" id="regiontable"></table>
+  <p class="lede"><span class="plus">+</span> a slider the region gains. <span class="minus">−</span> one it loses as a slider; its value on older edits keeps rendering, and it still shows on a mask that uses it.</p>
+</section>
+
+
+<!-- ===================================================== 6 phone -->
+<section class="opt" id="phone">
+  <h2>6 · iPhone</h2>
+  <p class="lede">The same rules apply. The bottom icon row has only the panels: Light, Color, Portrait, Masks, Stock and Detail. That's six icons instead of today's seven plus a divider, and five without people. Crop and Remove become two buttons in the top bar, next to the scopes and ⋯. Turning one on swaps the icon row for a bar with Cancel and Done, and the panel shows only the mode's controls, as the Photos app does. Portrait and Masks use the chips the phone already has, so one section shows at a time.</p>
+  <div class="phones">
+    <div class="phonewrap"><div class="phone" id="ph0"></div><div class="cap">Today: 7 icons and a divider. Crop and Remove are tools.</div></div>
+    <div class="phonewrap"><div class="phone" id="ph1"></div><div class="cap">Proposed: 6 icons. Crop and Remove are at the top left.</div></div>
+    <div class="phonewrap"><div class="phone" id="ph2"></div><div class="cap">Crop on: the icon row becomes Cancel and Done.</div></div>
+    <div class="phonewrap"><div class="phone" id="ph3"></div><div class="cap">Remove on.</div></div>
+  </div>
+  <div class="phones">
+    <div class="phonewrap"><div class="phone" id="ph4"></div><div class="cap">Portrait: chips for each part, and a face row above them later.</div></div>
+    <div class="phonewrap"><div class="phone" id="ph5"></div><div class="cap">Masks › Sky: section chips (Light, Color, Detail, Color Tools), the same on every mask.</div></div>
+    <div class="phonewrap"><div class="phone" id="ph6"></div><div class="cap">Masks › Sky › Color Tools: Ranges and Wheels.</div></div>
+  </div>
+  <div class="notes">
+    <div><h3>Top bar</h3><ul><li>Today it has the photo's name, the scopes switch, ⋯ and ✓. Crop and Remove go on the left, away from ✓, so Done for the edit and the modes don't sit together.</li><li>If the name gets too tight, it can show as one line, or Remove can move into ⋯.</li></ul></div>
+    <div><h3>Sections as chips</h3><ul><li>The phone shows one section at a time, as Color's pages do now. Masks' chips are the same four on every mask.</li><li>A chip has a dot when something in it is changed.</li></ul></div>
+    <div><h3>Order of the work</h3><ul><li>The Mac first, as decided for presets and the Refinery. The phone follows with the same sections and slider set.</li></ul></div>
+  </div>
+</section>
+
+<div class="q" id="q">
+  <h2>Questions for you</h2>
+  <ol>
+    <li><b>Shadows on every mask:</b> it's the one new slider here that needs engine work (a toe on the light before the stock, like Highlights' shoulder). Include it, or leave masks with Exposure, Contrast and Highlights?</li>
+    <li><b>Warmth → Temperature and Tint:</b> a mask's Warmth tints the finished picture, while Windows' Temperature and Tint rebalance the light before the stock. One set means picking one. I'd pick Temperature and Tint, since they're what the Light tool has and they work through the stock. Older edits keep their Warmth.</li>
+    <li><b>Hue:</b> with Ranges in every mask, shifting one colour is a range's job, and a mask-wide Hue is rarely what you want. Drop it from the set (older edits keep theirs), or keep it?</li>
+    <li><b>The person's light in Portrait:</b> moving People's Exposure, Contrast and Lens Blur to Portrait takes People out of Masks entirely. Or should a People mask stay in Masks as well (the full set, for the whole person) and Portrait hold only skin and face?</li>
+    <li><b>Skin mask:</b> Skin stays a Portrait section with its five sliders, not a mask with the full set. Agreed?</li>
+  </ol>
+</div>
+
+<script>
+(() => {
+const S = (label, val, pos, cls = '') => `<div class="slider ${cls}"><label>${label}</label><div class="track"><i style="left:${pos}%"></i></div><div class="v">${val}</div></div>`;
+const Z = (label, cls = '') => S(label, '0', 50, cls);
+const H = (t, r = '') => `<div class="hdr"><span>${t}</span><span class="r">${r}</span></div>`;
+const TABS = [['Light','☀'],['Color','◐'],['Portrait','☺'],['Masks','◌'],['Stock','▤'],['Detail','◭']];
+const row = (on, opts = {}) => {
+  const tabs = TABS.filter(([n]) => !(opts.noPeople && n === 'Portrait'))
+    .map(([n, ic]) => `<div class="tab${n === on ? ' on' : ''}${n === 'Portrait' ? ' new' : ''}"><b>${ic}</b>${n}</div>`).join('');
+  return '<div class="scopes"></div><div class="toolrow">' + tabs + '</div>';
+};
+const todayRow = () => '<div class="scopes"></div><div class="toolrow">' +
+  [['Light','☀'],['Color','◐'],['Masks','◌'],['Stock','▤'],['Detail','◭']].map(([n, ic]) => `<div class="tab${n === 'Light' ? ' on' : ''}"><b>${ic}</b>${n}</div>`).join('') +
+  '<span style="width:1px;height:26px;background:var(--line);margin:0 3px"></span>' +
+  [['Crop','⌗'],['Remove','⌫']].map(([n, ic]) => `<div class="tab"><b>${ic}</b>${n}</div>`).join('') + '</div>';
+const modebar = (name) => `<div class="modebar"><span class="grow">${name}</span><span class="btn">Reset</span><span class="btn pri">Done ↵</span></div>`;
+const toolbar = (mode) => `<div class="tb"><span class="lights"><i></i><i></i><i></i></span><span class="g"><span class="b">‹</span><span class="b">›</span></span><span class="grow"></span>` +
+  `<span class="g"><span class="b">↶</span><span class="b">↷</span></span>` +
+  `<span class="g"><span class="b${mode === 'Crop' ? ' on' : ''}">⌗ Crop</span><span class="b newb${mode === 'Remove' ? ' on' : ''}">⌫ Remove</span></span>` +
+  `<span class="g"><span class="b">◑</span><span class="b">◫</span></span>` +
+  `<span class="b">▤</span><span class="b">⇪</span><span class="b">⋯</span><span class="done">Done</span></div>`;
+const photo = (extra = '') => `<div class="photo"><div class="person"></div>${extra}</div>`;
+const win = (mode, canvasExtra, side, dim) => toolbar(mode) + `<div class="body"><div class="canvas">${canvasExtra}</div><div class="side${dim ? ' dim' : ''}">${side}</div></div>`;
+const maskList = (sel) => H('Masks', 'Reset ＋') + '<div class="list">' +
+  [['☁','Sky','34%',true],['◐','Background','61%',true],['✎','Brush','4%',false]].map(([ic,n,m,d]) =>
+    `<div class="row${n === sel ? ' sel' : ''}"><span class="ic">${ic}</span><span class="grow">${n}${d ? '<span class="dot"></span>' : ''}</span><span class="meta">${m}</span></div>`).join('') + '</div>';
+const strip = (t) => `<div class="selstrip"><span class="grow">${t}</span><span class="muted">👁</span><span class="lnk">Edit</span></div>`;
+const tabsBox = (on) => `<div class="pagetabs"><span class="${on === 'Ranges' ? 'on' : ''}">Ranges</span><span class="${on === 'Wheels' ? 'on' : ''}">Wheels</span></div>`;
+
+// 1 · Tool row
+document.getElementById('row0').innerHTML = todayRow() + '<div class="muted small">…the Light panel…</div>';
+document.getElementById('row1').innerHTML = row('Masks') + '<div class="muted small">…the Masks panel…</div>';
+document.getElementById('row2').innerHTML = row('Light', { noPeople: true }) + '<div class="muted small">…the Light panel…</div>';
+
+// 2 · Modes
+const lightPanel = row('Light') + H('White Balance') + Z('Temperature') + Z('Tint') +
+  H('Exposure') + S('Exposure', '+0.70', 67, 'ch') + Z('Contrast') + H('Tones') + S('Highlights', '−40', 30, 'ch') + S('Shadows', '+25', 62, 'ch');
+const cropControls = modebar('Crop') + H('Aspect') + '<div class="small">Original ▾ · ⇄ Swap</div>' +
+  H('Rotation') + S('Straighten', '+1.2°', 56, 'ch') + Z('Vertical') + Z('Horizontal');
+const removeControls = modebar('Remove') + '<div class="pagetabs"><span class="on">Object</span><span>Brush</span></div>' +
+  S('Size', '40', 40) + S('Feather', '50', 50) +
+  H('Removals') + '<div class="list"><div class="row sel"><span class="ic">⌫</span><span class="grow">Sign</span><span class="meta">filled</span></div><div class="row"><span class="ic">⌫</span><span class="grow">Bin</span><span class="meta">filled</span></div></div>';
+const crop = '<div class="cropframe"></div>';
+document.getElementById('winA1').innerHTML = win(null, photo(), lightPanel);
+document.getElementById('winA2').innerHTML = win('Crop', photo(crop), '<div class="scopes"></div>' + cropControls);
+document.getElementById('winA3').innerHTML = win('Remove', photo('<div class="brushring"></div>'), '<div class="scopes"></div>' + removeControls);
+const fb = (items) => '<div class="floatbar">' + items + '<span class="btn pri">Done ↵</span></div>';
+const mini = (l, pos, v) => `<span class="mini">${l}<span class="track"><i style="left:${pos}%"></i></span><span class="muted">${v}</span></span>`;
+const dimBar = (name) => `<div class="modebar" style="opacity:1"><span class="grow">${name} is on: the panel is paused</span></div>`;
+document.getElementById('winB1').innerHTML = win('Crop', photo(crop) +
+  fb('<span class="btn">Original ▾</span><span class="btn">⇄</span>' + mini('Straighten', 56, '+1.2°') + mini('Vertical', 50, '0') + mini('Horizontal', 50, '0')),
+  dimBar('Crop') + lightPanel, true);
+document.getElementById('winB2').innerHTML = win('Remove', photo('<div class="brushring"></div>') +
+  '<div class="floatlist"><div class="small muted" style="margin:0 0 3px 4px">Removals</div><div class="row sel"><span class="ic">⌫</span><span class="grow">Sign</span></div><div class="row"><span class="ic">⌫</span><span class="grow">Bin</span></div></div>' +
+  fb('<span class="seg"><span class="on">Object</span><span>Brush</span></span>' + mini('Size', 40, '40') + mini('Feather', 50, '50')),
+  dimBar('Remove') + lightPanel, true);
+
+// 3 · Portrait
+const faces = (picked) => '<div class="faces"><span class="all"' + (picked ? ' style="background:var(--row);color:var(--dim)"' : '') + '>Everyone</span>' +
+  `<span class="f"${picked ? ' style="opacity:1;border-color:var(--accent)"' : ''}></span><span class="f b"></span><span class="f c"></span>` +
+  (picked ? '<span class="lbl">Anna</span>' : '<span class="lbl">3 people · per person later</span>') + '</div>';
+document.getElementById('pt1').innerHTML = row('Portrait') + H('People', 'Reset') + faces(false) +
+  H('Person') + S('Exposure', '+0.20', 55, 'ch') + Z('Contrast') + S('Lens Blur', '0', 0) +
+  H('Skin') + S('Smooth Skin', '30', 30, 'ch') + S('Uniformity', '20', 20, 'ch') + S('Highlights', '−15', 42, 'ch') +
+  Z('Warmth') + Z('Hue') + S('Saturation', '−5', 47, 'ch') + S('Wrinkles', '—', 0, 'later') + S('Blemishes', '—', 0, 'later') +
+  H('Eyes') + S('Brow Shadow', '66', 66, 'ch') + S('Under Eyes', '33', 33, 'ch') + S('Eyes', '0', 0) +
+  H('Mouth') + S('Lips', '0', 0) + S('Teeth', '0', 0) +
+  H('Hair') + S('Hair', '0', 0);
+document.getElementById('pt2').innerHTML = row('Portrait') + H('People', 'Reset Anna') + faces(true) +
+  '<div class="small muted" style="margin:2px 0 6px">Anna: these go on top of Everyone\'s.</div>' +
+  H('Person') + S('Exposure', '+0.35', 59, 'ch') + Z('Contrast') +
+  H('Skin') + S('Smooth Skin', '45', 45, 'ch') + Z('Uniformity') + Z('Highlights') +
+  H('Eyes') + Z('Brow Shadow') + Z('Under Eyes') + Z('Eyes') +
+  '<div class="small muted" style="margin-top:8px">Remembered for Anna in other photos: <span style="color:var(--accent)">On</span></div>';
+
+// 4 · Masks
+const SET = {
+  Light: ['Exposure','Contrast','Highlights','Shadows','Dehaze'],
+  Color: ['Temperature','Tint','Saturation'],
+  Detail: ['Texture','Clarity','Sharpening','Lens Blur'],
+};
+const NEW = { Shadows: 1 };
+const maskPanel = (name, vals, colorTab) => {
+  let h = row('Masks') + maskList(name) + strip(name);
+  for (const [sec, list] of Object.entries(SET)) {
+    const changed = list.some(s => vals[s]);
+    h += H(sec + (changed ? '<span class="dot"></span>' : ''));
+    for (const s of list) h += vals[s] ? S(s, vals[s][0], vals[s][1], 'ch' + (NEW[s] ? ' new' : '')) : Z(s, NEW[s] ? 'new' : '');
+  }
+  h += '<div class="colorbox">' + H('Color Tools') + tabsBox(colorTab);
+  if (colorTab === 'Ranges') {
+    h += '<div class="ranges"><div class="rg sel"><span class="sw" style="background:#4d8fd6"></span><span style="flex:1">Blue</span><span class="muted">H +6 · S +12</span></div>' +
+         '<div class="rg"><span class="sw" style="background:#7fc3e0"></span><span style="flex:1">Cyan</span><span class="muted">—</span></div>' +
+         '<div class="rg" style="color:var(--accent)">＋ Pick a colour</div></div>' +
+         S('Hue', '+6', 53, 'ch') + S('Saturation', '+12', 56, 'ch') + Z('Lightness') + Z('Uniformity');
+  } else {
+    h += '<div class="wheels"><div><b></b>Offset</div><div><b></b>Shadows</div><div><b></b>Midtones</div><div><b></b>Highlights</div></div>' + Z('Balance');
+  }
+  return h + '</div>';
+};
+document.getElementById('mk1').innerHTML = maskPanel('Sky', { Exposure: ['−0.40', 40], Dehaze: ['+15', 57], Temperature: ['−8', 46] }, 'Ranges');
+document.getElementById('mk2').innerHTML = maskPanel('Background', { Exposure: ['−0.30', 43], Saturation: ['−10', 45], 'Lens Blur': ['+20', 60] }, 'Wheels');
+document.getElementById('mk3').innerHTML = maskPanel('Brush', { Exposure: ['+0.25', 56], Shadows: ['+20', 60] }, 'Wheels');
+
+// 5 · The set
+const all = Object.entries(SET).flatMap(([sec, l]) => l.map(s => [sec, s]));
+document.getElementById('settable').innerHTML = '<tr><th>Section</th><th>Slider</th><th>Notes</th></tr>' + all.map(([sec, s]) => {
+  const note = {
+    Exposure: 'Windows and Sky keep their deeper range (−4…+2).',
+    Highlights: 'Each region keeps its tuned shoulder. New on most scene regions.',
+    Shadows: '<span class="plus">New in masks.</span> Engine work: a toe on the light before the stock.',
+    Dehaze: 'New on greenery, flowers, walls, ground, vehicles, animals, subject.',
+    Temperature: 'On the light before the stock, as Windows has now. Replaces Warmth.',
+    Tint: 'As Temperature.',
+    Saturation: '',
+    Texture: '', Clarity: '', Sharpening: '',
+    'Lens Blur': 'Moves into Detail from its own Lens section.',
+  }[s];
+  return `<tr><td class="muted">${sec}</td><td>${s}</td><td class="muted">${note}</td></tr>`;
+}).join('') + '<tr><td class="muted">Color Tools</td><td>Ranges · Wheels</td><td class="muted">Wheels gain Offset. The old Mixer is dropped (Dec 16).</td></tr>';
+
+// Today's region sliders, from MaskRegion.ownSliders (+ Lens Blur on all of these).
+const TODAY = {
+  Sky: 'exposure contrast dehaze clarity texture sharpening warmth saturation hue',
+  Mountains: 'exposure contrast dehaze clarity texture sharpening warmth saturation',
+  Greenery: 'exposure contrast clarity texture sharpening warmth saturation hue',
+  Flowers: 'exposure contrast texture sharpening warmth saturation hue',
+  Water: 'exposure contrast dehaze texture sharpening warmth saturation hue',
+  Buildings: 'exposure contrast dehaze clarity texture sharpening warmth saturation',
+  Walls: 'exposure contrast texture sharpening warmth saturation',
+  Windows: 'exposure highlights contrast dehaze temperature tint saturation',
+  Ground: 'exposure contrast clarity texture sharpening warmth saturation',
+  Vehicles: 'exposure contrast clarity texture sharpening warmth saturation hue',
+  Animals: 'exposure contrast clarity texture sharpening warmth saturation',
+  Background: 'exposure highlights contrast dehaze clarity texture sharpening warmth saturation',
+  Subject: 'exposure contrast clarity texture sharpening warmth saturation',
+  'Drawn (gradients, brush, selection)': 'exposure highlights contrast dehaze clarity texture sharpening warmth saturation hue',
+};
+const key = s => s.toLowerCase().replace(' ', '');
+const setKeys = all.map(([, s]) => key(s)).filter(k => k !== 'lensblur');
+const NAMES = { exposure:'Exposure', highlights:'Highlights', contrast:'Contrast', dehaze:'Dehaze', clarity:'Clarity', texture:'Texture', sharpening:'Sharpening', warmth:'Warmth', saturation:'Saturation', hue:'Hue', temperature:'Temperature', tint:'Tint', shadows:'Shadows' };
+document.getElementById('regiontable').innerHTML = '<tr><th>Region</th><th>Today</th><th>Gains</th><th>Loses as a slider</th></tr>' +
+  Object.entries(TODAY).map(([r, s]) => {
+    const t = s.split(' ');
+    const gain = setKeys.filter(k => !t.includes(k)).map(k => NAMES[k]);
+    const lose = t.filter(k => !setKeys.includes(k)).map(k => NAMES[k]);
+    return `<tr><td>${r}</td><td class="c">${t.length + 1}</td><td class="plus">${gain.map(g => '+' + g).join(' ')}</td><td class="minus">${lose.map(g => '−' + g).join(' ')}</td></tr>`;
+  }).join('');
+
+// 6 · iPhone
+const pbar = (mode) => `<div class="pbar"><span class="ib${mode === 'Crop' ? ' on' : ''}">⌗</span><span class="ib newb${mode === 'Remove' ? ' on' : ''}">⌫</span><span class="t">DSCF3339</span><span class="ib">◑</span><span class="ib">⋯</span><span class="ib ok">✓</span></div>`;
+const pbarToday = '<div class="pbar"><span class="t">DSCF3339</span><span class="ib">◑</span><span class="ib">⋯</span><span class="ib ok">✓</span></div>';
+const pic = (extra = '') => `<div class="pic"><div class="photo"><div class="person"></div>${extra}</div></div>`;
+const ptools = (on, today) => '<div class="ptools">' + (today
+  ? [['☀','Light'],['◐','Color'],['◌','Masks'],['▤','Stock'],['◭','Detail']].map(([i, n]) => `<span class="${n === on ? 'on' : ''}">${i}</span>`).join('') + '<span class="div"></span><span>⌗</span><span>⌫</span>'
+  : TABS.map(([n, i]) => `<span class="${n === on ? 'on' : ''}${n === 'Portrait' ? ' new' : ''}">${i}</span>`).join('')) + '</div>';
+const chips = (list, on) => '<div class="chips">' + list.map(c => `<span class="${c === on ? 'on' : ''}">${c}</span>`).join('') + '</div>';
+const mbar = (name) => `<div class="mbar"><span class="muted">Cancel</span><b>${name}</b><span style="color:var(--gold);font-weight:600">Done</span></div>`;
+const phoneLight = H('Exposure') + S('Exposure', '+0.70', 67, 'ch') + Z('Contrast') + H('Tones') + S('Highlights', '−40', 30, 'ch') + S('Shadows', '+25', 62, 'ch');
+const ph = (id, html) => { document.getElementById(id).innerHTML = html; };
+ph('ph0', pbarToday + pic() + `<div class="pan">${phoneLight}</div>` + ptools('Light', true));
+ph('ph1', pbar() + pic() + `<div class="pan">${phoneLight}</div>` + ptools('Light'));
+ph('ph2', pbar('Crop') + pic('<div class="cropframe"></div>') + '<div class="pan">' + chips(['Original','3:2','4:5','1:1','16:9'], 'Original') +
+  H('Rotation') + S('Straighten', '+1.2°', 56, 'ch') + Z('Vertical') + Z('Horizontal') + '</div>' + mbar('Crop'));
+ph('ph3', pbar('Remove') + pic('<div class="brushring" style="width:28px;height:28px"></div>') + '<div class="pan">' +
+  '<div class="pagetabs"><span class="on">Object</span><span>Brush</span></div>' + S('Size', '40', 40) + S('Feather', '50', 50) +
+  H('Removals') + '<div class="chips"><span class="on">Sign</span><span>Bin</span></div></div>' + mbar('Remove'));
+ph('ph4', pbar() + pic() + '<div class="pan">' + chips(['Person','Skin','Eyes','Mouth','Hair'], 'Eyes') +
+  S('Brow Shadow', '66', 66, 'ch') + S('Under Eyes', '33', 33, 'ch') + Z('Eyes') +
+  '<div class="small muted" style="margin-top:10px">Later: a row of faces above the chips, for one person.</div></div>' + ptools('Portrait'));
+const maskChips = (on) => '<div class="chips"><span class="on" style="background:var(--row);color:var(--text)">☁ Sky ▾</span></div>' + chips(['Light','Color','Detail','Color Tools'], on);
+ph('ph5', pbar() + pic() + '<div class="pan">' + maskChips('Light') +
+  S('Exposure', '−0.40', 40, 'ch') + Z('Contrast') + Z('Highlights') + Z('Shadows', 'new') + S('Dehaze', '+15', 57, 'ch') + '</div>' + ptools('Masks'));
+ph('ph6', pbar() + pic() + '<div class="pan">' + maskChips('Color Tools') + tabsBox('Ranges') +
+  '<div class="chips"><span class="on">Blue</span><span>Cyan</span><span style="color:var(--accent)">＋ Pick</span></div>' +
+  S('Hue', '+6', 53, 'ch') + S('Saturation', '+12', 56, 'ch') + Z('Lightness') + '</div>' + ptools('Masks'));
+
+// 2b · Other tools menu
+const rowMore = (on, opts = {}) => '<div class="scopes"></div><div class="toolrow">' +
+  TABS.map(([n, ic]) => {
+    const cls = n === on ? (opts.mode ? ' pinned' : ' on') : '';
+    return `<div class="tab${cls}"${opts.mode && n !== on ? ' style="opacity:.4"' : ''}><b>${ic}</b>${n}</div>`;
+  }).join('') + `<div class="tab more${opts.open ? ' open' : ''}${opts.mode ? ' on' : ''}" style="${opts.mode ? 'background:var(--gold);color:#222' : ''}"><b>🛠︎</b>${opts.mode ? opts.mode : 'Tools'}</div></div>`;
+const menuHtml = '<div class="menu" style="right:12px;top:104px">' +
+  '<div class="mi hl">⌗ Crop<span class="k">C</span></div><div class="mi">⌫ Remove<span class="k">R</span></div>' +
+  '<div class="sep"></div><div class="mi later">⤢ Expand (later)</div><div class="mi later">✎ Retouch brush (later)</div></div>';
+const masksStub = maskList('Sky') + strip('Sky') + H('Light') + S('Exposure', '−0.40', 40, 'ch') + Z('Contrast');
+ph('mn1', rowMore('Masks', { open: true }) + masksStub + menuHtml);
+ph('mn2', rowMore('Masks', { mode: 'Crop' }) + modebar('Crop') + H('Aspect') + '<div class="small">Original ▾ · ⇄ Swap</div>' +
+  H('Rotation') + S('Straighten', '+1.2°', 56, 'ch') + Z('Vertical') + Z('Horizontal'));
+ph('mn3', rowMore('Masks') + masksStub);
+
+const ptoolsMore = (on, mode) => '<div class="ptools">' + TABS.map(([n, i]) => `<span class="${n === on ? 'on' : ''}"${mode && n !== on ? ' style="opacity:.4"' : ''}>${i}</span>`).join('') +
+  '<span class="div"></span><span>🛠︎</span></div>';
+const sheet = '<div class="sheet"><div class="grab"></div><div class="si">⌗ Crop</div><div class="si">⌫ Remove</div><div class="si later">⤢ Expand (later)</div></div>';
+const portraitPan = chips(['Person','Skin','Eyes','Mouth','Hair'], 'Skin') + S('Smooth Skin', '30', 30, 'ch') + S('Uniformity', '20', 20, 'ch') + S('Highlights', '−15', 42, 'ch');
+ph('pm1', pbarToday + pic() + `<div class="pan">${portraitPan}</div>` + ptoolsMore('Portrait'));
+ph('pm2', pbarToday + pic() + `<div class="pan">${portraitPan}</div>` + ptoolsMore('Portrait') + sheet);
+ph('pm3', pbarToday + pic('<div class="cropframe"></div>') + '<div class="pan">' + chips(['Original','3:2','4:5','1:1','16:9'], 'Original') +
+  H('Rotation') + S('Straighten', '+1.2°', 56, 'ch') + Z('Vertical') + Z('Horizontal') + '</div>' + mbar('Crop'));
+
+// 2c · docked controls
+const toolbar2 = () => `<div class="tb"><span class="lights"><i></i><i></i><i></i></span><span class="g"><span class="b">‹</span><span class="b">›</span></span><span class="grow"></span>` +
+  `<span class="g"><span class="b">↶</span><span class="b">↷</span></span><span class="g"><span class="b">◑</span><span class="b">◫</span></span>` +
+  `<span class="b">▤</span><span class="b">⇪</span><span class="b">⋯</span><span class="done">Done</span></div>`;
+const dmini = (l, pos, v) => `<span class="mini">${l}<span class="track"><i style="left:${pos}%"></i></span><span class="muted">${v}</span></span>`;
+const dock = (name, items) => `<div class="dock"><span class="name">${name}</span>${items}<span class="grow"></span><span class="btn">Reset</span><span class="btn pri">Done ↵</span></div>`;
+const winDock = (canvasExtra, dockHtml, side) => toolbar2() + `<div class="body"><div class="canvas docked">${canvasExtra}${dockHtml}</div><div class="side">${side}</div></div>`;
+const lightLive = rowMore('Light', { modeOn: true }).replace('class="tab more"', 'class="tab more" style="background:var(--gold);color:#222"') +
+  H('White Balance') + Z('Temperature') + Z('Tint') + H('Exposure') + S('Exposure', '+0.70', 67, 'ch') + Z('Contrast') +
+  H('Tones') + S('Highlights', '−40', 30, 'ch') + S('Shadows', '+25', 62, 'ch') + Z('Whites') + Z('Blacks');
+ph('dk1', winDock(photo('<div class="cropframe"></div>'),
+  dock('Crop', '<span class="btn">Original ▾</span><span class="btn">⇄ Swap</span>' + dmini('Straighten', 56, '+1.2°') + dmini('Vertical', 50, '0') + dmini('Horizontal', 50, '0')),
+  lightLive));
+const masksLive = rowMore('Masks').replace('class="tab more"', 'class="tab more" style="background:var(--gold);color:#222"') +
+  maskList('Sky') + strip('Sky') + H('Light') + S('Exposure', '−0.40', 40, 'ch') + Z('Contrast') + Z('Highlights') + Z('Shadows', 'new') + S('Dehaze', '+15', 57, 'ch');
+ph('dk2', winDock(photo('<div class="pin sel" style="left:12%;top:58%">1</div><div class="pin" style="left:82%;top:70%">2</div>' +
+    '<div class="pop" style="left:12%;top:40%">Sign · filled<span class="a">Fill Again</span><span class="d">Delete</span></div>'),
+  dock('Remove', '<span class="seg"><span class="on">Object</span><span>Brush</span></span>' + dmini('Size', 40, '40') + dmini('Feather', 50, '50') + '<span class="muted">2 removals</span>'),
+  masksLive));
+})();
+</script>
+</body>
+</html>
