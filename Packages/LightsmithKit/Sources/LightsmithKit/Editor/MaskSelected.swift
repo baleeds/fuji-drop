@@ -219,7 +219,9 @@ extension DrawnMasks {
     }
 }
 
-#if canImport(Vision)
+// The 27 SDKs only: the compiler check keeps it out of builds with older Xcode (the CI runners
+// lack the 27 SDKs), as PhotoSaver's does.
+#if canImport(Vision) && compiler(>=6.4)
 /// Smart select over one photo (docs/MASKS-PLAN.md M5 step 4): Vision's iterative segmentation on
 /// its reference decode (`PhotoReading.picture`, 1500 px), a request for each of a selection's
 /// objects (`MaskSelected.Part`: Vision follows one object a request), what they select together.

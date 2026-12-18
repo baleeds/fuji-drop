@@ -776,6 +776,7 @@ final class EditorModel: ObservableObject {
     /// Gets Vision's selection model, unless it's here or being got: the draw bar says so, and
     /// render.log has how long it took or why it failed. Its Retry, after a failure.
     func prepareSelectModel() {
+        #if compiler(>=6.4)
         guard #available(iOS 27, *), !Self.selectModelReady, selectModel != .getting else { return }
         selectModel = .getting
         let task = Self.preparing ?? Task { try await SmartSelector.prepare() }
@@ -796,6 +797,7 @@ final class EditorModel: ObservableObject {
                 selectModel = .failed(error.localizedDescription)
             }
         }
+        #endif
     }
 
     /// An error with its domain, code and what's under it, for the logs.
@@ -812,6 +814,7 @@ final class EditorModel: ObservableObject {
     /// decode) and puts what it selected in the edit, its file kept with the photo; dropped if the
     /// drawing was given up meanwhile (Done waits for it).
     private func select(_ next: MaskSelected, layer: UUID, selection: UUID, session: UUID) {
+        #if compiler(>=6.4)
         let key = target.key
         guard #available(iOS 27, *), !readOnly, !selecting, let reading else { return }
         // Not until the model's here (a tap after it failed tries again).
@@ -846,6 +849,7 @@ final class EditorModel: ObservableObject {
                 say("Couldn't select: \(error.localizedDescription)", .error)
             }
         }
+        #endif
     }
 
     /// The open strip's picked part, when it's an object whose edge wasn't refined (the editor

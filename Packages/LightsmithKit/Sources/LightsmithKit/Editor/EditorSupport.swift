@@ -175,7 +175,7 @@ extension EditRenderer {
     /// as (`docs/MASKS-PLAN.md`), a quarter of `lumaImage`'s memory; a level is 1/255 of a blend.
     static func maskImage(_ values: [Float], width w: Int, height h: Int) -> CIImage {
         var bytes = Data(count: values.count)
-        bytes.withUnsafeMutableBytes { out in
+        bytes.withUnsafeMutableBytes { (out: UnsafeMutableRawBufferPointer) in
             for i in values.indices { out[i] = maskLevel(values[i]) }
         }
         return maskImage(bytes, width: w, height: h)

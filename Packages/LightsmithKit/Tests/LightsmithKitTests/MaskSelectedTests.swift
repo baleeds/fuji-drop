@@ -191,6 +191,7 @@ final class MaskSelectedTests: XCTestCase {
         XCTAssertFalse(s.needsMasks)
     }
 
+    #if compiler(>=6.4)
     /// Vision's selection of a tap on a made-up picture (a red disk at the top left on grey): the
     /// disk, the right way up; a box around it the same; the selection asked again with a tap more
     /// reuses the request. Gets the model if it isn't on this Mac.
@@ -281,6 +282,8 @@ final class MaskSelectedTests: XCTestCase {
             }
         }
     }
+
+    #endif
 
     private func XCTUnwrapAsync<T>(_ value: @autoclosure () async throws -> T?) async throws -> T {
         let v = try await value()

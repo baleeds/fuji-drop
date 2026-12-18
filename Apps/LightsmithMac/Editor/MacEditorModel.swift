@@ -2152,7 +2152,9 @@ final class MacEditorModel: ObservableObject {
 
     /// Whether this Mac can make smart selections (Vision's iterative segmentation, macOS 27).
     var canSmartSelect: Bool {
+        #if compiler(>=6.4)
         if #available(macOS 27, *) { return true }
+        #endif
         return false
     }
 
@@ -2268,6 +2270,7 @@ final class MacEditorModel: ObservableObject {
     /// decode) and puts what it selected in the edit as one undo step, its file kept with the
     /// photo. Kept if selecting finished meanwhile (then matted), dropped if it was given up.
     private func select(_ next: MaskSelected, layer: UUID, selection: UUID) {
+        #if compiler(>=6.4)
         guard #available(macOS 27, *), !selecting, let session = selectingObject?.id ?? removing?.id, let reading = engine?.reading,
               let key = photo?.key else { return }
         selecting = true
@@ -2300,6 +2303,7 @@ final class MacEditorModel: ObservableObject {
                 if generation == self.generation { say("Couldn't select: \(error.localizedDescription)", error: true) }
             }
         }
+        #endif
     }
 
     /// The selection's matte, made off the main thread and put in the edit as part of the step
