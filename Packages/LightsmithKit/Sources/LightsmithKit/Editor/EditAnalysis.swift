@@ -63,8 +63,8 @@ public struct EditAnalysis: @unchecked Sendable {
     /// `skipsDetail`: the decode's source's `analysisSkipsDetail`.
     public static func analyze(decoded full: CIImage, settings s: EditSettings, skipsDetail: Bool = false) -> EditAnalysis {
         let k = longEdge / max(full.extent.width, full.extent.height)
-        let decoded = full.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: k, kCIInputAspectRatioKey: 1])
-        let extent = decoded.extent.integral
+        let decoded = shrunk(full, by: k)
+        let extent = decoded.extent
         let w = Int(extent.width), h = Int(extent.height)
         let rgba = EditRenderer.rgbaFloats(decoded, bounds: extent, colorSpace: EditRenderer.linearSRGB)
         let n = w * h
@@ -118,8 +118,7 @@ public struct EditAnalysis: @unchecked Sendable {
         var image = full
         let longest = max(full.extent.width, full.extent.height)
         if longest > decodeLongEdge + 1 {
-            let k = decodeLongEdge / longest
-            image = full.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: k, kCIInputAspectRatioKey: 1])
+            image = shrunk(full, by: decodeLongEdge / longest)
         }
         let extent = image.extent.integral
         let w = Int(extent.width), h = Int(extent.height)
@@ -132,6 +131,20 @@ public struct EditAnalysis: @unchecked Sendable {
         let radius = max(2, Int((Double(max(w, h)) * 0.012).rounded()))
         let opened = dilate(erode(dark, width: w, height: h, radius: radius), width: w, height: h, radius: radius)
         return EditRenderer.lumaImage(opened, width: w, height: h)
+    }
+
+    /// `image` scaled by `k` (Lanczos) over whole pixels, sampling only the picture. Unclamped, a
+    /// size that isn't whole (1500 × 1000 to 512 × 341.33) left a part-covered row that Core Image
+    /// filled from whatever was in GPU memory: zeros in a fresh process, old pictures after other
+    /// renders, so the base layer and Shadows near that edge changed with what was rendered before
+    /// (Dec 18).
+    static func shrunk(_ image: CIImage, by k: Double) -> CIImage {
+        let e = image.extent
+        let x = (e.minX * k).rounded(), y = (e.minY * k).rounded()
+        let rect = CGRect(x: x, y: y, width: max((e.maxX * k).rounded() - x, 1), height: max((e.maxY * k).rounded() - y, 1))
+        return image.clampedToExtent()
+            .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: k, kCIInputAspectRatioKey: 1])
+            .cropped(to: rect)
     }
 
     // MARK: Planar helpers (Accelerate)
