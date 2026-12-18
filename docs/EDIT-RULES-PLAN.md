@@ -92,9 +92,9 @@ Three layers. Each knows nothing of the layer above it.
 `changesFrame`, `panels` and `modes` move into the kit. `systemImage` stays an app extension
 in Shared, and `typealias EditorTool = EditTool` keeps the apps' names.
 
-**`ColorPage`** (kit): `basic`, `ranges`, `wheels`. This replaces both models' own enums. Each
-app keeps its labels as a Shared `title(mac:)` mapping: the Mac calls them Editor and Balance,
-the iPhone Ranges and Wheels. See Open questions about naming them the same.
+**`ColorPage`** (kit): `basic`, `editor`, `balance`, titled Basic, Editor and Balance on both
+apps. This replaces both models' own enums, and the iPhone's Ranges and Wheels are renamed
+(Decisions).
 
 `MaskColorPage` (a mask's Color Tools pages, in Shared) moves into the kit with them.
 
@@ -338,6 +338,7 @@ workflow), then `/simplify`, then the next milestone. A `/code-review` comes at 
 - The tests in section 3. No app changes.
 
 **R4: the Mac uses it.**
+- Undo Changes in the Edit menu (Decisions), through `undoChanges(to: opened)`.
 - `EditHistoryHosting` in Shared. The Mac's stacks, `committed`, `Snapshot`, `Checkpoint`,
   `pushUndo`, `draftFloor`, `histories` and `autoUndo` go.
 - Its marking uses `RemovalMarking`.
@@ -373,9 +374,9 @@ workflow), then `/simplify`, then the next milestone. A `/code-review` comes at 
   as they are.
 - **Refinery page dots and curve tabs:** local and simple, so they stay as they are.
 
-## Open questions
+## Decisions (owner, Dec 18)
 
-1. **Color page names:** the Mac says Editor and Balance, the iPhone Ranges and Wheels.
-   They'll share one kit enum either way. Should the labels be the same too?
-2. **Undo Changes on the Mac:** the Mac has no "back to as opened". It's one line on the
-   history (`undoChanges(to: opened)`). Add it to the Edit menu?
+- **Color pages are Basic, Editor and Balance on both apps.** The kit's `ColorPage` is
+  `basic`, `editor`, `balance`, and the iPhone's Ranges and Wheels are renamed.
+- **The Mac gets Undo Changes**: back to the edit as it opened, as one undoable step, in the
+  Edit menu (R4).
