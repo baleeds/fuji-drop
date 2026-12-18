@@ -28,7 +28,7 @@ final class ClaudeAccess: ObservableObject {
     }
 
     /// One read by Claude, for the log.
-    struct Entry: Codable, Identifiable, Sendable {
+    struct Entry: Codable, Identifiable, Equatable, Sendable {
         enum Outcome: String, Codable, Sendable { case shared, refused, unanswered }
         var id = UUID()
         let date: Date
@@ -49,13 +49,23 @@ final class ClaudeAccess: ObservableObject {
     @Published var policy: Policy {
         didSet { UserDefaults.standard.set(policy.rawValue, forKey: Self.policyKey) }
     }
-    /// Photos the owner let Claude see, by library key, until Lightsmith quits.
-    @Published private(set) var allowed: Set<String> = []
-    /// Photos the owner refused: Claude's reads fail at once, with no question, until they allow it.
-    @Published private(set) var refused: Set<String> = []
+    /// The owner's answer for each photo, by library key, until Lightsmith quits: apart from the
+    /// policy, which says whether to ask at all. A refused photo's reads fail at once, with no
+    /// question, until they allow it.
+    @Published private(set) var answers: [String: Answer] = [:]
+    enum Answer { case allowed, refused }
     @Published private(set) var request: Request?
     /// Newest first: kept in Lightsmith's own preferences, which only it can read in the sandbox.
-    @Published private(set) var log: [Entry]
+    /// Read from there the first time it's wanted (Settings, the badge's popover, a read), not at
+    /// launch; written a moment after each read, and as Lightsmith quits.
+    var log: [Entry] {
+        if let savedLog { return savedLog }
+        let loaded = UserDefaults.standard.data(forKey: Self.logKey).flatMap { try? JSONDecoder().decode([Entry].self, from: $0) } ?? []
+        savedLog = loaded
+        return loaded
+    }
+    /// `log` once read; changed only with `objectWillChange` sent first.
+    private var savedLog: [Entry]?
     /// The read just made, shown for a moment in the editor's Claude badge.
     @Published private(set) var flash: Entry?
     /// Claude's last read of each photo since Lightsmith opened, shared or not, by library key:
@@ -72,10 +82,11 @@ final class ClaudeAccess: ObservableObject {
     private var waiting: [UUID: CheckedContinuation<Decision, Never>] = [:]
     private var attention: Int?
     private var photoWatch: AnyCancellable?
+    private var saveTask: Task<Void, Never>?
+    private var quitWatch: NSObjectProtocol?
 
     init(editor: MacEditorModel) {
         policy = UserDefaults.standard.string(forKey: Self.policyKey).flatMap(Policy.init) ?? .ask
-        log = UserDefaults.standard.data(forKey: Self.logKey).flatMap { try? JSONDecoder().decode([Entry].self, from: $0) } ?? []
         // Another photo in the editor: the question for the one before goes, unanswered.
         photoWatch = editor.$photo.sink { [weak self] photo in
             MainActor.assumeIsolated {
@@ -84,29 +95,37 @@ final class ClaudeAccess: ObservableObject {
                 self.resumeAll(.moved)
             }
         }
+        quitWatch = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil,
+                                                           queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.saveLog() }
+        }
     }
 
-    enum State { case allowed, refused, notAsked }
-
-    func state(of key: String) -> State {
-        if policy == .always || allowed.contains(key) { return .allowed }
-        return refused.contains(key) ? .refused : .notAsked
+    /// What the editor's badge says for a photo; nil, no badge. Every badge rule is here.
+    enum Badge: Equatable {
+        case viewed(Entry), canSee, cannotSee, asked
     }
 
-    /// Whether Claude has come to this photo since Lightsmith opened: read it, asked for it, or
-    /// been answered for it (a refused photo keeps its badge, the way to let Claude see it).
-    func hasCome(to key: String) -> Bool {
-        lastRead[key] != nil || allowed.contains(key) || refused.contains(key)
+    /// No badge until Claude has come to the photo since Lightsmith opened (read it, asked for it)
+    /// or the owner has answered for it; a refused photo keeps its badge, the way to let Claude
+    /// see it. Then what Claude last read, if it was shared.
+    func badge(for key: String) -> Badge? {
+        let answer = answers[key], last = lastRead[key]
+        if answer == .refused { return .cannotSee }
+        if let last, last.outcome == .shared { return .viewed(last) }
+        // Allowed after a read that wasn't (answered late, or from the badge).
+        if answer == .allowed || (policy == .always && last != nil) { return .canSee }
+        return last != nil ? .asked : nil
     }
 
     /// Asked by a tool before it reads `photo`: allowed, refused, or (asking) the owner's answer.
     /// `what` is what the tool reads, for the log ("Whole picture, 1024 px").
     func permit(key: String, photo: String, what: String) async -> Decision {
         let decision: Decision
-        switch state(of: key) {
-        case .allowed: decision = .allowed
-        case .refused: decision = .refused
-        case .notAsked: decision = await ask(key: key, name: photo)
+        switch (policy, answers[key]) {
+        case (.always, _), (_, .allowed): decision = .allowed
+        case (_, .refused): decision = .refused
+        case (.ask, nil): decision = await ask(key: key, name: photo)
         }
         note(key: key, photo: photo, what: what, decision)
         return decision
@@ -133,35 +152,42 @@ final class ClaudeAccess: ObservableObject {
     }
 
     func allow(_ key: String) {
-        allowed.insert(key)
-        refused.remove(key)
+        answers[key] = .allowed
         settle(key, .allowed)
     }
 
     func refuse(_ key: String) {
-        refused.insert(key)
-        allowed.remove(key)
+        answers[key] = .refused
         settle(key, .refused)
     }
 
     /// Back to asking for this photo (Stop Sharing This Photo).
     func forget(_ key: String) {
-        allowed.remove(key)
-        refused.remove(key)
+        answers[key] = nil
     }
 
     /// Every answer forgotten, and any question taken down: Claude turned off, or Ask Again.
     func reset() {
-        allowed = []
-        refused = []
+        answers = [:]
         request = nil
         resumeAll(.unanswered)
     }
 
     func clearLog() {
-        log = []
+        objectWillChange.send()
+        savedLog = []
         flash = nil
+        saveTask?.cancel()
+        saveTask = nil
         UserDefaults.standard.removeObject(forKey: Self.logKey)
+    }
+
+    /// Writes the log now, if a read is waiting to be written.
+    private func saveLog() {
+        guard saveTask != nil, let savedLog else { return }
+        saveTask?.cancel()
+        saveTask = nil
+        if let data = try? JSONEncoder().encode(savedLog) { UserDefaults.standard.set(data, forKey: Self.logKey) }
     }
 
     private func settle(_ key: String, _ decision: Decision) {
@@ -188,9 +214,18 @@ final class ClaudeAccess: ObservableObject {
         }
         let entry = Entry(date: .now, key: key, photo: photo, what: what, outcome: outcome)
         lastRead[key] = entry
+        var log = self.log
         log.insert(entry, at: 0)
         if log.count > Self.logLimit { log.removeLast(log.count - Self.logLimit) }
-        if let data = try? JSONEncoder().encode(log) { UserDefaults.standard.set(data, forKey: Self.logKey) }
+        objectWillChange.send()
+        savedLog = log
+        // Written once a burst of reads is over (a turn often makes several), or as Lightsmith quits.
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            self?.saveLog()
+        }
         guard outcome == .shared else { return }
         flash = entry
         Task { [weak self] in
@@ -224,9 +259,9 @@ struct ClaudeEditorOverlay: View {
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
                 Spacer(minLength: 0)
-                if access.hasCome(to: photoKey) {
+                if let shown = access.badge(for: photoKey) {
                     HStack {
-                        badge
+                        badge(shown)
                         Spacer(minLength: 0)
                     }
                     .transition(.opacity)
@@ -234,7 +269,7 @@ struct ClaudeEditorOverlay: View {
             }
             .padding(12)
             .animation(.easeInOut(duration: 0.2), value: access.request)
-            .animation(.easeInOut(duration: 0.2), value: access.hasCome(to: photoKey))
+            .animation(.easeInOut(duration: 0.2), value: access.badge(for: photoKey) != nil)
         }
     }
 
@@ -259,12 +294,12 @@ struct ClaudeEditorOverlay: View {
         .padding(.top, 36)
     }
 
-    private var badge: some View {
+    private func badge(_ shown: ClaudeAccess.Badge) -> some View {
         let flash = access.flash.flatMap { $0.key == photoKey ? $0 : nil }
         return Button { showingActivity.toggle() } label: {
             HStack(spacing: 6) {
                 Image(systemName: "sparkles")
-                Text(flash.map { "Claude viewed: \($0.what)" } ?? badgeText)
+                Text(flash.map { "Claude viewed: \($0.what)" } ?? Self.text(shown))
                     .lineLimit(1)
             }
             .font(.caption)
@@ -282,16 +317,13 @@ struct ClaudeEditorOverlay: View {
         }
     }
 
-    /// What Claude last read of this photo, or (with no read since the owner answered) whether
-    /// it can see it.
-    private var badgeText: String {
-        let state = access.state(of: photoKey), last = access.lastRead[photoKey]
-        if state == .refused { return "Claude can't see this photo" }
-        if let last, last.outcome == .shared {
-            return "Claude viewed: \(last.what) · \(last.date.formatted(date: .omitted, time: .shortened))"
+    private static func text(_ badge: ClaudeAccess.Badge) -> String {
+        switch badge {
+        case .viewed(let last): return "Claude viewed: \(last.what) · \(last.date.formatted(date: .omitted, time: .shortened))"
+        case .canSee: return "Claude can see this photo"
+        case .cannotSee: return "Claude can't see this photo"
+        case .asked: return "Claude asked to see this photo"
         }
-        // Allowed after a read that wasn't (answered late, or from the badge), or asked and waiting.
-        return state == .allowed ? "Claude can see this photo" : "Claude asked to see this photo"
     }
 }
 
@@ -304,15 +336,15 @@ struct ClaudePhotoActivity: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Claude and this photo").font(.headline)
-            switch (access.policy, access.state(of: photoKey)) {
+            switch (access.policy, access.answers[photoKey]) {
             case (.always, _):
                 Text("Claude can see every photo you open without asking (Settings › Claude).")
                     .foregroundStyle(.secondary)
             case (.ask, .allowed):
                 Text("You let Claude see this photo until Lightsmith quits.").foregroundStyle(.secondary)
                 Button("Stop Sharing This Photo") { access.forget(photoKey) }
-            case (.ask, let state):
-                Text(state == .refused ? "You didn't let Claude see this photo." : "Claude will ask before it sees this photo.")
+            case (.ask, let answer):
+                Text(answer == .refused ? "You didn't let Claude see this photo." : "Claude will ask before it sees this photo.")
                     .foregroundStyle(.secondary)
                 Button("Let Claude See This Photo") { access.allow(photoKey) }
             }

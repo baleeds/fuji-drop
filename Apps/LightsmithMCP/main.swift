@@ -17,7 +17,9 @@ func say(_ text: String) {
 /// Writes one message per line, whole, however many replies finish at once.
 actor Output {
     func write(_ line: Data) {
-        FileHandle.standardOutput.write(line + Data([0x0A]))
+        // Two writes, not one joined copy of a large picture; the actor keeps them together.
+        FileHandle.standardOutput.write(line)
+        FileHandle.standardOutput.write(Data([0x0A]))
     }
 }
 

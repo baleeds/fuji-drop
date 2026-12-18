@@ -168,7 +168,7 @@ public struct Relay: Sendable {
     /// The body on a single line: stdio frames messages by newline, so one inside would split it.
     static func oneLine(_ body: Data) -> Data {
         let trimmed = body.trimmingWhitespace
-        guard trimmed.contains(0x0A) || trimmed.contains(0x0D),
+        guard trimmed.contains(where: { $0 == 0x0A || $0 == 0x0D }),
               let object = try? JSONSerialization.jsonObject(with: trimmed),
               let compact = try? JSONSerialization.data(withJSONObject: object, options: [.withoutEscapingSlashes]) else { return trimmed }
         return compact
@@ -201,9 +201,10 @@ public struct NewlineFramer: Sendable {
 }
 
 extension Data {
+    /// Without whitespace at either end: a slice, not a copy (indices are kept).
     var trimmingWhitespace: Data {
-        let ws: Set<UInt8> = [0x20, 0x09, 0x0A, 0x0D]
-        guard let start = firstIndex(where: { !ws.contains($0) }), let end = lastIndex(where: { !ws.contains($0) }) else { return Data() }
-        return Data(self[start...end])
+        let isSpace = { (b: UInt8) in b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D }
+        guard let start = firstIndex(where: { !isSpace($0) }), let end = lastIndex(where: { !isSpace($0) }) else { return Data() }
+        return self[start...end]
     }
 }

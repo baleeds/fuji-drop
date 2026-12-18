@@ -323,7 +323,7 @@ private struct ClaudeAccessSection: View {
                 ForEach(ClaudeAccess.Policy.allCases) { Text($0.label).tag($0) }
             }
             Button("Ask Again for Every Photo") { access.reset() }
-                .disabled(access.allowed.isEmpty && access.refused.isEmpty)
+                .disabled(access.answers.isEmpty)
         } footer: {
             Text(access.policy == .ask
                  ? "The first time Claude asks for a photo, Lightsmith asks you over the editor. Your answer lasts until Lightsmith quits or you turn Claude off."
