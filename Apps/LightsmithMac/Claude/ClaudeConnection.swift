@@ -39,7 +39,8 @@ final class ClaudeConnection: ObservableObject {
         Self.moveFromAppDefaults(to: defaults)
         enabled = defaults.bool(forKey: SharedSettings.enabledKey)
         let saved = defaults.integer(forKey: SharedSettings.portKey)
-        port = (1024...65535).contains(saved) ? saved : Self.defaultPort
+        let port = (1024...65535).contains(saved) ? saved : Self.defaultPort
+        self.port = port
         // Written even when it's the default, so the helper never has to guess.
         defaults.set(port, forKey: SharedSettings.portKey)
         if let t = defaults.string(forKey: SharedSettings.tokenKey), !t.isEmpty {
