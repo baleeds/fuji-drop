@@ -37,4 +37,6 @@ jobs:
           name: kernels
           path: Packages/LightsmithKit/Sources/LightsmithKit/Resources/Kernels
       - name: Tests
-        run: swift test --package-path Packages/LightsmithKit --filter '${{ inputs.filter }}'
+        env:
+          FILTER: ${{ inputs.filter }}
+        run: swift test --package-path Packages/LightsmithKit --filter "$FILTER"
