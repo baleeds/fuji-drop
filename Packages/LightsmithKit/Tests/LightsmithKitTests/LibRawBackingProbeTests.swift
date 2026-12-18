@@ -61,8 +61,9 @@ final class LibRawBackingProbeTests: XCTestCase {
 
     private func luma(_ image: CIImage, _ rect: CGRect) -> [Float] {
         let buf = EditRenderer.rgbaFloats(image, bounds: rect, colorSpace: EditRenderer.linearSRGB)
-        return stride(from: 0, to: buf.count, by: 4).map {
-            log(1 + 50 * max(0, 0.2126 * buf[$0] + 0.7152 * buf[$0 + 1] + 0.0722 * buf[$0 + 2]))
+        return stride(from: 0, to: buf.count, by: 4).map { (i: Int) -> Float in
+            let y: Float = 0.2126 * buf[i] + 0.7152 * buf[i + 1] + 0.0722 * buf[i + 2]
+            return log(1 + 50 * max(0, y))
         }
     }
 
