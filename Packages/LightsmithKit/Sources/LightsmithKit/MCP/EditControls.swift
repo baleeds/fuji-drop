@@ -44,7 +44,7 @@ public enum EditControls {
         EditControl("Soften", "Colour", range: SliderRange.unit, "The most saturated colours eased in before the stock",
                     get: { $0.soften }),
         EditControl("Stock Intensity", "Film", range: SliderRange.unit, "The film stock mixed with Neutral: 1 is all stock, 0 none",
-                    get: { $0.stockAmount }),
+                    get: { s in StockChoice(s).intensity.map { s[keyPath: $0] } ?? s.stockAmount }),
         EditControl("Halation", "Effects", range: SliderRange.unit, "Red glow round bright highlights, as film's", get: { $0.halation }),
         EditControl("Vignette", "Effects", "Corners darker (negative) or lighter", get: { $0.vignette }),
         EditControl("Grain", "Effects", range: SliderRange.unit, "Film grain amount", get: { $0.grain }),
@@ -142,23 +142,9 @@ public enum HistogramSummary {
 /// Pictures for Claude: scaled to fit a long edge and encoded as JPEG.
 public enum MCPImages {
     /// `image` no larger than `longEdge` on its long side (never enlarged), as sRGB JPEG.
-    public static func jpeg(_ image: CGImage, longEdge: Int, quality: Double = 0.85) -> (data: Data, width: Int, height: Int)? {
-        let scale = min(1, Double(longEdge) / Double(max(image.width, image.height)))
-        let w = max(1, Int((Double(image.width) * scale).rounded())), h = max(1, Int((Double(image.height) * scale).rounded()))
-        var picture = image
-        if w != image.width || h != image.height {
-            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-                  let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                                          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
-            context.interpolationQuality = .high
-            context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-            guard let scaled = context.makeImage() else { return nil }
-            picture = scaled
-        }
-        let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(destination, picture, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
-        guard CGImageDestinationFinalize(destination) else { return nil }
-        return (data as Data, w, h)
+    public static func jpeg(_ image: CGImage, longEdge: Int) -> (data: Data, width: Int, height: Int)? {
+        guard let picture = ImageLoading.thumbnail(of: image, maxPixelSize: longEdge, space: CGColorSpace(name: CGColorSpace.sRGB)!),
+              let data = LocalFiles.jpegData(picture) else { return nil }
+        return (data, picture.width, picture.height)
     }
 }

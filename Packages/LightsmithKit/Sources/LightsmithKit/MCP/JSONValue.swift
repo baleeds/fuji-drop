@@ -42,7 +42,6 @@ public enum JSONValue: Sendable, Equatable, Codable {
 
     public var string: String? { if case .string(let s) = self { return s } else { return nil } }
     public var bool: Bool? { if case .bool(let b) = self { return b } else { return nil } }
-    public var object: [String: JSONValue]? { if case .object(let o) = self { return o } else { return nil } }
 
     /// A number, whether written whole or not.
     public var double: Double? {

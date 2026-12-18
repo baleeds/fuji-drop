@@ -10,7 +10,8 @@ import SwiftUI
 /// Lightsmith shares with the helper (`SharedSettings`), which reads the port and token there.
 @MainActor
 final class ClaudeConnection: ObservableObject {
-    static let defaultPort = RelayConfig.defaultPort
+    /// The ports Settings may pick: above the privileged ones.
+    static let ports = 1024...65535
 
     /// The app group's preferences; this app's own if it has no group (an unsigned build).
     private static var defaults: UserDefaults { SharedSettings.defaults ?? .standard }
@@ -25,10 +26,15 @@ final class ClaudeConnection: ObservableObject {
         }
     }
     @Published private(set) var state = MCPHTTPListener.State.stopped
-    @Published private(set) var port: Int
+    /// Each change is written to the app group at once, for the helper.
+    @Published private(set) var port: Int {
+        didSet { Self.defaults.set(port, forKey: SharedSettings.portKey) }
+    }
     /// Kept in the app group's container, which only Lightsmith and its helper can read in the
     /// sandbox. Anything with it can read the photo open, so it can be made anew (`newToken`).
-    @Published private(set) var token: String
+    @Published private(set) var token: String {
+        didSet { Self.defaults.set(token, forKey: SharedSettings.tokenKey) }
+    }
 
     /// Which photos Claude may see, and the log of what it read.
     let access: ClaudeAccess
@@ -41,12 +47,12 @@ final class ClaudeConnection: ObservableObject {
         self.editor = editor
         access = ClaudeAccess(editor: editor)
         let defaults = Self.defaults
-        Self.moveFromAppDefaults(to: defaults)
         enabled = defaults.bool(forKey: SharedSettings.enabledKey)
         let saved = defaults.integer(forKey: SharedSettings.portKey)
-        let port = (1024...65535).contains(saved) ? saved : Self.defaultPort
+        let port = Self.ports.contains(saved) ? saved : RelayConfig.defaultPort
         self.port = port
-        // Written even when it's the default, so the helper never has to guess.
+        // Written even when it's the default, so the helper never has to guess (didSet doesn't
+        // run in init).
         defaults.set(port, forKey: SharedSettings.portKey)
         if let t = defaults.string(forKey: SharedSettings.tokenKey), !t.isEmpty {
             token = t
@@ -55,17 +61,6 @@ final class ClaudeConnection: ObservableObject {
             defaults.set(token, forKey: SharedSettings.tokenKey)
         }
         restart()
-    }
-
-    /// The first version kept these in the app's own defaults: moved to the group's, once.
-    private static func moveFromAppDefaults(to group: UserDefaults) {
-        let own = UserDefaults.standard
-        guard group !== own else { return }
-        for key in [SharedSettings.enabledKey, SharedSettings.portKey, SharedSettings.tokenKey] {
-            guard let value = own.object(forKey: key) else { continue }
-            if group.object(forKey: key) == nil { group.set(value, forKey: key) }
-            own.removeObject(forKey: key)
-        }
     }
 
     var url: String { "http://127.0.0.1:\(port)\(MCPHTTPGateway.path)" }
@@ -86,17 +81,16 @@ final class ClaudeConnection: ObservableObject {
     /// change here.
     var claudeDesktopConfig: String {
         let entry: [String: Any] = ["command": Self.helperURL.path]
-        guard let data = try? JSONSerialization.data(withJSONObject: ["lightsmith": entry],
+        guard let data = try? JSONSerialization.data(withJSONObject: entry,
                                                      options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]),
               let json = String(data: data, encoding: .utf8) else { return "" }
-        // The entry alone, without the outer braces, to paste inside "mcpServers": { … }.
-        return json.split(separator: "\n").dropFirst().dropLast().map { String($0.dropFirst(2)) }.joined(separator: "\n")
+        // The entry alone, without outer braces, to paste inside "mcpServers": { … }.
+        return "\"lightsmith\" : " + json
     }
 
     func setPort(_ p: Int) {
-        guard (1024...65535).contains(p), p != port else { return }
+        guard Self.ports.contains(p), p != port else { return }
         port = p
-        Self.defaults.set(p, forKey: SharedSettings.portKey)
         restart()
     }
 
@@ -104,7 +98,6 @@ final class ClaudeConnection: ObservableObject {
     /// up by itself; Claude Code needs its command again.
     func newToken() {
         token = MCPHTTPGateway.makeToken()
-        Self.defaults.set(token, forKey: SharedSettings.tokenKey)
         restart()
     }
 
@@ -321,6 +314,8 @@ struct ClaudeSettings: View {
 private struct ClaudeAccessSection: View {
     @ObservedObject var access: ClaudeAccess
     @State private var showingAll = false
+    /// Reads shown before Show All.
+    private static let collapsedRows = 8
 
     var body: some View {
         Section {
@@ -339,9 +334,9 @@ private struct ClaudeAccessSection: View {
             if access.log.isEmpty {
                 Text("Claude hasn't asked for anything yet.").foregroundStyle(.secondary)
             } else {
-                ForEach(access.log.prefix(showingAll ? ClaudeAccess.logLimit : 8)) { ClaudeActivityRow(entry: $0, showPhoto: true) }
+                ForEach(showingAll ? access.log[...] : access.log.prefix(Self.collapsedRows)) { ClaudeActivityRow(entry: $0, showPhoto: true) }
                 HStack {
-                    if access.log.count > 8 {
+                    if access.log.count > Self.collapsedRows {
                         Button(showingAll ? "Show Fewer" : "Show All \(access.log.count)") { showingAll.toggle() }
                     }
                     Spacer()

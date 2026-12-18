@@ -20,6 +20,10 @@ public enum SharedSettings {
     /// The group's shared preferences, or nil without a group.
     public static var defaults: UserDefaults? { groupID.flatMap(UserDefaults.init(suiteName:)) }
 
+    /// What the group holds now, or nil without a group: read afresh each time, so a token made
+    /// anew in Lightsmith works at once.
+    public static var current: Values? { defaults.map(read(from:)) }
+
     /// What's shared now: Lightsmith's port, its token, and whether the server is on.
     public struct Values: Equatable, Sendable {
         public var port: Int?

@@ -86,12 +86,6 @@ public struct RelayResponse: Sendable, Equatable {
     }
 }
 
-/// Lightsmith couldn't be reached at all.
-public struct RelayUnreachable: Error, Sendable {
-    public let detail: String
-    public init(_ detail: String) { self.detail = detail }
-}
-
 /// MCP's stdio transport on one side (one JSON-RPC message per line), Lightsmith's HTTP endpoint
 /// on the other. Each line is POSTed as it is; the answer goes back as one line, or nothing for a
 /// notification (202). When Lightsmith can't answer (not running, server off, an old token) a
@@ -119,24 +113,15 @@ public struct Relay: Sendable {
         c.connectionProxyDictionary = [:]
         c.timeoutIntervalForRequest = 180
         let session = URLSession(configuration: c)
-        let groupID = SharedSettings.groupID
-        self.init(config: config, shared: {
-            // A fresh read each time: a token made anew in Lightsmith works at once.
-            groupID.flatMap(UserDefaults.init(suiteName:)).map(SharedSettings.read(from:))
-        }) { body, url, token in
+        self.init(config: config, shared: { SharedSettings.current }) { body, url, token in
             var request = URLRequest(url: url)
             request.httpMethod = "POST"
             request.httpBody = body
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-            do {
-                let (data, response) = try await session.data(for: request)
-                return RelayResponse(status: (response as? HTTPURLResponse)?.statusCode ?? 0, body: data)
-            } catch let e as URLError where [.cannotConnectToHost, .cannotFindHost, .networkConnectionLost,
-                                              .notConnectedToInternet, .timedOut].contains(e.code) {
-                throw RelayUnreachable(e.localizedDescription)
-            }
+            let (data, response) = try await session.data(for: request)
+            return RelayResponse(status: (response as? HTTPURLResponse)?.statusCode ?? 0, body: data)
         }
     }
 

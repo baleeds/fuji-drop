@@ -31,25 +31,25 @@ case .invalid(let problem):
     exit(64)
 case .relay(let config):
     let groupNote = SharedSettings.groupID.map { "app group \($0)" } ?? "no app group"
-    let shared = SharedSettings.defaults.map(SharedSettings.read(from:))
+    let shared = SharedSettings.current
     let (url, token) = config.resolved(with: shared)
     say("lightsmith-mcp \(version): relaying to \(url.absoluteString) (\(groupNote)\(token == nil ? ", no token yet" : ""))")
     let relay = Relay(config: config)
     let output = Output()
     // Each message handled as it arrives, so a long render doesn't hold up a ping behind it.
     await withTaskGroup(of: Void.self) { group in
+        func handle(_ line: Data) {
+            group.addTask { if let reply = await relay.reply(to: line) { await output.write(reply) } }
+        }
         var framer = NewlineFramer()
         do {
             for try await byte in FileHandle.standardInput.bytes {
-                guard let line = framer.append(byte) else { continue }
-                group.addTask { if let reply = await relay.reply(to: line) { await output.write(reply) } }
+                if let line = framer.append(byte) { handle(line) }
             }
         } catch {
             say("lightsmith-mcp: reading stdin failed: \(error)")
         }
-        if let last = framer.finish() {
-            group.addTask { if let reply = await relay.reply(to: last) { await output.write(reply) } }
-        }
+        if let last = framer.finish() { handle(last) }
         // Input closed (Claude Desktop quit or turned it off): the replies under way finish first.
         await group.waitForAll()
     }

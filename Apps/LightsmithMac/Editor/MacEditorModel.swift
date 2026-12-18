@@ -1157,8 +1157,8 @@ final class MacEditorModel: ObservableObject {
     }
 
     var toolSnapshot: ToolSnapshot? {
-        guard phase == .ready, let engine else { return nil }
-        return ToolSnapshot(key: photo?.key ?? asked?.key ?? name, name: name, variantName: variantName, settings: settings, start: fresh, engine: engine,
+        guard phase == .ready, let engine, let photo else { return nil }
+        return ToolSnapshot(key: photo.key, name: name, variantName: variantName, settings: settings, start: fresh, engine: engine,
                             analysis: analysis, masks: masks.masks, masksFinding: masks.isFinding && settings.needsMasks,
                             hasPeople: photoHasPeople, readOnly: readOnly, previewLongEdge: previewLongEdge)
     }

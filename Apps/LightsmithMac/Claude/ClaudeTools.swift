@@ -61,7 +61,7 @@ enum ClaudeTools {
             var o: [String: JSONValue] = [
                 "name": .string(s.name),
                 "finishedSize": ["width": .int(Int(size.width)), "height": .int(Int(size.height))],
-                "stock": .string(StockLibrary.stock(e.stock)?.name ?? e.stock),
+                "stock": .string(StockChoice(e).name ?? e.stock),
                 "whiteBalance": [
                     "kelvin": .int(Int(e.temperature ?? source.asShotTemperature)),
                     "tint": .rounded(e.tint ?? source.asShotTint, 1),
@@ -123,8 +123,9 @@ enum ClaudeTools {
                 readOnly: true) { args in
             let longEdge = Int(min(max(args["long_edge"]?.double ?? 1024, 128), 2048))
             let region = try parseRegion(args["region"])
-            let s = try await snapshot("\(describe(region)), \(longEdge) px\(args["before"]?.bool == true ? ", before the edit" : "")")
-            let settings = args["before"]?.bool == true ? s.settings.before : s.settings
+            let before = args["before"]?.bool == true
+            let s = try await snapshot("\(describe(region)), \(longEdge) px\(before ? ", before the edit" : "")")
+            let settings = before ? s.settings.before : s.settings
             guard let rendered = await picture(s, settings: settings, region: region, longEdge: longEdge, scopes: false)?.image,
                   let jpeg = MCPImages.jpeg(rendered, longEdge: longEdge) else {
                 throw MCPToolError("The render didn't finish: the editor may have moved to another photo. Try again.")
@@ -132,7 +133,7 @@ enum ClaudeTools {
             let what = region.map { String(format: "region x %.2f y %.2f w %.2f h %.2f", $0.minX, $0.minY, $0.width, $0.height) }
                 ?? "whole picture"
             return MCPToolResult([.image(jpeg.data, mimeType: "image/jpeg"),
-                                  .text("\(s.name): \(what), \(jpeg.width)×\(jpeg.height) px\(args["before"]?.bool == true ? ", before" : "")")])
+                                  .text("\(s.name): \(what), \(jpeg.width)×\(jpeg.height) px\(before ? ", before" : "")")])
         }
     }
 

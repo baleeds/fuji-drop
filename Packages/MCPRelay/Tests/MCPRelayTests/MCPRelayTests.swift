@@ -110,7 +110,7 @@ final class MCPRelayTests: XCTestCase {
     }
 
     func testLightsmithNotRunningIsAnErrorForTheRequest() async {
-        let relay = Relay(config: config) { _, _, _ in throw RelayUnreachable("refused") }
+        let relay = Relay(config: config) { _, _, _ in throw URLError(.cannotConnectToHost) }
         let reply = await relay.reply(to: Data(#"{"jsonrpc":"2.0","id":"a","method":"tools/list"}"#.utf8))
         XCTAssertEqual(json(reply)?["id"] as? String, "a")
         XCTAssertEqual(errorMessage(reply), Relay.notRunning)
@@ -121,7 +121,7 @@ final class MCPRelayTests: XCTestCase {
 
     func testTurnedOffInLightsmithSaysSo() async {
         let relay = Relay(config: RelayConfig(), shared: { SharedSettings.Values(port: nil, token: "t", enabled: false) }) { _, _, _ in
-            throw RelayUnreachable("refused")
+            throw URLError(.cannotConnectToHost)
         }
         let reply = await relay.reply(to: ping)
         XCTAssertEqual(errorMessage(reply), Relay.turnedOff)

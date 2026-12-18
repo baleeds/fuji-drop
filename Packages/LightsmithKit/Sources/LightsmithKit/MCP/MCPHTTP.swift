@@ -121,10 +121,8 @@ public struct MCPHTTPGateway: Sendable {
         case "POST":
             guard let reply = await server.handle(request.body) else { return HTTPResponse(status: 202) }
             return HTTPResponse(status: 200, headers: ["Content-Type": "application/json"], body: reply)
-        case "GET", "DELETE":
-            // No server-sent stream and no sessions to end.
-            return .text(405, "Method not allowed", headers: ["Allow": "POST"])
         default:
+            // GET and DELETE too: no server-sent stream and no sessions to end.
             return .text(405, "Method not allowed", headers: ["Allow": "POST"])
         }
     }
