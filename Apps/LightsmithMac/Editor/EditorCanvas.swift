@@ -204,7 +204,7 @@ struct EditorCanvas: View {
     }
 
     /// The zoom's scale on the fitted picture: 1, 100 %, or what fits a face's square in the
-    /// view, never past 100 %.
+    /// view, never past 200 %.
     private func scale(_ fitted: CGSize, view: CGSize) -> CGFloat {
         switch zoom {
         case .fit: return 1

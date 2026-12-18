@@ -107,11 +107,14 @@ struct PortraitStrip: View, Equatable {
         }
     }
 
+    /// The most a face is zoomed to: 200 %, twice `full`.
+    static let faceZoomLimit: CGFloat = 2
+
     /// The fit-to-face zoom both editors use: what fits `square` (normalized in the picture) in a
-    /// `view`, over a picture `fitted` in it, between fit (1) and `full` (100 %).
+    /// `view`, over a picture `fitted` in it, between fit (1) and 200 % (`full` is 100 %).
     static func zoom(toFit square: CGRect, fitted: CGSize, view: CGSize, full: CGFloat) -> CGFloat {
         let k = min(view.width / max(square.width * fitted.width, 1), view.height / max(square.height * fitted.height, 1))
-        return min(max(k, 1), max(full, 1))
+        return min(max(k, 1), max(full * faceZoomLimit, 1))
     }
 
     /// A square of `image` round `rect` (normalized, top-left origin): its longer side, inside the
