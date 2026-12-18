@@ -7,6 +7,7 @@ on:
     paths:
       - "Apps/**"
       - "Packages/LightsmithKit/Sources/**"
+      - "Packages/MCPRelay/Sources/**"
       - "project.yml"
       - ".github/workflows/apps.yml"
   workflow_dispatch:

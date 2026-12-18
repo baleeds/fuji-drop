@@ -8,15 +8,22 @@ the owner makes them.
 ## How it connects
 
 ```
-Claude Code ──HTTP──┐
-Claude Desktop ─stdio→ mcp-remote ─HTTP─┤→ 127.0.0.1:47811/mcp → MacEditorModel.toolSnapshot
+Claude Code ───────────────────── HTTP ──┐
+Claude Desktop ─ stdio → lightsmith-mcp ─ HTTP ──┴→ 127.0.0.1:47811/mcp → MacEditorModel.toolSnapshot
+                 (Lightsmith.app/Contents/Helpers)
 ```
 
 - **In the app, not beside it.** The server runs inside Lightsmith (`ClaudeConnection`), so Claude
   sees exactly what the owner sees: the photo open, its edit and its engine.
 - **Off by default.** Settings › Claude turns it on, shows its status, and copies the commands
   that connect Claude Code (`claude mcp add --transport http …`) and Claude Desktop (an
-  `mcpServers` entry running `npx mcp-remote …`).
+  `mcpServers` entry that starts the bundled helper, with the port and token in its `env`).
+- **The bundled helper.** Claude Desktop only starts local servers as programs it talks to over
+  stdin and stdout. `lightsmith-mcp` (target `LightsmithMCP`, logic in `Packages/MCPRelay`) is
+  that program: it POSTs each line to Lightsmith's server and writes the answer back as one line.
+  It needs only Foundation, so it stays small and installs nothing. If Lightsmith isn't running,
+  the server is off, or the token is out of date, each request gets a JSON-RPC error saying what
+  to do, and the helper keeps running, so Claude works again as soon as Lightsmith is open.
 - **Only this Mac, with a token.** It listens on 127.0.0.1 only. Every request needs
   `Authorization: Bearer <token>`. A request with an `Origin` other than localhost (a web page)
   is refused, so a website can't reach it through DNS rebinding. A new token can be made in
@@ -34,6 +41,8 @@ Claude Desktop ─stdio→ mcp-remote ─HTTP─┤→ 127.0.0.1:47811/mcp → M
 | `LightsmithKit/MCP/JSONValue.swift` | Any JSON value |
 | `Apps/LightsmithMac/Claude/ClaudeTools.swift` | The four tools |
 | `Apps/LightsmithMac/Claude/ClaudeConnection.swift` | Starting and stopping the server; Settings › Claude |
+| `Packages/MCPRelay` | The helper's relay: command line, stdio framing, errors (own package, with tests) |
+| `Apps/LightsmithMCP/main.swift` | The helper: reads stdin, relays, writes stdout |
 | `Tests/…/MCPServerTests.swift` | Protocol, HTTP, gateway and helper tests |
 
 ## The tools (step 1, read-only)
@@ -57,12 +66,16 @@ over about 1,500 px, so detail comes from regions, not bigger renders.
 - `render` with a region shares the zoomed view's held decode (`ZoomedRender`). A region at
   another scale can replace it, so the owner's next zoom may read the RAW again.
 - The token is kept in the app's defaults (inside its sandbox container), not the Keychain.
-- Claude Desktop needs Node.js for `mcp-remote`. A small stdio helper bundled in the app
-  (`Contents/Helpers/lightsmith-mcp`) would remove that.
+- Setting up Claude Desktop still means pasting a config entry. The next step is a Claude Desktop
+  extension (`.mcpb`) that Settings › Claude makes and opens, so it installs in one click.
+- The helper's config names this copy of Lightsmith: moving the app means setting it up again.
+- The helper isn't sandboxed. That's fine for direct distribution; the Mac App Store would need
+  it sandboxed with its own entitlements.
 
 ## Next steps
 
-1. **Preview:** `preview_changes`, which renders a set of slider values without applying them.
-2. **Propose:** `propose_plan`, which shows the values in the editor with Apply and Dismiss.
-3. **Apply:** `apply_changes`, which applies them as one undo step on the kit's `EditHistory`,
+1. **Install in one click:** a `.mcpb` extension for Claude Desktop carrying the helper.
+2. **Preview:** `preview_changes`, which renders a set of slider values without applying them.
+3. **Propose:** `propose_plan`, which shows the values in the editor with Apply and Dismiss.
+4. **Apply:** `apply_changes`, which applies them as one undo step on the kit's `EditHistory`,
    marked as Claude's.

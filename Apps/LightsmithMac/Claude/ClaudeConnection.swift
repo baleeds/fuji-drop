@@ -4,7 +4,8 @@ import SwiftUI
 
 /// Lightsmith as an MCP server for Claude on this Mac (docs/CLAUDE-MCP-PLAN.md): off until the
 /// owner turns it on in Settings › Claude, then on 127.0.0.1 only, behind a token. Claude Code
-/// connects to it directly; Claude Desktop through `mcp-remote`, which carries stdio to HTTP.
+/// connects to it directly; Claude Desktop through the bundled helper (`lightsmith-mcp`, in
+/// Contents/Helpers), which it starts and speaks stdio to.
 @MainActor
 final class ClaudeConnection: ObservableObject {
     static let enabledKey = "claude.mcp.enabled"
@@ -52,14 +53,24 @@ final class ClaudeConnection: ObservableObject {
         "claude mcp add --transport http --scope user lightsmith \(url) --header \"Authorization: Bearer \(token)\""
     }
 
-    /// For Claude Desktop's `claude_desktop_config.json`, under `mcpServers`.
+    /// The bundled relay Claude Desktop starts (Apps/LightsmithMCP): where this copy of
+    /// Lightsmith is, so moving the app means setting Claude Desktop up again.
+    static var helperURL: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/lightsmith-mcp") }
+
+    var helperInstalled: Bool { FileManager.default.isExecutableFile(atPath: Self.helperURL.path) }
+
+    /// For Claude Desktop's `claude_desktop_config.json`, under `mcpServers`. The token goes in
+    /// the environment, not the arguments, which other users on the Mac could see.
     var claudeDesktopConfig: String {
-        """
-        "lightsmith": {
-          "command": "npx",
-          "args": ["-y", "mcp-remote", "\(url)", "--header", "Authorization: Bearer \(token)"]
-        }
-        """
+        let entry: [String: Any] = [
+            "command": Self.helperURL.path,
+            "env": ["LIGHTSMITH_MCP_PORT": String(port), "LIGHTSMITH_MCP_TOKEN": token],
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: ["lightsmith": entry],
+                                                     options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]),
+              let json = String(data: data, encoding: .utf8) else { return "" }
+        // The entry alone, without the outer braces, to paste inside "mcpServers": { … }.
+        return json.split(separator: "\n").dropFirst().dropLast().map { String($0.dropFirst(2)) }.joined(separator: "\n")
     }
 
     func setPort(_ p: Int) {
@@ -122,7 +133,9 @@ struct ClaudeSettings: View {
             }
             Section("Claude Desktop") {
                 copyRow(connection.claudeDesktopConfig, id: "desktop",
-                        note: "Add under \"mcpServers\" in Settings › Developer › Edit Config, then restart Claude Desktop. Needs Node.js (for npx).")
+                        note: connection.helperInstalled
+                            ? "Add inside \"mcpServers\" in Claude Desktop's Settings › Developer › Edit Config, then restart Claude Desktop. If you move Lightsmith, set this up again."
+                            : "This copy of Lightsmith is missing its helper (Contents/Helpers/lightsmith-mcp): build the LightsmithMac scheme again.")
             }
             Section {
                 Button("Make a New Token") { connection.newToken() }
@@ -140,7 +153,7 @@ struct ClaudeSettings: View {
             Text(text)
                 .font(.system(.caption, design: .monospaced))
                 .textSelection(.enabled)
-                .lineLimit(6)
+                .lineLimit(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack {
                 Text(note).font(.caption).foregroundStyle(.secondary)

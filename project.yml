@@ -23,6 +23,8 @@ settings:
 packages:
   LightsmithKit:
     path: Packages/LightsmithKit
+  MCPRelay:
+    path: Packages/MCPRelay
 
 targetTemplates:
   PhotoApp:
@@ -76,6 +78,13 @@ targets:
     sources: [Apps/LightsmithMac, Apps/Shared]
     dependencies:
       - package: LightsmithKit
+      # Claude Desktop's way in (docs/CLAUDE-MCP-PLAN.md): Lightsmith.app/Contents/Helpers/lightsmith-mcp.
+      - target: LightsmithMCP
+        embed: true
+        codeSign: true
+        copy:
+          destination: wrapper
+          subpath: Contents/Helpers
     info:
       path: Config/LightsmithMac-Info.plist
       properties:
@@ -88,6 +97,8 @@ targets:
       properties:
         com.apple.security.app-sandbox: true
         com.apple.security.network.client: true
+        # Claude's MCP server (Settings › Claude), on 127.0.0.1 only.
+        com.apple.security.network.server: true
         com.apple.security.files.user-selected.read-write: true
         com.apple.security.personal-information.photos-library: true
         # The X-T1 over its cable (ImageCaptureCore).
@@ -106,6 +117,25 @@ targets:
         TARGETED_DEVICE_FAMILY: ""
         ENABLE_HARDENED_RUNTIME: YES
         # Apple silicon only: the kit's merge code uses Float16, which Intel Macs don't have.
+        ARCHS: arm64
+
+  # lightsmith-mcp (docs/CLAUDE-MCP-PLAN.md): Claude Desktop starts it and speaks MCP over stdio;
+  # it relays each message to Lightsmith's server on 127.0.0.1. Foundation only (MCPRelay), so
+  # it stays small. Bundled in the Mac app's Contents/Helpers.
+  LightsmithMCP:
+    type: tool
+    platform: macOS
+    sources: [Apps/LightsmithMCP]
+    dependencies:
+      - package: MCPRelay
+    settings:
+      base:
+        PRODUCT_NAME: lightsmith-mcp
+        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).fujidrop.mcp
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: ""
+        ENABLE_HARDENED_RUNTIME: YES
+        SKIP_INSTALL: YES
         ARCHS: arm64
 
 schemes:

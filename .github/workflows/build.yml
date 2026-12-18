@@ -34,6 +34,9 @@ jobs:
             https://raw.pixls.us/download/data/Fujifilm/X-T1/20171229_110916.RAF
           echo "LIGHTSMITH_TEST_RAF=$RUNNER_TEMP/xt1.RAF" >> "$GITHUB_ENV"
 
+      - name: MCP relay unit tests (macOS)
+        run: swift test --package-path Packages/MCPRelay
+
       - name: LightsmithKit unit tests (macOS)
         run: swift test --package-path Packages/LightsmithKit
 
