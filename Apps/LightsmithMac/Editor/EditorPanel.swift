@@ -1756,7 +1756,8 @@ private struct PortraitControls: View {
         } else if model.masks.masks != nil {
             HStack(spacing: 6) {
                 if shown.isEmpty {
-                    Text("No faces").font(.callout).foregroundStyle(.secondary)
+                    // Faces with no one's share of the people to tell: All alone.
+                    Text(faces ? "Everyone" : "No faces").font(.callout).foregroundStyle(.secondary)
                 } else {
                     FacesStrip(picture: model.picture, dragging: model.dragging, faces: shown, selected: model.portraitPerson) {
                         model.portraitPerson = $0

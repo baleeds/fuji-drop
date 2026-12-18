@@ -65,6 +65,22 @@ final class PortraitPeopleTests: XCTestCase {
         XCTAssertEqual(faces.faceTeeth, 0)
     }
 
+    /// Anyone's own value needs the faces measured (and so the split), even with All at nothing
+    /// or All's own value set where theirs is 0; People's Reset in Masks takes them away.
+    func testOwnValuesNeedFacesAndGoWithPeople() throws {
+        var s = EditSettings()
+        s.setValue(.personExposure, 1)
+        s.setValue(.personExposure, 0, person: leftKey)
+        XCTAssertTrue(s.needsFaceParts, "a person held at 0 under All's +1")
+        var only = EditSettings()
+        only.setValue(.personContrast, 0.4, person: rightKey)
+        XCTAssertTrue(only.needsFaceParts)
+
+        let people = try XCTUnwrap(only.maskItems.first(where: \.isPeople))
+        only.resetMaskItem(people)
+        XCTAssertTrue(only.portraitPeople.isEmpty, "People's Reset clears everyone's own values")
+    }
+
     func testSavedOnlyWithPeopleOfTheirOwn() throws {
         var s = EditSettings()
         s.setValue(.personExposure, 0.5)
@@ -88,7 +104,7 @@ final class PortraitPeopleTests: XCTestCase {
         XCTAssertEqual(later.portraitPeople[0].values, [.personExposure: -0.5, .faceIris: 0.7], "a newer app's slider left out")
 
         json["version"] = 35
-        XCTAssertNil(EditSettings.decode(JSONSerialization.data(withJSONObject: json)), "a newer app's edit")
+        XCTAssertNil(EditSettings.decode(try JSONSerialization.data(withJSONObject: json)), "a newer app's edit")
     }
 
     /// People are found by their face: reordered or measured again a little apart, the same; a face

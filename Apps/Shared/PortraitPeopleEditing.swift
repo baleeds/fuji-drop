@@ -15,12 +15,15 @@ protocol PortraitPeopleEditing: AnyObject {
     var portraitSourceSize: CGSize? { get }
     /// Portrait is the tool shown (no frame tool over it): its person's zoom is on.
     var portraitShown: Bool { get }
+    /// People couldn't be told apart in these masks (`PhotoReading.measuringSplit` gave none): no
+    /// one's own values, All alone.
+    var portraitSplitFailed: Bool { get }
 }
 
 extension PortraitPeopleEditing {
     /// The faces in the strip: those shown, largest first, with their people.
     var portraitFaces: [PortraitFace] {
-        guard let size = portraitSourceSize else { return [] }
+        guard !portraitSplitFailed, let size = portraitSourceSize else { return [] }
         return settings.portraitFaces(found: portraitMasks, source: size)
     }
 

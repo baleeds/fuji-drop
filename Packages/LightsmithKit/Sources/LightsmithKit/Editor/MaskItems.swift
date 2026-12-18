@@ -227,7 +227,8 @@ extension EditSettings {
             layers[i].adjustments = MaskAdjustments()
             for j in layers[i].selections.indices { layers[i].selections[j].steps = MaskSteps() }
         }
-        if item.isPeople { clearFaceEnhance() }
+        // People's Reset (and delete): Face Enhance and everyone's own values with it.
+        if item.isPeople { clearFaceEnhance(); portraitPeople = [] }
     }
 }
 
@@ -377,7 +378,15 @@ public struct MaskOverlay: Equatable, Sendable {
                 .applyingFilter("CISourceInCompositing", parameters: [kCIInputBackgroundImageKey: stack]))
         }
         // People can have faces with no person or skin mask: their parts still show (undimmed).
-        if faces, let parts = masks.faces?.overlay(over: extent) { tints.append(theirs(parts)) }
+        if faces, let parts = masks.faces?.overlay(over: extent) {
+            // The parts' tint is clear round them: faded by the share, not multiplied (which
+            // would fill the clear with the share).
+            tints.append(share.map {
+                parts.applyingFilter("CIBlendWithMask", parameters: [
+                    kCIInputBackgroundImageKey: CIImage.clear.cropped(to: extent), kCIInputMaskImageKey: $0,
+                ]).cropped(to: extent)
+            } ?? parts)
+        }
         var below: CIImage?
         if !removing, let first = found.first?.1 {
             let union = found.dropFirst().reduce(first) {

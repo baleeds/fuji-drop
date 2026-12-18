@@ -224,10 +224,11 @@ extension EditSettings {
     // MARK: The editors' strip and zoom
 
     /// The faces in `found` that show in the finished picture (their middle not cropped away),
-    /// largest first, each matched to its person once. `source`: the photo's size.
+    /// largest first, each matched to its person once. `source`: the photo's size. None without a
+    /// person mask: no one's share of the people can be told (`PeopleSplit`).
     public func portraitFaces(found: EditMasks?, source: CGSize) -> [PortraitFace] {
-        guard let faces = found?.faces?.faces, !faces.isEmpty, let size = found?.pictureSize, size.width > 0, size.height > 0
-        else { return [] }
+        guard found?.people != nil, let faces = found?.faces?.faces, !faces.isEmpty, let size = found?.pictureSize,
+              size.width > 0, size.height > 0 else { return [] }
         let people = portraitPeople(on: faces, in: size)
         return faces.indices.compactMap { i in
             let b = faces[i].bounds, half = max(b.width, b.height) * Self.faceFraming / 2

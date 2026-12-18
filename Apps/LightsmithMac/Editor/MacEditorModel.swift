@@ -1059,19 +1059,20 @@ final class MacEditorModel: ObservableObject {
     var portraitShown: Bool { tool == .portrait && frameTool == nil }
 
     private var measuringSplit = false
+    @Published private(set) var portraitSplitFailed = false
 
     /// Masks saved before people were split (`MeasurementKey` 3) split now, for Portrait's people:
     /// not saved, measured again the next time the photo opens.
     private func measureSplitIfMissing() {
-        guard !measuringSplit, tool == .portrait || !settings.portraitPeople.isEmpty, let found = masks.masks, found.lacksSplit,
+        guard !measuringSplit, !portraitSplitFailed, tool == .portrait || !settings.portraitPeople.isEmpty, let found = masks.masks, found.lacksSplit,
               let reading = engine?.reading else { return }
         measuringSplit = true
         let generation = self.generation
         Task {
             let measured = await Background.editor { reading.measuringSplit(found) }
             measuringSplit = false
-            guard generation == self.generation, var current = masks.masks, current.split == nil,
-                  let split = measured.split else { return }
+            guard generation == self.generation, var current = masks.masks, current.split == nil else { return }
+            guard let split = measured.split else { portraitSplitFailed = true; return }
             current.split = split
             masks = .found(current)
             if !settings.portraitPeople.isEmpty { pictureChanged() }
@@ -1289,6 +1290,7 @@ final class MacEditorModel: ObservableObject {
         masks = .unknown
         masksTask = nil
         portraitPerson = nil
+        portraitSplitFailed = false
         autoStage = nil
         autoReport = nil
         autoUndo = nil

@@ -2566,7 +2566,8 @@ private struct PortraitControls: View {
                 Text("No people found in this photo.").foregroundStyle(.secondary)
             } else if model.masks.masks != nil {
                 if shown.isEmpty {
-                    Text("No faces").foregroundStyle(.secondary)
+                    // Faces with no one's share of the people to tell: All alone.
+                    Text(faces ? "Everyone" : "No faces").foregroundStyle(.secondary)
                 } else {
                     PortraitStrip(picture: model.preview?.cgImage, hold: !model.showsEditAsSaved || model.dragging, faces: shown,
                                   selected: model.portraitPerson, select: { i in

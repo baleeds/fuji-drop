@@ -558,7 +558,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// takes in people (the Subject, an inverted mask) needs them too: without, skin is the colour
     /// rule, which takes in pale clothes, and the save would differ from the preview.
     public var needsFaceParts: Bool {
-        usesFaces || activeLayers.contains { layer in
+        // Anyone's own values: they're found by their face, in their share of the people.
+        usesFaces || portraitPeople.contains { !$0.values.isEmpty } || activeLayers.contains { layer in
             let detail = bandDetail(layer.adjustments).usesDetail
             return layer.selections.contains {
                 $0.kind == .skin || (detail && ($0.kind == .subject || $0.autoMask == nil || $0.inverted))

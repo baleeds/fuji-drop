@@ -273,17 +273,19 @@ final class EditorModel: ObservableObject {
     var finishedPixels: CGSize { source.map { settings.finishedSize(of: $0.size) } ?? .zero }
 
     private var measuringSplit = false
+    @Published private(set) var portraitSplitFailed = false
 
     /// Masks saved before people were split (`MeasurementKey` 3) split now, for Portrait's people:
     /// not saved, measured again the next time the photo opens.
     private func measureSplitIfMissing() {
-        guard !measuringSplit, tool == .portrait || !settings.portraitPeople.isEmpty, let found = masks.masks, found.lacksSplit,
+        guard !measuringSplit, !portraitSplitFailed, tool == .portrait || !settings.portraitPeople.isEmpty, let found = masks.masks, found.lacksSplit,
               let reading else { return }
         measuringSplit = true
         Task {
             let measured = await Background.editor { reading.measuringSplit(found) }
             measuringSplit = false
-            guard var current = masks.masks, current.split == nil, let split = measured.split else { return }
+            guard var current = masks.masks, current.split == nil else { return }
+            guard let split = measured.split else { portraitSplitFailed = true; return }
             current.split = split
             masks = .found(current)
             if !settings.portraitPeople.isEmpty { pictureChanged() }
