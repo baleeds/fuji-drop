@@ -245,7 +245,7 @@ private struct EditorCanvas: View {
                             .frame(width: fitted.width, height: fitted.height)
                         // The picture shows rotated: so does the crop frame.
                         CropOverlay(crop: $model.settings.shownCrop, aspect: model.cropAspect(imageSize: image.size),
-                                    fine: model.straightening)
+                                    fine: model.straightening, dragging: { model.setDragging($0) })
                             .frame(width: fitted.width, height: fitted.height)
                     }
                     .frame(width: geo.size.width, height: geo.size.height)

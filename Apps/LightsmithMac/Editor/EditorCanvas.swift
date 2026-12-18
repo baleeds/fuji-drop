@@ -24,7 +24,6 @@ struct EditorCanvas: View {
     /// The scopes' area being dragged out (normalized in the picture); gone if the drag is
     /// cancelled.
     @GestureState private var areaDrag: CGRect?
-    @State private var cropControl = UUID()
     /// Where the split's divider sits, across the canvas (0…1), kept from photo to photo, and
     /// while the editor's out (this view goes with it) and between launches.
     @AppStorage("editorSplit") private var savedSplit = 0.5
@@ -97,12 +96,8 @@ struct EditorCanvas: View {
             if model.cropping, let source = model.source {
                 CropOverlay(crop: $model.settings.shownCrop,
                             aspect: model.cropAspect(imageSize: model.settings.orientedSize(source.size)),
-                            fine: model.straightening)
+                            fine: model.straightening, dragging: { model.setDragging($0) })
                     .frame(width: shown.width, height: shown.height)
-                    // One undo step per drag of the frame.
-                    .simultaneousGesture(DragGesture(minimumDistance: 1)
-                        .onChanged { _ in if model.activeControl != cropControl { model.setDragging(cropControl) } }
-                        .onEnded { _ in model.setDragging(nil) })
             }
             if model.straightening, !model.cropping {
                 CropGrid(fine: true)

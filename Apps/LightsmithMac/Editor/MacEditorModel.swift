@@ -604,7 +604,7 @@ final class MacEditorModel: ObservableObject {
             s = StockChoice.refined(r.draft.id).applied(to: s)
             s.stockAmount = 1
             settings = s
-            history.setFloor()
+            beginUndoScope()
         } else {
             settings.stock = RefinedStocks.stockID(forVersion: r.draft.id)
         }
@@ -1328,7 +1328,7 @@ final class MacEditorModel: ObservableObject {
         saveHistory()
         autosaveTask?.cancel()
         guard !readOnly, conflict == nil, let library = session.library else { return }
-        let edited = unsaved || settings != opened.settings
+        let edited = unsaved || hasChanges
         let edit = currentEdit, needsWrite = unsaved
         unsaved = false
         guard needsWrite || edited else { return }
@@ -1442,11 +1442,6 @@ final class MacEditorModel: ObservableObject {
 
     var canStep: Bool { phase == .ready }
 
-    func editReplaced(_ s: EditSnapshot) {
-        if s.settings.needsMasks { findMasks() }
-    }
-
-    func willStep() { endStroke() }
 
     /// ⌘Z: while marking what to remove, its last tap or stroke taken back (it isn't in the edit
     /// yet); else the last step, a removal taken back whole. In the Refinery, back to the draft's
@@ -1528,10 +1523,7 @@ final class MacEditorModel: ObservableObject {
     /// the edit is still what Auto made, its step undone). Its values become the edit and its
     /// baseline, one step; ⌘Z undoes it too, and redo puts it back.
     func auto() {
-        if canUndoAuto {
-            undoEdit()
-            return
-        }
+        if undoAutoIfDue() { return }
         guard !autoRunning, phase == .ready, let source, let reading = engine?.reading else { return }
         let before = settings, generation = self.generation
         let finding = masksFound()
@@ -3040,8 +3032,7 @@ final class MacEditorModel: ObservableObject {
         finishTool(keep: true)
         conflict = nil
         unsaved = false
-        replaceEdit(EditSnapshot(settings: theirs, auto: theirsAuto), saves: false)
-        opened = currentEdit
+        openEdit(EditSnapshot(settings: theirs, auto: theirsAuto))
     }
 
     func keepMine() {

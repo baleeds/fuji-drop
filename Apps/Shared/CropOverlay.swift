@@ -9,8 +9,11 @@ struct CropOverlay: View {
     let aspect: Double?
     /// A fine grid in place of the thirds: while Straighten, Vertical or Horizontal is dragged.
     var fine = false
+    /// A drag of the frame starts (its control's id) and ends (nil): one undo step per drag.
+    var dragging: (UUID?) -> Void = { _ in }
 
     @State private var start: EditSettings.Crop?
+    @State private var control = UUID()
 
     private enum Handle: CaseIterable { case topLeft, topRight, bottomLeft, bottomRight }
 
@@ -47,6 +50,8 @@ struct CropOverlay: View {
                         .gesture(resizeGesture(handle, size: size))
                 }
             }
+            // Torn down mid-drag (the tool closed): the drag ends.
+            .onDisappear { if start != nil { end() } }
         }
     }
 
@@ -67,21 +72,33 @@ struct CropOverlay: View {
     private func moveGesture(size: CGSize) -> some Gesture {
         DragGesture()
             .onChanged { v in
-                let s = start ?? crop.clamped
-                if start == nil { start = s }
+                let s = begin()
                 var c = s
                 c.x = s.x + v.translation.width / size.width
                 c.y = s.y + v.translation.height / size.height
                 crop = c.clamped
             }
-            .onEnded { _ in start = nil }
+            .onEnded { _ in end() }
+    }
+
+    /// The crop as the drag started, kept on its first change.
+    private func begin() -> EditSettings.Crop {
+        if let start { return start }
+        let s = crop.clamped
+        start = s
+        dragging(control)
+        return s
+    }
+
+    private func end() {
+        start = nil
+        dragging(nil)
     }
 
     private func resizeGesture(_ h: Handle, size: CGSize) -> some Gesture {
         DragGesture()
             .onChanged { v in
-                let s = start ?? crop.clamped
-                if start == nil { start = s }
+                let s = begin()
                 let dx = v.translation.width / size.width, dy = v.translation.height / size.height
                 // The opposite corner stays put.
                 let left = h == .topLeft || h == .bottomLeft, top = h == .topLeft || h == .topRight
@@ -100,7 +117,7 @@ struct CropOverlay: View {
                 crop = EditSettings.Crop(x: left ? fixedX - w : fixedX, y: top ? fixedY - hgt : fixedY,
                                          width: w, height: hgt).clamped
             }
-            .onEnded { _ in start = nil }
+            .onEnded { _ in end() }
     }
 
     private struct Corner: View {

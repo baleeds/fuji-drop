@@ -78,6 +78,19 @@ final class EditHistoryTests: XCTestCase {
         XCTAssertNil(h.undo(from: edit(1)), "the floor")
         XCTAssertFalse(h.canUndo(edit(1)))
         XCTAssertFalse(h.canUndoAuto(edit(1)))
+        // Floors nest: the inner one's scope ends, the outer one's back.
+        var nested = EditHistory(edit(0))
+        nested.commit(edit(1))
+        nested.setFloor()
+        nested.commit(edit(2))
+        let outer = nested.setFloor()
+        nested.commit(edit(3))
+        XCTAssertEqual(nested.undo(from: edit(3)), edit(2))
+        XCTAssertNil(nested.undo(from: edit(2)), "the inner floor")
+        nested.restoreFloor(outer)
+        XCTAssertEqual(nested.undo(from: edit(2)), edit(1))
+        XCTAssertNil(nested.undo(from: edit(1)), "the outer floor")
+
         let reopened = h.reopened(at: edit(1))
         XCTAssertTrue(reopened.canUndo(edit(1)), "reopened: no floor")
         var r = reopened

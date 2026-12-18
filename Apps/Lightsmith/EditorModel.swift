@@ -127,10 +127,10 @@ final class EditorModel: ObservableObject {
                 endRemoving()
                 // Masks with the removals waited for Remove to end, however it ended.
                 measureRemovalMasksIfDue()
+                endUndoScope(floorBeforeRemove)
             }
-            if oldValue == .remove { history.clearFloor() }
             // The draw bar's Undo takes back what's done in Remove, no further.
-            if frameTool == .remove { commit(); history.setFloor(); beginRemoving() }
+            if frameTool == .remove { floorBeforeRemove = beginUndoScope(); beginRemoving() }
             // No Ranges page shows under a tool mode.
             rangesPageChanged()
             pictureChanged()
@@ -475,7 +475,8 @@ final class EditorModel: ObservableObject {
 
     /// What's being marked to remove in Remove (nil while a removal is selected): one finger
     /// marks (tinted red), two zoom and pan; the draw bar holds Object or Brush, Add or Subtract,
-    /// Remove, Undo (a step of the marking, or the last removal made in it, whole) and Done.
+    /// Remove, Undo (a step of the marking, or the last step since Remove started: a removal,
+    /// whole) and Done.
     @Published private(set) var removing: RemovalDraft? {
         didSet {
             guard removing != oldValue else { return }
@@ -491,6 +492,8 @@ final class EditorModel: ObservableObject {
             if removeMarking == .object { prepareSelectModel() }
         }
     }
+    /// The undo floor before Remove started, back when it ends.
+    private var floorBeforeRemove = 0
     /// The removal selected in Remove's chips: its area outlined over the picture, its options in
     /// the draw bar, and marking paused (what was marked dropped). Nil (＋) marks a new one.
     @Published var selectedRemoval: UUID? {
@@ -555,7 +558,8 @@ final class EditorModel: ObservableObject {
         return true
     }
 
-    /// The draw bar's Undo: the marking's last step, or with none, the last removal made here.
+    /// The draw bar's Undo: the marking's last step, or with none, the last step since Remove
+    /// started.
     var canUndo: Bool { canUndoMark || canUndoRemoval }
 
     func undo() {
@@ -1203,8 +1207,6 @@ final class EditorModel: ObservableObject {
         engine?.reading.cancel()
     }
 
-    var hasChanges: Bool { settings != opened.settings }
-
     func load() async {
         do {
             let raw: URL, saved: EditSettings?
@@ -1259,8 +1261,7 @@ final class EditorModel: ObservableObject {
             fresh.noise = source.tunedNoise
             if !notes.isEmpty { say(notes.joined(separator: " ")) }
             phase = .ready
-            replaceEdit(EditSnapshot(settings: start, auto: variant.auto), saves: false)
-            opened = currentEdit
+            openEdit(EditSnapshot(settings: start, auto: variant.auto))
             // Whether it has people (the Portrait tab): its saved masks' say, else people and
             // faces measured first, ahead of the other masks (which then reuse them). Below
             // anything on screen; nothing's measured once the editor's closed (`PhotoReading.cancel`).
@@ -1412,12 +1413,6 @@ final class EditorModel: ObservableObject {
     /// A Reset's haptic, and Undo Changes' (`EditResetting`).
     func didReset() { Haptics.reset() }
 
-    func editReplaced(_ s: EditSnapshot) {
-        if s.settings.needsMasks { findMasks() }
-    }
-
-    func willStep() { endStroke() }
-
     /// A tap on the picture with the dropper armed. `point` is normalized in the shown image.
     func pickNeutral(at point: CGPoint) {
         pickingNeutral = false
@@ -1463,11 +1458,7 @@ final class EditorModel: ObservableObject {
     /// Auto, or Undo Auto right after it (`canUndoAuto`: the edit is still what Auto made, its
     /// step undone); once anything changes, it solves again.
     func auto() {
-        if canUndoAuto {
-            Haptics.reset()
-            undoEdit()
-            return
-        }
+        if undoAutoIfDue() { return }
         guard !autoRunning, phase == .ready, let source else { return }
         autoRunning = true
         guard let reading else { return }
@@ -2356,8 +2347,7 @@ final class EditorModel: ObservableObject {
         conflict = nil
         unsaved = false
         // Loaded, not changed here: nothing to save.
-        replaceEdit(EditSnapshot(settings: theirs, auto: theirsAuto), saves: false)
-        opened = currentEdit
+        openEdit(EditSnapshot(settings: theirs, auto: theirsAuto))
         requestRender()
     }
 
@@ -2415,8 +2405,8 @@ final class EditorModel: ObservableObject {
     }
 
     /// A paste, a preset, Auto or their undo wrote this recipe to the variant open: shown, not
-    /// written again. Undo Changes still goes back to the edit as opened; the banner's Undo takes
-    /// the paste back.
+    /// written again: one step (`.fromLibrary`), which Undo Changes takes back with the rest; the
+    /// banner's Undo takes the paste back.
     func takeFromLibrary(settings new: EditSettings, auto: EditSettings?) {
         guard phase == .ready, !readOnly, new != settings || auto != autoBaseline else { return }
         autosaveTask?.cancel()

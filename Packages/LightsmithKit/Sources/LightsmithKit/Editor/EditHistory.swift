@@ -102,9 +102,16 @@ public struct EditHistory: Equatable, Sendable {
         undoSteps.last?.kind == .auto && hasStepAboveFloor && current == committed
     }
 
-    /// Undo stops here: at the steps there are now (commit first).
-    public mutating func setFloor() { floor = undoSteps.count }
-    public mutating func clearFloor() { floor = 0 }
+    /// Undo stops here: at the steps there are now (commit first). The floor before, to put back
+    /// (`restoreFloor`) when the scope ends; floors nest.
+    @discardableResult
+    public mutating func setFloor() -> Int {
+        defer { floor = undoSteps.count }
+        return floor
+    }
+
+    /// A floor `setFloor` returned put back (lower, if old steps dropped off since).
+    public mutating func restoreFloor(_ previous: Int) { floor = min(previous, undoSteps.count) }
 
     /// A point to come back to (`rollBack`): the edit (a change not yet a step made one first),
     /// with its steps.
