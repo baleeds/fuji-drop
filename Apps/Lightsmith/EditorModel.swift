@@ -2027,9 +2027,12 @@ final class EditorModel: ObservableObject {
         let s = settings, versions = s.maskVersions, removed = s.removalMasksKey
         loadedMaskVersions = versions
         loadedRemovals = removed
-        let measuring = removed != nil && frameTool != .remove && filling == nil && !readOnly
+        // Never alongside LaMa: not while a fill's under way or more are waiting (a change of noise
+        // reduction fills every removal again, each one's patch landing here); after the last.
+        let measuring = removed != nil && frameTool != .remove && filling == nil && fills.stale(in: s) == nil && !readOnly
+        // Marked now, not in the task: the next fill (`fillStale`, later in this change) waits.
+        if measuring { measuringRemovalMasks = true }
         Task {
-            if measuring { measuringRemovalMasks = true }
             let t0 = Date()
             let found = await library.editMasks(of: key, settings: s, measuring: measuring, source: source)
             if measuring {
