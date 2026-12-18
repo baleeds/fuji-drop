@@ -2573,6 +2573,9 @@ private struct PortraitControls: View {
                                   selected: model.portraitPerson, select: { i in
                                       if i != model.portraitPerson { Haptics.selection() }
                                       model.portraitPerson = i
+                                  }, reset: { i in
+                                      Haptics.reset()
+                                      model.resetPortraitPerson(i)
                                   }, side: 48)
                         .equatable()
                 }

@@ -6,7 +6,7 @@ import LightsmithKit
 /// model keeps its own `portraitPerson` (published) and says what it shows.
 @MainActor
 protocol PortraitPeopleEditing: AnyObject {
-    var settings: EditSettings { get }
+    var settings: EditSettings { get set }
     /// The selected face's index in the masks' faces (largest first); nil: All.
     var portraitPerson: Int? { get }
     /// The masks found, if they are.
@@ -42,6 +42,13 @@ extension PortraitPeopleEditing {
 
     /// Reset's name in Portrait: the person's while one is selected.
     var portraitResetName: String { portraitSelected == nil ? "Portrait" : "Person" }
+
+    /// The strip's menu (long press, right click): face `index`'s person follows All again on
+    /// every slider.
+    func resetPortraitPerson(_ index: Int) {
+        guard let face = portraitFaces.first(where: { $0.index == index }) else { return }
+        settings.resetPortrait(person: face.key)
+    }
 
     /// `s` with Portrait's Reset: a person selected, their own values only (they follow All
     /// again); else All's and everyone's.

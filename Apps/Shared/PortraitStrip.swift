@@ -3,7 +3,8 @@ import SwiftUI
 
 /// Portrait's row of people (docs/PER-PERSON-PLAN.md, The strip): All first, its square up to
 /// four faces tiled, then each face shown, largest first, cropped from the edited picture. The
-/// selected square has the accent border; a dot means the person has values of their own.
+/// selected square has the accent border; a dot means the person has values of their own, and
+/// their menu (long press, right click) resets them.
 struct PortraitStrip: View, Equatable {
     /// The edited picture the faces are cropped from, and whether to keep the crops as they are
     /// (a mask's tint over the picture, a slider dragging: they follow it once it settles).
@@ -14,6 +15,8 @@ struct PortraitStrip: View, Equatable {
     /// The selected face's index (nil: All), and what a tap selects.
     let selected: Int?
     let select: (Int?) -> Void
+    /// The menu's Reset (long press, right click) for a face with values of its own.
+    let reset: (Int) -> Void
     var side: CGFloat = 40
     @State private var crops: [Int: CGImage] = [:]
 
@@ -32,9 +35,13 @@ struct PortraitStrip: View, Equatable {
                     square(selected: selected == face.index, dot: face.hasOverrides, label: "Person \(face.index + 1)") {
                         crop(crops[face.index])
                     } action: { select(face.index) }
+                    .contextMenu {
+                        Button("Reset Person \(face.index + 1)", systemImage: "arrow.counterclockwise") { reset(face.index) }
+                            .disabled(!face.hasOverrides)
+                    }
                 }
             }
-            .padding(2)
+            .padding(4)
         }
         .onChange(of: CropKey(picture: picture.map(ObjectIdentifier.init), hold: hold, squares: faces.map(\.square)), initial: true) {
             guard !hold, let picture else { return }
@@ -59,9 +66,10 @@ struct PortraitStrip: View, Equatable {
                     .strokeBorder(selected ? Color.accentColor : Color.white.opacity(0.15), lineWidth: selected ? 2 : 1))
                 .overlay(alignment: .topTrailing) {
                     if dot {
-                        Circle().fill(Color.accentColor).frame(width: 6, height: 6)
-                            .overlay(Circle().strokeBorder(Color.black.opacity(0.5), lineWidth: 1))
-                            .offset(x: 2, y: -2)
+                        let d = (side * 0.22).rounded()
+                        Circle().fill(Color.accentColor).frame(width: d, height: d)
+                            .overlay(Circle().strokeBorder(Color.black.opacity(0.6), lineWidth: 1.5))
+                            .offset(x: d / 4, y: -d / 4)
                     }
                 }
         }

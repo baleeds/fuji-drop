@@ -1759,9 +1759,8 @@ private struct PortraitControls: View {
                     // Faces with no one's share of the people to tell: All alone.
                     Text(faces ? "Everyone" : "No faces").font(.callout).foregroundStyle(.secondary)
                 } else {
-                    FacesStrip(picture: model.picture, dragging: model.dragging, faces: shown, selected: model.portraitPerson) {
-                        model.portraitPerson = $0
-                    }
+                    FacesStrip(picture: model.picture, dragging: model.dragging, faces: shown, selected: model.portraitPerson,
+                               select: { model.portraitPerson = $0 }, reset: { model.resetPortraitPerson($0) })
                 }
                 Spacer(minLength: 0)
                 Button { model.showPortrait.toggle() } label: {
@@ -1810,10 +1809,11 @@ private struct FacesStrip: View {
     let faces: [PortraitFace]
     let selected: Int?
     let select: (Int?) -> Void
+    let reset: (Int) -> Void
 
     var body: some View {
         // Equatable: the zoomed area's and Before's updates leave it as it is.
-        PortraitStrip(picture: picture.preview, hold: picture.tinted || dragging, faces: faces, selected: selected, select: select)
+        PortraitStrip(picture: picture.preview, hold: picture.tinted || dragging, faces: faces, selected: selected, select: select, reset: reset)
             .equatable()
     }
 }
