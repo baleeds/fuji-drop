@@ -109,8 +109,7 @@ final class ClaudeConnection: ObservableObject {
         generation += 1
         guard enabled else { state = .stopped; return }
         let generation = self.generation
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
-        let server = MCPServer(name: "lightsmith", version: version, instructions: ClaudeTools.instructions,
+        let server = MCPServer(name: "lightsmith", version: Self.appVersion, instructions: ClaudeTools.instructions,
                                tools: ClaudeTools.all(editor: editor))
         let listener = MCPHTTPListener(gateway: MCPHTTPGateway(server: server, token: token)) { [weak self] state in
             Task { @MainActor [weak self] in
@@ -120,6 +119,89 @@ final class ClaudeConnection: ObservableObject {
         }
         self.listener = listener
         listener.start(port: UInt16(port))
+    }
+
+    static var appVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0"
+    }
+
+    // MARK: Claude Desktop extension
+
+    /// What became of the last "Add to Claude Desktop" or "Save Extension…", for Settings.
+    @Published private(set) var extensionNote: (text: String, isError: Bool)?
+
+    /// Claude Desktop's bundle id.
+    static let claudeDesktopID = "com.anthropic.claudefordesktop"
+
+    /// The extension (`ExtensionBundle`): a copy of the bundled helper, signed as it is, the
+    /// tools' names for Claude Desktop's dialog, and the app's icon. No token: the helper reads it
+    /// from the app group.
+    func extensionBundle() throws -> Data {
+        guard let helper = try? Data(contentsOf: Self.helperURL) else {
+            throw ExtensionError("This copy of Lightsmith is missing its helper (Contents/Helpers/lightsmith-mcp).")
+        }
+        let tools = ClaudeTools.all(editor: editor).map { ExtensionBundle.Tool(name: $0.name, description: $0.description) }
+        return ExtensionBundle.make(version: Self.appVersion, tools: tools, helper: helper, icon: Self.iconPNG())
+    }
+
+    struct ExtensionError: LocalizedError {
+        let errorDescription: String?
+        init(_ text: String) { errorDescription = text }
+    }
+
+    /// Writes the extension and opens it with Claude Desktop, which asks to install it. Turns the
+    /// server on too: the extension is no use without it.
+    func addToClaudeDesktop() {
+        do {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("Lightsmith.mcpb")
+            try extensionBundle().write(to: url, options: .atomic)
+            // Claude Desktop by its id; else whatever Launch Services opens `.mcpb` with, if it's a Claude.
+            let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.claudeDesktopID)
+                ?? NSWorkspace.shared.urlForApplication(toOpen: url).flatMap {
+                    $0.lastPathComponent.localizedCaseInsensitiveContains("claude") ? $0 : nil
+                }
+            guard let app else {
+                extensionNote = ("Claude Desktop isn't installed (claude.ai/download). Or use Save Extension… and open the file with it.", true)
+                return
+            }
+            enabled = true
+            NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration()) { [weak self] _, error in
+                Task { @MainActor [weak self] in
+                    self?.extensionNote = error.map { ("Couldn't open Claude Desktop: \($0.localizedDescription)", true) }
+                        ?? ("Claude Desktop is asking to install Lightsmith: click Install.", false)
+                }
+            }
+        } catch {
+            extensionNote = (error.localizedDescription, true)
+        }
+    }
+
+    /// The extension saved where the owner picks: to install by opening it with Claude Desktop, or
+    /// on another Mac with Lightsmith.
+    func saveExtension() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "Lightsmith.mcpb"
+        panel.message = "Open the file with Claude Desktop to install it."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try extensionBundle().write(to: url, options: .atomic)
+            extensionNote = ("Saved. Open it with Claude Desktop to install.", false)
+        } catch {
+            extensionNote = (error.localizedDescription, true)
+        }
+    }
+
+    /// The app's icon as a 512 px PNG, for Claude Desktop's list of extensions.
+    static func iconPNG() -> Data? {
+        guard let icon = NSApp.applicationIconImage,
+              let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 512, pixelsHigh: 512, bitsPerSample: 8,
+                                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                         bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        icon.draw(in: NSRect(x: 0, y: 0, width: 512, height: 512))
+        NSGraphicsContext.restoreGraphicsState()
+        return rep.representation(using: .png, properties: [:])
     }
 }
 
@@ -147,11 +229,27 @@ struct ClaudeSettings: View {
             Section("Claude Code") {
                 copyRow(connection.claudeCodeCommand, id: "code", note: "Paste in Terminal, then restart Claude Code.")
             }
-            Section("Claude Desktop") {
-                copyRow(connection.claudeDesktopConfig, id: "desktop",
-                        note: connection.helperInstalled
-                            ? "Add inside \"mcpServers\" in Claude Desktop's Settings › Developer › Edit Config, then restart Claude Desktop. It holds no token. If you move Lightsmith, set this up again."
-                            : "This copy of Lightsmith is missing its helper (Contents/Helpers/lightsmith-mcp): build the LightsmithMac scheme again.")
+            Section {
+                HStack {
+                    Button("Add to Claude Desktop") { connection.addToClaudeDesktop() }
+                        .buttonStyle(.borderedProminent)
+                    Button("Save Extension…") { connection.saveExtension() }
+                }
+                .disabled(!connection.helperInstalled)
+                if let note = connection.extensionNote {
+                    Text(note.text).font(.caption).foregroundStyle(note.isError ? .red : .secondary)
+                }
+                DisclosureGroup("Set up by hand") {
+                    copyRow(connection.claudeDesktopConfig, id: "desktop",
+                            note: "Add inside \"mcpServers\" in Claude Desktop's Settings › Developer › Edit Config, then restart Claude Desktop. Use this or the extension, not both: Claude would see Lightsmith twice.")
+                }
+            } header: {
+                Text("Claude Desktop")
+            } footer: {
+                Text(connection.helperInstalled
+                     ? "Claude Desktop asks to install Lightsmith as an extension. It holds no token, and keeps working if you make a new one."
+                     : "This copy of Lightsmith is missing its helper (Contents/Helpers/lightsmith-mcp): build the LightsmithMac scheme again.")
+                    .foregroundStyle(.secondary)
             }
             Section {
                 Button("Make a New Token") { connection.newToken() }

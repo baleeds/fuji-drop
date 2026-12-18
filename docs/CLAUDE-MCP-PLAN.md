@@ -15,9 +15,16 @@ Claude Desktop ─ stdio → lightsmith-mcp ─ HTTP ──┴→ 127.0.0.1:4781
 
 - **In the app, not beside it.** The server runs inside Lightsmith (`ClaudeConnection`), so Claude
   sees exactly what the owner sees: the photo open, its edit and its engine.
-- **Off by default.** Settings › Claude turns it on, shows its status, and copies the commands
-  that connect Claude Code (`claude mcp add --transport http …`) and Claude Desktop (an
-  `mcpServers` entry that only names the bundled helper).
+- **Off by default.** Settings › Claude turns it on, shows its status, copies the command that
+  connects Claude Code (`claude mcp add --transport http …`), and installs Lightsmith in Claude
+  Desktop as an extension (below). A hand-written `mcpServers` entry naming the helper still works.
+- **Claude Desktop extension.** "Add to Claude Desktop" writes an MCP Bundle (`Lightsmith.mcpb`,
+  manifest 0.3: a zip of `manifest.json`, a copy of the helper as a `binary` server, and the app
+  icon) and opens it with Claude Desktop, which shows its Install dialog. The helper keeps its
+  signature, embedded Info.plist and app group, so it still reads the port and token from
+  Lightsmith: the bundle holds no secret and needs no settings, and moving Lightsmith doesn't
+  break it. "Save Extension…" writes the same file wherever the owner picks. The zip is made in
+  Swift (`ZipWriter`: stored files, Unix modes, fixed dates), so the helper stays executable.
 - **The bundled helper.** Claude Desktop only starts local servers as programs it talks to over
   stdin and stdout. `lightsmith-mcp` (target `LightsmithMCP`, logic in `Packages/MCPRelay`) is
   that program: it POSTs each line to Lightsmith's server and writes the answer back as one line.
@@ -51,7 +58,7 @@ Claude Desktop ─ stdio → lightsmith-mcp ─ HTTP ──┴→ 127.0.0.1:4781
 | `LightsmithKit/MCP/JSONValue.swift` | Any JSON value |
 | `Apps/LightsmithMac/Claude/ClaudeTools.swift` | The four tools |
 | `Apps/LightsmithMac/Claude/ClaudeConnection.swift` | Starting and stopping the server; Settings › Claude |
-| `Packages/MCPRelay` | The helper's relay: command line, stdio framing, errors, and the settings shared through the app group (own package, with tests) |
+| `Packages/MCPRelay` | The helper's relay: command line, stdio framing, errors, and the settings shared through the app group; the extension bundle and its zip writer (own package, with tests) |
 | `Apps/LightsmithMCP/main.swift` | The helper: reads stdin, relays, writes stdout |
 | `Tests/…/MCPServerTests.swift` | Protocol, HTTP, gateway and helper tests |
 
@@ -77,9 +84,16 @@ over about 1,500 px, so detail comes from regions, not bigger renders.
   another scale can replace it, so the owner's next zoom may read the RAW again.
 - The token is kept in the app group's preferences, not the Keychain. Inside the sandbox only
   Lightsmith and the helper can read it, but any unsandboxed program running as the same user can.
-- Setting up Claude Desktop still means pasting a config entry. The next step is a Claude Desktop
-  extension (`.mcpb`) that Settings › Claude makes and opens, so it installs in one click.
-- The helper's config names this copy of Lightsmith: moving the app means setting it up again.
+- "Add to Claude Desktop" writes the bundle to Lightsmith's own temporary folder (inside its
+  sandbox container) and asks Claude Desktop to open it. Whether macOS lets Claude Desktop read it
+  from there without asking ("access data from other apps") needs checking on a Mac; if it asks,
+  or fails, "Save Extension…" is the way round, and the bundle should move somewhere shared.
+- An extension made by one build carries that build's helper: after updating Lightsmith, adding
+  it again picks up a new helper. (Claude Desktop's own extension updates aren't used.)
+- Claude Desktop is found by its bundle id (`com.anthropic.claudefordesktop`) or by what opens
+  `.mcpb` files.
+- A hand-written entry names this copy of Lightsmith: moving the app means setting it up again.
+  The extension doesn't have this problem.
 - The sandbox and app group can only be checked in a signed build: CI builds unsigned, where
   entitlements aren't applied and there's no group. In such a build the helper finds no token
   and says so; pass `--token` to try it.
@@ -89,8 +103,7 @@ over about 1,500 px, so detail comes from regions, not bigger renders.
 
 ## Next steps
 
-1. **Install in one click:** a `.mcpb` extension for Claude Desktop carrying the helper.
-2. **Preview:** `preview_changes`, which renders a set of slider values without applying them.
-3. **Propose:** `propose_plan`, which shows the values in the editor with Apply and Dismiss.
-4. **Apply:** `apply_changes`, which applies them as one undo step on the kit's `EditHistory`,
+1. **Preview:** `preview_changes`, which renders a set of slider values without applying them.
+2. **Propose:** `propose_plan`, which shows the values in the editor with Apply and Dismiss.
+3. **Apply:** `apply_changes`, which applies them as one undo step on the kit's `EditHistory`,
    marked as Claude's.
