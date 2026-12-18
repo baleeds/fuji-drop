@@ -118,6 +118,11 @@ The whole frame's Lens Blur and each layer's make a **strength map**:
 with `k` set so Lens Blur 1 is roughly two stops faster (the blur already there doubled: blur grows with the aperture's width, √2 a stop). In
 focus (σ ≈ 0) nothing changes, whatever the mask.
 
+Dec 18: the defocus map read σ about 1.3 times too high (σ 3 as 4.2, 6 as 8.6, 12 as 13.8: the
+reading's own blur, about 0.6 px² at each scale, not taken away). With that taken away it reads
+σ 1–16 to within 0.1 px, and `k` was raised 1.3 times to keep the strength the owner had tuned
+against, so Lens Blur 1 is now about 2.5 times the blur already there.
+
 - The gather's weights are "already out of focus" (a ramp on σ), choked, so sharp things (a
   sign in the focus plane, a sharp face) never bleed into what's smoothed. With a Subject they're
   split by its matte into two gathers, the subject's and the rest's, each laid on its own part

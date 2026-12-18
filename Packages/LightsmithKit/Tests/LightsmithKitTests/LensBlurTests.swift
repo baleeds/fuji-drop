@@ -71,13 +71,15 @@ final class LensBlurTests: XCTestCase {
     func testThinSharpThingsInsideBlurReadAsBlurred() {
         let w = 360, h = 120
         // Blurred stripes (σ 4) all along; thin dark lines, two pixels wide, cross the left half
-        // every 40 px; the right fifth is sharp stripes, 72 px wide.
+        // every 40 px, in the stripes' middles (not on their edges, where they'd hide the blur's
+        // readings) and clear of the frame's edge (a line on it has blur on one side only, not
+        // round it); the right fifth is sharp stripes, 72 px wide.
         let soft = blurred(squareWave(width: w, period: 40, low: 0.3, high: 0.6), sigma: 4)
         let crisp = squareWave(width: 72, period: 12, low: 0.2, high: 0.7)
         var values = [Float]()
         for _ in 0..<h {
             for x in 0..<w {
-                values.append(x >= w - 72 ? crisp[x - (w - 72)] : x < w / 2 && x % 40 < 2 ? 0.05 : soft[x])
+                values.append(x >= w - 72 ? crisp[x - (w - 72)] : x < w / 2 && (x + 10) % 40 < 2 ? 0.05 : soft[x])
             }
         }
         let sigma = DefocusMap.measure(DefocusMap.Plane(width: w, height: h, values: values), matte: nil)
@@ -97,8 +99,9 @@ final class LensBlurTests: XCTestCase {
     private var scene: (light: CIImage, masks: EditMasks) { makeScene() }
 
     /// `scene`; with `softSubject`, its subject stripes out of focus (σ 3 px, a far shoulder)
-    /// rather than a sharp checkerboard.
-    private func makeScene(softSubject: Bool = false) -> (light: CIImage, masks: EditMasks) {
+    /// rather than a sharp checkerboard; with `lightBackground`, everything beside the subject 0.4
+    /// lighter.
+    private func makeScene(softSubject: Bool = false, lightBackground: Bool = false) -> (light: CIImage, masks: EditMasks) {
         let shoulder = blurred(squareWave(width: 96, period: 24, low: 0.20, high: 0.45), sigma: 3)
         var row = [Float](repeating: 0.18, count: w)
         let soft = blurred(squareWave(width: 144, period: 40, low: 0.06, high: 0.30), sigma: 5)
@@ -108,7 +111,8 @@ final class LensBlurTests: XCTestCase {
         var values = [Float](), matte = [Float]()
         for y in 0..<h {
             for x in 0..<w {
-                values.append(x < 96 ? softSubject ? shoulder[x] : ((x / 4 + y / 4) % 2 == 0 ? 0.06 : 0.30) : row[x])
+                values.append(x < 96 ? softSubject ? shoulder[x] : ((x / 4 + y / 4) % 2 == 0 ? 0.06 : 0.30)
+                                     : row[x] + (lightBackground ? 0.4 : 0))
                 matte.append(x < 96 ? 1 : 0)
             }
         }
@@ -177,15 +181,18 @@ final class LensBlurTests: XCTestCase {
     }
 
     /// Depth order: a subject that's itself out of focus (its far shoulder) is smoothed from its
-    /// own light only, so it keeps its brightness up to its edge rather than taking on the dark
-    /// background beside it.
+    /// own light only, so by its edge it's the same beside a dark background as beside a light
+    /// one. (Not the same as before: its own stripes, gathered up to the matte's edge, move it
+    /// towards the stripe there, lighter or darker as the stripes fall, by about 0.01.)
     func testASoftSubjectTakesNoBackgroundColour() {
         var s = EditSettings()
         s.lensBlur = 1
-        let (before, after) = lensBlurred(s, makeScene(softSubject: true))
-        let edge = (before: mean(before, x: 72..<96), after: mean(after, x: 72..<96))
+        let (before, dark) = lensBlurred(s, makeScene(softSubject: true))
+        let (_, light) = lensBlurred(s, makeScene(softSubject: true, lightBackground: true))
+        let edge = (before: mean(before, x: 72..<96), dark: mean(dark, x: 72..<96), light: mean(light, x: 72..<96))
         print("LENS BLUR soft subject by the edge: \(edge)")
-        XCTAssertEqual(edge.after, edge.before, accuracy: 0.015, "no background on the subject")
+        XCTAssertNotEqual(edge.dark, edge.before, accuracy: 0.005, "the subject smoothed")
+        XCTAssertEqual(edge.light, edge.dark, accuracy: 0.003, "no background on the subject")
     }
 
     // MARK: The noise put back

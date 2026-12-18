@@ -10,7 +10,7 @@ import Foundation
 /// - The blur added at each point follows the blur already there (`DefocusMap`): its radius is
 ///   strength × `stretch` × σ, so what's in focus stays as it is, mask or not, the subject's own
 ///   falloff (a far shoulder) is smoothed as the background is, and the far background gets the
-///   most. At Lens Blur 1 the blur there is about doubled (two stops faster).
+///   most. At Lens Blur 1 the blur there is about 2.5 times (two and a half stops faster).
 /// - Gathered only from what's already out of focus (`blur(light · w) / blur(w)`), so anything
 ///   sharp never bleeds into it (no halo); and, with a Subject, in depth order: the subject's soft
 ///   parts only from the subject, the rest only from the rest, so no background colour on a soft
@@ -22,8 +22,10 @@ enum LensBlur {
     /// The widest kernel, at Lens Blur 1: a share of the picture's long edge.
     static let radiusAtOne = 0.03
     /// The kernel's radius per σ of blur already there, at Lens Blur 1: σ √3 more doubles it (σs
-    /// add in quadrature), and the soft kernel's σ is about 0.39 of its radius.
-    static let stretch = 3.0.squareRoot() / 0.39
+    /// add in quadrature), and the soft kernel's σ is about 0.39 of its radius. Then 1.3 times
+    /// that, the strength it was tuned at while the defocus map read backgrounds about 1.3 times
+    /// their blur (Dec 18, owner: keep the look), so about 2.5 times the blur there.
+    static let stretch = 1.3 * 3.0.squareRoot() / 0.39
     /// What's gathered from: out of focus from σ 0.6 px (at the defocus map's 1500 px), fully from 1.6.
     static let focusRamp: (lo: Double, hi: Double) = (0.6, 1.6)
     /// The gather's weights shrunk by this (px at 1500), so no sharp edge, and nothing across the

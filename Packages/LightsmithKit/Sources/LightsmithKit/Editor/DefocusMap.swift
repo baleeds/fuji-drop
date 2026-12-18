@@ -11,8 +11,8 @@ import Foundation
 /// reading kept where its blur is in the range that scale reads well, so a soft edge is read
 /// where it's an edge at all; where strong crisp edges are dense at full size it's in focus,
 /// whatever the coarser scales read (fine texture averages into soft-looking edges there).
-/// Spread over the rest from ever wider rings of readings (flat areas have none), the subject's
-/// and the rest's apart, then along the picture's edges (a guided filter).
+/// Spread over the rest from ever wider rings of readings (flat areas have none), then along the
+/// picture's edges (a guided filter), the subject's and the rest's apart.
 ///
 /// Measured on the CPU at `longEdge` from the light sRGB-encoded (the masks' guide, which follows
 /// no slider), once per decode (held, `HeldMaps`).
@@ -28,11 +28,16 @@ enum DefocusMap {
     static let scales: [(k: Int, lo: Float, hi: Float, floor: Float)] = [
         (1, 0, 2, 0.03), (2, 1, 2, 0.02), (4, 1, 2, 0.02), (8, 1, 3, 0.02),
     ]
-    /// A full-size edge this strong (luma per pixel) and this sharp (σ, px) is in focus, and so is
-    /// what's within `crispReach` px of many of them.
+    /// The blur the reading itself adds (σ², in the scale's own pixels): the central-difference
+    /// gradient's, and at the shrunk scales the block average's too. Taken away in quadrature,
+    /// or σ 3 px reads 4.3 (a step blurred by σ 0.5…16 px, Dec 18: 0.54…0.59 at full size,
+    /// 0.67…0.78 shrunk, whatever the σ).
+    static func readingBlur(k: Int) -> Float { k == 1 ? 0.56 : 0.73 }
+    /// A full-size edge this strong (luma per pixel) and this sharp (σ as read, px, the reading's own
+    /// blur not taken away) is in focus, and so is what's within `crispReach` px of many of them.
     static let crispGradient: Float = 0.04, crispSigma: Float = 1.2, crispReach: Float = 6
-    /// Outside the subject an in-focus area narrower than twice this (px at `longEdge`) inside blur
-    /// is read as blurred too: depth changes smoothly but at an object's edge, so thin sharp things
+    /// Outside the subject an in-focus area narrower than twice this (px of the plane measured, as
+    /// `crispReach`: at `longEdge` but for smaller photos) inside blur is read as blurred too: depth changes smoothly but at an object's edge, so thin sharp things
     /// inside blur (a garland's twigs, high-contrast and sharpened in camera) are misread, not in
     /// focus. A wall, the ground or a log in the focus plane is wider.
     static let sharpMinimum: Float = 12
@@ -63,10 +68,12 @@ enum DefocusMap {
     /// the same size.
     static func measure(_ g: Plane, matte a: Plane?) -> Plane {
         let (w, h) = (g.w, g.h)
-        // The matte's edge, widened: not read.
+        // The matte's edge, widened: not read. Partly covered pixels, or a step (a hard matte has
+        // none partly covered, and the step from the subject to a dark background read as crisp).
         var matteEdge = Plane(width: w, height: h)
         if let a {
-            for i in a.v.indices where a.v[i] > 0.02 && a.v[i] < 0.98 { matteEdge.v[i] = 1 }
+            let most = a.morphed(radius: 1, larger: true), least = a.morphed(radius: 1, larger: false)
+            for i in a.v.indices where a.v[i] > 0.02 && a.v[i] < 0.98 || most.v[i] - least.v[i] > 0.5 { matteEdge.v[i] = 1 }
             matteEdge = matteEdge.maximum(radius: 4)
         }
         var num = Plane(width: w, height: h), conf = Plane(width: w, height: h), crisp = Plane(width: w, height: h)
@@ -80,9 +87,10 @@ enum DefocusMap {
             for i in m0.v.indices where edge[i] && ek.v[i] < 0.01 && m0.v[i] > s.floor {
                 let ratio = m0.v[i] / max(m1.v[i], 1e-6)
                 guard ratio > 1 else { continue }
-                let sk = sigma0 / max(ratio * ratio - 1, 1e-6).squareRoot()
+                let read = sigma0 / max(ratio * ratio - 1, 1e-6).squareRoot()
                 // Strong, crisp edges at full size: defocus can't make them, so they're in focus.
-                if s.k == 1, m0.v[i] > crispGradient, sk < crispSigma { crisp.v[i] = 1 }
+                if s.k == 1, m0.v[i] > crispGradient, read < crispSigma { crisp.v[i] = 1 }
+                let sk = max(read * read - readingBlur(k: s.k), 0).squareRoot()
                 guard sk >= s.lo, sk <= s.hi else { continue }
                 c.v[i] = m0.v[i]
                 cs.v[i] = m0.v[i] * sk * Float(s.k)
@@ -97,8 +105,6 @@ enum DefocusMap {
         // averaged into soft-looking edges there).
         let density = crisp.shrunk(by: 2).gaussian(crispReach / 2).resized(width: w, height: h)
         let focus = density.map { Float(1 - smoothstep(Double($0), 0.01, 0.05)) }
-        // Pixels of this plane per pixel at `longEdge`.
-        let scale = Float(max(w, h)) / Float(longEdge)
 
         // Spread: the subject's readings over the subject, the rest's over the rest, each from near
         // to far (each pass where the one before had nothing in reach), the part's own mean where
@@ -127,14 +133,16 @@ enum DefocusMap {
             // The rest (not the subject): sharp only in areas of some size, a closing (the largest
             // nearby, then the smallest of those).
             if index == 0 {
-                let r = max(Int((sharpMinimum * scale).rounded()), 1)
+                let r = Int(sharpMinimum)
                 spread = spread.morphed(radius: r, larger: true).morphed(radius: r, larger: false)
             }
-            out.add(spread.times(part))
+            // Along the picture's edges, each part on its own: one across the matte's edge mixes
+            // the background's blur into the subject's edge (beside a dark background its last
+            // 12 px read σ 0.3…1.4, beside a light one 3…3.6).
+            out.add(Plane.guided(g, spread, radius: 12, eps: 1e-3).times(part))
         }
-        var guided = Plane.guided(g, out, radius: 12, eps: 1e-3)
-        for i in guided.v.indices { guided.v[i] = min(max(guided.v[i], 0), sigmaMax) }
-        return guided
+        for i in out.v.indices { out.v[i] = min(max(out.v[i], 0), sigmaMax) }
+        return out
     }
 }
 
