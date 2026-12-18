@@ -144,7 +144,7 @@ final class RenderCostProbeTests: XCTestCase {
         var noFaces = s
         noFaces.clearFaceEnhance()
         let parts: [(String, WritableKeyPath<EditSettings, Double>)] =
-            [("skin", \.faceSkin), ("eyes", \.faceEyes), ("teeth", \.faceTeeth), ("lips", \.faceLips), ("hair", \.faceHair),
+            [("skin", \.faceSkin), ("blemishes", \.faceBlemishes), ("eyes", \.faceEyes), ("teeth", \.faceTeeth), ("lips", \.faceLips), ("hair", \.faceHair),
              ("brow shadow", \.faceBrowShadow), ("under eyes", \.faceUnderEyes)]
         let guide = EditRenderer.finishWithGuide(p.held, settings: s, analysis: p.analysis, masks: masks, keepGuide: true).guide
         var report = "MASK COST \(p.source.url.lastPathComponent), \(masks.faces?.faces.count ?? 0) faces, regions \(s.masksInUse.map { "\($0)" })\n"

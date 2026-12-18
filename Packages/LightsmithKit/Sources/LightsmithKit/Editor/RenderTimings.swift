@@ -37,7 +37,7 @@ public enum RenderTimings {
         // Auto takes the faces as measured, not widened to heads and necks as the masks' are.
         let s = try AutoAdjust.solve(source, settings: opened, faces: reading.faces).withRegions(masks).settings
         out.line("edit: Auto with its regions; masks in use \(s.masksInUse.map { "\($0)" }.sorted()), \(faces.count) faces"
-                 + ", Face Enhance \(s.faceSkin > 0 ? "on" : "off")")
+                 + ", Face Enhance \(s.usesFaces ? "on" : "off")")
 
         // "No masks": the same edit with its regions and Face Enhance off, so nothing measures
         // masks (`EditRenderer.render` measures them for an edit that needs them and has none).

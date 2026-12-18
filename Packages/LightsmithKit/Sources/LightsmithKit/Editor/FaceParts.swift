@@ -62,6 +62,16 @@ public struct FaceParts: @unchecked Sendable {
             if wholeFrame { lock.withLock { eyeShadows = made } }
             return made
         }
+
+        private var blemishes: [Blemishes.Grid]?
+
+        /// The blemishes found, kept as the eye shadows' grids are.
+        func blemishes(wholeFrame: Bool, _ make: () -> [Blemishes.Grid]) -> [Blemishes.Grid] {
+            if let kept = lock.withLock({ blemishes }) { return kept }
+            let made = make()
+            if wholeFrame { lock.withLock { blemishes = made } }
+            return made
+        }
     }
 
     /// The same faces with their skin widened to heads and necks (`PeopleMask.refiningSkin`: up to

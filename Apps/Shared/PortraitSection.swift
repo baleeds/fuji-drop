@@ -20,7 +20,7 @@ enum PortraitSection: String, CaseIterable, Identifiable {
         case .skin:
             return [.layer(.skin, .highlights, title: "Shine")]
                 + [MaskSlider.uniformity, .temperature, .tint, .saturation].map { .layer(.skin, $0) }
-        case .face: return [.face("Smooth Skin", \.faceSkin)]
+        case .face: return [.face("Smooth Skin", \.faceSkin), .face("Blemishes", \.faceBlemishes)]
         case .eyes:
             return [.face("Brow Shadow", \.faceBrowShadow), .face("Under Eyes", \.faceUnderEyes),
                     .face("Eye Whites", \.faceEyeWhites), .face("Iris", \.faceIris)]

@@ -744,7 +744,7 @@ final class PeopleTests: XCTestCase {
 }
 
 /// Skin smoothing without photos: deep shadows survive the log round trip, and a red blotch on
-/// even skin is evened out while fine texture stays.
+/// even skin is evened out while its light and fine texture stay.
 final class SkinSmoothingTests: XCTestCase {
     private func solid(_ e: CGRect, _ r: Double, _ g: Double, _ b: Double) -> CIImage {
         CIImage(color: CIColor(red: r, green: g, blue: b, alpha: 1, colorSpace: EditRenderer.linearSRGB)!).cropped(to: e)
@@ -755,29 +755,37 @@ final class SkinSmoothingTests: XCTestCase {
         let skin = solid(e, 1, 1, 1)
         for v in [0.0004, 0.0008, 0.0015, 0.004, 0.02, 0.2] {
             let image = solid(e, v, v * 0.8, v * 0.7)
-            let out = EditRenderer.smoothSkin(image, fine: 1, coarse: 4, wide: 12, amount: 1, skin: skin)
+            let out = EditRenderer.smoothSkin(image, faceWidth: 200, amount: 1, skin: skin)
             let px = EditRenderer.rgbaFloats(out, bounds: CGRect(x: 32, y: 32, width: 1, height: 1), colorSpace: EditRenderer.linearSRGB)
             XCTAssertEqual(Double(px[0]) / v, 1, accuracy: 0.03, "linear \(v)")
+            XCTAssertEqual(Double(px[2]) / (v * 0.7), 1, accuracy: 0.03, "linear \(v), blue")
         }
     }
 
-    func testRedBlotchEvenedTextureKept() {
+    func testRedBlotchEvenedLightAndTextureKept() {
         let e = CGRect(x: 0, y: 0, width: 200, height: 200)
         // Even skin with a fine checker (pore-like texture) and a redder blotch in the middle.
         var px = [Float](repeating: 0, count: 200 * 200 * 4)
         for y in 0..<200 { for x in 0..<200 {
             let i = (y * 200 + x) * 4, texture: Float = (x + y) % 2 == 0 ? 1.03 : 0.97
             let blotch: Float = hypot(Float(x - 100), Float(y - 100)) < 18 ? 1 : 0
-            px[i] = 0.30 * texture * (1 + 0.15 * blotch); px[i + 1] = 0.20 * texture; px[i + 2] = 0.16 * texture; px[i + 3] = 1
+            px[i] = 0.30 * texture * (1 + 0.3 * blotch); px[i + 1] = 0.20 * texture; px[i + 2] = 0.16 * texture; px[i + 3] = 1
         } }
         let image = CIImage(bitmapData: px.withUnsafeBufferPointer { Data(buffer: $0) }, bytesPerRow: 200 * 16, size: e.size,
                             format: .RGBAf, colorSpace: EditRenderer.linearSRGB)
-        let out = EditRenderer.smoothSkin(image, fine: 1, coarse: 7, wide: 24, amount: 1, skin: solid(e, 1, 1, 1))
+        let out = EditRenderer.smoothSkin(image, faceWidth: 600, amount: 1, skin: solid(e, 1, 1, 1))
         let a = EditRenderer.rgbaFloats(image, bounds: e, colorSpace: EditRenderer.linearSRGB)
         let b = EditRenderer.rgbaFloats(out, bounds: e, colorSpace: EditRenderer.linearSRGB)
         func redShare(_ p: [Float], _ x: Int, _ y: Int) -> Float { let i = (y * 200 + x) * 4; return p[i] / (p[i] + p[i + 1] + p[i + 2]) }
         let before = redShare(a, 100, 100) - redShare(a, 160, 160), after = redShare(b, 100, 100) - redShare(b, 160, 160)
         XCTAssertLessThan(after, before * 0.6, "blotch's redness reduced")
+        // Light: the channels' mean in stops, as the log curve has it, doesn't move.
+        func light(_ p: [Float], _ x: Int, _ y: Int) -> Float {
+            let i = (y * 200 + x) * 4, toe = Float(pow(2.0, -8.0))
+            return (log2(p[i] + toe) + log2(p[i + 1] + toe) + log2(p[i + 2] + toe)) / 3
+        }
+        XCTAssertEqual(light(b, 100, 100), light(a, 100, 100), accuracy: 0.01, "the blotch's light kept")
+        XCTAssertEqual(light(b, 160, 160), light(a, 160, 160), accuracy: 0.01, "the skin's light kept")
         func texture(_ p: [Float]) -> Float { abs(p[(160 * 200 + 160) * 4 + 1] - p[(160 * 200 + 161) * 4 + 1]) }
         XCTAssertGreaterThan(texture(b), texture(a) * 0.9, "fine texture kept")
     }

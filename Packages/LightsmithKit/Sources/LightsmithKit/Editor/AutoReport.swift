@@ -40,6 +40,7 @@ extension AutoAdjust {
         add("Color", "Saturation", before.saturation, after.saturation, slider)
 
         add("Face Enhance", "Skin", before.faceSkin, after.faceSkin, unit)
+        add("Face Enhance", "Blemishes", before.faceBlemishes, after.faceBlemishes, unit)
         add("Face Enhance", "Eyes", before.faceEyes, after.faceEyes, unit)
         add("Face Enhance", "Teeth", before.faceTeeth, after.faceTeeth, unit)
         add("Face Enhance", "Lips", before.faceLips, after.faceLips, unit)

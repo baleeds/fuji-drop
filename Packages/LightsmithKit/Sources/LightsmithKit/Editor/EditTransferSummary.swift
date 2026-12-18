@@ -51,6 +51,7 @@ extension CopiedEdit {
             if s.colorStudio != ColorStudio() { parts.append("Color Editor") }
         case .faces:
             add("Smooth Skin", \.faceSkin)
+            add("Blemishes", \.faceBlemishes)
             pair("Eyes", ("Eye Whites", \.faceEyeWhites), ("Iris", \.faceIris))
             add("Teeth", \.faceTeeth)
             add("Lips", \.faceLips)

@@ -38,7 +38,7 @@ for now, as Face Enhance does today.
 |---|---|---|
 | **Person** | Exposure, Contrast, Highlights, Shadows | The person's light (today People's Exposure and Contrast) |
 | **Skin** | Shine, Uniformity, Temperature, Tint, Saturation | All of each person's skin (today's Skin mask: face, neck, arms, hands). Shine is today's Skin Highlights. |
-| **Face** | Smooth Skin | Each face's skin only (Face Enhance), as today |
+| **Face** | Smooth Skin, Blemishes | Each face's skin only (Face Enhance). Smooth Skin evens redness without touching the light; Blemishes heals small red spots (Dec 18) |
 | **Eyes** | Brow Shadow, Under Eyes, Eye Whites, Iris | |
 | **Mouth** | Lips, Teeth | |
 | **Hair** | Definition, Color | |
@@ -286,7 +286,7 @@ the owner before the next.
   - Person: Exposure, Contrast, Highlights, Shadows. People's Lens Blur from older edits shows
     here only while it's set.
   - Skin: Shine (its Highlights), Uniformity, Temperature, Tint, Saturation.
-  - Face: Smooth Skin.
+  - Face: Smooth Skin, Blemishes (Dec 18).
   - Eyes: Brow Shadow, Under Eyes, Eye Whites, Iris.
   - Mouth: Lips, Teeth.
   - Hair: Definition, Color.
@@ -365,12 +365,40 @@ the owner before the next.
 
 Later, not scheduled:
 - per-person adjustments, remembered by face
-- Wrinkles and Blemishes in Face
+- Wrinkles in Face (Blemishes is built, Dec 18)
 - Skin as a mask in Masks
-- **Better skin smoothing** (owner, Dec 17). In the owner's experience, Smooth Skin's largest
+- **Better skin smoothing** (owner, Dec 17; built Dec 18, below). In the owner's experience, Smooth Skin's largest
   effect today is to blur the face's shadows, its shading and depth, into other parts of the
   face, rather than to even the skin. There's probably a smarter algorithm for the result
   wanted. Today's (`EditRenderer`, `smoothSkin`): a frequency separation in stops. Fine detail
   and the face's low-frequency shape are kept, and the band between has its light and dark
   (up to `coarse`) and its colour (up to `wide`) reduced where they depart from the skin
   around them.
+
+## Smooth Skin and Blemishes (Dec 18)
+
+Built from the prototype in tools/skin-smoothing (its README has the samples and the
+measurements). The owner chose to split it into two sliders: old edits switch to the new Smooth
+Skin at their saved amount, Blemishes off, and Auto sets Smooth Skin only.
+
+- **Smooth Skin** (`faceSkin`, same key; `EditRenderer.smoothSkin`): skin's colour in stops is
+  modelled as melanin and haemoglobin (`Blemishes.haemoglobin`, `melanin`). Only haemoglobin is
+  evened, against the skin's own average round it (6 % of the face's width), with pores kept.
+  Raised redness is taken away almost entirely, and paler than average only a little. Its
+  direction has no light in it, so the face's shading, shape and relief don't move. The old
+  algorithm, which blurred the shading, is gone.
+- **Blemishes** (`faceBlemishes`, version 33, saved as 33 only when used; `Blemishes.swift`):
+  - Each face is searched once on a grid (at most 400 px wide) from the base-exposure decode
+    and kept with the faces, as Eye Shadows' grids are.
+  - A blemish is a patch of any shape that is clearly redder than the skin round it, not browner
+    (moles, freckles, stubble), and not much darker (hair, holes). It must be 0.5–5 % of the
+    face's width and not long and thin (a crease). Its peak must stand out by 5× the face's own
+    spread of redness and by 4× the local noise.
+  - It must lie well inside the skin, in lit skin away from the light's edges, and off the nose
+    tip and wings.
+  - Brightness is judged relative to the face's bright skin, so an underexposed photo finds the
+    same spots.
+  - Healed in stops: filled from the clean skin round it, with pore texture put back.
+- Not done: a guard for clipped red channels, detection on a denoised picture for high ISO, and
+  colour edges under mixed light. Nothing was tried on a phone or the Mac app by hand. CI builds
+  and runs the tests.

@@ -129,8 +129,15 @@ import Foundation
 ///   when it next changes. Only edits that use something new are saved as 32 (`usesPortraitFormat`),
 ///   so older apps, which would drop it, leave those alone; each pair's first half keeps its old
 ///   key, which older apps read as both.
+/// - 33: Face Enhance's Blemishes (`faceBlemishes`; `Blemishes`): small red patches on the skin
+///   healed from the skin round them. Smooth Skin (`faceSkin`, same key) became redness evening
+///   that leaves the face's light alone (docs/PORTRAIT-PLAN.md); earlier edits render with it at
+///   their saved amount. Only edits that use Blemishes are saved as 33, so older apps, which would
+///   drop it, leave those alone.
 public struct EditSettings: Codable, Equatable, Sendable {
-    public static let currentVersion = 32
+    public static let currentVersion = 33
+    /// The first version with Blemishes; edits without it save as an earlier one.
+    static let blemishesVersion = 33
     /// The first version of the Portrait plan's format; edits without it save as an earlier one.
     static let portraitVersion = 32
     /// The first version with Brow Shadow and Under Eyes; edits without them save as an earlier one.
@@ -483,6 +490,9 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// Face Enhance, 0…1 each, from the face parts (`FaceParts`): skin evened out; eyes (whites
     /// cleaner and brighter, irises livelier); teeth whiter; lips livelier.
     public var faceSkin: Double = 0
+    /// Blemishes, 0…1: small red patches (spots, pimples) healed from the clean skin round them
+    /// (`Blemishes`), apart from Smooth Skin's evening (version 33).
+    public var faceBlemishes: Double = 0
     /// Eye Whites: whiter and brighter; Iris: livelier (saturation and a little sharpening).
     /// Eye Whites is stored under Eyes' old key (`faceEyes`), which apps from before version 32
     /// read as both.
@@ -515,12 +525,12 @@ public struct EditSettings: Codable, Equatable, Sendable {
     public var faceUnderEyes: Double = 0
     var usesEyeShadows: Bool { faceBrowShadow > 0.001 || faceUnderEyes > 0.001 }
     public var usesFaces: Bool {
-        faceSkin > 0.001 || faceEyes > 0.001 || faceTeeth > 0.001 || faceLips > 0.001 || faceHair > 0.001 || usesEyeShadows
+        faceSkin > 0.001 || faceBlemishes > 0.001 || faceEyes > 0.001 || faceTeeth > 0.001 || faceLips > 0.001 || faceHair > 0.001 || usesEyeShadows
     }
     /// Every Face Enhance amount off.
     public mutating func clearFaceEnhance() {
         (faceSkin, faceEyes, faceTeeth, faceLips, faceHair) = (0, 0, 0, 0, 0)
-        (faceBrowShadow, faceUnderEyes) = (0, 0)
+        (faceBrowShadow, faceUnderEyes, faceBlemishes) = (0, 0, 0)
     }
     /// Whether rendering needs the masks measured, and with face parts (Face Enhance, and Skin,
     /// which is exact on faces): the editor and the save ask the same. The Subject's and the
@@ -827,7 +837,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
             layers = o.layers
             (faceSkin, faceTeeth, faceLips) = (o.faceSkin, o.faceTeeth, o.faceLips)
             (faceEyeWhites, faceIris, faceHairDefinition, faceHairColor) = (o.faceEyeWhites, o.faceIris, o.faceHairDefinition, o.faceHairColor)
-            (faceBrowShadow, faceUnderEyes) = (o.faceBrowShadow, o.faceUnderEyes)
+            (faceBrowShadow, faceUnderEyes, faceBlemishes) = (o.faceBrowShadow, o.faceUnderEyes, o.faceBlemishes)
         case .detail:
             (texture, clarity, sharpening, noise) = (o.texture, o.clarity, o.sharpening, o.noise)
             lensBlur = o.lensBlur
@@ -873,7 +883,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         case vertical, horizontal, focal35
         case rotation, mirrored
         case layers, removals
-        case noise, faceSkin, faceTeeth, faceLips, faceBrowShadow, faceUnderEyes
+        case noise, faceSkin, faceBlemishes, faceTeeth, faceLips, faceBrowShadow, faceUnderEyes
         case faceEyeWhites = "faceEyes", faceIris, faceHairDefinition = "faceHair", faceHairColor
         case texture, clarity, sharpening, lensBlur
         case stock, stockAmount
@@ -943,6 +953,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         noise = try c.decodeIfPresent(Noise.self, forKey: .noise)
         removals = try c.decodeIfPresent([Removal].self, forKey: .removals) ?? []
         faceSkin = try c.decodeIfPresent(Double.self, forKey: .faceSkin) ?? 0
+        faceBlemishes = try c.decodeIfPresent(Double.self, forKey: .faceBlemishes) ?? 0
         faceEyeWhites = try c.decodeIfPresent(Double.self, forKey: .faceEyeWhites) ?? 0
         // Before version 32, one value for both halves.
         faceIris = try c.decodeIfPresent(Double.self, forKey: .faceIris) ?? faceEyeWhites
@@ -1005,7 +1016,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
     var forStorage: EditSettings {
         var s = self
         // The newest feature it uses, else the oldest version this format is still read as.
-        let uses = [(Self.portraitVersion, usesPortraitFormat), (Self.eyeShadowsVersion, usesEyeShadows), (Self.studioVersion, studio != nil || refinedVersion != nil), (Self.sharpenerVersion, noise?.usesSharpenerControls == true), (Self.softenVersion, soften > 0.001), (Self.skinUniformityVersion, activeLayers.contains { $0.adjustments.usesUniformity }),
+        let uses = [(Self.blemishesVersion, faceBlemishes > 0.001), (Self.portraitVersion, usesPortraitFormat), (Self.eyeShadowsVersion, usesEyeShadows), (Self.studioVersion, studio != nil || refinedVersion != nil), (Self.sharpenerVersion, noise?.usesSharpenerControls == true), (Self.softenVersion, soften > 0.001), (Self.skinUniformityVersion, activeLayers.contains { $0.adjustments.usesUniformity }),
                     (Self.maskColorToolsVersion, activeLayers.contains { $0.adjustments.usesColorTools }),
                     (Self.drawnHighlightsVersion, activeLayers.contains { $0.region.isDrawn && $0.adjustments.usesHighlights }),
                     (Self.lensBlurVersion, abs(lensBlur) > 0.001 || activeLayers.contains { $0.adjustments.usesLensBlur }), (Self.removalsVersion, !removals.isEmpty), (Self.uprightVersion, usesUpright), (Self.maskSelectionsVersion, layers.contains { $0.isCombined || $0.isDrawn }),

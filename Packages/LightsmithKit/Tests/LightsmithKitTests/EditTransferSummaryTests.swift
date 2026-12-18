@@ -47,9 +47,10 @@ final class EditTransferSummaryTests: XCTestCase {
         if let i = s.layerIndex(.background) { s.layers.remove(at: i) }
         s.layers.append(Mask(gradient: .standard(.linearGradient), adjustments: .init(exposure: -0.3)))
         s.faceSkin = 0.4
+        s.faceBlemishes = 0.5
         let copied = CopiedEdit(settings: s, auto: auto)
         XCTAssertEqual(copied.summary(.regions, mode: .fixed), "Sky · removes Background · 1 gradient")
-        XCTAssertEqual(copied.summary(.faces, mode: .fixed), "Smooth Skin +40")
+        XCTAssertEqual(copied.summary(.faces, mode: .fixed), "Smooth Skin +40 · Blemishes +50")
     }
 
     func testLookAndGeometry() {
