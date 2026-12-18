@@ -51,7 +51,7 @@ final class MaskTests: XCTestCase {
         let s = try XCTUnwrap(EditSettings.decode(Data(#"{"version":16,"faceSkin":0.5}"#.utf8)))
         XCTAssertEqual(s.layers.map(\.region), [.person, .skin])
         XCTAssertEqual(s.maskItems.count, 1)
-        XCTAssertTrue(s.isAdjusted(s.maskItems[0]))
+        XCTAssertTrue(s.isAdjusted(.mask(s.maskItems[0].id), fresh: EditSettings()))
         XCTAssertEqual(EditSettings.decode(Data(#"{"version":16,"faceSkin":0.5}"#.utf8)), s, "the same every time")
     }
 
@@ -137,8 +137,8 @@ final class MaskTests: XCTestCase {
         s.layers[3].adjustments.exposure = 1
         s.faceEyes = 0.5
         XCTAssertEqual(s.maskItems.map(\.title), ["Person", "Background", "Sky", "Sky"], "a duplicate after its original")
-        XCTAssertTrue(s.isAdjusted(s.maskItems[2]))
-        XCTAssertTrue(s.isAdjusted(s.maskItems[0]), "Face Enhance is People's")
+        XCTAssertTrue(s.isAdjusted(.mask(s.maskItems[2].id), fresh: EditSettings()))
+        XCTAssertTrue(s.isAdjusted(.mask(s.maskItems[0].id), fresh: EditSettings()), "Face Enhance is People's")
         s.resetMaskItem(s.maskItems[0])
         XCTAssertEqual(s.faceEyes, 0)
         XCTAssertEqual(s.layers.count, 5, "reset keeps the layers")

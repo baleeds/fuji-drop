@@ -58,12 +58,6 @@ extension EditSettings {
         return items.first { $0.layers.contains { $0.id == selected } } ?? items.first
     }
 
-    /// Whether Portrait changes the picture: its Person's or Skin's sliders (the person and skin
-    /// layers), Face Enhance, or someone's own values (its tab's dot).
-    public var usesPortrait: Bool {
-        !self[.person].isIdentity || !self[.skin].isIdentity || usesFaces || portraitPeople.contains { !$0.values.isEmpty }
-    }
-
     /// Portrait's Person and Skin can be adjusted (both editors): a person was found (`masks`; nil
     /// until they are), or they're in use.
     public func portraitHasPeople(found masks: EditMasks?) -> Bool {
@@ -191,11 +185,6 @@ extension EditSettings {
     public mutating func removeMaskItem(_ item: MaskItem) {
         removeLayer(id: item.id)
         if item.isPeople { resetMaskItem(item) }
-    }
-
-    /// Whether the item changes the picture (People: or Face Enhance).
-    public func isAdjusted(_ item: MaskItem) -> Bool {
-        item.layers.contains(where: \.isActive) || (item.isPeople && usesFaces)
     }
 
     /// The Masks tool's +: a new layer on the region's mask, on top of the rest (People: its

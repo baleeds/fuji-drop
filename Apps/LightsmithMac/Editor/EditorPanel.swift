@@ -329,7 +329,7 @@ private struct ToolTabs: View {
         HStack(spacing: 2) {
             ForEach(Array(tools.enumerated()), id: \.element) { index, tool in
                 IconTab(title: tool.rawValue, systemImage: tool.systemImage, selected: model.tool == tool,
-                        dot: model.isAdjusted(tool), number: index + 1) { model.showTool(tool) }
+                        dot: model.changes.contains(.tool(tool)), number: index + 1) { model.showTool(tool) }
             }
         }
     }
@@ -887,8 +887,8 @@ private struct ColorControls: View {
         HStack(spacing: 6) {
             TabBar {
                 HStack(spacing: 2) {
-                    ForEach(MacEditorModel.ColorPage.allCases) { page in
-                        PageTab(title: page.rawValue, selected: model.colorPage == page, dot: model.isAdjusted(page)) {
+                    ForEach(ColorPage.allCases) { page in
+                        PageTab(title: page.rawValue, selected: model.colorPage == page, dot: model.changes.contains(.color(page))) {
                             model.colorPage = page
                         }
                     }
@@ -1383,7 +1383,7 @@ private struct MaskControls: View {
                     .onExitCommand { renaming = nil }
             } else {
                 Text(item.title).lineLimit(1)
-                if model.settings.isAdjusted(item) {
+                if model.isAdjusted(.mask(item.id)) {
                     Circle().fill(Color.accentColor).frame(width: 5, height: 5)
                 }
             }
@@ -1664,7 +1664,7 @@ private struct MaskSliders: View {
         }
         if region.hasColorTools {
             let adjustments = $model.settings[layer: layer.id]
-            let edited = { (page: MaskColorPage) in page.isAdjusted(adjustments.wrappedValue) }
+            let edited = { (page: MaskColorPage) in model.isAdjusted(.maskColor(layer.id, page)) }
             let open = model.maskColorPage != nil
             Button {
                 withAnimation(.easeOut(duration: 0.15)) { model.maskColorPage = open ? nil : .ranges }
@@ -1674,7 +1674,7 @@ private struct MaskSliders: View {
                         .font(.system(size: 9, weight: .bold))
                         .rotationEffect(.degrees(open ? 90 : 0))
                     Text("COLOR TOOLS").font(.caption.weight(.semibold)).tracking(0.8)
-                    if !open, MaskColorPage.allCases.contains(where: edited) {
+                    if !open, model.isAdjusted(.maskColor(layer.id, nil)) {
                         Circle().fill(Color.lightsmith).frame(width: 5, height: 5)
                     }
                     Spacer()
@@ -1784,7 +1784,7 @@ private struct PortraitControls: View {
         let ready = person == nil || model.portraitSplitReady
         ForEach(PortraitSection.allCases) { section in
             Group {
-                SectionHeader(section.rawValue, dot: person.map { section.isOverridden(model.settings, person: $0) } ?? false)
+                SectionHeader(section.rawValue, dot: person != nil && model.isAdjusted(section.scope(person: person)))
                 ForEach(section.sliders(in: model.settings, person: person), id: \.self) { slider($0, person: person) }
             }
             .disabled((section.isPeople ? !people : !faces) || !ready)
@@ -1802,7 +1802,7 @@ private struct PortraitControls: View {
                 EditSlider(title, value: v.value, range: SliderRange.unit, defaultValue: v.default, model: model)
             }
         }
-        .environment(\.sliderTitleAccent, PortraitSection.isOverridden(slider, in: model.settings, person: person))
+        .environment(\.sliderTitleAccent, PortraitSection.scope(slider, person: person).map(model.isAdjusted) ?? false)
     }
 }
 

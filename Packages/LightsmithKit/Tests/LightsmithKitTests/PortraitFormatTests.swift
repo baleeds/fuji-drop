@@ -273,23 +273,23 @@ final class PortraitFormatTests: XCTestCase {
     /// aren't in the Masks list; Reset takes them and Face Enhance back to none.
     func testPortraitIsThePersonAndSkinLayers() {
         var s = EditSettings()
-        XCTAssertFalse(s.usesPortrait)
+        XCTAssertFalse(s.isAdjusted(.tool(.portrait), fresh: EditSettings()))
         s[.person].shadows = 0.3
         XCTAssertNotNil(s.layerIndex(.person))
         XCTAssertNotNil(s.layerIndex(.skin))
         s[.skin].highlights = -0.2
         s.faceIris = 0.4
-        XCTAssertTrue(s.usesPortrait)
+        XCTAssertTrue(s.isAdjusted(.tool(.portrait), fresh: EditSettings()))
         XCTAssertTrue(s.listedMaskItems.isEmpty, "Portrait's layers aren't listed")
         XCTAssertEqual(s.maskItems.count, 1, "one People item of the two layers, unlisted")
         XCTAssertEqual(MaskRegion.person.title, "Person")
         XCTAssertEqual(MaskRegion.person.sliders, [.exposure, .contrast, .highlights, .shadows, .lensBlur])
 
         s.resetPortrait()
-        XCTAssertFalse(s.usesPortrait)
+        XCTAssertFalse(s.isAdjusted(.tool(.portrait), fresh: EditSettings()))
         XCTAssertNotNil(s.layerIndex(.person), "the layers stay")
         s.setValue(.personExposure, 0.5, person: FaceKey(x: 0.5, y: 0.3, width: 0.1))
-        XCTAssertTrue(s.usesPortrait, "one person's own value")
+        XCTAssertTrue(s.isAdjusted(.tool(.portrait), fresh: EditSettings()), "one person's own value")
     }
 
     /// An older edit's People (the person and skin) opens as Portrait's Person and Skin, its
@@ -301,7 +301,7 @@ final class PortraitFormatTests: XCTestCase {
         XCTAssertLessThan(s.forStorage.version, EditSettings.portraitVersion)
         let back = try XCTUnwrap(EditSettings.decode(s.forStorage.encoded()))
         XCTAssertEqual(back[.person].exposure, 0.3)
-        XCTAssertTrue(back.usesPortrait)
+        XCTAssertTrue(back.isAdjusted(.tool(.portrait), fresh: EditSettings()))
         XCTAssertTrue(back.listedMaskItems.isEmpty)
     }
 

@@ -40,22 +40,11 @@ extension PortraitPeopleEditing {
     /// Whether a person's sliders can move: their share of the people is measured.
     var portraitSplitReady: Bool { portraitMasks?.split != nil }
 
-    /// Reset's name in Portrait: the person's while one is selected.
-    var portraitResetName: String { portraitSelected == nil ? "Portrait" : "Person" }
-
     /// The strip's menu (long press, right click): face `index`'s person follows All again on
     /// every slider.
     func resetPortraitPerson(_ index: Int) {
         guard let face = portraitFaces.first(where: { $0.index == index }) else { return }
         settings.resetPortrait(person: face.key)
-    }
-
-    /// `s` with Portrait's Reset: a person selected, their own values only (they follow All
-    /// again); else All's and everyone's.
-    func resettingPortrait(_ s: EditSettings) -> EditSettings {
-        var s = s
-        if let person = portraitSelected?.key { s.resetPortrait(person: person) } else { s.resetPortrait() }
-        return s
     }
 }
 

@@ -175,7 +175,7 @@ struct EditorView: View {
                 .accessibilityHint("Switches between the scopes, the histogram and none")
                 .fadesWhileSliding()
                 Menu {
-                    Button("Reset to Original", systemImage: "arrow.counterclockwise") { model.reset() }
+                    Button("Reset to Original", systemImage: "arrow.counterclockwise") { model.resetAll() }
                     if !model.readOnly {
                         Button("Duplicate as Variant", systemImage: "plus.square.on.square") { model.duplicateAsVariant() }
                             .disabled(model.conflict != nil)
@@ -445,11 +445,11 @@ private struct ToolBar: View {
             // Portrait stays while it's the tab shown, so it doesn't go from under the finger.
             ForEach(EditorModel.Tool.panels.filter { $0 != .portrait || model.showsPortrait || model.tool == .portrait }) { tool in
                 icon(tool.systemImage, label: tool.rawValue, selected: model.tool == tool,
-                     adjusted: model.adjustedTools.contains(tool)) { model.tool = tool }
+                     adjusted: model.changes.contains(.tool(tool))) { model.tool = tool }
             }
             Divider().frame(height: 22)
             icon("wrench.and.screwdriver", label: "Tools", selected: false,
-                 adjusted: EditorModel.Tool.modes.contains(where: model.adjustedTools.contains)) { showingTools = true }
+                 adjusted: EditorModel.Tool.modes.contains { model.changes.contains(.tool($0)) }) { showingTools = true }
                 .accessibilityHint("Crop or Remove")
         }
         .padding(.horizontal, 8)
@@ -490,7 +490,7 @@ private struct ToolsSheet: View {
                     model.startTool(tool)
                 } label: {
                     Label(tool.rawValue, systemImage: tool.systemImage)
-                        .editedDot(model.adjustedTools.contains(tool))
+                        .editedDot(model.changes.contains(.tool(tool)))
                         .foregroundStyle(.primary)
                 }
                 .disabled(tool == .remove && model.readOnly)
@@ -899,8 +899,8 @@ private struct ColorControls: View {
 
     var body: some View {
         TabBar {
-            ForEach(EditorModel.ColorPage.allCases) { page in
-                PageTab(title: page.rawValue, selected: model.colorPage == page, dot: model.isAdjusted(page)) {
+            ForEach(ColorPage.allCases) { page in
+                PageTab(title: page.rawValue, selected: model.colorPage == page, dot: model.changes.contains(.color(page))) {
                     if page != model.colorPage { Haptics.selection() }
                     model.colorPage = page
                 }
@@ -919,9 +919,9 @@ private struct ColorControls: View {
             EditSlider("Density", value: $model.settings.colorStudio.density, model: model)
             EditSlider("Soften", value: $model.settings.soften, range: SliderRange.unit,
                        defaultValue: EditSettings.defaultSoften, model: model)
-        case .ranges:
+        case .editor:
             RangeControls(model: model)
-        case .wheels:
+        case .balance:
             WheelControls(model: model, grading: $model.settings.colorGrading, offset: $model.settings.colorStudio.master)
         }
     }
@@ -1872,7 +1872,7 @@ private struct MaskControls: View {
                     .padding(.vertical, 4)
             }
             let layer = selected.main, region = layer.region
-            let sliderSections = region.sliderSections, adjustments = model.settings[layer: layer.id]
+            let sliderSections = region.sliderSections
             let sections = EditorModel.maskSections(of: region), shown = model.shownMaskSection(of: sections)
             let sliders = { (title: String) in sliderSections.first { $0.title == title }?.sliders }
             if !model.sectionTabs {
@@ -1886,7 +1886,7 @@ private struct MaskControls: View {
             TabBar {
                 ForEach(sections, id: \.self) { section in
                     // Its dot: its sliders moved, or Color Tools' ranges or wheels set.
-                    let dot = sliders(section).map(adjustments.uses) ?? MaskColorPage.allCases.contains { $0.isAdjusted(adjustments) }
+                    let dot = model.isAdjusted(sliders(section).map { .maskSliders(layer.id, $0) } ?? .maskColor(layer.id, nil))
                     PageTab(title: section, selected: section == shown, dot: dot) {
                         if section != shown { Haptics.selection() }
                         model.maskSection = section
@@ -1910,7 +1910,7 @@ private struct MaskControls: View {
             }
         }
         // The dot at the chip's end, past the ⋯ when there is one.
-        .editedDot(model.settings.isAdjusted(item))
+        .editedDot(model.isAdjusted(.mask(item.id)))
         .accessibilityHint(menu ? "Shows the mask's actions" : "")
     }
 
@@ -2502,7 +2502,7 @@ private struct MaskSectionControls: View {
             let adjustments = $model.settings[layer: layer.id]
             TabBar {
                 ForEach(MaskColorPage.allCases) { page in
-                    PageTab(title: page.rawValue, selected: model.maskColorPage == page, dot: page.isAdjusted(adjustments.wrappedValue)) {
+                    PageTab(title: page.rawValue, selected: model.maskColorPage == page, dot: model.isAdjusted(.maskColor(layer.id, page))) {
                         if page != model.maskColorPage { Haptics.selection() }
                         model.maskColorPage = page
                     }
@@ -2604,7 +2604,7 @@ private struct PortraitControls: View {
         } else {
             TabBar {
                 ForEach(PortraitSection.allCases) { section in
-                    let dot = person.map { section.isOverridden(model.settings, person: $0) } ?? section.isAdjusted(model.settings)
+                    let dot = model.isAdjusted(section.scope(person: person))
                     PageTab(title: section.rawValue, selected: model.portraitSection == section, dot: dot) {
                         if section != model.portraitSection { Haptics.selection() }
                         model.portraitSection = section
@@ -2641,7 +2641,7 @@ private struct PortraitControls: View {
                 EditSlider(title, value: v.value, range: SliderRange.unit, defaultValue: v.default, model: model, display: wholePercent)
             }
         }
-        .environment(\.sliderTitleAccent, PortraitSection.isOverridden(slider, in: model.settings, person: person))
+        .environment(\.sliderTitleAccent, PortraitSection.scope(slider, person: person).map(model.isAdjusted) ?? false)
     }
 }
 

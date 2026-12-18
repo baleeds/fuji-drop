@@ -27,12 +27,9 @@ final class EditorModel: ObservableObject {
 
     typealias Tool = EditorTool
 
-    /// The Color tool's pages: white balance, vibrance, saturation and Density; the colour
-    /// editor's ranges (docs/STOCK-REFINERY-PLAN.md, milestone 5); the wheels with Offset.
-    enum ColorPage: String, CaseIterable, Identifiable {
-        case basic = "Basic", ranges = "Ranges", wheels = "Wheels"
-        var id: String { rawValue }
-    }
+    /// The Color tool's page (the kit's `ColorPage`): white balance, vibrance, saturation and
+    /// Density; the colour editor's ranges (docs/STOCK-REFINERY-PLAN.md, milestone 5); the wheels
+    /// with Offset.
     @Published var colorPage = ColorPage.basic {
         didSet {
             guard colorPage != oldValue else { return }
@@ -50,7 +47,7 @@ final class EditorModel: ObservableObject {
             // The mask whose ranges show may be gone (an undo, a delete, a sync): its dropper with it.
             if !dragging { rangesPageChanged() }
             // The tool bar's dots are hidden mid-drag: worked out when it ends.
-            if !dragging { updateAdjustedTools() }
+            refreshChanges()
             if settings.maskVersions != loadedMaskVersions || settings.removalMasksKey != loadedRemovals { reloadMasks() }
             if settings.noise != oldValue.noise { fills.noiseChanged() }
             // Lens Blur needs the Subject (`EditSettings.usesMeasuredMasks`), from any tool.
@@ -87,14 +84,9 @@ final class EditorModel: ObservableObject {
             }
         }
     }
-    /// The tools whose values differ from a new edit's (their dots in the tool bar; Crop's and
-    /// Remove's on Tools).
-    @Published private(set) var adjustedTools: Set<Tool> = []
-
-    private func updateAdjustedTools() {
-        let adjusted = Set(Tool.allCases.filter { $0.isAdjusted(settings, fresh: fresh) })
-        if adjusted != adjustedTools { adjustedTools = adjusted }
-    }
+    /// The tools' and Color pages' dots (`EditResetting`): the tool bar's, Crop's and Remove's on
+    /// Tools.
+    @Published var changes = EditChanges()
     /// The tab shown: one of `Tool.panels` (Crop and Remove are `frameTool`s).
     @Published var tool = Tool.opening {
         didSet {
@@ -1090,7 +1082,7 @@ final class EditorModel: ObservableObject {
     private(set) var opened = EditSettings()
     /// A new edit of this photo (`EditSettings.cleared` at its base exposure, tuned noise
     /// reduction): what Reset goes back to, and what the tool bar's dots compare with.
-    private var fresh = EditSettings()
+    private(set) var fresh = EditSettings()
     /// What Auto set when it last ran on this variant, saved with it (`Variant.auto`) for
     /// pasting "based on Auto"; nil if it never ran or Reset cleared it. `openedAuto`: as opened.
     /// A change saves itself like a slider's, even when the sliders end up where they were (Reset
@@ -1304,7 +1296,7 @@ final class EditorModel: ObservableObject {
         if slider != nil {
             Haptics.prepareNotch()
         } else {
-            updateAdjustedTools()
+            refreshChanges()
             if unsaved { scheduleAutosave() }
             fillStale()
             requestRender()
@@ -1419,7 +1411,7 @@ final class EditorModel: ObservableObject {
     @Published var timingReport: String?
 
     /// Every slider back to its start (brightness match, tuned noise reduction).
-    func reset() {
+    func resetAll() {
         if settings != fresh { Haptics.reset() }
         autoBaseline = nil
         settings = fresh
@@ -1433,71 +1425,20 @@ final class EditorModel: ObservableObject {
         syncAspect()
     }
 
-    /// Whether the tool's Reset would change anything (Masks: the selected mask; Color: the page).
-    var canReset: Bool {
+    /// What the Reset button covers (`EditResetting`): the selected mask, the Color page shown,
+    /// the selected person, or the whole tool.
+    var shownScope: EditScope {
         switch panelTool {
-        case .masks, .color, .portrait: return resettingShown(settings) != settings
-        default: return settings.differs(in: panelTool.part, from: fresh)
+        case .masks: return selectedItem.map { .mask($0.id) } ?? .tool(.masks)
+        case .color: return .color(colorPage)
+        case .portrait: return .portrait(person: portraitSelected?.key)
+        default: return .tool(panelTool)
         }
     }
 
-    /// What the tool's Reset names: Masks, the selected mask; Color, the page shown.
-    var resetName: String {
-        switch panelTool {
-        case .masks: return selectedItem?.title ?? tool.rawValue
-        case .color: return colorPage.rawValue
-        case .portrait: return portraitResetName
-        default: return panelTool.rawValue
-        }
-    }
-
-    /// Whether a Color page's values differ from a new edit's (its chip's dot).
-    func isAdjusted(_ page: ColorPage) -> Bool { resetting(page, settings) != settings }
-
-    /// The tool's Reset button: its values back to a new edit's; Masks, the selected mask's only; Color, the page shown.
-    func resetTool() {
+    func didReset(geometryChanged: Bool) {
         Haptics.reset()
-        settings = resettingShown(settings)
-        if cropping { syncAspect() }
-    }
-
-    /// `s` with what the tool's Reset covers as a new edit has it: the selected mask, the Color
-    /// page shown, or the whole tool.
-    private func resettingShown(_ s: EditSettings) -> EditSettings {
-        switch panelTool {
-        case .masks: return resettingSelectedMask(s)
-        case .color: return resetting(colorPage, s)
-        case .portrait: return resettingPortrait(s)
-        default:
-            var s = s
-            s.copy(panelTool.part, from: fresh)
-            return s
-        }
-    }
-
-    /// `s` with one Color page's values as a new edit has them.
-    private func resetting(_ page: ColorPage, _ s: EditSettings) -> EditSettings {
-        var s = s
-        switch page {
-        case .basic:
-            // The whole tool, then the other pages put back.
-            var (grading, studio) = (s.colorGrading, s.colorStudio)
-            studio.density = 0
-            s.copy(.color, from: fresh)
-            (s.colorGrading, s.colorStudio) = (grading, studio)
-        case .ranges: s.colorStudio.ranges = []
-        case .wheels:
-            s.colorGrading = fresh.colorGrading
-            s.colorStudio.master = ColorGrading.Wheel()
-        }
-        return s
-    }
-
-    /// `s` with the selected mask's adjustments at none; the layer stays.
-    private func resettingSelectedMask(_ s: EditSettings) -> EditSettings {
-        var s = s
-        if let item = selectedItem { s.resetMaskItem(item) }
-        return s
+        if geometryChanged { syncAspect() }
     }
 
     /// A tap on the picture with the dropper armed. `point` is normalized in the shown image.
@@ -1626,7 +1567,7 @@ final class EditorModel: ObservableObject {
 
     /// The Ranges page showing, nil when none is.
     private var rangesTarget: RangesTarget? {
-        if frameTool == nil, tool == .color, colorPage == .ranges { return .photo }
+        if frameTool == nil, tool == .color, colorPage == .editor { return .photo }
         return maskStudioLayer.map { .mask($0) }
     }
     /// The Ranges page last shown: left (another tab, page, section or mask), the dropper and
@@ -2705,6 +2646,6 @@ enum EditorError: LocalizedError {
 
 extension EditorModel: MaskPartEditing {}
 
-extension EditorModel: PortraitPeopleEditing {}
+extension EditorModel: PortraitPeopleEditing, EditResetting {}
 
 extension EditorModel: PasteEditor {}

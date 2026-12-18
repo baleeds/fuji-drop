@@ -4,9 +4,6 @@ import LightsmithKit
 typealias EditorTool = EditTool
 
 extension EditTool {
-    /// Whether the edit's values for this tool differ from a new edit's (`fresh`): its tab's dot.
-    func isAdjusted(_ s: EditSettings, fresh: EditSettings) -> Bool { s.isAdjusted(.tool(self), fresh: fresh) }
-
     var systemImage: String {
         switch self {
         case .stock: return "film"
@@ -19,11 +16,6 @@ extension EditTool {
         case .remove: return "eraser"
         }
     }
-}
-
-extension MaskColorPage {
-    /// Whether the mask has edits on this page (its tab's dot).
-    func isAdjusted(_ a: EditSettings.MaskAdjustments) -> Bool { self == .ranges ? a.usesRanges : a.usesWheels }
 }
 
 /// How the Remove tool marks (docs/REMOVE-PLAN.md): an object Vision selects, or exactly what's

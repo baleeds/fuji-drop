@@ -23,14 +23,6 @@ final class MacEditorModel: ObservableObject {
 
     typealias Tool = EditorTool
 
-    /// The Color tool's pages: Basic as on the iPhone, then the colour editor's (`ColorStudio`):
-    /// its ranges and the four balance wheels. Curves and the warp mesh are the Refinery's
-    /// (docs/STOCK-REFINERY-PLAN.md); their prototype pages are in git (commit 5e8c0d4).
-    enum ColorPage: String, CaseIterable, Identifiable {
-        case basic = "Basic", editor = "Editor", balance = "Balance"
-        var id: String { rawValue }
-    }
-
     /// What the colour dropper (`pickingColor`) adds: a range, or a point on the Refinery's curve.
     enum ColorPick { case range, curvePoint }
 
@@ -97,6 +89,7 @@ final class MacEditorModel: ObservableObject {
         didSet {
             guard settings != oldValue else { return }
             if !dragging, replacing == nil { commit() }
+            refreshChanges()
             // The scopes' area is a place in the finished picture: re-framed, it's somewhere else.
             if scopeRegion != nil, settings.differs(in: .geometry, from: oldValue) { scopeRegion = nil }
             // The removal selected in Remove's list taken away (⌘Z, Reset, another device): ＋ again.
@@ -269,6 +262,10 @@ final class MacEditorModel: ObservableObject {
         finishTool(keep: true)
         tool = t
     }
+    /// The tools' and Color pages' dots (`EditResetting`).
+    @Published var changes = EditChanges()
+    /// The Color tool's page (the kit's `ColorPage`). Curves and the warp mesh are the
+    /// Refinery's (docs/STOCK-REFINERY-PLAN.md).
     @Published var colorPage = ColorPage.basic {
         didSet {
             if colorPage != .editor { showRange = false }
@@ -1564,6 +1561,7 @@ final class MacEditorModel: ObservableObject {
             if forPhoto == photo { takeFromLibrary(settings: recipe.settings, auto: recipe.auto) }
         }
         commit()
+        refreshChanges()
         if unsaved { scheduleAutosave() }
         fillStale()
         requestRender()
@@ -1581,71 +1579,19 @@ final class MacEditorModel: ObservableObject {
         syncAspect()
     }
 
-    /// Whether a tool's values differ from a new edit's (its tab's dot).
-    func isAdjusted(_ tool: Tool) -> Bool {
-        switch tool {
-        case .color: return ColorPage.allCases.contains { isAdjusted($0) }
-        default: return tool.isAdjusted(settings, fresh: fresh)
-        }
-    }
-
-    /// Whether a Color page's values differ from a new edit's (its chip's dot).
-    func isAdjusted(_ page: ColorPage) -> Bool { resetting(page, settings) != settings }
-
-    /// Whether the tool's Reset would change anything (Masks: the selected mask; Color: the page).
-    var canReset: Bool { resetting(panelTool, settings) != settings }
-
-    /// What the Reset button names: the selected mask, the Color page shown, or the tool.
-    var resetName: String {
+    /// What the Reset button covers (`EditResetting`): the selected mask, the Color page shown,
+    /// the selected person, or the whole tool.
+    var shownScope: EditScope {
         switch panelTool {
-        case .masks: return selectedItem?.title ?? tool.rawValue
-        case .color: return colorPage.rawValue
-        case .portrait: return portraitResetName
-        default: return panelTool.rawValue
+        case .masks: return selectedItem.map { .mask($0.id) } ?? .tool(.masks)
+        case .color: return .color(colorPage)
+        case .portrait: return .portrait(person: portraitSelected?.key)
+        default: return .tool(panelTool)
         }
     }
 
-    /// The tab's Reset: its values back to a new edit's; Masks, the selected mask's only; Color,
-    /// the page shown.
-    func resetTool() {
-        settings = resetting(panelTool, settings)
-        if panelTool == .crop { syncAspect() }
-    }
-
-    private func resetting(_ page: ColorPage, _ s: EditSettings) -> EditSettings {
-        var s = s
-        var studio = s.colorStudio
-        switch page {
-        case .basic:
-            let grading = s.colorGrading
-            s.copy(.color, from: fresh)
-            s.colorGrading = grading
-            studio.density = 0
-        case .editor:
-            studio.ranges = []
-        case .balance:
-            s.colorGrading = fresh.colorGrading
-            studio.master = ColorGrading.Wheel()
-        }
-        s.colorStudio = studio
-        return s
-    }
-
-    /// `s` with what the tool's Reset covers as a new edit has it.
-    private func resetting(_ tool: Tool, _ s: EditSettings) -> EditSettings {
-        var s = s
-        switch tool {
-        case .color:
-            return resetting(colorPage, s)
-        case .masks:
-            // The selected mask's adjustments at none; the layer stays.
-            if let item = selectedItem { s.resetMaskItem(item) }
-        case .portrait:
-            s = resettingPortrait(s)
-        default:
-            s.copy(tool.part, from: fresh)
-        }
-        return s
+    func didReset(geometryChanged: Bool) {
+        if geometryChanged { syncAspect() }
     }
 
     /// A click on the picture with the dropper armed; `point` normalized in the picture shown.
@@ -3306,7 +3252,7 @@ extension CGPoint {
 
 extension MacEditorModel: MaskPartEditing {}
 
-extension MacEditorModel: PortraitPeopleEditing {}
+extension MacEditorModel: PortraitPeopleEditing, EditResetting {}
 
 extension MacEditorModel: PasteEditor {}
 

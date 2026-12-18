@@ -39,18 +39,12 @@ enum PortraitSection: String, CaseIterable, Identifiable {
     /// Its sliders are the person's or their skin's (they need a person found), not a face's.
     var isPeople: Bool { self == .person || self == .skin }
 
-    /// Whether the edit moves any of its sliders (the iPhone tab's dot). Person and Skin: anything
-    /// on their layers (People's Lens Blur from older edits too).
-    func isAdjusted(_ s: EditSettings) -> Bool {
-        switch self {
-        case .person: return !s[.person].isIdentity
-        case .skin: return !s[.skin].isIdentity
-        default:
-            return sliders.contains {
-                if case .face(_, let path) = $0 { return s[keyPath: path] > 0.001 }
-                return false
-            }
-        }
+    /// What its dot means (`EditScope`): under All, Person's and Skin's whole layers (People's
+    /// Lens Blur from older edits too) or All's Face Enhance values; a person, their own values
+    /// of its sliders.
+    func scope(person: FaceKey?) -> EditScope {
+        if person == nil, isPeople { return .portraitLayer(self == .person ? .person : .skin) }
+        return .portraitControls(sliders.compactMap(\.control), person: person)
     }
 }
 
@@ -86,15 +80,11 @@ extension PortraitSection {
         person == nil ? sliders(in: s) : sliders.filter { $0.control != nil }
     }
 
-    /// Whether `person` has their own value of `slider` (its title in the accent colour).
-    static func isOverridden(_ slider: Slider, in s: EditSettings, person: FaceKey?) -> Bool {
-        guard let person, let control = slider.control else { return false }
-        return s.isOverridden(control, person: person)
-    }
-
-    /// Whether `person` has their own value of any of its sliders (its dot on their page).
-    func isOverridden(_ s: EditSettings, person: FaceKey) -> Bool {
-        sliders.contains { $0.control.map { s.isOverridden($0, person: person) } ?? false }
+    /// What a person's slider's accent title means: their own value of it. Nil under All, and
+    /// for People's Lens Blur from older edits.
+    static func scope(_ slider: Slider, person: FaceKey?) -> EditScope? {
+        guard let person, let control = slider.control else { return nil }
+        return .portraitControls([control], person: person)
     }
 }
 
