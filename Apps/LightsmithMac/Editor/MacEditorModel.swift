@@ -21,7 +21,7 @@ final class MacEditorModel: ObservableObject {
         case failed(String)
     }
 
-    typealias Tool = EditorTool
+    typealias Tool = EditTool
 
     /// What the colour dropper (`pickingColor`) adds: a range, or a point on the Refinery's curve.
     enum ColorPick { case range, curvePoint }
@@ -109,7 +109,7 @@ final class MacEditorModel: ObservableObject {
     }
     /// What Auto set when it last ran on this variant (`Variant.auto`); nil if it never ran or
     /// Reset cleared it.
-    @Published private(set) var autoBaseline: EditSettings? {
+    @Published var autoBaseline: EditSettings? {
         didSet { if autoBaseline != oldValue { scheduleAutosave() } }
     }
 
@@ -1572,28 +1572,6 @@ final class MacEditorModel: ObservableObject {
         refreshStudioProbe()
     }
 
-    /// Every slider back to a new edit's (Auto's baseline cleared too).
-    func resetAll() {
-        autoBaseline = nil
-        settings = fresh
-        syncAspect()
-    }
-
-    /// What the Reset button covers (`EditResetting`): the selected mask, the Color page shown,
-    /// the selected person, or the whole tool.
-    var shownScope: EditScope {
-        switch panelTool {
-        case .masks: return selectedItem.map { .mask($0.id) } ?? .tool(.masks)
-        case .color: return .color(colorPage)
-        case .portrait: return .portrait(person: portraitSelected?.key)
-        default: return .tool(panelTool)
-        }
-    }
-
-    func didReset(geometryChanged: Bool) {
-        if geometryChanged { syncAspect() }
-    }
-
     /// A click on the picture with the dropper armed; `point` normalized in the picture shown.
     func pickNeutral(at point: CGPoint) {
         pickingNeutral = false
@@ -1796,7 +1774,7 @@ final class MacEditorModel: ObservableObject {
 
     func mirror() { settings.mirrorShown() }
 
-    private func syncAspect() {
+    func syncAspect() {
         guard let source else { return }
         (aspect, cropPortrait) = CropAspect.matching(settings.shownCrop, imageSize: settings.orientedSize(source.size))
     }
@@ -3252,7 +3230,7 @@ extension CGPoint {
 
 extension MacEditorModel: MaskPartEditing {}
 
-extension MacEditorModel: PortraitPeopleEditing, EditResetting {}
+extension MacEditorModel: EditResetting {}
 
 extension MacEditorModel: PasteEditor {}
 

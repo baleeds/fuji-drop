@@ -22,10 +22,10 @@ final class PortraitPeopleTests: XCTestCase {
         s.setValue(.personExposure, -0.3, person: rightKey)
         XCTAssertEqual(s.value(.personExposure, person: rightKey), -0.3)
         XCTAssertEqual(s.value(.personExposure), 0.5, "All is as it was")
-        XCTAssertTrue(s.isOverridden(.personExposure, person: rightKey))
-        XCTAssertFalse(s.isOverridden(.personContrast, person: rightKey), "only that slider")
-        XCTAssertTrue(s.hasOverrides(person: rightKey))
-        XCTAssertFalse(s.hasOverrides(person: leftKey))
+        XCTAssertTrue(s.isAdjusted(.portraitControls([.personExposure], person: rightKey), fresh: EditSettings()))
+        XCTAssertFalse(s.isAdjusted(.portraitControls([.personContrast], person: rightKey), fresh: EditSettings()), "only that slider")
+        XCTAssertTrue(s.isAdjusted(.person(rightKey), fresh: EditSettings()))
+        XCTAssertFalse(s.isAdjusted(.person(leftKey), fresh: EditSettings()))
 
         s.setValue(.personExposure, 1)
         XCTAssertEqual(s.value(.personExposure, person: leftKey), 1, "All moves everyone without their own")
@@ -33,12 +33,12 @@ final class PortraitPeopleTests: XCTestCase {
 
         var reset = s
         reset.setValue(.personExposure, 1, person: rightKey)
-        XCTAssertFalse(reset.isOverridden(.personExposure, person: rightKey), "set back to All's: follows All again")
+        XCTAssertFalse(reset.isAdjusted(.portraitControls([.personExposure], person: rightKey), fresh: EditSettings()), "set back to All's: follows All again")
 
         s.setValue(.faceLips, 0.4, person: rightKey)
         s.clearOverride(.personExposure, person: rightKey)
         XCTAssertEqual(s.value(.personExposure, person: rightKey), 1, "follows All again")
-        XCTAssertTrue(s.hasOverrides(person: rightKey), "Lips still its own")
+        XCTAssertTrue(s.isAdjusted(.person(rightKey), fresh: EditSettings()), "Lips still its own")
         s.resetPortrait(person: rightKey)
         XCTAssertTrue(s.portraitPeople.isEmpty)
 

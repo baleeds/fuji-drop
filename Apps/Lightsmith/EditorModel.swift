@@ -25,7 +25,7 @@ final class EditorModel: ObservableObject {
         case failed(String)
     }
 
-    typealias Tool = EditorTool
+    typealias Tool = EditTool
 
     /// The Color tool's page (the kit's `ColorPage`): white balance, vibrance, saturation and
     /// Density; the colour editor's ranges (docs/STOCK-REFINERY-PLAN.md, milestone 5); the wheels
@@ -139,7 +139,7 @@ final class EditorModel: ObservableObject {
     var cropping: Bool { frameTool == .crop }
 
     /// The tool the Reset buttons reset: the tool mode's while one's on, else the tab's.
-    private var panelTool: Tool { frameTool ?? tool }
+    var panelTool: Tool { frameTool ?? tool }
 
     /// Crop or Remove started (the Tools sheet). Not while a mask's part is drawn; Remove not on a
     /// photo that can't be edited.
@@ -1087,7 +1087,7 @@ final class EditorModel: ObservableObject {
     /// pasting "based on Auto"; nil if it never ran or Reset cleared it. `openedAuto`: as opened.
     /// A change saves itself like a slider's, even when the sliders end up where they were (Reset
     /// on an edit already back at the start).
-    private(set) var autoBaseline: EditSettings? {
+    var autoBaseline: EditSettings? {
         didSet { if autoBaseline != oldValue { scheduleAutosave() } }
     }
     private var openedAuto: EditSettings?
@@ -1410,14 +1410,6 @@ final class EditorModel: ObservableObject {
     /// The last `timeRenders` report, shown until dismissed.
     @Published var timingReport: String?
 
-    /// Every slider back to its start (brightness match, tuned noise reduction).
-    func resetAll() {
-        if settings != fresh { Haptics.reset() }
-        autoBaseline = nil
-        settings = fresh
-        syncAspect()
-    }
-
     func undoChanges() {
         if settings != opened { Haptics.reset() }
         autoBaseline = openedAuto
@@ -1425,21 +1417,8 @@ final class EditorModel: ObservableObject {
         syncAspect()
     }
 
-    /// What the Reset button covers (`EditResetting`): the selected mask, the Color page shown,
-    /// the selected person, or the whole tool.
-    var shownScope: EditScope {
-        switch panelTool {
-        case .masks: return selectedItem.map { .mask($0.id) } ?? .tool(.masks)
-        case .color: return .color(colorPage)
-        case .portrait: return .portrait(person: portraitSelected?.key)
-        default: return .tool(panelTool)
-        }
-    }
-
-    func didReset(geometryChanged: Bool) {
-        Haptics.reset()
-        if geometryChanged { syncAspect() }
-    }
+    /// A Reset's haptic (`EditResetting`).
+    func didReset() { Haptics.reset() }
 
     /// A tap on the picture with the dropper armed. `point` is normalized in the shown image.
     func pickNeutral(at point: CGPoint) {
@@ -1561,7 +1540,7 @@ final class EditorModel: ObservableObject {
 
     // MARK: Colour editor
 
-    /// Whose colour editor a Ranges page shows: the photo's (Color › Ranges), or a mask's (its
+    /// Whose colour editor a ranges page shows: the photo's (Color › Editor), or a mask's (its
     /// Color Tools › Ranges, `maskStudioLayer`).
     private enum RangesTarget: Equatable { case photo, mask(UUID) }
 
@@ -1645,7 +1624,7 @@ final class EditorModel: ObservableObject {
             && selectedRange.map { studio[range: $0] != nil } == true
     }
 
-    /// The wheel whose Hue, Saturation and Luminance sliders show on the Wheels page.
+    /// The wheel whose Hue, Saturation and Luminance sliders show on the Balance page or a mask's Wheels.
     @Published var selectedWheel = WheelChoice.midtones
     enum WheelChoice: String, CaseIterable, Identifiable {
         case offset = "Offset", shadows = "Shadows", midtones = "Midtones", highlights = "Highlights"
@@ -1871,7 +1850,7 @@ final class EditorModel: ObservableObject {
     /// `aspect` and `cropPortrait` worked out from the crop: on opening, and whenever the crop
     /// or rotation is replaced at once (Reset, Undo Changes), so a locked aspect never runs
     /// against the crop it locks.
-    private func syncAspect() {
+    func syncAspect() {
         guard let source else { return }
         // Aspects are of the picture as it shows (on its side when rotated).
         (aspect, cropPortrait) = CropAspect.matching(settings.shownCrop, imageSize: settings.orientedSize(source.size))
@@ -2646,6 +2625,6 @@ enum EditorError: LocalizedError {
 
 extension EditorModel: MaskPartEditing {}
 
-extension EditorModel: PortraitPeopleEditing, EditResetting {}
+extension EditorModel: EditResetting {}
 
 extension EditorModel: PasteEditor {}

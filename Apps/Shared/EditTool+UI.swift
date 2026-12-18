@@ -1,8 +1,5 @@
 import LightsmithKit
 
-/// The editors' tools (the kit's `EditTool`, docs/EDIT-RULES-PLAN.md).
-typealias EditorTool = EditTool
-
 extension EditTool {
     var systemImage: String {
         switch self {

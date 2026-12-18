@@ -1,25 +1,32 @@
 import LightsmithKit
 
 /// Reset and the dots in an editor's model (docs/EDIT-RULES-PLAN.md), the same on both: what's
-/// shown maps to a scope (`shownScope`), Reset resets it, and a dot is its scope adjusted
-/// (`EditSettings.isAdjusted`). The tabs' and pages' dots are found once per change
-/// (`changes`), not on every redraw, and not mid-drag.
+/// shown maps to a scope (`resetScope`), Reset resets it, and a dot is its scope adjusted
+/// (`EditSettings.isAdjusted`). The tabs' and Color pages' dots are found once per change
+/// (`changes`), not mid-drag; the rest are read as they're drawn, cheaply where they redraw with
+/// every slider tick.
 @MainActor
-protocol EditResetting: AnyObject {
-    var settings: EditSettings { get set }
+protocol EditResetting: PortraitPeopleEditing {
     /// A new edit of this photo: what Reset puts back.
     var fresh: EditSettings { get }
+    var autoBaseline: EditSettings? { get set }
     var dragging: Bool { get }
-    /// What Reset covers now: the tab, the Color page, the selected mask, the selected person.
-    var shownScope: EditScope { get }
+    /// The tab, or Crop or Remove while one is on.
+    var panelTool: EditTool { get }
+    var colorPage: ColorPage { get }
+    /// The listed mask the Masks tool shows.
+    var selectedItem: MaskItem? { get }
     /// The tabs' and Color pages' dots (`refreshChanges`).
     var changes: EditChanges { get set }
-    /// After a Reset: whether it changed the frame (crop, straighten, rotation), for the crop's
-    /// aspect.
-    func didReset(geometryChanged: Bool)
+    /// The crop's aspect found again from the edit, after a Reset changed the frame.
+    func syncAspect()
+    /// After a Reset that changed something: the iPhone's haptic.
+    func didReset()
 }
 
 extension EditResetting {
+    func didReset() {}
+
     /// The scopes `changes` holds: every tool and every Color page.
     static var dotScopes: [EditScope] { EditTool.allCases.map { .tool($0) } + ColorPage.allCases.map { .color($0) } }
 
@@ -35,30 +42,57 @@ extension EditResetting {
     /// Portrait section's, a slider's).
     func isAdjusted(_ scope: EditScope) -> Bool { settings.isAdjusted(scope, fresh: fresh) }
 
+    /// What the Reset button covers: the selected mask, the Color page shown, the selected
+    /// person, or the whole tool.
+    var resetScope: EditScope {
+        switch panelTool {
+        case .masks: return selectedItem.map { .mask($0.id) } ?? .tool(.masks)
+        case .color: return .color(colorPage)
+        case .portrait: return portraitSelected.map { .person($0.key) } ?? .tool(.portrait)
+        default: return .tool(panelTool)
+        }
+    }
+
     /// Whether the Reset button would change anything.
-    var canReset: Bool { isAdjusted(shownScope) }
+    var canReset: Bool { isAdjusted(resetScope) }
 
     /// What the Reset button names: the tool, the Color page, the selected mask, or the person.
-    var resetName: String { shownScope.title(in: settings) }
+    var resetName: String {
+        switch resetScope {
+        case .color(let page): return page.rawValue
+        case .mask: return selectedItem?.title ?? EditTool.masks.rawValue
+        case .person: return "Person"
+        default: return panelTool.rawValue
+        }
+    }
 
     /// The Reset button: what's shown back to a new edit's.
-    func resetTool() {
-        let before = settings
-        settings.reset(shownScope, fresh: fresh)
-        didReset(geometryChanged: settings.differs(in: .geometry, from: before))
-    }
-}
+    func resetTool() { reset(resetScope) }
 
-extension EditScope {
-    /// Its name on the Reset button.
-    func title(in s: EditSettings) -> String {
-        switch self {
-        case .tool(let tool): return tool.rawValue
-        case .color(let page): return page.rawValue
-        case .mask(let id), .maskSliders(let id, _), .maskColor(let id, _):
-            return s.maskItems.first { $0.layers.contains { $0.id == id } }?.title ?? EditTool.masks.rawValue
-        case .portrait(let person): return person == nil ? EditTool.portrait.rawValue : "Person"
-        case .portraitLayer, .portraitControls: return EditTool.portrait.rawValue
-        }
+    /// The strip's menu (long press, right click): face `index`'s person follows All again on
+    /// every slider.
+    func resetPortraitPerson(_ index: Int) {
+        guard let face = portraitFaces.first(where: { $0.index == index }) else { return }
+        reset(.person(face.key))
+    }
+
+    /// Reset to Original: every slider back to a new edit's, Auto's baseline cleared.
+    func resetAll() {
+        let before = settings
+        autoBaseline = nil
+        settings = fresh
+        finishReset(from: before)
+    }
+
+    private func reset(_ scope: EditScope) {
+        let before = settings
+        settings.reset(scope, fresh: fresh)
+        finishReset(from: before)
+    }
+
+    private func finishReset(from before: EditSettings) {
+        guard settings != before else { return }
+        didReset()
+        if settings.differs(in: .geometry, from: before) { syncAspect() }
     }
 }

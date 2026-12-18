@@ -8,6 +8,8 @@ public struct MaskItem: Identifiable, Equatable, Sendable {
     public fileprivate(set) var layers: [Mask]
 
     public var id: UUID { layers[0].id }
+    /// Whether the layer with `id` is one of its layers.
+    public func has(layer id: UUID?) -> Bool { layers.contains { $0.id == id } }
     /// The layer the item's name, Invert and Show Mask colour follow (People: the person).
     public var main: Mask { layers[0] }
     public var isPeople: Bool { main.kind.isPeople }
@@ -55,8 +57,11 @@ extension EditSettings {
     /// The listed item holding the layer `selected` (an editor's selection), else the first.
     public func listedMaskItem(selected: UUID?) -> MaskItem? {
         let items = listedMaskItems
-        return items.first { $0.layers.contains { $0.id == selected } } ?? items.first
+        return items.first { $0.has(layer: selected) } ?? items.first
     }
+
+    /// The item holding the layer with `id`.
+    public func maskItem(containing id: UUID) -> MaskItem? { maskItems.first { $0.has(layer: id) } }
 
     /// Portrait's Person and Skin can be adjusted (both editors): a person was found (`masks`; nil
     /// until they are), or they're in use.

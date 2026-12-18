@@ -39,13 +39,6 @@ extension PortraitPeopleEditing {
 
     /// Whether a person's sliders can move: their share of the people is measured.
     var portraitSplitReady: Bool { portraitMasks?.split != nil }
-
-    /// The strip's menu (long press, right click): face `index`'s person follows All again on
-    /// every slider.
-    func resetPortraitPerson(_ index: Int) {
-        guard let face = portraitFaces.first(where: { $0.index == index }) else { return }
-        settings.resetPortrait(person: face.key)
-    }
 }
 
 /// The 100 % zoom both editors use: one finished-picture pixel to each screen pixel, as a scale

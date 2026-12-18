@@ -154,11 +154,6 @@ extension EditSettings {
         if control.layer != nil, layerIndex(.person) == nil { addLayer(.person) }
     }
 
-    /// Whether `person` has their own value of `control`.
-    public func isOverridden(_ control: PortraitControl, person: FaceKey) -> Bool {
-        self.person(person)?.values[control] != nil
-    }
-
     /// `person` follows All again on `control`.
     public mutating func clearOverride(_ control: PortraitControl, person: FaceKey) {
         portraitPeople = portraitPeople.compactMap { p in
@@ -169,17 +164,13 @@ extension EditSettings {
         }
     }
 
-    /// Whether `person` has any value of their own (their square's dot).
-    public func hasOverrides(person: FaceKey) -> Bool {
-        !(self.person(person)?.values.isEmpty ?? true)
-    }
-
     /// `person` follows All again on every slider.
     public mutating func resetPortrait(person: FaceKey) {
         portraitPeople.removeAll { $0.face == person }
     }
 
-    private func person(_ key: FaceKey) -> PortraitPerson? { portraitPeople.first { $0.face == key } }
+    /// The person kept under `key`, if they have values of their own.
+    func person(_ key: FaceKey) -> PortraitPerson? { portraitPeople.first { $0.face == key } }
 
     /// Whether some person's own value changes the picture where All's doesn't: what keeps the
     /// People layers and Face Enhance rendering (`activeLayers`, `usesFaces`) with All at nothing.

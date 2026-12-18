@@ -42,7 +42,7 @@ final class EditScopeTests: XCTestCase {
         // Remove: the busy edit has no removals.
         EditTool.allCases.filter { $0 != .remove }.map { .tool($0) } + ColorPage.allCases.map { .color($0) }
             + [.mask(sky), .maskSliders(sky, [.exposure]), .maskColor(sky, nil), .maskColor(sky, .ranges), .maskColor(sky, .wheels)]
-            + [.portrait(person: nil), .portrait(person: face), .portraitLayer(.person), .portraitLayer(.skin)]
+            + [.person(face), .portraitLayer(.person), .portraitLayer(.skin)]
             + [.portraitControls([.faceIris], person: nil), .portraitControls([.personExposure], person: face)]
     }
 
@@ -108,19 +108,19 @@ final class EditScopeTests: XCTestCase {
     /// alone lights the tool, the person and their slider.
     func testPortraitScopes() {
         let (s, _, _) = busy()
-        let person = s.resetting(.portrait(person: face), fresh: fresh)
+        let person = s.resetting(.person(face), fresh: fresh)
         XCTAssertTrue(person.isAdjusted(.portraitControls([.personShadows], person: other), fresh: fresh), "the other person stays")
         XCTAssertEqual(person.allValue(.personExposure), 0.4, "All stays")
-        XCTAssertFalse(s.resetting(.tool(.portrait), fresh: fresh).isAdjusted(.portrait(person: other), fresh: fresh))
+        XCTAssertFalse(s.resetting(.tool(.portrait), fresh: fresh).isAdjusted(.person(other), fresh: fresh))
 
         var own = EditSettings()
         own.setValue(.personExposure, 0.5, person: face)
         XCTAssertTrue(own.isAdjusted(.tool(.portrait), fresh: fresh))
-        XCTAssertTrue(own.isAdjusted(.portrait(person: face), fresh: fresh))
+        XCTAssertTrue(own.isAdjusted(.person(face), fresh: fresh))
         XCTAssertTrue(own.isAdjusted(.portraitControls([.personExposure], person: face), fresh: fresh))
         XCTAssertFalse(own.isAdjusted(.portraitControls([.personContrast], person: face), fresh: fresh))
         XCTAssertFalse(own.isAdjusted(.portraitLayer(.person), fresh: fresh), "All's layer unmoved")
-        XCTAssertFalse(own.isAdjusted(.portrait(person: other), fresh: fresh))
+        XCTAssertFalse(own.isAdjusted(.person(other), fresh: fresh))
     }
 
     /// The rule is exact: a value a hair off its reset is changed.
@@ -129,6 +129,23 @@ final class EditScopeTests: XCTestCase {
         s.faceIris = 0.0005
         XCTAssertTrue(s.isAdjusted(.portraitControls([.faceIris], person: nil), fresh: fresh))
         XCTAssertTrue(s.isAdjusted(.tool(.portrait), fresh: fresh))
+    }
+
+    /// The dots read directly agree with the definition: what Reset would change.
+    func testDirectChecksMatchTheRule() {
+        let (s, sky, gradient) = busy()
+        var partly = s
+        partly.reset(.person(face), fresh: fresh)
+        partly.setValue(.personContrast, 0.2, person: other)
+        partly[layer: sky].exposure = 0
+        let extra: [EditScope] = [.person(other), .portraitControls([.personContrast, .faceIris], person: other),
+                                  .portraitControls([.faceIris], person: face), .maskSliders(gradient, [.exposure, .contrast]),
+                                  .maskSliders(sky, [.exposure]), .maskSliders(UUID(), [.exposure])]
+        for edit in [s, partly, EditSettings()] {
+            for scope in scopes(sky: sky) + extra {
+                XCTAssertEqual(edit.isAdjusted(scope, fresh: fresh), edit.resetting(scope, fresh: fresh) != edit, "\(scope)")
+            }
+        }
     }
 
     /// `EditChanges` holds just the scopes that are adjusted.

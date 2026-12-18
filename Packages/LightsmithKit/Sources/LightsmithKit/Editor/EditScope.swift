@@ -55,7 +55,7 @@ public enum MaskColorPage: String, CaseIterable, Identifiable, Sendable {
 /// What one Reset covers, and so what one dot means.
 public enum EditScope: Hashable, Sendable {
     /// A tool: its part of the edit as a new edit has it. Masks: its listed masks (not
-    /// Portrait's); Portrait: `portrait(person: nil)`.
+    /// Portrait's); Portrait: All's values, Face Enhance and everyone's own.
     case tool(EditTool)
     /// One of Color's pages.
     case color(ColorPage)
@@ -66,8 +66,8 @@ public enum EditScope: Hashable, Sendable {
     case maskSliders(UUID, [MaskSlider])
     /// A Color Tools page of the layer with this id; nil: both (the section).
     case maskColor(UUID, MaskColorPage?)
-    /// Portrait: nil, All's values, Face Enhance and everyone's own; a person, their own values.
-    case portrait(person: FaceKey?)
+    /// One Portrait person's own values (they follow All again).
+    case person(FaceKey)
     /// Portrait's Person or Skin under All: the whole layer (its sliders, and any value from older
     /// edits, People's Lens Blur).
     case portraitLayer(MaskRegion)
@@ -84,9 +84,22 @@ extension EditSettings {
     }
 
     /// Whether `scope` is changed: its Reset would change the edit (its dot). Exact: a value a
-    /// hair off its reset counts.
+    /// hair off its reset counts. The dots the editors redraw with every slider tick (a
+    /// person's sliders, a mask's sections) read their values directly; the rest, and the
+    /// definition (tested to agree), is `resetting(scope) != self`.
     public func isAdjusted(_ scope: EditScope, fresh: EditSettings) -> Bool {
-        resetting(scope, fresh: fresh) != self
+        switch scope {
+        case .person(let key):
+            return person(key) != nil
+        case let .portraitControls(controls, key?):
+            let own = person(key)?.values ?? [:]
+            return controls.contains { own[$0] != nil }
+        case let .maskSliders(id, sliders):
+            let a = self[layer: id]
+            return sliders.contains { a[keyPath: $0.keyPath] != 0 }
+        default:
+            return resetting(scope, fresh: fresh) != self
+        }
     }
 
     /// Resets `scope`: as a new edit (`fresh`) has it.
@@ -110,7 +123,7 @@ extension EditSettings {
             colorGrading = fresh.colorGrading
             colorStudio.master = fresh.colorStudio.master
         case .mask(let id):
-            if let item = maskItems.first(where: { $0.layers.contains { $0.id == id } }) { resetMaskItem(item) }
+            if let item = maskItem(containing: id) { resetMaskItem(item) }
         case let .maskSliders(id, sliders):
             for slider in sliders { self[layer: id][keyPath: slider.keyPath] = 0 }
         case let .maskColor(id, page):
@@ -121,8 +134,8 @@ extension EditSettings {
                 a.colorStudio.master = ColorGrading.Wheel()
             }
             self[layer: id] = a
-        case .portrait(let person):
-            if let person { resetPortrait(person: person) } else { resetPortrait() }
+        case .person(let key):
+            resetPortrait(person: key)
         case .portraitLayer(let region):
             self[region] = MaskAdjustments()
         case let .portraitControls(controls, person):
