@@ -899,7 +899,8 @@ final class MacEditorModel: ObservableObject {
     /// it (one undo step) or dismisses it. Another photo, or another proposal, dismisses it. The
     /// tools and Auto wait meanwhile (`startTool`, `auto`).
     @Published private(set) var proposal: ClaudeProposal? {
-        didSet { showingCurrent = false; pictureChanged() }
+        // Current's own didSet redraws when it was on.
+        didSet { if showingCurrent { showingCurrent = false } else { pictureChanged() } }
     }
     /// The picture shows the edit as it is, not the proposal (the proposal panel's Current).
     @Published var showingCurrent = false {
@@ -927,9 +928,6 @@ final class MacEditorModel: ObservableObject {
         guard frameTool == nil, refinery == nil, !isSelectingObject else {
             throw MCPToolError("The owner is in the middle of a tool (Crop, Remove, a selection or the Refinery). Ask them to finish it, then propose again.")
         }
-        // The panel covers the tabs, taking a slider away mid-drag: its release never comes, so
-        // the drag ends here (its change kept as a step, autosave let go).
-        if dragging { setDragging(nil) }
         proposal = ClaudeProposal(photoKey: key, reason: reason, changes: changes)
     }
 
@@ -1461,9 +1459,6 @@ final class MacEditorModel: ObservableObject {
         }
     }
 
-    /// Esc: clears what's marked to remove, else cancels the tool that's on (Crop or Remove);
-    /// ends selecting an object, the white-balance dropper or marking the scopes' area. False if
-    /// none was on.
     /// ↵: the open mode's Done. Claude's proposal applied; a selection done (not while Vision's
     /// working on a click); Remove's marks removed; otherwise Crop or Remove done. False when
     /// none is open.
@@ -1479,6 +1474,9 @@ final class MacEditorModel: ObservableObject {
         return true
     }
 
+    /// Esc: dismisses Claude's proposal; clears what's marked to remove, else cancels the tool
+    /// that's on (Crop or Remove); ends selecting an object, the white-balance dropper or marking
+    /// the scopes' area. False if none was on.
     func cancelMode() -> Bool {
         if proposal != nil { dismissProposal(); return true }
         if clearMarked() { return true }

@@ -85,7 +85,7 @@ struct EditorToolbarButton: View {
                 Label(tool.tool.rawValue, systemImage: tool.tool.systemImage)
             }
             .tint(Color.lightsmith)
-            .disabled(editor.phase != .ready || (tool == .remove && editor.readOnly))
+            .disabled(editor.phase != .ready || editor.proposal != nil || (tool == .remove && editor.readOnly))
             .help(tool == .crop ? "Crop, rotate and straighten (C; ↵ or C again when done)"
                   : "Remove things from the picture (R; R again when done)")
         case .before:

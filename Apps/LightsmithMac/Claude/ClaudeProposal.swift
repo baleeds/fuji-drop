@@ -62,15 +62,14 @@ struct ClaudeProposalPanel: View {
 
     /// Each section's changes under its title, in the panel's order.
     private var changes: some View {
-        // `apply` lists the changes in the order given, so each pairs with its control.
-        let rows = Array(zip(proposal.changes.map(\.control), EditControls.apply(proposal.changes, to: model.settings).changes))
+        let rows = EditControls.apply(proposal.changes, to: model.settings).changes
         return VStack(alignment: .leading, spacing: 10) {
             ForEach(EditControls.sections, id: \.self) { title in
-                let inSection = rows.filter { $0.0.section.title == title }
+                let inSection = rows.filter { $0.control.section.title == title }
                 if !inSection.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
                         SectionHeader(title)
-                        ForEach(inSection, id: \.1.name) { row($0.0, $0.1) }
+                        ForEach(inSection, id: \.name) { row($0) }
                     }
                 }
             }
@@ -78,16 +77,16 @@ struct ClaudeProposalPanel: View {
     }
 
     /// As the slider reads it: Contrast 0 → +25, Exposure +0.00 EV → +0.30 EV.
-    private func row(_ control: EditControl, _ c: EditControls.Change) -> some View {
+    private func row(_ c: EditControls.Change) -> some View {
         HStack(alignment: .firstTextBaseline) {
             Text(c.name)
             Spacer()
-            Text("\(control.text(c.from)) → \(control.text(c.to))")
+            Text("\(c.control.text(c.from)) → \(c.control.text(c.to))")
                 .monospacedDigit()
                 .foregroundStyle(abs(c.to - c.from) < 1e-9 ? .secondary : .primary)
         }
         .font(.callout)
-        .help(c.clamped ? "Claude asked for \(control.text(c.asked)); kept to the slider's range" : "")
+        .help(c.clamped ? "Claude asked for \(c.control.text(c.asked)); kept to the slider's range" : "")
     }
 }
 

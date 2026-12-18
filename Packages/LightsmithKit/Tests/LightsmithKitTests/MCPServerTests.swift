@@ -185,8 +185,8 @@ final class MCPServerTests: XCTestCase {
         var start = EditSettings()
         start.exposure = 0.2
         let resolved = EditControls.resolve([("exposure", 0.5), ("Highlights", 500), ("Smooth Skin", 0.3)], source: nil)
-        XCTAssertEqual(resolved.unknown, [])
-        let (s, changes) = EditControls.apply(resolved.changes, to: start)
+        XCTAssertEqual(resolved.count, 3)
+        let (s, changes) = EditControls.apply(resolved, to: start)
         XCTAssertEqual(s.exposure, 0.5)
         XCTAssertEqual(s.highlights, SliderRange.standard.upperBound, "kept to its range")
         XCTAssertEqual(s.faceSkin, 0.3)
@@ -197,7 +197,8 @@ final class MCPServerTests: XCTestCase {
         // Read back through the same controls.
         XCTAssertEqual(EditControls.named("Exposure", source: nil)?.get(s), 0.5)
 
-        XCTAssertEqual(EditControls.resolve([("Exposure", 1), ("Sparkle", 1)], source: nil).unknown, ["Sparkle"])
+        XCTAssertEqual(EditControls.resolve([("Exposure", 1), ("Sparkle", 1)], source: nil).map(\.control.name), ["Exposure"])
+        XCTAssertFalse(EditControls.names.contains("sparkle"))
         // Every control sets what it reads.
         for c in EditControls.all(for: nil) {
             var e = EditSettings()

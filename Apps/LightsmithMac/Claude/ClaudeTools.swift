@@ -171,7 +171,7 @@ enum ClaudeTools {
             let region = try parseRegion(args["region"])
             let withScopes = args["scopes"]?.bool == true
             let s = try await snapshot("Preview with \(sliders(asked.count)) moved, \(describe(region).lowercased()), \(longEdge) px")
-            let (settings, changes) = EditControls.apply(controls(asked, s), to: s.settings)
+            let (settings, changes) = EditControls.apply(EditControls.resolve(asked, source: s.engine.source), to: s.settings)
             let (jpeg, histogram) = try await encodedPicture(s, settings: settings, region: region, longEdge: longEdge,
                                                    scopes: withScopes, what: "preview")
             var content: [MCPToolResult.Content] = [
@@ -197,7 +197,7 @@ enum ClaudeTools {
 
     /// `changes` as names and values, each slider once. Unknown names are refused here, before
     /// the owner is asked: a mistake shouldn't put a question over their photo. The controls come
-    /// once the photo is read (`controls`): White Balance's need its as-shot values.
+    /// once the photo is read (`EditControls.resolve`): White Balance's need its as-shot values.
     static func parseChanges(_ args: JSONValue) throws -> [(name: String, value: Double)] {
         guard case .array(let items)? = args["changes"], !items.isEmpty else {
             throw MCPToolError("changes needs at least one {name, value}")
@@ -213,18 +213,14 @@ enum ClaudeTools {
             throw MCPToolError("Not a slider: \(unknown.joined(separator: ", ")). Use names from list_controls.")
         }
         // A slider named twice: its last value, once (where it was first named).
-        var last: [String: Double] = [:]
-        for c in asked { last[c.name.lowercased()] = c.value }
-        var seen = Set<String>()
-        return asked.compactMap { c in
-            seen.insert(c.name.lowercased()).inserted ? (c.name, last[c.name.lowercased()] ?? c.value) : nil
+        var changes: [(name: String, value: Double)] = [], at: [String: Int] = [:]
+        for c in asked {
+            if let i = at[c.name.lowercased()] { changes[i].value = c.value } else {
+                at[c.name.lowercased()] = changes.count
+                changes.append(c)
+            }
         }
-    }
-
-    /// `asked`'s controls on the photo `s` is of.
-    static func controls(_ asked: [(name: String, value: Double)], _ s: MacEditorModel.ToolSnapshot)
-        -> [(control: EditControl, value: Double)] {
-        EditControls.resolve(asked, source: s.engine.source).changes
+        return changes
     }
 
     // MARK: propose_plan
@@ -244,7 +240,7 @@ enum ClaudeTools {
             let asked = try parseChanges(args)
             let reason = args["reason"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let s = try await snapshot("Proposal with \(sliders(asked.count)) to change")
-            let changes = controls(asked, s)
+            let changes = EditControls.resolve(asked, source: s.engine.source)
             let listed = try await MainActor.run {
                 try editor.propose(key: s.key, reason: reason, changes: changes)
                 return EditControls.apply(changes, to: editor.settings).changes
@@ -264,8 +260,8 @@ enum ClaudeTools {
         }.joined(separator: "; ")
     }
 
-    /// A slider value, here and in the proposal's panel: at most two decimals, no trailing zeros,
-    /// always with a point (what Claude reads and what the owner sees match).
+    /// A slider value as Claude sets it (raw, not as the slider shows it: the owner's panel uses
+    /// `EditControl.text`): at most two decimals, no trailing zeros.
     static func number(_ v: Double) -> String {
         String(format: "%.2f", abs(v) < 0.005 ? 0 : v).replacingOccurrences(of: #"\.?0+$"#, with: "", options: .regularExpression)
     }

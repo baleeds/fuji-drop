@@ -72,7 +72,6 @@ struct EditorPanel: View {
         .disabled(model.phase != .ready)
         .background(Neutral.raised)
     }
-
 }
 
 /// The scopes in one dark block across the top of the panel, each on its own tile: the
@@ -549,6 +548,13 @@ struct EditSlider: View {
         ScrubSlider(title: title, label: label, value: $value, range: range, anchor: defaultValue, track: track) { editing in
             model.setDragging(editing ? id : nil)
             onEditing?(editing)
+        }
+        // Taken away mid-drag (Claude's proposal over the tabs, a tool started by key): its
+        // release never comes, so the drag ends here (its change a step, autosave let go).
+        .onDisappear {
+            guard model.activeControl == id else { return }
+            model.setDragging(nil)
+            onEditing?(false)
         }
     }
 
@@ -1825,8 +1831,8 @@ private struct PortraitControls: View {
             switch slider {
             case let .layer(region, kind, title):
                 MaskSliderRow(model: model, kind: kind, region: region, value: v.value, title: title, defaultValue: v.default)
-            case let .face(control, title):
-                EditSlider(PortraitSection.Slider.title(control, title), value: v.value, range: SliderRange.unit, defaultValue: v.default, model: model)
+            case .face:
+                EditSlider(slider.faceTitle ?? "", value: v.value, range: SliderRange.unit, defaultValue: v.default, model: model)
             }
         }
         .environment(\.sliderTitleAccent, PortraitSection.scope(slider, person: person).map(model.isAdjusted) ?? false)

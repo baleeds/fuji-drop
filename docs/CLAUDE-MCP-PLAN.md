@@ -156,7 +156,6 @@ off when Lightsmith quits, photos marked never to share, and the token in the Ke
      (`coversTabs`). A slider Claude names twice keeps its last value.
    - Going to another photo closes it; a new proposal replaces an open one. It can't open while
      the owner is in Crop, Remove, a selection or the Refinery.
-   - Limit: zoomed in, the proposal shows at preview size: the sharp zoomed render is only made
-     for the edit as it is.
+   - Zoomed in, the sharp area is rendered for the proposal too, so it can be judged at 100 %.
 3. **Apply:** `apply_changes`, which applies them as one undo step on the kit's `EditHistory`,
    marked as Claude's.

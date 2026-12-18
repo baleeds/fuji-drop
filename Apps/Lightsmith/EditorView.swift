@@ -2637,8 +2637,8 @@ private struct PortraitControls: View {
             switch slider {
             case let .layer(region, kind, title):
                 MaskSliderRow(model: model, kind: kind, region: region, value: v.value, title: title, defaultValue: v.default)
-            case let .face(control, title):
-                EditSlider(PortraitSection.Slider.title(control, title), value: v.value, range: SliderRange.unit, defaultValue: v.default, model: model, display: wholePercent)
+            case .face:
+                EditSlider(slider.faceTitle ?? "", value: v.value, range: SliderRange.unit, defaultValue: v.default, model: model, display: wholePercent)
             }
         }
         .environment(\.sliderTitleAccent, PortraitSection.scope(slider, person: person).map(model.isAdjusted) ?? false)

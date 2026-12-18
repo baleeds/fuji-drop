@@ -82,17 +82,14 @@ public struct HTTPResponse: Sendable, Equatable {
                           415: "Unsupported Media Type", 431: "Request Header Fields Too Large", 501: "Not Implemented"]
 
     /// The bytes on the wire. Each connection carries one request (`Connection: close`).
-    public func serialized() -> Data { head + body }
-
-    /// The status line and headers, ending with the blank line before the body.
-    var head: Data {
+    public func serialized() -> Data {
         var head = "HTTP/1.1 \(status) \(Self.reasons[status] ?? "Status")\r\n"
         var all = headers
         all["Content-Length"] = String(body.count)
         all["Connection"] = "close"
         for (name, value) in all.sorted(by: { $0.key < $1.key }) { head += "\(name): \(value)\r\n" }
         head += "\r\n"
-        return Data(head.utf8)
+        return Data(head.utf8) + body
     }
 }
 
@@ -229,8 +226,7 @@ public final class MCPHTTPListener: @unchecked Sendable {
     }
 
     private func send(_ response: HTTPResponse, on connection: NWConnection) {
-        // One send: sent as head then body (the head not complete, the body as the final message),
-        // the body never went out and every reply hung after its headers (Dec 18).
+        // One send, the final message (Dec 18: sent as head then body, the body never went out).
         connection.send(content: response.serialized(), contentContext: .finalMessage, isComplete: true,
                         completion: .contentProcessed { _ in connection.cancel() })
     }

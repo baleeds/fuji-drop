@@ -47,8 +47,11 @@ enum PortraitSection: String, CaseIterable, Identifiable {
 }
 
 extension PortraitSection.Slider {
-    /// A Face Enhance slider's title: its own in the section, or its whole name.
-    static func title(_ control: PortraitControl, _ title: String?) -> String { title ?? control.faceTitle ?? control.rawValue }
+    /// A Face Enhance slider's title: its own in the section, or its whole name. Nil for a layer's.
+    var faceTitle: String? {
+        guard case let .face(control, title) = self else { return nil }
+        return title ?? control.faceTitle ?? control.rawValue
+    }
 
     /// The control it is (docs/PER-PERSON-PLAN.md): what a person's own value is kept under. Nil
     /// for People's Lens Blur from older edits, All's alone.
