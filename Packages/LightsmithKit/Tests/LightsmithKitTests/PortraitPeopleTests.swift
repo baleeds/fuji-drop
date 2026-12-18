@@ -162,7 +162,13 @@ final class PortraitPeopleTests: XCTestCase {
             }
             faces = FaceParts(faces: faces.faces, masks: [.lips: EditRenderer.maskImage(values, width: Scene.size.w, height: Scene.size.h)])
         }
-        let split = try XCTUnwrap(PeopleSplit.measure(picture: try Scene.picture(), person: person, faces: faces, found: PeopleFound()))
+        // The person with no face has their instance mask (as Vision gives): no face's share holds
+        // them. Without it they'd go to the nearest face (`PeopleSplitTests`).
+        var instance = [Float](repeating: 0, count: Scene.size.w * Scene.size.h)
+        let r = Scene.faceless
+        for y in Int(r.minY)..<Int(r.maxY) { for x in Int(r.minX)..<Int(r.maxX) { instance[y * Scene.size.w + x] = 1 } }
+        let split = try XCTUnwrap(PeopleSplit.measure(picture: try Scene.picture(), person: person, faces: faces,
+                                                      found: PeopleFound(instances: [instance])))
         return EditMasks(people: people, scene: nil, sceneError: nil, faces: faces, split: split)
     }
 
