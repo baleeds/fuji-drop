@@ -1124,7 +1124,17 @@ final class MacEditorModel: ObservableObject {
     private var analysis: EditAnalysis?
     /// The last exact picture of the edit as it is (no tint, not Before, not cropping): what's
     /// stored as the variant's preview on leaving.
-    private var lastExact: (image: CGImage, settings: EditSettings)?
+    private var lastExact: LastExact?
+    /// The last exact preview of the edit as it is: what's saved as the library preview, and what
+    /// Claude's tools read instead of rendering again (`ToolSnapshot.shown`).
+    private struct LastExact {
+        let image: CGImage
+        let settings: EditSettings
+        /// Whether the masks were in it: masks found after it make it out of date.
+        let hadMasks: Bool
+        /// The whole picture's histogram, when the scopes measured all of it at 1:1.
+        let histogram: Scopes.Histogram?
+    }
     /// Bumped on each photo opened: work for an earlier one stops.
     private var generation = 0
     /// What `open` was last asked for, for `retry`.
@@ -1154,13 +1164,18 @@ final class MacEditorModel: ObservableObject {
         /// The long edge the preview decode is made at now: a whole-frame render up to this size
         /// comes from it, without reading the RAW again.
         let previewLongEdge: Double
+        /// The editor's own exact preview of this edit, if it has one: the whole picture, as on
+        /// screen, and its histogram if the scopes measured all of it. Read instead of rendering.
+        let shown: (image: CGImage, histogram: Scopes.Histogram?)?
     }
 
     var toolSnapshot: ToolSnapshot? {
         guard phase == .ready, let engine, let photo else { return nil }
+        let shown = lastExact.flatMap { $0.settings == settings && $0.hadMasks == (masks.masks != nil) ? $0 : nil }
         return ToolSnapshot(key: photo.key, name: name, variantName: variantName, settings: settings, start: fresh, engine: engine,
                             analysis: analysis, masks: masks.masks, masksFinding: masks.isFinding && settings.needsMasks,
-                            hasPeople: photoHasPeople, readOnly: readOnly, previewLongEdge: previewLongEdge)
+                            hasPeople: photoHasPeople, readOnly: readOnly, previewLongEdge: previewLongEdge,
+                            shown: shown.map { ($0.image, $0.histogram) })
     }
 
     init(session: LibrarySession) {
@@ -2599,7 +2614,9 @@ final class MacEditorModel: ObservableObject {
         } == true
         if request.scopes, !sharper { scopes.set(vector: result.vectorTrace, waveform: result.waveformTrace, histogram: result.histogram) }
         if request.quality == .exact, request.settings == settings, showsEditAsIs, !request.sharpeningMap {
-            lastExact = (result.image, settings)
+            let whole = request.scopes && request.scopeRegion == PhotoEngine.wholePicture && request.scopeZoom == 1
+            lastExact = LastExact(image: result.image, settings: settings, hadMasks: request.masks != nil,
+                                  histogram: whole ? result.histogram : nil)
             prepareFullSize()
         }
         if detailWaiting, Self.analysisFits(result.analysis, settings) {

@@ -160,6 +160,12 @@ enum ClaudeTools {
     /// is moved); anything else from the full RAW, as the zoomed view is.
     static func picture(_ s: MacEditorModel.ToolSnapshot, settings: EditSettings, region: CGRect?, longEdge: Int,
                         scopes: Bool) async -> (image: CGImage, histogram: Scopes.Histogram?)? {
+        // The editor's own preview of this edit, when it's big enough (and measured, for scopes):
+        // nothing rendered, and the owner's next render doesn't wait behind Claude's.
+        if region == nil, settings == s.settings, let shown = s.shown,
+           max(shown.image.width, shown.image.height) >= longEdge, !scopes || shown.histogram != nil {
+            return shown
+        }
         let engine = s.engine, masks = s.masks
         if region == nil, Double(longEdge) <= s.previewLongEdge {
             return await Background.editor {
