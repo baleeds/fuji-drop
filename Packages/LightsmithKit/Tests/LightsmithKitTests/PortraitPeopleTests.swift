@@ -103,7 +103,7 @@ final class PortraitPeopleTests: XCTestCase {
         let later = try XCTUnwrap(EditSettings.decode(JSONSerialization.data(withJSONObject: json)))
         XCTAssertEqual(later.portraitPeople[0].values, [.personExposure: -0.5, .faceIris: 0.7], "a newer app's slider left out")
 
-        json["version"] = 35
+        json["version"] = EditSettings.currentVersion + 1
         XCTAssertNil(EditSettings.decode(try JSONSerialization.data(withJSONObject: json)), "a newer app's edit")
     }
 

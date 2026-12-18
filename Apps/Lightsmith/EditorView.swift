@@ -258,8 +258,8 @@ private struct EditorCanvas: View {
                                       else if model.pickingColour { model.pickColour(at: point) }
                                   },
                                   onHold: { model.showingOriginal = $0 },
-                                  // The sharp zoomed area has no mask tint: hidden while one shows.
                                   detail: model.showsEditAsSaved ? model.detail : nil,
+                                  overlay: model.overlayImage,
                                   // Reported from UIKit's layout, maybe within this update: set
                                   // after it (as the pager's `onFitted`).
                                   onImageFrame: !model.inDrawMode ? nil : { [imageFrame] frame in
@@ -379,13 +379,15 @@ private struct EditorCanvas: View {
 private final class ImageFrame: ObservableObject {
     @Published var rect: CGRect = .zero
     /// The finger painting the brush, normalized in the picture.
-    @Published var finger: CGPoint?
+    @Published var finger: CGPoint? { didSet { if let finger { lastFinger = finger } } }
+    /// Where the finger last painted: the brush rests there, dimmed, between strokes.
+    private(set) var lastFinger: CGPoint?
     /// The stroke being painted to select an object, normalized in the picture.
     @Published var painted: [CGPoint] = []
 }
 
 /// What's drawn over the picture in draw mode, following its zoom and pan: a gradient's handles,
-/// the brush under the finger (in the middle while its Size or Feather slides), or the stroke
+/// the brush (under the finger, else resting where it last painted), or the stroke
 /// selecting an object while it's painted.
 private struct DrawnOverlay: View, DrawnOverPicture {
     @ObservedObject var model: EditorModel
@@ -413,21 +415,30 @@ private struct DrawnOverlay: View, DrawnOverPicture {
                     .allowsHitTesting(false)
             } else if model.drawsBrush {
                 GeometryReader { geo in
-                    if let at = brushCenter(r, in: geo.size) {
-                        BrushRing(center: at, radius: brushRadius(model.brushSize, at: at), feather: model.brushFeather)
-                            .frame(width: r.width, height: r.height)
-                            .offset(x: r.minX, y: r.minY)
-                    }
+                    let (at, resting) = brushCenter(r, in: geo.size)
+                    BrushRing(center: at, radius: brushRadius(model.brushSize, at: at), feather: model.brushFeather)
+                        .opacity(resting ? 0.55 : 1)
+                        .frame(width: r.width, height: r.height)
+                        .offset(x: r.minX, y: r.minY)
                 }
             }
         }
     }
 
-    /// Where the brush shows, in the picture `r` on screen: under the finger, or mid-screen
-    /// while its Size or Feather slides.
-    private func brushCenter(_ r: CGRect, in view: CGSize) -> CGPoint? {
-        if let f = frame.finger { return CGPoint(x: f.x * r.width, y: f.y * r.height) }
-        return model.dragging ? CGPoint(x: view.width / 2 - r.minX, y: view.height / 2 - r.minY) : nil
+    /// Where the brush shows, in the picture `r` on screen: under the finger; mid-screen while
+    /// its Size or Feather slides; otherwise resting (dimmed) where it last painted, or
+    /// mid-screen before the first stroke or once that's panned out of view, so its size shows
+    /// before painting.
+    private func brushCenter(_ r: CGRect, in view: CGSize) -> (CGPoint, resting: Bool) {
+        if let f = frame.finger { return (CGPoint(x: f.x * r.width, y: f.y * r.height), false) }
+        let middle = CGPoint(x: view.width / 2 - r.minX, y: view.height / 2 - r.minY)
+        if model.dragging { return (middle, false) }
+        if let f = frame.lastFinger {
+            let p = CGPoint(x: f.x * r.width, y: f.y * r.height)
+            let onScreen = CGRect(origin: CGPoint(x: -r.minX, y: -r.minY), size: view)
+            if onScreen.contains(p) { return (p, true) }
+        }
+        return (middle, true)
     }
 }
 

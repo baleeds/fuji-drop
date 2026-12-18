@@ -371,7 +371,7 @@ final class EditRendererTests: XCTestCase {
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: s.encoded()) as? [String: Any])
         let region: [String: Any] = ["exposure": 0.5, "highlights": -0.3, "shadows": 0.2, "contrast": 0.2, "dehaze": 0.1, "saturation": 0.1,
                                      "temperature": 0.1, "tint": 0.1, "texture": 0.1, "clarity": 0.1, "sharpening": 0.1]
-        let skip: Set = ["version", "baseExposure", "focal35", "shadowsLocal", "highlightsLocal", "unsharpClarity", "linearMaskBlend"]
+        let skip: Set = ["version", "baseExposure", "focal35", "shadowsLocal", "highlightsLocal", "unsharpClarity", "linearMaskBlend", "drawnLightBlend"]
         for (key, value) in json where !skip.contains(key) {
             switch value {
             case let n as NSNumber where CFGetTypeID(n) == CFBooleanGetTypeID(): json[key] = !n.boolValue
@@ -477,7 +477,9 @@ final class EditRendererTests: XCTestCase {
         for region in [MaskRegion.linearGradient, .radialGradient, .brush, .selected] {
             XCTAssertTrue(region.sliders.contains(.highlights), "\(region)")
         }
+        // As an edit from before 35 (its tone in light), so it saves at the versions tested.
         var s = EditSettings()
+        s.drawnLightBlend = true
         let id = s.addMaskItem(.brush)
         s[layer: id].exposure = 0.3
         XCTAssertEqual(s.forStorage.version, EditSettings.maskSelectionsVersion, "without Highlights, as before")
@@ -501,7 +503,9 @@ final class EditRendererTests: XCTestCase {
         XCTAssertTrue(MaskRegion.skin.hasColorTools)
         XCTAssertTrue(MaskRegion.brush.hasColorTools)
 
+        // As an edit from before 35 (its tone in light), so it saves at the versions tested.
         var s = EditSettings()
+        s.drawnLightBlend = true
         let id = s.addMaskItem(.brush)
         s[layer: id].exposure = 0.3
         XCTAssertEqual(s.forStorage.version, EditSettings.maskSelectionsVersion, "without them, as before")

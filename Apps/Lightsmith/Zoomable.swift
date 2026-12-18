@@ -47,6 +47,9 @@ struct ZoomableImage: UIViewRepresentable {
     var onHold: ((Bool) -> Void)?
     /// A sharper rendering of part of the image, drawn over it (normalized rect).
     var detail: (image: UIImage, rect: CGRect)?
+    /// Drawn over the image and its sharp area, the image's size (the editor's mask tint, a
+    /// removal's area, a stroke being painted).
+    var overlay: UIImage?
     /// Where the image is on screen (in this view, zoomed and panned), whenever it moves: for
     /// drawing over it (the editor's draw mode). While it's set, one finger is left to what's
     /// drawn over the image; two zoom and pan.
@@ -72,6 +75,7 @@ struct ZoomableImage: UIViewRepresentable {
         view.onStroke = onStroke
         view.setImage(image)
         view.setDetail(detail)
+        view.setOverlay(overlay)
         view.maximumZoomScale = maxZoom
         view.setFocus(focus, fullPixels: fullPixels)
     }
@@ -110,6 +114,7 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
     private let strokeDelegate = Simultaneous()
     var onStroke: ((StrokePhase) -> Void)? { didSet { if (onStroke == nil) != (oldValue == nil) { updateGestures() } } }
     private let detailView = UIImageView()
+    private let overlayView = UIImageView()
     private var lastVisible: CGRect?
     /// Set: drawing over the image, so one finger is left to that (panning takes two; the hold
     /// for Before and the tap are off).
@@ -195,6 +200,9 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
         // Zoomed past 1:1, show hard-edged pixels (for reading exact values off the scopes).
         detailView.layer.magnificationFilter = .nearest
         imageView.addSubview(detailView)
+        overlayView.isHidden = true
+        overlayView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        imageView.addSubview(overlayView)
 
         group?.register(self)
     }
@@ -284,6 +292,14 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
         detailRect = detail.rect
         detailView.isHidden = false
         layoutDetail()
+    }
+
+    /// Draws `overlay` over the image and its sharp area (nil hides it).
+    func setOverlay(_ overlay: UIImage?) {
+        guard overlayView.image !== overlay else { return }
+        overlayView.image = overlay
+        overlayView.isHidden = overlay == nil
+        overlayView.frame = imageView.bounds
     }
 
     private func layoutDetail() {

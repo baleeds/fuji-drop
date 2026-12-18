@@ -899,6 +899,37 @@ over 8 levels (6 masks); hair strands and branches stay, a little softer
   `PhotoMeasurementsTests.testBrushFilesGoAheadOfTheVariant`; the kit's 613 tests pass. Both apps
   build. Not tried in the running app.
 
+### Brush and overlays rework (Dec 18)
+
+Owner, Dec 18: painting felt laggy, Feather looked weak, and a linear gradient didn't look linear.
+Overlays are to be a layer of their own, not drawn by the picture's render. During a stroke
+only the overlay updates: the tint covers the picture there anyway. Smoothstep stays.
+
+- **Overlay apart:** `PhotoEngine.renderOverlay` makes the overlay alone (mask tint, removal
+  area or outline, blur map), transparent elsewhere, straightened and cropped as the picture.
+  It's made from the held decode and the masks, keyed on the overlay, the decode and the
+  geometry only, so a slider moved under Show Mask reuses it. Both editors draw it as a layer
+  over the picture and its sharp area. The picture render no longer carries a tint: the sharp
+  zoomed area, the scopes and the pixel probe work under Show Mask too.
+- **Strokes:** each move goes only to the overlay (`livePainting`). The edit takes the stroke
+  when it ends, as one change: no picture renders and no edit changes mid-stroke. A stroke
+  taken back (the phone's second finger) leaves the edit as it was. The overlay shows the
+  stroke's mask while painting even with Show Mask off.
+- **Blend in stops (edit version 35):** a mask with a part made by hand (gradient, brush, smart
+  selection) blends its tone in stops, as Sky does (`blendsInStops`, `Mask.hasDrawnParts`).
+  Blended in light, for a −2 EV linear gradient eased by smoothstep, about 9 % of the darkening
+  showed a quarter of the way along, 34 % half way and 72 % three quarters. Edits from 34 and
+  earlier keep blending in light (`drawnLightBlend`).
+- **Phone ring:** the brush rests, dimmed, where it last painted (mid-screen before the first
+  stroke, or once panned out of view), so its size shows before painting.
+- **Measured** (`BrushStrokeProbeTests`, LIGHTSMITH_BRUSH_PROBE=1, DSCF0003 with its edit and a
+  Brush mask at −1 EV, Mac M2 Max, 24 moves): painting each move 0.5–0.6 ms median. The whole
+  edit with the tint, as each move rendered before: 11 ms median (46 max) at 1500 px, 23 ms
+  (45 max) at 3072. The overlay alone: 2.1 ms (4.4 max) at 1500, 6.8 ms (14 max) at 3072. Laid
+  over the plain picture, it matches the old tinted render to a mean of 0.0013 (worst 0.11).
+  Not measured: the editors' own work per change that strokes no longer do (the edit's
+  observers, the panel's update); nor on the phone.
+
 ### M5 step 4 results (Dec 8): smart select
 
 - **Built:** `MaskSelected` (Editor/MaskSelected.swift): a selection's source `.selected`, stored

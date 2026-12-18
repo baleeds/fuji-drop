@@ -62,7 +62,10 @@ final class MaskGradientTests: XCTestCase {
         XCTAssertEqual(s.layers[i].region, .linearGradient)
         XCTAssertEqual(s.layers[i].title, "Linear Gradient")
         XCTAssertNotEqual(id, Mask.regionID(.sky), "a new id, not a region's")
+        XCTAssertEqual(s.forStorage.version, EditSettings.drawnStopsVersion, "its Exposure blended in stops")
+        s[layer: id].exposure = 0
         XCTAssertEqual(s.forStorage.version, EditSettings.maskSelectionsVersion)
+        s[layer: id].exposure = -1
         let sky = s.addLayer(.sky)
         s.layers[sky].adjustments.exposure = -0.5
         let radial = try XCTUnwrap(s.addSelection(.radialGradient, mode: .subtract, toLayer: s.layers[sky].id))
@@ -79,6 +82,34 @@ final class MaskGradientTests: XCTestCase {
         // A gradient can't be set to the other kind through the subscript.
         s[gradient: id, selection: id] = .standard(.radialGradient)
         XCTAssertEqual(s[gradient: id, selection: id]?.region, .linearGradient)
+    }
+
+    /// Version 35: a mask with a part made by hand blends its tone in stops (a ramp's half way
+    /// darkens by half the stops); an edit from 34 or earlier keeps blending in light, saved again
+    /// as it was.
+    func testDrawnMasksBlendInStops() throws {
+        var s = EditSettings()
+        let id = s.addMaskItem(.linearGradient)
+        let sky = s.layers[s.addLayer(.greenery)].id
+        _ = try XCTUnwrap(s.addSelection(.brush, mode: .add, toLayer: sky))
+        let plain = s.layers[s.addLayer(.water)].id
+        for layer in [id, sky, plain] { s[layer: layer].exposure = -2 }
+        func stops(_ s: EditSettings, _ layer: UUID) -> Bool { s.blendsInStops(s.layers[s.layerIndex(id: layer)!]) }
+        XCTAssertTrue(stops(s, id))
+        XCTAssertTrue(stops(s, sky), "a found mask with a brush added")
+        XCTAssertFalse(stops(s, plain), "a found mask alone, as before")
+        XCTAssertEqual(s.forStorage.version, EditSettings.drawnStopsVersion)
+        XCTAssertEqual(try XCTUnwrap(EditSettings.decode(try s.encoded())), s)
+
+        // The same edit as version 34 saved it: no flag, in light.
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: try s.forStorage.encoded()) as? [String: Any])
+        json["version"] = 34
+        json["drawnLightBlend"] = nil
+        let old = try XCTUnwrap(EditSettings.decode(try JSONSerialization.data(withJSONObject: json)))
+        XCTAssertTrue(old.drawnLightBlend)
+        XCTAssertFalse(stops(old, id))
+        XCTAssertLessThan(old.forStorage.version, EditSettings.drawnStopsVersion)
+        XCTAssertTrue(try XCTUnwrap(EditSettings.decode(try old.encoded())).drawnLightBlend, "kept when saved again")
     }
 
     func testResolvesAndCombines() throws {

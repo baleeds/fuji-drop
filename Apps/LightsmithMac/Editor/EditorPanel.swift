@@ -1855,7 +1855,7 @@ private struct FacesStrip: View {
 
     var body: some View {
         // Equatable: the zoomed area's and Before's updates leave it as it is.
-        PortraitStrip(picture: picture.preview, hold: picture.tinted || dragging, faces: faces, selected: selected, select: select, reset: reset)
+        PortraitStrip(picture: picture.preview, hold: dragging, faces: faces, selected: selected, select: select, reset: reset)
             .equatable()
     }
 }

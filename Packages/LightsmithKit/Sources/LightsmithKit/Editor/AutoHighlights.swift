@@ -167,6 +167,7 @@ extension AutoAdjust.Scene {
         var s = values.applied(to: base)
         s.copy(.masks, from: edit)
         s.linearMaskBlend = edit.linearMaskBlend
+        s.drawnLightBlend = edit.drawnLightBlend
         let picture = EditRenderer.finish(EditRenderer.approximate(decoded, decodedWith: base, as: s, source: source),
                                           settings: s, analysis: analysis, masks: masks)
         var px = [UInt8](repeating: 0, count: width * height * 4)

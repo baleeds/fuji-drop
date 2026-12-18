@@ -37,6 +37,9 @@ public struct Mask: Codable, Equatable, Sendable, Identifiable {
     /// Whether the first selection is made by hand (a gradient, brush or smart selection, M5), not
     /// one of the photo's masks.
     public var isDrawn: Bool { selections[0].isDrawn }
+    /// Whether any of its selections is made by hand (a gradient, brush or smart selection): its
+    /// tone is blended in stops (`EditSettings.blendsInStops`).
+    public var hasDrawnParts: Bool { selections.contains(where: \.isDrawn) }
     /// What's done to the first selection before its adjustments (docs/MASKS-PLAN.md M4b): Choke
     /// and Feather.
     public var steps: MaskSteps {

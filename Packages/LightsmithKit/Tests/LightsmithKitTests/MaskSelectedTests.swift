@@ -36,7 +36,7 @@ final class MaskSelectedTests: XCTestCase {
         XCTAssertEqual(s.layers[i].region, .selected)
         XCTAssertEqual(s.layers[i].title, "Object")
         XCTAssertTrue(s.layers[i].isDrawn)
-        XCTAssertEqual(s.forStorage.version, EditSettings.maskSelectionsVersion)
+        XCTAssertEqual(s.forStorage.version, EditSettings.drawnStopsVersion, "its Exposure blended in stops")
         XCTAssertEqual(s.drawnFiles, [], "nothing selected yet")
         let selection = try file(CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.2))
         let matte = try file(CGRect(x: 0.1, y: 0.1, width: 0.25, height: 0.2), width: 3000, height: 2000)

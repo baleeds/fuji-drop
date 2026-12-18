@@ -285,6 +285,57 @@ public final class PhotoEngine: @unchecked Sendable {
                             timing: timing)
     }
 
+    /// The request's overlay (`RenderRequest.overlay`) alone: transparent where it shows nothing,
+    /// straightened and cropped as the picture `render` makes for the same settings, so the editors
+    /// lay it over that picture as a layer of its own. Made from the held decode and the masks,
+    /// not the edit: Show Mask going on or off, or a brush stroke's moves, don't render the
+    /// picture again. Nil without an overlay, or when nothing's decoded and the request may not.
+    public func renderOverlay(_ request: RenderRequest) -> CGImage? {
+        guard let overlay = request.overlay else { return nil }
+        let work = { () -> CGImage? in
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            let s = request.settings
+            guard let (decoded, decodedWith) = self.previewDecode(for: s, allowDecode: request.allowDecode) else { return nil }
+            let key = OverlayKey(overlay: overlay, decode: ObjectIdentifier(decoded), hasMasks: request.masks != nil,
+                                 geometry: OverlayKey.Geometry(s))
+            if let kept = self.overlayKept, kept.key == key { return kept.image }
+            // The guide as the picture's finish makes it (at the decode's own Exposure: an overlay
+            // during an Exposure drag shows the decode held, as the masks follow it).
+            let fixed = abs(decodedWith.exposure) > 0.001
+                ? decoded.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: -decodedWith.exposure]) : decoded
+            let guide = EditRenderer.maskGuide(fixed).insertingIntermediate(cache: false)
+            let maps = self.held.first { $0.image === decoded }?.maps
+            let tint = EditRenderer.$quality.withValue(request.quality) {
+                EditRenderer.$heldMaps.withValue(maps) { overlay.tint(request.masks ?? .unmeasured, guide: guide) }
+            }
+            // The picture's place: its geometry over the decode's extent.
+            let placed = EditRenderer.geometry(CIImage.clear.cropped(to: guide.extent), settings: s).extent
+            let shown = tint.map { EditRenderer.geometry($0, settings: s) } ?? CIImage.clear.cropped(to: placed)
+            let drawing = request.quality == .interactive ? EditRenderer.interactiveContext : EditRenderer.context
+            guard let image = EditRenderer.cgImage(shown.cropped(to: placed), rect: placed, context: drawing) else { return nil }
+            self.overlayKept = (key, image)
+            return image
+        }
+        return request.interactive ? EnginePriority.interactive(work) : work()
+    }
+
+    /// What an overlay depends on: the overlay (its masks' parts as they are), the decode it's
+    /// laid over, and the picture's geometry. Not the rest of the edit.
+    private struct OverlayKey: Equatable {
+        struct Geometry: Equatable {
+            let crop: EditSettings.Crop, straighten: Double, vertical: Double, horizontal: Double, focal35: Double
+            let rotation: Int, mirrored: Bool
+            init(_ s: EditSettings) {
+                (crop, straighten, vertical, horizontal, focal35) = (s.crop, s.straighten, s.vertical, s.horizontal, s.focal35)
+                (rotation, mirrored) = (s.rotation, s.mirrored)
+            }
+        }
+        let overlay: MaskOverlay, decode: ObjectIdentifier, hasMasks: Bool, geometry: Geometry
+    }
+    /// The last overlay made (a slider dragged under Show Mask doesn't make it again).
+    private var overlayKept: (key: OverlayKey, image: CGImage)?
+
     /// `s` finished with no sharpening (`SharpeningMap`), from a decode at the preview's size
     /// (developed from the held light, on a RAF on LibRaw), held (`plain`) until something
     /// other than sharpening changes. Nil if it can't be made without decoding while the request

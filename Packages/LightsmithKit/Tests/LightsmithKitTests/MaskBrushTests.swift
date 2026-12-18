@@ -196,7 +196,7 @@ final class MaskBrushTests: XCTestCase {
         let i = try XCTUnwrap(s.layerIndex(id: id))
         XCTAssertEqual(s.layers[i].region, .brush)
         XCTAssertEqual(s.layers[i].title, "Brush")
-        XCTAssertEqual(s.forStorage.version, EditSettings.maskSelectionsVersion)
+        XCTAssertEqual(s.forStorage.version, EditSettings.drawnStopsVersion, "its Exposure blended in stops")
         XCTAssertEqual(s.drawnFiles, [], "nothing painted yet")
         let c = try canvas()
         c.begin(size: 0.02, feather: 0.5, erase: false)

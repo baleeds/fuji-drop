@@ -137,8 +137,15 @@ import Foundation
 /// - 34: each person's own Portrait values (`portraitPeople`, docs/PER-PERSON-PLAN.md): the
 ///   sliders moved for one person, found by their face (`FaceKey`). Only edits that have them are
 ///   saved as 34, so older apps, which would drop them, leave those alone.
+/// - 35: a mask made by hand (a gradient, brush or smart selection in it) has its tone blended in
+///   stops, as Sky's (`blendsInStops`): its soft edge fades the change evenly, where blended in
+///   light a darkening showed only near the full end. Edits from 34 and earlier keep blending in
+///   light (`drawnLightBlend`), so they render as they did. Only edits with such a mask's tone
+///   blended in stops are saved as 35.
 public struct EditSettings: Codable, Equatable, Sendable {
-    public static let currentVersion = 34
+    public static let currentVersion = 35
+    /// The first version with hand-made masks' tone blended in stops; edits without them save as an earlier one.
+    static let drawnStopsVersion = 35
     /// The first version with each person's own Portrait values; edits without them save as an earlier one.
     static let portraitPeopleVersion = 34
     /// The first version with Blemishes; edits without it save as an earlier one.
@@ -402,6 +409,9 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// Windows' and Sky's tone blended in light, as edits from version 15 and earlier made it;
     /// new edits' in stops (`blendsInStops`).
     public var linearMaskBlend = false
+    /// Hand-made masks' tone (a gradient, brush or smart selection in the mask) blended in light,
+    /// as edits from version 34 and earlier made it; new edits' in stops (`blendsInStops`).
+    public var drawnLightBlend = false
 
     /// Colour, −1…1 each.
     public var saturation: Double = 0
@@ -633,7 +643,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
     /// in light (`FilmLight.maskedTone`): deep-exposure regions (`MaskRegion.deepExposure`)
     /// unless the edit is from version 15 or earlier; Highlights (new in 16) and Shadows (32) always.
     func blendsInStops(_ layer: Mask) -> Bool {
-        layer.adjustments.readsBase || (layer.region.deepExposure && !linearMaskBlend)
+        layer.adjustments.readsBase || (layer.region.deepExposure && !linearMaskBlend) || (!drawnLightBlend && layer.hasDrawnParts)
     }
     /// Whether a mask uses Highlights or Shadows (`MaskAdjustments.readsBase`), which need the
     /// analysis's base layer.
@@ -890,7 +900,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case version, baseExposure, exposure, temperature, tint, highlights, shadows, whites, blacks
-        case shadowsLocal, highlightsLocal, contrast, unsharpClarity, linearMaskBlend
+        case shadowsLocal, highlightsLocal, contrast, unsharpClarity, linearMaskBlend, drawnLightBlend
         case saturation, vibrance, soften, look, lookAmount, grain, grainSize, halation, vignette, straighten, crop, dehaze
         case vertical, horizontal, focal35
         case rotation, mirrored
@@ -935,6 +945,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
         highlightsLocal = try c.decodeIfPresent(Double.self, forKey: .highlightsLocal) ?? (fixed ? FilmTuning.highlightsLocal : nil)
         unsharpClarity = try c.decodeIfPresent(Bool.self, forKey: .unsharpClarity) ?? (version < Self.edgeAwareClarityVersion)
         linearMaskBlend = try c.decodeIfPresent(Bool.self, forKey: .linearMaskBlend) ?? (version < Self.maskHighlightsVersion)
+        drawnLightBlend = try c.decodeIfPresent(Bool.self, forKey: .drawnLightBlend) ?? (version < Self.drawnStopsVersion)
         contrast = try c.decodeIfPresent(Double.self, forKey: .contrast) ?? 0
         saturation = try c.decodeIfPresent(Double.self, forKey: .saturation) ?? 0
         vibrance = try c.decodeIfPresent(Double.self, forKey: .vibrance) ?? 0
@@ -1030,7 +1041,7 @@ public struct EditSettings: Codable, Equatable, Sendable {
     var forStorage: EditSettings {
         var s = self
         // The newest feature it uses, else the oldest version this format is still read as.
-        let uses = [(Self.portraitPeopleVersion, !portraitPeople.isEmpty), (Self.blemishesVersion, faceBlemishes > 0.001), (Self.portraitVersion, usesPortraitFormat), (Self.eyeShadowsVersion, usesEyeShadows), (Self.studioVersion, studio != nil || refinedVersion != nil), (Self.sharpenerVersion, noise?.usesSharpenerControls == true), (Self.softenVersion, soften > 0.001), (Self.skinUniformityVersion, activeLayers.contains { $0.adjustments.usesUniformity }),
+        let uses = [(Self.drawnStopsVersion, !drawnLightBlend && activeLayers.contains { $0.hasDrawnParts && $0.adjustments.usesTone }), (Self.portraitPeopleVersion, !portraitPeople.isEmpty), (Self.blemishesVersion, faceBlemishes > 0.001), (Self.portraitVersion, usesPortraitFormat), (Self.eyeShadowsVersion, usesEyeShadows), (Self.studioVersion, studio != nil || refinedVersion != nil), (Self.sharpenerVersion, noise?.usesSharpenerControls == true), (Self.softenVersion, soften > 0.001), (Self.skinUniformityVersion, activeLayers.contains { $0.adjustments.usesUniformity }),
                     (Self.maskColorToolsVersion, activeLayers.contains { $0.adjustments.usesColorTools }),
                     (Self.drawnHighlightsVersion, activeLayers.contains { $0.region.isDrawn && $0.adjustments.usesHighlights }),
                     (Self.lensBlurVersion, abs(lensBlur) > 0.001 || activeLayers.contains { $0.adjustments.usesLensBlur }), (Self.removalsVersion, !removals.isEmpty), (Self.uprightVersion, usesUpright), (Self.maskSelectionsVersion, layers.contains { $0.isCombined || $0.isDrawn }),

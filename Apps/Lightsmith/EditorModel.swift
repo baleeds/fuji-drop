@@ -652,16 +652,9 @@ final class EditorModel: ObservableObject {
     /// The brush takes away rather than paints (the draw bar's Erase).
     @Published var brushErases = false
 
-    /// The brush's strokes, and the edit before the one under way (put back if it can't be kept,
-    /// or a second finger takes it back).
+    /// The brush's strokes. The one under way is only in the overlay (`livePainting`) until the
+    /// finger lifts, so one taken back leaves the edit as it was.
     private let strokes = BrushStrokes()
-    private var beforeStroke: (layer: UUID, selection: UUID, brush: MaskBrush)?
-
-    /// The brush as before the stroke under way.
-    private func putBackStroke() {
-        guard let b = beforeStroke else { return }
-        setBrush(b.brush, layer: b.layer, selection: b.selection)
-    }
     /// The brushes' files being saved, in turn: an edit is written after them (`writeVariant`),
     /// so the store never has an edit before its brush's pixels.
     private var drawnSaving: Task<Void, Never>?
@@ -676,7 +669,6 @@ final class EditorModel: ObservableObject {
             if !strokes.isPainting { say("This brush's strokes aren't on this iPhone yet.", .error) }
             return
         }
-        beforeStroke = t
         if removing?.id == t.layer { markStep() }
         setDragging(UUID())
         paintStroke(to: point)
@@ -687,20 +679,21 @@ final class EditorModel: ObservableObject {
         guard let source,
               let p = strokes.paint(to: EditRenderer.decodedPoint(point, settings: settings, size: source.size, cropShown: true))
         else { return }
-        setBrush(p.brush, layer: p.layer, selection: p.selection)
+        livePainting = p
+        requestOverlay()
     }
 
     /// The finger lifted: the stroke kept (its pixels in a file, saved to the library).
     func endStroke() {
         guard let ended = strokes.end() else { return }
+        livePainting = nil
         if let (brush, png) = ended.kept {
             if let png, let file = brush.file { saveDrawn(file, png: png, of: ended.key) }
             setBrush(brush, layer: ended.layer, selection: ended.selection)
         } else {
             say("Couldn't keep the stroke.", .error)
-            putBackStroke()
+            requestOverlay()
         }
-        beforeStroke = nil
         setDragging(nil)
     }
 
@@ -721,10 +714,10 @@ final class EditorModel: ObservableObject {
     func cancelStroke() {
         guard strokes.isPainting else { return }
         strokes.cancel()
-        putBackStroke()
+        livePainting = nil
+        requestOverlay()
         // Taken back: not a step.
         if removing != nil { _ = markSteps.popLast() }
-        beforeStroke = nil
         setDragging(nil)
     }
 
@@ -995,20 +988,65 @@ final class EditorModel: ObservableObject {
                 guard !showingOriginal, let removal = settings.removals.first(where: { $0.id == id }) else { return nil }
                 return MaskOverlay(outlining: removal)
             }
-            return removing?.overlay
+            guard var marked = removing else { return nil }
+            if let p = livePainting, p.layer == marked.id { marked.brush = p.brush }
+            return marked.overlay
         }
         if cropping { return nil }
         if tool == .detail { return showBlurMap ? .blurMap : nil }
         if tool == .portrait { return showPortrait && !showingOriginal ? .portrait(person: portraitPerson) : nil }
-        guard showMask, tool == .masks, let item = selectedItem else { return nil }
+        // A stroke under way shows on its mask's tint, Show Mask on or not: the picture takes it
+        // when the finger lifts.
+        var s = settings
+        if let p = livePainting { s[brush: p.layer, selection: p.selection] = p.brush }
+        guard showMask || livePainting != nil, tool == .masks, let item = s.listedMaskItem(selected: selectedMask) else { return nil }
         return MaskOverlay(item)
     }
 
-    /// A mask tint or a colour range shown alone came or went: the picture is redrawn (the edit
-    /// is the same, so the sharp zoomed area stays, hidden while either shows).
-    private func overlayChanged() {
-        requestRender()
-        if showsEditAsSaved, detail == nil { scheduleDetail() }
+    /// The overlay over the picture (`PhotoEngine.renderOverlay`): a layer of its own, so a mask
+    /// tint coming or going, or a stroke's moves, don't render the picture.
+    @Published private(set) var overlayImage: UIImage?
+
+    /// A stroke under way (`paintStroke`): its brush so far, shown in the overlay only. The edit
+    /// takes it when the finger lifts (`endStroke`).
+    private var livePainting: (layer: UUID, selection: UUID, brush: MaskBrush)?
+
+    /// A mask tint came or went, or changed: the overlay drawn again (or taken away).
+    private func overlayChanged() { requestOverlay() }
+
+    private func showOverlay(_ image: UIImage?) {
+        if overlayImage !== image { overlayImage = image }
+    }
+
+    private func requestOverlay() {
+        guard overlay != nil else { return showOverlay(nil) }
+        guard phase == .ready, engine != nil else { return }
+        overlayLoop.setNeedsRender()
+    }
+
+    private lazy var overlayLoop = RenderLoop<(CGImage?, String)>(
+        makeJob: { [weak self] in self?.overlayJob() },
+        deliver: { [weak self] in self?.overlayRendered($0.0, key: $0.1) })
+
+    private func overlayJob() -> RenderLoop<(CGImage?, String)>.Job? {
+        guard let engine, let overlay else { showOverlay(nil); return nil }
+        var s = showingOriginal ? settings.before : settings
+        if cropping { s.crop = .full }
+        // From the decode held (none made for it): the picture's render decodes.
+        let request = PhotoEngine.RenderRequest(settings: s, quality: .interactive, allowDecode: false,
+                                                masks: masks.masks, overlay: overlay, scopes: false)
+        let edge = previewLongEdge, key = target.key
+        return {
+            engine.previewLongEdge = edge
+            return (engine.renderOverlay(request), key)
+        }
+    }
+
+    private func overlayRendered(_ image: CGImage?, key: String) {
+        guard key == target.key else { return }
+        guard overlay != nil else { return showOverlay(nil) }
+        // None when nothing's decoded yet: the picture's render asks again.
+        if let image, overlayImage?.cgImage !== image { showOverlay(UIImage(cgImage: image)) }
     }
     /// Shows the photo before this edit (press and hold the picture).
     @Published var showingOriginal = false {
@@ -2203,6 +2241,7 @@ final class EditorModel: ObservableObject {
     private func requestRender() {
         guard phase == .ready, engine != nil else { return }
         renderLoop.setNeedsRender()
+        requestOverlay()
     }
 
     /// One render at a time, the newest state each time (`RenderLoop`).
@@ -2229,7 +2268,7 @@ final class EditorModel: ObservableObject {
         // follows on release.
         let request = PhotoEngine.RenderRequest(
             settings: s, quality: allowDecode ? .exact : .interactive, allowDecode: allowDecode,
-            masks: masks.masks, overlay: overlay, scopeRegion: cropping ? Self.wholePicture : visible,
+            masks: masks.masks, scopeRegion: cropping ? Self.wholePicture : visible,
             scopeZoom: scopeZoom, scopes: measuresScopes, sharpeningMap: showsSharpeningMap)
         let edge = previewLongEdge, dragFrames = self.dragFrames, drag = dragging
         return {
@@ -2259,6 +2298,8 @@ final class EditorModel: ObservableObject {
         analysis = result.analysis
         // Same picture (only the scopes moved, e.g. panning): keep the image view as is.
         if preview?.cgImage !== result.image { preview = UIImage(cgImage: result.image) }
+        // The first picture of a decode: the overlay can be made from it now.
+        if overlayImage == nil { requestOverlay() }
         scopes.set(vector: result.vectorTrace, waveform: result.waveformTrace, histogram: result.histogram)
         // The zoomed render was waiting for this picture's measurements.
         if detailWaiting, Self.analysisFits(result.analysis, settings) {
@@ -2491,7 +2532,7 @@ final class EditorModel: ObservableObject {
 
     /// The picture on screen is the edit as saved: not the uncropped Crop view, Before, a mask
     /// tint or a colour range shown alone. Only then is the sharp zoomed area drawn over it.
-    var showsEditAsSaved: Bool { !cropping && !showingOriginal && overlay == nil && !showsRange }
+    var showsEditAsSaved: Bool { !cropping && !showingOriginal && !showsRange }
 
     private func scheduleAutosave() {
         guard !readOnly, replacing != .unsaved, phase == .ready, conflict == nil else { return }

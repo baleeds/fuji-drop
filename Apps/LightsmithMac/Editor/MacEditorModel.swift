@@ -1403,6 +1403,7 @@ final class MacEditorModel: ObservableObject {
         refining = nil
         // A drag the last photo's overlay didn't see end (it went with the photo).
         strokes.reset()
+        livePainting = nil
         activeControl = nil
         drawnFilesAsked = []
         selector = nil
@@ -1922,17 +1923,55 @@ final class MacEditorModel: ObservableObject {
                 guard !comparing, !showingOriginal, let removal = settings.removals.first(where: { $0.id == id }) else { return nil }
                 return MaskOverlay(outlining: removal)
             }
-            return canMarkRemoval ? removing?.overlay : nil
+            guard canMarkRemoval, var marked = removing else { return nil }
+            if let p = livePainting, p.layer == marked.id { marked.brush = p.brush }
+            return marked.overlay
         }
         if tool == .detail { return showBlurMap ? .blurMap : nil }
         if tool == .portrait { return showPortrait && !comparing && !showingOriginal ? .portrait(person: portraitPerson) : nil }
-        guard showMask, tool == .masks, let item = selectedItem else { return nil }
+        // A stroke under way shows on its mask's tint, Show Mask on or not: the picture takes it
+        // when the stroke ends.
+        var s = settings
+        if let p = livePainting { s[brush: p.layer, selection: p.selection] = p.brush }
+        guard showMask || livePainting != nil, tool == .masks, let item = s.listedMaskItem(selected: selectedMask) else { return nil }
         return MaskOverlay(item)
     }
 
-    private func overlayChanged() {
-        requestRender()
-        if overlay == nil, picture.detail == nil { scheduleDetail() }
+    private func overlayChanged() { requestOverlay() }
+
+    /// A stroke under way (`paintStroke`): its brush so far, shown in the overlay only. The edit
+    /// takes it when the stroke ends (`endStroke`), so painting renders no picture.
+    private var livePainting: (layer: UUID, selection: UUID, brush: MaskBrush)?
+
+    /// The overlay drawn again over the picture (`PhotoEngine.renderOverlay`), as a layer of its
+    /// own: or taken away when there's none.
+    private func requestOverlay() {
+        guard overlay != nil else { picture.showOverlay(nil); return }
+        guard phase == .ready, engine != nil else { return }
+        overlayLoop.setNeedsRender()
+    }
+
+    private lazy var overlayLoop = RenderLoop<(CGImage?, Int)>(
+        makeJob: { [weak self] in self?.overlayJob() },
+        deliver: { [weak self] in self?.overlayRendered($0.0, generation: $0.1) })
+
+    private func overlayJob() -> RenderLoop<(CGImage?, Int)>.Job? {
+        guard let engine, let overlay else { picture.showOverlay(nil); return nil }
+        // From the decode held (none made for it): the picture's render decodes.
+        let request = PhotoEngine.RenderRequest(settings: shownSettings, quality: .interactive, allowDecode: false,
+                                                masks: masks.masks, overlay: overlay, scopes: false)
+        let edge = previewLongEdge, generation = self.generation
+        return {
+            engine.previewLongEdge = edge
+            return (engine.renderOverlay(request), generation)
+        }
+    }
+
+    private func overlayRendered(_ image: CGImage?, generation: Int) {
+        guard generation == self.generation else { return }
+        guard overlay != nil else { return picture.showOverlay(nil) }
+        // None when nothing's decoded yet: the picture's render asks again.
+        if let image { picture.showOverlay(image) }
     }
 
 
@@ -2096,7 +2135,8 @@ final class MacEditorModel: ObservableObject {
     /// The stroke on to `point`.
     func paintStroke(to point: CGPoint) {
         guard let p = strokes.paint(to: point) else { return }
-        setBrush(p.brush, layer: p.layer, selection: p.selection)
+        livePainting = p
+        requestOverlay()
     }
 
     /// A brush's pixels changed: a mask's part's, or the removal being marked's.
@@ -2113,12 +2153,13 @@ final class MacEditorModel: ObservableObject {
     /// on and sent to the store ahead of the edit that refers to it (`drawnSaving`).
     func endStroke() {
         guard let ended = strokes.end() else { return }
+        livePainting = nil
         if let (brush, png) = ended.kept {
             if let png, let file = brush.file { saveDrawn(file, png: png, of: ended.key) }
             setBrush(brush, layer: ended.layer, selection: ended.selection)
         } else {
             say("Couldn't keep the stroke.", error: true)
-            settings = history.committed.settings
+            requestOverlay()
         }
         setDragging(nil)
     }
@@ -2633,15 +2674,17 @@ final class MacEditorModel: ObservableObject {
         guard phase == .ready, engine != nil else { return }
         renderLoop.setNeedsRender()
         scheduleBefore()
+        requestOverlay()
     }
 
     private lazy var renderLoop = RenderLoop<(PhotoEngine.RenderResult?, PhotoEngine.RenderRequest, Int)>(
         makeJob: { [weak self] in self?.renderJob() },
         deliver: { [weak self] in self?.rendered($0.0, request: $0.1, generation: $0.2) })
 
-    /// The picture is an edit as it renders: not Before, not uncropped for cropping, no mask tint.
-    /// Only then is a zoomed render drawn over it (Claude's proposal too, to judge it at 100 %).
-    private var showsRenderedEdit: Bool { !cropping && !showingOriginal && overlay == nil && !showsRange }
+    /// The picture is an edit as it renders: not Before, not uncropped for cropping. Only then is
+    /// a zoomed render drawn over it (Claude's proposal too, to judge it at 100 %). A mask's tint
+    /// is a layer apart (`overlay`), over the picture and its sharp area.
+    private var showsRenderedEdit: Bool { !cropping && !showingOriginal && !showsRange }
     /// The edit as it is, not Claude's proposal either: only then is the picture kept as the
     /// Library's preview and Claude's view of the edit.
     private var showsEditAsIs: Bool { showsRenderedEdit && !showsProposal }
@@ -2668,7 +2711,7 @@ final class MacEditorModel: ObservableObject {
         let allowDecode = !dragging
         let request = PhotoEngine.RenderRequest(
             settings: shownSettings, quality: allowDecode ? .exact : .interactive, allowDecode: allowDecode,
-            masks: masks.masks, overlay: overlay, scopeRegion: scopeTarget, scopeZoom: scopeZoom, scopes: showScopes,
+            masks: masks.masks, scopeRegion: scopeTarget, scopeZoom: scopeZoom, scopes: showScopes,
             sharpeningMap: showsSharpeningMap)
         let edge = previewLongEdge, generation = self.generation, zoomed = isZoomedIn
         return {
@@ -2685,7 +2728,9 @@ final class MacEditorModel: ObservableObject {
         guard generation == self.generation else { return }
         guard let result else { return }
         analysis = result.analysis
-        picture.show(result.image, tinted: request.overlay != nil)
+        picture.show(result.image)
+        // The first picture of a decode: the overlay can be made from it now.
+        if picture.overlay == nil { requestOverlay() }
         // Not over the zoomed render's sharper measure of the same thing, if that came first.
         let sharper = picture.detail != nil && sharpScopes.map {
             $0.area == request.scopeRegion && $0.settings == request.settings && $0.zoom == request.scopeZoom
@@ -3191,8 +3236,9 @@ final class MacEditorModel: ObservableObject {
 @MainActor
 final class MacEditorPicture: ObservableObject {
     @Published private(set) var preview: CGImage?
-    /// A mask's tint is over `preview` (the scopes measure the picture without it).
-    @Published private(set) var tinted = false
+    /// The overlay over the picture and its sharp area (a mask's tint, a removal's area, a
+    /// stroke being painted): apart from the picture (`PhotoEngine.renderOverlay`).
+    @Published private(set) var overlay: CGImage?
     /// The visible area at full resolution, over the preview (normalized rect).
     @Published var detail: (image: CGImage, rect: CGRect)?
 
@@ -3201,14 +3247,16 @@ final class MacEditorPicture: ObservableObject {
     /// Before's part of the visible area at full resolution, over `before` (normalized rect).
     @Published var beforeDetail: (image: CGImage, rect: CGRect)?
 
-    func show(_ image: CGImage, tinted: Bool) {
+    func show(_ image: CGImage) {
         if preview !== image { preview = image }
-        if self.tinted != tinted { self.tinted = tinted }
+    }
+    func showOverlay(_ image: CGImage?) {
+        if overlay !== image { overlay = image }
     }
     func clearDetail() { if detail != nil { detail = nil } }
     func clearBefore() { if before != nil { before = nil }; clearBeforeDetail() }
     func clearBeforeDetail() { if beforeDetail != nil { beforeDetail = nil } }
-    func clear() { preview = nil; clearDetail(); clearBefore() }
+    func clear() { preview = nil; overlay = nil; clearDetail(); clearBefore() }
 }
 
 
@@ -3226,11 +3274,11 @@ final class PixelProbe: ObservableObject {
     private var watch: AnyCancellable?
 
     init(picture: MacEditorPicture) {
-        watch = Publishers.CombineLatest4(picture.$preview, picture.$detail, picture.$tinted, $point)
-            .sink { [weak self] preview, detail, tinted, point in
+        watch = Publishers.CombineLatest3(picture.$preview, picture.$detail, $point)
+            .sink { [weak self] preview, detail, point in
                 MainActor.assumeIsolated {
                     guard let self else { return }
-                    let probe = tinted ? nil : Self.probe(preview: preview, detail: detail, at: point, area: self.area)
+                    let probe = Self.probe(preview: preview, detail: detail, at: point, area: self.area)
                     if self.current != probe { self.current = probe }
                 }
             }

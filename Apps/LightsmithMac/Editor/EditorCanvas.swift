@@ -86,7 +86,7 @@ struct EditorCanvas: View {
         let origin = origin(shown: shown, view: size)
         let frame = CGRect(origin: origin, size: shown)
         // Before over the edit, cut off at the divider; the same size and crop, so they line up.
-        PictureLayers(image: image, detail: picture.detail,
+        PictureLayers(image: image, detail: picture.detail, overlay: picture.overlay,
                       before: splitBefore.map { ($0, picture.beforeDetail, dividerX(frame: frame, view: size) - frame.minX) },
                       frame: frame, canvas: size)
             .frame(width: size.width, height: size.height)
@@ -597,6 +597,8 @@ struct PictureLayers: NSViewRepresentable {
     typealias Detail = (image: CGImage, rect: CGRect)
     let image: CGImage
     let detail: Detail?
+    /// Over the picture and its sharp area (`MacEditorPicture.overlay`).
+    let overlay: CGImage?
     /// Before, its sharp area, and how much of it shows from the picture's left edge (points).
     let before: (image: CGImage, detail: Detail?, width: CGFloat)?
     /// The picture's place in the canvas (top-left origin).
@@ -607,7 +609,7 @@ struct PictureLayers: NSViewRepresentable {
     func updateNSView(_ view: LayerView, context: Context) { view.show(self) }
 
     final class LayerView: NSView {
-        private let edit = Stack(), beforeClip = CALayer(), before = Stack()
+        private let edit = Stack(), overlay = CALayer(), beforeClip = CALayer(), before = Stack()
 
         init() {
             super.init(frame: .zero)
@@ -616,6 +618,10 @@ struct PictureLayers: NSViewRepresentable {
             layer?.masksToBounds = true
             beforeClip.masksToBounds = true
             edit.add(to: layer!)
+            overlay.contentsGravity = .resize
+            overlay.magnificationFilter = .linear
+            overlay.minificationFilter = .trilinear
+            layer!.addSublayer(overlay)
             layer!.addSublayer(beforeClip)
             before.add(to: beforeClip)
         }
@@ -630,6 +636,9 @@ struct PictureLayers: NSViewRepresentable {
             // Unflipped: y from the bottom.
             let picture = CGRect(x: p.frame.minX, y: p.canvas.height - p.frame.maxY, width: p.frame.width, height: p.frame.height)
             edit.show(p.image, detail: p.detail, in: picture)
+            if (overlay.contents as AnyObject?) !== p.overlay { overlay.contents = p.overlay }
+            overlay.frame = picture
+            overlay.isHidden = p.overlay == nil
             if let b = p.before {
                 beforeClip.isHidden = false
                 beforeClip.frame = CGRect(x: picture.minX, y: picture.minY, width: min(max(b.width, 0), picture.width), height: picture.height)
