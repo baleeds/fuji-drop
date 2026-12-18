@@ -30,9 +30,10 @@ final class BlemishesTests: XCTestCase {
         XCTAssertEqual(old.faceSkin, 0.2)
     }
 
-    func testAutoLeavesIt() {
+    func testAutoSetsItWithFaces() {
         let (s, _) = AutoAdjust.regions(.init(faces: 1, subject: true), on: EditSettings())
-        XCTAssertEqual(s.faceBlemishes, 0)
+        XCTAssertEqual(s.faceBlemishes, AutoRegionTuning.faceBlemishes)
+        XCTAssertEqual(AutoAdjust.regions(.init(faces: 0, subject: true), on: EditSettings()).0.faceBlemishes, 0)
     }
 
     // MARK: Finding them
