@@ -13,27 +13,49 @@ enum ClaudeTools {
         model anyway, and costs more), and a region at 512-768 px to judge detail such as a face, skin, grain or \
         sharpness. Use get_scopes for exposure and clipping: its numbers are cheaper and more exact than judging \
         a picture. list_controls gives each slider's value, range, and what it does. Nothing here changes the \
-        edit: propose changes as slider names and values from list_controls for the owner to make.
+        edit: propose changes as slider names and values from list_controls for the owner to make. \
+        The owner may have Lightsmith ask them before Claude sees each photo: if a tool says it is waiting \
+        for them, ask them in the conversation to answer in Lightsmith, then try again; if they didn't allow \
+        it, don't ask again unless they say so.
         """
 
+    /// Reads the photo open, once `ClaudeAccess` allows it. Its argument is what the tool reads,
+    /// in the owner's words, for the question, the badge and the log.
+    typealias Snapshot = @Sendable (_ what: String) async throws -> MacEditorModel.ToolSnapshot
+
     @MainActor
-    static func all(editor: MacEditorModel) -> [MCPTool] {
-        let snapshot: @Sendable () async throws -> MacEditorModel.ToolSnapshot = {
+    static func all(editor: MacEditorModel, access: ClaudeAccess) -> [MCPTool] {
+        let snapshot: Snapshot = { what in
             guard let s = await MainActor.run(body: { editor.toolSnapshot }) else {
                 throw MCPToolError("No photo is open in Lightsmith's editor (or it's still loading). Ask the owner to open one.")
             }
-            return s
+            switch await access.permit(key: s.key, photo: s.name, what: what) {
+            case .allowed:
+                return s
+            case .refused:
+                throw MCPToolError("The owner hasn't let Claude see this photo. Don't ask for it again unless they say they've allowed it in Lightsmith.")
+            case .unanswered:
+                throw MCPToolError("Lightsmith is asking the owner whether Claude may see this photo, and they haven't answered yet. Ask them to click Allow over the photo in Lightsmith, then try again.")
+            case .moved:
+                throw MCPToolError("The editor went to another photo before the owner answered. Ask them which photo to look at.")
+            }
         }
         return [getPhoto(snapshot), listControls(snapshot), render(snapshot), scopes(snapshot)]
     }
 
+    /// A region in the owner's words: how much of the picture, and roughly where.
+    static func describe(_ region: CGRect?) -> String {
+        guard let r = region else { return "Whole picture" }
+        return String(format: "Close-up, %.0f%% × %.0f%% of the picture", r.width * 100, r.height * 100)
+    }
+
     // MARK: get_photo
 
-    static func getPhoto(_ snapshot: @escaping @Sendable () async throws -> MacEditorModel.ToolSnapshot) -> MCPTool {
+    static func getPhoto(_ snapshot: @escaping Snapshot) -> MCPTool {
         MCPTool(name: "get_photo", title: "Photo open in the editor",
                 description: "The photo open in Lightsmith's editor: its name, finished size in pixels, film stock, white balance, which sliders are moved from where this photo starts, and whether it has masks or people.",
                 readOnly: true) { _ in
-            let s = try await snapshot()
+            let s = try await snapshot("Name, size, film stock and moved sliders")
             let e = s.settings, source = s.engine.source
             let size = e.finishedSize(of: source.size)
             var o: [String: JSONValue] = [
@@ -59,7 +81,7 @@ enum ClaudeTools {
 
     // MARK: list_controls
 
-    static func listControls(_ snapshot: @escaping @Sendable () async throws -> MacEditorModel.ToolSnapshot) -> MCPTool {
+    static func listControls(_ snapshot: @escaping Snapshot) -> MCPTool {
         MCPTool(name: "list_controls", title: "Editor sliders",
                 description: "The editor's whole-frame sliders: name, section, current value, start (where Reset puts it on this photo), min, max, unit and what it does. Masks, colour ranges, curves and per-person Portrait values aren't included.",
                 inputSchema: [
@@ -71,7 +93,7 @@ enum ClaudeTools {
                     ],
                 ],
                 readOnly: true) { args in
-            let s = try await snapshot()
+            let s = try await snapshot("Slider values")
             return .json(EditControls.describe(s.settings, start: s.start, section: args["section"]?.string,
                                                changedOnly: args["changed_only"]?.bool ?? false))
         }
@@ -86,7 +108,7 @@ enum ClaudeTools {
         "required": ["x", "y", "width", "height"],
     ]
 
-    static func render(_ snapshot: @escaping @Sendable () async throws -> MacEditorModel.ToolSnapshot) -> MCPTool {
+    static func render(_ snapshot: @escaping Snapshot) -> MCPTool {
         MCPTool(name: "render", title: "Render the picture",
                 description: "The photo as edited (or as before any edit) as a JPEG, fitted to long_edge pixels. Give a region to see part of it at higher detail; the region is rendered from the full-resolution RAW.",
                 inputSchema: [
@@ -99,9 +121,9 @@ enum ClaudeTools {
                     ],
                 ],
                 readOnly: true) { args in
-            let s = try await snapshot()
             let longEdge = Int(min(max(args["long_edge"]?.double ?? 1024, 128), 2048))
             let region = try parseRegion(args["region"])
+            let s = try await snapshot("\(describe(region)), \(longEdge) px\(args["before"]?.bool == true ? ", before the edit" : "")")
             let settings = args["before"]?.bool == true ? s.settings.before : s.settings
             guard let rendered = await picture(s, settings: settings, region: region, longEdge: longEdge, scopes: false)?.image,
                   let jpeg = MCPImages.jpeg(rendered, longEdge: longEdge) else {
@@ -116,13 +138,13 @@ enum ClaudeTools {
 
     // MARK: get_scopes
 
-    static func scopes(_ snapshot: @escaping @Sendable () async throws -> MacEditorModel.ToolSnapshot) -> MCPTool {
+    static func scopes(_ snapshot: @escaping Snapshot) -> MCPTool {
         MCPTool(name: "get_scopes", title: "Histogram as numbers",
                 description: "The edited picture's histogram as numbers: per channel (luma, red, green, blue) the mean, percentiles and the percentage clipped to black and to white, on the 0-255 sRGB scale; and luma in 16 bins. Give a region to measure only that part (a face, the sky).",
                 inputSchema: ["type": "object", "properties": ["region": regionSchema]],
                 readOnly: true) { args in
-            let s = try await snapshot()
             let region = try parseRegion(args["region"])
+            let s = try await snapshot(region == nil ? "Histogram" : "Histogram of a part of the picture")
             guard let histogram = await picture(s, settings: s.settings, region: region, longEdge: 768, scopes: true)?.histogram else {
                 throw MCPToolError("The measure didn't finish: the editor may have moved to another photo. Try again.")
             }

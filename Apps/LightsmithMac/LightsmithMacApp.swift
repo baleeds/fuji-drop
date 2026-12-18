@@ -45,6 +45,8 @@ struct LightsmithMacApp: App {
                 .tint(.lightsmith)
                 .background(WindowFrameMemory(name: "Keepers Main Window"))
                 .background(NeutralWindow())
+                // The editor's Claude badge and question (`ClaudeEditorOverlay`).
+                .environment(\.claudeConnection, claude)
         }
         .commands {
             // The editor's render timings (`MacRenderLog`), kept in the app's own container, which
@@ -85,7 +87,7 @@ struct LightsmithMacApp: App {
                 ClaudeSettings(connection: claude)
                     .tabItem { Label("Claude", systemImage: "sparkles") }
             }
-            .frame(width: 520, height: 460)
+            .frame(width: 540, height: 560)
         }
     }
 }

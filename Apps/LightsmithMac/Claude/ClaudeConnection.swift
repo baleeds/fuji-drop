@@ -19,6 +19,8 @@ final class ClaudeConnection: ObservableObject {
         didSet {
             guard enabled != oldValue else { return }
             Self.defaults.set(enabled, forKey: SharedSettings.enabledKey)
+            // Off forgets which photos were allowed: on again, Claude asks afresh.
+            if !enabled { access.reset() }
             restart()
         }
     }
@@ -28,6 +30,8 @@ final class ClaudeConnection: ObservableObject {
     /// sandbox. Anything with it can read the photo open, so it can be made anew (`newToken`).
     @Published private(set) var token: String
 
+    /// Which photos Claude may see, and the log of what it read.
+    let access: ClaudeAccess
     private let editor: MacEditorModel
     private var listener: MCPHTTPListener?
     /// Bumped on each restart: an earlier listener's late news (its own stop) is ignored.
@@ -35,6 +39,7 @@ final class ClaudeConnection: ObservableObject {
 
     init(editor: MacEditorModel) {
         self.editor = editor
+        access = ClaudeAccess(editor: editor)
         let defaults = Self.defaults
         Self.moveFromAppDefaults(to: defaults)
         enabled = defaults.bool(forKey: SharedSettings.enabledKey)
@@ -110,7 +115,7 @@ final class ClaudeConnection: ObservableObject {
         guard enabled else { state = .stopped; return }
         let generation = self.generation
         let server = MCPServer(name: "lightsmith", version: Self.appVersion, instructions: ClaudeTools.instructions,
-                               tools: ClaudeTools.all(editor: editor))
+                               tools: ClaudeTools.all(editor: editor, access: access))
         let listener = MCPHTTPListener(gateway: MCPHTTPGateway(server: server, token: token)) { [weak self] state in
             Task { @MainActor [weak self] in
                 guard let self, generation == self.generation else { return }
@@ -140,7 +145,7 @@ final class ClaudeConnection: ObservableObject {
         guard let helper = try? Data(contentsOf: Self.helperURL) else {
             throw ExtensionError("This copy of Lightsmith is missing its helper (Contents/Helpers/lightsmith-mcp).")
         }
-        let tools = ClaudeTools.all(editor: editor).map { ExtensionBundle.Tool(name: $0.name, description: $0.description) }
+        let tools = ClaudeTools.all(editor: editor, access: access).map { ExtensionBundle.Tool(name: $0.name, description: $0.description) }
         return ExtensionBundle.make(version: Self.appVersion, tools: tools, helper: helper, icon: Self.iconPNG())
     }
 
@@ -205,7 +210,11 @@ final class ClaudeConnection: ObservableObject {
     }
 }
 
-/// Settings › Claude: turning the server on, and the commands that connect Claude to it.
+/// Anthropic's page for what Claude keeps of conversations, and whether it trains on them.
+private let claudePrivacySettings = URL(string: "https://claude.ai/settings/data-privacy-controls")!
+
+/// Settings › Claude: what Claude can see and where it goes, turning the server on, asking before
+/// each photo, what Claude has read, and the commands that connect Claude to it.
 struct ClaudeSettings: View {
     @ObservedObject var connection: ClaudeConnection
     @State private var portText = ""
@@ -222,10 +231,19 @@ struct ClaudeSettings: View {
                         .multilineTextAlignment(.trailing)
                         .onSubmit { if let p = Int(portText) { connection.setPort(p) }; portText = String(connection.port) }
                 }
-            } footer: {
-                Text("Claude can see the photo open, its sliders and its histogram, on this Mac only. It can't change the edit yet.")
-                    .foregroundStyle(.secondary)
+            } header: {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Claude can see the photo open in the editor: the picture, close up too, its sliders and its histogram. It can't change the edit, and can't see your library or other photos.")
+                    Text("Claude asks Lightsmith on this Mac, but Claude itself runs at Anthropic: the pictures and numbers it asks for are sent to Anthropic as part of your conversation, and kept as your Claude privacy settings say.")
+                    Link("Your Claude privacy settings", destination: claudePrivacySettings)
+                }
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .textCase(nil)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, 6)
             }
+            ClaudeAccessSection(access: connection.access)
             Section("Claude Code") {
                 copyRow(connection.claudeCodeCommand, id: "code", note: "Paste in Terminal, then restart Claude Code.")
             }
@@ -295,6 +313,46 @@ struct ClaudeSettings: View {
         case .ready: return .green
         case .failed: return .red
         default: return .secondary
+        }
+    }
+}
+
+/// Settings › Claude: asking before each photo, and the log of what Claude read.
+private struct ClaudeAccessSection: View {
+    @ObservedObject var access: ClaudeAccess
+    @State private var showingAll = false
+
+    var body: some View {
+        Section {
+            Picker("Before Claude sees a photo", selection: $access.policy) {
+                ForEach(ClaudeAccess.Policy.allCases) { Text($0.label).tag($0) }
+            }
+            Button("Ask Again for Every Photo") { access.reset() }
+                .disabled(access.allowed.isEmpty && access.refused.isEmpty)
+        } footer: {
+            Text(access.policy == .ask
+                 ? "The first time Claude asks for a photo, Lightsmith asks you over the editor. Your answer lasts until Lightsmith quits or you turn Claude off."
+                 : "Claude sees any photo you open, as soon as it asks. The badge in the editor shows when it looks.")
+                .foregroundStyle(.secondary)
+        }
+        Section {
+            if access.log.isEmpty {
+                Text("Claude hasn't asked for anything yet.").foregroundStyle(.secondary)
+            } else {
+                ForEach(access.log.prefix(showingAll ? ClaudeAccess.logLimit : 8)) { ClaudeActivityRow(entry: $0, showPhoto: true) }
+                HStack {
+                    if access.log.count > 8 {
+                        Button(showingAll ? "Show Fewer" : "Show All \(access.log.count)") { showingAll.toggle() }
+                    }
+                    Spacer()
+                    Button("Clear Log") { access.clearLog() }
+                }
+            }
+        } header: {
+            Text("What Claude asked for")
+        } footer: {
+            Text("Kept on this Mac, in Lightsmith's own settings: only the last \(ClaudeAccess.logLimit) reads.")
+                .foregroundStyle(.secondary)
         }
     }
 }

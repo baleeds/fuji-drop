@@ -1136,6 +1136,9 @@ final class MacEditorModel: ObservableObject {
     /// What Claude's read-only tools see (`ClaudeTools`): the photo open, its edit, and its engine
     /// to render from, as they are now. Nil until a photo is open and ready.
     struct ToolSnapshot: @unchecked Sendable {
+        /// The photo's library key: what Claude's access is allowed or refused for (`ClaudeAccess`),
+        /// all its variants together.
+        let key: String
         let name: String
         let variantName: String?
         let settings: EditSettings
@@ -1155,7 +1158,7 @@ final class MacEditorModel: ObservableObject {
 
     var toolSnapshot: ToolSnapshot? {
         guard phase == .ready, let engine else { return nil }
-        return ToolSnapshot(name: name, variantName: variantName, settings: settings, start: fresh, engine: engine,
+        return ToolSnapshot(key: photo?.key ?? asked?.key ?? name, name: name, variantName: variantName, settings: settings, start: fresh, engine: engine,
                             analysis: analysis, masks: masks.masks, masksFinding: masks.isFinding && settings.needsMasks,
                             hasPeople: photoHasPeople, readOnly: readOnly, previewLongEdge: previewLongEdge)
     }

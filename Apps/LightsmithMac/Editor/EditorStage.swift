@@ -12,6 +12,7 @@ struct EditorStage: View {
     let libraryPhoto: LibraryListing.LibraryPhoto
     /// The Library's preview of the variant, shown until the editor's first picture.
     let placeholder: LibraryListing.VariantEntry?
+    @Environment(\.claudeConnection) private var claude
 
     var body: some View {
         ZStack {
@@ -21,6 +22,7 @@ struct EditorStage: View {
                 ViewOnlyBar(libraryPhoto: libraryPhoto, reason: reason,
                             findOriginal: { library.findOriginal(of: libraryPhoto.id) }, retry: { editor.retry(libraryPhoto.id) })
             }
+            if let claude { ClaudeEditorOverlay(connection: claude, access: claude.access, photoKey: libraryPhoto.id) }
         }
         .onAppear {
             library.session.editorOpened()

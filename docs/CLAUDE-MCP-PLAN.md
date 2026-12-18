@@ -78,6 +78,35 @@ over about 1,500 px, so detail comes from regions, not bigger renders.
 
 **Not yet.** Masks, colour ranges, curves and per-person Portrait values aren't in the controls.
 
+## Privacy
+
+The server is on this Mac only, but Claude runs at Anthropic: every picture and number a tool
+returns goes into the conversation and is kept as the owner's Claude privacy settings say, not
+Lightsmith's. So the owner sees, and decides, what Claude reads (`ClaudeAccess.swift`):
+
+- **Said plainly.** Settings › Claude says what Claude can see, that it's sent to Anthropic, and
+  links to Claude's privacy settings.
+- **Asked for each photo.** With "Ask for each photo" (the default), the first read of a photo
+  puts a question over the editor, and the tool waits up to 45 seconds for an answer. Unanswered,
+  it tells Claude to ask the owner in the conversation and try again; the question stays up, so
+  that try goes through once they allow it. Going to another photo takes the question down. A
+  refused photo fails at once, with no question, until the owner allows it from the badge.
+  Answers are kept in memory only: they last until Lightsmith quits or Claude is turned off.
+  "Don't ask" lets Claude see any photo open.
+- **Seen as it happens.** While Claude is on, a badge at the editor's bottom left says whether
+  Claude can see this photo and, for a few seconds after each read, what it read ("Claude viewed:
+  Close-up, 30% × 30% of the picture, 768 px"). Clicking it lists this photo's reads, with Stop
+  Sharing This Photo and Turn Off Claude.
+- **Logged.** Every read, shared, refused or unanswered, goes in a log in Settings › Claude: time,
+  photo, what. The last 300 are kept in Lightsmith's own preferences (not the app group's, so the
+  helper can't read them), and Clear Log empties it.
+
+Each tool asks through one gate in `ClaudeTools.all`, before it reads anything, so a tool added
+later is covered as long as it reads through the same snapshot.
+
+Not done yet: a limit on render size and close-ups, leaving out file and variant names, turning
+off when Lightsmith quits, photos marked never to share, and the token in the Keychain.
+
 ## Known limits of the prototype
 
 - `render` with a region shares the zoomed view's held decode (`ZoomedRender`). A region at
