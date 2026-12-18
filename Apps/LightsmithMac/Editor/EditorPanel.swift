@@ -1202,13 +1202,10 @@ private struct WhiteBalanceControls: View {
                 .disabled(model.settings.temperature == nil && model.settings.tint == nil)
             }
             EditSlider("Temperature", value: Binding(
-                get: { source.temperatureSlider(model.settings.temperature ?? source.asShotTemperature) },
-                set: { model.settings.temperature = abs($0) < 0.005 ? nil : source.temperature(atSlider: $0) }),
+                get: { source.temperatureSlider(source.temperature(of: model.settings)) },
+                set: { model.settings.temperature = source.storedTemperature(source.temperature(atSlider: $0)) }),
                        model: model, display: { EditRenderer.Source.kelvinLabel(source.temperature(atSlider: $0)) }, track: .temperature)
-            EditSlider("Tint", value: Binding(
-                get: { source.tintSlider(model.settings.tint ?? source.asShotTint) },
-                set: { model.settings.tint = abs($0) < 0.005 ? nil : source.tint(atSlider: $0) }),
-                       model: model, display: EditRenderer.Source.tintLabel, track: .tint)
+            EditSlider(EditControls.tint(source), model: model)
         }
     }
 }

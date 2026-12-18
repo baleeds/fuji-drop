@@ -68,9 +68,9 @@ enum ClaudeTools {
                 "finishedSize": ["width": .int(Int(size.width)), "height": .int(Int(size.height))],
                 "stock": .string(StockChoice(e).name ?? e.stock),
                 "whiteBalance": [
-                    "kelvin": .int(Int(e.temperature ?? source.asShotTemperature)),
+                    "kelvin": .int(Int(source.temperature(of: e))),
                     // As the Tint control takes it (−1…1 from as shot).
-                    "tint": .rounded(source.tintSlider(e.tint ?? source.asShotTint)),
+                    "tint": .rounded(source.tintSlider(source.tint(of: e))),
                     "asShot": .bool(e.temperature == nil && e.tint == nil),
                 ],
                 "cropped": .bool(!e.crop.isFull),

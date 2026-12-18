@@ -169,21 +169,25 @@ public enum EditControls {
     /// White Balance's names: its controls need a photo (`whiteBalance`), these don't.
     private static let whiteBalanceNames = ["Temperature", "Tint"]
 
-    /// Temperature in kelvin and Tint as its slider (−1…1, from as shot), placed by the photo's
-    /// as-shot white balance; each back to as shot (nil) at its slider's middle, as the panel's.
-    public static func whiteBalance(_ source: EditRenderer.Source) -> [EditControl] {
+    /// Temperature and Tint, placed by the photo's as-shot white balance.
+    public static func whiteBalance(_ source: EditRenderer.Source) -> [EditControl] { [temperature(source), tint(source)] }
+
+    /// White Balance's Temperature in kelvin (Claude's; the panels' slider is in mireds from as
+    /// shot), as shot again at its slider's middle (`EditRenderer.Source.storedTemperature`).
+    public static func temperature(_ source: EditRenderer.Source) -> EditControl {
         let ends = [source.temperature(atSlider: -1), source.temperature(atSlider: 1)]
         let asShot = source.asShotTemperature
-        return [
-            EditControl(whiteBalanceNames[0], .whiteBalance, range: ends.min()!...ends.max()!, readout: .kelvin, track: .temperature,
-                        "The white balance in kelvin: higher makes the picture warmer, lower cooler. Starts as shot (\(Int(asShot)) K)",
-                        defaultValue: { _ in asShot },
-                        get: { $0.temperature ?? asShot },
-                        set: { s, k in s.temperature = abs(source.temperatureSlider(k)) < 0.005 ? nil : k }),
-            EditControl(whiteBalanceNames[1], .whiteBalance, track: .tint, "Greener (negative) or more magenta (positive), from as shot",
-                        get: { source.tintSlider($0.tint ?? source.asShotTint) },
-                        set: { s, v in s.tint = abs(v) < 0.005 ? nil : source.tint(atSlider: v) }),
-        ]
+        return EditControl(whiteBalanceNames[0], .whiteBalance, range: ends.min()!...ends.max()!, readout: .kelvin, track: .temperature,
+                           "The white balance in kelvin: higher makes the picture warmer, lower cooler. Starts as shot (\(Int(asShot)) K)",
+                           defaultValue: { _ in asShot },
+                           get: { source.temperature(of: $0) }, set: { s, k in s.temperature = source.storedTemperature(k) })
+    }
+
+    /// White Balance's Tint as its slider (−1…1 from as shot), the panels' and Claude's.
+    public static func tint(_ source: EditRenderer.Source) -> EditControl {
+        EditControl(whiteBalanceNames[1], .whiteBalance, track: .tint, "Greener (negative) or more magenta (positive), from as shot",
+                    get: { source.tintSlider(source.tint(of: $0)) },
+                    set: { s, v in s.tint = source.storedTint(source.tint(atSlider: v)) })
     }
 
     /// The whole-frame sliders, in the panels' order within each section.

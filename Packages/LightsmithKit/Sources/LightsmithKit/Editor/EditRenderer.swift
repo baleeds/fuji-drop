@@ -152,6 +152,16 @@ extension EditRenderer.Source {
 
     public func tintSlider(_ tint: Double) -> Double { (tint - asShotTint) / Self.tintSliderUnits }
 
+    /// `settings`' white balance: as shot where it isn't set.
+    public func temperature(of settings: EditSettings) -> Double { settings.temperature ?? asShotTemperature }
+    public func tint(of settings: EditSettings) -> Double { settings.tint ?? asShotTint }
+
+    /// What an edit stores for a white balance set by a slider or by Claude: nil (as shot) within
+    /// `asShotZone` of the slider's middle, where both sliders snap back to it.
+    public func storedTemperature(_ kelvin: Double) -> Double? { abs(temperatureSlider(kelvin)) < Self.asShotZone ? nil : kelvin }
+    public func storedTint(_ tint: Double) -> Double? { abs(tintSlider(tint)) < Self.asShotZone ? nil : tint }
+    static let asShotZone = 0.005
+
     /// A mask's Temperature slider as the Kelvin its region is balanced for, the edit's own
     /// being `edit` (nil: as shot).
     public func regionTemperature(slider v: Double, edit: Double?) -> Double {
@@ -193,7 +203,7 @@ extension EditRenderer {
         f.scaleFactor = Float(min(1, max(scale, 0.01)))
         f.extendedDynamicRangeAmount = 1
         f.exposure = Float(settings.baseExposure + settings.exposure)
-        let kelvin = settings.temperature ?? source.asShotTemperature, tint = settings.tint ?? source.asShotTint
+        let kelvin = source.temperature(of: settings), tint = source.tint(of: settings)
         if backing != nil {
             // The same light reads as another Kelvin and tint through the backing's colour
             // matrix (LibRaw's) than through Core Image's profile for the RAF (an X-T4 frame: 5051 K
@@ -293,8 +303,8 @@ extension EditRenderer {
         if abs(stops) > 0.001 {
             image = image.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: stops])
         }
-        let oldT = old.temperature ?? source.asShotTemperature, oldTint = old.tint ?? source.asShotTint
-        let newT = new.temperature ?? source.asShotTemperature, newTint = new.tint ?? source.asShotTint
+        let oldT = source.temperature(of: old), oldTint = source.tint(of: old)
+        let newT = source.temperature(of: new), newTint = source.tint(of: new)
         if abs(oldT - newT) > 1 || abs(oldTint - newTint) > 0.1 {
             image = whiteBalance(image, from: (oldT, oldTint), to: (newT, newTint))
         }
@@ -1354,7 +1364,7 @@ extension EditRenderer {
             guard rgb.min() > 0.002, rgb.max() < 0.98 else { return nil }
             return greyRatios(rgb)
         }
-        return solveNeutral(from: settings.temperature ?? source.asShotTemperature, tint: settings.tint ?? source.asShotTint, ratios)
+        return solveNeutral(from: source.temperature(of: settings), tint: source.tint(of: settings), ratios)
     }
 
     /// How far `rgb` (linear) is from grey: log(R/G) and log(B/G), 0 for grey. Nil unless every
