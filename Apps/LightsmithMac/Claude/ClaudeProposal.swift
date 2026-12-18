@@ -28,8 +28,8 @@ enum ClaudeStyle {
 // MARK: In the panel
 
 /// Over the panel's tabs while a proposal is open, as Crop and Remove are (`OverTabsPanel`):
-/// Claude's reason, every change by section (from → to), a switch between the proposal and the
-/// edit as it is, then Dismiss (Esc) and Apply (↵).
+/// Claude's reason, a button switching the picture between the proposal and the edit as it is
+/// (or hold Space), every change by section (from → to), then Dismiss (Esc) and Apply (↵).
 struct ClaudeProposalPanel: View {
     @ObservedObject var model: MacEditorModel
     let proposal: ClaudeProposal
@@ -37,7 +37,10 @@ struct ClaudeProposalPanel: View {
     var body: some View {
         OverTabsPanel(tint: ClaudeStyle.tint,
                       cancel: .init(label: "Dismiss", help: "Leave your edit as it is (Esc)") { model.dismissProposal() },
-                      done: .init(label: "Apply", help: "Make every change, as one step you can undo (↵)") { model.applyProposal() }) {
+                      done: .init(label: "Apply Claude's Changes", help: "Make every change, as one step you can undo (↵)") {
+                          model.applyProposal()
+                      },
+                      prominentDone: true) {
             HStack {
                 Label("Claude's Proposal", systemImage: "sparkles").font(.headline)
                 Spacer()
@@ -49,12 +52,15 @@ struct ClaudeProposalPanel: View {
                         .font(.callout)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Picker("Show", selection: $model.showingCurrent) {
-                    Text("Proposal").tag(false)
-                    Text("Current").tag(true)
+                // One click between them; holding Space shows your edit until it's let go.
+                Button {
+                    model.showingCurrent.toggle()
+                } label: {
+                    Label(model.showingCurrent ? "Show Claude's Proposal" : "Show Your Edit",
+                          systemImage: model.showingCurrent ? "sparkles" : "eye")
+                        .frame(maxWidth: .infinity)
                 }
-                .pickerStyle(.segmented)
-                .help("The picture with Claude's changes, or your edit as it is")
+                .help("Switch the picture between Claude's changes and your edit as it is (hold Space to see your edit)")
                 changes
             }
         }

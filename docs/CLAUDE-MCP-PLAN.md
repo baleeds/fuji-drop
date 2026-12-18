@@ -144,9 +144,9 @@ off when Lightsmith quits, photos marked never to share, and the token in the Ke
    - **Shown on the photo, and marked.** While a proposal is open the picture shows it, with an
      orange border (`ClaudeProposalMark`) and "Claude's proposal · not applied" among the
      editor's labels over it (`EditorCanvas.overlays`); the
-     panel's Proposal / Current switch shows the edit as it is instead ("Your edit · Claude's
-     proposal is open"). `\` still shows the original.
-   - **All or nothing.** Apply (↵) sets every change as one step marked as Claude's; Dismiss
+     panel's Show Your Edit button (or Space, held) shows the edit as it is instead ("Your edit ·
+     Claude's proposal is open"). `\` still shows the original.
+   - **All or nothing.** Apply Claude's Changes (↵, the panel's large button) sets every change as one step marked as Claude's; Dismiss
      (Esc) none. The values are set on the edit as it is at that moment, so an Undo underneath
      still shows and applies what Claude asked for.
    - **Over the tabs, as Crop's tool mode** (`ClaudeProposalPanel` in the shared
@@ -157,5 +157,5 @@ off when Lightsmith quits, photos marked never to share, and the token in the Ke
    - Going to another photo closes it; a new proposal replaces an open one. It can't open while
      the owner is in Crop, Remove, a selection or the Refinery.
    - Zoomed in, the sharp area is rendered for the proposal too, so it can be judged at 100 %.
-3. **Apply:** `apply_changes`, which applies them as one undo step on the kit's `EditHistory`,
-   marked as Claude's.
+3. **No Apply tool** (owner's decision, Dec 18): Claude never changes the edit itself. A
+   proposal applied by the owner's own Apply is the only way Claude's changes reach a photo.

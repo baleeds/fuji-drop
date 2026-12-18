@@ -377,6 +377,8 @@ struct OverTabsPanel<Title: View, Content: View>: View {
     let tint: Color
     let cancel: Action
     let done: Action
+    /// Done as the call to action: large, filling the row beside Cancel (Claude's Apply).
+    var prominentDone = false
     @ViewBuilder let title: Title
     @ViewBuilder let content: Content
 
@@ -391,13 +393,19 @@ struct OverTabsPanel<Title: View, Content: View>: View {
             }
             .scrollIndicators(.automatic)
             Divider()
-            HStack {
+            HStack(spacing: 10) {
                 Button(cancel.label, action: cancel.run).help(cancel.help)
-                Spacer()
-                Button(done.label, action: done.run)
-                    .buttonStyle(.borderedProminent)
-                    .tint(tint)
-                    .help(done.help)
+                    .controlSize(prominentDone ? .large : .regular)
+                Spacer(minLength: 0)
+                Button(action: done.run) {
+                    Text(done.label)
+                        .fontWeight(prominentDone ? .semibold : .regular)
+                        .frame(maxWidth: prominentDone ? .infinity : nil)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(prominentDone ? .large : .regular)
+                .tint(tint)
+                .help(done.help)
             }
             .padding(12)
         }

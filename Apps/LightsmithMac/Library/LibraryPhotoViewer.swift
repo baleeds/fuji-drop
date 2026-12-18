@@ -21,9 +21,9 @@ struct LibraryPhotoViewer: View {
     let actions: LibraryActions
     let libraryPhoto: LibraryListing.LibraryPhoto
     @FocusState private var focused: Bool
-    /// Space held in the editor: the before shows, and what showed when it went down comes back
-    /// when it's let go.
-    @State private var beforeUnderSpace: Bool?
+    /// While Space is held: what it turned on (Before, or the edit under Claude's proposal) and
+    /// what that was, to put back on release.
+    @State private var beforeUnderSpace: (path: ReferenceWritableKeyPath<MacEditorModel, Bool>, was: Bool)?
     /// The panel's width, dragged at its edge (`PanelResizeHandle`), kept between launches.
     @AppStorage("editorPanelWidth") private var panelWidth = PanelResizeHandle.defaultWidth
 
@@ -102,15 +102,17 @@ struct LibraryPhotoViewer: View {
             }
             return .handled
         }
-        // Hold Space: the photo without this edit, until it's let go.
+        // Hold Space: the photo without this edit, until it's let go; with Claude's proposal open,
+        // the edit as it is without the proposal.
         .onKeyPress(.space, phases: .all) { press in
             guard editing, press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
+            let shown = editor.proposal != nil ? \MacEditorModel.showingCurrent : \MacEditorModel.showingOriginal
             switch press.phase {
             case .down where beforeUnderSpace == nil && editor.phase == .ready:
-                beforeUnderSpace = editor.showingOriginal
-                editor.showingOriginal = true
+                beforeUnderSpace = (shown, editor[keyPath: shown])
+                editor[keyPath: shown] = true
             case .up:
-                if let was = beforeUnderSpace { editor.showingOriginal = was }
+                if let (path, was) = beforeUnderSpace { editor[keyPath: path] = was }
                 beforeUnderSpace = nil
             default:
                 break
