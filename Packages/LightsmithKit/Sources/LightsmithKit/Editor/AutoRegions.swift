@@ -9,7 +9,10 @@ import Foundation
 /// - sky and mountains only without faces (never touched in a portrait), and only when they
 ///   fill enough of the frame (sky 9 of 10 at ≥ 10 %, mountains 4 of 5 at ≥ 20 %).
 public enum AutoRegionTuning {
-    public static let faceSkin = 0.21, faceEyes = 0.30, faceTeeth = 0.38, faceLips = 0.06
+    public static let faceEyes = 0.30, faceTeeth = 0.38, faceLips = 0.06
+    /// Smooth Skin and Blemishes: the owner's pick (Dec 17; Smooth Skin was the edits' 0.21,
+    /// before it evened redness only, and Blemishes came after them).
+    public static let faceSkin = 0.30, faceBlemishes = 0.30
     /// Hair: the owner's pick (Dec 2), not from the edits (the slider came after them).
     public static let faceHair = 0.30
     /// Brow Shadow and Under Eyes (docs/EYE-SHADOWS-PLAN.md): they lift only what's darker than
@@ -187,10 +190,11 @@ extension AutoAdjust {
         var s = s, notes: [String] = []
         if found.faces > 0 {
             (s.faceSkin, s.faceEyes, s.faceTeeth, s.faceLips) = (r.faceSkin, r.faceEyes, r.faceTeeth, r.faceLips)
+            s.faceBlemishes = r.faceBlemishes
             s.faceHair = r.faceHair
             (s.faceBrowShadow, s.faceUnderEyes) = (r.faceBrowShadow, r.faceUnderEyes)
             s[.skin] = r.skin
-            notes.append("faces (\(found.faces)): Face Enhance with hair, brow shadow and under eyes, and skin warmth")
+            notes.append("faces (\(found.faces)): Face Enhance with blemishes, hair, brow shadow and under eyes, and skin warmth")
         }
         if found.portraitFaces > 0 {
             if found.subject {

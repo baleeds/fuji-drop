@@ -921,7 +921,7 @@ extension EditRenderer {
     /// face's shape; `blemishes`: small red spots healed (`smoothSkin`, `Blemishes`), in the
     /// faces' skin (heads and necks, `FaceParts.with(skin:)`). `eyeWhites`: lose colour (red) and brighten; `iris`: gains
     /// colour and fine contrast. `teeth`: lose colour (yellow) and brighten. `lips`: gain
-    /// colour. `hair`: its Definition (Texture, Sharpening and Clarity); `hairColor`: richer. `brow`, `under`: Brow Shadow and Under Eyes, the skin round the eyes evened toward
+    /// colour. `hair`: its Definition (Texture, Sharpening and Clarity); `hairColor`: richer (more colour, darker tones deepened). `brow`, `under`: Brow Shadow and Under Eyes, the skin round the eyes evened toward
     /// the skin round it, Under Eyes' creases with it (`EyeShadows`), first, so the skin's smoothing evens what they lift.
     /// Sizes follow the faces' median width at this rendering's scale; only the faces'
     /// surroundings are worked on.
@@ -950,7 +950,10 @@ extension EditRenderer {
                                                      sharpening: t.hairSharpening * hair)
                 let defined = hair > 0.001 ? DetailBands(image, using: [a], noiseLimit: noiseLimit).map { $0.apply(a, darkShare: t.hairDarkShare) } : image
                 if let defined {
-                    let rich = colour(defined, saturation: t.hairSaturation * hairColor)
+                    var rich = colour(defined, saturation: t.hairSaturation * hairColor)
+                    if hairColor > 0.001 {
+                        rich = rich.applyingFilter("CIGammaAdjust", parameters: ["inputPower": 1 + t.hairDeepen * hairColor])
+                    }
                     image = blend(rich, over: image, mask: cut(heldMask(small, guide: guide), c, all))
                 }
             }

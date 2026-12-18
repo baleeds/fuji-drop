@@ -42,10 +42,15 @@ public enum DetailTuning {
     /// at 4K on an iPhone 16 (docs/render-spike.md).
     static let guidedStep = 4.0
     /// Face Enhance's Hair at full: strands defined (Texture, a little Sharpening), a little
-    /// shine and body (Clarity), and richer colour (Saturation; grey hair has little to lift).
-    /// Dec 2: scaled back for the subject's own detail, which reaches the hair too (Auto's
-    /// portraits: subject 6/3/6 plus Hair 30 ≈ the 24/8/9 the owner liked from Hair alone).
-    public static let hairTexture = 0.6, hairSharpening = 0.1, hairClarity = 0.15, hairSaturation = 0.15
+    /// shine and body (Clarity). Dec 2: scaled back for the subject's own detail, which reaches
+    /// the hair too (Auto's portraits: subject 6/3/6 plus Hair 30 ≈ the 24/8/9 the owner liked
+    /// from Hair alone).
+    public static let hairTexture = 0.6, hairSharpening = 0.1, hairClarity = 0.15
+    /// Hair Color at full: richer, not just more coloured (owner, Dec 17; it was Saturation 0.15
+    /// alone, +9 %, too little to see). Saturation (`EditRenderer.colour`: +24 %; grey hair has
+    /// little to lift) and its darker tones deepened, a power on linear light (1.12: a dark
+    /// strand at 0.05 down half a stop, mid grey 0.3, blonde at 0.4 a sixth, white kept).
+    public static let hairSaturation = 0.4, hairDeepen = 0.12
     /// The share of Hair's added detail that darkens (the gaps between strands, the hair's shaded
     /// side); what lightens (the strands, their shine) is kept in full. Owner, Dec 4: at the
     /// full share light hair went darker and muddier (DSCF0765 at Hair 100: a quarter of its

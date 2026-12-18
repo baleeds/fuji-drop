@@ -1764,12 +1764,19 @@ final class MacEditorModel: ObservableObject {
         let s = settings, versions = s.maskVersions, removed = s.removalMasksKey
         loadedMaskVersions = versions
         loadedRemovals = removed
-        let measuring = removed != nil && filling == nil && !readOnly
+        // Never alongside LaMa: not while a fill's under way or more are waiting (a change of noise
+        // reduction fills every removal again, each one's patch landing here); after the last.
+        let measuring = removed != nil && filling == nil && fills.stale(in: s) == nil && !readOnly
+        // Marked now, not in the task: the next fill (`fillStale`, later in this change) waits.
+        if measuring { measuringRemovalMasks = true }
         let generation = self.generation
         Task {
-            if measuring { measuringRemovalMasks = true }
             let found = await library.editMasks(of: key, settings: s, measuring: measuring, source: source)
-            if measuring { measuringRemovalMasks = false }
+            if measuring {
+                measuringRemovalMasks = false
+                // A fill that waited for them.
+                fillStale()
+            }
             guard generation == self.generation else { return }
             guard let found else {
                 say("Couldn't load the masks this edit was made on.", error: true)
@@ -2367,7 +2374,7 @@ final class MacEditorModel: ObservableObject {
     /// Remove (the bar's, ↵): what's marked filled (`RemovalFills`), then a removal in the edit,
     /// one undo step; marking starts again.
     func removeMarked() {
-        guard let draft = removing, !draft.isEmpty, !selecting, let source, let key = photo?.key else { return }
+        guard let draft = removing, !draft.isEmpty, !selecting, !measuringRemovalMasks, let source, let key = photo?.key else { return }
         fills.fillNew(draft, source: source, settings: settings, done: { [weak self] filled in
             guard let self, let area = filled.area else { return }
             if let png = area.png { saveDrawn(area.file, png: png, of: key) }
@@ -2393,14 +2400,14 @@ final class MacEditorModel: ObservableObject {
     /// Removals filled at noise reduction other than the edit's (docs/REMOVE-PLAN.md: the fill
     /// keeps the noise it was made with) filled again, one at a time, once nothing's dragged.
     private func fillStale() {
-        guard phase == .ready, !readOnly, !dragging, let stale = fills.stale(in: settings) else { return }
+        guard phase == .ready, !readOnly, !dragging, !measuringRemovalMasks, let stale = fills.stale(in: settings) else { return }
         refill(stale, .noise)
     }
 
     /// `removal` filled again. For noise reduction, part of the step that changed it, not one of
     /// its own, so undoing that brings back the fill made for it.
     private func refill(_ removal: Removal, _ why: RemovalFills.Why) {
-        guard let source, let key = photo?.key else { return }
+        guard !measuringRemovalMasks, let source, let key = photo?.key else { return }
         let noise = settings.noise
         fills.fillAgain(removal, why, source: source, settings: settings, done: { [weak self] filled in
             guard let self, why != .noise || settings.noise == noise else { return }
