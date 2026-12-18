@@ -380,3 +380,15 @@ workflow), then `/simplify`, then the next milestone. A `/code-review` comes at 
   `basic`, `editor`, `balance`, and the iPhone's Ranges and Wheels are renamed.
 - **The Mac gets Undo Changes**: back to the edit as it opened, as one undoable step, in the
   Edit menu (R4).
+
+## As built (R1–R5)
+
+Where the code differs from the shape above:
+
+- **Scopes.** `.portrait(person:)` became `.person(FaceKey)`. `EditChanges` caches only the tools' and Color pages' dots; the rest are read directly, cheaply (a test pins the fast paths to the rule).
+- **Step kinds.** `edit`, `auto`, `fromLibrary`, `undoChanges`. There's no `.reset` yet: a Reset is an ordinary step until the Edit menu names steps.
+- **Checkpoints** are the history value itself (`checkpoint` returns it; `rollBack(to:)` puts it back), not a separate type.
+- **No `EditHistories` or `RemovalMarking`.** The Mac keeps a plain dictionary of histories per variant. Marking steps stay in each app: they're a few lines each, and the iPhone's draw bar now undoes removals through the history and a floor set when Remove starts.
+- **Shared glue.** `EditHistoryHosting` owns `setEdit` (the whole edit at once, no step), the didSet's commit rule (`commitsOnChange`), the edit as opened, Undo Changes and its enabled state, Undo Auto, pinning masks on regeneration, checkpoints and rollback (keeping refined edges), and a `willStep` hook that ends a stroke. The apps add only their own parts (finding masks, the Refinery's guard, haptics through `didReset`).
+- **Undo Changes** on the Mac is in the toolbar's ⋯ menu, above Reset to Original. On both apps it's one step, so it can be undone.
+- **`BatchEdit.Recipe`** is `EditSnapshot`: one type for an edit and its Auto baseline.

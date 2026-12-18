@@ -85,10 +85,25 @@ extension EditHistoryHosting {
     /// Auto's values as one step: the edit and its baseline.
     func applyAuto(_ s: EditSettings) { step(to: EditSnapshot(settings: s, auto: s), kind: .auto, saves: true) }
 
-    /// Undo Changes: back to the edit as it opened, as one step (it can be undone).
-    func undoChanges() { step(to: opened, kind: .undoChanges, saves: true) }
+    /// Undo Changes: back to the edit as it opened, as one step (it can be undone), with a
+    /// Reset's feedback (`didReset`).
+    func undoChanges() {
+        guard currentEdit != opened else { return }
+        step(to: opened, kind: .undoChanges, saves: true)
+        didReset()
+    }
     /// Not mid-drag: the full compare stays off the hot path (and the menu can't be used then).
     var canUndoChanges: Bool { canStep && !dragging && currentEdit != opened }
+
+    /// The photo's masks regenerated: the edits to go back to (its steps, as opened, the Auto
+    /// baseline) keep the masks they were made on (`before`, their versions then). What's changed
+    /// since the last step is a step first, so it's pinned with the rest.
+    func pinMasks(_ before: [String: Int]) {
+        commit()
+        history.mapStates { $0.pinningMasks(before) }
+        opened = opened.map { $0.pinningMasks(before) }
+        autoBaseline = autoBaseline?.pinningMasks(before)
+    }
 
     /// A point to come back to: the edit, and its undo and redo, as they are.
     func checkpoint() -> EditHistory { history.checkpoint(currentEdit) }

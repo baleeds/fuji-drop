@@ -104,6 +104,7 @@ public struct EditHistory: Equatable, Sendable {
 
     /// Undo stops here: at the steps there are now (commit first).
     public mutating func setFloor() { floor = undoSteps.count }
+    public mutating func clearFloor() { floor = 0 }
 
     /// A point to come back to (`rollBack`): the edit (a change not yet a step made one first),
     /// with its steps.

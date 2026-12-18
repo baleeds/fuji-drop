@@ -2882,11 +2882,9 @@ final class MacEditorModel: ObservableObject {
                 guard generation == self.generation else { return nil }
                 masksTask = Task { result }
                 masks = .found(result)
-                // The edits undo and redo go back to keep the masks they were made on; this one
-                // moves on, as an undo step. Changes not yet committed (mid-drag) become a step
-                // first, so they're pinned with the rest.
-                commit()
-                history.mapStates { $0.pinningMasks(before) }
+                // The edits to go back to keep the masks they were made on; this one moves on,
+                // as an undo step.
+                pinMasks(before)
                 let moved = settings.unpinningMasks(Set(before.keys))
                 loadedMaskVersions = moved.maskVersions
                 loadedRemovals = nil

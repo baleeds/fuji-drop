@@ -42,6 +42,7 @@ final class EditorModel: ObservableObject {
     @Published var settings = EditSettings() {
         didSet {
             guard settings != oldValue else { return }
+            if commitsOnChange { commit() }
             // A removal undone or deleted: no longer selected.
             if let id = selectedRemoval, !settings.removals.contains(where: { $0.id == id }) { selectedRemoval = nil }
             // The mask whose ranges show may be gone (an undo, a delete, a sync): its dropper with it.
@@ -127,7 +128,9 @@ final class EditorModel: ObservableObject {
                 // Masks with the removals waited for Remove to end, however it ended.
                 measureRemovalMasksIfDue()
             }
-            if frameTool == .remove { removalsMade = []; beginRemoving() }
+            if oldValue == .remove { history.clearFloor() }
+            // The draw bar's Undo takes back what's done in Remove, no further.
+            if frameTool == .remove { commit(); history.setFloor(); beginRemoving() }
             // No Ranges page shows under a tool mode.
             rangesPageChanged()
             pictureChanged()
@@ -488,8 +491,6 @@ final class EditorModel: ObservableObject {
             if removeMarking == .object { prepareSelectModel() }
         }
     }
-    /// The removals made since Remove started, the last last (the draw bar's Undo takes them back).
-    private var removalsMade: [UUID] = []
     /// The removal selected in Remove's chips: its area outlined over the picture, its options in
     /// the draw bar, and marking paused (what was marked dropped). Nil (＋) marks a new one.
     @Published var selectedRemoval: UUID? {
@@ -512,10 +513,9 @@ final class EditorModel: ObservableObject {
 
     /// Whether anything's marked to remove.
     var hasMarked: Bool { !(removing?.isEmpty ?? true) }
-    /// Whether the draw bar's Undo can take back the last removal made since Remove started.
-    var canUndoRemoval: Bool {
-        filling == nil && removalsMade.last.map { id in settings.removals.contains { $0.id == id } } == true
-    }
+    /// Whether the draw bar's Undo can take back a step made since Remove started (a removal,
+    /// whole; the history's floor is where Remove started).
+    var canUndoRemoval: Bool { filling == nil && canUndoEdit }
 
     /// Marking begins (Remove started, or ＋): Object first, where this iPhone selects objects.
     private func beginRemoving() {
@@ -582,17 +582,15 @@ final class EditorModel: ObservableObject {
             queueSave { await $0.saveRemoval(filled.made, of: key) }
             let removal = Removal(kind: draft.kind, area: area.file, patch: filled.made.patch)
             settings.removals.append(removal)
-            // Made since Remove started (Undo takes it back), even with a removal selected meanwhile.
-            if frameTool == .remove { removalsMade.append(removal.id) }
             if removing == draft { removing = RemovalDraft() }
         }, failed: fillFailed)
     }
 
-    /// The draw bar's Undo: the last removal made since Remove started taken out, whole.
+    /// The draw bar's Undo: the last step since Remove started taken back (a removal, whole).
     func undoRemoval() {
-        guard canUndoRemoval, let last = removalsMade.popLast() else { return }
+        guard canUndoRemoval else { return }
         Haptics.reset()
-        settings.removals.removeAll { $0.id == last }
+        undoEdit()
     }
 
     /// The selected removal's eye: shown, or kept but not rendered, to compare.
@@ -1078,19 +1076,24 @@ final class EditorModel: ObservableObject {
     let target: EditTarget
     let name: String
     private(set) var source: EditRenderer.Source?
-    /// Settings when opened, for Cancel's "discard changes?" and Reset.
-    private(set) var opened = EditSettings()
+    /// The edit as opened: Undo Changes goes back to it (`EditHistoryHosting`), and Cancel asks
+    /// "discard changes?" once it's changed.
+    var opened = EditSnapshot()
+    /// The photo's undo history (no buttons on the iPhone yet: Undo Auto, Undo Changes and the
+    /// draw bar's Undo use it).
+    var history = EditHistory()
+    var replacing: EditReplacing?
+    var canStep: Bool { phase == .ready }
     /// A new edit of this photo (`EditSettings.cleared` at its base exposure, tuned noise
     /// reduction): what Reset goes back to, and what the tool bar's dots compare with.
     private(set) var fresh = EditSettings()
     /// What Auto set when it last ran on this variant, saved with it (`Variant.auto`) for
-    /// pasting "based on Auto"; nil if it never ran or Reset cleared it. `openedAuto`: as opened.
+    /// pasting "based on Auto"; nil if it never ran or Reset cleared it.
     /// A change saves itself like a slider's, even when the sliders end up where they were (Reset
     /// on an edit already back at the start).
     var autoBaseline: EditSettings? {
         didSet { if autoBaseline != oldValue { scheduleAutosave() } }
     }
-    private var openedAuto: EditSettings?
 
     /// A slider is being dragged: approximate decode changes instead of decoding.
     /// The slider being dragged, if any (`EditSlider`'s id): everything but the picture, the
@@ -1200,7 +1203,7 @@ final class EditorModel: ObservableObject {
         engine?.reading.cancel()
     }
 
-    var hasChanges: Bool { settings != opened }
+    var hasChanges: Bool { settings != opened.settings }
 
     func load() async {
         do {
@@ -1222,7 +1225,6 @@ final class EditorModel: ObservableObject {
             // An X-Trans RAF is edited from its LibRaw DNG, made now if it isn't cached.
             if LibRawBacking.needsPreparing(raw) { await makeBacking(raw) }
             autoBaseline = variant.auto
-            openedAuto = variant.auto
             if variant.isReadOnly {
                 readOnly = true
                 notes.append("Edited in a newer version of Lightsmith: you can look, but changes here aren't saved.")
@@ -1244,7 +1246,6 @@ final class EditorModel: ObservableObject {
                     notes.append("This edit was made on a burst stack, which Lightsmith no longer keeps: white balance and noise start again from the single photo.")
                 }
             }
-            opened = start
             let engine = PhotoEngine(source: source, baseExposure: start.baseExposure)
             // The photo's saved masks (docs/MASKS-PLAN.md M2): never measured again here.
             if let library = AppLibrary.shared.library,
@@ -1258,11 +1259,8 @@ final class EditorModel: ObservableObject {
             fresh.noise = source.tunedNoise
             if !notes.isEmpty { say(notes.joined(separator: " ")) }
             phase = .ready
-            loadingSettings = true
-            settings = start
-            loadingSettings = false
-            syncAspect()
-            if start.needsMasks { findMasks() }
+            replaceEdit(EditSnapshot(settings: start, auto: variant.auto), saves: false)
+            opened = currentEdit
             // Whether it has people (the Portrait tab): its saved masks' say, else people and
             // faces measured first, ahead of the other masks (which then reuse them). Below
             // anything on screen; nothing's measured once the editor's closed (`PhotoReading.cancel`).
@@ -1296,6 +1294,7 @@ final class EditorModel: ObservableObject {
         if slider != nil {
             Haptics.prepareNotch()
         } else {
+            commit()
             refreshChanges()
             if unsaved { scheduleAutosave() }
             fillStale()
@@ -1410,15 +1409,14 @@ final class EditorModel: ObservableObject {
     /// The last `timeRenders` report, shown until dismissed.
     @Published var timingReport: String?
 
-    func undoChanges() {
-        if settings != opened { Haptics.reset() }
-        autoBaseline = openedAuto
-        settings = opened
-        syncAspect()
+    /// A Reset's haptic, and Undo Changes' (`EditResetting`).
+    func didReset() { Haptics.reset() }
+
+    func editReplaced(_ s: EditSnapshot) {
+        if s.settings.needsMasks { findMasks() }
     }
 
-    /// A Reset's haptic (`EditResetting`).
-    func didReset() { Haptics.reset() }
+    func willStep() { endStroke() }
 
     /// A tap on the picture with the dropper armed. `point` is normalized in the shown image.
     func pickNeutral(at point: CGPoint) {
@@ -1462,19 +1460,12 @@ final class EditorModel: ObservableObject {
         /// False when the edit changed while Auto worked and its values weren't applied.
         let applied: Bool
     }
-    /// The edit before the last Auto and what Auto made of it: while the settings are still
-    /// Auto's, the button undoes it; once anything changes, it solves again.
-    /// `baseline`: the Auto baseline before it, back with Undo Auto.
-    private var autoUndo: (before: EditSettings, after: EditSettings, baseline: EditSettings?)?
-    var canUndoAuto: Bool { autoUndo?.after == settings }
-
-    /// Auto, or Undo Auto right after it.
+    /// Auto, or Undo Auto right after it (`canUndoAuto`: the edit is still what Auto made, its
+    /// step undone); once anything changes, it solves again.
     func auto() {
-        if canUndoAuto, let before = autoUndo?.before {
+        if canUndoAuto {
             Haptics.reset()
-            autoBaseline = autoUndo?.baseline
-            settings = before
-            autoUndo = nil
+            undoEdit()
             return
         }
         guard !autoRunning, phase == .ready, let source else { return }
@@ -1525,10 +1516,7 @@ final class EditorModel: ObservableObject {
                 }
                 autoReport = report(true)
                 Haptics.success()
-                autoUndo = (before, result.settings, autoBaseline)
-                // Set before the settings, so the autosave they start writes it too.
-                autoBaseline = result.settings
-                settings = result.settings
+                applyAuto(result.settings)
                 log(String(format: "Edit %@: Auto in %.2f s: %@", name, seconds, result.notes.joined(separator: "; ")))
             case .failure(let error):
                 Haptics.warning()
@@ -2043,10 +2031,7 @@ final class EditorModel: ObservableObject {
             do {
                 let (result, before) = try await library.regenerateMasks(of: key, groups: groups, source: source, editing: variant)
                 // The edits to go back to keep the masks they were made on; this one moves on.
-                opened = opened.pinningMasks(before)
-                openedAuto = openedAuto?.pinningMasks(before)
-                autoBaseline = autoBaseline?.pinningMasks(before)
-                autoUndo = autoUndo.map { ($0.before.pinningMasks(before), $0.after.pinningMasks(before), $0.baseline?.pinningMasks(before)) }
+                pinMasks(before)
                 masksTask = Task { result }
                 masks = .found(result)
                 let moved = settings.unpinningMasks(Set(before.keys))
@@ -2288,7 +2273,6 @@ final class EditorModel: ObservableObject {
     /// no Save button (docs/LIBRARY-FORMAT-PLAN.md, "Editing, drafts and variants").
     /// A recipe from a newer version of Lightsmith: shown, never written.
     private(set) var readOnly = false
-    private var loadingSettings = false
     private var autosaveTask: Task<Void, Never>?
     /// Fetching the original from Google Drive while opening (0…1); nil otherwise.
     @Published private(set) var downloadProgress: Double?
@@ -2371,15 +2355,9 @@ final class EditorModel: ObservableObject {
         finishTool(keep: true)
         conflict = nil
         unsaved = false
-        opened = theirs
-        openedAuto = theirsAuto
         // Loaded, not changed here: nothing to save.
-        loadingSettings = true
-        autoBaseline = theirsAuto
-        settings = theirs
-        loadingSettings = false
-        syncAspect()
-        if theirs.needsMasks { findMasks() }
+        replaceEdit(EditSnapshot(settings: theirs, auto: theirsAuto), saves: false)
+        opened = currentEdit
         requestRender()
     }
 
@@ -2448,12 +2426,7 @@ final class EditorModel: ObservableObject {
             return
         }
         unsaved = false
-        loadingSettings = true
-        autoBaseline = auto
-        settings = new
-        loadingSettings = false
-        syncAspect()
-        if new.needsMasks { findMasks() }
+        step(to: EditSnapshot(settings: new, auto: auto), kind: .fromLibrary, saves: false)
         requestRender()
     }
 
@@ -2515,7 +2488,7 @@ final class EditorModel: ObservableObject {
     var showsEditAsSaved: Bool { !cropping && !showingOriginal && overlay == nil && !showsRange }
 
     private func scheduleAutosave() {
-        guard !readOnly, !loadingSettings, phase == .ready, conflict == nil else { return }
+        guard !readOnly, replacing != .unsaved, phase == .ready, conflict == nil else { return }
         unsaved = true
         autosaveTask?.cancel()
         autosaveTask = Task { [weak self] in
@@ -2625,6 +2598,6 @@ enum EditorError: LocalizedError {
 
 extension EditorModel: MaskPartEditing {}
 
-extension EditorModel: EditResetting {}
+extension EditorModel: EditHistoryHosting {}
 
 extension EditorModel: PasteEditor {}
