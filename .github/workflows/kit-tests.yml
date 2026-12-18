@@ -1,18 +1,18 @@
 name: Kit tests
 
-# Chosen LightsmithKit tests on demand (the whole suite outlasts Build's 30 minutes), optionally
-# with the Core Image kernels rebuilt first (tools/build-kernels.sh); the rebuilt libraries are
-# uploaded, to commit when they fix KernelLibraryTests.
+# Chosen LightsmithKit tests (the whole suite outlasts Build's 30 minutes), run when
+# .github/kit-tests.env changes: FILTER (swift test --filter) and REBUILD_KERNELS=1 to rebuild the
+# Core Image kernels first (tools/build-kernels.sh), uploaded to commit when they fix
+# KernelLibraryTests.
 on:
-  workflow_dispatch:
-    inputs:
-      filter:
-        description: "swift test --filter"
-        required: true
-      rebuild_kernels:
-        description: "Rebuild the kernels first"
-        type: boolean
-        default: false
+  push:
+    paths:
+      - ".github/kit-tests.env"
+      - ".github/workflows/kit-tests.yml"
+
+concurrency:
+  group: kit-tests-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -20,23 +20,23 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
+      - name: Settings
+        run: cat .github/kit-tests.env >> "$GITHUB_ENV"
       - name: Download an X-T1 RAF
         run: |
           curl -sSfL --retry 3 -o "$RUNNER_TEMP/xt1.RAF" \
             https://raw.pixls.us/download/data/Fujifilm/X-T1/20171229_110916.RAF
           echo "LIGHTSMITH_TEST_RAF=$RUNNER_TEMP/xt1.RAF" >> "$GITHUB_ENV"
       - name: Rebuild the kernels
-        if: ${{ inputs.rebuild_kernels }}
+        if: ${{ env.REBUILD_KERNELS == '1' }}
         run: |
           xcodebuild -downloadComponent MetalToolchain || true
           zsh tools/build-kernels.sh
           git status --short Packages/LightsmithKit/Sources/LightsmithKit/Resources/Kernels | head -40
       - uses: actions/upload-artifact@v4
-        if: ${{ inputs.rebuild_kernels }}
+        if: ${{ env.REBUILD_KERNELS == '1' }}
         with:
           name: kernels
           path: Packages/LightsmithKit/Sources/LightsmithKit/Resources/Kernels
       - name: Tests
-        env:
-          FILTER: ${{ inputs.filter }}
         run: swift test --package-path Packages/LightsmithKit --filter "$FILTER"
