@@ -323,7 +323,7 @@ def clean_skin(stops, skin, face_width):
     return skin * (1 - bad)
 
 
-def blemishes(h, mel, shade, m, allowed, face_width):
+def blemishes(h, mel, shade, m, allowed, face_width, noise_gate=False):
     """Blemishes as a soft mask: patches clearly redder than the skin round them, any shape, as
     long as they're small.
 
@@ -341,6 +341,15 @@ def blemishes(h, mel, shade, m, allowed, face_width):
     mel_out = blur(mel, face_width * 0.003) - skin_average(mel, m, near)
     darker = skin_average(shade, m, near) - blur(shade, face_width * 0.003)
     core = (h_out > 0.1) & (h_out > np.maximum(mel_out, 0)) & (darker < 0.75) & allowed
+    if noise_gate:
+        # How noisy redness is right here: the spread of its finest detail (below pore size,
+        # mostly sensor noise) over the skin round it, carried to the scale h_out is measured at
+        # (a Gaussian of σ averages ~4πσ² pixels' worth of independent noise). A patch must stand
+        # out by 4 times that, so shadows and high ISO make spots harder to find, not easier.
+        fine_res = h - blur(h, 1.0)
+        local = np.sqrt(skin_average(fine_res ** 2, m, face_width * 0.03))
+        sig = max(face_width * 0.003, 0.5)
+        core &= h_out > 4 * local / np.sqrt(4 * np.pi * sig ** 2) * 2.0
     # How much this face's redness varies anyway (robust spread over the skin a spot may be on):
     # a patch's strongest point must stand out by 5 times that, and by 0.16 at least.
     v = h_out[allowed & (m > 0.5)]
@@ -366,10 +375,24 @@ def blemishes(h, mel, shade, m, allowed, face_width):
     return blur(out, max(1.0, face_width * 0.003))
 
 
-def smooth_proposed(lin, skin, face_width, a, debug=None, avoid=None):
+# Brightness constants, as shares of the face's bright skin (its 85th percentile): the log toe
+# 6 stops under it, the "too dark to trust" floor 3.6 stops under it. Relative, so an under- or
+# overexposed picture finds the same blemishes (dark_test.py: identical down to −4 stops without
+# noise; absolute constants found 53 % at −4). The bright skin, not the median: on a face half in
+# shadow the median sits in the shadow, the floor drops into its noise, and false heals multiply.
+REF_PERCENTILE = 85
+TOE_SHARE = TOE / 0.25
+FLOOR_SHARE = 0.02 / 0.25
+
+
+def smooth_proposed(lin, skin, face_width, a, debug=None, avoid=None, toe=None, floor=None, noise_gate=True):
     fine = face_width * 0.008
+    if toe is None or floor is None:
+        bright = float(np.percentile(lin.mean(2)[skin > 0.5], REF_PERCENTILE)) if (skin > 0.5).any() else 0.25
+        toe = TOE_SHARE * bright if toe is None else toe
+        floor = FLOOR_SHARE * bright if floor is None else floor
     wide = face_width * 0.06
-    stops = np.log2(np.maximum(lin, 0) + TOE)
+    stops = np.log2(np.maximum(lin, 0) + toe)
     m = clean_skin(stops, skin, face_width)
     h, mel = pigments(stops)
 
@@ -393,12 +416,12 @@ def smooth_proposed(lin, skin, face_width, a, debug=None, avoid=None):
     shade = stops.mean(2)
     s_ = blur(shade, face_width * 0.03)  # broader than a spot, so a raised spot's own relief doesn't count
     gy, gx = np.gradient(s_)
-    lit = ((shade > np.log2(0.02)) & (np.hypot(gx, gy) * face_width * 0.03 < 0.5)
+    lit = ((shade > np.log2(floor)) & (np.hypot(gx, gy) * face_width * 0.03 < 0.5)
            & (np.abs(s_ - skin_average(shade, m, face_width * 0.08)) < 0.5))
     allowed = (inside > 0) & lit
     if avoid is not None:
         allowed &= avoid < 0.5
-    heal = blemishes(h, mel, shade, m, allowed, face_width)
+    heal = blemishes(h, mel, shade, m, allowed, face_width, noise_gate=noise_gate)
     if debug is not None:
         debug["allowed"] = allowed
     keep = (1 - np.clip(heal * 1.5, 0, 1)) * m
@@ -407,7 +430,7 @@ def smooth_proposed(lin, skin, face_width, a, debug=None, avoid=None):
     filled = blur(evened * keep[..., None], ring) / (blur(keep, ring)[..., None] + 1e-4) + texture
     hw = a * heal[..., None]
     healed = evened * (1 - hw) + filled * hw
-    out = np.maximum(2 ** healed - TOE, 0)
+    out = np.maximum(2 ** healed - toe, 0)
     core = blur(cv2.erode(skin, np.ones((3, 3), np.uint8), iterations=max(1, int(face_width * 0.005))), face_width * 0.01)
     core = core[..., None]
     if debug is not None:

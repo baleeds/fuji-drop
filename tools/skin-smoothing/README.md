@@ -43,6 +43,27 @@ app widens skin to the head), and the selfie multiclass segmenter's "others" and
 (the app's `FaceAccessories`, `sureAccessory`, `sureHair`) to take out glasses and hair. Close-ups
 with no face found fall back to a colour skin mask.
 
+## Dark and noisy pictures (`dark_test.py`, Dec 18)
+
+The four everyday portraits darkened by 1–4 stops, clean and with simulated sensor noise, against
+the same variant at normal exposure. Share of the blemishes still found / new false heals, mean of
+the four:
+
+| | Absolute constants (first version) | Relative to the bright skin | + noise gate (default) |
+|---|---|---|---|
+| Clean −2 / −4 | 92 % / 2 %, 53 % / 1 % | 100 % / 0 %, 100 % / 0 % | 100 % / 0 %, 100 % / 0 % |
+| Base ISO −2 / −4 | 85 % / 4 %, 41 % / 1 % | 88 % / 2 %, 68 % / 11 % | 85 % / 2 %, 65 % / 6 % |
+| High ISO −2 / −4 | 46 % / 5 %, 22 % / 11 % | 47 % / 15 %, 20 % / 44 % | 27 % / 7 %, 7 % / 3 % |
+
+- The log toe and the dark floor have to be relative to the face's brightness, and both of them:
+  then darkness alone changes nothing. Relative to the face's median fails on a face half in
+  shadow (false heals up to 274 % at base ISO −2); its bright skin (85th percentile) holds.
+- Noise is the larger problem and no brightness floor answers it. The noise gate (a patch must
+  stand out by 4 times the local noise of redness) keeps false heals low at high ISO by finding
+  fewer blemishes. Missing is the safer failure. Finding them in noisy pictures needs detection
+  on denoised colour, not tried here.
+- Neither change touches a clean picture at normal exposure: 94–98 % the same heal as before.
+
 ## Caveats
 
 - "Today" is a NumPy port. Core Image's `CIEdgePreserveUpsampleFilter` is approximated by a
