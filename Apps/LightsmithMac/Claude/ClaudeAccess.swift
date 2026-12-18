@@ -166,7 +166,7 @@ final class ClaudeAccess: ObservableObject {
         answers[key] = nil
     }
 
-    /// Every answer forgotten, and any question taken down: Claude turned off, or Ask Again.
+    /// Every answer forgotten, and any question taken down: Claude turned off.
     func reset() {
         answers = [:]
         request = nil

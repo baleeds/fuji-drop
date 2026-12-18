@@ -75,6 +75,7 @@ final class ClaudeConnection: ObservableObject {
     static var helperURL: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/lightsmith-mcp") }
 
     var helperInstalled: Bool { FileManager.default.isExecutableFile(atPath: Self.helperURL.path) }
+    static let helperMissing = "This copy of Lightsmith is missing its helper (Contents/Helpers/lightsmith-mcp): build the LightsmithMac scheme again."
 
     /// For Claude Desktop's `claude_desktop_config.json`, under `mcpServers`: only where the
     /// helper is. It reads the port and token from the app group, so a new token or port needs no
@@ -86,6 +87,18 @@ final class ClaudeConnection: ObservableObject {
               let json = String(data: data, encoding: .utf8) else { return "" }
         // The entry alone, without outer braces, to paste inside "mcpServers": { … }.
         return "\"lightsmith\" : " + json
+    }
+
+    /// Claude Code's command on the pasteboard, to paste in Terminal. Turns the server on too: the
+    /// command is no use without it.
+    func copyClaudeCodeCommand() {
+        Self.copy(claudeCodeCommand)
+        enabled = true
+    }
+
+    static func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
     }
 
     func setPort(_ p: Int) {
@@ -136,7 +149,7 @@ final class ClaudeConnection: ObservableObject {
     /// from the app group.
     func extensionBundle() throws -> Data {
         guard let helper = try? Data(contentsOf: Self.helperURL) else {
-            throw ExtensionError("This copy of Lightsmith is missing its helper (Contents/Helpers/lightsmith-mcp).")
+            throw ExtensionError(Self.helperMissing)
         }
         let tools = ClaudeTools.all(editor: editor, access: access).map { ExtensionBundle.Tool(name: $0.name, description: $0.description) }
         return ExtensionBundle.make(version: Self.appVersion, tools: tools, helper: helper, icon: Self.iconPNG())
@@ -206,74 +219,87 @@ final class ClaudeConnection: ObservableObject {
 /// Anthropic's page for what Claude keeps of conversations, and whether it trains on them.
 private let claudePrivacySettings = URL(string: "https://claude.ai/settings/data-privacy-controls")!
 
-/// Settings › Claude: what Claude can see and where it goes, turning the server on, asking before
-/// each photo, what Claude has read, and the commands that connect Claude to it.
+/// Settings › Claude: one flow to connect Lightsmith to Claude (the switch, then Claude Desktop or
+/// Claude Code), what Claude can see and where it goes, and asking before each photo. The port,
+/// token, hand setup and the log of reads are under Advanced.
 struct ClaudeSettings: View {
     @ObservedObject var connection: ClaudeConnection
     @State private var portText = ""
     @State private var copied: String?
+    @State private var showingAdvanced = false
 
     var body: some View {
         Form {
             Section {
-                Toggle("Let Claude read the photo open in the editor", isOn: $connection.enabled)
-                LabeledContent("Status") { Text(status).foregroundStyle(statusColor) }
-                LabeledContent("Port") {
-                    TextField("Port", text: $portText)
-                        .frame(width: 80)
-                        .multilineTextAlignment(.trailing)
-                        .onSubmit { if let p = Int(portText) { connection.setPort(p) }; portText = String(connection.port) }
+                Toggle(isOn: $connection.enabled) {
+                    Text("Let Claude see the photo open in the editor")
+                    if let status { Text(status).foregroundStyle(statusColor) }
                 }
-            } header: {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Claude can see the photo open in the editor: the picture, close up too, its sliders and its histogram. It can't change the edit, and can't see your library or other photos.")
-                    Text("Claude asks Lightsmith on this Mac, but Claude itself runs at Anthropic: the pictures and numbers it asks for are sent to Anthropic as part of your conversation, and kept as your Claude privacy settings say.")
-                    Link("Your Claude privacy settings", destination: claudePrivacySettings)
-                }
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .textCase(nil)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.bottom, 6)
-            }
-            ClaudeAccessSection(access: connection.access)
-            Section("Claude Code") {
-                copyRow(connection.claudeCodeCommand, id: "code", note: "Paste in Terminal, then restart Claude Code.")
-            }
-            Section {
                 HStack {
                     Button("Add to Claude Desktop") { connection.addToClaudeDesktop() }
                         .buttonStyle(.borderedProminent)
-                    Button("Save Extension…") { connection.saveExtension() }
+                        .disabled(!connection.helperInstalled)
+                    Button(copied == "code" ? "Copied: Paste in Terminal" : "Copy Command for Claude Code") {
+                        connection.copyClaudeCodeCommand()
+                        copied = "code"
+                    }
                 }
-                .disabled(!connection.helperInstalled)
                 if let note = connection.extensionNote {
                     Text(note.text).font(.caption).foregroundStyle(note.isError ? .red : .secondary)
                 }
-                DisclosureGroup("Set up by hand") {
-                    copyRow(connection.claudeDesktopConfig, id: "desktop",
-                            note: "Add inside \"mcpServers\" in Claude Desktop's Settings › Developer › Edit Config, then restart Claude Desktop. Use this or the extension, not both: Claude would see Lightsmith twice.")
+                if !connection.helperInstalled {
+                    Text(ClaudeConnection.helperMissing)
+                        .font(.caption).foregroundStyle(.red)
                 }
             } header: {
-                Text("Claude Desktop")
+                Text("Connect Lightsmith to Claude")
             } footer: {
-                Text(connection.helperInstalled
-                     ? "Claude Desktop asks to install Lightsmith as an extension. It holds no token, and keeps working if you make a new one."
-                     : "This copy of Lightsmith is missing its helper (Contents/Helpers/lightsmith-mcp): build the LightsmithMac scheme again.")
-                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Claude can look at the photo open in the editor, its sliders and histogram, and propose changes for you to apply. What it sees is sent to Anthropic as part of your conversation.")
+                    Link("Your Claude privacy settings", destination: claudePrivacySettings)
+                }
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             }
+            ClaudePolicySection(access: connection.access)
             Section {
-                Button("Make a New Token") { connection.newToken() }
-            } footer: {
-                Text("Anything with the token can read the photo open. A new one stops the old one working: Claude Desktop picks it up by itself; Claude Code needs its command again.")
-                    .foregroundStyle(.secondary)
+                DisclosureGroup("Advanced", isExpanded: $showingAdvanced) {
+                    LabeledContent("Port") {
+                        TextField("Port", text: $portText)
+                            .frame(width: 80)
+                            .multilineTextAlignment(.trailing)
+                            .onSubmit { if let p = Int(portText) { connection.setPort(p) }; portText = String(connection.port) }
+                    }
+                    LabeledContent {
+                        Button("Make a New Token") { connection.newToken() }
+                    } label: {
+                        Text("Token")
+                        Text("A new one stops the old working. Claude Desktop picks it up by itself; Claude Code needs its command again.")
+                    }
+                    LabeledContent {
+                        Button("Save Extension…") { connection.saveExtension() }
+                            .disabled(!connection.helperInstalled)
+                    } label: {
+                        Text("Claude Desktop extension")
+                        Text("To install by opening it with Claude Desktop.")
+                    }
+                    copyRow(connection.claudeCodeCommand, id: "code", note: "Claude Code: paste in Terminal, then restart Claude Code.") {
+                        connection.copyClaudeCodeCommand()
+                    }
+                    copyRow(connection.claudeDesktopConfig, id: "desktop",
+                            note: "Claude Desktop by hand: add inside \"mcpServers\" in Settings › Developer › Edit Config. Use this or the extension, not both.") {
+                        ClaudeConnection.copy(connection.claudeDesktopConfig)
+                    }
+                }
             }
+            // Its own section, which can't sit inside the disclosure group's rows.
+            if showingAdvanced { ClaudeLogSection(access: connection.access) }
         }
         .formStyle(.grouped)
         .onAppear { portText = String(connection.port) }
     }
 
-    private func copyRow(_ text: String, id: String, note: String) -> some View {
+    private func copyRow(_ text: String, id: String, note: String, copy: @escaping () -> Void) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(text)
                 .font(.system(.caption, design: .monospaced))
@@ -284,52 +310,56 @@ struct ClaudeSettings: View {
                 Text(note).font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button(copied == id ? "Copied" : "Copy") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(text, forType: .string)
+                    copy()
                     copied = id
                 }
             }
         }
     }
 
-    private var status: String {
+    /// Under the switch, only when it says more than the switch does.
+    private var status: String? {
         switch connection.state {
-        case .stopped: return "Off"
         case .starting: return "Starting…"
-        case .ready(let port): return "On, at 127.0.0.1:\(port)"
         case .failed(let why): return why
+        case .stopped, .ready: return nil
         }
     }
 
     private var statusColor: Color {
         switch connection.state {
-        case .ready: return .green
         case .failed: return .red
         default: return .secondary
         }
     }
 }
 
-/// Settings › Claude: asking before each photo, and the log of what Claude read.
-private struct ClaudeAccessSection: View {
+/// Settings › Claude: whether Claude asks before each photo.
+private struct ClaudePolicySection: View {
     @ObservedObject var access: ClaudeAccess
-    @State private var showingAll = false
-    /// Reads shown before Show All.
-    private static let collapsedRows = 8
 
     var body: some View {
         Section {
             Picker("Before Claude sees a photo", selection: $access.policy) {
                 ForEach(ClaudeAccess.Policy.allCases) { Text($0.label).tag($0) }
             }
-            Button("Ask Again for Every Photo") { access.reset() }
-                .disabled(access.answers.isEmpty)
         } footer: {
             Text(access.policy == .ask
-                 ? "The first time Claude asks for a photo, Lightsmith asks you over the editor. Your answer lasts until Lightsmith quits or you turn Claude off."
-                 : "Claude sees any photo you open, as soon as it asks. A badge in the editor shows what it has looked at.")
+                 ? "Lightsmith asks you over the editor. Your answer lasts until Lightsmith quits or you turn Claude off."
+                 : "Claude sees any photo you open. A badge in the editor shows what it has looked at.")
                 .foregroundStyle(.secondary)
         }
+    }
+}
+
+/// Settings › Claude › Advanced: the log of what Claude read.
+private struct ClaudeLogSection: View {
+    @ObservedObject var access: ClaudeAccess
+    @State private var showingAll = false
+    /// Reads shown before Show All.
+    private static let collapsedRows = 8
+
+    var body: some View {
         Section {
             if access.log.isEmpty {
                 Text("Claude hasn't asked for anything yet.").foregroundStyle(.secondary)
