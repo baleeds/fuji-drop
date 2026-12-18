@@ -114,7 +114,7 @@ enum EyeShadows {
     static func apply(_ image: CIImage, guide: CIImage, faces: FaceParts, brow: Double, under: Double,
                       each: ((Int) -> (brow: Double, under: Double))? = nil) -> CIImage {
         func amounts(_ face: Int) -> (brow: Float, under: Float) {
-            let a = each?(face) ?? (brow, under)
+            let a: (brow: Double, under: Double) = each?(face) ?? (brow, under)
             return (Float(min(max(a.brow, 0), 1)), Float(min(max(a.under, 0), 1)))
         }
         let all = faces.faces.indices.map(amounts)
