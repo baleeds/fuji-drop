@@ -1133,6 +1133,33 @@ final class MacEditorModel: ObservableObject {
     /// The last sharp render asked for, to log what changed (zoom, pan, edit).
     private var detailAsked: (region: CGRect, settings: EditSettings)?
 
+    /// What Claude's read-only tools see (`ClaudeTools`): the photo open, its edit, and its engine
+    /// to render from, as they are now. Nil until a photo is open and ready.
+    struct ToolSnapshot: @unchecked Sendable {
+        let name: String
+        let variantName: String?
+        let settings: EditSettings
+        /// What Reset goes back to on this photo.
+        let start: EditSettings
+        let engine: PhotoEngine
+        let analysis: EditAnalysis?
+        let masks: EditMasks?
+        /// The masks are still being found: an edit that needs them renders without them yet.
+        let masksFinding: Bool
+        let hasPeople: Bool
+        let readOnly: Bool
+        /// The long edge the preview decode is made at now: a whole-frame render up to this size
+        /// comes from it, without reading the RAW again.
+        let previewLongEdge: Double
+    }
+
+    var toolSnapshot: ToolSnapshot? {
+        guard phase == .ready, let engine else { return nil }
+        return ToolSnapshot(name: name, variantName: variantName, settings: settings, start: fresh, engine: engine,
+                            analysis: analysis, masks: masks.masks, masksFinding: masks.isFinding && settings.needsMasks,
+                            hasPeople: photoHasPeople, readOnly: readOnly, previewLongEdge: previewLongEdge)
+    }
+
     init(session: LibrarySession) {
         self.session = session
         // Refined stocks from another device: in the stock grid as the sync brings them.

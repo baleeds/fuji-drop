@@ -1,0 +1,213 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+@testable import LightsmithKit
+import XCTest
+
+/// The MCP server's protocol, HTTP transport and the editor's tool helpers (docs/CLAUDE-MCP-PLAN.md).
+final class MCPServerTests: XCTestCase {
+    private let server = MCPServer(name: "test", version: "1.0", instructions: "Use echo.", tools: [
+        MCPTool(name: "echo", title: "Echo", description: "Says it back",
+                inputSchema: ["type": "object", "properties": ["text": ["type": "string"]]], readOnly: true) { args in
+            MCPToolResult([.text(args["text"]?.string ?? "")])
+        },
+        MCPTool(name: "fails", title: "Fails", description: "Always fails", readOnly: false) { _ in
+            throw MCPToolError("No photo is open")
+        },
+    ])
+
+    private func call(_ message: JSONValue) async -> JSONValue? {
+        guard let data = await server.handle(message.encoded()) else { return nil }
+        return try? JSONDecoder().decode(JSONValue.self, from: data)
+    }
+
+    // MARK: Protocol
+
+    func testInitializeAgreesOnAVersionItSpeaks() async {
+        let known = await call(["jsonrpc": "2.0", "id": 1, "method": "initialize",
+                                "params": ["protocolVersion": "2025-06-18", "capabilities": [:], "clientInfo": ["name": "c", "version": "1"]]])
+        XCTAssertEqual(known?["id"], 1)
+        XCTAssertEqual(known?["result"]?["protocolVersion"], "2025-06-18")
+        XCTAssertEqual(known?["result"]?["serverInfo"]?["name"], "test")
+        XCTAssertEqual(known?["result"]?["instructions"], "Use echo.")
+        XCTAssertNotNil(known?["result"]?["capabilities"]?["tools"])
+
+        let unknown = await call(["jsonrpc": "2.0", "id": "a", "method": "initialize", "params": ["protocolVersion": "1999-01-01"]])
+        XCTAssertEqual(unknown?["id"], "a")
+        XCTAssertEqual(unknown?["result"]?["protocolVersion"], .string(MCPServer.protocolVersions[0]))
+    }
+
+    func testIdGoesBackAsAWholeNumber() async {
+        let data = await server.handle(Data(#"{"jsonrpc":"2.0","id":7,"method":"ping"}"#.utf8))
+        XCTAssertEqual(data.map { String(decoding: $0, as: UTF8.self) }, #"{"id":7,"jsonrpc":"2.0","result":{}}"#)
+    }
+
+    func testNotificationsGetNoReply() async {
+        let reply = await server.handle(Data(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.utf8))
+        XCTAssertNil(reply)
+    }
+
+    func testListsToolsWithReadOnlyHints() async {
+        let reply = await call(["jsonrpc": "2.0", "id": 2, "method": "tools/list"])
+        guard case .array(let tools)? = reply?["result"]?["tools"] else { return XCTFail("no tools") }
+        XCTAssertEqual(tools.map { $0["name"] }, ["echo", "fails"])
+        XCTAssertEqual(tools[0]["annotations"]?["readOnlyHint"], true)
+        XCTAssertEqual(tools[1]["annotations"]?["readOnlyHint"], false)
+        XCTAssertEqual(tools[0]["inputSchema"]?["type"], "object")
+    }
+
+    func testCallsATool() async {
+        let reply = await call(["jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": ["name": "echo", "arguments": ["text": "hi"]]])
+        XCTAssertEqual(reply?["result"]?["content"], [["type": "text", "text": "hi"]])
+        XCTAssertEqual(reply?["result"]?["isError"], false)
+    }
+
+    func testAToolsFailureIsAResultClaudeCanRead() async {
+        let reply = await call(["jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": ["name": "fails"]])
+        XCTAssertNil(reply?["error"])
+        XCTAssertEqual(reply?["result"]?["isError"], true)
+        XCTAssertEqual(reply?["result"]?["content"], [["type": "text", "text": "No photo is open"]])
+    }
+
+    func testProtocolErrors() async {
+        let unknownTool = await call(["jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": ["name": "nope"]])
+        XCTAssertEqual(unknownTool?["error"]?["code"], .int(MCPServer.ErrorCode.invalidParams))
+        let unknownMethod = await call(["jsonrpc": "2.0", "id": 6, "method": "resources/list"])
+        XCTAssertEqual(unknownMethod?["error"]?["code"], .int(MCPServer.ErrorCode.methodNotFound))
+        let garbage = await server.handle(Data("{not json".utf8)).flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }
+        XCTAssertEqual(garbage?["error"]?["code"], .int(MCPServer.ErrorCode.parse))
+    }
+
+    func testImagesGoAsBase64() {
+        let result = MCPToolResult([.image(Data([1, 2, 3]), mimeType: "image/jpeg")]).encoded
+        XCTAssertEqual(result["content"], [["type": "image", "data": "AQID", "mimeType": "image/jpeg"]])
+    }
+
+    // MARK: HTTP
+
+    private func request(_ text: String) -> Data { Data(text.replacingOccurrences(of: "\n", with: "\r\n").utf8) }
+
+    func testParsesARequestOnceItsBodyHasArrived() {
+        let head = "POST /mcp?x=1 HTTP/1.1\nHost: 127.0.0.1\nContent-Type: application/json\nContent-Length: 4\n\n"
+        XCTAssertEqual(HTTPRequest.parse(request(head) + Data("ab".utf8)), .incomplete)
+        XCTAssertEqual(HTTPRequest.parse(request("POST /mcp HTTP/1.1\nHost: x")), .incomplete)
+        guard case .complete(let r) = HTTPRequest.parse(request(head) + Data("abcd".utf8)) else { return XCTFail("not parsed") }
+        XCTAssertEqual(r.method, "POST")
+        XCTAssertEqual(r.path, "/mcp")
+        XCTAssertEqual(r.headers["content-type"], "application/json")
+        XCTAssertEqual(r.body, Data("abcd".utf8))
+    }
+
+    func testRefusesWhatItDoesntHandle() {
+        XCTAssertEqual(HTTPRequest.parse(request("nonsense\n\n")), .invalid(status: 400))
+        XCTAssertEqual(HTTPRequest.parse(request("POST /mcp HTTP/1.1\nTransfer-Encoding: chunked\n\n")), .invalid(status: 501))
+        XCTAssertEqual(HTTPRequest.parse(request("POST /mcp HTTP/1.1\nContent-Length: 99999999\n\n")), .invalid(status: 413))
+    }
+
+    func testResponseBytes() {
+        let bytes = HTTPResponse(status: 200, headers: ["Content-Type": "application/json"], body: Data("{}".utf8)).serialized()
+        XCTAssertEqual(String(decoding: bytes, as: UTF8.self),
+                       "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\nContent-Type: application/json\r\n\r\n{}")
+    }
+
+    // MARK: Gateway
+
+    private func gatewayResponse(method: String = "POST", path: String = "/mcp", headers: [String: String], body: String = "") async -> HTTPResponse {
+        await MCPHTTPGateway(server: server, token: "secret")
+            .respond(to: HTTPRequest(method: method, path: path, headers: headers, body: Data(body.utf8)))
+    }
+
+    func testGatewayNeedsTheToken() async {
+        let ping = #"{"jsonrpc":"2.0","id":1,"method":"ping"}"#
+        let none = await gatewayResponse(headers: [:], body: ping)
+        XCTAssertEqual(none.status, 401)
+        let wrong = await gatewayResponse(headers: ["authorization": "Bearer secreT"], body: ping)
+        XCTAssertEqual(wrong.status, 401)
+        let right = await gatewayResponse(headers: ["authorization": "Bearer secret"], body: ping)
+        XCTAssertEqual(right.status, 200)
+        XCTAssertEqual(right.headers["Content-Type"], "application/json")
+    }
+
+    func testGatewayRefusesWebPages() async {
+        let auth = "Bearer secret"
+        let site = await gatewayResponse(headers: ["authorization": auth, "origin": "https://evil.example"], body: "{}")
+        XCTAssertEqual(site.status, 403)
+        let local = await gatewayResponse(headers: ["authorization": auth, "origin": "http://localhost:6274"],
+                                          body: #"{"jsonrpc":"2.0","id":1,"method":"ping"}"#)
+        XCTAssertEqual(local.status, 200)
+    }
+
+    func testGatewayRoutes() async {
+        let auth = ["authorization": "Bearer secret"]
+        let notification = await gatewayResponse(headers: auth, body: #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)
+        XCTAssertEqual(notification.status, 202)
+        XCTAssertTrue(notification.body.isEmpty)
+        let get = await gatewayResponse(method: "GET", headers: auth)
+        XCTAssertEqual(get.status, 405)
+        let elsewhere = await gatewayResponse(path: "/", headers: auth)
+        XCTAssertEqual(elsewhere.status, 404)
+    }
+
+    func testTokensAreLongAndFresh() {
+        let a = MCPHTTPGateway.makeToken(), b = MCPHTTPGateway.makeToken()
+        XCTAssertEqual(a.count, 64)
+        XCTAssertNotEqual(a, b)
+    }
+
+    // MARK: Editor helpers
+
+    func testControlsDescribeTheEditAgainstItsStart() {
+        var start = EditSettings()
+        start.soften = 0.2
+        var edit = start
+        edit.exposure = 0.3
+        edit.colorStudio.density = 0.4
+        guard case .array(let changed) = EditControls.describe(edit, start: start, changedOnly: true) else { return XCTFail() }
+        XCTAssertEqual(changed.map { $0["name"] }, ["Exposure", "Density"])
+        XCTAssertEqual(changed[0]["value"], .number(0.3))
+        XCTAssertEqual(changed[0]["unit"], "EV")
+        XCTAssertEqual(changed[0]["max"], .number(3))
+
+        guard case .array(let colour) = EditControls.describe(edit, start: start, section: "colour") else { return XCTFail() }
+        XCTAssertEqual(colour.map { $0["name"] }, ["Vibrance", "Saturation", "Density", "Soften"])
+        XCTAssertEqual(colour[3]["start"], .number(0.2))
+        XCTAssertEqual(Set(EditControls.all.map(\.name)).count, EditControls.all.count, "names are unique")
+    }
+
+    func testHistogramSummary() {
+        var h = Scopes.Histogram.empty
+        h.luma[0] = 10          // clipped black
+        h.luma[128] = 80
+        h.luma[255] = 10        // clipped white
+        let s = HistogramSummary.describe(h)
+        XCTAssertEqual(s["luma"]?["clippedBlackPercent"], .number(10))
+        XCTAssertEqual(s["luma"]?["clippedWhitePercent"], .number(10))
+        XCTAssertEqual(s["luma"]?["p50"], 128)
+        XCTAssertEqual(s["luma"]?["p5"], 0)
+        XCTAssertEqual(s["luma"]?["p99"], 255)
+        XCTAssertEqual(s["luma"]?["mean"], .number(127.9))
+        XCTAssertEqual(s["red"], .null, "an empty channel")
+        guard case .array(let bins)? = s["lumaPercentIn16Bins"] else { return XCTFail() }
+        XCTAssertEqual(bins.count, 16)
+        XCTAssertEqual(bins[8], .number(80))
+    }
+
+    func testJPEGFitsTheLongEdgeAndNeverEnlarges() throws {
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let context = try XCTUnwrap(CGContext(data: nil, width: 400, height: 200, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                              bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        context.setFillColor(CGColor(red: 1, green: 0.5, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 400, height: 200))
+        let image = try XCTUnwrap(context.makeImage())
+
+        let small = try XCTUnwrap(MCPImages.jpeg(image, longEdge: 100))
+        XCTAssertEqual(small.width, 100)
+        XCTAssertEqual(small.height, 50)
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(small.data as CFData, nil))
+        let decoded = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        XCTAssertEqual(decoded.width, 100)
+
+        let same = try XCTUnwrap(MCPImages.jpeg(image, longEdge: 1000))
+        XCTAssertEqual(same.width, 400)
+    }
+}

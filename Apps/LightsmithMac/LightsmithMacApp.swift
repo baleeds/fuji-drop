@@ -19,6 +19,8 @@ struct LightsmithMacApp: App {
     @StateObject private var paste: PasteModel
     @StateObject private var presets: PresetsModel
     @StateObject private var actions: LibraryActions
+    /// Claude's read-only tools on the editor (Settings › Claude), off until turned on.
+    @StateObject private var claude: ClaudeConnection
 
     init() {
         ImportConfiguration.mac.moveOldKeptFolder(named: "Kept RAF")   // → "Kept RAW", once
@@ -33,6 +35,7 @@ struct LightsmithMacApp: App {
         _paste = StateObject(wrappedValue: paste)
         _presets = StateObject(wrappedValue: presets)
         _actions = StateObject(wrappedValue: LibraryActions(model: library, paste: paste, presets: presets, editor: editor, exports: exports))
+        _claude = StateObject(wrappedValue: ClaudeConnection(editor: editor))
     }
 
     var body: some Scene {
@@ -79,6 +82,8 @@ struct LightsmithMacApp: App {
                     .tabItem { Label("General", systemImage: "gearshape") }
                 LibraryStatusView(session: .shared)
                     .tabItem { Label("Library", systemImage: "photo.on.rectangle") }
+                ClaudeSettings(connection: claude)
+                    .tabItem { Label("Claude", systemImage: "sparkles") }
             }
             .frame(width: 520, height: 460)
         }
