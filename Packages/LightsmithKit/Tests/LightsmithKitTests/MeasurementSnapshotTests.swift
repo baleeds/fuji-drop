@@ -45,6 +45,7 @@ final class MeasurementSnapshotTests: XCTestCase {
 
     /// Saved masks (8-bit) come back within a level or two of the measured ones in a sky edit.
     func testMasksComeBack() throws {
+        try requireBundledModels()
         let url = try XCTUnwrap(Bundle.module.url(forResource: "scene-landscape", withExtension: "jpg", subdirectory: "Fixtures"))
         let jpeg = try XCTUnwrap(CIImage(contentsOf: url))
         let cg = try XCTUnwrap(EditRenderer.context.createCGImage(jpeg, from: jpeg.extent, format: .RGBA8, colorSpace: SRGB.space))

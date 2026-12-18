@@ -8,6 +8,19 @@ import Foundation
 enum BundledModel {
     enum ModelError: Error { case missing(String) }
 
+    /// The bundled models whose weights aren't here: a checkout without Git LFS has only their
+    /// pointer files (CI). Tests that need the models skip then.
+    static var missingWeights: [String] {
+        let packages = Bundle.module.urls(forResourcesWithExtension: "mlpackage", subdirectory: nil) ?? []
+        return packages.compactMap { package in
+            let weights = package.appendingPathComponent("Data/com.apple.CoreML/weights/weight.bin")
+            guard let handle = try? FileHandle(forReadingFrom: weights) else { return nil }
+            defer { try? handle.close() }
+            let head = (try? handle.read(upToCount: 64)) ?? Data()
+            return head.starts(with: Data("version https://git-lfs".utf8)) ? package.deletingPathExtension().lastPathComponent : nil
+        }.sorted()
+    }
+
     /// The compiled model's URL.
     static func compiled(_ name: String) throws -> URL {
         if let prebuilt = Bundle.module.url(forResource: name, withExtension: "mlmodelc") { return prebuilt }

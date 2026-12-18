@@ -14,6 +14,7 @@ final class PeopleSplitProbeTests: XCTestCase {
         guard let samples = env["PEOPLE_SPLIT_SAMPLES"], let out = env["PEOPLE_SPLIT_OUT"] else {
             throw XCTSkip("PEOPLE_SPLIT_SAMPLES and PEOPLE_SPLIT_OUT not set")
         }
+        try requireBundledModels()
         let outDir = URL(fileURLWithPath: out)
         try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
         let files = try FileManager.default.contentsOfDirectory(atPath: samples).filter { $0.hasSuffix(".jpg") }.sorted()

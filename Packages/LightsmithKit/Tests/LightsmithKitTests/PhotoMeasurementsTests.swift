@@ -167,6 +167,7 @@ final class PhotoMeasurementsTests: XCTestCase {
     /// Measured on one device, the other renders the very same masks from the store without
     /// measuring; its own measuring later doesn't replace them; Regenerate on it does, for both.
     func testASecondDeviceUsesTheSavedMasks() async throws {
+        try requireBundledModels()
         let source = try ZoomedRenderTests.fixture()
         let phone = try library("iPhone"), mac = try library("Mac")
         let request = try keepRequest(1)
@@ -378,6 +379,7 @@ final class PhotoMeasurementsTests: XCTestCase {
     /// rather than measuring their own, and Regenerate of one mask doesn't save a record of it
     /// alone over the others.
     func testSavedMasksThatCantBeReadAreWaitedFor() async throws {
+        try requireBundledModels()
         let source = try ZoomedRenderTests.fixture()
         let phone = try library("iPhone")
         let gate = GatedStore(store.device())
@@ -463,6 +465,7 @@ final class PhotoMeasurementsTests: XCTestCase {
     /// An edit kept from before a Regenerate names the versions it was made on; undone, it
     /// renders them; Regenerate moves every other variant that names one back to the current.
     func testRegenerateMovesOtherVariantsToTheNewMask() async throws {
+        try requireBundledModels()
         let source = try ZoomedRenderTests.fixture()
         let phone = try library("iPhone")
         let request = try keepRequest(1)
