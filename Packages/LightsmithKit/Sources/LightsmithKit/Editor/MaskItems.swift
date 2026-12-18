@@ -304,11 +304,6 @@ public struct MaskOverlay: Equatable, Sendable {
     /// Portrait's one person (a face's index): only their share of what's shown (`PeopleSplit`).
     public var person: Int?
 
-    /// While a brush paints the mask: its colour at `paintingStrength`, as much as the mask is
-    /// there, over the photo as it is (nothing dimmed, no grey), so what's painted over stays
-    /// readable and a feathered edge shows as the fade it is.
-    public var painting = false
-
     /// What Portrait found (its eye): the person and their skin tinted, and each face's parts.
     public static let portrait = MaskOverlay(layers: [Mask(.person), Mask(.skin)], faces: true)
 
@@ -357,38 +352,16 @@ public struct MaskOverlay: Equatable, Sendable {
         }
         let found = layers.compactMap { layer in resolver.mask(layer).map { (layer.region, theirs($0)) } }
         if outlining { return Self.outline(found.map(\.1), extent: extent) }
-        if painting {
-            let colours = found.map { region, mask -> CIImage in
-                let c = region.tint
-                let alpha = EditRenderer.maskOverlay(mask, red: 1, green: 1, blue: 1, alpha: Self.paintingStrength)
-                return CIImage(color: CIColor(red: c.red, green: c.green, blue: c.blue)).cropped(to: extent)
-                    .applyingFilter("CISourceInCompositing", parameters: [kCIInputBackgroundImageKey: alpha])
-            }
-            guard let first = colours.first else { return nil }
-            return colours.dropFirst().reduce(first) { $1.composited(over: $0) }.cropped(to: extent)
-        }
-        // Each layer's colour where it is, at `strength`, stacked in order; then multiplied by the
-        // picture in grey (lifted, so dark areas still take it) in one pass, however many layers.
-        let colours = found.map { region, mask -> CIImage in
+        // Each layer's colour at `opacity`, as much as its mask is there, stacked in order over
+        // the photo as it is: nothing dimmed, nothing blended with the picture, so what's under
+        // it stays readable and a soft edge shows as the fade it is.
+        var tints = found.map { region, mask -> CIImage in
             let c = removing ? Self.removalTint : region.tint
-            let alpha = EditRenderer.maskOverlay(mask, red: 1, green: 1, blue: 1, alpha: Self.strength)
+            let alpha = EditRenderer.maskOverlay(mask, red: 1, green: 1, blue: 1, alpha: Self.opacity)
             return CIImage(color: CIColor(red: c.red, green: c.green, blue: c.blue)).cropped(to: extent)
                 .applyingFilter("CISourceInCompositing", parameters: [kCIInputBackgroundImageKey: alpha])
         }
-        var tints: [CIImage] = []
-        if let first = colours.first {
-            let stack = colours.dropFirst().reduce(first) { $1.composited(over: $0) }.cropped(to: extent)
-            let grey = guide
-                .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0, kCIInputBrightnessKey: -0.15, kCIInputContrastKey: 0.8])
-                .applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: 0.6])
-            // The stack's colour made opaque, times the grey; then only as much as the stack is there.
-            let opaque = stack.unpremultiplyingAlpha().applyingFilter("CIColorMatrix", parameters: [
-                "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0), "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 1),
-            ])
-            tints.append(opaque.applyingFilter("CIMultiplyBlendMode", parameters: [kCIInputBackgroundImageKey: grey])
-                .applyingFilter("CISourceInCompositing", parameters: [kCIInputBackgroundImageKey: stack]))
-        }
-        // People can have faces with no person or skin mask: their parts still show (undimmed).
+        // People can have faces with no person or skin mask: their parts still show.
         if faces, let parts = masks.faces?.overlay(over: extent) {
             // The parts' tint is clear round them: faded by the share, not multiplied (which
             // would fill the clear with the share).
@@ -398,17 +371,8 @@ public struct MaskOverlay: Equatable, Sendable {
                 ]).cropped(to: extent)
             } ?? parts)
         }
-        var below: CIImage?
-        if !removing, let first = found.first?.1 {
-            let union = found.dropFirst().reduce(first) {
-                $0.applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: $1.1])
-            }
-            .composited(over: CIImage(color: .black).cropped(to: extent))
-            // Black at `outsideDim` where the masks are empty, clear where they're full.
-            below = EditRenderer.maskOverlay(union.applyingFilter("CIColorInvert"), red: 0, green: 0, blue: 0,
-                                             alpha: Self.outsideDim).cropped(to: extent)
-        }
-        return tints.reduce(below) { below, layer in below.map { layer.composited(over: $0) } ?? layer }
+        guard let first = tints.first else { return nil }
+        return tints.dropFirst().reduce(first) { $1.composited(over: $0) }.cropped(to: extent)
     }
 
     /// The masks' edges: a white line just outside each, on a darker halo so it shows on light
@@ -431,11 +395,9 @@ public struct MaskOverlay: Equatable, Sendable {
         return lines.dropFirst().reduce(first) { $1.composited(over: $0) }.cropped(to: extent)
     }
 
-    /// How dark Show Mask makes the picture outside the mask, and how much of the tint shows
-    /// inside it.
-    public static let outsideDim = 0.6, strength = 0.8
-    /// How much of the mask's colour shows where it's full while painting (`painting`).
-    public static let paintingStrength = 0.5
+    /// How much of a mask's colour shows where it's full (Show Mask, painting, a removal's area,
+    /// Show Blur Map): a plain colour at this opacity over the photo.
+    public static let opacity = 0.5
 }
 
 extension MaskRegion {

@@ -1934,10 +1934,7 @@ final class MacEditorModel: ObservableObject {
         var s = settings
         if let p = livePainting { s[brush: p.layer, selection: p.selection] = p.brush }
         guard showMask || livePainting != nil, tool == .masks, let item = s.listedMaskItem(selected: selectedMask) else { return nil }
-        // Painting: the photo as it is under the mask's colour, not dimmed.
-        var o = MaskOverlay(item)
-        o.painting = brushTarget != nil
-        return o
+        return MaskOverlay(item)
     }
 
     private func overlayChanged() { requestOverlay() }

@@ -1003,10 +1003,7 @@ final class EditorModel: ObservableObject {
         var s = settings
         if let p = livePainting { s[brush: p.layer, selection: p.selection] = p.brush }
         guard showMask || livePainting != nil, tool == .masks, let item = s.listedMaskItem(selected: selectedMask) else { return nil }
-        // Painting: the photo as it is under the mask's colour, not dimmed.
-        var o = MaskOverlay(item)
-        o.painting = drawsBrush
-        return o
+        return MaskOverlay(item)
     }
 
     /// The overlay over the picture (`PhotoEngine.renderOverlay`): a layer of its own, so a mask

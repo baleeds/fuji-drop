@@ -31,10 +31,23 @@ final class BrushEdgeProbeTests: XCTestCase {
             for s in strokes { for i in 0..<acc.count { acc[i] = UInt8(op(Int(acc[i]), Int(s[i]))) } }
             return EditRenderer.maskImage(Data(acc), width: w, height: h)
         }
-        let screen = combined { $0 + ((255 - $0) * $1 + 127) / 255 }, larger = combined { max($0, $1) }
-
         let engine = PhotoEngine(source: source, baseExposure: pick.edit.baseExposure, previewLongEdge: 1500)
         let masks = try EditMasks.measure(source)
+        let screen = combined { $0 + ((255 - $0) * $1 + 127) / 255 }, larger = combined { max($0, $1) }
+
+        // A linear gradient and Show Blur Map, in the overlay as the editors lay it.
+        do {
+            var s = pick.edit
+            let id = s.addMaskItem(.linearGradient)
+            let item = try XCTUnwrap(s.maskItems.first { $0.id == id })
+            let plain = try XCTUnwrap(engine.render(.init(settings: pick.edit, masks: masks, scopes: false))?.image)
+            for (shot, overlay) in [("gradient", MaskOverlay(item)), ("blurmap", MaskOverlay.blurMap)] {
+                let over = try XCTUnwrap(engine.renderOverlay(.init(settings: s, masks: masks, overlay: overlay, scopes: false)))
+                let url = URL(fileURLWithPath: out).appendingPathComponent("overlay-\(shot).png")
+                try EditRenderer.context.writePNGRepresentation(of: CIImage(cgImage: over).composited(over: CIImage(cgImage: plain)),
+                                                                to: url, format: .RGBA8, colorSpace: SRGB.space)
+            }
+        }
         for (name, mask) in [("screen", screen), ("max", larger)] {
             let drawn = DrawnMasks.shared
             guard let (file, png) = drawn.keep(try XCTUnwrap(MaskPlane.eightBit(mask))) else { return XCTFail() }
